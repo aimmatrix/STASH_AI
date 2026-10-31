@@ -223,8 +223,11 @@ describe('buildRestructureProposal', () => {
     });
 });
 
-it('includes urgent goals due later in the current month', () => {
-    expect(computeMonthlyGoalContribution({ target_amount: 300, current_amount: 0, target_date: '2026-06-29' }, NOW)).toBeGreaterThan(1000);
+it('includes urgent goals due later in the current month, at what is left to save', () => {
+    // Counted (not £0), and in full this month: no more than is left. Scaling it up to a
+    // month's rate (over £1,000 for £300 due in days) zeroed flexible spending once the
+    // Rebalance cap was removed (stress review 2026-10-30).
+    expect(computeMonthlyGoalContribution({ target_amount: 300, current_amount: 0, target_date: '2026-06-29' }, NOW)).toBe(300);
 });
 it('does not silently lower fixed rent to make an unaffordable plan fit', () => {
     const result = buildRestructureProposal(input({ monthlyIncome: 800, currentBudgets: { Housing: 1200 }, monthlyBillsNeed: 200, monthlyGoalsNeed: 300 }));

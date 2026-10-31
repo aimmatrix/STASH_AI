@@ -287,7 +287,7 @@ export function usePlanWeek(
             // A subscription keeps the pot of an obligation that was the same bill.
             const payments: PlanPayment[] = commitmentOccurrences(
                 [...withSubscriptionFunding(subscriptionBills.commitments, inventory), ...inventory.commitments],
-                inventory.funding, startDay, afterEnd,
+                inventory.funding, startDay, afterEnd, homeCurrency,
             ).map((o) => ({ id: `${o.commitmentId}:${o.due}`, name: o.name, amount: o.amount, due: o.due,
                 kind: 'other' as const, source: 'manual' as const }));
             if (payments.some(p => !Number.isFinite(p.amount))) throw new Error('Invalid payment amount');

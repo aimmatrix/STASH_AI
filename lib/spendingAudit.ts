@@ -12,10 +12,11 @@
 // truth (see lib/aiService.ts + the gemini-proxy 'budget' action).
 
 import type { StashBudgetResponse } from './aiService';
-import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
+import { currencyFractionDigits, currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory } from './budgetCategories';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn, isInternalTransfer } from './transactionFilters';
 import { isForeignCurrencyRow, monthlyAmountOf, type SubscriptionLike } from './subscriptionMath';
+import { NAME_SEPARATOR } from './nameSeparators';
 
 // ─── Category buckets ─────────────────────────────────────────────────────────
 // Maps the canonical categories (constants/Categories.ts) into 50/30/20 buckets.
@@ -57,6 +58,55 @@ export interface AuditTransaction {
 
 export type SpendingConfidence = 'low' | 'medium' | 'high';
 
+/**
+ * Which months the baseline could actually see (calendar mode). A month with no
+ * records at all after logging began is UNKNOWN, not a month of spending
+ * nothing: it is left out of the baseline instead of averaging in £0.
+ */
+export interface SpendingCoverage {
+  /** Complete months from when logging began up to last month. */
+  windowMonths: number;
+  /** Of those, months with at least one spending record. */
+  observedMonths: number;
+  /** Months in the window with no records at all. */
+  unknownMonths: number;
+  /** Latest spending record, ISO; null without any. */
+  lastRecordAt: string | null;
+  /** Nothing logged for STALE_AFTER_DAYS before the analysis end. */
+  stale: boolean;
+}
+
+/**
+ * Where the audit's income figure came from. History is never confirmed cash:
+ * 'history_irregular' averages every observed month (months without income
+ * count as £0), and `unknownMonths` are months with no records to tell.
+ */
+export interface IncomeBasis {
+  source: 'profile' | 'history' | 'history_irregular' | 'none';
+  /** Complete observed months that showed income (history only). */
+  monthsWithIncome: number;
+  /** Complete observed months considered (history only). */
+  observedMonths: number;
+  /** Complete months with no records at all, so no evidence either way. */
+  unknownMonths: number;
+}
+
+/**
+ * One large Housing or Bills payment with no repeat yet, which the person is
+ * asked about instead of it being quietly reshaped. Housing (a first rent
+ * payment) is kept at face value as a month's cost until they mark it one-off.
+ * Bills is spread over a year as before (an annual licence, a one-off bill: the
+ * 2026-09-29 rule that one big entry is not a permanent floor) and they are asked
+ * to add it as a bill if it repeats.
+ */
+export interface ProvisionalCharge {
+  category: string;
+  name: string;
+  amount: number;
+  date: string;
+  treatment: 'monthly' | 'spread';
+}
+
 export interface CategorySpend {
   category: string;
   bucket: Bucket;
@@ -95,6 +145,10 @@ export interface SpendingAudit {
   flags: SpendingFlag[];
   insights: string[];
   hasData: boolean;
+  /** Calendar mode only (an analysis window was given). */
+  coverage?: SpendingCoverage;
+  incomeBasis?: IncomeBasis;
+  provisionalCharges?: ProvisionalCharge[];
 }
 
 export interface SpendingAuditOptions {
@@ -105,6 +159,14 @@ export interface SpendingAuditOptions {
    * used and the current partial month is handled separately. */
   analysisStart?: string;
   analysisEnd?: string;
+  /**
+   * Transaction ids that are past payments of a known commitment (a bill or
+   * subscription the plan adds itself, lib/budgetInputs matchCommitmentCharges).
+   * They are left out of category spending so the bill is not counted twice, and
+   * refunds of them are not netted against other spending. They still show the
+   * month was logged.
+   */
+  commitmentChargeIds?: ReadonlySet<string>;
 }
 
 export interface BudgetBuildOptions {
@@ -112,18 +174,38 @@ export interface BudgetBuildOptions {
   currencyCode?: string;
   /** Existing limits protect fixed costs that may be paid outside tracked accounts. */
   currentBudgets?: Record<string, number>;
-  /** Known recurring obligations, floored into Bills. */
+  /**
+   * @deprecated Callers without the shared inventory only. Known recurring
+   * obligations, floored into Bills. App callers pass every commitment in
+   * `committedMonthly` (lib/budgetInputs) instead.
+   */
   monthlyBillsNeed?: number;
-  /** Known rent and other bills, separated to avoid counting rent twice. */
+  /** @deprecated As monthlyBillsNeed: rent and other bills, floored separately. */
   monthlyObligationFloors?: Partial<Record<'Housing' | 'Bills', number>>;
   /** Monthly contribution needed for deadline goals. */
   monthlyGoalsNeed?: number;
   /**
-   * Spending already signed up for, per canonical category (tracked
-   * subscriptions, live BNPL plans): see committedMonthlyByCategory. A
-   * category is never budgeted below it and a cut never touches it.
+   * Money already promised each month, per canonical category: subscriptions,
+   * BNPL plans, the user's own bills, standalone recurring payments
+   * (lib/budgetInputs budgetCommittedMonthly sums each distinct commitment
+   * once). A category is never budgeted below it and a cut never touches it.
    */
   committedMonthly?: Partial<Record<string, number>>;
+  /**
+   * The audit's history had each commitment's past payments taken out
+   * (SpendingAuditOptions.commitmentChargeIds), so a category's spending and its
+   * commitments are separate money and ADD: £120 of bills and a separate £30
+   * subscription in Bills is £150, and next month's rent is not added on top of
+   * the same rent's past payments. Without it a commitment is a floor under
+   * spending that may already include it.
+   */
+  commitmentsSeparateFromSpending?: boolean;
+  /**
+   * The generic savings aim as a share of income when no goal or saved Savings
+   * line asks for more (default 0.15). A starting point, not a rule: it is only
+   * ever reached gradually, and the note says so.
+   */
+  savingsAimPct?: number;
   /**
    * A saved limit is where the plan starts, and logging less than it never
    * cuts it (most spending here is logged by hand). Each line starts at the
@@ -166,12 +248,40 @@ export function committedMonthlyByCategory(
     // Same mapper as the spending the floor has to cover.
     const category = canonicalizeTransactionCategory(sub.category || 'Subscriptions');
     if (category === 'Savings') continue;
-    out[category] = Math.round(((out[category] ?? 0) + monthly) * 100) / 100;
+    out[category] = roundMoney((out[category] ?? 0) + monthly, homeCurrency);
   }
   return out;
 }
 
 const ESSENTIAL_FIXED_CATEGORIES = new Set(['Housing', 'Bills', 'Health']);
+
+/**
+ * The budget category of a bill that has no category of its own (an
+ * obligation, a standalone recurring payment, a planned expense): Housing for
+ * rent and mortgages, Bills for everything else. One rule for Build and
+ * Rebalance; a bill matched to its past payments takes their category instead
+ * (lib/budgetInputs).
+ */
+export function commitmentCategoryFromName(name: string | null | undefined): 'Housing' | 'Bills' {
+  const text = name ?? '';
+  // Renting a car or a tool is not a home ("Car rental", "Van hire rent").
+  if (/\b(car|van|vehicle|bike|scooter|equipment|tools?|tv|television)\b/i.test(text)) return 'Bills';
+  // The keyword rules match "rent" inside "current" and "parents": a Housing
+  // answer needs a whole Housing word.
+  if (/\b(rent|mortgage)\b/i.test(text)) return 'Housing';
+  return canonicalizeBudgetCategory(text) === 'Housing'
+    && /\b(rents?|rental|housing|home|property|board|accommodation|landlord|lettings?|lodging)\b/i.test(text)
+    ? 'Housing' : 'Bills';
+}
+
+/** Money in a sentence: whole amounts as they are, anything else with the
+ *  currency's decimals ("£86.20", not "£86.2"). */
+export function moneyText(amount: number, currencyCode: string): string {
+  const rounded = roundMoney(amount, currencyCode);
+  if (Number.isInteger(rounded)) return rounded.toLocaleString();
+  const digits = currencyFractionDigits(currencyCode);
+  return rounded.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
 
 /** Inputs must already be converted to the budget's currency. Housing has its
  * own floor: also putting rent in Bills reserves the same cost twice. */
@@ -179,8 +289,7 @@ export function budgetObligationFloors(rows: { name?: string | null; amount: num
   const floors = { Housing: 0, Bills: 0 };
   for (const row of rows) {
     if (!Number.isFinite(row.amount) || row.amount < 0) throw new Error('Invalid obligation amount');
-    const category = canonicalizeBudgetCategory(row.name ?? '') === 'Housing' ? 'Housing' : 'Bills';
-    floors[category] += row.amount;
+    floors[commitmentCategoryFromName(row.name)] += row.amount;
   }
   return floors;
 }
@@ -196,8 +305,15 @@ const isExpense = (t: AuditTransaction): boolean =>
  * refund/reversal, not earnings. Net it against that category instead of
  * inflating both spend and income.
  */
-const merchantKey = (t: AuditTransaction): string =>
-  String(t.merchant ?? t.description ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Words split as bill names do (lib/nameSeparators), so an Arabic or Cyrillic
+// payee has a key too (it used to be the empty key and was never grouped,
+// refunded or matched to its bill). An empty merchant falls back to the description.
+const MERCHANT_SEPARATORS = new RegExp(`${NAME_SEPARATOR}+`, 'g');
+const merchantKey = (t: Pick<AuditTransaction, 'merchant' | 'description'>): string =>
+  String(t.merchant || t.description || '').toLowerCase().replace(MERCHANT_SEPARATORS, ' ').trim();
+
+/** The payee key the audit groups spending by (lib/budgetInputs matches bills on it). */
+export const transactionMerchantKey = merchantKey;
 
 const matchingExpenseCategory = (
   t: AuditTransaction,
@@ -232,10 +348,19 @@ const isIncome = (t: AuditTransaction): boolean =>
 const monthKey = (iso: string): string => {
   // YYYY-MM without constructing a Date for "now" (kept pure/deterministic).
   const m = /^(\d{4})-(\d{2})/.exec(iso ?? '');
-  return m ? `${m[1]}-${m[2]}` : 'unknown';
+  if (!m) return 'unknown';
+  // Months are UTC months: a time written with another offset (00:30+01:00 on
+  // 1 Oct is 30 Sep in UTC) is read as its instant, like every other row.
+  if (/[+-](?!00:?00$)\d\d:?\d\d$/.test(iso)) {
+    const d = new Date(iso);
+    if (Number.isFinite(d.getTime())) return d.toISOString().slice(0, 7);
+  }
+  return `${m[1]}-${m[2]}`;
 };
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const minOf = (values: number[]): number => values.reduce((m, n) => (n < m ? n : m), Infinity);
+const maxOf = (values: number[]): number => values.reduce((m, n) => (n > m ? n : m), -Infinity);
 
 const median = (values: number[]): number => {
   if (values.length === 0) return 0;
@@ -261,6 +386,17 @@ const MIN_FIRST_MONTH_DAYS = 10;
 const SPIKE_MIN_MONTHS = 2;
 const SPIKE_SHARE = 0.8;
 const SPIKE_TYPICAL_MULTIPLE = 3;
+// A spike in Housing is more likely a first rent payment than a one-off: it
+// stays at face value for a month and asks, instead of being spread over a
+// year. A Bills spike is spread but asked about too (see ProvisionalCharge).
+const CONFIRM_BEFORE_ANNUALIZING = new Set(['Housing']);
+const ASK_ABOUT_SPIKES = new Set(['Housing', 'Bills']);
+// Nothing logged for this long before the analysis end = the evidence is stale.
+const STALE_AFTER_DAYS = 45;
+// Income in fewer than this share of observed months = irregular income.
+const REGULAR_INCOME_SHARE = 0.75;
+// …and a typical month at least this share of the average month.
+const REGULAR_INCOME_MEDIAN_SHARE = 0.8;
 
 const daysInUtcMonth = (d: Date): number =>
   new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
@@ -272,7 +408,14 @@ export function auditSpending(
   transactions: AuditTransaction[],
   opts: SpendingAuditOptions = {},
 ): SpendingAudit {
+  // A row delivered twice (same id) counts once.
+  const seenIds = new Set<string>();
   const txns = (Array.isArray(transactions) ? transactions : []).filter((t) => {
+    if (t.id != null) {
+      const id = String(t.id);
+      if (seenIds.has(id)) return false;
+      seenIds.add(id);
+    }
     if (!Number.isFinite(Number(t.amount)) || t.exclude_from_budget === true ||
         isForeignLinkedTxn(t, opts.currencyCode)) return false;
     const when = new Date(t.created_at).getTime();
@@ -281,15 +424,25 @@ export function auditSpending(
     const end = opts.analysisEnd ? new Date(opts.analysisEnd).getTime() : null;
     return (start === null || when >= start) && (end === null || when <= end);
   });
-  const expenses = txns.filter(isExpense);
+  const allExpenses = txns.filter(isExpense);
+  // Past payments of a commitment the plan adds itself: out of spending, still
+  // evidence that the month was logged (see SpendingAuditOptions).
+  const chargeIds = opts.commitmentChargeIds;
+  const isCommitmentCharge = (t: AuditTransaction) => !!chargeIds && !!t.id && chargeIds.has(t.id);
+  const expenses = allExpenses.filter((t) => !isCommitmentCharge(t));
   const expenseMerchantKeys = new Set<string>();
   const oneOffMerchantKeys = new Set<string>();
-  for (const t of expenses) {
+  // Largest past bill payment per payee: a refund up to that size is the bill's.
+  const commitmentChargeMax = new Map<string, number>();
+  for (const t of allExpenses) {
     const key = merchantKey(t);
     if (!key) continue;
     const category = canonicalizeTransactionCategory(t.category || 'Other');
     expenseMerchantKeys.add(`${category}:${key}`);
-    if (t.is_one_off === true) oneOffMerchantKeys.add(`${category}:${key}`);
+    if (isCommitmentCharge(t)) {
+      const payee = `${category}:${key}`;
+      commitmentChargeMax.set(payee, Math.max(commitmentChargeMax.get(payee) ?? 0, Math.abs(Number(t.amount) || 0)));
+    } else if (t.is_one_off === true) oneOffMerchantKeys.add(`${category}:${key}`);
   }
   const refunds = txns.filter((t) => isLikelyRefund(t, expenseMerchantKeys));
   const refundRows = new Set(refunds);
@@ -308,7 +461,10 @@ export function auditSpending(
   // Every regular (non one-off) entry, so a one-time spike can be told apart
   // from spending that repeats once the sampled months are known.
   // `left` is what remains after refunds allocated to that purchase.
-  const regularEntries: { id: number; category: string; amount: number; left: number; key: string; time: number; row: AuditTransaction }[] = [];
+  const regularEntries: { id: number; category: string; amount: number; left: number; key: string; time: number; merchant: string; row: AuditTransaction }[] = [];
+  // The same entries per payee (category:merchant), oldest first, so a refund
+  // looks only at its own payee's purchases.
+  const entriesByPayee = new Map<string, (typeof regularEntries)[number][]>();
 
   const addMonthly = (
     target: Map<string, Map<string, number>>,
@@ -336,7 +492,13 @@ export function auditSpending(
     if (key === 'unknown') continue;
     addMonthly(byCategoryMonth, category, key, amount);
     spendMonthKeys.add(key);
-    regularEntries.push({ id: regularEntries.length, category, amount, left: amount, key, time: new Date(t.created_at).getTime(), row: t });
+    const entry = { id: regularEntries.length, category, amount, left: amount, key, time: new Date(t.created_at).getTime(), merchant: merchantKey(t), row: t };
+    regularEntries.push(entry);
+    if (entry.merchant) {
+      const payee = `${category}:${entry.merchant}`;
+      const list = entriesByPayee.get(payee);
+      if (list) list.push(entry); else entriesByPayee.set(payee, [entry]);
+    }
   }
   // Oldest refund first, so allocation does not depend on input order.
   const orderedRefunds = [...refunds].sort(
@@ -349,6 +511,12 @@ export function auditSpending(
       : canonical;
     const amount = Math.abs(Number(t.amount) || 0);
     const key = merchantKey(t);
+    // A refunded bill payment belongs to that bill, which the plan takes from
+    // the commitment itself; netting it here would shrink unrelated spending.
+    // A bigger credit from the same payee (a returned Amazon order beside Prime)
+    // is an ordinary refund.
+    const billCharge = key ? commitmentChargeMax.get(`${category}:${key}`) : undefined;
+    if (billCharge !== undefined && amount <= billCharge * 1.05 + 1e-9) continue;
     if (key && oneOffMerchantKeys.has(`${category}:${key}`)) {
       oneOffTotals.set(category, Math.max(0, (oneOffTotals.get(category) ?? 0) - amount));
     } else {
@@ -360,9 +528,9 @@ export function auditSpending(
       let unallocated = amount;
       if (key) {
         const refundTime = new Date(t.created_at).getTime();
-        const purchases = regularEntries
-          .filter((e) => e.category === category && e.left > 0 && e.time <= refundTime && merchantKey(e.row) === key)
-          .sort((a, b) => b.time - a.time);
+        const purchases = (entriesByPayee.get(`${category}:${key}`) ?? [])
+          .filter((e) => e.left > 0 && e.time <= refundTime)
+          .sort((a, b) => b.time - a.time || b.id - a.id);
         const apply = (purchase: (typeof purchases)[number]) => {
           const take = Math.min(purchase.left, unallocated);
           const months = byCategoryMonth.get(category);
@@ -404,7 +572,7 @@ export function auditSpending(
     const perPayee = new Map<string, Map<string, { count: number; amount: number }>>();
     for (const e of regularEntries) {
       if (e.left <= 0.005) continue;
-      const merchant = merchantKey(e.row);
+      const merchant = e.merchant;
       if (!merchant) continue;
       const payee = `${e.category}:${merchant}`;
       let months = perPayee.get(payee);
@@ -441,7 +609,8 @@ export function auditSpending(
     const observedTimes = txns
       .map((t) => new Date(t.created_at).getTime())
       .filter((n) => Number.isFinite(n));
-    const firstObserved = observedTimes.length > 0 ? new Date(Math.min(...observedTimes)) : analysisEnd;
+    // A loop, not Math.min(...rows): spreading a long history overflows the stack.
+    const firstObserved = observedTimes.length > 0 ? new Date(minOf(observedTimes)) : analysisEnd;
     const start = configuredStart && Number.isFinite(configuredStart.getTime())
       ? configuredStart
       : firstObserved;
@@ -454,7 +623,7 @@ export function auditSpending(
     }
 
     const regularTimes = regularEntries.map((e) => new Date(e.row.created_at).getTime());
-    const firstRegular = regularTimes.length > 0 ? Math.min(...regularTimes) : null;
+    const firstRegular = regularTimes.length > 0 ? minOf(regularTimes) : null;
     trackedStart = firstRegular !== null && firstRegular > start.getTime()
       ? new Date(firstRegular)
       : start;
@@ -477,6 +646,22 @@ export function auditSpending(
   }
   const completeMonthSet = new Set(completeMonthKeys);
   const baselineMonthSet = new Set(baselineMonthKeys);
+  // A month counts as evidence only when something was logged in it. A gap
+  // after logging began is unknown (nothing says whether money was spent), so
+  // it leaves the baseline instead of averaging in £0: three logged months and
+  // six empty ones used to read as "high confidence, £0 a month".
+  // A past bill payment the plan adds itself (commitmentChargeIds) is no sign
+  // that everyday spending was logged: a month of only an auto-logged rent
+  // payment says nothing about food, and must not read as £0 of it.
+  const recordMonthSet = new Set(
+    txns.filter((t) => (isExpense(t) && !isCommitmentCharge(t)) || isIncome(t)).map((t) => monthKey(t.created_at)),
+  );
+  const expenseMonthSet = new Set(expenses.map((t) => monthKey(t.created_at)));
+  const sampleMonthKeys = baselineMonthKeys.filter((key) => expenseMonthSet.has(key));
+  const lastRecordTime = expenses.reduce((latest, t) => Math.max(latest, new Date(t.created_at).getTime()), -Infinity);
+  const lastRecordAt = Number.isFinite(lastRecordTime) ? new Date(lastRecordTime).toISOString() : null;
+  const stale = !!analysisEnd && (lastRecordAt === null
+    || analysisEnd.getTime() - lastRecordTime > STALE_AFTER_DAYS * 86_400_000);
   const currentRegularCount = currentMonthKey
     ? expenses.filter((t) => t.is_one_off !== true && monthKey(t.created_at) === currentMonthKey).length
     : 0;
@@ -498,6 +683,8 @@ export function auditSpending(
   // typical purchase goes to the one-off reserve instead of the baseline, so
   // one logged £450 can't become a permanent £250-£450 a month floor.
   const movedEntries = new Set<AuditTransaction>();
+  const provisionalByCategory = new Map<string, number>();
+  const provisionalCharges: ProvisionalCharge[] = [];
   if (useCalendarBaselines) {
     // Only sampled months feed the baseline, so only they can supply the spike
     // candidate. With no qualifying sample at all nothing is sampled.
@@ -545,7 +732,23 @@ export function auditSpending(
           unrefunded -= take;
         }
       }
-      oneOffTotals.set(category, (oneOffTotals.get(category) ?? 0) + unrefunded);
+      const keepMonthly = CONFIRM_BEFORE_ANNUALIZING.has(category);
+      if (keepMonthly) {
+        // Kept as this month's cost, at face value (never scaled up as a
+        // partial month), until the person says whether it repeats.
+        provisionalByCategory.set(category, (provisionalByCategory.get(category) ?? 0) + unrefunded);
+      } else {
+        oneOffTotals.set(category, (oneOffTotals.get(category) ?? 0) + unrefunded);
+      }
+      if (ASK_ABOUT_SPIKES.has(category) && unrefunded > 0) {
+        provisionalCharges.push({
+          category,
+          name: String(biggest.row.merchant || biggest.row.description || '').trim(),
+          amount: unrefunded,
+          date: biggest.row.created_at,
+          treatment: keepMonthly ? 'monthly' : 'spread',
+        });
+      }
       movedEntries.add(biggest.row);
     }
     // Months whose only spend was a moved spike no longer count as spend months.
@@ -562,17 +765,18 @@ export function auditSpending(
     .map((t) => new Date(t.created_at).getTime())
     .filter((n) => Number.isFinite(n));
   const spanDays = expenseDates.length > 0
-    ? (Math.max(...expenseDates) - Math.min(...expenseDates)) / 86_400_000
+    ? (maxOf(expenseDates) - minOf(expenseDates)) / 86_400_000
     : 0;
   const durationMonths = Math.max(1, Math.round(spanDays / 30.44));
   const monthsCovered = useCalendarBaselines
-    ? Math.max(1, baselineMonthKeys.length + (usedPartialMonth ? 1 : 0))
+    ? Math.max(1, sampleMonthKeys.length + (usedPartialMonth ? 1 : 0))
     : durationMonths;
 
   // Income: profile estimate wins. Otherwise use the median of complete
   // income-month totals, never the unrelated expense span.
   let income = Math.max(0, Number(opts.monthlyIncome) || 0);
   let incomeWasEstimated = false;
+  let incomeBasis: IncomeBasis = { source: income > 0 ? 'profile' : 'none', monthsWithIncome: 0, observedMonths: 0, unknownMonths: 0 };
   if (income <= 0) {
     const incomeByMonth = new Map<string, number>();
     for (const t of txns.filter((row) => isIncome(row) && !refundRows.has(row))) {
@@ -583,9 +787,40 @@ export function auditSpending(
       incomeByMonth.set(key, (incomeByMonth.get(key) ?? 0) + Math.abs(Number(t.amount) || 0));
     }
     const incomeMonths = [...incomeByMonth.values()].filter((n) => n > 0);
-    if (incomeMonths.length >= 2) {
+    if (useCalendarBaselines) {
+      // Coverage and variability are different things. A complete month with
+      // records but no income is a month that paid nothing (it counts as £0); a
+      // month with no records at all is unknown and says nothing either way.
+      // Months before the first record are simply before logging began.
+      const firstRecordMonth = [...recordMonthSet].filter((k) => k !== 'unknown').sort()[0];
+      const incomeWindow = completeMonthKeys.filter((k) => !firstRecordMonth || k >= firstRecordMonth);
+      const observed = incomeWindow.filter((k) => recordMonthSet.has(k));
+      incomeBasis = {
+        source: 'none',
+        monthsWithIncome: incomeMonths.length,
+        observedMonths: observed.length,
+        unknownMonths: incomeWindow.length - observed.length,
+      };
+      if (incomeMonths.length >= 2) {
+        incomeWasEstimated = true;
+        const average = incomeMonths.reduce((s, n) => s + n, 0) / Math.max(1, observed.length);
+        // Regular means paid most months AND about the same: shifts most months
+        // plus three large loan instalments is irregular, and its typical month
+        // (the median) ignores the instalments altogether.
+        if (incomeMonths.length >= observed.length * REGULAR_INCOME_SHARE && median(incomeMonths) >= average * REGULAR_INCOME_MEDIAN_SHARE) {
+          income = median(incomeMonths);
+          incomeBasis.source = 'history';
+        } else {
+          // Irregular: the average over every observed month, not the typical
+          // good month. Two £2,000 months in nine is not £2,000 a month.
+          income = average;
+          incomeBasis.source = 'history_irregular';
+        }
+      }
+    } else if (incomeMonths.length >= 2) {
       income = median(incomeMonths);
       incomeWasEstimated = true;
+      incomeBasis = { source: 'history', monthsWithIncome: incomeMonths.length, observedMonths: incomeMonths.length, unknownMonths: 0 };
     }
   }
 
@@ -597,6 +832,7 @@ export function auditSpending(
     ...byCategoryMonth.keys(),
     ...oneOffTotals.keys(),
     ...refundsByCategoryMonth.keys(),
+    ...provisionalByCategory.keys(),
   ]);
   const byCategory: CategorySpend[] = [];
 
@@ -606,11 +842,12 @@ export function auditSpending(
     let regularAverage = 0;
     let sampleMonths = 0;
 
-    if (useCalendarBaselines && baselineMonthKeys.length > 0) {
+    if (useCalendarBaselines && sampleMonthKeys.length > 0) {
       // Raw net per month, then a refund that outweighs its own month is carried
       // back to the earlier spend it reverses BEFORE any partial month is scaled
       // up, so scaling a purchase can't outgrow the refund that cancels it.
-      const nets = baselineMonthKeys.map((key) => (monthMap.get(key) ?? 0) - (refundMonthMap.get(key) ?? 0));
+      // Only logged months are samples (unknown months are not £0).
+      const nets = sampleMonthKeys.map((key) => (monthMap.get(key) ?? 0) - (refundMonthMap.get(key) ?? 0));
       if (usedPartialMonth && currentMonthKey) {
         nets.push((monthMap.get(currentMonthKey) ?? 0) - (refundMonthMap.get(currentMonthKey) ?? 0));
       }
@@ -632,7 +869,7 @@ export function auditSpending(
         if (usedPartialMonth && currentMonthKey && i === nets.length - 1) {
           return scaleMonth(net, currentMonthKey, currentScale);
         }
-        return firstMonth && i === 0 ? scaleMonth(net, firstMonth.key, firstMonth.scale) : net;
+        return firstMonth && sampleMonthKeys[i] === firstMonth.key ? scaleMonth(net, firstMonth.key, firstMonth.scale) : net;
       });
       regularAverage = robustMonthly(samples);
       sampleMonths = samples.length;
@@ -664,7 +901,7 @@ export function auditSpending(
       : 0;
     oneOffMonthlyReserve += oneOffReserve;
 
-    const monthlyAvg = regularAverage + oneOffReserve;
+    const monthlyAvg = regularAverage + oneOffReserve + (provisionalByCategory.get(category) ?? 0);
     if (monthlyAvg <= 0) continue;
     byCategory.push({
       category,
@@ -674,7 +911,7 @@ export function auditSpending(
       sampleMonths,
     });
   }
-  byCategory.sort((a, b) => b.monthlyAvg - a.monthlyAvg);
+  byCategory.sort((a, b) => b.monthlyAvg - a.monthlyAvg || a.category.localeCompare(b.category));
 
   const completeSpendMonths = useCalendarBaselines
     ? [...spendMonthKeys].filter((key) => baselineMonthSet.has(key)).length
@@ -689,10 +926,25 @@ export function auditSpending(
   const confidenceMonths = useCalendarBaselines
     ? completeSpendMonths + (usedPartialMonth ? 1 : 0)
     : durationMonths;
+  // Confidence is about completeness and recency, not only activity: a stale
+  // history is an early estimate however busy it once was, and a window with
+  // many unknown months is never "high".
+  const coverage: SpendingCoverage | undefined = useCalendarBaselines
+    ? {
+      windowMonths: baselineMonthKeys.length,
+      observedMonths: sampleMonthKeys.length,
+      unknownMonths: baselineMonthKeys.length - sampleMonthKeys.length,
+      lastRecordAt,
+      stale,
+    }
+    : undefined;
+  const wellCovered = !coverage || coverage.windowMonths === 0
+    || coverage.observedMonths >= coverage.windowMonths * 0.75;
+  const recent = !coverage || !coverage.stale;
   const confidence: SpendingConfidence =
-    confidenceMonths >= 3 && confidenceTransactions >= 24
+    recent && wellCovered && confidenceMonths >= 3 && confidenceTransactions >= 24
       ? 'high'
-      : (confidenceMonths >= 2 && confidenceTransactions >= 12) || usedPartialMonth
+      : recent && ((confidenceMonths >= 2 && confidenceTransactions >= 12) || usedPartialMonth)
         ? 'medium'
         : 'low';
   const hasSufficientData = confidence !== 'low';
@@ -729,7 +981,7 @@ export function auditSpending(
 
   const sym = opts.currencySymbol ?? '';
   const ccy = opts.currencyCode ?? 'GBP';
-  const fmt = (n: number) => `${sym}${roundMoney(Math.max(0, n), ccy).toLocaleString()}`;
+  const fmt = (n: number) => `${sym}${moneyText(Math.max(0, n), ccy)}`;
   const insights: string[] = [];
   if (byCategory.length > 0) {
     const top = byCategory[0];
@@ -770,7 +1022,10 @@ export function auditSpending(
     oneOffMonthlyReserve,
     flags,
     insights,
-    hasData: expenses.length > 0,
+    hasData: allExpenses.length > 0,
+    ...(coverage ? { coverage } : {}),
+    incomeBasis,
+    provisionalCharges,
   };
 }
 
@@ -802,6 +1057,8 @@ export const BUILD_FROM_SPENDING_NOTES = {
   raisedToMatchSpend: '{category} goes up from {from} to {to} to match what you actually spend.',
   keptLimits: 'Kept the limits you set.',
   goalGap: 'Your dated goals need {amount} a month more than this savings allocation; review their amounts or dates.',
+  deepCut: 'To fund your goals and savings, {category} drops by {pct}% ({from} → {to}). If that is not realistic, move a goal date or lower a target.',
+  savingsAim: 'Saving {pct}% is a starting aim, not a rule. Set your own Savings limit to change it.',
 } as const;
 
 /** The audit's confidence, as the first note sentence names it. */
@@ -821,9 +1078,12 @@ export interface BuildNotePart {
   sourceTokens?: Record<string, string>;
 }
 
+/** Any note sentence: a fixed English source plus the values filled into it. */
+export type NotePart = Omit<BuildNotePart, 'text'> & { text: string };
+
 /** The note as one string. `translate` defaults to English; the editor passes
  *  translateUiString. */
-export function fillBuildNote(parts: BuildNotePart[], translate: (source: string) => string = (s) => s): string {
+export function fillBuildNote(parts: readonly NotePart[], translate: (source: string) => string = (s) => s): string {
   return parts.map((part) => {
     const values: Record<string, string> = { ...part.tokens };
     for (const [token, source] of Object.entries(part.sourceTokens ?? {})) values[token] = translate(source);
@@ -853,8 +1113,24 @@ export function buildBudgetFromAudit(
     current[canonical] = (current[canonical] ?? 0) + Math.max(0, Number(amount) || 0);
   }
 
+  // Money already promised each month, per category (see committedMonthly).
+  const committed: Record<string, number> = {};
+  for (const [category, amount] of Object.entries(opts.committedMonthly ?? {})) {
+    const floor = Math.max(0, Number(amount) || 0);
+    const canonical = canonicalizeBudgetCategory(category);
+    if (floor <= 0 || canonical === 'Savings') continue;
+    committed[canonical] = (committed[canonical] ?? 0) + floor;
+  }
+
   const proposed = new Map<string, number>();
   for (const c of audit.byCategory) proposed.set(c.category, Math.max(0, c.monthlyAvg));
+  // History without the commitments' own payments: each category is what was
+  // spent there besides its bills, plus those bills (see the option's doc).
+  if (opts.commitmentsSeparateFromSpending) {
+    for (const [category, amount] of Object.entries(committed)) {
+      proposed.set(category, (proposed.get(category) ?? 0) + amount);
+    }
+  }
   const tracked = new Map(proposed);
   const proposedBefore = (category: string) => proposed.get(category) ?? 0;
 
@@ -902,13 +1178,6 @@ export function buildBudgetFromAudit(
 
   // Signed-up spending is a floor: the plan can't be cheaper than the bills
   // already on their way, and a cut below never touches it.
-  const committed: Record<string, number> = {};
-  for (const [category, amount] of Object.entries(opts.committedMonthly ?? {})) {
-    const floor = Math.max(0, Number(amount) || 0);
-    const canonical = canonicalizeBudgetCategory(category);
-    if (floor <= 0 || canonical === 'Savings') continue;
-    committed[canonical] = (committed[canonical] ?? 0) + floor;
-  }
   for (const [category, floor] of Object.entries(committed)) {
     proposed.set(category, Math.max(floor, proposed.get(category) ?? 0));
   }
@@ -934,23 +1203,29 @@ export function buildBudgetFromAudit(
   let savingsTotal = observedSavings;
   let trimmed = 0;
   let savingsTarget = 0;
+  let aimDrivesSavings = false;
+  // The largest share any logged line loses to goals or a saved Savings line
+  // (not to fitting income): above MAX_GRADUAL_CUT_PCT the note says so.
+  let deepCut: { category: string; from: number; to: number } | null = null;
+  // A Savings limit the person set replaces the generic aim (the savingsAim
+  // note tells them to set one to change it), lower or higher.
+  const aimPct = (current.Savings ?? 0) > 0 ? 0 : clamp(Number(opts.savingsAimPct ?? SAVINGS_FLOOR_PCT) || 0, 0, 0.9);
 
-  // What a line holds beyond evidence gives way first when money is short:
-  // for wants, anything above signed-up costs; for needs, anything above the
-  // spending tracked there (a kept or saved limit). Fixed costs, obligation
-  // floors and tracked essentials never do. Otherwise an untracked Food limit
-  // could squeeze real spending to 0, or read as bills costing more than income.
-  const needsFlex = needsCats.map((c) => (ESSENTIAL_FIXED_CATEGORIES.has(c.category)
-    ? 0
-    : Math.max(0, c.monthlyAvg - Math.max(tracked.get(c.category) ?? 0, committed[c.category] ?? 0))));
-  const needsFlexTotal = needsFlex.reduce((s, n) => s + n, 0);
-
+  // Essentials never give way, to income or to savings (review 2026-10-30,
+  // finding 3). A saved Food or Transport limit is the amount the person said
+  // they need to live on whether or not they log it, tracked essentials are
+  // what living costs, and commitments are contracts. Logging less used to make
+  // a saved food allowance look spare, and a goal took all of it. When
+  // essentials and commitments outgrow income the plan says so (overIncome)
+  // instead of inventing a cheaper life; a goal that no longer fits is reported
+  // as a goal gap. Flexible (wants) spending above its commitments is what moves.
   if (income > 0) {
-    const remainingAfterNeeds = Math.max(0, income - (needsTotal - needsFlexTotal));
+    const remainingAfterNeeds = Math.max(0, income - needsTotal);
     const goalNeed = Math.max(0, Number(opts.monthlyGoalsNeed) || 0);
-    savingsTarget = Math.min(Math.max(income * SAVINGS_FLOOR_PCT, goalNeed, observedSavings), remainingAfterNeeds);
+    savingsTarget = Math.min(Math.max(income * aimPct, goalNeed, observedSavings), remainingAfterNeeds);
+    aimDrivesSavings = income * aimPct > Math.max(goalNeed, observedSavings) && savingsTarget > 0;
     // Goal deadlines and a savings line the person set themselves are promises,
-    // funded in full like income is. Only the generic 15% target is gradual.
+    // funded in full like income is. Only the generic aim is gradual.
     const promisedSavings = Math.min(Math.max(goalNeed, observedSavings), remainingAfterNeeds);
 
     // Cut only what the plan needs: first to fit inside income, then to reach
@@ -958,9 +1233,10 @@ export function buildBudgetFromAudit(
     // blanket 30%-of-income cap cut a third off everything and assigned the
     // freed money to nothing). The savings step is gradual; fitting income is not.
     const wantsFlex = wantsCats.map((c) => Math.max(0, c.monthlyAvg - (committed[c.category] ?? 0)));
-    const spendAboveHardNeeds = needsFlexTotal + observedWants;
-    const mustCut = Math.max(0, spendAboveHardNeeds + promisedSavings - remainingAfterNeeds);
-    const wantedCut = Math.max(0, spendAboveHardNeeds + savingsTarget - remainingAfterNeeds);
+    const incomeCut = Math.max(0, observedWants - remainingAfterNeeds);
+    const mustCut = Math.max(0, observedWants + promisedSavings - remainingAfterNeeds);
+    const wantedCut = Math.max(0, observedWants + savingsTarget - remainingAfterNeeds);
+    const before = new Map(wantsCats.map((c) => [c.category, c.monthlyAvg]));
     // Take `amount` from the pool in proportion to each line's share of it.
     const trimPool = (pool: { c: CategorySpend; share: number }[], amount: number): number => {
       const total = pool.reduce((s, p) => s + p.share, 0);
@@ -977,10 +1253,7 @@ export function buildBudgetFromAudit(
         wantsFlex[i],
         Math.max(0, (tracked.get(c.category) ?? 0) - (committed[c.category] ?? 0)),
       ));
-      const unlogged = [
-        ...needsCats.map((c, i) => ({ c, share: needsFlex[i] })),
-        ...wantsCats.map((c, i) => ({ c, share: wantsFlex[i] - wantsLogged[i] })),
-      ];
+      const unlogged = wantsCats.map((c, i) => ({ c, share: wantsFlex[i] - wantsLogged[i] }));
       const fromUnlogged = trimPool(unlogged, mustCut);
       const loggedTotal = wantsLogged.reduce((s, n) => s + n, 0);
       const fromLogged = trimPool(
@@ -989,11 +1262,28 @@ export function buildBudgetFromAudit(
       );
       trimmed = fromUnlogged + fromLogged;
     } else {
-      const flexibleTotal = needsFlexTotal + wantsFlex.reduce((s, n) => s + n, 0);
-      trimmed = trimPool([
-        ...needsCats.map((c, i) => ({ c, share: needsFlex[i] })),
-        ...wantsCats.map((c, i) => ({ c, share: wantsFlex[i] })),
-      ], Math.min(wantedCut, Math.max(mustCut, flexibleTotal * MAX_GRADUAL_CUT_PCT)));
+      const flexibleTotal = wantsFlex.reduce((s, n) => s + n, 0);
+      trimmed = trimPool(
+        wantsCats.map((c, i) => ({ c, share: wantsFlex[i] })),
+        Math.min(wantedCut, Math.max(mustCut, flexibleTotal * MAX_GRADUAL_CUT_PCT)),
+      );
+    }
+    // A promise (a goal date, their own Savings line) can ask for more than a
+    // gradual step. That is allowed, but never silently: name the deepest cut.
+    if (trimmed - incomeCut > 0.5) {
+      // Only the share of each cut that funds goals and savings: the share that
+      // fits income is not the goal's doing. `from` is the line after fitting
+      // income, so "{from} → {to}" and the percentage describe the same cut.
+      const goalShare = clamp((trimmed - incomeCut) / trimmed, 0, 1);
+      for (const c of wantsCats) {
+        const original = before.get(c.category) ?? 0;
+        const from = original - (original - c.monthlyAvg) * (1 - goalShare);
+        // One minor unit of slack for rounding, no more: 25.1% is named.
+        if (from <= 0 || from - c.monthlyAvg <= from * MAX_GRADUAL_CUT_PCT + 1 / minorFactor + 1e-9) continue;
+        if (!deepCut || (from - c.monthlyAvg) / from > (deepCut.from - deepCut.to) / deepCut.from) {
+          deepCut = { category: c.category, from, to: c.monthlyAvg };
+        }
+      }
     }
     needsTotal = needsCats.reduce((s, c) => s + c.monthlyAvg, 0);
     wantsTotal = wantsCats.reduce((s, c) => s + c.monthlyAvg, 0);
@@ -1049,7 +1339,7 @@ export function buildBudgetFromAudit(
   const denom = income > 0 ? income : needsTotal + wantsTotal + savingsTotal || 1;
   const pct = (n: number) => Math.round((n / denom) * 100);
 
-  const fmt = (n: number) => `${sym}${money(n).toLocaleString()}`;
+  const fmt = (n: number) => `${sym}${moneyText(money(n), ccy)}`;
   const N = BUILD_FROM_SPENDING_NOTES;
   const parts: BuildNotePart[] = [{
     text: audit.monthsCovered === 1 ? N.builtFromOneMonth : N.builtFromMonths,
@@ -1113,8 +1403,20 @@ export function buildBudgetFromAudit(
       if (savingsTotal + 0.5 < savingsTarget) {
         parts.push({ text: N.firstStep, tokens: { '{amount}': fmt(savingsTarget) } });
       }
+      if (aimDrivesSavings) parts.push({ text: N.savingsAim, tokens: { '{pct}': String(Math.round(aimPct * 100)) } });
+      if (deepCut) {
+        const cut = deepCut as { category: string; from: number; to: number };
+        parts.push({
+          text: N.deepCut,
+          tokens: { '{pct}': String(Math.round(((cut.from - cut.to) / cut.from) * 100)), '{from}': fmt(cut.from), '{to}': fmt(cut.to) },
+          sourceTokens: { '{category}': cut.category },
+        });
+      }
     } else {
-      if (hasSavedPlan && !changeNote) parts.push({ text: N.keptLimits });
+      // "Kept" only when their own Savings line was kept too.
+      const savedSavings = current.Savings ?? 0;
+      const savingsKept = savedSavings <= 0 || Math.abs(savingsTotal - savedSavings) < 0.5;
+      if (hasSavedPlan && !changeNote && savingsKept) parts.push({ text: N.keptLimits });
       parts.push({ text: N.fits, tokens: { '{amount}': fmt(savingsTotal), '{pct}': String(pct(savingsTotal)) } });
       if (leftOver >= 1) parts.push({ text: N.spare, tokens: { '{amount}': fmt(leftOver) } });
     }

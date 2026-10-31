@@ -57,7 +57,8 @@ export function canonicalizeBudgetCategory(name: string): string {
     if (!trimmed) return 'Other';
 
     const lower = trimmed.toLowerCase();
-    const exact = CANONICAL_BY_LOWER[lower];
+    // Own keys only: "constructor" or "__proto__" must not read Object.prototype.
+    const exact = Object.prototype.hasOwnProperty.call(CANONICAL_BY_LOWER, lower) ? CANONICAL_BY_LOWER[lower] : undefined;
     if (exact) return exact;
 
     for (const [pattern, canonical] of KEYWORD_RULES) {
@@ -75,7 +76,8 @@ export function canonicalizeBudgetCategory(name: string): string {
 export function canonicalizeTransactionCategory(name: string): string {
     const trimmed = String(name ?? '').trim();
     if (!trimmed) return 'Other';
-    const exact = CANONICAL_BY_LOWER[trimmed.toLowerCase()];
+    const exact = Object.prototype.hasOwnProperty.call(CANONICAL_BY_LOWER, trimmed.toLowerCase())
+        ? CANONICAL_BY_LOWER[trimmed.toLowerCase()] : undefined;
     if (exact) return exact;
 
     const lower = trimmed.toLowerCase().replace(/[_-]+/g, ' ');

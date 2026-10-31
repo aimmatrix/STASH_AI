@@ -725,7 +725,7 @@ function listWindowBills(
         ? rawCommitmentOccurrences(inventory.commitments, from, untilExclusive)
             .map(o => ({ name: o.name, amount: o.amount, funded: 0, due: o.due, potId: o.potId }))
         : [];
-    return allocatePotFunding([...subscriptionBills, ...commitmentBills], inventory?.funding ?? {})
+    return allocatePotFunding([...subscriptionBills, ...commitmentBills], inventory?.funding ?? {}, inputs.homeCurrency ?? undefined)
         .filter(b => b.amount > 0)
         .map(b => ({ name: b.name, amount: b.amount, due: b.due }));
 }
