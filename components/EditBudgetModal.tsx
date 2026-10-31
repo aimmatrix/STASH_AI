@@ -203,7 +203,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     const [suggestNote, setSuggestNote] = useState<SuggestNote | null>(null);
     const [suggestionApplied, setSuggestionApplied] = useState(false);
     const [workedOutOpen, setWorkedOutOpen] = useState(false);
-    const [applied, setApplied] = useState<AppliedSuggestion | null>(null);
+    // Read only when saving, never rendered: a ref.
+    const appliedRef = useRef<AppliedSuggestion | null>(null);
     const [saveCheck, setSaveCheck] = useState<SaveCheck | null>(null);
     // Bumped by every build and by Cancel: a result for an older request is dropped.
     const suggestRequestRef = useRef(0);
@@ -349,7 +350,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             setSuggestionApplied(false);
             setWorkedOutOpen(false);
             setBuilding(false);
-            setApplied(null);
+            appliedRef.current = null;
             setSaveCheck(null);
             loadCategoryBudgets();
             loadSpend();
@@ -523,11 +524,11 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         }
         setDrafts((prev) => applySuggestion(prev, suggestionLines(draftsToLimits(prev, currencyCode).limits, suggestion.limits, CATEGORY_NAMES), currencyCode));
         // Where it came from stays with the form until it is saved (see AppliedSuggestion).
-        setApplied({
+        appliedRef.current = {
             startingBudgets: suggestion.startingBudgets,
             limits: suggestion.limits,
             changed: suggestionPreview.map((line) => line.category),
-        });
+        };
         setSaveCheck(null);
         setSuggestion(null);
         setSuggestionApplied(true);
@@ -586,14 +587,14 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             const now = draftsToLimits(prev, currencyCode).limits;
             return applySuggestion(prev, lines.filter((line) => sameMoney(now[line.category] ?? 0, line.from)), currencyCode);
         });
-        setApplied(refreshed);
+        appliedRef.current = refreshed;
         setSaveCheck(null);
         AccessibilityInfo.announceForAccessibility(translateUiString('Limits updated. Check them, then tap Save budget.'));
     };
 
     // Reviewed and kept: the form is the user's own now, Save saves it as it is.
     const handleKeepReviewed = () => {
-        setApplied(null);
+        appliedRef.current = null;
         setSaveCheck(null);
         AccessibilityInfo.announceForAccessibility(translateUiString('Tap Save budget to save your limits.'));
     };
@@ -617,8 +618,10 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         const session = sessionRef.current;
         try {
             // A suggestion still in the form is checked against fresh data first.
-            const pendingSuggestion = !opts.skipCheck && applied
-                && applied.changed.some((name) => holdingSuggestion(applied, draftLimits).includes(name));
+            const applied = appliedRef.current;
+            const holding = applied ? new Set(holdingSuggestion(applied, draftLimits)) : null;
+            const pendingSuggestion = !opts.skipCheck && applied && holding
+                && applied.changed.some((name) => holding.has(name));
             if (pendingSuggestion && !(await checkAppliedSuggestion(user.id, applied, session))) return;
             if (opts.skipCheck) setSaveCheck(null);
             const result = await saveBudgetLimits({
@@ -632,7 +635,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             if (result.status === 'saved') {
                 setLegacyCategoryNames([]);
                 setSavedLimits(draftLimits);
-                setApplied(null);
+                appliedRef.current = null;
                 // A saved budget change is a plan update (meaningful return, EXPERIMENT.md).
                 noteReturnAction(user.id, 'plan_updated');
                 // Refetch the dashboard so the new per-category limits show
