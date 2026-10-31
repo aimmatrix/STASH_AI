@@ -41,18 +41,26 @@ jest.mock('../lib/supabase', () => ({
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', created_at: '2026-01-01T00:00:00Z' } }) }));
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true }) }));
 jest.mock('../context/LanguageContext', () => ({ useTranslation: () => ({ tm: () => 'Edit Monthly Budget' }) }));
-jest.mock('../lib/budgetCommitments', () => ({ loadCommittedMonthly: jest.fn(async () => ({})) }));
-
-// The suggestion engine is covered elsewhere; here it returns a fixed plan.
-jest.mock('../lib/spendingAudit', () => {
-    const actual = jest.requireActual('../lib/spendingAudit');
+// The suggestion engine and its loader are covered elsewhere
+// (budgetPlan.test.ts, buildFromSpendingEditor.test.tsx); here it returns a fixed plan.
+jest.mock('../lib/budgetInputs', () => ({
+    loadBudgetBuildInputs: jest.fn(async () => ({})),
+    personalGoalsMonthlyNeed: jest.fn(async () => 0),
+}));
+jest.mock('../lib/budgetPlan', () => {
+    const actual = jest.requireActual('../lib/budgetPlan');
+    const limits = { Housing: 900, Bills: 0, Transport: 0, Health: 0, Food: 300, Shopping: 0, Entertainment: 0, Subscriptions: 0, Other: 0, Savings: 300 };
     return {
         ...actual,
-        auditSpending: () => ({ hasData: true, hasSufficientData: true, income: 0, transactionCount: 40 }),
-        buildBudgetFromAudit: () => ({ needs: { amount: 0 }, wants: { amount: 0 }, adviceParts: [] }),
-        budgetToCategoryLimits: () => ({ Food: 300, Housing: 900, Savings: 300 }),
+        planBudgetFromSpending: () => ({
+            status: 'ready', limits, adviceParts: [], checks: [], windowNote: null, evidence: [], reasons: {},
+            commitments: [], committedMonthly: {}, matches: [], possible: [], unresolved: [], essentials: [],
+            window: { from: '', until: '', untilIsPayday: false, cash: null, items: [], billsDue: 0, potFunded: 0, essentials: 0, left: null, shortfall: null },
+            audit: {}, provisional: false, validated: true,
+        }),
     };
 });
+jest.mock('../lib/exchangeRates', () => ({ getExchangeRate: jest.fn(async () => null) }));
 jest.mock('../lib/splitBillConversion', () => ({ convertMajorDebt: jest.fn() }));
 const mockNoteReturn = jest.fn();
 jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));

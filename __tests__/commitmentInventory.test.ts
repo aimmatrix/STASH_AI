@@ -263,3 +263,38 @@ describe('parity: the plan path walks subscriptions exactly as the engine does',
             .toEqual([...(engine.upcomingBills ?? [])].sort((a, b) => key(a).localeCompare(key(b))));
     });
 });
+
+describe('one bill in two of the user\'s own tables (budget review 2026-10-30)', () => {
+    it('an obligation typed in again as a standalone recurring row or a planned one-off is reserved once', () => {
+        const { inv, total } = planReserve(empty({
+            obligations: [{ id: 'o1', name: 'Rent', total_amount: 500, currency_code: 'GBP', frequency: 'monthly', next_due_date: '2026-10-30', is_active: true, associated_pot_id: null }],
+            recurring: [{ id: 'r1', name: 'rent', amount: 500, frequency: 'monthly', next_due_date: '2026-10-30', source: 'manual' }],
+            planned: [planned({ id: 'p1', label: 'Rent', amount: 500, due_date: '2026-10-31' })],
+        }), []);
+        expect(inv.commitments.map(c => c.id)).toEqual(['obligation:o1']);
+        expect(inv.excluded).toEqual(expect.arrayContaining([
+            { id: 'recurring_payment:r1', reason: 'duplicate_commitment' },
+            { id: 'planned_cashflow:p1', reason: 'duplicate_commitment' },
+        ]));
+        expect(total).toBe(500);
+    });
+
+    it('a different amount under the same name is kept: not proven to be the same bill', () => {
+        const { inv } = planReserve(empty({
+            obligations: [{ id: 'o1', name: 'Rent', total_amount: 500, currency_code: 'GBP', frequency: 'monthly', next_due_date: '2026-10-30', is_active: true }],
+            recurring: [{ id: 'r1', name: 'Rent', amount: 450, frequency: 'monthly', next_due_date: '2026-10-30', source: 'manual' }],
+        }), []);
+        expect(inv.commitments.map(c => c.id).sort()).toEqual(['obligation:o1', 'recurring_payment:r1']);
+    });
+
+    it('rounds converted bills and pot allocations in the home currency\'s minor unit (OMR: 3 decimals)', () => {
+        const inv = reconcileCommitments(empty({
+            recurring: [{ id: 'r1', name: 'Cloud', amount: 4.99, frequency: 'monthly', next_due_date: '2026-11-02', currency_code: 'GBP', source: 'manual' }],
+            obligations: [{ id: 'o1', name: 'Water', total_amount: 12.345, currency_code: 'OMR', frequency: 'monthly', next_due_date: '2026-11-03', is_active: true, associated_pot_id: 'pot1' }],
+            pots: [{ id: 'pot1', amount_locked: 2.001 }],
+        }), [], { homeCurrency: 'OMR', rates: new Map([['GBP', 0.4937]]), now: NOW });
+        expect(inv.commitments.find(c => c.id === 'recurring_payment:r1')?.amount).toBe(2.464); // 4.99 × 0.4937 = 2.463563
+        const occ = commitmentOccurrences(inv.commitments, inv.funding, FROM, UNTIL, 'OMR');
+        expect(occ.find(o => o.commitmentId === 'obligation:o1')).toMatchObject({ amount: 10.344, funded: 2.001 });
+    });
+});

@@ -19,16 +19,15 @@ import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { supabase } from '../lib/supabase';
-import { loadCommittedMonthly } from '../lib/budgetCommitments';
+import { budgetCommitmentsFromInputs, loadBudgetBuildInputs, personalGoalsMonthlyNeed } from '../lib/budgetInputs';
+import { getExchangeRate } from '../lib/exchangeRates';
 import { useCurrency } from '../context/CurrencyContext';
 import { convertMajorDebt } from '../lib/splitBillConversion';
 import { Analytics } from '../lib/analytics';
 import { fetchFinancialPersonality, fetchPersonalityDrift } from '../lib/financialPersonality';
 import {
     buildRestructureProposal,
-    computeMonthlyGoalContribution,
     fillReasonPart,
-    obligationBudgetCategory,
     type GoalLite,
     type RestructureProposal,
 } from '../lib/budgetRestructure';
@@ -50,6 +49,10 @@ interface Props {
     /** Home "focused" look: 16px card, chevron (the whole card opens the review). False = today's row. */
     focused?: boolean;
 }
+
+/** Recent history read only to put each bill in the category its past payments
+ *  use (a rent obligation called "Flat payment" belongs with Housing spending). */
+const BILL_MATCH_DAYS = 92;
 
 /** Changes the editor will show: it fills whole amounts, so a pennies-only
  *  delta is not a change anyone can see. */
@@ -112,44 +115,32 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 const baselines = bundle.baselines;
                 if (baselines.length === 0) { setProposal(null); return; } // nothing left to propose from
 
-                let monthlyBillsNeed = 0;
-                const monthlyObligationFloors: Partial<Record<'Housing' | 'Bills', number>> = {};
-                try {
-                    const { data, error } = await supabase.rpc('calculate_monthly_obligation_need', { p_user_id: user.id });
-                    if (error || !data) return; // Never advertise bill coverage when obligations could not load.
-                    const obligations = (data as { obligations?: { name?: string; monthly_needed?: number; currency_code?: string }[] }).obligations;
-                    // Mixed-currency totals are not additive; convert each bill.
-                    if (!Array.isArray(obligations)) return;
-                    const needs = await Promise.all(obligations.map(async row => {
-                        const amount = Math.max(0, Number(row.monthly_needed) || 0);
-                        const from = row.currency_code?.toUpperCase() || currencyCode;
-                        if (amount === 0 || from === currencyCode) return amount;
-                        const converted = await convertMajorDebt(amount, from, currencyCode);
-                        if (!converted) throw new Error('Obligation conversion unavailable');
-                        return converted.converted;
-                    }));
-                    needs.forEach((amount, index) => {
-                        const category = obligationBudgetCategory(obligations[index].name);
-                        monthlyObligationFloors[category] = (monthlyObligationFloors[category] ?? 0) + amount;
-                    });
-                    monthlyBillsNeed = monthlyObligationFloors.Bills ?? 0;
-                } catch { return; }
-
-                const now = new Date().toISOString();
-                const goalNeeds = await Promise.all((goals ?? []).filter(goal => !goal.is_shared).map(async goal => {
-                    const amount = computeMonthlyGoalContribution(goal, now);
-                    const from = goal.currency_code?.toUpperCase() || currencyCode;
-                    if (amount === 0 || from === currencyCode) return amount;
-                    const converted = await convertMajorDebt(amount, from, currencyCode);
-                    if (!converted) throw new Error('Goal conversion unavailable');
-                    return converted.converted;
-                }));
-                const monthlyGoalsNeed = goalNeeds.reduce((sum, amount) => sum + amount, 0);
-
-                // Subscriptions already signed up for are a floor, never a cut.
-                // Like obligations above: no proposal when they can't load.
+                // Every bill the plan must leave room for, read the way Build from
+                // spending reads it (lib/budgetInputs): subscriptions (a foreign one
+                // converted), the user's own bills in the home currency, standalone
+                // recurring payments and planned expenses, each counted once. No
+                // proposal when a bill is unreadable or cannot be converted: never
+                // advertise bill coverage the plan cannot check.
+                const now = new Date();
                 let committedMonthly: Record<string, number>;
-                try { committedMonthly = await loadCommittedMonthly(user.id, currencyCode); } catch { return; }
+                let monthlyGoalsNeed: number;
+                try {
+                    const inputs = await loadBudgetBuildInputs(supabase, user.id, {
+                        now,
+                        homeCurrency: currencyCode,
+                        getRate: getExchangeRate,
+                        historyFrom: new Date(now.getTime() - BILL_MATCH_DAYS * 86_400_000),
+                        // A proposal never checks the money now: skip the balance reads.
+                        cash: false,
+                    });
+                    const bills = budgetCommitmentsFromInputs(inputs);
+                    // Unlike a failed read, a bill that cannot be checked is a settled
+                    // fact: a proposal on screen was built without it, so it goes.
+                    if (bills.unresolved.length > 0) { if (active) setProposal(null); return; }
+                    committedMonthly = bills.committedMonthly;
+                    // Personal dated goals, the same rule as Build (shared goals have no confirmed share).
+                    monthlyGoalsNeed = await personalGoalsMonthlyNeed(goals ?? [], currencyCode, now.toISOString(), convertMajorDebt);
+                } catch { return; }
                 if (!active) return;
 
                 // Has the engine flagged a habit shift this month? Colours the reason.
@@ -162,13 +153,11 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     baselines,
                     currentBudgets: currentBudgets ?? {},
                     monthlyIncome,
-                    monthlyBillsNeed,
-                    monthlyObligationFloors,
                     monthlyGoalsNeed,
                     committedMonthly,
                     currencySymbol,
                     currencyCode,
-                    now,
+                    now: now.toISOString(),
                     driftDetected,
                 });
                 if (!active) return;
@@ -220,7 +209,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
         // Each sentence is translated before its amount goes in: a filled-in
         // string never matches a translation.
         const rationale = proposal.reasonParts
-            .map((part) => fillReasonPart(part, translateUiString(part.text)))
+            .map((part) => fillReasonPart(part, translateUiString(part.text), translateUiString))
             .join(' ');
         onApply(proposal.proposedLimits, rationale);
     };
@@ -232,7 +221,10 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 onPress={handleApply}
                 style={[focusedStyles.card, style]}
                 accessibilityRole="button"
-                accessibilityLabel={title}
+                // Everything the card shows, so VoiceOver hears the change count
+                // and the over-income warning too, not the title alone.
+                accessibilityLabel={[title, value, proposal.overIncome ? translateUiString('Your costs are more than your income.') : null]
+                    .filter(Boolean).join('. ')}
                 testID="budget-rebalance-row"
             >
                 <View style={focusedStyles.titleRow}>

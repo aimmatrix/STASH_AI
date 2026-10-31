@@ -12,9 +12,10 @@
 //
 // Pure given its inputs → unit-tested in __tests__/budgetRestructure.test.ts.
 
-import { auditFromCategoryAverages, buildBudgetFromAudit } from './spendingAudit';
+import { auditFromCategoryAverages, buildBudgetFromAudit, commitmentCategoryFromName } from './spendingAudit';
 import { canonicalizeTransactionCategory, foldBudgetLinesToCanonical } from './budgetCategories';
 import { roundMoney } from '../constants/Currencies';
+import { calendarMonthsBetween } from '../utils/calendarDays';
 import type { SpendingForecast } from '../supabase/functions/_shared/spendingForecast';
 
 
@@ -41,13 +42,15 @@ export interface RestructureInput {
     /** Current per-category monthly limits (canonical), 0/absent if unset. */
     currentBudgets: Record<string, number>;
     monthlyIncome: number;
-    /** Bills-category obligations (legacy callers supply their total). */
-    monthlyBillsNeed: number;
-    /** Keep known rent in Housing rather than also reserving it under Bills. */
+    /** @deprecated Bills-category obligations for callers without the shared
+     *  inventory; the dashboard passes every bill in committedMonthly. */
+    monthlyBillsNeed?: number;
+    /** @deprecated As monthlyBillsNeed (rent kept in Housing). */
     monthlyObligationFloors?: Partial<Record<'Housing' | 'Bills', number>>;
     /** Sum of monthly contributions needed to hit deadline goals on time. */
     monthlyGoalsNeed: number;
-    /** Signed-up monthly spending per category (lib/budgetCommitments). */
+    /** Every commitment's monthly amount per category: subscriptions, BNPL,
+     *  the user's own bills, standalone recurring payments (lib/budgetInputs). */
     committedMonthly?: Partial<Record<string, number>>;
     currencySymbol?: string;
     currencyCode?: string;
@@ -77,6 +80,9 @@ export const REBALANCE_REASONS = {
     shifted: 'Your spending has moved away from your budget. This plan fits how you spend now and still covers your bills and goals.',
     spareToSavings: 'Your budget leaves {amount} a month spare. This plan saves it.',
     belowUsual: 'Some limits are below what you usually spend, so you would need to spend less there.',
+    // The builder's own sentence (lib/spendingAudit BUILD_FROM_SPENDING_NOTES.deepCut),
+    // so both screens name a cut deeper than a gradual step the same way.
+    deepCut: 'To fund your goals and savings, {category} drops by {pct}% ({from} → {to}). If that is not realistic, move a goal date or lower a target.',
 } as const;
 
 /** One sentence of the proposal's explanation: a fixed English source, with
@@ -85,11 +91,16 @@ export const REBALANCE_REASONS = {
 export interface ReasonPart {
     text: (typeof REBALANCE_REASONS)[keyof typeof REBALANCE_REASONS];
     tokens?: Record<string, string>;
+    /** Tokens whose values are English sources too (a category name). */
+    sourceTokens?: Record<string, string>;
 }
 
-/** The English sentence, tokens filled. Callers that show it translate `text` first. */
-export function fillReasonPart(part: ReasonPart, text: string = part.text): string {
-    return Object.entries(part.tokens ?? {}).reduce((s, [token, value]) => s.split(token).join(value), text);
+/** The English sentence, tokens filled. Callers that show it translate `text`
+ *  first, and pass the same `translate` for source tokens. */
+export function fillReasonPart(part: ReasonPart, text: string = part.text, translate: (source: string) => string = (s) => s): string {
+    const tokens: Record<string, string> = { ...(part.tokens ?? {}) };
+    for (const [token, source] of Object.entries(part.sourceTokens ?? {})) tokens[token] = translate(source);
+    return Object.entries(tokens).reduce((s, [token, value]) => s.split(token).join(value), text);
 }
 
 export interface RestructureProposal {
@@ -109,9 +120,9 @@ export interface RestructureProposal {
     goalsCovered: boolean;
 }
 
-/** Obligation rows have no category; classify only clearly named housing. */
+/** Obligation rows have no category: the one rule Build uses too. */
 export function obligationBudgetCategory(name: string | null | undefined): 'Housing' | 'Bills' {
-    return /\b(rent|mortgage)\b/i.test(name ?? '') ? 'Housing' : 'Bills';
+    return commitmentCategoryFromName(name);
 }
 
 /** Monthly amount needed to hit a goal by its target_date (0 if no deadline / overdue). */
@@ -121,19 +132,17 @@ export function computeMonthlyGoalContribution(goal: GoalLite, nowIso: string): 
     const target = new Date(goal.target_date);
     if (Number.isNaN(now.getTime()) || Number.isNaN(target.getTime())) return 0;
     // Fractional months retain same-month deadlines instead of treating an
-    // urgent goal as needing zero. Compare calendar dates, not clock hours.
+    // urgent goal as needing zero. Compare calendar dates (UTC), not clock hours.
     const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     if (target <= start) return 0;
-    let months = (target.getUTCFullYear() - start.getUTCFullYear()) * 12 + target.getUTCMonth() - start.getUTCMonth();
-    const anchor = (offset: number) => {
-        const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + offset + 1, 0)).getUTCDate();
-        return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + offset, Math.min(start.getUTCDate(), lastDay)));
-    };
-    if (anchor(months) > target) months--;
-    const lower = anchor(months).getTime();
-    const fraction = (target.getTime() - lower) / (anchor(months + 1).getTime() - lower);
+    const months = calendarMonthsBetween(
+        { year: start.getUTCFullYear(), month: start.getUTCMonth(), day: start.getUTCDate() },
+        { year: target.getUTCFullYear(), month: target.getUTCMonth(), day: target.getUTCDate() },
+    );
     const remaining = Math.max(0, (goal.target_amount || 0) - (goal.current_amount || 0));
-    return remaining / (months + fraction);
+    // A deadline inside a month needs what is left this month, not that amount
+    // scaled up to a month (£600 due in 10 days read as £1,860 a month).
+    return remaining / Math.max(1, months);
 }
 
 /** Sum monthly contributions across all deadline goals. */
@@ -189,7 +198,7 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     const currencyCode = input.currencyCode || 'GBP';
     const round = (n: number): number => Number.isFinite(n) ? Math.max(0, roundMoney(n, currencyCode)) : 0;
     const income = Math.max(0, input.monthlyIncome || 0);
-    const billsNeed = Math.max(0, input.monthlyBillsNeed || 0);
+    const billsNeed = Math.max(0, Number(input.monthlyBillsNeed) || 0);
     const goalsNeed = Math.max(0, input.monthlyGoalsNeed || 0);
 
     const now = new Date(input.now ?? Date.now());
@@ -234,7 +243,13 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
         currentBudgets: input.currentBudgets,
         monthlyBillsNeed: billsNeed,
         monthlyObligationFloors: input.monthlyObligationFloors,
-        monthlyGoalsNeed: Math.min(goalsNeed, income * 0.25),
+        // The same goal policy as Build from spending (review 2026-10-30): a dated
+        // goal is a promise funded from flexible money, essentials are never cut
+        // for it, a cut deeper than a gradual step is named, and what does not fit
+        // is reported (goalsShort). It used to be capped at 25% of income here only.
+        monthlyGoalsNeed: goalsNeed,
+        // Learned baselines already contain past bill payments, so commitments
+        // stay floors under them here (Build matches payments and adds instead).
         committedMonthly: input.committedMonthly,
         keepSavedLimits: true,
     });
@@ -271,10 +286,13 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     const materialChange = totalAbsDelta >= Math.max(income * 0.12, 60);
 
     const affordable = income > 0 && spendableTotal + proposedSavings <= income + 0.01;
-    const obligationFloors = {
+    const obligationFloors: Record<string, number> = {
         Housing: Math.max(0, input.monthlyObligationFloors?.Housing || 0),
         Bills: Math.max(billsNeed, input.monthlyObligationFloors?.Bills || 0),
     };
+    for (const [category, amount] of Object.entries(input.committedMonthly ?? {})) {
+        obligationFloors[category] = Math.max(obligationFloors[category] ?? 0, Math.max(0, Number(amount) || 0));
+    }
     const billsCovered = affordable && Object.entries(obligationFloors)
         .every(([category, amount]) => (proposed[category] ?? 0) + 0.01 >= amount);
     const goalsCovered = affordable && proposedSavings + 0.01 >= goalsNeed;
@@ -333,6 +351,9 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
         if ([...expectedByCategory].some(([category, expected]) => category !== 'Savings' && expected > (proposed[category] ?? 0) + 0.01)) {
             reasonParts.push({ text: REBALANCE_REASONS.belowUsual });
         }
+        // A cut deeper than a gradual step is named, as Build names it.
+        const deep = budget.adviceParts.find(part => part.text === REBALANCE_REASONS.deepCut);
+        if (deep) reasonParts.push({ text: REBALANCE_REASONS.deepCut, tokens: deep.tokens, sourceTokens: deep.sourceTokens });
     }
     const reason = reasonParts.map(part => fillReasonPart(part)).join(' ');
 

@@ -4,11 +4,10 @@ import { BudgetRebalanceCard } from '../components/BudgetRebalanceCard';
 import { buildRestructureProposal, REBALANCE_REASONS } from '../lib/budgetRestructure';
 import { Analytics } from '../lib/analytics';
 
-const mockRpc = jest.fn();
+const mockLoadInputs = jest.fn();
 const mockFetchPersonality = jest.fn();
 const mockFetchDrift = jest.fn();
 const mockConvert = jest.fn();
-const mockLoadCommitted = jest.fn();
 let mockCurrencyCode = 'GBP';
 let mockUserId = 'budget-user';
 let mockFocused = true;
@@ -36,12 +35,21 @@ function setDashboardFocus(focused: boolean) {
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: mockUserId } }) }));
 jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => ({ viewerIsPro: true }) }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencyCode: mockCurrencyCode }) }));
-jest.mock('../lib/supabase', () => ({ supabase: { rpc: (...args: unknown[]) => mockRpc(...args) } }));
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(), getCalendarsAsync: jest.fn(), getEventsAsync: jest.fn(), EntityTypes: { EVENT: 'event' },
+}));
+jest.mock('../lib/supabase', () => ({ supabase: {} }));
+jest.mock('../lib/exchangeRates', () => ({ getExchangeRate: jest.fn(async () => null) }));
+// Every bill comes from the shared loader (lib/budgetInputs); the real
+// budgetCommitmentsFromInputs turns what it loads into monthly amounts.
+jest.mock('../lib/budgetInputs', () => ({
+    ...jest.requireActual('../lib/budgetInputs'),
+    loadBudgetBuildInputs: (...args: unknown[]) => mockLoadInputs(...args),
+}));
 jest.mock('../lib/financialPersonality', () => ({
     fetchFinancialPersonality: (...args: unknown[]) => mockFetchPersonality(...args),
     fetchPersonalityDrift: (...args: unknown[]) => mockFetchDrift(...args),
 }));
-jest.mock('../lib/budgetCommitments', () => ({ loadCommittedMonthly: (...args: unknown[]) => mockLoadCommitted(...args) }));
 jest.mock('../lib/splitBillConversion', () => ({ convertMajorDebt: (...args: unknown[]) => mockConvert(...args) }));
 jest.mock('../lib/budgetRestructure', () => {
     const actual = jest.requireActual('../lib/budgetRestructure');
@@ -74,13 +82,43 @@ const baselines = [
 ];
 const defaultProps = { currentBudgets: {}, monthlyIncome: 4000, goals: [], currencySymbol: '£', onApply: jest.fn() };
 
+const inDays = (days: number) => {
+    const d = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+/** A tracked GBP subscription: £132.40 a month in Subscriptions. */
+const PHONE_PLAN = { id: 'sub-1', name: 'Phone plan', merchant: 'Phone plan', amount: 132.4, cycle: 'monthly', category: 'Subscriptions',
+    next_billing_date: inDays(10), is_active: true, is_sample: false, currency_code: null };
+/** What lib/budgetInputs would load: the bills, no history, no balance. */
+function billsLoaded(over: {
+    obligations?: { id: string; name: string; total_amount: number; frequency?: string; next_due_date?: string; currency_code?: string }[];
+    subscriptions?: Record<string, unknown>[];
+    rates?: [string, number][];
+} = {}) {
+    return (_client: unknown, _userId: string, opts: { homeCurrency: string; now: Date }) => Promise.resolve({
+        now: opts.now,
+        homeCurrency: opts.homeCurrency,
+        transactions: [],
+        historyStart: opts.now.toISOString(),
+        subscriptions: over.subscriptions ?? [PHONE_PLAN],
+        sources: {
+            recurring: [],
+            obligations: (over.obligations ?? []).map(o => ({ frequency: 'monthly', next_due_date: inDays(12), is_active: true, ...o })),
+            pots: [],
+            planned: [],
+        },
+        rates: new Map(over.rates ?? []),
+        ratesCheckedAt: null,
+        cash: null,
+        payday: null,
+    });
+}
+
 beforeEach(() => {
     jest.clearAllMocks();
-    mockLoadCommitted.mockReset();
-    mockLoadCommitted.mockResolvedValue({ Subscriptions: 132.4 });
     // clearAllMocks keeps *Once queues; drop any a failing test left unconsumed
     // so one failure can't cascade into the next test.
-    [mockRpc, mockFetchPersonality, mockFetchDrift, mockConvert].forEach(mock => mock.mockReset());
+    [mockLoadInputs, mockFetchPersonality, mockFetchDrift, mockConvert].forEach(mock => mock.mockReset());
     build.mockReset().mockImplementation(realBuild);
     mockCurrencyCode = 'GBP';
     mockUserId = 'budget-user';
@@ -88,7 +126,7 @@ beforeEach(() => {
     mockSnoozeUntil = 0;
     mockFetchPersonality.mockResolvedValue({ baselines });
     mockFetchDrift.mockResolvedValue([]);
-    mockRpc.mockResolvedValue({ data: { obligations: [] }, error: null });
+    mockLoadInputs.mockImplementation(billsLoaded());
     mockConvert.mockResolvedValue(null);
 });
 afterEach(() => {
@@ -112,51 +150,49 @@ it('passes complete-month sample counts and the selected currency into the real 
     expect(build.mock.results[0].value.proposedLimits.Food).toBeLessThan(900);
 });
 
-it('converts each obligation and reserves rent in Housing separately from Bills before applying', async () => {
-    mockRpc.mockResolvedValue({ data: { total_monthly_needed: 999999, obligations: [
-        { name: 'Apartment rent', monthly_needed: 1200, currency_code: 'usd' },
-        { name: 'Electricity', monthly_needed: 80, currency_code: 'GBP' },
-        { name: 'Phone', monthly_needed: 100, currency_code: 'EUR' },
-    ] }, error: null });
-    mockConvert.mockImplementation(async (amount: number, from: string, to: string) => {
-        if (to !== 'GBP') return null;
-        return { converted: from === 'USD' ? amount * 0.8 : amount * 0.9 };
-    });
+it('reserves every bill from the shared inventory: rent in Housing, the rest and a converted foreign bill in Bills', async () => {
+    mockLoadInputs.mockImplementation(billsLoaded({
+        // Obligation amounts are read in the home currency whatever their tag
+        // (the currency switch rescales them and keeps the tag): no conversion.
+        obligations: [
+            { id: 'o1', name: 'Apartment rent', total_amount: 960, currency_code: 'USD' },
+            { id: 'o2', name: 'Electricity', total_amount: 80, currency_code: 'GBP' },
+        ],
+        // A store-billed subscription in EUR is converted with the loaded rate.
+        subscriptions: [{ ...PHONE_PLAN, id: 'sub-eur', name: 'Phone', merchant: 'Phone', amount: 100, category: 'Bills', currency_code: 'EUR' }],
+        rates: [['EUR', 0.9]],
+    }));
     const onApply = jest.fn();
     const ui = render(<BudgetRebalanceCard {...defaultProps} onApply={onApply} />);
     await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
-    expect(mockRpc).toHaveBeenCalledWith('calculate_monthly_obligation_need', { p_user_id: 'budget-user' });
-    expect(mockConvert).toHaveBeenCalledTimes(2);
-    expect(mockConvert).toHaveBeenCalledWith(1200, 'USD', 'GBP');
-    expect(mockConvert).toHaveBeenCalledWith(100, 'EUR', 'GBP');
-    expect(build.mock.calls[0][0]).toMatchObject({ monthlyBillsNeed: 170, monthlyObligationFloors: { Housing: 960, Bills: 170 } });
+    expect(mockLoadInputs).toHaveBeenCalledWith(expect.anything(), 'budget-user', expect.objectContaining({ homeCurrency: 'GBP' }));
+    expect(build.mock.calls[0][0].committedMonthly).toEqual({ Housing: 960, Bills: 170 });
+    expect(build.mock.calls[0][0]).not.toHaveProperty('monthlyObligationFloors');
     fireEvent.press(ui.getByTestId('budget-rebalance-row'));
     expect(onApply).toHaveBeenCalledTimes(1);
     const [limits] = onApply.mock.calls[0];
     expect(limits.Housing).toBeGreaterThanOrEqual(960);
-    expect(limits.Bills).toBe(170); // Rent must not also become a Bills floor.
+    expect(limits.Bills).toBeGreaterThanOrEqual(170); // £80 bill + £90 converted, added, not the larger of the two.
     expect(Object.values(limits).reduce((sum: number, value) => sum + Number(value), 0)).toBeLessThanOrEqual(4000);
 });
 
-it('rebuilds the proposal and converts obligations again when the account currency changes', async () => {
-    mockRpc.mockResolvedValue({ data: { obligations: [{ name: 'Mortgage', monthly_needed: 1000, currency_code: 'GBP' }] }, error: null });
-    mockConvert.mockResolvedValue({ converted: 1250 });
+it('rebuilds the proposal with the new home currency when the account currency changes', async () => {
+    mockLoadInputs.mockImplementation(billsLoaded({ obligations: [{ id: 'o1', name: 'Mortgage', total_amount: 1000, currency_code: 'GBP' }] }));
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
     await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
-    expect(build.mock.calls[0][0]).toMatchObject({ currencyCode: 'GBP', monthlyBillsNeed: 0, monthlyObligationFloors: { Housing: 1000 } });
-    expect(mockConvert).not.toHaveBeenCalled();
+    expect(build.mock.calls[0][0]).toMatchObject({ currencyCode: 'GBP', committedMonthly: { Housing: 1000 } });
     mockCurrencyCode = 'USD';
     ui.rerender(<BudgetRebalanceCard {...defaultProps} currencySymbol="$" />);
     await waitFor(() => expect(build).toHaveBeenCalledTimes(2));
-    expect(mockConvert).toHaveBeenCalledWith(1000, 'GBP', 'USD');
-    expect(build.mock.calls[1][0]).toMatchObject({ currencyCode: 'USD', currencySymbol: '$', monthlyBillsNeed: 0, monthlyObligationFloors: { Housing: 1250 } });
+    expect(mockLoadInputs).toHaveBeenLastCalledWith(expect.anything(), 'budget-user', expect.objectContaining({ homeCurrency: 'USD' }));
+    // Converted once by the switch itself; read as stored, never converted again.
+    expect(build.mock.calls[1][0]).toMatchObject({ currencyCode: 'USD', currencySymbol: '$', committedMonthly: { Housing: 1000 } });
 });
 
-it('does not promise bill coverage when an obligation cannot be converted', async () => {
-    mockRpc.mockResolvedValue({ data: { obligations: [{ name: 'Rent', monthly_needed: 1200, currency_code: 'USD' }] }, error: null });
-    mockConvert.mockResolvedValue(null);
+it('does not promise bill coverage when a foreign bill has no exchange rate', async () => {
+    mockLoadInputs.mockImplementation(billsLoaded({ subscriptions: [{ ...PHONE_PLAN, currency_code: 'USD' }] }));
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(mockConvert).toHaveBeenCalledWith(1200, 'USD', 'GBP'));
+    await waitFor(() => expect(mockLoadInputs).toHaveBeenCalled());
     await act(async () => {});
     expect(build).not.toHaveBeenCalled();
     expect(ui.queryByTestId('budget-rebalance-row')).toBeNull();
@@ -189,7 +225,7 @@ it('does not claim to cover bills when forecast essentials exceed income', async
     mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 450, sample_count: 3,
         forecast: { target_month: targetMonth, expected_amount: 750, lower_amount: 650, upper_amount: 850,
             method: 'trend', confidence: 'medium', sample_months: 3, backtest_mae: null } }] });
-    mockRpc.mockResolvedValue({ data: { obligations: [{ name: 'Rent', monthly_needed: 1000, currency_code: 'GBP' }] }, error: null });
+    mockLoadInputs.mockImplementation(billsLoaded({ subscriptions: [], obligations: [{ id: 'o1', name: 'Rent', total_amount: 1000 }] }));
     const onApply = jest.fn();
     const ui = render(<BudgetRebalanceCard {...defaultProps} monthlyIncome={1200} onApply={onApply} />);
     await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
@@ -238,7 +274,7 @@ it('ignores a delayed backend forecast after the dashboard loses focus', async (
     setDashboardFocus(false);
     await act(async () => { resolveFetch({ baselines }); });
     expect(ui.queryByTestId('budget-rebalance-row')).toBeNull();
-    expect(mockRpc).not.toHaveBeenCalled();
+    expect(mockLoadInputs).not.toHaveBeenCalled();
     expect(build).not.toHaveBeenCalled();
 });
 
@@ -312,10 +348,7 @@ it('keeps a visible card on screen while a focus refresh is loading, then update
 // cannot read it again leaves the card alone rather than blinking it out.
 it.each([
     ['the personality read fails', () => { mockFetchPersonality.mockResolvedValueOnce(null); }],
-    ['obligations cannot load', () => { mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'offline' } }); }],
-    ['an obligation cannot be converted', () => {
-        mockRpc.mockResolvedValueOnce({ data: { obligations: [{ name: 'Rent', monthly_needed: 1200, currency_code: 'USD' }] }, error: null });
-    }],
+    ['bills cannot load', () => { mockLoadInputs.mockRejectedValueOnce(new Error('offline')); }],
 ])('keeps the card when a focus refresh finds %s', async (_case, prepareRefresh) => {
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
     await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
@@ -330,6 +363,11 @@ it.each([
 it.each([
     ['no spending baselines', () => { mockFetchPersonality.mockResolvedValueOnce({ baselines: [] }); }],
     ['the budget now fits', () => { build.mockReturnValueOnce({ ...build.mock.results[0].value, warranted: false }); }],
+    // Not a failed read but a settled fact: the proposal on screen was built
+    // without that bill, so it must not stay up claiming bills are covered.
+    ['a bill that cannot be converted', () => {
+        mockLoadInputs.mockImplementationOnce(billsLoaded({ subscriptions: [{ ...PHONE_PLAN, currency_code: 'USD' }] }));
+    }],
 ])('hides the card when a focus refresh settles on %s', async (_case, prepareRefresh) => {
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
     await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
@@ -345,7 +383,7 @@ it.each([
 // account's proposal to another, or reserve the wrong amount for goals.
 it.each([
     ['the signed-in user', () => { mockUserId = 'other-user'; return {}; },
-        () => expect(mockRpc).toHaveBeenLastCalledWith('calculate_monthly_obligation_need', { p_user_id: 'other-user' })],
+        () => expect(mockLoadInputs).toHaveBeenLastCalledWith(expect.anything(), 'other-user', expect.anything())],
     ['the budget', () => ({ currentBudgets: { Food: 300 } }),
         () => expect(build.mock.calls[1][0].currentBudgets).toEqual({ Food: 300 })],
     ['the goals', () => ({ goals: [{ target_amount: 1200, current_amount: 0, currency_code: 'GBP',
@@ -426,15 +464,15 @@ it('passes signed-up subscriptions into the engine as a floor', async () => {
     mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 900, sample_count: 3 }] });
     render(<BudgetRebalanceCard {...defaultProps} />);
     await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
-    expect(mockLoadCommitted).toHaveBeenCalledWith('budget-user', expect.any(String));
+    expect(mockLoadInputs).toHaveBeenCalledWith(expect.anything(), 'budget-user', expect.objectContaining({ homeCurrency: 'GBP' }));
     expect(build.mock.calls[0][0].committedMonthly).toEqual({ Subscriptions: 132.4 });
 });
 
 it('proposes nothing when subscriptions cannot load', async () => {
     mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 900, sample_count: 3 }] });
-    mockLoadCommitted.mockRejectedValue(new Error('offline'));
+    mockLoadInputs.mockRejectedValue(new Error('offline'));
     render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(mockLoadCommitted).toHaveBeenCalled());
+    await waitFor(() => expect(mockLoadInputs).toHaveBeenCalled());
     await act(async () => { await Promise.resolve(); });
     expect(build).not.toHaveBeenCalled();
 });

@@ -1,0 +1,300 @@
+# Build from spending: implementation handoff
+
+**30 October 2026 · implements [the review and proposal](build-from-spending-review-and-proposal-2026-10-30.md)**
+
+## Where the work is
+
+| | |
+| --- | --- |
+| Worktree | `/Users/ammad/Downloads/Projects/stash-wt-build-spending` |
+| Branch | `feat/build-from-spending-commitments` |
+| Base | `origin/main` at `b5a7e788` (fetched 30 Oct; no newer branch touches these files) |
+| State | **Implemented, stress-tested by seven agents (see "Stress test"), code-reviewed (see "Code review") and fixed. Not committed, not pushed, no OTA, no backend deploy, no production data touched.** |
+
+The shared primary checkout (`STASH_AI-main`, `feat/monthly-paid-intro-399`, with its own uncommitted work) was not changed except for a copy of this handoff next to the review. Its `node_modules` is not used: the worktree's `node_modules` is a symlink to `stash-wt-ota-weekly`'s install, which matches the same commit and lockfile.
+
+## Findings checked against the source
+
+All six findings were confirmed at `b5a7e788`. None had been fixed on `main` since the review. Where the fix differs from the proposal, the reason is below.
+
+| Finding | Confirmed in source | Notes on the fix |
+| --- | --- | --- |
+| 1. Incomplete commitments | Yes. The editor read `calculate_monthly_obligation_need` plus a subscriptions-only loader (`lib/budgetCommitments.ts`); foreign subscriptions were dropped from the floor. The editor converted the RPC's `monthly_needed` by each obligation's `currency_code`, while Convert (`context/CurrencyContext.tsx`) rescales `total_amount` and keeps that tag, so a switched account converted twice. | As proposed. The RPC is no longer used by the budget editor or the rebalance card. `useObligations` still uses it and is unchanged. |
+| 2. Max-of-floors reconciliation | Yes (`buildBudgetFromAudit` took the larger of spending, the obligation floors and the subscription floors). | As proposed, plus exact cross-table duplicates now count once in the shared inventory (see "Compatibility"). |
+| 3. Goal takes unlogged Food | Yes (`needsFlex`). | Saved essential limits never give way to goals, savings or income. Over income, the plan reports the gap instead. |
+| 4. Confidence measures activity | Yes. Empty months after the first record were £0 samples; a lone £1,000 Housing payment became £83.33. | Housing as proposed. **Bills differs:** a lone large Bills payment is still spread over a year, because the owner's 29 Sep rule says one big Bills entry must not become a monthly floor (`budgetBuildRespectsSavedPlan.test.ts`). It is now listed for the user to confirm. |
+| 5. Monthly averages vs dates | Yes. | As proposed: a monthly plan plus a separate before-payday check. The obligations RPC's due-date catch-up rule now applies to every irregular bill, net of its pot, but only to occurrences after payday. |
+| 6. Income, history, goal policy | Yes. Build passed the full goal need, while Rebalance capped it at 25% of income. History started at account creation. | The profile has no column recording when income was confirmed, so the UI shows the income source but no confirmation date. **JPY is not an app currency:** `SUPPORTED_CURRENCIES` has none, and `currencyFractionDigits` gives every currency 2 decimal places except OMR. The JPY check therefore does not apply; OMR (3 decimal places) is tested. |
+
+## What changed
+
+**Shared input service: `lib/budgetInputs.ts` (new).** `loadBudgetBuildInputs` reads the following in parallel:
+- Profile: payday fields and wallet.
+- Subscriptions: the safe-to-spend filter plus `category`.
+- Bank accounts.
+- The four inventory tables, through `fetchCommitmentSources`.
+- Twelve calendar months of spending, with no sign-up cutoff and with sample rows, foreign linked rows and unreviewed linked rows removed.
+- Exchange rates for foreign currencies only.
+
+A failed read of a bill table, the subscriptions or the history rejects. A failed read of the profile or balance means "unknown". Pure helpers:
+- `collectCommitments`: the inventory plus subscriptions, with each unconvertible or undated bill named.
+- `matchCommitmentCharges`: links past payments to bills, in a fixed order (largest bill first, payees by key), so the result never depends on row order. A payee is one merchant across all categories.
+  - **By name:** the payee shares a word with the bill and is paid like a bill (no more of the cadence's payments in a month than allowed, a quarter of months may have one extra) within 25% of the amount. A payee holding the bill's whole name matches in any category. One whose name is only part of the bill's ("PureGym" for "PureGym membership") matches in any category only at one steady price. A partial overlap ("Home Bargains" for "Home insurance") matches only where bills are filed: Housing, Bills, Subscriptions, the bill's own category, or Other.
+  - **By amount:** the only such payee within 2% of the amount, paid like the bill. Its payments within 25% are then the bill's too (a price rise). Several candidates produce "possible". Weekly and fortnightly bills are allowed a week's worth of payments a month.
+  - **Previous payee:** for a matched bill, a regular payee in the same category at roughly its amount whose payments all stopped before the bill's own began (a new landlord, a new supplier) is the payee it replaced. Its payments are taken out too and listed in "Check before saving".
+- `planCommitments`: assigns each bill a category and a monthly amount.
+- `budgetCommitmentsFromInputs`: what Build and Rebalance both start from.
+- `personalGoalsMonthlyNeed`.
+- `buildPaymentWindow`: what is due before payday.
+
+**Planner: `lib/budgetPlan.ts` + `lib/budgetPlanNotes.ts` (new).** `planBudgetFromSpending` is pure and deterministic. It turns loaded inputs into:
+- limits, with a reason for each;
+- things to check before saving;
+- one line about money before payday;
+- the "How this was worked out" detail;
+- a status of `ready`, `over_income`, `need_more_history` or `no_history`;
+- `validated` (false while any required bill is unresolved, which removes every "fits" or "spare" claim).
+
+**`lib/spendingAudit.ts`.**
+- `auditSpending` changes:
+  - `commitmentChargeIds`: matched bill payments leave category spending. A month holding only such payments is **unknown** for everyday spending, not a logged month of £0 (changed in the stress test). Refunds up to the size of a bill payment are the bill's and are not netted against other spending; a bigger refund from the same payee is an ordinary refund.
+  - Months with no records at all are unknown, not £0.
+  - `coverage`: window, observed and unknown months, last record, and stale after 45 days.
+  - Confidence requires recent records and at least 75% month coverage for "high"; stale history is always low.
+  - `incomeBasis`: a month observed with no income counts as £0, so irregular income is averaged over every observed month. Income is "regular" only when paid in at least 75% of observed months **and** steady (the typical month at least 80% of the average month); otherwise it is averaged and labelled irregular.
+  - `provisionalCharges`: a lone large Housing payment stays monthly; a lone large Bills payment is spread over a year and flagged.
+- `buildBudgetFromAudit` changes:
+  - `commitmentsSeparateFromSpending`: commitments add to spending rather than acting as floors.
+  - Needs never give way.
+  - `savingsAimPct`. A Savings limit the person set replaces the 15% aim, lower or higher.
+  - Two new notes: one names a cut deeper than 25% made to fund a goal, the other explains the 15% savings aim.
+  - `commitmentCategoryFromName` is now the one category rule; Rebalance's `obligationBudgetCategory` delegates to it.
+  - Currency-correct rounding.
+
+**`lib/commitmentInventory.ts` (shared with safe-to-spend).**
+- An exact copy of a bill across the user's own tables (obligation, standalone recurring row, planned one-off) is reserved once. The new exclusion reason is `duplicate_commitment`.
+- Conversions and pot allocations round in the home currency's minor unit, so OMR keeps baisa.
+
+**`lib/budgetRestructure.ts`.** Rebalance passes the full personal goal need (the 25%-of-income cap is gone). Bill coverage is checked against every commitment. The legacy obligation options are marked deprecated.
+
+**`components/EditBudgetModal.tsx`.**
+- Loading and planning:
+  - Loads through `loadBudgetBuildInputs` and plans with `planBudgetFromSpending`.
+  - Loading shows "Checking your spending, bills and balances…" with **Cancel**, and the draft is kept.
+  - Offline, suggestions are disabled with a one-line explanation; manual entry still works.
+  - A suggestion older than 10 minutes, or built from an older saved plan or income, is rebuilt before it can fill the form.
+- Preview:
+  - Each changed line shows *current → suggested* and a reason.
+  - Shows the before-payday line, including the balance used.
+  - Lists **Check before saving** items, with **Try again** when an exchange rate or read failed.
+  - Shows the builder's note.
+  - Adds a **How this was worked out** disclosure listing income, every bill (monthly amount and next or last date), matched payments, month coverage, balance and exchange rates.
+  - With no changes, the heading reads "No changes suggested from the information available."
+- Over income: lists the essentials and bills that make up the gap.
+- Hierarchy: **Save budget** stays the only filled button. **Use these limits** stays outlined and does not save.
+
+**`components/BudgetRebalanceCard.tsx`.** Reads bills through the same loader and helpers, using 92 days of history only to give each bill the category its past payments use. It shows nothing when a bill is unresolved or a read fails.
+
+**Deleted:** `lib/budgetCommitments.ts`, the subscriptions-only loader.
+
+**i18n.** 46 new English sources, each translated into ar, de, fr, es, it, nl and tr (`constants/i18n/budgetNotesStrings.ts`). Placeholders are checked. The German text uses informal "du", which passes `i18nInformalRegister`. The retired string "Your limits already match your spending." was removed.
+
+**Website bundle.** `marketing-site/js/money-score.js` was regenerated with `node scripts/site/build-site-bundles.js`, because the site bundles `lib/spendingAudit` and `siteBundles.test.ts` checks parity. **The website was not deployed.**
+
+## Stress test (30 Oct, seven Sonnet agents)
+
+Seven agents each wrote an adversarial Jest suite in `__tests__/stress/`, asserting the review's intent rather than the current output. Between them they used several hundred seeded random cases per area, and the date suites were run in UTC and Europe/London. They found 114 failing cases (about 60 distinct issues). Each one was checked against the code. Real bugs were fixed. Tests that pinned old behaviour, or assumed a rule the code deliberately does not follow, were rewritten, with the reason in the test.
+
+| Suite | Area | Tests |
+| --- | --- | --- |
+| `commitmentReconcile.stress.test.ts` | Bill list: duplicates, Stash Pro, BNPL, cadences, pots, currency, bad rows, scale | 260 |
+| `chargeMatching.stress.test.ts` | Past payments ↔ bills, refunds, the loader, 36k-row histories | 137 |
+| `spendingEvidence.stress.test.ts` | Coverage, staleness, income, spikes, dates (UTC and London) | 144 |
+| `budgetBuilder.stress.test.ts` | Essentials, goals, savings, cuts, rounding, Build vs Rebalance | 144 |
+| `paymentWindow.stress.test.ts` | Payday window, pots, renewals, BNPL, shortfalls (UTC and London) | 155 |
+| `budgetPersonas.stress.test.ts` | Ten realistic UK users end to end through the loader and planner | 94 |
+| `buildFromSpendingUi.stress.test.tsx` | Editor and Rebalance card: taps, cancel, drafts, offline, stale, a11y | 128 |
+
+### Fixed
+
+**Money figures (high).**
+- A one-word overlap no longer matches the wrong payee. Tesco groceries were taken as "Tesco Mobile", and Home Bargains shopping as "Home insurance".
+- A landlord filed under two categories is one payee, so Housing is not £1,800 for £900 rent.
+- Rent paid to a person and filed under Other is matched by amount and listed to check, so it is not counted in Housing and in Other.
+- A moved flat or a switched supplier (old payee stopped before the new one started) is not counted on top of the new bill. Before, a £2,400 earner was told they were over income.
+- Imported statement rows (`source = 'statement_import'`) no longer make an unset wallet a known £0. That had produced a false "Short by…".
+- A student's loan instalments count: varied income is averaged, not reduced to its median month.
+- A goal due within weeks needs what is left (£600), not that amount scaled up to a month (£1,860). This matters now that Rebalance has no cap.
+
+**Reconciliation and data (medium).**
+- Renamed copies across tables ("Rent" and "Rent (flat)", same amount, cadence and date) are one bill.
+- Non-Latin names ("الإيجار") and symbol-only names ("🏠") are recognised as copies.
+- Cadence spellings with spaces are read.
+- A one-penny difference means a different bill, without float noise.
+- An undated active subscription is named under "Check before saving" and no longer silently drops a dated manual copy of itself.
+- A planned expense still tagged with another currency is named instead of vanishing.
+- A Savings-category subscription no longer blocks validation.
+- OMR pot allocations keep baisa in safe-to-spend and the plan week.
+
+**Evidence and planner (medium).**
+- Months holding only bill payments are unknown, not £0 of everyday spending.
+- A failed profile read makes the money now unknown.
+- An irregular earner's leftover pay day is not a payday.
+- A bills-only plan no longer claims the spending fits, money is spare, or "about £0 for essentials".
+- An over-income plan lists every line that makes up the gap (essentials and committed bills), and still shows a before-payday shortfall.
+- No-history plans can still warn about a bill before payday.
+- An overdraft shows as "-£120", not £0.
+
+**Builder rules (medium).**
+- A Savings limit the person set replaces the 15% aim.
+- "Kept the limits you set" is not shown when Savings changed.
+- A lowered Savings line or saved limit says "Lower than the £X you set…" instead of "below your usual spending".
+- Cuts just over 25% are named, and Rebalance names them too.
+- Saving a bills-only plan no longer bypasses the thin-history gate.
+- "Current account fee" and "Parents allowance" are Bills, not Housing.
+- A yearly bill due today plans £100, not £100.08, now that calendar months are used.
+- A finite plan's end date is its real last payment, even past a year.
+
+**Text and dates (low).**
+- Money in sentences keeps its pennies ("£86.20").
+- The rate and stale dates use the person's own day.
+- A payment with no payee names its date.
+- A catch-up amount says what it is for ("…so the £1,150 still to pay is ready by 4 Jan").
+- Duplicate row ids count once.
+- An empty merchant falls back to the description.
+- Months with a non-UTC offset are bucketed by instant.
+- `constructor` and `__proto__` category names are Other.
+- No `Math.min(...rows)` stack overflow.
+- Tie order no longer depends on input order.
+- Refund allocation is indexed by payee, so a full plan over 36k rows with 5–8% refunds takes under a second.
+
+**Editor and card.**
+- A value typed while suggestions load is what the plan keeps, so no unexplained line appears and Use cannot revert it.
+- The preview's Try again is disabled offline, with the offline line.
+- The over-income card's screen-reader label includes its list.
+- "Suggestions added" is announced on iOS and is a live region on Android.
+- The focused Rebalance card's label includes the change count and the over-income warning.
+
+### Accepted and pinned
+
+Each of these has a passing test that pins the current behaviour.
+- **Two-month mean.** A one-off £900 laptop in a two-month Shopping history averages to £510, a pre-existing rule. A wider spike rule would also catch two months of rent. Marking it one-off fixes it, and three months use the median.
+- **No regular records.** The coverage window stays the configured 12 months, because the one-off reserve spreads over it.
+- **Penny rounding.** One penny can differ under a different row order. The loader always orders by date and then id.
+- **Payday bills.** A bill due on payday belongs to the next window (inventory rule R1).
+
+## Code review (30 Oct, after the stress test)
+
+An extra-high-effort review of the whole diff found 14 issues. All 14 are fixed, and each has a regression test (`__tests__/buildFromSpendingReviewFixes.test.ts`, plus updated card, loader and stress tests).
+
+| # | Finding | Fix |
+| --- | --- | --- |
+| 1 | The editor dropped the payday warning for plans that do not fit income or have no history. | Kept in the advice card, shown in amber and read out by screen readers. |
+| 2 | The Rebalance card kept an old proposal on screen when a refresh found a bill it could not check. | The proposal is cleared. A failed read still leaves it alone. |
+| 3 | The undated-subscription and foreign planned-expense fixes were Build-only; safe-to-spend still lost those bills. | Moved into the shared `reconcileCommitments` (see "Compatibility"). |
+| 4 | A history over 100,000 rows was cut off silently, losing the newest rows. | Read newest first: a cut drops the oldest rows, and the audit starts where the read stopped. |
+| 5 | A partial-name payee after a price rise ("PureGym" £30 then £33) was not matched, so the gym counted twice. | Accepted at one price at a time: one change per six payments, four payments minimum. |
+| 6 | The previous-payee rule could take a stopped transfer filed under Other as the old landlord. | Only for bills matched in Housing, Bills or Subscriptions, and never a payee another bill could be. |
+| 7 | "Car rental" was filed under Housing. | Car, van, vehicle, bike, scooter, equipment, tool and TV names are Bills. |
+| 8 | A one-off saved toward over several months read "this month, last payment". | The saving sentence comes first. |
+| 9 | Editing a goal did not make a waiting suggestion stale. | The editor's staleness check now includes each goal's amount, date, currency and shared flag. |
+| 10 | The deep-cut note blamed goals for the part of a cut that only fitted income. | Measured from the line after fitting income, so the percentage and the amounts describe the same cut. |
+| 11 | A NaN legacy bills figure reached Rebalance's floors. | Coerced to 0. |
+| 12 | Every Rebalance refresh read bank balances it never uses. | The loader's `cash: false` option skips them. |
+| 13 | The name-separator rule was copied in three files. | One definition in `lib/nameSeparators.ts` (import-free; the website bundle includes it). |
+| 14 | Month and day maths was duplicated. | `calendarMonthsBetween` in `utils/calendarDays.ts` is shared by the bill catch-up and the goal need. Local day keys use the same file. |
+
+## Required outcomes
+
+| # | Outcome | Status |
+| --- | --- | --- |
+| 1 | Complete commitment coverage (subscriptions incl. Stash Pro, obligations, standalone recurring, planned, finite BNPL, pot funding) | Done |
+| 2 | Correct reconciliation (once per liability, distinct bills add, history matched first, ambiguous kept visible) | Done |
+| 3 | Essential living costs protected; unmet goal shown | Done; saved needs limits act as the confirmed amounts (see outstanding 6) |
+| 4 | Honest evidence (missing vs zero, stale, irregular income, pre-sign-up history, first large essential, confidence) | Done (Bills spike: see finding 4) |
+| 5 | Payment timing and funding (monthly vs payday window, renewals, final BNPL, overdue, pots once) | Done; no buffer (none exists in safe-to-spend) |
+| 6 | Currency and goal rules (storage contract, foreign subscriptions, unresolved blocks claims, minor units, same priorities in Build and Rebalance) | Done; JPY not applicable |
+| 7 | Presentation (preview-before-apply, draft protection, reasons, protected costs, gaps, dated shortfall, one primary action, states) | Done in code and tests; **device check outstanding** |
+
+## Acceptance checks → tests
+
+| Check | Test |
+| --- | --- |
+| £120 bill + £30 subscription in Bills → £150 | `budgetPlan.test.ts` "£120 of bills and a separate £30…"; `buildFromSpendingEditor.test.tsx` preview test |
+| Rent in history + obligation + companion → one rent | `budgetPlan.test.ts` "rent in history…"; `commitmentInventory.test.ts` "one bill in two of the user's own tables" |
+| GBP plan with EUR subscription | `budgetPlan.test.ts` "converts it…" and "never silently absent…"; editor test "a foreign bill without a rate…" |
+| Currency switched after creating an obligation | `budgetPlan.test.ts` "tag still says USD…"; `budgetRebalanceCard.test.tsx` currency change |
+| £1,200 renewal, £900 reserved, next week | `budgetPlan.test.ts` "an annual £1,200 renewal…" |
+| One £50 BNPL installment left | `budgetPlan.test.ts` "one £50 BNPL installment left…" |
+| Saved Food £300, no logs, £300 goal | `budgetPlan.test.ts` "saved Food £300…"; `budgetUnspentLines.test.ts` updated cases |
+| 3 logged months, 6 unknown | `budgetPlan.test.ts` "three logged months…"; `budgetBuildRespectsSavedPlan.test.ts` updated case |
+| First large Housing payment | `budgetPlan.test.ts` "a first large Housing payment…" |
+| Imported history before sign-up | `budgetInputsLoader.test.ts` (no sign-up cutoff in the query); `budgetPlan.test.ts` "statements imported…" |
+| Irregular income | `budgetPlan.test.ts` two income tests |
+| Plan fits, bill before payday | `budgetPlan.test.ts` "the monthly plan fits but…"; editor test "a bill before payday…" |
+| Same inputs in Build and Rebalance | `budgetPlan.test.ts` "Build and Rebalance follow the same rules" |
+| Bill paid, refunded, cancelled, changed | `budgetPlan.test.ts` "bills that were paid, refunded, cancelled or changed" |
+| Draft edited / data changed while loading | `editBudgetModal.test.tsx` "previewed against what was typed meanwhile"; editor tests "can be cancelled" and "older than ten minutes" |
+| GBP/OMR minor units; offline; failed save | `budgetPlan.test.ts` OMR; `commitmentInventory.test.ts` OMR; editor offline test; existing failed-save tests |
+
+## Test results
+
+Run in the worktree on 30 Oct 2026:
+- **Targeted suites:** 22 suites passed, including the original 10 from the review (207 tests), safe-to-spend loader and guard, `usePlanWeek`, statement import, both i18n guards and the new suites. New: `budgetPlan.test.ts` (27), `budgetInputsLoader.test.ts` (5), `buildFromSpendingEditor.test.tsx` (7), plus 3 inventory tests.
+- **Stress suites (after the fixes):** all seven pass, 1,062 tests. The two date-sensitive suites (`spendingEvidence`, `paymentWindow`) also pass with `TZ=Europe/London` and `TZ=UTC`.
+- **Full Jest suite (final run, after the code-review fixes, 31 Oct):** 1,115 suites passed and 1 was skipped; 34,662 tests passed and 54 were skipped. The site bundle `--check` is up to date. 2 suites failed: `auditStorage.test.ts` and `attributionKeys.test.ts`. Both fail the same way on the untouched base `b5a7e788` (checked in `stash-wt-ota-weekly`), so they are unrelated pre-existing failures.
+- **Website bundle parity:** `siteBundles.test.ts` (47 tests) passes after regenerating the bundle. Before that it caught both the stale bundle and a local variable named `window` in the audit that the browser-safety check rejects.
+- **`npx tsc --noEmit`:** clean.
+- **ESLint on every changed and new file:** 0 errors. The remaining warnings are on lines this change did not touch (`import/first` in `commitmentInventory.test.ts`, a `require` inside a mock in two card tests, one `ReadonlyArray` in `safeToSpend.ts`) or unused `eslint-disable` lines in a stress file.
+
+Tests changed on purpose, each with its reason in the test name or comment:
+- In `budgetBuildRespectsSavedPlan.test.ts`, an empty month after logging began is now unknown, and a new case keeps a real £0 when other spending was logged that month.
+- In `budgetUnspentLines.test.ts`, untracked essential limits are kept and the shortfall is reported, and the savings aim no longer cuts a saved Food limit.
+- In `budgetRebalanceCard.test.tsx` and `editBudgetModal.test.tsx`, the mocks now stub the shared loader instead of the RPC and the deleted loader.
+- After the stress test:
+  - `budgetPlan.test.ts` expects calendar months for a yearly catch-up (2 + 30/31 months, not 91/30.44).
+  - `budgetRestructure.test.ts` expects an urgent £300 goal to need £300 this month, not more than £1,000.
+
+## Compatibility and migrations
+
+- **No database migration and no edge function change.** Nothing new is written. Reads use existing tables and columns that safe-to-spend already selects, plus `subscriptions.category`, `transactions.is_one_off`, `transactions.is_sample` and (since the stress test) `transactions.source`. Shipped code already reads `source` (`lib/transactionEdit.ts`), so the column is live.
+- **Behaviour that ships with the next OTA:**
+  - **Safe-to-spend.** A bill entered identically in two of the user's own tables (obligation and standalone recurring row, or obligation and planned one-off) is now reserved once. Since the stress test this includes renamed copies with the same amount, cadence and date ("Rent" and "Rent (flat)"), non-Latin and symbol-only names, and cadences written with spaces. Figures can rise for those users. OMR pot allocations keep baisa. A non-Latin recurring row named like an active subscription is now treated as that subscription's companion, as Latin names already were. All existing inventory and safe-to-spend tests pass.
+  - **Safe-to-spend, since the code review.**
+    - A subscription with no usable billing date no longer shadows a dated manual copy of itself, so that copy is now reserved.
+    - A pending planned expense still tagged with another currency (Convert does not rescale planned rows) is converted at the fetched rate. Without a rate it is unresolved, so safe-to-spend reports its usual "incomplete" state instead of silently leaving the bill out. Expect a few accounts that switched currency to see a planned bill appear, or the incomplete state while rates are unavailable.
+  - **Spending keys.** `lib/spendingAudit` merchant keys now keep letters of every script, so refunds and recurring payees group for Arabic and Cyrillic payees too. Accented Latin keeps its accent ("café", not "caf"), consistently on every row.
+  - **Build from spending.** More plans will say "more than comes in" instead of quietly cutting a saved Food or Transport limit. Gaps in logging no longer pull limits down. Stale history is labelled as an early estimate.
+  - **Rebalance.** A dated goal is funded from flexible spending, with no 25%-of-income cap, so proposals can ask for deeper cuts. Any cut over 25% is named, and essentials are never cut.
+  - **Rebalance card network.** Each refresh (Pro users, when not snoozed) now reads the bill tables, the balance and up to 92 days of transactions. Previously it made one RPC call and read subscriptions.
+- **OTA.** Not prepared or published. This branch is based on `b5a7e788`, the last recorded iOS 2.3.5 head. Before any OTA, follow `docs/deploy/ota-safety.md`: check the served manifest is an ancestor, run `npm run test:release`, and test on a release device. **The owner must authorise publishing.**
+- **Website.** `marketing-site/js/money-score.js` changed with the audit and now includes the import-free `lib/nameSeparators` module (12 modules of the 16 allowed; `siteBundles.test.ts` pins the list). Deploying the site is a separate decision.
+- **History reads.** The transactions page order is now newest first (`created_at desc, id desc`), and rows are returned oldest first. Only the order of the reads changes.
+
+## Outstanding work
+
+1. **Device check (not done).** Check the editor on a phone in these states:
+   - default, empty and loading (including Cancel);
+   - exchange rate missing (Try again);
+   - over income;
+   - offline;
+   - "How this was worked out" expanded;
+   - large text / Dynamic Type, Arabic right-to-left, and VoiceOver reading the preview rows and the payday line.
+
+   No simulator run was made: the shared simulators use the production demo account, and running Metro from this worktree would disturb other sessions.
+2. **Scan bank app from the bills-only state.** The note says "Scan your bank app to fill in the rest", but there is no button yet; it needs navigation out of the modal.
+3. **Review missing bill.** Unresolved bills are named with "Try again" (for rates and failed reads) or "Add its date in Bills", but there is no link to Bills from the modal.
+4. **Income confirmation date.** No column stores it. It needs a migration (for example `profiles.monthly_income_confirmed_at`) and a writer. None was created.
+5. **Shared goals.** No member share is stored, so shared goals are still excluded rather than counted at the user's own contribution.
+6. **Essential minimums distinct from limits.** Saved Food, Transport, Health, Housing and Bills limits are treated as confirmed essential amounts. The review also asks for user-marked essentials independent of category, such as work software, or flexible spending inside Food. That needs a data model.
+7. **Cancelled subscriptions.** Inactive subscriptions are not loaded. Their past charges are now taken out only when a later bill in the same category replaced them (the previous-payee rule); otherwise they still inform the baseline until they age out of the 12-month window.
+8. **Rebalance evidence.** Rebalance learns from server baselines, which still include past bill payments, so commitments act as floors there. Build matches payments and adds them. The bill set, categories and amounts are the same in both.
+9. **Payday window simplifications.** There is no buffer, because safe-to-spend has none. Variable Housing and Bills money not tied to a bill is spread evenly per day.
+10. **A lone large Health payment** is still spread over a year without a prompt. Only Housing and Bills are asked about.
+11. **Analytics** for outcomes (reversals, raised essentials, shortfalls resolved) were not added.
+12. **Copy.** The disclosure summary "Stash looks at up to 12 months of spending…" is unchanged; it could mention bills. Changing it means updating 7 translations.
+13. **Commit, PR and review.** The branch is uncommitted. Consider a `/code-review` before the PR, because this changes shared safe-to-spend reconciliation and the matching rules.
+14. **Owner decision: yearly bills due soon.** A yearly bill after payday is planned as a catch-up (what is still to pay ÷ calendar months left), so a £1,200 renewal with no pot due in 20–35 days makes a £2,400 earner "over income" this month. The review's alternative is to plan the £100 average and show the gap and its deadline separately. The catch-up is kept (and now explained in "How this was worked out"); switching is a small change in `planCommitments` plus a new check line.
+15. **A new payee not paid yet.** If the user moved and the new rent has not been paid yet, the old landlord's payments still count in Housing next to the new bill, because there is no new payee to compare the old one against. The 30-day check and "Check before saving" do not flag it.
+16. **Stash Pro only in `recurring_payments`.** The app writes Stash Pro to both tables. The webhook alone writes only `recurring_payments` (source `stash_pro`), which the inventory treats as a companion and skips, so a user whose app has not synced since the webhook has no Stash Pro bill in the plan until it does. This is the same in safe-to-spend.
+17. **Rebalance with thin history.** Rebalance still proposes everyday limits from one month of history, while Build plans bills only. This is pinned in `budgetBuilder.stress.test.ts`.

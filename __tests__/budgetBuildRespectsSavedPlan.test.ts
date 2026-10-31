@@ -184,12 +184,32 @@ describe('months before logging began are not months of spending nothing', () =>
     expect(a.confidence).toBe('high');
   });
 
-  it('still counts months after logging began in which nothing was logged', () => {
-    // 1 Aug to 30 Sep logged, Oct empty: Oct is a real zero sample.
+  it('leaves out months after logging began in which nothing at all was logged (review 2026-10-30)', () => {
+    // 1 Aug to 30 Sep logged, Oct empty. Nothing says Oct cost £0: it is an
+    // unknown month, not a zero sample (it used to drag the median to 100).
     const rows = [
       spend('2026-08-01', 'Food', 100),
       spend('2026-09-05', 'Food', 100),
       spend('2026-09-06', 'Food', 100),
+    ];
+    const a = auditSpending(rows, {
+      monthlyIncome: 2000,
+      analysisStart: '2026-05-01T00:00:00Z',
+      analysisEnd: '2026-11-05T12:00:00Z',
+    });
+    // Aug 100, Sep 200 -> mean 150 (under three samples the average is the mean).
+    expect(a.byCategory.find((c) => c.category === 'Food')?.monthlyAvg).toBeCloseTo(150, 5);
+    expect(a.monthsCovered).toBe(2);
+    expect(a.coverage).toMatchObject({ windowMonths: 3, observedMonths: 2, unknownMonths: 1 });
+  });
+
+  it('still counts a category at £0 in a month when other spending was logged', () => {
+    // Oct has a Transport record, so Oct was logged: no Food in Oct is a real £0.
+    const rows = [
+      spend('2026-08-01', 'Food', 100),
+      spend('2026-09-05', 'Food', 100),
+      spend('2026-09-06', 'Food', 100),
+      spend('2026-10-10', 'Transport', 20),
     ];
     const a = auditSpending(rows, {
       monthlyIncome: 2000,

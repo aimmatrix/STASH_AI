@@ -15,10 +15,27 @@ import {
     BUILD_FROM_SPENDING_NOTES,
     fillBuildNote,
 } from '../lib/spendingAudit';
+import { BUDGET_PLAN_NOTES } from '../lib/budgetPlanNotes';
 
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
 const PLACEHOLDER = /\{[a-zA-Z_]+\}/g;
-const LIB_SOURCES = [...Object.values(BUILD_FROM_SPENDING_NOTES), ...Object.values(BUILD_CONFIDENCE_LABELS)];
+// Review 2026-10-30: the plan's own sentences (lib/budgetPlan.ts) and the
+// editor's preview lines are translated in the same module.
+const EDITOR_SOURCES = [
+    'No changes suggested from the information available.',
+    'Check before saving',
+    'How this was worked out',
+    'Bills, income and evidence behind these suggestions',
+    'Essentials and bills in this plan',
+    'Checking your spending, bills and balances…',
+    'Suggestions need internet. You can still type limits.',
+];
+const LIB_SOURCES = [
+    ...Object.values(BUILD_FROM_SPENDING_NOTES),
+    ...Object.values(BUILD_CONFIDENCE_LABELS),
+    ...Object.values(BUDGET_PLAN_NOTES),
+    ...EDITOR_SOURCES,
+];
 
 /** One build per advice branch. */
 const BUILDS = {

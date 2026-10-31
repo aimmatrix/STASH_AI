@@ -109,9 +109,11 @@ describe('a budget line with no tracked spending', () => {
         expect(p.overIncome).toBe(false);
     });
 
-    it('gives way before tracked spending when an untracked essential limit does not fit', () => {
+    it('keeps an untracked essential limit and reports the shortfall instead (review 2026-10-30)', () => {
         // Rent £900 fits a £1,500 income; untracked Food £500 and Transport £200
-        // limits don't. They must not zero tracked fun money or blame the bills.
+        // limits don't. Those are the amounts the person said they need to live
+        // on, logged or not: the plan says the essentials cost more than comes in
+        // (they used to be quietly cut, a food allowance lost to missing logs).
         const p = buildRestructureProposal({
             baselines: [
                 { category: 'Housing', mean_monthly: 900, sample_count: 6 },
@@ -126,12 +128,13 @@ describe('a budget line with no tracked spending', () => {
             currencyCode: 'GBP',
             now: NOW,
         });
-        expect(p.overIncome).toBe(false);
-        expect(p.spendableTotal + p.proposedSavings).toBeLessThanOrEqual(1500 + 0.01);
+        expect(p.overIncome).toBe(true);
         expect(p.proposedLimits.Housing).toBe(900);
-        expect(p.proposedLimits.Food).toBeLessThan(500);
-        expect(p.proposedLimits.Entertainment).toBeGreaterThan(0);
-        expect(p.proposedLimits.Shopping).toBeGreaterThan(0);
+        expect(p.proposedLimits.Food).toBe(500);
+        expect(p.proposedLimits.Transport).toBe(200);
+        // Essentials alone are £1,600 of a £1,500 income: £100 over, before any fun money.
+        expect(p.reason).toContain('£');
+        expect(p.reasonParts[0].text).toBe(REBALANCE_REASONS.overIncome);
     });
 });
 
@@ -183,7 +186,7 @@ describe('a £0 row in the budget', () => {
 });
 
 describe('Build from spending advice', () => {
-    it('does not say essentials stay when an essential limit moved', () => {
+    it('keeps a saved essential limit when the savings aim wants more (review 2026-10-30)', () => {
         const audit = auditFromCategoryAverages(
             [{ category: 'Housing', monthly_average: 1200 }, { category: 'Shopping', monthly_average: 300 }],
             { income: 2000, monthsCovered: 6, currencySymbol: '£' },
@@ -194,9 +197,12 @@ describe('Build from spending advice', () => {
             currentBudgets: { Housing: 1200, Food: 400, Shopping: 300 },
         });
         const food = budget.needs.breakdown.find((l) => l.category === 'Food')?.amount ?? 0;
-        expect(food).toBeLessThan(400);
-        expect(budget.advice).not.toContain('Essentials stay as they are');
-        expect(budget.advice).toContain('Food');
+        expect(food).toBe(400);
+        // The gradual step toward the aim comes from Shopping, and says the aim is a default.
+        const shopping = budget.wants.breakdown.find((l) => l.category === 'Shopping')?.amount ?? 0;
+        expect(shopping).toBeCloseTo(225, 2);
+        expect(budget.advice).toContain('Essentials stay as they are');
+        expect(budget.advice).toContain('Saving 15% is a starting aim, not a rule.');
     });
 });
 
