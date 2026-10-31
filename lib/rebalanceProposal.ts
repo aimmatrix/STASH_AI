@@ -10,11 +10,11 @@ import { getExchangeRate } from './exchangeRates';
 import { convertMajorDebt } from './splitBillConversion';
 import { fetchFinancialPersonality } from './financialPersonality';
 import {
-    budgetCommitmentsFromInputs,
     commitmentChargesByCategory,
     forecastHistoryStart,
     loadBudgetBuildInputs,
     personalGoalsMonthlyNeed,
+    rebalanceCommitmentsFromInputs,
     residualSpendingForecasts,
     type UnresolvedCommitment,
 } from './budgetInputs';
@@ -105,17 +105,26 @@ export async function buildRebalanceFromFreshData(opts: {
     if (!current()) return { kind: 'stale' };
     const income = opts.monthlyIncome ?? inputs.monthlyIncome;
     if (income == null) throw new Error('profile read failed: income unknown');
-    // Personal dated goals, the same rule as Build (shared goals have no confirmed share).
-    const goalsNeed = await personalGoalsMonthlyNeed(goals, currencyCode, now.toISOString(), convertMajorDebt);
-    const bills = budgetCommitmentsFromInputs(inputs);
-    const state = { currentBudgets: opts.currentBudgets, income: Math.max(0, income), goalsNeed };
+    // Each bill in the category Build gives it; its payments matched over the forecasts' history too.
+    const bills = rebalanceCommitmentsFromInputs(inputs);
+    const goalsNeedOf = () => personalGoalsMonthlyNeed(goals, currencyCode, now.toISOString(), convertMajorDebt);
     if (bills.unresolved.length > 0) {
+        // The bill stops the proposal first; a goal that cannot be converted
+        // beside it does not hide that (its need is then not compared).
+        const goalsNeed = await goalsNeedOf().catch(() => Number.NaN);
         return {
             kind: 'unresolved',
             unresolved: bills.unresolved,
-            check: { ...state, overIncome: false, billsCovered: false, goalsCovered: false, unresolved: bills.unresolved.map((u) => ({ id: u.id, name: u.name })) },
+            check: {
+                currentBudgets: opts.currentBudgets, income: Math.max(0, income), goalsNeed,
+                overIncome: false, billsCovered: false, goalsCovered: false,
+                unresolved: bills.unresolved.map((u) => ({ id: u.id, name: u.name })),
+            },
         };
     }
+    // Personal dated goals, the same rule as Build (shared goals have no confirmed share).
+    const goalsNeed = await goalsNeedOf();
+    const state = { currentBudgets: opts.currentBudgets, income: Math.max(0, income), goalsNeed };
     const driftDetected = opts.driftDetected ? await opts.driftDetected() : false;
     if (!current()) return { kind: 'stale' };
     const proposal = buildRestructureProposal({
@@ -138,6 +147,8 @@ export async function buildRebalanceFromFreshData(opts: {
         now: now.toISOString(),
         driftDetected,
     });
+    // No learned spending left to ground it on (every baseline now expects nothing).
+    if (Object.keys(proposal.proposedLimits).length === 0) return { kind: 'empty' };
     return {
         kind: 'proposal',
         proposal,
@@ -163,7 +174,9 @@ export function rebalanceCheckChanges(before: RebalanceCheckState, after: Rebala
     const tolerance = 0.5 / currencyMinorUnitFactor(homeCurrency);
     const changes: RebalanceCheckChange[] = [];
     if (Math.abs(after.income - before.income) > tolerance) changes.push({ kind: 'income', from: before.income, to: after.income });
-    if (Math.abs(after.goalsNeed - before.goalsNeed) >= Math.max(1, before.goalsNeed * 0.05)) {
+    // A need that could not be worked out (beside an unresolved bill) is not compared.
+    if (Number.isFinite(after.goalsNeed) && Number.isFinite(before.goalsNeed)
+        && Math.abs(after.goalsNeed - before.goalsNeed) >= Math.max(1, before.goalsNeed * 0.05)) {
         changes.push({ kind: 'goals', from: before.goalsNeed, to: after.goalsNeed });
     }
     const known = new Set(before.unresolved.map((u) => u.id));

@@ -34,6 +34,8 @@ const monthsAgo = (months: number, dayOfMonth: number) => {
 let mockTables: Record<string, unknown> = {};
 let mockSaved: { category_name: string; monthly_limit: number }[] = [];
 let mockFailTable: string | null = null;
+/** Baselines the server returns instead of computing them (null = compute). */
+let mockBaselines: unknown[] | null = null;
 const mockUpsert = jest.fn();
 const mockCalls: string[] = [];
 
@@ -69,6 +71,7 @@ jest.mock('../lib/supabase', () => {
 // The server's learned baselines, computed from what is in the fake database now.
 jest.mock('../lib/financialPersonality', () => ({
     fetchFinancialPersonality: async () => {
+        if (mockBaselines) return { baselines: mockBaselines };
         const { attachSpendingForecasts, computeBaselines } = jest.requireActual('../supabase/functions/_shared/personality');
         const txns = (mockTables.transactions ?? []) as never[];
         const now = new Date().toISOString();
@@ -120,17 +123,17 @@ async function cardProposal() {
     return built;
 }
 
-async function openWithProposal(opts: { check?: boolean } = {}) {
+async function openWithProposal(opts: { check?: boolean; limits?: (limits: Record<string, number>) => Record<string, number> } = {}) {
     const { proposal, check } = await cardProposal();
     const props = {
         visible: true, onClose: jest.fn(), currencySymbol: '£', currencyCode: 'GBP',
         onUpdateBudget: jest.fn(async () => true), onSaved: jest.fn(),
-        proposedCategoryLimits: proposal.proposedLimits,
+        proposedCategoryLimits: opts.limits ? opts.limits(proposal.proposedLimits) : proposal.proposedLimits,
         proposalRationale: proposal.reason,
         proposalCheck: opts.check === false ? undefined : check,
     };
     render(<EditBudgetModal {...props} />);
-    const food = Math.round(proposal.proposedLimits.Food);
+    const food = Math.round(props.proposedCategoryLimits.Food);
     await waitFor(() => expect(field('Food').props.value).toBe(String(food)));
     mockCalls.length = 0;
     return { props, proposal, check };
@@ -153,6 +156,7 @@ beforeEach(() => {
     mockTables = household();
     mockSaved = Object.entries(SAVED).map(([category_name, monthly_limit]) => ({ category_name, monthly_limit }));
     mockFailTable = null;
+    mockBaselines = null;
     mockCalls.length = 0;
 });
 
@@ -261,5 +265,34 @@ describe('Save builds the Rebalance proposal again first', () => {
         save();
         await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
         expect(reads()).toBe(0);
+    });
+
+    // Independent review of PR #198, findings 2–4.
+    test('pennies of drift across a half are not a change: £300.50 on the card (form £301), £300.48 now → saves, no review', async () => {
+        for (const t of tables().transactions) if (t.category === 'Food') t.amount = -75.12;
+        await openWithProposal({ limits: (limits) => ({ ...limits, Food: 300.5 }) });
+        await saveAndSettle();
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+        expect(screen.queryByText('These suggestions have changed')).toBeNull();
+        expect(savedRow('Food')).toBe(301);
+    });
+
+    test('a bill that cannot be checked beside a goal that cannot be converted: the bill is named, not a failed check', async () => {
+        await openWithProposal();
+        tables().subscriptions = [{ id: 's2', name: 'Streaming', merchant: 'Streaming', amount: 20, cycle: 'monthly', next_billing_date: iso(9), is_active: true, is_sample: false, currency_code: 'EUR', category: 'Subscriptions' }];
+        tables().goals = [{ id: 'g1', user_id: 'u1', target_amount: 1200, current_amount: 0, target_date: iso(183), is_shared: false, currency_code: 'EUR', archived_at: null }];
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText(/^Some bills need checking: Streaming\./)).toBeTruthy();
+        expect(screen.queryByText(/We couldn't check these suggestions/)).toBeNull();
+    });
+
+    test('a rebuild with no learned spending left is a failed check, never "→ £0" lines', async () => {
+        await openWithProposal();
+        mockBaselines = [{ category: 'Food', mean_monthly: 0, sample_count: 3 }];
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText(/We couldn't check these suggestions/)).toBeTruthy();
+        expect(screen.queryByText(/→ £0\.00/)).toBeNull();
     });
 });

@@ -17,9 +17,9 @@
  * the real forecast engine. Synthetic values only.
  */
 import {
-    budgetCommitmentsFromInputs,
     commitmentChargesByCategory,
     forecastHistoryStart,
+    rebalanceCommitmentsFromInputs,
     residualSpendingForecasts,
     type BudgetBuildInputs,
 } from '../lib/budgetInputs';
@@ -65,7 +65,7 @@ function serverBaselines(transactions: AuditTransaction[]) {
 
 /** Rebalance as the dashboard card runs it (components/BudgetRebalanceCard). */
 function cardRebalance(inputs: BudgetBuildInputs, opts: { baselinesFrom?: AuditTransaction[] } = {}) {
-    const bills = budgetCommitmentsFromInputs(inputs);
+    const bills = rebalanceCommitmentsFromInputs(inputs);
     const baselines = serverBaselines(opts.baselinesFrom ?? inputs.transactions);
     const proposal = buildRestructureProposal({
         baselines,
@@ -129,8 +129,10 @@ describe('S2: through the server baselines, the matcher and the card\'s decompos
         const { bills, baselines, proposal } = cardRebalance(inputsOf(t, [yearly(240)]));
         // The server keeps the seasonal category with no recent spending.
         expect(baselines.find(b => b.category === 'Bills')).toMatchObject({ mean_monthly: 0, forecast: { method: 'seasonal', expected_amount: 240 } });
+        // Matched where Build matches it (the last 12 months), and every October payment leaves the forecast.
         expect(bills.matches).toEqual([expect.objectContaining({ commitmentId: 'recurring_payment:r-ins', transactionIds: expect.any(Array) })]);
-        expect(bills.matches[0].transactionIds).toHaveLength(4);
+        const octobers = t.filter(x => x.merchant === 'Home insurance').map(x => String(x.id));
+        expect(octobers.every(id => bills.chargeIds.has(id))).toBe(true);
         expect(bills.committedMonthly.Bills).toBe(20);
         expect(proposal.proposedLimits.Bills).toBe(20);
         expect(proposal.proposedLimits.Food).toBe(200);
@@ -175,7 +177,7 @@ describe('S2: through the server baselines, the matcher and the card\'s decompos
             ...MONTHS.filter(october).map(m => tx(`${m}-30`, m === '2026-10' ? 240 : 200, 'Home insurance', 'Bills')),
         ];
         const { bills, proposal } = cardRebalance(inputsOf(t, [yearly(240)]));
-        expect(bills.matches[0]?.transactionIds).toHaveLength(4);
+        expect(t.filter(x => x.merchant === 'Home insurance').every(x => bills.chargeIds.has(String(x.id)))).toBe(true);
         expect(proposal.proposedLimits.Bills).toBe(20);
     });
 
@@ -186,6 +188,19 @@ describe('S2: through the server baselines, the matcher and the card\'s decompos
         expect(bills.committedMonthly.Bills).toBe(20);
         expect(proposal.proposedLimits.Other ?? 0).toBe(0);
         expect(proposal.proposedLimits.Bills).toBe(20);
+    });
+
+    it('a bill re-filed from Housing to Bills eight months ago is planned in Bills, where it is paid now (as Build plans it)', () => {
+        // Council tax £150 a month: under Housing for 28 months, then under Bills.
+        const t = [
+            ...everyday(),
+            ...MONTHS.slice(0, 36).map((m, i) => tx(`${m}-02`, 150, 'Council tax', i < 28 ? 'Housing' : 'Bills')),
+        ];
+        const { bills, proposal } = cardRebalance(inputsOf(t, [{ id: 'r-ct', name: 'Council tax', amount: 150, frequency: 'monthly', next_due_date: '2026-11-02', source: 'manual' }]));
+        expect(bills.committedMonthly).toMatchObject({ Bills: 150 });
+        expect(bills.committedMonthly.Housing ?? 0).toBe(0);
+        expect(proposal.proposedLimits.Bills).toBe(150);
+        expect(proposal.proposedLimits.Housing ?? 0).toBe(0);
     });
 
     it('a cancelled yearly bill (no longer listed) is planned from its forecast once, never twice', () => {

@@ -830,6 +830,24 @@ export function budgetCommitmentsFromInputs(inputs: BudgetBuildInputs) {
 }
 
 /**
+ * Rebalance's bills. Each is planned in the category its payments use over the
+ * same 12 months Build reads (BUDGET_HISTORY_MONTHS), so a bill re-filed a year
+ * ago is planned where it is paid now and both screens agree; its payments are
+ * also matched over the whole history read (up to the forecasts' 36 months),
+ * so older ones leave the forecasts too. `chargeIds` holds both: a payment
+ * either matching takes out is a bill payment.
+ */
+export function rebalanceCommitmentsFromInputs(inputs: BudgetBuildInputs) {
+    const now = inputs.now;
+    const from = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - BUDGET_HISTORY_MONTHS, 1);
+    const recent = inputs.transactions.filter(t => !(Date.parse(t.created_at) < from));
+    const planned = budgetCommitmentsFromInputs(recent.length === inputs.transactions.length ? inputs : { ...inputs, transactions: recent });
+    if (recent.length === inputs.transactions.length) return planned;
+    const older = budgetCommitmentsFromInputs(inputs);
+    return { ...planned, chargeIds: new Set([...planned.chargeIds, ...older.chargeIds]) };
+}
+
+/**
  * The monthly contribution personal dated goals need, in the home currency.
  * Shared goals are left out: their target is the group's, and no member's
  * confirmed share is stored yet, so counting it would invent an allocation.

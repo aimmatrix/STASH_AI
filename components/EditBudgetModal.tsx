@@ -619,8 +619,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
      *  asked about again until the plan moves once more. Under one whole unit
      *  is drift, not a change: a goal's or a yearly bill's months left shrink
      *  every day, so its share moves by pennies. */
-    const movedLines = (from: PlanInForm, fresh: Record<string, number>) => holdingSuggestion(from, draftLimits)
-        .filter((name) => Math.abs((fresh[name] ?? 0) - (from.limits[name] ?? 0)) >= 1
+    const movedLines = (from: PlanInForm, fresh: Record<string, number>, exact: Record<string, number> = fresh) => holdingSuggestion(from, draftLimits)
+        .filter((name) => Math.abs((exact[name] ?? 0) - (from.limits[name] ?? 0)) >= 1
             && Math.abs((fresh[name] ?? 0) - (draftLimits[name] ?? 0)) >= 1)
         .map((name) => ({ category: name, from: draftLimits[name] ?? 0, to: fresh[name] ?? 0 }));
 
@@ -742,7 +742,10 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         const fresh = proposed
             ? Object.fromEntries(CATEGORY_NAMES.map((name) => [name, Math.max(0, Math.round(Number(proposed[name]) || 0))]))
             : null;
-        const lines = fresh ? movedLines(from, fresh) : [];
+        // Moved by a whole unit before rounding: pennies of goal drift that cross
+        // a half (£245.50 → £245.49) are not a change.
+        const exact = proposed ? Object.fromEntries(CATEGORY_NAMES.map((name) => [name, Math.max(0, Number(proposed[name]) || 0)])) : null;
+        const lines = fresh && exact ? movedLines(from, fresh, exact) : [];
         if (lines.length === 0 && changes.length === 0) {
             setSaveCheck(null);
             return true;
