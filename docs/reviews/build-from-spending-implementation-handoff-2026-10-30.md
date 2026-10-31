@@ -13,6 +13,19 @@
 
 The shared primary checkout (`STASH_AI-main`, `feat/monthly-paid-intro-399`, with its own uncommitted work) was not changed. The worktree's `node_modules` is a symlink to `stash-wt-ota-weekly`'s install.
 
+## Independent review of PR #198 (31 Oct): four findings fixed
+
+An independent read of the PR diff found four issues; each was confirmed in the code, reproduced by a test that fails without its fix, and fixed.
+
+| Finding | Fix | Test |
+| --- | --- | --- |
+| **Medium: reading 36 months moved a re-filed bill into its old category.** Each bill's category is a majority vote over its matched payments, so a bill filed under Housing for years and under Bills lately was planned in Housing, while its payments came out of Bills. | New `rebalanceCommitmentsFromInputs` (lib/budgetInputs): bills are planned from the same 12 months Build reads, so both screens give a bill the same category; payments are also matched over the full history read, and `chargeIds` holds both, so older payments still leave the forecasts. This also keeps a 36-month amount-only ambiguity from un-matching a bill that the 12 months match. | `rebalanceSeasonalCommitments` "a bill re-filed from Housing to Bills eight months ago…" → Bills £150, Housing £0. |
+| **Low: pennies of goal drift crossing a half showed a false changed line** (card £245.50 → form £246; £245.49 at Save → £245). | The proposal check measures the move on the unrounded fresh amount; the line, if any, still shows and fills whole amounts. | `rebalanceProposalSaveCheck` "pennies of drift across a half…" → saves, no review. |
+| **Low: a goal that could not be converted hid an unresolved bill** (the refactor ran the goal need before the bill check). | The bill check runs first again; beside an unresolved bill a failed goal conversion leaves the need unknown, and an unknown need is not compared. | "a bill that cannot be checked beside a goal that cannot be converted…" → "Some bills need checking: Streaming…". |
+| **Low: a rebuild with no learned spending left offered "→ £0" lines.** | An empty proposal is `empty`: the card hides (as before), the editor shows the failed-check card. | "a rebuild with no learned spending left…" → failed card, no £0 lines. |
+
+Full Jest after these: 34,778 passed, 2 failed (the same pre-existing `attributionKeys` and `auditStorage`); `tsc` clean; ESLint 0 errors. Noted, not changed: the card and a Rebalance save read up to 36 months of history (sequential 1,000-row pages), so the check can take several seconds for bank-linked accounts.
+
 ## Rebalance pre-fill checked at save (31 Oct, after S1–S2)
 
 **Problem (pre-existing, found while tracing S1).** The dashboard Rebalance card opens the editor with its proposal (`proposedCategoryLimits`); Save wrote it with no fresh read. The proposal is as old as the card's last refresh, which happens when the dashboard regains focus, not while it stays open, so a changed income, goal or bill since then was saved unseen.
