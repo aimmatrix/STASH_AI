@@ -321,7 +321,9 @@ test('keeping the reviewed limits saves them as they are', async () => {
     const before = reads();
     fireEvent.press(screen.getByLabelText('Save budget'));
     await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
-    expect(reads()).toBe(before);
+    // Save reads everything once more (re-review S1); the declined £180 is not asked about again.
+    expect(reads()).toBe(before + 1);
+    expect(screen.queryByText('These suggestions have changed')).toBeNull();
     expect(savedRow('Bills')).toBe(150);
 });
 
@@ -381,7 +383,7 @@ test('a change under one whole unit (a day of goal or bill drift) is not a chang
     expect(savedRow('Bills')).toBe(150);
 });
 
-test('right after Use updated limits, Save does not load everything again', async () => {
+test('after Use updated limits, Save checks once more and saves the updated limits without asking again', async () => {
     await applySuggestionToForm();
     councilTax(150);
     fireEvent.press(screen.getByLabelText('Save budget'));
@@ -389,7 +391,9 @@ test('right after Use updated limits, Save does not load everything again', asyn
     const before = reads();
     fireEvent.press(screen.getByLabelText('Save budget'));
     await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
-    expect(reads()).toBe(before);
+    // An accepted review is not a pass for later changes (re-review S1): one fresh read, no review.
+    expect(reads()).toBe(before + 1);
+    expect(screen.queryByText('These suggestions have changed')).toBeNull();
     expect(savedRow('Bills')).toBe(180);
 });
 

@@ -19,7 +19,7 @@ import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { supabase } from '../lib/supabase';
-import { budgetCommitmentsFromInputs, commitmentChargesByCategory, loadBudgetBuildInputs, personalGoalsMonthlyNeed, residualSpendingForecasts } from '../lib/budgetInputs';
+import { budgetCommitmentsFromInputs, commitmentChargesByCategory, forecastHistoryStart, loadBudgetBuildInputs, personalGoalsMonthlyNeed, residualSpendingForecasts } from '../lib/budgetInputs';
 import { getExchangeRate } from '../lib/exchangeRates';
 import { useCurrency } from '../context/CurrencyContext';
 import { convertMajorDebt } from '../lib/splitBillConversion';
@@ -52,7 +52,10 @@ interface Props {
 
 /** The complete months the learned baselines average (personality-engine's
  *  computeBaselines). History from their start is read to match each bill to its
- *  past payments: its category, and what to take back out of the baselines. */
+ *  past payments: its category, and what to take back out of the baselines.
+ *  With a forecast among the baselines, history from the forecasts' own start
+ *  (36 months) is read instead: a yearly bill can be in a seasonal forecast
+ *  with no payment in these three months (re-review S2). */
 const BASELINE_MONTHS = 3;
 
 /** Changes the editor will show: it fills whole amounts, so a pennies-only
@@ -126,13 +129,16 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 let committedMonthly: Record<string, number>;
                 let commitmentChargesMonthly: Record<string, number>;
                 let variableForecasts: ReturnType<typeof residualSpendingForecasts>;
+                let variableForecastsComplete: boolean;
                 let monthlyGoalsNeed: number;
+                // A forecast learns from up to 36 months: its bills are matched over the same months.
+                const forecastFrom = baselines.some((b) => b.forecast) ? forecastHistoryStart(now) : null;
                 try {
                     const inputs = await loadBudgetBuildInputs(supabase, user.id, {
                         now,
                         homeCurrency: currencyCode,
                         getRate: getExchangeRate,
-                        historyFrom: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - BASELINE_MONTHS, 1)),
+                        historyFrom: forecastFrom ?? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - BASELINE_MONTHS, 1)),
                         // A proposal never checks the money now: skip the balance reads.
                         cash: false,
                         // The learned baselines count linked rows not reviewed yet, so the
@@ -147,9 +153,12 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     // The bills' own past payments in the baselines: taken out, so each
                     // bill is added once, a new one included (as Build plans them).
                     commitmentChargesMonthly = commitmentChargesByCategory(inputs.transactions, bills.chargeIds, now.toISOString(), BASELINE_MONTHS);
-                    // And what each category is forecast to cost besides them: its own
-                    // forecast includes the bills' trend, so it cannot lose their average.
-                    variableForecasts = residualSpendingForecasts(inputs.transactions, bills.chargeIds, now.toISOString(), BASELINE_MONTHS);
+                    // And what each category is forecast to cost besides them, from the
+                    // months its forecast learned from: its own forecast includes the
+                    // bills' trend and season, so it cannot lose their average.
+                    variableForecasts = residualSpendingForecasts(inputs.transactions, bills.chargeIds, now.toISOString());
+                    // A history read only in part may hold bill payments in the months it missed.
+                    variableForecastsComplete = forecastFrom != null && Date.parse(inputs.historyStart) <= forecastFrom.getTime();
                     // Personal dated goals, the same rule as Build (shared goals have no confirmed share).
                     monthlyGoalsNeed = await personalGoalsMonthlyNeed(goals ?? [], currencyCode, now.toISOString(), convertMajorDebt);
                 } catch { return; }
@@ -169,6 +178,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     committedMonthly,
                     commitmentChargesMonthly,
                     variableForecasts,
+                    variableForecastsComplete,
                     currencySymbol,
                     currencyCode,
                     now: now.toISOString(),

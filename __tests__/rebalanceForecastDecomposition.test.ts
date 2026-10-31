@@ -58,6 +58,8 @@ function rebalance(opts: {
         committedMonthly: opts.committed,
         commitmentChargesMonthly: commitmentChargesByCategory(opts.transactions, opts.billIds, NOW, 3),
         variableForecasts: opts.residual === false ? undefined : residualSpendingForecasts(opts.transactions, opts.billIds, NOW, 3),
+        // The transactions are the whole history the forecast saw, unless a longer one is given.
+        variableForecastsComplete: opts.residual !== false && !opts.history,
         currencySymbol: '£',
         currencyCode: 'GBP',
         now: NOW,
@@ -189,9 +191,13 @@ describe('residualSpendingForecasts', () => {
         ];
         const ids = new Set(t.filter(x => x.merchant === 'Energy').map(x => String(x.id)));
         const r = residualSpendingForecasts(t, ids, NOW, 3);
-        expect(r.Bills).toMatchObject({ target_month: '2026-10', expected_amount: 0 });
-        // July and September had spending (the bill) but no food: they count as £0 of food.
-        expect(r.Food).toMatchObject({ target_month: '2026-10', sample_months: 3 });
+        expect(r.Bills).toMatchObject({ target_month: '2026-10', expected_amount: 0, sample_months: 3 });
+        // Food holds no bill payment: its own forecast stands, so it has no entry (re-review S2).
+        expect(r.Food).toBeUndefined();
+        // With a bill in Food too, July and September (bill months, no food) count as £0 of food.
+        const withMeal = [...t, tx('2026-08', 2, 30, 'Food', 'Meal box')];
+        const r2 = residualSpendingForecasts(withMeal, new Set([...ids, String(withMeal[withMeal.length - 1].id)]), NOW, 3);
+        expect(r2.Food).toMatchObject({ target_month: '2026-10', sample_months: 3 });
     });
 
     it('no complete month: no forecast (the caller falls back to the aligned average)', () => {

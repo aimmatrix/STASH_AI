@@ -127,18 +127,19 @@ interface AppliedSuggestion {
     startingBudgets: Record<string, number>;
     /** Every category's suggested limit. */
     limits: Record<string, number>;
-    /** What it changed: while one of these still holds its suggested amount the
-     *  plan is in the form and Save checks it. Typed over, it is the user's own. */
+    /** What it changed. */
     changed: string[];
-    /** What its checks concluded when it was shown, or when a review of it was
-     *  accepted: Save compares a fresh plan's checks with this, not only its
-     *  limits (re-review 2026-10-31, R2). */
+    /** The amount it put in each changed line, or that a review left there
+     *  (Use updated limits, Keep). While one of them is still in its line the
+     *  plan is in the form and EVERY Save checks it against fresh data; typed
+     *  over, the line is the user's own. */
+    inForm: Record<string, number>;
+    /** What its checks concluded when it was shown, or when the user accepted
+     *  a review of them: Save compares a fresh plan's checks with this, not only
+     *  its limits (re-review R2). Accepting records the financial state the user
+     *  saw, never a time: the same warning is not asked again, and any change
+     *  after it (income, goals, bills, balance) is (re-review 36dbc074, S1). */
     check: PlanCheckState;
-    /** A review the user just accepted (Use updated limits, Keep), and the form
-     *  they accepted it for. Saved without loading everything again while the
-     *  form is unchanged; after that, or once it is ten minutes old, Save checks
-     *  again against what was accepted, so a later change is still caught. */
-    accepted?: { at: number; form: Record<string, number> };
 }
 /** Save's check of an applied suggestion. */
 type SaveCheck =
@@ -553,10 +554,12 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         }
         setDrafts((prev) => applySuggestion(prev, suggestionLines(draftsToLimits(prev, currencyCode).limits, suggestion.limits, CATEGORY_NAMES), currencyCode));
         // Where it came from stays with the form until it is saved (see AppliedSuggestion).
+        const changedLines = suggestionPreview.map((line) => line.category);
         appliedRef.current = {
             startingBudgets: suggestion.startingBudgets,
             limits: suggestion.limits,
-            changed: suggestionPreview.map((line) => line.category),
+            changed: changedLines,
+            inForm: Object.fromEntries(changedLines.map((name) => [name, suggestion.limits[name] ?? 0])),
             check: suggestion.check,
         };
         setSaveCheck(null);
@@ -569,9 +572,15 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     // ── Save ─────────────────────────────────────────────────────────────────
     // Half a minor unit: the same amount, whatever the currency.
     const sameMoney = (a: number, b: number) => Math.abs(a - b) < 0.5 / currencyMinorUnitFactor(currencyCode);
-    /** Categories whose field still holds the applied suggestion's amount. */
+    /** Categories whose field still holds what the suggestion last said (its
+     *  amount, or the amount a review left), so a fresh plan is compared there. */
     const holdingSuggestion = (from: AppliedSuggestion, limits: Record<string, number>) =>
-        CATEGORY_NAMES.filter((name) => sameMoney(limits[name] ?? 0, from.limits[name] ?? 0));
+        CATEGORY_NAMES.filter((name) => sameMoney(limits[name] ?? 0, from.limits[name] ?? 0)
+            || (name in from.inForm && sameMoney(limits[name] ?? 0, from.inForm[name])));
+    /** Whether the suggestion is still in the form: a changed line still holds
+     *  what it put there or a review left there. */
+    const suggestionInForm = (from: AppliedSuggestion, limits: Record<string, number>) =>
+        from.changed.some((name) => name in from.inForm && sameMoney(limits[name] ?? 0, from.inForm[name]));
 
     /** What changed in the plan's checks, in words, with the fresh plan's own lines. */
     const checkNotices = (changes: PlanCheckChange[], plan: BudgetPlan): string[] => changes.flatMap((change): string[] => {
@@ -625,18 +634,21 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         const changes = planCheckChanges(from.check, check, currencyCode);
         // No plan now (over income, say): nothing to swap in, its limits stay.
         const fresh = plan.status === 'ready' ? plan.limits : null;
+        // Compared with what the suggestion last said there, so a line kept after
+        // a review is not asked about again until the suggestion moves once more.
         // Under one whole unit is drift, not a change: a goal's or a yearly bill's
         // months left shrink every day, so its share moves by pennies.
         const lines = fresh
             ? holdingSuggestion(from, draftLimits)
-                .filter((name) => Math.abs((fresh[name] ?? 0) - (draftLimits[name] ?? 0)) >= 1)
+                .filter((name) => Math.abs((fresh[name] ?? 0) - (from.limits[name] ?? 0)) >= 1
+                    && Math.abs((fresh[name] ?? 0) - (draftLimits[name] ?? 0)) >= 1)
                 .map((name) => ({ category: name, from: draftLimits[name] ?? 0, to: fresh[name] ?? 0 }))
             : [];
         if (lines.length === 0 && changes.length === 0) {
             setSaveCheck(null);
             return true;
         }
-        const refreshed: AppliedSuggestion = { startingBudgets: from.startingBudgets, changed: from.changed, limits: fresh ?? from.limits, check };
+        const refreshed: AppliedSuggestion = { ...from, limits: fresh ?? from.limits, check };
         setSaveCheck({ kind: 'review', lines, notices: checkNotices(changes, plan), refreshed });
         AccessibilityInfo.announceForAccessibility(translateUiString(lines.length > 0 ? 'These suggestions have changed' : 'Check before saving'));
         return false;
@@ -648,19 +660,24 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         if (saveCheck?.kind !== 'review' || saveCheck.lines.length === 0) return;
         const { lines, refreshed } = saveCheck;
         const now = draftsToLimits(drafts, currencyCode).limits;
-        const next = applySuggestion(drafts, lines.filter((line) => sameMoney(now[line.category] ?? 0, line.from)), currencyCode);
-        setDrafts(next);
-        appliedRef.current = { ...refreshed, accepted: { at: Date.now(), form: draftsToLimits(next, currencyCode).limits } };
+        const filled = lines.filter((line) => sameMoney(now[line.category] ?? 0, line.from));
+        setDrafts(applySuggestion(drafts, filled, currencyCode));
+        // The lines it filled are the suggestion's again; the next Save checks them.
+        appliedRef.current = {
+            ...refreshed,
+            changed: [...new Set([...refreshed.changed, ...filled.map((line) => line.category)])],
+            inForm: { ...refreshed.inForm, ...Object.fromEntries(filled.map((line) => [line.category, line.to])) },
+        };
         setSaveCheck(null);
         AccessibilityInfo.announceForAccessibility(translateUiString('Limits updated. Check them, then tap Save budget.'));
     };
 
-    // Reviewed and kept: Save saves the form as it is. The fresh checks become
-    // the yardstick, so Save does not ask about the same thing again, and a
-    // later, different change is still caught.
+    // Reviewed and kept: the fresh checks become the yardstick. Save still loads
+    // everything again, and saves when nothing has changed since; the same
+    // warning is not asked about again, a later, different change is.
     const handleKeepReviewed = () => {
         if (saveCheck?.kind !== 'review') return;
-        appliedRef.current = { ...saveCheck.refreshed, accepted: { at: Date.now(), form: draftLimits } };
+        appliedRef.current = saveCheck.refreshed;
         setSaveCheck(null);
         AccessibilityInfo.announceForAccessibility(translateUiString('Tap Save budget to save your limits.'));
     };
@@ -683,14 +700,11 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         setSaveProblem(null);
         const session = sessionRef.current;
         try {
-            // A suggestion still in the form is checked against fresh data first.
+            // A suggestion still in the form is checked against fresh data first,
+            // every time: an accepted review approves what it showed, not what
+            // has changed since (re-review 36dbc074, S1).
             const applied = appliedRef.current;
-            const holding = applied ? new Set(holdingSuggestion(applied, draftLimits)) : null;
-            // A review accepted moments ago, for this very form, is not asked again.
-            const acceptedAsIs = !!applied?.accepted && Date.now() - applied.accepted.at <= SUGGESTION_TTL_MS
-                && CATEGORY_NAMES.every((name) => sameMoney(applied.accepted?.form[name] ?? 0, draftLimits[name] ?? 0));
-            const pendingSuggestion = !opts.skipCheck && !acceptedAsIs && applied && holding
-                && applied.changed.some((name) => holding.has(name));
+            const pendingSuggestion = !opts.skipCheck && applied && suggestionInForm(applied, draftLimits);
             // Offline neither the check nor the save can run: the offline line says so.
             if (pendingSuggestion && !isOnline) return;
             if (pendingSuggestion && !(await checkAppliedSuggestion(user.id, applied, session))) return;
