@@ -131,6 +131,12 @@ export function planBudgetFromSpending(req: BudgetPlanRequest): BudgetPlan {
     for (const p of possible) {
         checks.push({ text: N.possibleDuplicate, tokens: { '{bill}': nameOf.get(p.commitmentId) ?? '', '{merchant}': p.merchants.join(', ') } });
     }
+    // Two bills that look alike are both in the plan until the user says otherwise.
+    for (const { ids: [a, b] } of collected.inventory.possibleDuplicates ?? []) {
+        const first = nameOf.get(a);
+        const second = nameOf.get(b);
+        if (first != null && second != null) checks.push({ text: N.possibleSameBill, tokens: { '{first}': first, '{second}': second } });
+    }
     for (const charge of audit.provisionalCharges ?? []) {
         // No payee: name the day instead ("payment to Housing" read as nonsense).
         const named = !!charge.name?.trim();

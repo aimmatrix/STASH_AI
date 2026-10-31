@@ -1484,7 +1484,8 @@ describe('invariants over 400 seeded random households', () => {
         });
     });
 
-    it('no exact copy survives across different tables (same name, amount, cadence or date)', () => {
+    // Code review 2026-10-31, finding 1: an exact copy is due within a few days too.
+    it('no exact copy survives across different tables (same name, amount, cadence and date)', () => {
         forEachSeed({ junk: false }, (s) => {
             const r = analyse(toInputs(s));
             const list = r.commitments;
@@ -1496,7 +1497,7 @@ describe('invariants over 400 seeded random households', () => {
                     if (!key || key !== commitmentKey(b.name) || Math.abs(a.amount - b.amount) >= 0.005) continue;
                     const bothRecurring = a.cadence !== 'once' && b.cadence !== 'once';
                     const gap = Math.abs((new Date(a.nextDue).getTime() - new Date(b.nextDue).getTime()) / 86_400_000);
-                    if ((bothRecurring && a.cadence === b.cadence) || (!bothRecurring && gap <= 3)) {
+                    if (gap <= 3 && (!bothRecurring || a.cadence === b.cadence)) {
                         return `${a.id} and ${b.id} are the same bill "${a.name}" £${a.amount}`;
                     }
                 }
@@ -1744,16 +1745,25 @@ describe('reconciliation properties', () => {
         }
     });
 
-    it('a duplicate always merges whatever the day: same name, amount and cadence, any two dates', () => {
+    // Code review 2026-10-31, finding 1: the same name, amount and cadence merge
+    // only when the dates agree; on other days both are reserved and listed.
+    it('a same-named copy merges only within a few days; otherwise both stay, listed for review', () => {
         const rnd = mulberry32(777);
         for (let i = 0; i < 300; i++) {
             const amount = Math.round((5 + rnd() * 900) * 100) / 100;
             const freq = ['monthly', 'weekly', 'yearly', 'quarterly', 'semi_annual'][Math.floor(rnd() * 5)];
+            const [d1, d2] = [Math.floor(rnd() * 60), Math.floor(rnd() * 60)];
             const inv = reconcile({
-                obligations: [ob({ name: 'Bill', total_amount: amount, frequency: freq, next_due_date: day(Math.floor(rnd() * 60)) })],
-                recurring: [rec({ name: 'bill', amount, frequency: freq, next_due_date: day(Math.floor(rnd() * 60)) })],
+                obligations: [ob({ name: 'Bill', total_amount: amount, frequency: freq, next_due_date: day(d1) })],
+                recurring: [rec({ name: 'bill', amount, frequency: freq, next_due_date: day(d2) })],
             });
-            expect(inv.commitments.map(c => c.source)).toEqual(['obligation']);
+            if (Math.abs(d1 - d2) <= 3) {
+                expect(inv.commitments.map(c => c.source)).toEqual(['obligation']);
+                expect(inv.possibleDuplicates).toEqual([]);
+            } else {
+                expect(inv.commitments.map(c => c.source).sort()).toEqual(['obligation', 'recurring_payment']);
+                expect(inv.possibleDuplicates).toHaveLength(1);
+            }
         }
     });
 

@@ -19,7 +19,7 @@ import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { supabase } from '../lib/supabase';
-import { budgetCommitmentsFromInputs, loadBudgetBuildInputs, personalGoalsMonthlyNeed } from '../lib/budgetInputs';
+import { budgetCommitmentsFromInputs, commitmentChargesByCategory, loadBudgetBuildInputs, personalGoalsMonthlyNeed } from '../lib/budgetInputs';
 import { getExchangeRate } from '../lib/exchangeRates';
 import { useCurrency } from '../context/CurrencyContext';
 import { convertMajorDebt } from '../lib/splitBillConversion';
@@ -50,9 +50,10 @@ interface Props {
     focused?: boolean;
 }
 
-/** Recent history read only to put each bill in the category its past payments
- *  use (a rent obligation called "Flat payment" belongs with Housing spending). */
-const BILL_MATCH_DAYS = 92;
+/** The complete months the learned baselines average (personality-engine's
+ *  computeBaselines). History from their start is read to match each bill to its
+ *  past payments: its category, and what to take back out of the baselines. */
+const BASELINE_MONTHS = 3;
 
 /** Changes the editor will show: it fills whole amounts, so a pennies-only
  *  delta is not a change anyone can see. */
@@ -123,13 +124,14 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 // advertise bill coverage the plan cannot check.
                 const now = new Date();
                 let committedMonthly: Record<string, number>;
+                let commitmentChargesMonthly: Record<string, number>;
                 let monthlyGoalsNeed: number;
                 try {
                     const inputs = await loadBudgetBuildInputs(supabase, user.id, {
                         now,
                         homeCurrency: currencyCode,
                         getRate: getExchangeRate,
-                        historyFrom: new Date(now.getTime() - BILL_MATCH_DAYS * 86_400_000),
+                        historyFrom: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - BASELINE_MONTHS, 1)),
                         // A proposal never checks the money now: skip the balance reads.
                         cash: false,
                     });
@@ -138,6 +140,9 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     // fact: a proposal on screen was built without it, so it goes.
                     if (bills.unresolved.length > 0) { if (active) setProposal(null); return; }
                     committedMonthly = bills.committedMonthly;
+                    // The bills' own past payments in the baselines: taken out, so each
+                    // bill is added once, a new one included (as Build plans them).
+                    commitmentChargesMonthly = commitmentChargesByCategory(inputs.transactions, bills.chargeIds, now.toISOString(), BASELINE_MONTHS);
                     // Personal dated goals, the same rule as Build (shared goals have no confirmed share).
                     monthlyGoalsNeed = await personalGoalsMonthlyNeed(goals ?? [], currencyCode, now.toISOString(), convertMajorDebt);
                 } catch { return; }
@@ -155,6 +160,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     monthlyIncome,
                     monthlyGoalsNeed,
                     committedMonthly,
+                    commitmentChargesMonthly,
                     currencySymbol,
                     currencyCode,
                     now: now.toISOString(),

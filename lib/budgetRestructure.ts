@@ -52,6 +52,16 @@ export interface RestructureInput {
     /** Every commitment's monthly amount per category: subscriptions, BNPL,
      *  the user's own bills, standalone recurring payments (lib/budgetInputs). */
     committedMonthly?: Partial<Record<string, number>>;
+    /**
+     * The commitments' own past payments inside `baselines`, per baseline
+     * category a month (lib/budgetInputs commitmentChargesByCategory). Given,
+     * they are taken out of the baselines and every commitment is ADDED to what
+     * is left, as Build does: a new bill with no past payments is planned on top
+     * of the spending, and a bill already paid is not counted twice (code review
+     * 2026-10-31, finding 2). Without it commitments stay floors under baselines
+     * that may already include them.
+     */
+    commitmentChargesMonthly?: Partial<Record<string, number>>;
     currencySymbol?: string;
     currencyCode?: string;
     /** ISO 'now' — validates the forecast month and computes goal contributions. */
@@ -203,10 +213,15 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
 
     const now = new Date(input.now ?? Date.now());
     const targetMonth = Number.isFinite(now.getTime()) ? now.toISOString().slice(0, 7) : null;
+    const charges = input.commitmentChargesMonthly;
+    const separate = charges != null;
     const learned = input.baselines.map(baseline => {
         const forecast = currentForecast(baseline, targetMonth);
-        const expected = expectedAmount(baseline, forecast);
-        return { baseline, forecast, expected: Number.isFinite(expected) ? Math.max(0, expected) : 0 };
+        const gross = expectedAmount(baseline, forecast);
+        const expected = Number.isFinite(gross) ? Math.max(0, gross) : 0;
+        // What was spent here besides the commitments' own payments.
+        const bills = Math.max(0, Number(charges?.[baseline.category]) || 0);
+        return { baseline, forecast, expected, variable: Math.max(0, expected - bills) };
     });
     const baselineTotal = learned.reduce((sum, row) => sum + row.expected, 0);
     // Not enough learned spending to ground a proposal on.
@@ -215,8 +230,8 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     // Predict spending first, then apply affordability and commitment floors.
     // Older payloads still use their rolling averages until a forecast arrives.
     const averages = learned
-        .filter(row => row.expected > 0)
-        .map(row => ({ category: row.baseline.category, monthly_average: row.expected }));
+        .filter(row => row.variable > 0)
+        .map(row => ({ category: row.baseline.category, monthly_average: row.variable }));
     // Use the same needs-first engine as Edit Budget and statement import.
     // Fixed bills are real commitments: never invent cheaper rent to make a
     // recommendation appear affordable. Surface the shortfall below instead.
@@ -248,9 +263,11 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
         // for it, a cut deeper than a gradual step is named, and what does not fit
         // is reported (goalsShort). It used to be capped at 25% of income here only.
         monthlyGoalsNeed: goalsNeed,
-        // Learned baselines already contain past bill payments, so commitments
-        // stay floors under them here (Build matches payments and adds instead).
+        // With the bills' past payments taken out (commitmentChargesMonthly) the
+        // commitments add, as in Build; otherwise they stay floors under
+        // baselines that may already contain them.
         committedMonthly: input.committedMonthly,
+        commitmentsSeparateFromSpending: separate,
         keepSavedLimits: true,
     });
     const proposed = foldBudgetLinesToCanonical(
@@ -346,7 +363,14 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
         for (const row of learned) {
             // The audit files spending with the transaction canonicaliser; match it.
             const category = canonicalizeTransactionCategory(row.baseline.category);
-            expectedByCategory.set(category, (expectedByCategory.get(category) ?? 0) + row.expected);
+            expectedByCategory.set(category, (expectedByCategory.get(category) ?? 0) + (separate ? row.variable : row.expected));
+        }
+        // Usual spending is the spending besides the bills plus the bills.
+        if (separate) {
+            for (const [category, amount] of Object.entries(input.committedMonthly ?? {})) {
+                const c = canonicalizeTransactionCategory(category);
+                expectedByCategory.set(c, (expectedByCategory.get(c) ?? 0) + Math.max(0, Number(amount) || 0));
+            }
         }
         if ([...expectedByCategory].some(([category, expected]) => category !== 'Savings' && expected > (proposed[category] ?? 0) + 0.01)) {
             reasonParts.push({ text: REBALANCE_REASONS.belowUsual });

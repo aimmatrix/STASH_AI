@@ -516,3 +516,51 @@ it('hands the budget editor its explanation in the reader\'s language', async ()
     expect(rationale.startsWith('Basé sur tes dépenses, avec de la place pour tes factures et tes objectifs.')).toBe(true);
     expect(rationale).not.toContain(REBALANCE_REASONS.noBudget);
 });
+
+// Code review 2026-10-31, finding 2: the card takes the bills' own past payments
+// out of the learned baselines and adds every commitment, as Build does.
+describe('commitments on top of variable spending', () => {
+    const monthStart = (back: number, day: number) => {
+        const now = new Date();
+        return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, day, 12)).toISOString();
+    };
+    let seq = 0;
+    const row = (createdAt: string, amount: number, merchant: string, category: string) => ({
+        id: `c${++seq}`, amount: -amount, category, merchant, created_at: createdAt, type: 'expense',
+    });
+    const MEAL_BOX = { ...PHONE_PLAN, id: 'meal', name: 'Meal Box', merchant: 'Meal Box', amount: 30, category: 'Food' };
+    const withHistory = (transactions: ReturnType<typeof row>[]) =>
+        (client: unknown, userId: string, opts: { homeCurrency: string; now: Date }) =>
+            billsLoaded({ subscriptions: [MEAL_BOX] })(client, userId, opts).then(inputs => ({ ...inputs, transactions }));
+    const groceries = () => [1, 2, 3].flatMap(back => [3, 10, 17, 24].map(d => row(monthStart(back, d), 30, 'Grocer', 'Food')));
+
+    it('reads history from the start of the baselines\' three complete months', async () => {
+        render(<BudgetRebalanceCard {...defaultProps} />);
+        await waitFor(() => expect(mockLoadInputs).toHaveBeenCalled());
+        const { historyFrom, now } = mockLoadInputs.mock.calls[0][2] as { historyFrom: Date; now: Date };
+        expect(historyFrom.toISOString()).toBe(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 1)).toISOString());
+    });
+
+    it('£120 groceries and a new £30 Food subscription: Food £150', async () => {
+        mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 120, sample_count: 3 }] });
+        mockLoadInputs.mockImplementation(withHistory(groceries()));
+        const onApply = jest.fn();
+        const ui = render(<BudgetRebalanceCard {...defaultProps} monthlyIncome={1000} onApply={onApply} />);
+        await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+        expect(build.mock.calls[0][0].commitmentChargesMonthly).toEqual({});
+        fireEvent.press(ui.getByTestId('budget-rebalance-row'));
+        expect(onApply.mock.calls[0][0].Food).toBe(150);
+    });
+
+    it('the same subscription already in the baseline is taken out first: still £150', async () => {
+        const paid = [1, 2, 3].map(back => row(monthStart(back, 5), 30, 'Meal Box', 'Food'));
+        mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 150, sample_count: 3 }] });
+        mockLoadInputs.mockImplementation(withHistory([...groceries(), ...paid]));
+        const onApply = jest.fn();
+        const ui = render(<BudgetRebalanceCard {...defaultProps} monthlyIncome={1000} onApply={onApply} />);
+        await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+        expect(build.mock.calls[0][0].commitmentChargesMonthly).toEqual({ Food: 30 });
+        fireEvent.press(ui.getByTestId('budget-rebalance-row'));
+        expect(onApply.mock.calls[0][0].Food).toBe(150);
+    });
+});

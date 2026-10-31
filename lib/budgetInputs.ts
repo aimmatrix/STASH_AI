@@ -354,11 +354,12 @@ const perMonthOf = (cadence: Commitment['cadence']) => (cadence === 'weekly' ? 5
 /** Paid like the bill: no more than its cadence's payments in a month, with up
  *  to a quarter of the months allowed one extra (a late or doubled payment).
  *  A name match may have one such month even in a short history, as long as
- *  another month is normal. Weekly shopping at the bill's price is not the bill. */
-function paidLikeBill(entries: readonly PayeeEntry[], cadence: Commitment['cadence'], byName = false): boolean {
+ *  another month is normal. Weekly shopping at the bill's price is not the bill.
+ *  `bills` same-priced bills of one payee may each be paid every month. */
+function paidLikeBill(entries: readonly PayeeEntry[], cadence: Commitment['cadence'], byName = false, bills = 1): boolean {
     const perMonth = new Map<string, number>();
     for (const e of entries) perMonth.set(e.month, (perMonth.get(e.month) ?? 0) + 1);
-    const allowed = perMonthOf(cadence);
+    const allowed = perMonthOf(cadence) * bills;
     const over = [...perMonth.values()].filter(n => n > allowed).length;
     const slack = Math.floor(perMonth.size / 4);
     return over <= slack || (byName && over === 1 && perMonth.size > 1);
@@ -409,8 +410,12 @@ function categoryOf(entries: readonly PayeeEntry[]): string {
  *    Subscriptions; not the grab-bag Other), a payee in that category paid like it
  *    at roughly its amount, whose payments all stopped before the bill's own
  *    began, is the payee it replaced (moving flat, switching supplier). A payee
- *    another bill could be is never taken.
- * Each payee belongs to one bill. One-offs have no past payments to match.
+ *    another bill could be, or one already paying a bill, is never taken.
+ * Each PAYMENT belongs to at most one bill; a payee can pay several (code review
+ * 2026-10-31, finding 3: £20 and £5 Apple subscriptions match their own
+ * charges). Bills of one payee at the same price share its payments, a cadence's
+ * worth each month apiece, since which is which changes nothing. One-offs have
+ * no past payments to match.
  */
 export function matchCommitmentCharges(
     commitments: readonly (Commitment & { category?: string })[],
@@ -454,52 +459,79 @@ export function matchCommitmentCharges(
     const ownCategory = (c: Commitment & { category?: string }) => c.category ?? commitmentCategoryFromName(c.name);
     const filedAsBill = (category: string, own: string) => BILL_LIKE.has(category) || category === own || category === 'Other';
 
-    const claimed = new Set<string>();
+    // Payments already some bill's, and payees that pay a bill.
+    const claimedTx = new Set<string>();
+    const payingBill = new Set<string>();
+    const open = (payee: Payee) => payee.entries.filter(e => !claimedTx.has(e.id));
     const matches: ChargeMatch[] = [];
     const matchedIds = new Set<string>();
     const recurringBills = commitments.filter(c => c.cadence !== 'once' && c.amount > 0)
         .sort((a, b) => b.amount - a.amount || a.id.localeCompare(b.id));
     const claim = (c: Commitment, basis: ChargeMatch['basis'], payee: Payee, entries: readonly PayeeEntry[]) => {
-        claimed.add(payee.key);
+        for (const e of entries) claimedTx.add(e.id);
+        payingBill.add(payee.key);
         matchedIds.add(c.id);
         matches.push({ commitmentId: c.id, basis, merchant: payee.merchant, category: categoryOf(entries), transactionIds: entries.map(e => e.id) });
     };
+    /** This bill's share when `bills` same-priced bills split one payee's
+     *  payments: in date order, its fair part of each month (the rest stay open). */
+    const shareOf = (hits: readonly PayeeEntry[], bills: number): PayeeEntry[] => {
+        if (bills <= 1) return [...hits];
+        const byMonth = new Map<string, PayeeEntry[]>();
+        for (const e of [...hits].sort((a, b) => a.time - b.time || a.id.localeCompare(b.id))) {
+            byMonth.set(e.month, [...(byMonth.get(e.month) ?? []), e]);
+        }
+        return [...byMonth.values()].flatMap(list => list.slice(0, Math.ceil(list.length / bills)));
+    };
 
     // 1. Name matches, larger bills first (rent before a £5 add-on of the same name).
+    const tokensOf = new Map(recurringBills.map(c => [c.id, [...nameTokens(commitmentKey(c.name))]]));
     for (const c of recurringBills) {
-        const tokens = nameTokens(commitmentKey(c.name));
-        if (tokens.size === 0) continue;
+        const tokens = tokensOf.get(c.id)!;
+        if (tokens.length === 0) continue;
         const own = ownCategory(c);
-        let best: { payee: Payee; hits: PayeeEntry[]; shared: number } | null = null;
+        // Unmatched bills at this price and cadence (this one included), any payee.
+        const samePrice = recurringBills.filter(o => !matchedIds.has(o.id) && o.cadence === c.cadence && close(o.amount, c.amount));
+        let best: { payee: Payee; hits: PayeeEntry[]; shared: number; bills: number } | null = null;
         for (const payee of payees) {
-            if (claimed.has(payee.key)) continue;
-            const shared = [...tokens].filter(t => payee.tokens.has(t)).length;
+            const shared = tokens.filter(t => payee.tokens.has(t)).length;
             if (shared === 0) continue;
-            const asBill = payee.entries.filter(e => filedAsBill(e.category, own) && near(e.amount, c.amount));
-            const anywhere = payee.entries.filter(e => near(e.amount, c.amount));
-            const hits = shared === tokens.size ? anywhere
-                : shared === payee.tokens.size && onePriceAtATime(anywhere) ? anywhere
-                    : asBill;
-            if (hits.length === 0 || !paidLikeBill(hits, c.cadence, true)) continue;
-            if (!best || shared > best.shared || (shared === best.shared && hits.length > best.hits.length)) best = { payee, hits, shared };
+            const entries = open(payee);
+            // Of those, the ones this payee could be paying.
+            const bills = samePrice.length === 1 ? 1
+                : samePrice.filter(o => tokensOf.get(o.id)!.some(t => payee.tokens.has(t))).length;
+            const pick = (near_: (a: number, b: number) => boolean) => {
+                const asBill = entries.filter(e => filedAsBill(e.category, own) && near_(e.amount, c.amount));
+                const anywhere = entries.filter(e => near_(e.amount, c.amount));
+                return shared === tokens.length ? anywhere
+                    : shared === payee.tokens.size && onePriceAtATime(anywhere) ? anywhere
+                        : asBill;
+            };
+            // Within 25% (an old price too); failing that, at this price alone,
+            // when another bill of the payee sits inside that 25% (£10 and £12).
+            let hits = pick(near);
+            if (hits.length > 0 && !paidLikeBill(hits, c.cadence, true, bills)) hits = pick(close);
+            if (hits.length === 0 || !paidLikeBill(hits, c.cadence, true, bills)) continue;
+            if (!best || shared > best.shared || (shared === best.shared && hits.length > best.hits.length)) best = { payee, hits, shared, bills };
         }
-        if (best) claim(c, 'name', best.payee, best.hits);
+        if (best) claim(c, 'name', best.payee, shareOf(best.hits, best.bills));
     }
 
-    // 2. Amount-only, among payees no name match claimed.
+    // 2. Amount-only, among the payments no name match claimed.
     const wanted = new Map<string, string[]>();
+    const wantedTx = new Map<string, number>();
     const candidatesOf = new Map<string, { payee: Payee; eligible: PayeeEntry[]; hits: PayeeEntry[] }[]>();
     for (const c of recurringBills) {
         if (matchedIds.has(c.id)) continue;
         const own = ownCategory(c);
         const found: { payee: Payee; eligible: PayeeEntry[]; hits: PayeeEntry[] }[] = [];
         for (const payee of payees) {
-            if (claimed.has(payee.key)) continue;
-            const eligible = payee.entries.filter(e => filedAsBill(e.category, own));
+            const eligible = open(payee).filter(e => filedAsBill(e.category, own));
             const hits = eligible.filter(e => close(e.amount, c.amount));
             if (hits.length === 0 || !paidLikeBill(hits, c.cadence)) continue;
             found.push({ payee, eligible, hits });
             wanted.set(payee.key, [...(wanted.get(payee.key) ?? []), c.id]);
+            for (const e of hits) wantedTx.set(e.id, (wantedTx.get(e.id) ?? 0) + 1);
         }
         candidatesOf.set(c.id, found);
     }
@@ -507,14 +539,17 @@ export function matchCommitmentCharges(
     for (const c of recurringBills) {
         const found = candidatesOf.get(c.id);
         if (!found || found.length === 0) continue;
-        const contested = found.length > 1 || (wanted.get(found[0].payee.key)?.length ?? 0) > 1;
+        // Two payees, or a payment another bill could be too: not guessed between.
+        const contested = found.length > 1 || found[0].hits.some(e => (wantedTx.get(e.id) ?? 0) > 1);
         if (contested) {
             possible.push({ commitmentId: c.id, merchants: [...new Set(found.map(f => f.payee.merchant))] });
             continue;
         }
         const { payee, eligible, hits } = found[0];
-        // The bill's earlier price too, when it is still paid like the bill.
-        const widened = eligible.filter(e => near(e.amount, c.amount) || close(e.amount, c.amount));
+        // The bill's earlier price too, when it is still paid like the bill and
+        // no other bill could be that payment.
+        const widened = eligible.filter(e => !claimedTx.has(e.id) && (wantedTx.get(e.id) ?? 0) === 0
+            && near(e.amount, c.amount)).concat(hits);
         claim(c, 'amount', payee, paidLikeBill(widened, c.cadence) ? widened : hits);
     }
 
@@ -527,7 +562,7 @@ export function matchCommitmentCharges(
         const first = m.transactionIds.reduce((t, id) => Math.min(t, timeOf.get(id) ?? Infinity), Infinity);
         let previous: { payee: Payee; entries: PayeeEntry[]; last: number } | null = null;
         for (const payee of payees) {
-            if (claimed.has(payee.key) || wanted.has(payee.key)) continue;
+            if (payingBill.has(payee.key) || wanted.has(payee.key)) continue;
             const entries = payee.entries.filter(e => e.category === m.category);
             if (entries.length < 2 || entries.length < payee.entries.length / 2) continue;
             const last = entries.reduce((t, e) => Math.max(t, e.time), -Infinity);
@@ -539,13 +574,60 @@ export function matchCommitmentCharges(
             if (!previous || last > previous.last) previous = { payee, entries, last };
         }
         if (previous) {
-            claimed.add(previous.payee.key);
+            payingBill.add(previous.payee.key);
+            for (const e of previous.entries) claimedTx.add(e.id);
             matches.push({ commitmentId: c.id, basis: 'previous', merchant: previous.payee.merchant, category: m.category, transactionIds: previous.entries.map(e => e.id) });
         }
     }
 
     const chargeIds = new Set(matches.flatMap(m => m.transactionIds));
     return { matches, possible, chargeIds };
+}
+
+/**
+ * The past bill payments (`chargeIds`) inside Rebalance's learned baselines, per
+ * baseline category a month (code review 2026-10-31, finding 2). The baselines
+ * (supabase/functions/_shared/personality.ts computeBaselines) average each raw
+ * category over the last `windowMonths` complete UTC calendar months that had
+ * any spending, or project the current month when there are none; this mirrors
+ * that, so Rebalance can take the bills back out and add each commitment once,
+ * as Build does. Keyed like the baselines: the category as stored, trimmed.
+ */
+export function commitmentChargesByCategory(
+    transactions: readonly AuditTransaction[],
+    chargeIds: ReadonlySet<string>,
+    nowIso: string,
+    windowMonths = 3,
+): Record<string, number> {
+    const now = new Date(nowIso);
+    const current = now.getUTCFullYear() * 12 + now.getUTCMonth();
+    const first = current - windowMonths;
+    const monthsWithSpend = new Set<number>();
+    const complete = new Map<string, number>();
+    const thisMonth = new Map<string, number>();
+    for (const t of transactions) {
+        const at = new Date(t.created_at);
+        if (!Number.isFinite(at.getTime()) || at > now) continue;
+        if (t.type === 'income' || t.type === 'transfer' || !isCountableSpend(t) || t.is_one_off === true) continue;
+        const month = at.getUTCFullYear() * 12 + at.getUTCMonth();
+        if (month >= first && month < current) monthsWithSpend.add(month);
+        if (t.id == null || !chargeIds.has(String(t.id))) continue;
+        const category = (t.category && t.category.trim()) || 'Other';
+        const amount = Math.abs(Number(t.amount)) || 0;
+        if (month >= first && month < current) complete.set(category, (complete.get(category) ?? 0) + amount);
+        else if (month === current) thisMonth.set(category, (thisMonth.get(category) ?? 0) + amount);
+    }
+    const out: Record<string, number> = {};
+    if (monthsWithSpend.size > 0) {
+        for (const [category, total] of complete) out[category] = total / monthsWithSpend.size;
+        return out;
+    }
+    // No complete month: the baseline projects the current one; so do its bills.
+    const day = now.getUTCDate();
+    const days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+    const scale = Math.min(2.5, Math.max(1, days / day));
+    for (const [category, total] of thisMonth) out[category] = total * scale;
+    return out;
 }
 
 // ─── Monthly planning amounts ────────────────────────────────────────────────

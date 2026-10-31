@@ -1791,14 +1791,16 @@ describe('Rebalance card', () => {
         expect(ui.queryByTestId(ROW)).not.toBeNull();
     });
 
-    test('history is read for 92 days only, in the home currency, for the signed-in user', async () => {
+    // Code review 2026-10-31, finding 2: from the start of the three complete
+    // months the learned baselines average, so their bill payments can be taken out.
+    test('history is read from the baselines\' three complete months, in the home currency, for the signed-in user', async () => {
         render(<BudgetRebalanceCard {...props} />);
         await waitFor(() => expect(mockLoad).toHaveBeenCalled());
         const [, userId, opts] = mockLoad.mock.calls[0];
         expect(userId).toBe('u1');
         expect(opts.homeCurrency).toBe('GBP');
-        const days = (opts.now.getTime() - opts.historyFrom.getTime()) / DAY;
-        expect(Math.round(days)).toBe(92);
+        const now: Date = opts.now;
+        expect(opts.historyFrom.toISOString()).toBe(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 1)).toISOString());
     });
 
     test('a non-Pro viewer never reads bills or history', async () => {

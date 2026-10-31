@@ -48,10 +48,13 @@
 // surviving subscription (`subscriptionFunding`), whose occurrences then share the
 // one pot allocation with every other bill (review R3).
 //
-// The same exact-copy rule applies between the user's own tables (budget review
-// 2026-10-30, finding 2): an obligation typed in again as a standalone recurring
-// row or a planned one-off is one bill. The obligation is kept (it carries the
-// pot link), then the recurring row, then the planned one-off.
+// Between the user's own tables (budget review 2026-10-30, finding 2) only an
+// exact copy is one bill: the same name, amount and cadence, due within a few
+// days. The obligation is kept (it carries the pot link), then the recurring
+// row, then the planned one-off. Nothing links these tables to each other, so a
+// near match proves nothing (code review 2026-10-31, finding 1): "Insurance" and
+// "Car insurance", £50 each on the same day, can be two policies. Such pairs are
+// both reserved and listed in `possibleDuplicates` for the user to check.
 //
 // Incomplete data (review R2): a required bill that cannot be converted to the home
 // currency is unknown, not £0. loadCommitmentInventory rejects with
@@ -139,6 +142,12 @@ export interface CommitmentInventory {
      */
     subscriptionFunding?: Record<string, string>;
     excluded: { id: string; reason: CommitmentExclusionReason }[];
+    /**
+     * Pairs that look alike (same amount and cadence, one name inside the other)
+     * but are not proven to be one bill. Both stay reserved; callers list them for
+     * the user to check. The kept-first copy comes first.
+     */
+    possibleDuplicates?: { ids: [string, string] }[];
 }
 
 /** The subscriptions columns the inventory reads on top of the engine's own. */
@@ -378,13 +387,16 @@ function isSameBill(c: Commitment, s: Commitment): boolean {
     return dueWithinTolerance(c, s);
 }
 
-/** Across the user's own tables a copy may be renamed ("Rent" / "Rent (flat)"):
- *  the same amount, cadence and due date with overlapping names is the same bill. */
-function isRenamedCopy(c: Commitment, s: Commitment): boolean {
-    return isSameBill(c, s) || (
-        c.cadence === s.cadence && sameAmount(s.amount, c.amount)
-        && dueWithinTolerance(c, s) && namesOverlap(c.name, s.name)
-    );
+/** Across the user's own tables only an exact copy is one bill: the same name,
+ *  amount and cadence, due within a few days. */
+function isExactCopy(c: Commitment, s: Commitment): boolean {
+    return isSameBill(c, s) && dueWithinTolerance(c, s);
+}
+
+/** Alike but unproven: the same amount and cadence, one name inside the other
+ *  ("Insurance" / "Car insurance"), or the same name on another day. */
+function looksAlike(c: Commitment, s: Commitment): boolean {
+    return c.cadence === s.cadence && sameAmount(s.amount, c.amount) && namesOverlap(c.name, s.name);
 }
 
 function duplicatedSubscription(c: Commitment, subs: readonly Commitment[]): Commitment | undefined {
@@ -497,7 +509,7 @@ export function reconcileCommitments(
     }
 
     // One bill in two of the user's own tables (see the header): keep the
-    // higher-priority copy, in the original list order.
+    // higher-priority copy of an exact copy, in the original list order.
     const dropped = new Set<string>();
     const byPriority = survivors.map((c, order) => ({ c, order }))
         .sort((a, b) => SOURCE_PRIORITY[a.c.source] - SOURCE_PRIORITY[b.c.source] || a.order - b.order);
@@ -506,12 +518,25 @@ export function reconcileCommitments(
         if (dropped.has(keep.id)) continue;
         for (let j = i + 1; j < byPriority.length; j++) {
             const other = byPriority[j].c;
-            if (dropped.has(other.id) || other.source === keep.source || !isRenamedCopy(other, keep)) continue;
+            if (dropped.has(other.id) || other.source === keep.source || !isExactCopy(other, keep)) continue;
             dropped.add(other.id);
             excluded.push({ id: other.id, reason: 'duplicate_commitment' });
         }
     }
     const commitments = survivors.filter(c => !dropped.has(c.id));
+
+    // Alike but unproven, across tables and against the subscriptions: both stay.
+    const possibleDuplicates: { ids: [string, string] }[] = [];
+    const reserved = [...activeSubs, ...commitments.map((c, order) => ({ c, order }))
+        .sort((a, b) => SOURCE_PRIORITY[a.c.source] - SOURCE_PRIORITY[b.c.source] || a.order - b.order)
+        .map(x => x.c)];
+    for (let i = 0; i < reserved.length; i++) {
+        for (let j = i + 1; j < reserved.length; j++) {
+            const [a, b] = [reserved[i], reserved[j]];
+            if (a.source === b.source || !looksAlike(a, b)) continue;
+            possibleDuplicates.push({ ids: [a.id, b.id] });
+        }
+    }
 
     // Pot balances follow the home currency like obligations (see the header).
     const funding: Record<string, number> = {};
@@ -520,7 +545,7 @@ export function reconcileCommitments(
         if (Number.isFinite(locked) && locked > 0) funding[pot.id] = locked;
     }
 
-    return { commitments, funding, subscriptionFunding, excluded };
+    return { commitments, funding, subscriptionFunding, excluded, possibleDuplicates };
 }
 
 // ─── Allocation ──────────────────────────────────────────────────────────────

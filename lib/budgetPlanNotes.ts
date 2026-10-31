@@ -16,6 +16,7 @@ export const BUDGET_PLAN_NOTES = {
     noDueDate: '{name} has no due date, so it is not in this plan. Add its date in Bills.',
     matchedByAmount: 'Your {merchant} payments are counted as {bill}. If they are different bills, add both.',
     possibleDuplicate: '{bill} may already be in your spending as {merchant}. Check it is not counted twice.',
+    possibleSameBill: '{first} and {second} look like they could be one bill. Both are counted. If they are the same bill, delete one.',
     regularBill: 'Is the {amount} {category} payment to {name} a regular bill? It counts as monthly until you mark it one-off.',
     spreadBill: 'The {amount} {category} payment to {name} is spread over a year. If it repeats every month, add it in Bills.',
     regularBillNoName: 'Is the {amount} {category} payment on {date} a regular bill? It counts as monthly until you mark it one-off.',
