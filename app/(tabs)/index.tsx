@@ -54,6 +54,7 @@ import { HabitChangeCard } from '../../components/HabitChangeCard';
 import { RecalibrateCard } from '../../components/RecalibrateCard';
 import { MoneyProfileTile } from '../../components/MoneyProfileTile';
 import { BudgetRebalanceCard } from '../../components/BudgetRebalanceCard';
+import type { RebalanceCheckState } from '../../lib/rebalanceProposal';
 import { SolonFlagsCard } from '../../components/SolonFlagsCard';
 import type { SolonTapPayload } from '../../components/SolonFlagsCard';
 import { SolonMethodSheet } from '../../components/SolonMethodSheet';
@@ -632,7 +633,7 @@ export default function DashboardScreen() {
   const [budgetFocusCategory, setBudgetFocusCategory] = useState<string | null>(null);
   // Phase 3: when set, EditBudgetModal opens seeded with this proposed rebalance
   // for the user to review + approve (cleared on close → normal edit otherwise).
-  const [budgetProposal, setBudgetProposal] = useState<{ limits: Record<string, number>; rationale: string } | null>(null);
+  const [budgetProposal, setBudgetProposal] = useState<{ limits: Record<string, number>; rationale: string; check?: RebalanceCheckState } | null>(null);
   // Non-null only when the recalibration offer should show: >= RECALIBRATE_THRESHOLD
   // consecutive over-days and not snoozed (set by the over-day observation effect).
   const [overDaysState, setOverDaysState] = useState<OverDaysState | null>(null);
@@ -2323,8 +2324,10 @@ export default function DashboardScreen() {
     setOverDaysState(null);
   }, [user]);
 
-  const handleBudgetRebalanceApply = useCallback((limits: Record<string, number>, rationale: string) => {
-    setBudgetProposal({ limits, rationale });
+  // `check` comes with a Rebalance proposal (the editor rebuilds it at save);
+  // the weekly report's one-category cap is the user's own figure and has none.
+  const handleBudgetRebalanceApply = useCallback((limits: Record<string, number>, rationale: string, check?: RebalanceCheckState) => {
+    setBudgetProposal({ limits, rationale, check });
     setBudgetModalVisible(true);
   }, []);
 
@@ -4318,6 +4321,7 @@ export default function DashboardScreen() {
             }}
             proposedCategoryLimits={budgetProposal?.limits}
             proposalRationale={budgetProposal?.rationale}
+            proposalCheck={budgetProposal?.check}
             goals={goals}
           />
 

@@ -26,7 +26,8 @@ import {
 } from '../lib/budgetPlan';
 import { isUnresolvedCommitmentError } from '../lib/commitmentInventory';
 import { getExchangeRate } from '../lib/exchangeRates';
-import type { GoalLite } from '../lib/budgetRestructure';
+import { fillReasonPart, type GoalLite } from '../lib/budgetRestructure';
+import { buildRebalanceFromFreshData, rebalanceCheckChanges, type RebalanceCheckChange, type RebalanceCheckState } from '../lib/rebalanceProposal';
 import { convertMajorDebt } from '../lib/splitBillConversion';
 import { isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import {
@@ -56,6 +57,9 @@ interface EditBudgetModalProps {
     proposedCategoryLimits?: Record<string, number>;
     /** One-line "why" banner shown above the categories when proposing. */
     proposalRationale?: string;
+    /** What the proposal was built from and concluded (BudgetRebalanceCard):
+     *  while it is in the form, Save builds it again from fresh data first. */
+    proposalCheck?: RebalanceCheckState;
     /** Called after a successful save so the dashboard can refetch the new
      *  category budgets (otherwise the saved limits look like they "didn't apply"). */
     onSaved?: () => void;
@@ -123,8 +127,7 @@ interface Suggestion {
  * editor is open, so Save builds the plan again from fresh data first, and any
  * line still holding the suggested amount is compared with the new one.
  */
-interface AppliedSuggestion {
-    startingBudgets: Record<string, number>;
+interface PlanInForm {
     /** Every category's suggested limit. */
     limits: Record<string, number>;
     /** What it changed. */
@@ -134,6 +137,10 @@ interface AppliedSuggestion {
      *  plan is in the form and EVERY Save checks it against fresh data; typed
      *  over, the line is the user's own. */
     inForm: Record<string, number>;
+}
+interface AppliedSuggestion extends PlanInForm {
+    kind: 'suggestion';
+    startingBudgets: Record<string, number>;
     /** What its checks concluded when it was shown, or when the user accepted
      *  a review of them: Save compares a fresh plan's checks with this, not only
      *  its limits (re-review R2). Accepting records the financial state the user
@@ -141,14 +148,26 @@ interface AppliedSuggestion {
      *  after it (income, goals, bills, balance) is (re-review 36dbc074, S1). */
     check: PlanCheckState;
 }
-/** Save's check of an applied suggestion. */
+/**
+ * A dashboard Rebalance proposal the editor opened with (proposedCategoryLimits).
+ * It is as old as the card's last refresh, which can be days for a dashboard
+ * left open, so it is checked at Save like a suggestion: the same proposal is
+ * built again from fresh data (lib/rebalanceProposal) and compared with what
+ * it said, or what the user last accepted.
+ */
+interface AppliedProposal extends PlanInForm {
+    kind: 'rebalance';
+    check: RebalanceCheckState;
+}
+type AppliedPlan = AppliedSuggestion | AppliedProposal;
+/** Save's check of an applied suggestion or proposal. */
 type SaveCheck =
     | { kind: 'checking' }
     /** Could not rebuild: the form stays, Save tries again or saves without it. */
     | { kind: 'failed' }
     /** The rebuilt plan differs, or its checks say something new: shown, nothing
      *  saved until the user picks. `refreshed` is what accepting it records. */
-    | { kind: 'review'; lines: { category: string; from: number; to: number }[]; notices: string[]; refreshed: AppliedSuggestion };
+    | { kind: 'review'; lines: { category: string; from: number; to: number }[]; notices: string[]; refreshed: AppliedPlan };
 /** Advice that ISN'T a suggestion (no history, over income, failed), plus what to check. */
 interface SuggestNote {
     parts: NotePart[];
@@ -184,7 +203,7 @@ function shortDate(isoDay: string): string {
     }
 }
 
-export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved, goals = [], initialCategory }: EditBudgetModalProps) {
+export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, proposalCheck, onSaved, goals = [], initialCategory }: EditBudgetModalProps) {
     const { user } = useAuth();
     const { isOnline } = useNetwork();
     // Mode-aware copy: a no-paycheck user sees "How far does your money need to
@@ -225,7 +244,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     const [suggestionApplied, setSuggestionApplied] = useState(false);
     const [workedOutOpen, setWorkedOutOpen] = useState(false);
     // Read only when saving, never rendered: a ref.
-    const appliedRef = useRef<AppliedSuggestion | null>(null);
+    const appliedRef = useRef<AppliedPlan | null>(null);
     const [saveCheck, setSaveCheck] = useState<SaveCheck | null>(null);
     // Bumped by every build and by Cancel: a result for an older request is dropped.
     const suggestRequestRef = useRef(0);
@@ -294,6 +313,19 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                 });
             }
 
+            // The proposal stays with the form until it is saved (see AppliedProposal).
+            if (proposedCategoryLimits && proposalCheck) {
+                const half = 0.5 / currencyMinorUnitFactor(currencyCode);
+                const changed = CATEGORY_NAMES.filter((name) => Math.abs((start[name] ?? 0) - (saved[name] ?? 0)) >= half);
+                appliedRef.current = {
+                    kind: 'rebalance',
+                    limits: start,
+                    changed,
+                    inForm: Object.fromEntries(changed.map((name) => [name, start[name] ?? 0])),
+                    check: proposalCheck,
+                };
+            }
+
             setSavedLimits(saved);
             setLegacyCategoryNames(legacy);
             setDrafts(limitsToDrafts(start, CATEGORY_NAMES, currencyCode));
@@ -304,7 +336,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             console.warn('[EditBudget] load failed', e);
             setLoadState('error');
         }
-    }, [user, proposedCategoryLimits, proposalRationale, currencyCode]);
+    }, [user, proposedCategoryLimits, proposalRationale, proposalCheck, currencyCode]);
 
     // This week's and last month's spend per canonical category: the
     // consequences shown under each field. Best-effort: a failure only hides
@@ -556,6 +588,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         // Where it came from stays with the form until it is saved (see AppliedSuggestion).
         const changedLines = suggestionPreview.map((line) => line.category);
         appliedRef.current = {
+            kind: 'suggestion',
             startingBudgets: suggestion.startingBudgets,
             limits: suggestion.limits,
             changed: changedLines,
@@ -574,13 +607,22 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     const sameMoney = (a: number, b: number) => Math.abs(a - b) < 0.5 / currencyMinorUnitFactor(currencyCode);
     /** Categories whose field still holds what the suggestion last said (its
      *  amount, or the amount a review left), so a fresh plan is compared there. */
-    const holdingSuggestion = (from: AppliedSuggestion, limits: Record<string, number>) =>
+    const holdingSuggestion = (from: PlanInForm, limits: Record<string, number>) =>
         CATEGORY_NAMES.filter((name) => sameMoney(limits[name] ?? 0, from.limits[name] ?? 0)
             || (name in from.inForm && sameMoney(limits[name] ?? 0, from.inForm[name])));
     /** Whether the suggestion is still in the form: a changed line still holds
      *  what it put there or a review left there. */
-    const suggestionInForm = (from: AppliedSuggestion, limits: Record<string, number>) =>
+    const suggestionInForm = (from: PlanInForm, limits: Record<string, number>) =>
         from.changed.some((name) => name in from.inForm && sameMoney(limits[name] ?? 0, from.inForm[name]));
+    /** Lines whose plan amount moved: those holding what the plan last said,
+     *  compared with what it said then, so a line kept after a review is not
+     *  asked about again until the plan moves once more. Under one whole unit
+     *  is drift, not a change: a goal's or a yearly bill's months left shrink
+     *  every day, so its share moves by pennies. */
+    const movedLines = (from: PlanInForm, fresh: Record<string, number>) => holdingSuggestion(from, draftLimits)
+        .filter((name) => Math.abs((fresh[name] ?? 0) - (from.limits[name] ?? 0)) >= 1
+            && Math.abs((fresh[name] ?? 0) - (draftLimits[name] ?? 0)) >= 1)
+        .map((name) => ({ category: name, from: draftLimits[name] ?? 0, to: fresh[name] ?? 0 }));
 
     /** What changed in the plan's checks, in words, with the fresh plan's own lines. */
     const checkNotices = (changes: PlanCheckChange[], plan: BudgetPlan): string[] => changes.flatMap((change): string[] => {
@@ -634,22 +676,79 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         const changes = planCheckChanges(from.check, check, currencyCode);
         // No plan now (over income, say): nothing to swap in, its limits stay.
         const fresh = plan.status === 'ready' ? plan.limits : null;
-        // Compared with what the suggestion last said there, so a line kept after
-        // a review is not asked about again until the suggestion moves once more.
-        // Under one whole unit is drift, not a change: a goal's or a yearly bill's
-        // months left shrink every day, so its share moves by pennies.
-        const lines = fresh
-            ? holdingSuggestion(from, draftLimits)
-                .filter((name) => Math.abs((fresh[name] ?? 0) - (from.limits[name] ?? 0)) >= 1
-                    && Math.abs((fresh[name] ?? 0) - (draftLimits[name] ?? 0)) >= 1)
-                .map((name) => ({ category: name, from: draftLimits[name] ?? 0, to: fresh[name] ?? 0 }))
-            : [];
+        const lines = fresh ? movedLines(from, fresh) : [];
         if (lines.length === 0 && changes.length === 0) {
             setSaveCheck(null);
             return true;
         }
         const refreshed: AppliedSuggestion = { ...from, limits: fresh ?? from.limits, check };
         setSaveCheck({ kind: 'review', lines, notices: checkNotices(changes, plan), refreshed });
+        AccessibilityInfo.announceForAccessibility(translateUiString(lines.length > 0 ? 'These suggestions have changed' : 'Check before saving'));
+        return false;
+    };
+
+    /** What changed in a proposal's checks, in words. */
+    const proposalNotices = (changes: RebalanceCheckChange[], reasons: readonly Parameters<typeof fillReasonPart>[0][]): string[] => changes.flatMap((change): string[] => {
+        switch (change.kind) {
+            case 'income':
+                return [tr('Your income is now {to} a month, not {from}.', { '{to}': money(change.to), '{from}': money(change.from) })];
+            case 'goals':
+                return [tr('Your goals now need {to} a month, not {from}.', { '{to}': money(change.to), '{from}': money(change.from) })];
+            case 'unresolved':
+                return [fillBuildNote([{ text: BUDGET_PLAN_NOTES.needsChecking, tokens: { '{names}': change.names.join(', ') } }], translateUiString)];
+            case 'worse':
+                // The fresh proposal's own top sentence: over income, or goals short.
+                return reasons.slice(0, 1).map((part) => fillReasonPart(part, translateUiString(part.text), translateUiString));
+        }
+    });
+
+    /**
+     * Before saving a Rebalance proposal: the same proposal again from fresh
+     * baselines, bills, income and goals (lib/rebalanceProposal), against the
+     * budgets it was built from. True = save. Shown for review instead: a line
+     * still holding the proposal whose amount moved, a changed income or goal
+     * need, a bill that cannot be checked, or a plan that no longer fits or
+     * covers the bills or goals. A failed rebuild keeps the form.
+     */
+    const checkAppliedProposal = async (userId: string, from: AppliedProposal, session: number): Promise<boolean> => {
+        setSaveCheck({ kind: 'checking' });
+        let built: Awaited<ReturnType<typeof buildRebalanceFromFreshData>>;
+        try {
+            built = await buildRebalanceFromFreshData({
+                userId,
+                now: new Date(),
+                currencyCode,
+                currencySymbol,
+                currentBudgets: from.check.currentBudgets,
+                goals: () => loadPersonalGoals(supabase, userId),
+                isCurrent: () => session === sessionRef.current,
+            });
+        } catch (e) {
+            if (session !== sessionRef.current) return false;
+            console.warn('[EditBudget] proposal check before save failed', e);
+            setSaveCheck({ kind: 'failed' });
+            return false;
+        }
+        if (session !== sessionRef.current) return false;
+        // No learned spending to rebuild it from: it cannot be checked.
+        if (built.kind !== 'proposal' && built.kind !== 'unresolved') {
+            setSaveCheck({ kind: 'failed' });
+            return false;
+        }
+        setMonthlyIncome(built.check.income);
+        const changes = rebalanceCheckChanges(from.check, built.check, currencyCode);
+        // Whole amounts, as the form was filled from the card.
+        const proposed = built.kind === 'proposal' ? built.proposal.proposedLimits : null;
+        const fresh = proposed
+            ? Object.fromEntries(CATEGORY_NAMES.map((name) => [name, Math.max(0, Math.round(Number(proposed[name]) || 0))]))
+            : null;
+        const lines = fresh ? movedLines(from, fresh) : [];
+        if (lines.length === 0 && changes.length === 0) {
+            setSaveCheck(null);
+            return true;
+        }
+        const refreshed: AppliedProposal = { ...from, limits: fresh ?? from.limits, check: built.check };
+        setSaveCheck({ kind: 'review', lines, notices: proposalNotices(changes, built.kind === 'proposal' ? built.proposal.reasonParts : []), refreshed });
         AccessibilityInfo.announceForAccessibility(translateUiString(lines.length > 0 ? 'These suggestions have changed' : 'Check before saving'));
         return false;
     };
@@ -707,7 +806,9 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             const pendingSuggestion = !opts.skipCheck && applied && suggestionInForm(applied, draftLimits);
             // Offline neither the check nor the save can run: the offline line says so.
             if (pendingSuggestion && !isOnline) return;
-            if (pendingSuggestion && !(await checkAppliedSuggestion(user.id, applied, session))) return;
+            if (pendingSuggestion && !(await (applied.kind === 'rebalance'
+                ? checkAppliedProposal(user.id, applied, session)
+                : checkAppliedSuggestion(user.id, applied, session)))) return;
             if (opts.skipCheck) setSaveCheck(null);
             const result = await saveBudgetLimits({
                 client: supabase as unknown as BudgetSaveClient,

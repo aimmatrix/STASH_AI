@@ -263,7 +263,7 @@ it('reads the newly learned forecast when the mounted dashboard regains focus', 
     // The row is still on screen with the freshly learned forecast wired
     // through to the rationale handed to onApply.
     fireEvent.press(ui.getByTestId('budget-rebalance-row'));
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String), expect.objectContaining({ income: 4000, unresolved: [] }));
 });
 
 it('ignores a delayed backend forecast after the dashboard loses focus', async () => {
@@ -341,7 +341,7 @@ it('keeps a visible card on screen while a focus refresh is loading, then update
     // Updated in place: the NEW forecast is what's now behind the row.
     expect(build.mock.calls[1][0].baselines[0].mean_monthly).toBe(450);
     fireEvent.press(ui.getByTestId(rowTestId));
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String), expect.objectContaining({ income: 4000, unresolved: [] }));
 });
 
 // The proposal on screen was built from data that did load, so a refresh that
