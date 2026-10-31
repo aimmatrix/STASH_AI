@@ -9,9 +9,24 @@
 | Worktree | `/Users/ammad/Downloads/Projects/stash-wt-build-spending` |
 | Branch | `fix/build-from-spending-s1-s2` (new, from `origin/main` at `a8f359d2`). The original branch `feat/build-from-spending-commitments` was merged as PR aimmatrix/STASH_AI#197 at 14:55 UTC on 31 Oct; its history was not touched. |
 | Base | `origin/main` at `a8f359d2` (fetched 31 Oct; that merge is the newest commit on main touching these files) |
-| State | **S1 and S2 from "Re-review — 36dbc074" fixed and tested on `fix/build-from-spending-s1-s2`, committed locally, not pushed, no PR. Earlier work: implemented, stress-tested, reviewed four times; merged to main in PR #197. No OTA, no backend deploy, no production data touched.** |
+| State | **S1 and S2 from "Re-review — 36dbc074" fixed and tested on `fix/build-from-spending-s1-s2`, plus a save-time check for the dashboard Rebalance pre-fill; committed locally, not pushed, no PR. Earlier work: implemented, stress-tested, reviewed four times; merged to main in PR #197. No OTA, no backend deploy, no production data touched.** |
 
 The shared primary checkout (`STASH_AI-main`, `feat/monthly-paid-intro-399`, with its own uncommitted work) was not changed. The worktree's `node_modules` is a symlink to `stash-wt-ota-weekly`'s install.
+
+## Rebalance pre-fill checked at save (31 Oct, after S1–S2)
+
+**Problem (pre-existing, found while tracing S1).** The dashboard Rebalance card opens the editor with its proposal (`proposedCategoryLimits`); Save wrote it with no fresh read. The proposal is as old as the card's last refresh, which happens when the dashboard regains focus, not while it stays open, so a changed income, goal or bill since then was saved unseen.
+
+**Fix.**
+- `lib/rebalanceProposal.ts` (new): `buildRebalanceFromFreshData` is the card's build moved out of the component unchanged (server baselines, the shared loader over the forecasts' 36 months, matched bills, residual forecasts, goals need, `buildRestructureProposal`). It returns the proposal with a `RebalanceCheckState` (the budgets it was built against, income, goals need, over income, bills and goals covered, unresolved bills), or `unavailable` / `empty` / `unresolved` / `stale`. `rebalanceCheckChanges` compares two states with the suggestion check's tolerances.
+- `BudgetRebalanceCard` builds with it (same reads, same order, stops when focus is lost) and passes the state as `onApply`'s third argument. The dashboard keeps it with the proposal and hands it to the editor as `proposalCheck`. The weekly report's "cap this category" uses the same handler with no state: it is the user's own figure and is not checked.
+- `EditBudgetModal`: a proposal with `proposalCheck` is kept as `AppliedProposal` (same `limits` / `changed` / `inForm` rules as a suggestion, S1). While a line it changed still holds its amount, **every** Save builds the proposal again against the same budgets, with the income read fresh from the profile and goals read fresh (`loadPersonalGoals`), and shows the existing review card for: a moved line ("£X → £Y", Use updated limits / Keep mine), a changed income or goals need, a bill that cannot be checked, or a plan that newly does not fit or cover the bills or goals (the fresh proposal's own sentence). Accepting records the fresh state; a failed or impossible rebuild shows the existing "We couldn't check…" card with Save without checking. No new strings.
+
+**Tests.** `__tests__/rebalanceProposalSaveCheck.test.tsx` (10, the real editor, pipeline, loader and restructure engine behind a fake Supabase; baselines from the server's `computeBaselines` + `attachSpendingForecasts`): nothing changed → one fresh read, saves the proposal; income £2,000 → £1,500 → no write, the income line, announced, Keep → saves; a new £120 council tax → "£X → £X+120", Use updated limits → saves it; a new dated goal → reviewed; an unconvertible bill → named; a failed read → no write, Save without checking writes; Keep then Save → no loop; every proposed line typed over → saves with no read; a pre-filled form without a check (weekly report cap) → saves with no read. With only the editor change reverted, 7 of the 10 fail (the fixture check and the two "no read" preservation cases pass). Card tests: `onApply` now asserted with its third argument. Related suites (55, including every stress suite): 2,681 passed. Full Jest suite: 1,120 suites passed, 1 skipped; 34,774 tests passed, 54 skipped, 2 failed, the same pre-existing `attributionKeys` and `auditStorage` failures. `tsc --noEmit` clean; ESLint 0 errors (the existing `require()` warning in `budgetRebalanceCard.test.tsx`).
+
+**Changes on the dashboard.** The card's refresh is unchanged in reads and results; the card uses its props' income and goals as before. Saving a Rebalance proposal now shows "Checking your spending, bills and balances…" for one load (personality bundle, bills, up to 36 months of history, profile, goals).
+
+**Limits.** The check rebuilds against the budgets saved when the card built the proposal; if the budgets were changed elsewhere meanwhile, that is not itself reported (the proposal's lines are still compared). After Use updated limits the banner above the form keeps the card's original explanation. Not checked on a device (same reasons as S1–S2): opening a proposal from the card, changing data, and seeing the review card at large text, in Arabic and with VoiceOver.
 
 ## Re-review S1–S2 (31 Oct, against `36dbc074`): two findings fixed
 
@@ -48,11 +63,11 @@ Review: `STASH_AI-main/docs/reviews/build-from-spending-code-review-2026-10-31.m
 **Device checks still needed.** No isolated environment was available: Docker is not running (no local Supabase stack), no simulator is booted, and the shared simulators use the production demo account, so a balance or income change mid-edit cannot be staged without changing production data. On a device: the "Check before saving" card after an accepted review, at the largest Dynamic Type size with three lines (Save budget must stay reachable); Arabic right to left; VoiceOver reading it (the renderer test confirms the announcement); the "Checking…" line on a Save straight after Keep. No new UI or strings were added.
 
 **Remaining after S1–S2.**
-- **Rebalance pre-fill is not checked at save (pre-existing, not part of S1).** The dashboard card opens the editor with its proposal (`proposedCategoryLimits`); Save writes it with no fresh read. The proposal is as old as the card's last focus refresh, which can be long for a dashboard left open. A fix needs the card's pipeline (personality bundle, loader, decomposition) run again at save and compared line by line, like the suggestion check. Recommended as the next change.
+- ~~**Rebalance pre-fill is not checked at save.**~~ Done: see "Rebalance pre-fill checked at save".
 - **Cancelled bills (outstanding 7) now matter for seasons too.** A yearly bill whose record is gone stays in its category's seasonal forecast. It is counted once (not twice), but it is still planned.
 - **The fallback loses seasons.** When the history read did not reach the forecasts' start (a read cut at 100 pages, or no forecast-length history), a category holding a commitment plans its recent average, so seasonal everyday spending there is not planned. The card always asks for the full window, so this needs an unusually large account.
 - **Client and server histories still differ slightly.** The server's forecast counts sample rows and raw foreign linked rows; the client's history drops both. The decomposition removes only payments the client can see.
-- The dashboard Rebalance card still takes `monthlyIncome` and goals from its props (unchanged).
+- The dashboard Rebalance card still takes `monthlyIncome` and goals from its props when it builds the proposal (unchanged); the editor's save check reads both fresh and reports a difference.
 
 ## Re-review R1–R3 (31 Oct, against `5662b5c9`): three findings fixed
 
@@ -414,4 +429,4 @@ Tests changed on purpose, each with its reason in the test name or comment:
 15. **A new payee not paid yet.** If the user moved and the new rent has not been paid yet, the old landlord's payments still count in Housing next to the new bill, because there is no new payee to compare the old one against. The 30-day check and "Check before saving" do not flag it.
 16. **Stash Pro only in `recurring_payments`.** The app writes Stash Pro to both tables. The webhook alone writes only `recurring_payments` (source `stash_pro`), which the inventory treats as a companion and skips, so a user whose app has not synced since the webhook has no Stash Pro bill in the plan until it does. This is the same in safe-to-spend.
 17. **Rebalance with thin history.** Rebalance still proposes everyday limits from one month of history, while Build plans bills only. This is pinned in `budgetBuilder.stress.test.ts`.
-18. **Rebalance pre-fill not checked at save.** See "Remaining after S1–S2". Pre-existing; the suggestion path (S1) is covered.
+18. **Rebalance pre-fill checked at save.** Done on 31 Oct (see that section).
