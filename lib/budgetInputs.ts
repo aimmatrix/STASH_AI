@@ -58,7 +58,7 @@ import {
 } from './commitmentInventory';
 import { deriveLiquidCash, engineSubscriptionsFilter, walletKnownFromTransactions } from './safeToSpend';
 import { monthlyAmountOf } from './subscriptionMath';
-import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
+import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { commitmentCategoryFromName, transactionMerchantKey, type AuditTransaction } from './spendingAudit';
 import { computeMonthlyGoalContribution, type GoalLite } from './budgetRestructure';
 import { getPayCycle, type PaydayProfile } from '../utils/payCycle';
@@ -636,49 +636,75 @@ export function commitmentChargesByCategory(
     return out;
 }
 
+/** How many complete months back the server's category forecasts learn from
+ *  (supabase/functions/_shared/personality.ts attachSpendingForecasts). */
+export const FORECAST_HISTORY_MONTHS = 36;
+
+/** The first day of the history a category forecast for `now`'s month learns from. */
+export function forecastHistoryStart(now: Date, months = FORECAST_HISTORY_MONTHS): Date {
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months, 1));
+}
+
 /**
- * Each baseline category's forecast with the bills' matched past payments
- * (`chargeIds`) taken out (re-review 2026-10-31, R3). The baselines' own
- * forecast predicts the whole category, bills included, and a bill's trend or
- * season is part of that prediction: taking the bills' historical average back
- * out of it counted a rising bill twice (£120, £130, £140 forecast £150, minus
- * the £130 average, plus the £150 bill: £170 for a £150 bill). This forecasts
- * what is left once the bills are out, from the same complete months the
- * baselines and commitmentChargesByCategory average, with the same engine.
- * Rebalance then adds each bill at its current amount. A category with no
- * complete month has no entry (Rebalance falls back to its aligned average).
+ * The forecast of each category holding matched bill payments (`chargeIds`),
+ * with those payments taken out (re-review 2026-10-31, R3 and S2). The
+ * baselines' own forecast predicts the whole category, bills included, and a
+ * bill's trend or season is part of that prediction: taking the bills'
+ * historical average back out of it counted a rising bill twice (£120, £130,
+ * £140 forecast £150, minus the £130 average, plus the £150 bill: £170). And a
+ * yearly bill paid every October is in October's seasonal forecast with no
+ * payment in the last three months at all (£240 forecast, plus its £20 a month:
+ * £260). So this forecasts what is left once the bills are out, from the same
+ * months the server's forecast learns from (personality.ts
+ * attachSpendingForecasts: up to 36 complete months, a month with any counted
+ * spending or income is observed), with the same engine. Rebalance then adds
+ * each bill at its current amount, and a category's seasonal everyday spending
+ * stays in its forecast.
+ *
+ * Only categories with a matched payment in those months get an entry: any
+ * other category's own forecast holds no bill payment the matcher knows of.
+ * The history must reach `forecastHistoryStart(now, months)` for that to hold;
+ * callers pass Rebalance whether it did.
  */
 export function residualSpendingForecasts(
     transactions: readonly AuditTransaction[],
     chargeIds: ReadonlySet<string>,
     nowIso: string,
-    windowMonths = 3,
+    months = FORECAST_HISTORY_MONTHS,
 ): Record<string, SpendingForecast> {
     const now = new Date(nowIso);
     if (!Number.isFinite(now.getTime())) return {};
     const current = now.getUTCFullYear() * 12 + now.getUTCMonth();
-    const first = current - windowMonths;
-    const monthsWithSpend = new Set<number>();
+    const first = current - months;
+    const observed = new Set<number>();
     const residual = new Map<string, Map<number, number>>();
+    const charged = new Set<string>();
     for (const t of transactions) {
         const at = new Date(t.created_at);
-        if (!Number.isFinite(at.getTime()) || at > now) continue;
-        if (t.type === 'income' || t.type === 'transfer' || !isCountableSpend(t) || t.is_one_off === true) continue;
+        if (!Number.isFinite(at.getTime()) || at > now || t.is_one_off === true) continue;
         const month = at.getUTCFullYear() * 12 + at.getUTCMonth();
         if (month < first || month >= current) continue;
-        monthsWithSpend.add(month);
+        const spend = t.type !== 'income' && t.type !== 'transfer' && isCountableSpend(t);
+        if (!spend) {
+            // A month with pay in it is observed too: no spending there is £0, not unknown.
+            if (t.type !== 'expense' && t.type !== 'transfer' && isCountableIncome(t)) observed.add(month);
+            continue;
+        }
+        observed.add(month);
         const category = (t.category && t.category.trim()) || 'Other';
-        const months = residual.get(category) ?? new Map<number, number>();
+        const totals = residual.get(category) ?? new Map<number, number>();
         // A bill-only category still gets its months, at nothing besides the bill.
-        const amount = t.id != null && chargeIds.has(String(t.id)) ? 0 : Math.abs(Number(t.amount)) || 0;
-        months.set(month, (months.get(month) ?? 0) + amount);
-        residual.set(category, months);
+        const bill = t.id != null && chargeIds.has(String(t.id));
+        if (bill) charged.add(category);
+        totals.set(month, (totals.get(month) ?? 0) + (bill ? 0 : Math.abs(Number(t.amount)) || 0));
+        residual.set(category, totals);
     }
     const name = (index: number) => `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, '0')}`;
-    const observed = [...monthsWithSpend].sort((a, b) => a - b);
+    const observedMonths = [...observed].sort((a, b) => a - b);
     const out: Record<string, SpendingForecast> = {};
-    for (const [category, months] of residual) {
-        const forecast = forecastMonthlySpending(observed.map(index => ({ month: name(index), amount: months.get(index) ?? 0 })), name(current));
+    for (const category of charged) {
+        const totals = residual.get(category)!;
+        const forecast = forecastMonthlySpending(observedMonths.map(index => ({ month: name(index), amount: totals.get(index) ?? 0 })), name(current));
         if (forecast) out[category] = forecast;
     }
     return out;
@@ -801,6 +827,24 @@ export function budgetCommitmentsFromInputs(inputs: BudgetBuildInputs) {
         windowEnd: until,
         untilIsPayday,
     };
+}
+
+/**
+ * Rebalance's bills. Each is planned in the category its payments use over the
+ * same 12 months Build reads (BUDGET_HISTORY_MONTHS), so a bill re-filed a year
+ * ago is planned where it is paid now and both screens agree; its payments are
+ * also matched over the whole history read (up to the forecasts' 36 months),
+ * so older ones leave the forecasts too. `chargeIds` holds both: a payment
+ * either matching takes out is a bill payment.
+ */
+export function rebalanceCommitmentsFromInputs(inputs: BudgetBuildInputs) {
+    const now = inputs.now;
+    const from = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - BUDGET_HISTORY_MONTHS, 1);
+    const recent = inputs.transactions.filter(t => !(Date.parse(t.created_at) < from));
+    const planned = budgetCommitmentsFromInputs(recent.length === inputs.transactions.length ? inputs : { ...inputs, transactions: recent });
+    if (recent.length === inputs.transactions.length) return planned;
+    const older = budgetCommitmentsFromInputs(inputs);
+    return { ...planned, chargeIds: new Set([...planned.chargeIds, ...older.chargeIds]) };
 }
 
 /**

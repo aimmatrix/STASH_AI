@@ -263,7 +263,7 @@ it('reads the newly learned forecast when the mounted dashboard regains focus', 
     // The row is still on screen with the freshly learned forecast wired
     // through to the rationale handed to onApply.
     fireEvent.press(ui.getByTestId('budget-rebalance-row'));
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String), expect.objectContaining({ income: 4000, unresolved: [] }));
 });
 
 it('ignores a delayed backend forecast after the dashboard loses focus', async () => {
@@ -341,7 +341,7 @@ it('keeps a visible card on screen while a focus refresh is loading, then update
     // Updated in place: the NEW forecast is what's now behind the row.
     expect(build.mock.calls[1][0].baselines[0].mean_monthly).toBe(450);
     fireEvent.press(ui.getByTestId(rowTestId));
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String), expect.objectContaining({ income: 4000, unresolved: [] }));
 });
 
 // The proposal on screen was built from data that did load, so a refresh that
@@ -564,5 +564,69 @@ describe('commitments on top of variable spending', () => {
         expect(build.mock.calls[0][0].commitmentChargesMonthly).toEqual({ Food: 30 });
         fireEvent.press(ui.getByTestId('budget-rebalance-row'));
         expect(onApply.mock.calls[0][0].Food).toBe(150);
+    });
+});
+
+// Re-review 2026-10-31 (36dbc074), S2: a yearly bill sits in October's seasonal
+// forecast with no payment in the last three months. With a forecast among the
+// baselines the card reads the forecast's own 36 months, so the bill's past
+// payments are found and left out of that forecast.
+describe('a yearly bill in a seasonal forecast', () => {
+    const { attachSpendingForecasts, computeBaselines } = jest.requireActual<typeof import('../supabase/functions/_shared/personality')>('../supabase/functions/_shared/personality');
+    const NOW = new Date('2026-10-30T12:00:00.000Z');
+    const months = Array.from({ length: 37 }, (_, i) => new Date(Date.UTC(2023, 9 + i, 1)).toISOString().slice(0, 7));
+    let seq = 0;
+    const row = (day: string, amount: number, merchant: string, category: string, type = 'expense') => ({
+        id: `y${++seq}`, amount: type === 'income' ? amount : -amount, category, merchant, created_at: `${day}T08:00:00.000Z`, type,
+    });
+    const history = [
+        ...months.flatMap(m => [row(`${m}-01`, 2000, 'Employer', 'Salary', 'income'), row(`${m}-06`, 200, 'Grocer', 'Food')]),
+        ...months.filter(m => m.endsWith('-10')).map(m => row(`${m}-30`, 240, 'Home insurance', 'Bills')),
+    ];
+    const serverBaselines = () => {
+        const base = computeBaselines(history as never, NOW.toISOString());
+        return attachSpendingForecasts(history as never, NOW.toISOString(), base.baselines, base.monthsObserved);
+    };
+    const loaded = (historyStart?: string) => (_client: unknown, _userId: string, opts: { homeCurrency: string; now: Date; historyFrom: Date }) => Promise.resolve({
+        now: opts.now, homeCurrency: opts.homeCurrency,
+        transactions: history.filter(t => t.created_at >= (historyStart ?? opts.historyFrom.toISOString())),
+        historyStart: historyStart ?? opts.historyFrom.toISOString(),
+        subscriptions: [],
+        sources: {
+            recurring: [{ id: 'r-ins', name: 'Home insurance', amount: 240, frequency: 'yearly', next_due_date: '2027-10-30', source: 'manual' }],
+            obligations: [], pots: [], planned: [],
+        },
+        rates: new Map(), ratesCheckedAt: null, cash: null, payday: null,
+    });
+
+    beforeEach(() => {
+        // Only the clock: React and waitFor keep their real timers.
+        jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask'] });
+        jest.setSystemTime(NOW);
+        mockFetchPersonality.mockResolvedValue({ baselines: serverBaselines() });
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('reads 36 months, matches the bill there, and plans Bills at its £20 a month, not £260', async () => {
+        mockLoadInputs.mockImplementation(loaded());
+        const onApply = jest.fn();
+        const ui = render(<BudgetRebalanceCard {...defaultProps} monthlyIncome={2000} onApply={onApply} />);
+        await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+        expect((mockLoadInputs.mock.calls[0][2] as { historyFrom: Date }).historyFrom.toISOString()).toBe('2023-10-01T00:00:00.000Z');
+        const input = build.mock.calls[0][0];
+        expect(input.variableForecastsComplete).toBe(true);
+        expect(input.variableForecasts?.Bills).toMatchObject({ expected_amount: 0 });
+        fireEvent.press(ui.getByTestId('budget-rebalance-row'));
+        expect(onApply.mock.calls[0][0].Bills).toBe(20);
+    });
+
+    it('a history read that stopped short is not taken as complete: still £20, from the recent months', async () => {
+        mockLoadInputs.mockImplementation(loaded('2026-01-01T00:00:00.000Z'));
+        const onApply = jest.fn();
+        const ui = render(<BudgetRebalanceCard {...defaultProps} monthlyIncome={2000} onApply={onApply} />);
+        await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+        expect(build.mock.calls[0][0].variableForecastsComplete).toBe(false);
+        fireEvent.press(ui.getByTestId('budget-rebalance-row'));
+        expect(onApply.mock.calls[0][0].Bills).toBe(20);
     });
 });

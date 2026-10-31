@@ -18,19 +18,11 @@ import { Text } from './Text';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
-import { supabase } from '../lib/supabase';
-import { budgetCommitmentsFromInputs, commitmentChargesByCategory, loadBudgetBuildInputs, personalGoalsMonthlyNeed, residualSpendingForecasts } from '../lib/budgetInputs';
-import { getExchangeRate } from '../lib/exchangeRates';
 import { useCurrency } from '../context/CurrencyContext';
-import { convertMajorDebt } from '../lib/splitBillConversion';
 import { Analytics } from '../lib/analytics';
-import { fetchFinancialPersonality, fetchPersonalityDrift } from '../lib/financialPersonality';
-import {
-    buildRestructureProposal,
-    fillReasonPart,
-    type GoalLite,
-    type RestructureProposal,
-} from '../lib/budgetRestructure';
+import { fetchPersonalityDrift } from '../lib/financialPersonality';
+import { fillReasonPart, type GoalLite, type RestructureProposal } from '../lib/budgetRestructure';
+import { buildRebalanceFromFreshData, type RebalanceCheckState } from '../lib/rebalanceProposal';
 import {
     APPLY_SNOOZE_MS,
     getRebalanceSnoozeUntil,
@@ -43,17 +35,14 @@ interface Props {
     monthlyIncome: number;
     goals: GoalLite[];
     currencySymbol: string;
-    onApply: (proposedLimits: Record<string, number>, rationale: string) => void;
+    /** `check` is what the proposal was built from and concluded: the editor
+     *  builds it again from fresh data when it is saved, and compares. */
+    onApply: (proposedLimits: Record<string, number>, rationale: string, check: RebalanceCheckState) => void;
     /** Lets a group of cards own the spacing between them. */
     style?: StyleProp<ViewStyle>;
     /** Home "focused" look: 16px card, chevron (the whole card opens the review). False = today's row. */
     focused?: boolean;
 }
-
-/** The complete months the learned baselines average (personality-engine's
- *  computeBaselines). History from their start is read to match each bill to its
- *  past payments: its category, and what to take back out of the baselines. */
-const BASELINE_MONTHS = 3;
 
 /** Changes the editor will show: it fills whole amounts, so a pennies-only
  *  delta is not a change anyone can see. */
@@ -65,7 +54,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
     const { viewerIsPro } = useProStatus();
-    const [proposal, setProposal] = useState<RestructureProposal | null>(null);
+    const [proposal, setProposal] = useState<{ p: RestructureProposal; check: RebalanceCheckState } | null>(null);
     const [dismissed, setDismissed] = useState(false);
     const localSnooze = useRef<{ userId: string; until: number } | null>(null);
 
@@ -110,71 +99,28 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 // From here a read that fails returns without touching the card: a
                 // proposal already on screen was built from data that did load, so it
                 // stays until a refresh settles. A first load simply stays hidden.
-                const bundle = await fetchFinancialPersonality();
-                // null = error OR not entitled server-side; viewerIsPro gates the card.
-                if (!active || !bundle) return;
-                const baselines = bundle.baselines;
-                if (baselines.length === 0) { setProposal(null); return; } // nothing left to propose from
-
-                // Every bill the plan must leave room for, read the way Build from
-                // spending reads it (lib/budgetInputs): subscriptions (a foreign one
-                // converted), the user's own bills in the home currency, standalone
-                // recurring payments and planned expenses, each counted once. No
-                // proposal when a bill is unreadable or cannot be converted: never
-                // advertise bill coverage the plan cannot check.
-                const now = new Date();
-                let committedMonthly: Record<string, number>;
-                let commitmentChargesMonthly: Record<string, number>;
-                let variableForecasts: ReturnType<typeof residualSpendingForecasts>;
-                let monthlyGoalsNeed: number;
-                try {
-                    const inputs = await loadBudgetBuildInputs(supabase, user.id, {
-                        now,
-                        homeCurrency: currencyCode,
-                        getRate: getExchangeRate,
-                        historyFrom: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - BASELINE_MONTHS, 1)),
-                        // A proposal never checks the money now: skip the balance reads.
-                        cash: false,
-                        // The learned baselines count linked rows not reviewed yet, so the
-                        // bill payments taken back out of them must include those too.
-                        includeUnreviewed: true,
-                    });
-                    const bills = budgetCommitmentsFromInputs(inputs);
-                    // Unlike a failed read, a bill that cannot be checked is a settled
-                    // fact: a proposal on screen was built without it, so it goes.
-                    if (bills.unresolved.length > 0) { if (active) setProposal(null); return; }
-                    committedMonthly = bills.committedMonthly;
-                    // The bills' own past payments in the baselines: taken out, so each
-                    // bill is added once, a new one included (as Build plans them).
-                    commitmentChargesMonthly = commitmentChargesByCategory(inputs.transactions, bills.chargeIds, now.toISOString(), BASELINE_MONTHS);
-                    // And what each category is forecast to cost besides them: its own
-                    // forecast includes the bills' trend, so it cannot lose their average.
-                    variableForecasts = residualSpendingForecasts(inputs.transactions, bills.chargeIds, now.toISOString(), BASELINE_MONTHS);
-                    // Personal dated goals, the same rule as Build (shared goals have no confirmed share).
-                    monthlyGoalsNeed = await personalGoalsMonthlyNeed(goals ?? [], currencyCode, now.toISOString(), convertMajorDebt);
-                } catch { return; }
-                if (!active) return;
-
-                // Has the engine flagged a habit shift this month? Colours the reason.
-                const drift = await fetchPersonalityDrift();
-                const driftDetected = (drift ?? []).some(
-                    (d) => d.direction === 'up' && (d.severity === 'high' || d.severity === 'watch'),
-                );
-
-                const p = buildRestructureProposal({
-                    baselines,
+                // Bills, history and baselines as lib/rebalanceProposal reads them,
+                // the same build the editor repeats when the proposal is saved.
+                const built = await buildRebalanceFromFreshData({
+                    userId: user.id,
+                    now: new Date(),
+                    currencyCode,
+                    currencySymbol,
                     currentBudgets: currentBudgets ?? {},
                     monthlyIncome,
-                    monthlyGoalsNeed,
-                    committedMonthly,
-                    commitmentChargesMonthly,
-                    variableForecasts,
-                    currencySymbol,
-                    currencyCode,
-                    now: now.toISOString(),
-                    driftDetected,
+                    goals: async () => goals ?? [],
+                    // Has the engine flagged a habit shift this month? Colours the reason.
+                    driftDetected: async () => ((await fetchPersonalityDrift()) ?? []).some(
+                        (d) => d.direction === 'up' && (d.severity === 'high' || d.severity === 'watch'),
+                    ),
+                    isCurrent: () => active,
                 });
-                if (!active) return;
+                if (!active || built.kind === 'unavailable' || built.kind === 'stale') return;
+                // Nothing left to propose from; or a bill that cannot be checked, a
+                // settled fact (unlike a failed read): a proposal on screen was built
+                // without it, so it goes. Never advertise coverage it cannot check.
+                if (built.kind !== 'proposal') { setProposal(null); return; }
+                const p = built.proposal;
                 if (!p.warranted) { setProposal(null); return; } // budget now fits → hide the card
                 // The row stays up while a refresh runs, so a tap to review it
                 // meanwhile wins over this result. Un-hide only with a fresh proposal.
@@ -183,7 +129,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 // already on screen is not a new "shown".
                 const appearing = !visibleRef.current;
                 setDismissed(false);
-                setProposal(p);
+                setProposal({ p, check: built.check });
                 if (appearing) Analytics.budgetRebalanceShown({
                     change_count: visibleChangeCount(p),
                     bills_covered: p.billsCovered,
@@ -202,10 +148,11 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
 
     if (!visible) return null;
 
-    const changeCount = visibleChangeCount(proposal);
+    const { p: shown, check } = proposal;
+    const changeCount = visibleChangeCount(shown);
     // With no budget yet every category is new, so "N changes" would say nothing.
-    const title = translateUiString(proposal.noBudget ? 'Your budget is ready' : 'Rebalance your budget');
-    const value = proposal.noBudget || changeCount === 0
+    const title = translateUiString(shown.noBudget ? 'Your budget is ready' : 'Rebalance your budget');
+    const value = shown.noBudget || changeCount === 0
         ? null
         : changeCount === 1
             ? translateUiString('1 change')
@@ -222,10 +169,10 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
         setDismissed(true);
         // Each sentence is translated before its amount goes in: a filled-in
         // string never matches a translation.
-        const rationale = proposal.reasonParts
+        const rationale = shown.reasonParts
             .map((part) => fillReasonPart(part, translateUiString(part.text), translateUiString))
             .join(' ');
-        onApply(proposal.proposedLimits, rationale);
+        onApply(shown.proposedLimits, rationale, check);
     };
 
     if (focused) {
@@ -237,7 +184,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 accessibilityRole="button"
                 // Everything the card shows, so VoiceOver hears the change count
                 // and the over-income warning too, not the title alone.
-                accessibilityLabel={[title, value, proposal.overIncome ? translateUiString('Your costs are more than your income.') : null]
+                accessibilityLabel={[title, value, shown.overIncome ? translateUiString('Your costs are more than your income.') : null]
                     .filter(Boolean).join('. ')}
                 testID="budget-rebalance-row"
             >
@@ -247,7 +194,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     <ChevronRight size={18} color="#9CA3AF" strokeWidth={2} />
                 </View>
                 {value ? <Text style={focusedStyles.detail}>{value}</Text> : null}
-                {proposal.overIncome ? (
+                {shown.overIncome ? (
                     <Text style={focusedStyles.detail}>{translateUiString('Your costs are more than your income.')}</Text>
                 ) : null}
             </Pressable>
@@ -261,7 +208,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
             value={value}
             // A second line only for a problem: a plan whose essentials cost
             // more than comes in must not look like a routine tidy-up.
-            detail={proposal.overIncome ? translateUiString('Your costs are more than your income.') : null}
+            detail={shown.overIncome ? translateUiString('Your costs are more than your income.') : null}
             onPress={handleApply}
             style={style}
             testID="budget-rebalance-row"

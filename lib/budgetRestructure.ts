@@ -63,14 +63,24 @@ export interface RestructureInput {
      */
     commitmentChargesMonthly?: Partial<Record<string, number>>;
     /**
-     * Each category's forecast with those payments taken out (lib/budgetInputs
-     * residualSpendingForecasts). A baseline's own forecast includes its bills'
-     * trend and season, so a historical bill average cannot be taken out of it
-     * (re-review 2026-10-31, R3). Where a category holds bill payments its
-     * spending besides them is this forecast, else its rolling average less the
-     * payments' average over the same months: never the gross forecast less them.
+     * The forecast of each category holding matched bill payments, with them
+     * taken out (lib/budgetInputs residualSpendingForecasts). A baseline's own
+     * forecast includes its bills' trend and season, so a historical bill
+     * average cannot be taken out of it (re-review 2026-10-31, R3). Where a
+     * category has an entry its spending besides the bills is this forecast;
+     * else, with bill payments in the recent months, its rolling average less
+     * their average over the same months: never the gross forecast less them.
      */
     variableForecasts?: Partial<Record<string, SpendingForecast | null>>;
+    /**
+     * True when `variableForecasts` was worked out over the whole history the
+     * baselines' forecasts learned from, so a category without an entry holds
+     * no matched bill payment there and its own forecast is all spending
+     * (re-review S2). Otherwise a yearly bill can sit in a category's seasonal
+     * forecast with no payment in the recent months, and a category holding a
+     * commitment plans its recent average instead of that forecast.
+     */
+    variableForecastsComplete?: boolean;
     currencySymbol?: string;
     currencyCode?: string;
     /** ISO 'now' — validates the forecast month and computes goal contributions. */
@@ -228,15 +238,23 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     const learned = input.baselines.map(baseline => {
         const forecast = currentForecast(baseline, targetMonth);
         const expected = finite(expectedAmount(baseline, forecast));
-        // What is spent here besides the commitments' own payments.
+        if (!separate) return { baseline, forecast, expected, variable: expected };
+        // What is spent here besides the commitments' own payments. They are an
+        // average of the same months as mean_monthly, so only that average can
+        // lose them; a forecast cannot (R3).
         const bills = Math.max(0, Number(charges?.[baseline.category]) || 0);
-        if (bills <= 0) return { baseline, forecast, expected, variable: expected };
-        // The payments are an average of the same months as mean_monthly, so only
-        // that average can lose them; a forecast cannot (R3).
         const aligned = Math.max(0, (Number(baseline.mean_monthly) || 0) - bills);
         const residual = currentForecast({ ...baseline, forecast: input.variableForecasts?.[baseline.category] ?? null }, targetMonth);
-        const variable = residual ? finite(expectedAmount({ ...baseline, mean_monthly: aligned }, residual)) : aligned;
-        return { baseline, forecast, expected, variable };
+        if (residual) return { baseline, forecast, expected, variable: finite(expectedAmount({ ...baseline, mean_monthly: aligned }, residual)) };
+        if (bills > 0) return { baseline, forecast, expected, variable: aligned };
+        // No bill payment here in the recent months. With the whole forecast
+        // history checked that means none at all: the forecast is spending. Not
+        // checked, a category holding a commitment may have it in its forecast
+        // from older months (a yearly bill in October's seasonal forecast, S2):
+        // its recent average, which holds none of its payments, is planned instead.
+        const unchecked = !input.variableForecastsComplete && forecast != null
+            && (Number(input.committedMonthly?.[canonicalizeTransactionCategory(baseline.category)]) || 0) > 0;
+        return { baseline, forecast, expected, variable: unchecked ? aligned : expected };
     });
     const baselineTotal = learned.reduce((sum, row) => sum + row.expected, 0);
     // Not enough learned spending to ground a proposal on.

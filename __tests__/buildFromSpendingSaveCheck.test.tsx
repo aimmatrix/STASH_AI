@@ -15,6 +15,7 @@
  * a fake Supabase, as buildFromSpendingEditor.test.tsx. Synthetic values only.
  */
 import React from 'react';
+import { AccessibilityInfo } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { EditBudgetModal } from '../components/EditBudgetModal';
 
@@ -175,7 +176,8 @@ describe('R1: the check reads income and goals with the bills', () => {
         const before = reads();
         save();
         await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
-        expect(reads()).toBe(before);
+        // Saving still reads everything once more (S1); the accepted income is not asked again.
+        expect(reads()).toBe(before + 1);
         expect(savedRow('Housing')).toBe(1000);
     });
 
@@ -252,7 +254,9 @@ describe('R2: a changed check is shown even when every limit is the same', () =>
         const before = reads();
         save();
         await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
-        expect(reads()).toBe(before);
+        // One fresh read (S1), the same shortfall: not asked again.
+        expect(reads()).toBe(before + 1);
+        expect(screen.queryByText('Check before saving')).toBeNull();
         expect(savedRow('Bills')).toBe(150);
     });
 
@@ -338,6 +342,213 @@ describe('R2: a changed check is shown even when every limit is the same', () =>
         save();
         await waitFor(() => expect(props.onClose).toHaveBeenCalled());
         expect(screen.queryByText('Check before saving')).toBeNull();
+        expect(savedRow('Bills')).toBe(150);
+    });
+});
+
+// ─── S1: an accepted review approves that financial state, not a time ────────
+// Re-review 2026-10-31 ("Re-review — 36dbc074"), S1: after Keep these limits /
+// Keep mine / Use updated limits, Save wrote without a fresh read for ten
+// minutes while the form was unchanged, so a later, different change to income,
+// bills or balances was saved unseen. Every Save of a suggestion in the form now
+// reads everything again and compares it with what the user accepted.
+
+/** Apply at £2,300, cash to £100, review the shortfall and keep the limits. */
+async function acceptShortfall() {
+    const props = await applySuggestion();
+    tables().bank_accounts = [{ account_type: 'TRANSACTION', balance_minor: 10000, currency: 'GBP' }];
+    await saveAndSettle();
+    expect(screen.getByText(/^Short by £[\d,.]+ on .+: Flat payment is due before payday\.$/)).toBeTruthy();
+    fireEvent.press(screen.getByText('Keep these limits'));
+    expect(mockUpsert).not.toHaveBeenCalled();
+    return props;
+}
+
+describe('S1: Save checks the financial state the user accepted', () => {
+    test('review reproduction: shortfall accepted, then income £900 with no field edited: nothing is written until the income is shown and accepted', async () => {
+        const props = await acceptShortfall();
+        const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+        tables().profiles = { ...tables().profiles, monthly_income: 900 };
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText('Check before saving')).toBeTruthy();
+        // Read out (iOS has no live region), and Save budget is still the one way on.
+        expect(announce).toHaveBeenCalledWith('Check before saving');
+        expect(screen.getByLabelText('Save budget')).toBeTruthy();
+        expect(screen.getByText('Your income is now £900.00 a month, not £2,300.00.')).toBeTruthy();
+        expect(screen.getByText(/more than comes in, so this needs a manual review before saving\./)).toBeTruthy();
+        // The shortfall was accepted already: it is not listed as new.
+        expect(screen.queryByText(/^Short by/)).toBeNull();
+        expect(field('Housing').props.value).toBe('1000');
+        // Accepting the income too is the deliberate save.
+        fireEvent.press(screen.getByText('Keep these limits'));
+        expect(mockUpsert).not.toHaveBeenCalled();
+        await saveAndSettle();
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+        expect(savedRow('Housing')).toBe(1000);
+        expect(savedRow('Bills')).toBe(150);
+        expect(props.onClose).toHaveBeenCalled();
+    });
+
+    test('the accepted warning unchanged: Save reads once, asks nothing, saves', async () => {
+        await acceptShortfall();
+        await saveAndSettle();
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+        expect(screen.queryByText('Check before saving')).toBeNull();
+    });
+
+    test('the accepted warning got worse (cash £100 → £20): reviewed again, nothing written', async () => {
+        await acceptShortfall();
+        tables().bank_accounts = [{ account_type: 'TRANSACTION', balance_minor: 2000, currency: 'GBP' }];
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText(/^Short by £[\d,.]+ on .+: Flat payment is due before payday\.$/)).toBeTruthy();
+    });
+
+    test('a new dated goal after accepting: its need is reviewed, nothing written', async () => {
+        await acceptShortfall();
+        tables().goals = [{ id: 'g1', user_id: 'u1', target_amount: 1200, current_amount: 0, target_date: iso(183), is_shared: false, currency_code: 'GBP', archived_at: null }];
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText(/^Your goals now need £\d+\.\d\d a month, not £0\.00\.$/)).toBeTruthy();
+    });
+
+    test('a required bill that cannot be converted appears after accepting: reviewed, nothing written', async () => {
+        await acceptShortfall();
+        tables().subscriptions = [
+            ...tables().subscriptions,
+            { id: 's2', name: 'Streaming', merchant: 'Streaming', amount: 20, cycle: 'monthly', next_billing_date: iso(9), is_active: true, is_sample: false, currency_code: 'EUR', category: 'Subscriptions' },
+        ];
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText(/^Some bills need checking: Streaming\./)).toBeTruthy();
+    });
+
+    test('the balance cannot be read after accepting: named as unchecked, nothing written', async () => {
+        await acceptShortfall();
+        mockFailTable = 'bank_accounts';
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText("We couldn't read your balance just now, so the bills due before payday aren't checked. Tap Save budget to try again.")).toBeTruthy();
+    });
+
+    test('the refresh fails after accepting: nothing written, Save tries again; Save without checking is the deliberate way past', async () => {
+        await acceptShortfall();
+        mockFailTable = 'profiles';
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText(/We couldn't check these suggestions/)).toBeTruthy();
+        // Save again: still failing, still nothing written.
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        const before = reads();
+        fireEvent.press(screen.getByText('Save without checking'));
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+        expect(reads()).toBe(before);
+        expect(savedRow('Housing')).toBe(1000);
+    });
+
+    test('a failed refresh is not an acceptance: once reads work, a change made meanwhile is still reviewed', async () => {
+        await acceptShortfall();
+        mockFailTable = 'profiles';
+        await saveAndSettle();
+        mockFailTable = null;
+        tables().profiles = { ...tables().profiles, monthly_income: 900 };
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText('Your income is now £900.00 a month, not £2,300.00.')).toBeTruthy();
+    });
+
+    test('an acceptance with time passing (11 minutes): checked against what was accepted, saved when nothing changed', async () => {
+        await acceptShortfall();
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000);
+        await saveAndSettle();
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+    });
+
+    test('an acceptance with time passing and a changed income: reviewed, nothing written', async () => {
+        await acceptShortfall();
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000);
+        tables().profiles = { ...tables().profiles, monthly_income: 1900 };
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText('Your income is now £1,900.00 a month, not £2,300.00.')).toBeTruthy();
+    });
+
+    test('every suggested line typed over after accepting: the form is the user\'s own and saves without a check', async () => {
+        await acceptShortfall();
+        fireEvent.changeText(field('Housing'), '990');
+        fireEvent.changeText(field('Bills'), '160');
+        fireEvent.changeText(field('Savings'), '120');
+        tables().profiles = { ...tables().profiles, monthly_income: 900 };
+        const before = reads();
+        save();
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+        expect(reads()).toBe(before);
+        expect(savedRow('Housing')).toBe(990);
+    });
+
+    test('repeated taps on Save after a change: one read, one review, no write', async () => {
+        await acceptShortfall();
+        tables().profiles = { ...tables().profiles, monthly_income: 900 };
+        const before = reads();
+        save();
+        save();
+        await waitFor(() => expect(reads()).toBe(before + 1));
+        await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+        expect(reads()).toBe(before + 1);
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getAllByText('Your income is now £900.00 a month, not £2,300.00.')).toHaveLength(1);
+    });
+
+    test('repeated taps on Save with nothing changed: one read, one write', async () => {
+        await acceptShortfall();
+        const before = reads();
+        save();
+        save();
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+        await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+        expect(reads()).toBe(before + 1);
+        expect(mockUpsert).toHaveBeenCalledTimes(1);
+    });
+
+    test('Use updated limits, then a later income change: reviewed, nothing written', async () => {
+        await applySuggestion();
+        tables().obligations = tables().obligations.map(o => (o.id === 'o2' ? { ...o, total_amount: 150 } : o));
+        await saveAndSettle();
+        expect(screen.getByText('£150.00 → £180.00')).toBeTruthy();
+        fireEvent.press(screen.getByText('Use updated limits'));
+        expect(field('Bills').props.value).toBe('180');
+        tables().profiles = { ...tables().profiles, monthly_income: 900 };
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText('Your income is now £900.00 a month, not £2,300.00.')).toBeTruthy();
+    });
+
+    test('Use updated limits, nothing else changed: Save reads once and saves the updated line', async () => {
+        await applySuggestion();
+        tables().obligations = tables().obligations.map(o => (o.id === 'o2' ? { ...o, total_amount: 150 } : o));
+        await saveAndSettle();
+        fireEvent.press(screen.getByText('Use updated limits'));
+        await saveAndSettle();
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+        expect(savedRow('Bills')).toBe(180);
+    });
+
+    test('Keep mine, then the same suggestion again: no loop; the suggestion moving again is shown', async () => {
+        await applySuggestion();
+        tables().obligations = tables().obligations.map(o => (o.id === 'o2' ? { ...o, total_amount: 150 } : o));
+        await saveAndSettle();
+        fireEvent.press(screen.getByText('Keep mine'));
+        // Council tax up again, £150 → £170: Bills would now be £200, not the £180 declined.
+        tables().obligations = tables().obligations.map(o => (o.id === 'o2' ? { ...o, total_amount: 170 } : o));
+        await saveAndSettle();
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(screen.getByText('£150.00 → £200.00')).toBeTruthy();
+        fireEvent.press(screen.getByText('Keep mine'));
+        // Nothing new: saved as kept.
+        await saveAndSettle();
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
         expect(savedRow('Bills')).toBe(150);
     });
 });
