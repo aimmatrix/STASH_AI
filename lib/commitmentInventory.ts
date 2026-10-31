@@ -23,7 +23,10 @@
 //                       plan's finite count), and a companion whose subscription
 //                       is gone belongs to a bill the user deleted or cancelled.
 //                       Any other row reserves, unless an active subscription of
-//                       the same name exists (a proven shadow).
+//                       the same name AND amount exists (a proven shadow). The
+//                       same name at another amount is reserved too, and listed
+//                       (code review 2026-10-31: a second "Netflix" at £15.99
+//                       next to a £10.99 subscription is not proven to be it).
 //   obligations         The user's own bills. A bill with a sinking-fund pot is
 //                       reserved NET of that pot: transfer_to_pot already took the
 //                       pot's money out of the spendable wallet, so holding the
@@ -394,9 +397,12 @@ function isExactCopy(c: Commitment, s: Commitment): boolean {
 }
 
 /** Alike but unproven: the same amount and cadence, one name inside the other
- *  ("Insurance" / "Car insurance"), or the same name on another day. */
+ *  ("Insurance" / "Car insurance"), or the same name on another day or at
+ *  another amount. */
 function looksAlike(c: Commitment, s: Commitment): boolean {
-    return c.cadence === s.cadence && sameAmount(s.amount, c.amount) && namesOverlap(c.name, s.name);
+    const key = commitmentKey(c.name);
+    return (!!key && key === commitmentKey(s.name))
+        || (c.cadence === s.cadence && sameAmount(s.amount, c.amount) && namesOverlap(c.name, s.name));
 }
 
 function duplicatedSubscription(c: Commitment, subs: readonly Commitment[]): Commitment | undefined {
@@ -424,18 +430,22 @@ export function reconcileCommitments(
     // Every active subscription in its own currency, converted where we can: a
     // duplicate is judged against what the user actually pays.
     const activeSubs = subscriptionCommitments(subscriptions, home, rates).commitments;
-    const activeSubKeys = new Set<string>();
-    for (const s of subscriptions) {
-        if (s.is_active === false || s.is_sample === true) continue;
+    // Name key → the amounts its active subscriptions charge (home currency;
+    // null = not comparable: no rate, or a finished plan).
+    const activeSubAmounts = new Map<string, (number | null)[]>();
+    const activeById = new Map(activeSubs.map(c => [c.id, c.amount]));
+    subscriptions.forEach((s, index) => {
+        if (s.is_active === false || s.is_sample === true) return;
         // A subscription with no usable date is never reserved (see
         // subscriptionCommitments), so it must not shadow a dated manual copy of
         // itself: the bill would then be in neither list.
-        if (!parseDay(s.next_billing_date)) continue;
+        if (!parseDay(s.next_billing_date)) return;
+        const amount = activeById.get(subscriptionCommitmentId(s, index)) ?? null;
         for (const n of [s.merchant, s.name]) {
             const k = commitmentKey(n);
-            if (k) activeSubKeys.add(k);
+            if (k) activeSubAmounts.set(k, [...(activeSubAmounts.get(k) ?? []), amount]);
         }
-    }
+    });
 
     const candidates: Commitment[] = [];
 
@@ -446,14 +456,17 @@ export function reconcileCommitments(
             excluded.push({ id, reason: 'subscription_companion' });
             continue;
         }
-        if (activeSubKeys.has(commitmentKey(r.name))) {
+        const shadowAmounts = activeSubAmounts.get(commitmentKey(r.name));
+        const raw = Math.abs(Number(r.amount));
+        const due = parseDay(r.next_due_date);
+        const amount = Number.isFinite(raw) && raw > 0 ? convert(raw, r.currency_code, home, rates) : null;
+        // A shadow at the subscription's amount, or one whose amount cannot be
+        // compared (unreadable, or no rate), is the subscription's own row.
+        if (shadowAmounts && (amount == null || shadowAmounts.some(a => a == null || sameAmount(a, amount)))) {
             excluded.push({ id, reason: 'subscription_companion' });
             continue;
         }
-        const raw = Math.abs(Number(r.amount));
-        const due = parseDay(r.next_due_date);
         if (!Number.isFinite(raw) || raw <= 0 || !due) { excluded.push({ id, reason: 'invalid' }); continue; }
-        const amount = convert(raw, r.currency_code, home, rates);
         if (amount == null) { excluded.push({ id, reason: 'needs_exchange_rate' }); continue; }
         candidates.push({
             id, source: 'recurring_payment', name: String(r.name ?? '').trim(), amount,

@@ -62,6 +62,15 @@ export interface RestructureInput {
      * that may already include them.
      */
     commitmentChargesMonthly?: Partial<Record<string, number>>;
+    /**
+     * Each category's forecast with those payments taken out (lib/budgetInputs
+     * residualSpendingForecasts). A baseline's own forecast includes its bills'
+     * trend and season, so a historical bill average cannot be taken out of it
+     * (re-review 2026-10-31, R3). Where a category holds bill payments its
+     * spending besides them is this forecast, else its rolling average less the
+     * payments' average over the same months: never the gross forecast less them.
+     */
+    variableForecasts?: Partial<Record<string, SpendingForecast | null>>;
     currencySymbol?: string;
     currencyCode?: string;
     /** ISO 'now' — validates the forecast month and computes goal contributions. */
@@ -215,13 +224,19 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     const targetMonth = Number.isFinite(now.getTime()) ? now.toISOString().slice(0, 7) : null;
     const charges = input.commitmentChargesMonthly;
     const separate = charges != null;
+    const finite = (n: number) => (Number.isFinite(n) ? Math.max(0, n) : 0);
     const learned = input.baselines.map(baseline => {
         const forecast = currentForecast(baseline, targetMonth);
-        const gross = expectedAmount(baseline, forecast);
-        const expected = Number.isFinite(gross) ? Math.max(0, gross) : 0;
-        // What was spent here besides the commitments' own payments.
+        const expected = finite(expectedAmount(baseline, forecast));
+        // What is spent here besides the commitments' own payments.
         const bills = Math.max(0, Number(charges?.[baseline.category]) || 0);
-        return { baseline, forecast, expected, variable: Math.max(0, expected - bills) };
+        if (bills <= 0) return { baseline, forecast, expected, variable: expected };
+        // The payments are an average of the same months as mean_monthly, so only
+        // that average can lose them; a forecast cannot (R3).
+        const aligned = Math.max(0, (Number(baseline.mean_monthly) || 0) - bills);
+        const residual = currentForecast({ ...baseline, forecast: input.variableForecasts?.[baseline.category] ?? null }, targetMonth);
+        const variable = residual ? finite(expectedAmount({ ...baseline, mean_monthly: aligned }, residual)) : aligned;
+        return { baseline, forecast, expected, variable };
     });
     const baselineTotal = learned.reduce((sum, row) => sum + row.expected, 0);
     // Not enough learned spending to ground a proposal on.

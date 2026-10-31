@@ -182,6 +182,8 @@ function makeInputs(over: Record<string, unknown> = {}) {
         ratesCheckedAt: null as string | null,
         cash: 3000 as number | null,
         payday: iso(20) as string | null,
+        // Read with everything else, as the real loader does (re-review 2026-10-31, R1).
+        monthlyIncome: mockIncome as number | null,
         ...over,
     };
 }

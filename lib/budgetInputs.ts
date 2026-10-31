@@ -65,6 +65,7 @@ import { getPayCycle, type PaydayProfile } from '../utils/payCycle';
 import { isIrregularFrequency } from '../utils/paydayLogic';
 import { calendarMonthsBetween, dayKeyFromNumber, localDayNumber } from '../utils/calendarDays';
 import { NAME_SEPARATOR } from './nameSeparators';
+import { forecastMonthlySpending, type SpendingForecast } from '../supabase/functions/_shared/spendingForecast';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -164,6 +165,10 @@ export interface BudgetBuildInputs {
     cash: number | null;
     /** The user's next payday, when they told us one. */
     payday: string | null;
+    /** profiles.monthly_income read with everything else (0 = not set); null when
+     *  the profile could not be read. A plan checked at save takes its income from
+     *  here, never from when the editor opened (re-review 2026-10-31, R1). */
+    monthlyIncome?: number | null;
 }
 
 // ─── Small helpers ───────────────────────────────────────────────────────────
@@ -497,9 +502,10 @@ export function matchCommitmentCharges(
             const shared = tokens.filter(t => payee.tokens.has(t)).length;
             if (shared === 0) continue;
             const entries = open(payee);
-            // Of those, the ones this payee could be paying.
+            // Of those, the ones this payee names in full (two "Apple" plans at
+            // Apple), this one included. "Gym kids club" is not GYM's to share.
             const bills = samePrice.length === 1 ? 1
-                : samePrice.filter(o => tokensOf.get(o.id)!.some(t => payee.tokens.has(t))).length;
+                : samePrice.filter(o => o.id === c.id || tokensOf.get(o.id)!.every(t => payee.tokens.has(t))).length;
             const pick = (near_: (a: number, b: number) => boolean) => {
                 const asBill = entries.filter(e => filedAsBill(e.category, own) && near_(e.amount, c.amount));
                 const anywhere = entries.filter(e => near_(e.amount, c.amount));
@@ -627,6 +633,54 @@ export function commitmentChargesByCategory(
     const days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
     const scale = Math.min(2.5, Math.max(1, days / day));
     for (const [category, total] of thisMonth) out[category] = total * scale;
+    return out;
+}
+
+/**
+ * Each baseline category's forecast with the bills' matched past payments
+ * (`chargeIds`) taken out (re-review 2026-10-31, R3). The baselines' own
+ * forecast predicts the whole category, bills included, and a bill's trend or
+ * season is part of that prediction: taking the bills' historical average back
+ * out of it counted a rising bill twice (£120, £130, £140 forecast £150, minus
+ * the £130 average, plus the £150 bill: £170 for a £150 bill). This forecasts
+ * what is left once the bills are out, from the same complete months the
+ * baselines and commitmentChargesByCategory average, with the same engine.
+ * Rebalance then adds each bill at its current amount. A category with no
+ * complete month has no entry (Rebalance falls back to its aligned average).
+ */
+export function residualSpendingForecasts(
+    transactions: readonly AuditTransaction[],
+    chargeIds: ReadonlySet<string>,
+    nowIso: string,
+    windowMonths = 3,
+): Record<string, SpendingForecast> {
+    const now = new Date(nowIso);
+    if (!Number.isFinite(now.getTime())) return {};
+    const current = now.getUTCFullYear() * 12 + now.getUTCMonth();
+    const first = current - windowMonths;
+    const monthsWithSpend = new Set<number>();
+    const residual = new Map<string, Map<number, number>>();
+    for (const t of transactions) {
+        const at = new Date(t.created_at);
+        if (!Number.isFinite(at.getTime()) || at > now) continue;
+        if (t.type === 'income' || t.type === 'transfer' || !isCountableSpend(t) || t.is_one_off === true) continue;
+        const month = at.getUTCFullYear() * 12 + at.getUTCMonth();
+        if (month < first || month >= current) continue;
+        monthsWithSpend.add(month);
+        const category = (t.category && t.category.trim()) || 'Other';
+        const months = residual.get(category) ?? new Map<number, number>();
+        // A bill-only category still gets its months, at nothing besides the bill.
+        const amount = t.id != null && chargeIds.has(String(t.id)) ? 0 : Math.abs(Number(t.amount)) || 0;
+        months.set(month, (months.get(month) ?? 0) + amount);
+        residual.set(category, months);
+    }
+    const name = (index: number) => `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, '0')}`;
+    const observed = [...monthsWithSpend].sort((a, b) => a - b);
+    const out: Record<string, SpendingForecast> = {};
+    for (const [category, months] of residual) {
+        const forecast = forecastMonthlySpending(observed.map(index => ({ month: name(index), amount: months.get(index) ?? 0 })), name(current));
+        if (forecast) out[category] = forecast;
+    }
     return out;
 }
 
@@ -860,7 +914,7 @@ export const BUDGET_TXN_COLUMNS =
 /** The safe-to-spend engine's subscription columns plus the budget category. */
 const BUDGET_SUBSCRIPTION_COLUMNS =
     'id, name, merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid, category';
-const BUDGET_PROFILE_COLUMNS = 'next_payday, pay_day, working_days_only, pay_frequency, manual_wallet_balance, wallet_balance';
+const BUDGET_PROFILE_COLUMNS = 'monthly_income, next_payday, pay_day, working_days_only, pay_frequency, manual_wallet_balance, wallet_balance';
 const BUDGET_BANK_COLUMNS = 'account_type, balance_minor, currency';
 const PAGE_SIZE = 1000;
 /** A year of even the busiest account is far below this; a server that keeps
@@ -884,7 +938,12 @@ export const BUDGET_HISTORY_MONTHS = 12;
 export async function readSpendingHistory(
     client: ClientLike,
     userId: string,
-    opts: { from: Date; to: Date; homeCurrency: string },
+    opts: {
+        from: Date; to: Date; homeCurrency: string;
+        /** Keep linked rows whose category is not reviewed yet (Rebalance: the
+         *  server baselines it decomposes count them). */
+        includeUnreviewed?: boolean;
+    },
 ): Promise<{ rows: AuditTransaction[]; complete: boolean; oldestRead: string | null }> {
     const rows: (AuditTransaction & { is_sample?: boolean | null })[] = [];
     let complete = false;
@@ -916,7 +975,7 @@ export async function readSpendingHistory(
     return {
         rows: unique.filter(t => t.is_sample !== true
             && !isForeignLinkedTxn(t, opts.homeCurrency)
-            && !(t.bank_account_id && t.is_verified === false)),
+            && (opts.includeUnreviewed === true || !(t.bank_account_id && t.is_verified === false))),
         complete,
         oldestRead: unique[0]?.created_at ?? null,
     };
@@ -949,6 +1008,8 @@ export async function loadBudgetBuildInputs(
         /** Read the balance (bank accounts and wallet). Default true; Rebalance,
          *  which never checks the money now, skips the read. */
         cash?: boolean;
+        /** Keep unreviewed linked rows in the history (readSpendingHistory). */
+        includeUnreviewed?: boolean;
     },
 ): Promise<BudgetBuildInputs> {
     const now = opts.now;
@@ -964,7 +1025,7 @@ export async function loadBudgetBuildInputs(
             ? Promise.resolve(client.from('bank_accounts').select(BUDGET_BANK_COLUMNS).eq('user_id', userId).eq('is_hidden', false)).catch(() => ({ data: null, error: true }))
             : Promise.resolve({ data: null, error: true }),
         fetchCommitmentSources(client, userId),
-        readSpendingHistory(client, userId, { from: historyFrom, to: now, homeCurrency: home }),
+        readSpendingHistory(client, userId, { from: historyFrom, to: now, homeCurrency: home, includeUnreviewed: opts.includeUnreviewed }),
     ]);
     const transactions = history.rows;
     if (subsRes.error) throw new CommitmentSourcesReadError('subscriptions', subsRes.error.message);
@@ -973,7 +1034,7 @@ export async function loadBudgetBuildInputs(
     const codes = foreignCurrencies(sources, home, subscriptions);
     const rates = codes.length ? await fetchCommitmentRates(codes, home, opts.getRate) : new Map<string, number>();
 
-    const profile = profileRes.error ? null : (profileRes.data as (PaydayProfile & { manual_wallet_balance?: number | null; wallet_balance?: number | null }) | null);
+    const profile = profileRes.error ? null : (profileRes.data as (PaydayProfile & { monthly_income?: number | string | null; manual_wallet_balance?: number | null; wallet_balance?: number | null }) | null);
     // An unreadable profile hides the wallet: the money now is unknown, not the
     // linked accounts alone. Rows imported from a statement never touch the
     // wallet (migration 20260810100000), so they prove nothing about it.
@@ -1003,5 +1064,40 @@ export async function loadBudgetBuildInputs(
         ratesCheckedAt: codes.length ? now.toISOString() : null,
         cash,
         payday,
+        monthlyIncome: profileRes.error ? null : Math.max(0, Number(profile?.monthly_income) || 0),
     };
+}
+
+/**
+ * The user's own top-level goals as they are now, for the plan's goal need
+ * (re-review 2026-10-31, R1): a goal edited while the budget editor is open
+ * counts at save. Shared goals are read too and left to personalGoalsMonthlyNeed,
+ * which skips them; archived goals are left out, as the Goals tab leaves them.
+ * Throws on a failed read: a plan checked without its goals is not checked.
+ */
+export async function loadPersonalGoals(client: ClientLike, userId: string): Promise<GoalLite[]> {
+    // '*' as the Goals tab reads them: archived_at may not exist on an older database.
+    const { data, error } = await client
+        .from('goals')
+        .select('*')
+        .eq('user_id', userId)
+        .is('parent_goal_id', null);
+    if (error) throw new BudgetGoalsReadError(error.message);
+    return ((data ?? []) as (GoalLite & { archived_at?: string | null })[])
+        .filter(goal => !goal.archived_at)
+        .map(goal => ({
+            is_shared: !!goal.is_shared,
+            currency_code: goal.currency_code ?? null,
+            target_amount: Number(goal.target_amount) || 0,
+            current_amount: Number(goal.current_amount) || 0,
+            target_date: goal.target_date ?? null,
+        }));
+}
+
+/** The goals could not be read, so a plan's goal need is unknown. */
+export class BudgetGoalsReadError extends Error {
+    constructor(message: string | undefined) {
+        super(`goals read failed: ${message ?? 'unknown error'}`);
+        this.name = 'BudgetGoalsReadError';
+    }
 }

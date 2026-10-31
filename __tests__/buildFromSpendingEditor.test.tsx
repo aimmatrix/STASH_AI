@@ -371,3 +371,41 @@ test('without an applied suggestion, Save never reloads the bills', async () => 
     await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
     expect(reads()).toBe(0);
 });
+
+test('a change under one whole unit (a day of goal or bill drift) is not a change: it saves without a review', async () => {
+    await applySuggestionToForm();
+    councilTax(120.4);
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(screen.queryByText('These suggestions have changed')).toBeNull();
+    expect(savedRow('Bills')).toBe(150);
+});
+
+test('right after Use updated limits, Save does not load everything again', async () => {
+    await applySuggestionToForm();
+    councilTax(150);
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    fireEvent.press(await screen.findByText('Use updated limits'));
+    const before = reads();
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(reads()).toBe(before);
+    expect(savedRow('Bills')).toBe(180);
+});
+
+test('offline with a suggestion in the form: no check, no failed save, the offline line explains', async () => {
+    renderEditor();
+    await openSuggestions();
+    expect(await screen.findByText('£50.00 → £150.00')).toBeTruthy();
+    fireEvent.press(screen.getByText('Use these limits'));
+    mockOnline = false;
+    screen.rerender(<EditBudgetModal visible onClose={jest.fn()} currencySymbol="£" currencyCode="GBP" onUpdateBudget={jest.fn(async () => true)} />);
+    const before = reads();
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await act(async () => {});
+    expect(reads()).toBe(before);
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(screen.queryByText(/We couldn't check/)).toBeNull();
+    expect(screen.getByText("You're offline. Budget changes need internet to save.")).toBeTruthy();
+    expect(field('Bills').props.value).toBe('150');
+});

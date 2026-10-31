@@ -539,6 +539,8 @@ describe('commitments on top of variable spending', () => {
         await waitFor(() => expect(mockLoadInputs).toHaveBeenCalled());
         const { historyFrom, now } = mockLoadInputs.mock.calls[0][2] as { historyFrom: Date; now: Date };
         expect(historyFrom.toISOString()).toBe(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 1)).toISOString());
+        // The baselines count linked rows not reviewed yet: so does the history the bills are taken from.
+        expect(mockLoadInputs.mock.calls[0][2]).toMatchObject({ includeUnreviewed: true, cash: false });
     });
 
     it('£120 groceries and a new £30 Food subscription: Food £150', async () => {

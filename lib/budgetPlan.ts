@@ -17,7 +17,7 @@
 // Every sentence is a fixed English source (BUDGET_PLAN_NOTES) the editor
 // translates before filling in its values (constants/i18n/budgetNotesStrings.ts).
 
-import { roundMoney } from '../constants/Currencies';
+import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
 import {
     budgetCommitmentsFromInputs,
     buildPaymentWindow,
@@ -261,6 +261,74 @@ export function planBudgetFromSpending(req: BudgetPlanRequest): BudgetPlan {
         window,
         provisional,
     };
+}
+
+/**
+ * What a plan's checks concluded, besides its limits (re-review 2026-10-31,
+ * R1/R2). A suggestion in the form keeps the one it was shown with; Save
+ * compares a fresh plan's with it, because income, a bill that cannot be
+ * checked, an unreadable balance or a new shortfall before payday can all
+ * change while every limit stays the same.
+ */
+export interface PlanCheckState {
+    status: BudgetPlanStatus;
+    /** The income the plan used (profile; 0 = not set). */
+    income: number;
+    /** Personal dated goals' monthly need. */
+    goalsNeed: number;
+    unresolved: UnresolvedCommitment[];
+    cashKnown: boolean;
+    shortfall: PaymentWindow['shortfall'];
+}
+
+export function planCheckState(plan: BudgetPlan, basis: { income: number; goalsNeed: number }): PlanCheckState {
+    return {
+        status: plan.status,
+        income: Math.max(0, basis.income || 0),
+        goalsNeed: Math.max(0, basis.goalsNeed || 0),
+        unresolved: plan.unresolved,
+        cashKnown: plan.window.cash != null,
+        shortfall: plan.window.shortfall,
+    };
+}
+
+/** One thing that changed for the worse (or changed an assumption) since `before`. */
+export type PlanCheckChange =
+    | { kind: 'income'; from: number; to: number }
+    | { kind: 'goals'; from: number; to: number }
+    /** It was a plan; now it is not (over income, say). */
+    | { kind: 'not_ready' }
+    /** Required bills that can no longer be checked. */
+    | { kind: 'unresolved'; added: UnresolvedCommitment[] }
+    /** The balance could be read before and cannot now. */
+    | { kind: 'cash_unknown' }
+    /** A shortfall before payday that is new, earlier or bigger. */
+    | { kind: 'shortfall' };
+
+/**
+ * What a fresh plan's checks say that `before`'s did not. Improvements (a
+ * shortfall gone, a bill now resolved) need no review. Goal needs drift by a few
+ * pence a day as a deadline nears, so only a change of at least one unit and 5%
+ * counts; income only moves when someone changes it, so any change counts.
+ */
+export function planCheckChanges(before: PlanCheckState, after: PlanCheckState, homeCurrency: string): PlanCheckChange[] {
+    const tolerance = 0.5 / currencyMinorUnitFactor(homeCurrency);
+    const changes: PlanCheckChange[] = [];
+    if (Math.abs(after.income - before.income) > tolerance) changes.push({ kind: 'income', from: before.income, to: after.income });
+    if (Math.abs(after.goalsNeed - before.goalsNeed) >= Math.max(1, before.goalsNeed * 0.05)) {
+        changes.push({ kind: 'goals', from: before.goalsNeed, to: after.goalsNeed });
+    }
+    if (before.status === 'ready' && after.status !== 'ready') changes.push({ kind: 'not_ready' });
+    const known = new Set(before.unresolved.map(u => u.id));
+    const added = after.unresolved.filter(u => !known.has(u.id));
+    if (added.length > 0) changes.push({ kind: 'unresolved', added });
+    if (before.cashKnown && !after.cashKnown) changes.push({ kind: 'cash_unknown' });
+    const was = before.shortfall;
+    const now = after.shortfall;
+    if (now && (!was || now.date < was.date || now.amount > was.amount + Math.max(1, was.amount * 0.05))) {
+        changes.push({ kind: 'shortfall' });
+    }
+    return changes;
 }
 
 type Notes = typeof BUDGET_PLAN_NOTES;

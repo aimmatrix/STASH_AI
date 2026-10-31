@@ -44,7 +44,9 @@ jest.mock('../context/LanguageContext', () => ({ useTranslation: () => ({ tm: ()
 // The suggestion engine and its loader are covered elsewhere
 // (budgetPlan.test.ts, buildFromSpendingEditor.test.tsx); here it returns a fixed plan.
 jest.mock('../lib/budgetInputs', () => ({
-    loadBudgetBuildInputs: jest.fn(async () => ({})),
+    // The income comes with the inputs (re-review 2026-10-31, R1).
+    loadBudgetBuildInputs: jest.fn(async () => ({ monthlyIncome: 2300 })),
+    loadPersonalGoals: jest.fn(async () => []),
     personalGoalsMonthlyNeed: jest.fn(async () => 0),
 }));
 jest.mock('../lib/budgetPlan', () => {

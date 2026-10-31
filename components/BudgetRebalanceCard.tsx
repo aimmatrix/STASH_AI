@@ -19,7 +19,7 @@ import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { supabase } from '../lib/supabase';
-import { budgetCommitmentsFromInputs, commitmentChargesByCategory, loadBudgetBuildInputs, personalGoalsMonthlyNeed } from '../lib/budgetInputs';
+import { budgetCommitmentsFromInputs, commitmentChargesByCategory, loadBudgetBuildInputs, personalGoalsMonthlyNeed, residualSpendingForecasts } from '../lib/budgetInputs';
 import { getExchangeRate } from '../lib/exchangeRates';
 import { useCurrency } from '../context/CurrencyContext';
 import { convertMajorDebt } from '../lib/splitBillConversion';
@@ -125,6 +125,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 const now = new Date();
                 let committedMonthly: Record<string, number>;
                 let commitmentChargesMonthly: Record<string, number>;
+                let variableForecasts: ReturnType<typeof residualSpendingForecasts>;
                 let monthlyGoalsNeed: number;
                 try {
                     const inputs = await loadBudgetBuildInputs(supabase, user.id, {
@@ -134,6 +135,9 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                         historyFrom: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - BASELINE_MONTHS, 1)),
                         // A proposal never checks the money now: skip the balance reads.
                         cash: false,
+                        // The learned baselines count linked rows not reviewed yet, so the
+                        // bill payments taken back out of them must include those too.
+                        includeUnreviewed: true,
                     });
                     const bills = budgetCommitmentsFromInputs(inputs);
                     // Unlike a failed read, a bill that cannot be checked is a settled
@@ -143,6 +147,9 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     // The bills' own past payments in the baselines: taken out, so each
                     // bill is added once, a new one included (as Build plans them).
                     commitmentChargesMonthly = commitmentChargesByCategory(inputs.transactions, bills.chargeIds, now.toISOString(), BASELINE_MONTHS);
+                    // And what each category is forecast to cost besides them: its own
+                    // forecast includes the bills' trend, so it cannot lose their average.
+                    variableForecasts = residualSpendingForecasts(inputs.transactions, bills.chargeIds, now.toISOString(), BASELINE_MONTHS);
                     // Personal dated goals, the same rule as Build (shared goals have no confirmed share).
                     monthlyGoalsNeed = await personalGoalsMonthlyNeed(goals ?? [], currencyCode, now.toISOString(), convertMajorDebt);
                 } catch { return; }
@@ -161,6 +168,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     monthlyGoalsNeed,
                     committedMonthly,
                     commitmentChargesMonthly,
+                    variableForecasts,
                     currencySymbol,
                     currencyCode,
                     now: now.toISOString(),

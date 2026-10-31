@@ -20,6 +20,7 @@ import {
     budgetCommitmentsFromInputs,
     commitmentChargesByCategory,
     matchCommitmentCharges,
+    readSpendingHistory,
     type BudgetBuildInputs,
     type BudgetSubscriptionRow,
 } from '../lib/budgetInputs';
@@ -255,5 +256,47 @@ describe('finding 3: each payment belongs to one bill, not each merchant', () =>
         const shop = ['07', '08', '09', '10'].flatMap(m => [2, 9, 16, 23].map(d => tx(`2026-${m}-${String(d).padStart(2, '0')}`, 30, 'Tesco', 'Food')));
         const r = matchCommitmentCharges([{ ...bill('t1', 30), name: 'Tesco Mobile' }], shop, { currencyCode: 'GBP' });
         expect(r.matches).toEqual([]);
+    });
+});
+
+// ─── PR review (31 Oct) ──────────────────────────────────────────────────────
+
+describe('PR review: unproven copies and shared payees', () => {
+    it('a manual "Netflix" at £15.99 next to a £10.99 Netflix subscription is reserved too, and listed', () => {
+        const inv = reconcileCommitments(empty({
+            recurring: [{ id: 'r1', name: 'Netflix', amount: 15.99, frequency: 'monthly', next_due_date: '2026-11-20', source: 'manual' }],
+        }), [sub({ id: 's1', name: 'Netflix', merchant: 'Netflix', amount: 10.99, next_billing_date: '2026-11-08' })], { homeCurrency: 'GBP', now: NOW });
+        expect(inv.commitments.map(c => c.id)).toEqual(['recurring_payment:r1']);
+        expect(inv.possibleDuplicates).toEqual([{ ids: ['subscription:s1', 'recurring_payment:r1'] }]);
+    });
+
+    it('a manual copy at the subscription\'s own amount is still its shadow', () => {
+        const inv = reconcileCommitments(empty({
+            recurring: [{ id: 'r1', name: 'Netflix', amount: 10.99, frequency: 'monthly', next_due_date: '2026-11-20', source: 'manual' }],
+        }), [sub({ id: 's1', name: 'Netflix', merchant: 'Netflix', amount: 10.99, next_billing_date: '2026-11-08' })], { homeCurrency: 'GBP', now: NOW });
+        expect(inv.commitments).toEqual([]);
+        expect(inv.excluded).toEqual([{ id: 'recurring_payment:r1', reason: 'subscription_companion' }]);
+    });
+
+    it('a same-price bill paid elsewhere does not halve another bill\'s payments ("Gym" at GYM, "Gym kids club" at KIDS CLUB)', () => {
+        const weekly = (merchant: string) => ['07', '08', '09', '10'].flatMap(m => [2, 9, 16, 23].map(d => tx(`2026-${m}-${String(d).padStart(2, '0')}`, 10, merchant, 'Health')));
+        const gym: Commitment = { id: 'g1', source: 'obligation', name: 'Gym', amount: 10, cadence: 'weekly', nextDue: '2026-11-02', billingDay: 2, remaining: Infinity, holdOverdue: true, fundingPotId: null };
+        const kids: Commitment = { ...gym, id: 'g2', name: 'Gym kids club' };
+        const r = matchCommitmentCharges([gym, kids], [...weekly('GYM'), ...weekly('KIDS CLUB')], { currencyCode: 'GBP' });
+        expect(r.matches.map(m => [m.commitmentId, m.transactionIds.length]).sort()).toEqual([['g1', 16], ['g2', 16]]);
+    });
+
+    it('Rebalance can read unreviewed linked rows (the server baselines count them); Build still leaves them out', async () => {
+        const rows = [
+            { id: 'a', amount: -40, category: 'Bills', merchant: 'EE', created_at: '2026-09-05T12:00:00.000Z', type: 'expense', bank_account_id: 'b1', is_verified: false },
+            { id: 'b', amount: -20, category: 'Food', merchant: 'Shop', created_at: '2026-09-06T12:00:00.000Z', type: 'expense', bank_account_id: 'b1', is_verified: true },
+        ];
+        const q: Record<string, unknown> = {};
+        for (const m of ['select', 'eq', 'gte', 'lte', 'order']) q[m] = () => q;
+        q.range = async () => ({ data: rows, error: null });
+        const client = { from: () => q };
+        const opts = { from: new Date(Date.UTC(2026, 6, 1)), to: NOW, homeCurrency: 'GBP' };
+        expect((await readSpendingHistory(client, 'u1', opts)).rows.map(r => r.id)).toEqual(['b']);
+        expect((await readSpendingHistory(client, 'u1', { ...opts, includeUnreviewed: true })).rows.map(r => r.id)).toEqual(['a', 'b']);
     });
 });

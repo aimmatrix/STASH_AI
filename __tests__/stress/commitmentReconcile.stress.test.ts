@@ -309,13 +309,16 @@ describe('the same bill entered in several places counts once', () => {
         },
     );
 
-    // QUESTION 1: a standalone recurring row that merely shares a subscription's NAME is
-    // dropped as a "proven shadow" whatever its amount (pre-existing safe-to-spend rule;
-    // the new obligation/planned rule also compares amount). £5 + £10.99 reserves £10.99.
-    it('QUESTION: a manual recurring row with the subscription\'s name but another amount is dropped as a shadow', () => {
+    // QUESTION 1, answered by the 31 Oct code review: a standalone recurring row that only
+    // shares a subscription's NAME is not proven to be it. At another amount both are
+    // reserved and the pair is listed to check; at the same amount it is still a shadow.
+    it('a manual recurring row with the subscription\'s name but another amount is kept and listed', () => {
         const inv = reconcile({ recurring: [rec({ name: 'Netflix', amount: 120, frequency: 'yearly' })] }, [sub({ name: 'Netflix', amount: 10.99 })]);
-        expect(inv.commitments).toHaveLength(0);
-        expect(inv.excluded).toEqual([expect.objectContaining({ reason: 'subscription_companion' })]);
+        expect(inv.commitments).toHaveLength(1);
+        expect(inv.possibleDuplicates).toHaveLength(1);
+        const same = reconcile({ recurring: [rec({ name: 'Netflix', amount: 10.99 })] }, [sub({ name: 'Netflix', amount: 10.99 })]);
+        expect(same.commitments).toHaveLength(0);
+        expect(same.excluded).toEqual([expect.objectContaining({ reason: 'subscription_companion' })]);
     });
 
     // QUESTION 2: two obligations with the same name, amount and cadence are never
