@@ -1,0 +1,22 @@
+{
+  "cmd": "run",
+  "cand": "/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/8a6a26f7-de63-4818-8f8d-1b9123a0ec6c/scratchpad/evalfinal/cand-9cdc8be6",
+  "base": "/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/8a6a26f7-de63-4818-8f8d-1b9123a0ec6c/scratchpad/evalfinal/base-live197",
+  "cand_fingerprint": "217dac2f05d7fc31",
+  "base_fingerprint": "a8758d32fb24c929",
+  "harness_fingerprint": "078542e3643cedcd",
+  "cases": null,
+  "pre_call_ms": 0,
+  "judge_model": "gemini-3.8-flash",
+  "plan_source": {
+    "cand": "tree",
+    "base": "inline (verified identical)"
+  },
+  "history_window": {
+    "cand": "windowHistory(maxTurns 24, maxChars 40000)",
+    "base": "slice(-24), maxChars 40000, leading model turns dropped"
+  },
+  "offline": false,
+  "started": "2026-10-29T03:50:04.533Z",
+  "max_calls": 420
+}

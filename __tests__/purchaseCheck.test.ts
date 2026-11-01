@@ -354,7 +354,7 @@ describe('readPurchaseContext', () => {
             wallet_balance: 86500,
             total_locked_in_pots: 12000,
         });
-        expect(ctx.goals[0]).toEqual({ name: 'Laptop', priority: 'high', remaining: 270000 });
+        expect(ctx.goals[0]).toEqual({ name: 'Laptop', priority: 'high', remaining: 270000, saved: 180000, target: 450000 });
         expect(ctx.merchant_averages[0]).toEqual({ merchant: 'Chicken Republic', avg_amount: 2100, visits: 6 });
     });
 

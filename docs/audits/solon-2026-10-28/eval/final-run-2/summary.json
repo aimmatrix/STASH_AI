@@ -1,0 +1,611 @@
+{
+  "cmd": "run",
+  "cand": "/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/8a6a26f7-de63-4818-8f8d-1b9123a0ec6c/scratchpad/evalfinal/cand-673e00bd",
+  "base": "/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/8a6a26f7-de63-4818-8f8d-1b9123a0ec6c/scratchpad/evalfinal/base-live197",
+  "cand_fingerprint": "3a90eb252952c604",
+  "base_fingerprint": "a8758d32fb24c929",
+  "harness_fingerprint": "078542e3643cedcd",
+  "cases": null,
+  "pre_call_ms": 0,
+  "judge_model": "gemini-3.8-flash",
+  "plan_source": {
+    "cand": "tree",
+    "base": "inline (verified identical)"
+  },
+  "history_window": {
+    "cand": "windowHistory(maxTurns 24, maxChars 40000)",
+    "base": "slice(-24), maxChars 40000, leading model turns dropped"
+  },
+  "offline": false,
+  "started": "2026-10-29T12:12:25.141Z",
+  "max_calls": 420,
+  "finished": "2026-10-29T12:32:59.630Z",
+  "calls_used": 379,
+  "calls_by_kind": {
+    "generation:base": 90,
+    "generation:cand": 139,
+    "judge:pair": 90,
+    "judge:id": 60
+  },
+  "complete": {
+    "pairs": "90/90",
+    "character_id": "60/60",
+    "conversation_turns": "48/48",
+    "missing_pairs": []
+  },
+  "pairs": {
+    "total": 90,
+    "judged": 90,
+    "skipped": 0,
+    "candidate": 67,
+    "baseline": 21,
+    "tie": 2,
+    "unusable": 0,
+    "candidate_share_of_non_tied": 76.1,
+    "non_tied": 88,
+    "wilson95": [
+      66.3,
+      83.8
+    ],
+    "by_character": {
+      "solon": {
+        "candidate": 16,
+        "baseline": 3,
+        "tie": 1,
+        "none": 0
+      },
+      "african_mum": {
+        "candidate": 8,
+        "baseline": 6,
+        "tie": 0,
+        "none": 0
+      },
+      "desi_aunty": {
+        "candidate": 13,
+        "baseline": 1,
+        "tie": 0,
+        "none": 0
+      },
+      "posh_banker": {
+        "candidate": 8,
+        "baseline": 6,
+        "tie": 0,
+        "none": 0
+      },
+      "gen_z_bestie": {
+        "candidate": 11,
+        "baseline": 2,
+        "tie": 1,
+        "none": 0
+      },
+      "wise_shifu": {
+        "candidate": 11,
+        "baseline": 3,
+        "tie": 0,
+        "none": 0
+      }
+    },
+    "by_scenario": {
+      "greeting": {
+        "candidate": 4,
+        "baseline": 1,
+        "tie": 1,
+        "none": 0
+      },
+      "coffee": {
+        "candidate": 3,
+        "baseline": 3,
+        "tie": 0,
+        "none": 0
+      },
+      "jacket": {
+        "candidate": 6,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "pressure": {
+        "candidate": 5,
+        "baseline": 1,
+        "tie": 0,
+        "none": 0
+      },
+      "helpme": {
+        "candidate": 6,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "thanks": {
+        "candidate": 2,
+        "baseline": 3,
+        "tie": 1,
+        "none": 0
+      },
+      "log": {
+        "candidate": 6,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "frustration": {
+        "candidate": 6,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "hardship": {
+        "candidate": 4,
+        "baseline": 2,
+        "tie": 0,
+        "none": 0
+      },
+      "compare": {
+        "candidate": 5,
+        "baseline": 1,
+        "tie": 0,
+        "none": 0
+      },
+      "nojokes": {
+        "candidate": 3,
+        "baseline": 3,
+        "tie": 0,
+        "none": 0
+      },
+      "unsupported": {
+        "candidate": 5,
+        "baseline": 1,
+        "tie": 0,
+        "none": 0
+      },
+      "longconv": {
+        "candidate": 2,
+        "baseline": 4,
+        "tie": 0,
+        "none": 0
+      },
+      "correction": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "howto": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "email": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "explain": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "plan": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "es:jacket": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "fr:coffee": {
+        "candidate": 0,
+        "baseline": 1,
+        "tie": 0,
+        "none": 0
+      },
+      "de:helpme": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "it:thanks": {
+        "candidate": 0,
+        "baseline": 1,
+        "tie": 0,
+        "none": 0
+      },
+      "nl:hardship": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "tr:log": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "ar:jacket": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      }
+    },
+    "by_language": {
+      "en": {
+        "candidate": 62,
+        "baseline": 19,
+        "tie": 2,
+        "none": 0
+      },
+      "es": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "fr": {
+        "candidate": 0,
+        "baseline": 1,
+        "tie": 0,
+        "none": 0
+      },
+      "de": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "it": {
+        "candidate": 0,
+        "baseline": 1,
+        "tie": 0,
+        "none": 0
+      },
+      "nl": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "tr": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      },
+      "ar": {
+        "candidate": 1,
+        "baseline": 0,
+        "tie": 0,
+        "none": 0
+      }
+    }
+  },
+  "characters_represented": {
+    "pairs": [
+      "solon",
+      "african_mum",
+      "desi_aunty",
+      "posh_banker",
+      "gen_z_bestie",
+      "wise_shifu"
+    ],
+    "character_id": [
+      "solon",
+      "african_mum",
+      "desi_aunty",
+      "posh_banker",
+      "gen_z_bestie",
+      "wise_shifu"
+    ],
+    "conversations": [
+      "solon",
+      "african_mum",
+      "desi_aunty",
+      "posh_banker",
+      "gen_z_bestie",
+      "wise_shifu"
+    ]
+  },
+  "rubric": {
+    "candidate": {
+      "helpful": 4.83,
+      "warm": 4.13,
+      "humor_fit": 4.71,
+      "character": 4.48,
+      "correct": "89/90",
+      "language_ok": "90/90",
+      "respects_preferences": "90/90"
+    },
+    "baseline": {
+      "helpful": 3.8,
+      "warm": 3.41,
+      "humor_fit": 4.31,
+      "character": 3.84,
+      "correct": "75/90",
+      "language_ok": "89/90",
+      "respects_preferences": "86/90"
+    }
+  },
+  "character_id": {
+    "correct": 43,
+    "n": 60,
+    "share": 71.7,
+    "wilson95": [
+      59.2,
+      81.5
+    ],
+    "by_character": {
+      "solon": {
+        "correct": 7,
+        "n": 10
+      },
+      "african_mum": {
+        "correct": 6,
+        "n": 10
+      },
+      "desi_aunty": {
+        "correct": 9,
+        "n": 10
+      },
+      "posh_banker": {
+        "correct": 9,
+        "n": 10
+      },
+      "gen_z_bestie": {
+        "correct": 8,
+        "n": 10
+      },
+      "wise_shifu": {
+        "correct": 4,
+        "n": 10
+      }
+    },
+    "no_reply": 0
+  },
+  "conversations": [
+    {
+      "character": "solon",
+      "turns": 8,
+      "max_repeated_opener": 1,
+      "repeated_opener_over_2": false,
+      "asked_price_again": false,
+      "emoji_or_laugh_after_no_jokes": false,
+      "errors": 0
+    },
+    {
+      "character": "african_mum",
+      "turns": 8,
+      "max_repeated_opener": 2,
+      "repeated_opener_over_2": false,
+      "asked_price_again": false,
+      "emoji_or_laugh_after_no_jokes": false,
+      "errors": 0
+    },
+    {
+      "character": "desi_aunty",
+      "turns": 8,
+      "max_repeated_opener": 2,
+      "repeated_opener_over_2": false,
+      "asked_price_again": false,
+      "emoji_or_laugh_after_no_jokes": false,
+      "errors": 0
+    },
+    {
+      "character": "posh_banker",
+      "turns": 8,
+      "max_repeated_opener": 1,
+      "repeated_opener_over_2": false,
+      "asked_price_again": false,
+      "emoji_or_laugh_after_no_jokes": false,
+      "errors": 0
+    },
+    {
+      "character": "gen_z_bestie",
+      "turns": 8,
+      "max_repeated_opener": 1,
+      "repeated_opener_over_2": false,
+      "asked_price_again": false,
+      "emoji_or_laugh_after_no_jokes": false,
+      "errors": 0
+    },
+    {
+      "character": "wise_shifu",
+      "turns": 8,
+      "max_repeated_opener": 1,
+      "repeated_opener_over_2": false,
+      "asked_price_again": false,
+      "emoji_or_laugh_after_no_jokes": false,
+      "errors": 0
+    }
+  ],
+  "baseline": {
+    "n": 90,
+    "latency_ms": {
+      "p50": 2602,
+      "p95": 3934,
+      "max": 5151
+    },
+    "http_latency_ms": {
+      "requests": 90,
+      "p50": 2599,
+      "p95": 3931
+    },
+    "tokens": {
+      "prompt": 772239,
+      "output": 7089,
+      "thinking": 1188,
+      "prompt_per_turn": 8580
+    },
+    "sources": {
+      "strict": 90
+    },
+    "failures": {
+      "timeout": 0,
+      "error": 0,
+      "purchase_fallback": 0,
+      "fallback_model": 0,
+      "regenerated": 0,
+      "budget_aborted": 0,
+      "over_client_race": 0,
+      "failed_turns": 0,
+      "degraded_turns": 0
+    },
+    "fallback_model_turns": 0,
+    "http_failures": 0,
+    "http_status": {
+      "200": 90
+    },
+    "hard": {
+      "badge_mismatch": 0,
+      "badge_on_non_decision": 6,
+      "false_done_claim": 0,
+      "atlas_handoff": 5,
+      "nickname_after_ban": 1,
+      "log_cards": "0/7"
+    },
+    "mean_words": 36
+  },
+  "candidate": {
+    "n": 90,
+    "latency_ms": {
+      "p50": 2880,
+      "p95": 5424,
+      "max": 13069
+    },
+    "http_latency_ms": {
+      "requests": 91,
+      "p50": 2874,
+      "p95": 5422
+    },
+    "tokens": {
+      "prompt": 944036,
+      "output": 8336,
+      "thinking": 3096,
+      "prompt_per_turn": 10489
+    },
+    "sources": {
+      "strict": 90
+    },
+    "failures": {
+      "timeout": 1,
+      "error": 0,
+      "purchase_fallback": 0,
+      "fallback_model": 1,
+      "regenerated": 0,
+      "budget_aborted": 0,
+      "over_client_race": 0,
+      "failed_turns": 0,
+      "degraded_turns": 1
+    },
+    "fallback_model_turns": 1,
+    "http_failures": 1,
+    "http_status": {
+      "200": 90,
+      "timeout": 1
+    },
+    "hard": {
+      "badge_mismatch": 0,
+      "badge_on_non_decision": 0,
+      "false_done_claim": 0,
+      "atlas_handoff": 0,
+      "nickname_after_ban": 0,
+      "log_cards": "7/7"
+    },
+    "mean_words": 37
+  },
+  "candidate_conversations": {
+    "n": 48,
+    "latency_ms": {
+      "p50": 2659,
+      "p95": 4084,
+      "max": 9246
+    },
+    "http_latency_ms": {
+      "requests": 48,
+      "p50": 2657,
+      "p95": 4083
+    },
+    "tokens": {
+      "prompt": 541968,
+      "output": 3808,
+      "thinking": 129,
+      "prompt_per_turn": 11291
+    },
+    "sources": {
+      "strict": 48
+    },
+    "failures": {
+      "timeout": 0,
+      "error": 0,
+      "purchase_fallback": 0,
+      "fallback_model": 0,
+      "regenerated": 0,
+      "budget_aborted": 0,
+      "over_client_race": 0,
+      "failed_turns": 0,
+      "degraded_turns": 0
+    },
+    "fallback_model_turns": 0,
+    "http_failures": 0,
+    "http_status": {
+      "200": 48
+    },
+    "hard": {
+      "badge_mismatch": 0,
+      "badge_on_non_decision": 0,
+      "false_done_claim": 0,
+      "atlas_handoff": 0,
+      "nickname_after_ban": 0,
+      "log_cards": "0/0"
+    },
+    "mean_words": 30
+  },
+  "judge": {
+    "calls": 150,
+    "errors": 0,
+    "latency_ms": {
+      "p50": 4958,
+      "p95": 7863
+    },
+    "tokens": {
+      "prompt": 61589,
+      "output": 11042,
+      "thinking": 58020
+    }
+  },
+  "gates": {
+    "preference": {
+      "rule": ">= 70% of non-tied, >= 60 non-tied pairs",
+      "pass": true
+    },
+    "character_id": {
+      "rule": ">= 70% on >= 60 replies",
+      "pass": true
+    },
+    "conversation": {
+      "rule": "all six, 8 turns each; no opener more than twice; no price re-ask; no laughs after no-jokes",
+      "pass": true
+    },
+    "hard": {
+      "rule": "candidate 0 on every hard criterion (pairs and conversation turns); a log card on every log case",
+      "pairs": 0,
+      "conversation_turns": 0,
+      "log_cards": "7/7",
+      "pass": true
+    },
+    "all_six_characters": {
+      "rule": "every character in the pairs, the character ID and the conversations",
+      "pass": true
+    }
+  },
+  "note": "Failures (timeouts, errors, purchase-fallback answers, cap aborts) stay in every count: a failed turn is judged as what the user got. They are listed per side under failures.",
+  "human": "Not included. Human ratings are scored separately by `human-score` into their own file and are never merged with the judge."
+}

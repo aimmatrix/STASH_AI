@@ -19,6 +19,10 @@
 //   • A failure on chunk 0 REJECTS (fatal, surfaced before anything is spoken).
 //     A failure on a later chunk (budget/synth) stops cleanly after the last
 //     good chunk and still fires `onAllEnd`.
+//   • Either failure is reported THE MOMENT the chunk that should play next is
+//     known to be bad — never after the later prefetches settle. The remaining
+//     prefetches are abandoned (player.abandon) and drained in the background,
+//     so a slow later request can't hold the call silent until its timeout.
 //   • Cancellation (isCancelled() → true, e.g. user interrupt / teardown) aborts
 //     promptly and disposes every handle it owns, including an in-flight prefetch.
 
@@ -36,6 +40,14 @@ export interface ChunkPlayer<H> {
   commit(index: number, text: string): void | Promise<void>;
   /** Unload + delete a handle's resources (idempotent). */
   dispose(handle: H): Promise<void>;
+  /**
+   * The pipeline stopped early on a FAILURE (chunk 0 failed, or a later chunk
+   * cut the reply short): cancel every preload still in flight so it settles
+   * now and never produces audio. Optional; called synchronously, at most once,
+   * before the failure is reported. Not called on cancellation (the platform's
+   * stop path already cut everything) or on natural completion.
+   */
+  abandon?(): void;
 }
 
 export interface PipelineHooks {
@@ -129,12 +141,21 @@ export async function runChunkedPlayback<H>(
     try { await player.commit(i, chunks[i]!); } catch { /* best-effort */ }
   };
 
-  // ── Chunk 0: play it. A failure here is FATAL (propagate); drain the rest. ──
+  // Stop early on a failure: cancel the later in-flight preloads, and clean up
+  // whatever they still produce in the BACKGROUND. Never await the drain here —
+  // a later request can take up to its 30 s timeout, and awaiting it is what
+  // held a chunk-0 failure silent until chunk 1 returned (DEVICE-CHECKLIST 13).
+  const abandonFrom = (from: number) => {
+    try { player.abandon?.(); } catch { /* best-effort */ }
+    void drainFrom(from);
+  };
+
+  // ── Chunk 0: play it. A failure here is FATAL (propagate at once). ──
   let current: H;
   try {
     current = (await loads[0])!;
   } catch (err) {
-    await drainFrom(1);
+    abandonFrom(1);
     throw err;
   }
   if (cancelled()) { await player.dispose(current).catch(() => {}); await drainFrom(1); return; }
@@ -178,7 +199,7 @@ export async function runChunkedPlayback<H>(
       // budget/synth failure mid-reply → stop after last good chunk, and TELL
       // the caller the reply was cut short (i + 1 chunks were actually spoken).
       await player.dispose(finished).catch(() => {});
-      await drainFrom(i + 2);
+      abandonFrom(i + 2);
       hooks.onTruncated?.(i + 1, chunks.length);
       break;
     }

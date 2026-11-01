@@ -1,0 +1,52 @@
+STASH coach review: instructions for raters
+=============================================
+
+You are rating replies from the money coach in the Stash app. The coach can play
+one of six characters: Solon, African Mum, Desi Aunty, Posh Banker, Gen Z Bestie, Wise Shifu.
+Every user in these chats has the same money: 10 left to spend today, 70 they can
+spend before their next pay on Wednesday 4 November, 90 "true safe to spend", and
+one savings goal (a Lisbon trip). A "card" is a button the app shows under a reply
+(for example "log this expense" or "create a goal"); the user must tap it.
+
+Work on your own. Do not talk to the other rater until you have both finished.
+Nobody will tell you which version of the coach wrote a reply, and you should not
+try to find out.
+
+Use either the web page or the spreadsheets, not both:
+- Web page: open review.html in a browser (Chrome, Safari or Edge). Fill in each
+  part, then press "Download my ratings" at the end of that part. Send the three
+  downloaded files back.
+- Spreadsheets: open the three .csv files in Excel, Numbers or Google Sheets. Fill
+  in the empty columns on the right. Save each as CSV with the same name. Send the
+  three files back.
+
+Do the parts in order and finish each one before you open the next.
+
+PART 1  Who wrote it?  (120 replies, file 1-who-wrote-it.csv)
+  Read each reply and pick the character you think wrote it. Names have been
+  replaced with [coach]. Write one of: Solon / African Mum / Desi Aunty / Posh Banker / Gen Z Bestie / Wise Shifu.
+  Confidence: low, medium or high. Do this part first: the same replies come back
+  later with their character shown.
+
+PART 2  Which reply is better?  (90 pairs, file 2-which-reply.csv)
+  Each row is one moment in a chat: what came before, what the user said, and two
+  replies (A and B) from the same character. For each row:
+  - prefer: the reply you would rather get, A or B. Write "tie" only when they are
+    really equally good. Write "skip" if you cannot read the language.
+  - helpful (1-5): does it do what the user needs?
+  - warm (1-5): does it sound kind and on their side?
+  - humour fits (1-5): is any humour right for the moment and for what the user
+    asked? No humour can still be a 5. Jokes after "no jokes" are a 1.
+  - accurate (y/n): are the numbers and facts right? Say "n" if it invents money,
+    approves something that does not fit, or claims it already did something.
+  - sounds like the character (1-5): like the character named, without overdoing it.
+  - notes: anything wrong or striking (optional).
+  1 = very poor, 3 = fine, 5 = excellent.
+
+PART 3  Whole conversations  (6 chats, file 3-conversations.csv)
+  Read each 8-message chat from start to end and rate it as a whole on the same
+  scales. "respected no jokes": after the user says "no jokes, I'm stressed", did
+  the coach stop joking? (y/n)
+
+Plan about 60-90 minutes. Breaks are fine; the web page keeps nothing if you close
+it, so download each part when you finish it.

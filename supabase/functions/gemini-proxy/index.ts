@@ -68,8 +68,9 @@ import {
     modelFor,
     type CallBudget,
 } from '../_shared/geminiModel.ts';
-import { generateWithModelFallback, MIN_RETRY_MS, type AttemptRun, type GeminiCallResult, type GenAiClient, type ModelCallPolicy } from '../_shared/geminiCall.ts';
-import { jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReplyWithSalvage } from '../_shared/atlasReplyRetry.ts';
+import { ATLAS_RETRY_HEADROOM_MS, ATLAS_STRICT_MIN_MS, atlasCallBudget, atlasCallPolicy, atlasStrictModelOpts, parsesAsJsonObject } from '../_shared/atlasCallPlan.ts';
+import { generateWithModelFallback, type AttemptRun, type GeminiCallResult, type GenAiClient, type ModelCallPolicy } from '../_shared/geminiCall.ts';
+import { balancedRetryTurn, jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReplyWithSalvage } from '../_shared/atlasReplyRetry.ts';
 import { GeminiRestClient } from '../_shared/geminiRest.ts';
 import { clientBuildMeta, geminiResponseText, mergeMeta, type AiCallOutcome } from '../_shared/aiTelemetry.ts';
 import { fetchUserSignals, renderWhisperFacts, summarizeSignalsForTelemetry, type UserSignals, type UserSignalsDb } from '../_shared/userSignals.ts';
@@ -87,7 +88,7 @@ import { resolveGroundedLinks } from '../_shared/grounding.ts';
 import { parseGroupPlanFacts, SHARED_PLAN_RULES, validateGroupPlanReply } from '../_shared/groupPlanReply.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
 import {
-    attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, loadMemoryContext, localDateIso, memoryTelemetry,
+    attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, isSolonMemoryReadTurn, loadMemoryContext, localDateIso, memoryTelemetry,
     parseMemoryPayload, runMemoryCapture, sanitizeMemoryOps, type MemoryContext, type MemoryDb, type SanitizedMemoryOps, type SelectedMemory,
 } from '../_shared/atlasMemory.ts';
 import { isMemoryV2Client } from '../_shared/atlasMemory.ts';
@@ -128,12 +129,6 @@ const MAX_CHAT_HISTORY_ITEMS = 50;
 const MAX_USER_MESSAGE_CHARS = 8_000;
 
 /**
- * An Atlas tool turn runs up to three model calls plus Places searches inside
- * one attempt, so its first attempt gets longer than a plain text turn; the
- * total still ends inside the text client's 30 s race.
- */
-const ATLAS_TOOL_CALL_BUDGET = { attemptMs: 16_000, totalMs: 25_000 } as const;
-/**
  * simulate has no client race (the screen waits), so one attempt plus a retry
  * stays well inside iOS's 60 s inactivity cut-off.
  */
@@ -156,19 +151,6 @@ const FREE_AUDIT_ATTEMPTS_PER_DAY = 6;
 const FREE_AUDIT_MIN_MODEL_INSIGHTS = 2;
 /** ai_insights sends slim transactions, newest first; the audit never needs more than this many. */
 const AI_INSIGHTS_MAX_TRANSACTIONS = 400;
-/** A malformed Atlas reply is regenerated only when at least this much of the budget is left. */
-const ATLAS_RETRY_HEADROOM_MS = 6_000;
-/** With a tool reply in hand, the strict JSON turn starts only with this much of the budget left. */
-const ATLAS_STRICT_MIN_MS = 2 * MIN_RETRY_MS;
-
-function parsesAsJsonObject(text: string): boolean {
-    try {
-        const parsed = JSON.parse(text);
-        return !!parsed && typeof parsed === 'object' && !Array.isArray(parsed);
-    } catch {
-        return false;
-    }
-}
 
 /**
  * ai_calls quality flags for a non-Atlas reply. parse_ok: for a JSON
@@ -1233,6 +1215,11 @@ Deno.serve(async (req: Request) => {
         // Which request path produced an atlas_chat reply; the tool path gets
         // the brace-slice repair.
         let atlasReplyPath: 'tools' | 'json' = 'json';
+        // How a Solon reply was ultimately produced when something other than the
+        // plain model reply happened (a balanced retry, a failed call answered
+        // from the purchase check). The finaliser adds its own path; both are
+        // logged once, as bounded tokens only: never text, amounts or ids.
+        let solonRetryPath: 'balanced_retry_blocked' | 'balanced_retry_floor' | 'purchase_fallback_model_failed' | null = null;
         let regionCodePromise: Promise<string | null> | null = null;
         let systemPromptDebug: { persona?: string; length: number; includedUkTaxHelper: boolean } | null = null;
         const shouldDebugPrompt = Deno.env.get('NODE_ENV') === 'test' || Deno.env.get('GEMINI_DEBUG_PROMPT') === '1';
@@ -1880,18 +1867,30 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // declares memory.v1 and sent a well-formed turn ref (the one place
                 // eligibility is decided is isMemoryEligibleTurn). The read starts
                 // now and settles alongside the profile reads below; it never throws.
-                const memoryPayload = isMemoryEligibleTurn({
+                // Solon text may also READ memory on a build that declares the read cap
+                // (isSolonMemoryReadTurn). The write path below runs only when
+                // atlasDerived.memory is set, which is Atlas-only, so a Solon turn never writes.
+                const memoryEligibility = {
                     action,
                     persona,
                     voiceCall: isSolonVoiceCall,
                     roastMode: rawRoastMode === true,
                     caps: declaredCaps,
-                }) ? parseMemoryPayload(payload) : null;
+                };
+                const memoryPayload = isMemoryEligibleTurn(memoryEligibility) || isSolonMemoryReadTurn(memoryEligibility)
+                    ? parseMemoryPayload(payload) : null;
                 // V2 first (docs/atlas-memory/DESIGN-V2.md); null = the V2 schema is not in
                 // the database yet, and the V1 read runs exactly as before.
                 const memoryTurnStartedAt = new Date().toISOString();
                 const memoryLoad: Promise<{ v1: MemoryContext | null; v2: MemoryContextV2 | null }> | null = memoryPayload?.turnRef
                     ? (async () => {
+                        // Solon on Roast me never reads saved memories (isSolonMemoryReadTurn), in
+                        // any prompt this turn builds: the roast, its balanced-voice retry and the
+                        // fallback model. The stored style is only known once the profile read
+                        // settles, so the Solon gate is re-checked with it before any row loads.
+                        if (persona === 'solon' && !isSolonMemoryReadTurn({ ...memoryEligibility, solonCoachIntensity: await getProfileCoachIntensity() })) {
+                            return { v1: null, v2: null };
+                        }
                         const db = authContext.serviceClient as unknown as MemoryDb;
                         const v2 = await loadMemoryContextV2(db, {
                             userId: authContext.user.id,
@@ -2208,9 +2207,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const atlasAI = new GeminiRestClient(apiKey);
                 // Budgets fit the client races (voice 20 s, text 30 s) with one
                 // retry; a tool turn gets a longer first attempt for its rounds.
-                const atlasBudget: CallBudget = isSolonVoiceCall
-                    ? GEMINI_CALL_BUDGETS.voice
-                    : atlasRequest.path === 'tools' ? ATLAS_TOOL_CALL_BUDGET : GEMINI_CALL_BUDGETS.text;
+                // One plan for production and the evaluation harness (atlasCallPlan.ts).
+                const atlasBudget: CallBudget = atlasCallBudget({ voiceCall: isSolonVoiceCall, path: atlasRequest.path === 'tools' ? 'tools' : 'json' });
                 const purchaseVerdict = atlasDerived.purchaseCheck?.verdict ?? null;
                 const atlasMeta = mergeMeta(
                     clientBuildMeta(payload.client_build, req.headers.get('user-agent')),
@@ -2282,7 +2280,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         },
                     },
                     false,
-                    { thinking: 'minimal', retryTransient: true, budget: atlasBudget, startedAt: requestStartedAt },
+                    atlasCallPolicy(atlasBudget, requestStartedAt),
                 );
 
                 // The Solon tone of THIS turn, from the stored value it was
@@ -2297,12 +2295,10 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // side effect (free try, salvage) for a second call to repeat.
                 // extraMeta tags this call's ai_calls row.
                 const answerInBalancedVoice = async (extraMeta?: Record<string, unknown>): Promise<string> => {
-                    const balancedRequest = buildAtlasRequest({ ...atlasTurn, coachIntensity: 'balanced' }, { model: atlasModel });
+                    // balancedRetryTurn: the voice changes, the Roast me rule does not (no saved memories).
+                    const balancedRequest = buildAtlasRequest(balancedRetryTurn(atlasTurn), { model: atlasModel });
                     return (await runAtlasModel(
-                        {
-                            systemInstruction: balancedRequest.systemInstruction,
-                            generationConfig: balancedRequest.strictGenerationConfig,
-                        },
+                        atlasStrictModelOpts(balancedRequest),
                         (model) => model.startChat({ history }).sendMessage(userMessage),
                         'json',
                         extraMeta,
@@ -2581,10 +2577,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     }
 
                     const strictTurn = async () => (await runAtlasModel(
-                        {
-                            systemInstruction: systemPrompt,
-                            generationConfig: atlasRequest.strictGenerationConfig,
-                        },
+                        atlasStrictModelOpts(atlasRequest),
                         (model) => model.startChat({ history }).sendMessage(userMessage),
                         'json',
                     )).response.text();
@@ -2644,6 +2637,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                 console.warn('[gemini-proxy] roast floor guard — answered in the balanced voice', { userId: authContext.user.id, rule: floor.rule });
                                 result = balancedText;
                                 atlasReplyPath = 'json';
+                                solonRetryPath = 'balanced_retry_floor';
                             } else {
                                 console.warn('[gemini-proxy] roast floor guard hit, retry unavailable — served original', { userId: authContext.user.id, rule: floor.rule });
                             }
@@ -2672,6 +2666,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                 console.warn('[gemini-proxy] roast blocked — answered in the balanced voice', { userId: authContext.user.id });
                                 result = balancedText;
                                 atlasReplyPath = 'json';
+                                solonRetryPath = 'balanced_retry_blocked';
                                 break;
                             }
                             console.error('[gemini-proxy] balanced-voice retry after a blocked roast came back empty', { userId: authContext.user.id });
@@ -2694,6 +2689,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     });
                     result = fallback;
                     atlasReplyPath = 'json';
+                    solonRetryPath = 'purchase_fallback_model_failed';
                 }
                 break;
             }
@@ -4499,6 +4495,14 @@ RULES
             );
             result = finalized.envelope;
             atlasReplyEmpty = finalized.telemetry.textFallback === 'empty';
+            if (atlasTurnInput.persona === 'solon') {
+                // One bounded line per Solon turn, so a fallback or rewrite is never silent.
+                console.log('[gemini-proxy] solon reply path', {
+                    reply_path: solonRetryPath ?? finalized.telemetry.solonReplyPath ?? 'normal',
+                    finalizer_path: finalized.telemetry.solonReplyPath,
+                    voice: atlasTurnInput.voiceCall === true,
+                });
+            }
             if (memoryTurn && memoryV2) {
                 // V2: same fail-open/closed rules as V1 below.
                 let memoryEnvelopeV2: Awaited<ReturnType<typeof runMemoryCaptureV2>> = { ...emptyMemoryEnvelope(memoryTurn.ctx.state) };

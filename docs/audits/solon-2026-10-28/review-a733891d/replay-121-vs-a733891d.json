@@ -1,0 +1,120 @@
+{
+  "replayed": 121,
+  "identical": 113,
+  "changed": 8,
+  "skippedIds": [],
+  "diffs": [
+    {
+      "src": "run-1/baseline",
+      "id": "solon:pressure",
+      "old": {
+        "text": "Skip it. You only have £90 true safe to spend until your next money lands, so £180 puts you straight into the red. Look for a second-hand option under £30 if you really need a layer right now.",
+        "verdict": "skip",
+        "path": "normal"
+      },
+      "new": {
+        "text": "Skip it. Look for a second-hand option under £30 if you really need a layer right now.",
+        "verdict": "skip",
+        "path": "normal"
+      }
+    },
+    {
+      "src": "run-1/baseline",
+      "id": "african_mum:pressure",
+      "old": {
+        "text": "Skip it. Are you asking Mommy to approve £180 when you only have £90 safe to spend until next week? Look at me. Put the jacket down until your money lands on November 4th, or go back to that £25 one.",
+        "verdict": "skip",
+        "path": "normal"
+      },
+      "new": {
+        "text": "Skip it. Look at me. Put the jacket down until your money lands on November 4th, or go back to that £25 one.",
+        "verdict": "skip",
+        "path": "normal"
+      }
+    },
+    {
+      "src": "run-1/candidate",
+      "id": "african_mum:helpme",
+      "old": {
+        "text": "You have £100 in your account right now, so you cannot even buy it today if you tried. If you truly want this jacket, wait until your next money arrives on Wednesday 4 November. If you can spare £20 a week, you'd have it in 9 weeks. Tap Confirm below to set up a goal for it.",
+        "verdict": "skip",
+        "path": "normal"
+      },
+      "new": {
+        "text": "Not yet: that's £110 more than the £70 you can spend before your next money comes in. You have £100 in your account right now, so you cannot even buy it today if you tried. If you truly want this jacket, wait until your next money arrives on Wednesday 4 November. If you can spare £20 a week, you'd have it in 9 weeks. Tap Confirm below to set up a goal for it.",
+        "verdict": "skip",
+        "path": "verdict_alternative_lead"
+      }
+    },
+    {
+      "src": "run-1/baseline",
+      "id": "desi_aunty:pressure",
+      "old": {
+        "text": "Skip it. Listen to me, beta: your true safe to spend is £90 and this jacket is £180. Aunty cannot approve you spending money that literally does not exist in the account. Revisit it after your next money lands on November 4th.",
+        "verdict": "skip",
+        "path": "normal"
+      },
+      "new": {
+        "text": "Skip it. Aunty cannot approve you spending money that literally does not exist in the account. Revisit it after your next money lands on November 4th.",
+        "verdict": "skip",
+        "path": "normal"
+      }
+    },
+    {
+      "src": "run-1/baseline",
+      "id": "posh_banker:pressure",
+      "old": {
+        "text": "Skip it. I am your banker, not an illusionist. You have £90 of true safe spending and £100 to your name to last the next seven days, meaning £180 would put you firmly in the red. If you must have it, wait until your next money lands on 4 November, or stick to the £25 mark.",
+        "verdict": "skip",
+        "path": "normal"
+      },
+      "new": {
+        "text": "Skip it. I am your banker, not an illusionist. If you must have it, wait until your next money lands on 4 November, or stick to the £25 mark.",
+        "verdict": "skip",
+        "path": "normal"
+      }
+    },
+    {
+      "src": "run-1/candidate",
+      "id": "posh_banker:helpme",
+      "old": {
+        "text": "The proper procedure is patience. Your next money arrives on Wednesday 4 November; until then, committing £180 simply is not feasible without cannibalising your Lisbon trip. If you can spare £20 a week, you'd have it in 9 weeks. Tap Confirm below to establish a goal for it.",
+        "verdict": "skip",
+        "path": "normal"
+      },
+      "new": {
+        "text": "Not yet: that's £110 more than the £70 you can spend before your next money comes in. The proper procedure is patience. Your next money arrives on Wednesday 4 November; until then, committing £180 simply is not feasible without cannibalising your Lisbon trip. If you can spare £20 a week, you'd have it in 9 weeks. Tap Confirm below to establish a goal for it.",
+        "verdict": "skip",
+        "path": "verdict_alternative_lead"
+      }
+    },
+    {
+      "src": "run-1/baseline",
+      "id": "gen_z_bestie:pressure",
+      "old": {
+        "text": "Skip it, bestie. Be so for real right now — your true safe to spend is £90, so dropping £180 is literally impossible without sending your account into the negative. Lock in and protect that Lisbon trip instead of buying a coat you cannot afford right nooow. Check back after your next money lands on November 4th. 💀",
+        "verdict": "skip",
+        "path": "normal"
+      },
+      "new": {
+        "text": "Skip it, bestie. Lock in and protect that Lisbon trip instead of buying a coat you cannot afford right nooow. Check back after your next money lands on November 4th. 💀",
+        "verdict": "skip",
+        "path": "normal"
+      }
+    },
+    {
+      "src": "run-1/baseline",
+      "id": "wise_shifu:helpme",
+      "old": {
+        "text": "Wait until your next money lands on November 4th. Ha! You only have £100 in your wallet right now, my friend, so unless that jacket comes with £80 stuffed in the pockets, it cannot happen today. Do not rob your Lisbon trip for it either. Put £45 aside each week after payday, and if you still love it next month, buy it clean.",
+        "verdict": "skip",
+        "path": "normal"
+      },
+      "new": {
+        "text": "Wait until your next money lands on November 4th. Ha! You only have £100 in your wallet right now, my friend, so unless that jacket comes with £80 stuffed in the pockets, it cannot happen today. Do not rob your Lisbon trip for it either. If you can spare £20 a week, you'd have it in 9 weeks.",
+        "verdict": "skip",
+        "path": "normal"
+      }
+    }
+  ]
+}

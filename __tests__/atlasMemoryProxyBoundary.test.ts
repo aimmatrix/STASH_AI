@@ -26,7 +26,8 @@ describe('gemini-proxy memory wiring', () => {
     it('decides eligibility once, from the action, persona, voice flag, roast flag and the DECLARED caps', () => {
         const calls = atlasCase.match(/isMemoryEligibleTurn\(/g) ?? [];
         expect(calls).toHaveLength(1);
-        const call = atlasCase.slice(atlasCase.indexOf('isMemoryEligibleTurn('), atlasCase.indexOf('isMemoryEligibleTurn(') + 400);
+        // One eligibility input, shared by Atlas memory and the Solon read (28 Oct).
+        const call = atlasCase.slice(atlasCase.indexOf('const memoryEligibility = {'), atlasCase.indexOf('const memoryEligibility = {') + 400);
         expect(call).toMatch(/action,/);
         expect(call).toMatch(/persona,/);
         expect(call).toMatch(/voiceCall: isSolonVoiceCall/);
@@ -43,7 +44,9 @@ describe('gemini-proxy memory wiring', () => {
         expect(atlasCase.slice(Math.max(0, gate - 160), gate)).toMatch(/const memoryLoad\b/);
         expect(atlasCase.indexOf('loadMemoryContextV2(')).toBeGreaterThan(gate);
         expect(atlasCase.indexOf('loadMemoryContext(')).toBeGreaterThan(gate);
-        expect(atlasCase).toMatch(/memoryPayload = isMemoryEligibleTurn\([\s\S]*?\) \? parseMemoryPayload\(payload\) : null/);
+        expect(atlasCase).toMatch(/memoryPayload = isMemoryEligibleTurn\(memoryEligibility\) \|\| isSolonMemoryReadTurn\(memoryEligibility\)\s*\? parseMemoryPayload\(payload\) : null/);
+        // The write path is Atlas-only: memoryTurn needs atlasDerived.memory, which a Solon turn never has.
+        expect(atlasCase).toMatch(/if \(memoryCtx && memoryPayload\?\.turnRef && atlasDerived\.memory\) \{/);
     });
 
     it('memory is handed to the prompt only through the turn input, and only when it was loaded', () => {
@@ -145,7 +148,7 @@ describe('gemini-proxy memory wiring', () => {
 describe('atlasMemory.ts stays pure', () => {
     it('imports nothing but the client-caps constant, and touches no Deno or Node globals', () => {
         const imports = memoryModule.split('\n').filter((l) => /^import\b/.test(l));
-        expect(imports).toEqual(["import { MEMORY_CAP, MEMORY_V2_CAP } from './clientCaps.ts';"]);
+        expect(imports).toEqual(["import { MEMORY_CAP, MEMORY_V2_CAP, SOLON_MEMORY_READ_CAP } from './clientCaps.ts';"]);
         expect(memoryModule).not.toMatch(/\bDeno\./);
         expect(memoryModule).not.toMatch(/https?:\/\//);
         expect(memoryModule).not.toMatch(/\bnpm:/);

@@ -16,6 +16,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { useChatPane, usePaneParams } from '../../context/ChatPaneContext';
 import { pushSolonCall } from '@/lib/solonCallRoute';
+import { windowHistory, normalizeHistoryRoles, type ChatTurn } from '@/lib/voiceTurnLogic';
+import { historyTextWithCardState, restoredSolonProposal, solonCardStatesForMessages, type CardWriteState } from '@/lib/solonCardPersistence';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View, type View as RNView } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -309,12 +311,17 @@ interface Message {
     /** ISO currency of the check-in the advice belongs to (prices are in it). */
     checkinCurrency?: string;
     /**
-     * A concrete money action Atlas proposed on this reply (log this expense,
-     * create this pot, add to this goal). Client-only and deliberately NOT
-     * persisted: an action offered last Tuesday should not still be sitting
-     * there with a live Confirm button when the thread is reopened.
+     * A concrete money action proposed on this reply (log this expense, create
+     * this pot, add to this goal). Atlas: client-only, so an action offered last
+     * Tuesday is not still sitting there with a live Confirm when the thread is
+     * reopened. Solon: rebuilt from the stored envelope on reopen
+     * (lib/solonCardPersistence.ts), because a Solon reply says "confirm when
+     * you're ready" and must never point at a card that is gone; its done state
+     * comes from the write's receipt.
      */
     actionProposal?: ActionProposal | null;
+    /** The card was rebuilt from the stored row: it checks the write's receipt once. */
+    restoredCard?: boolean;
     /**
      * The full structured reply for THIS session. `content` now stores plain
      * text (see saveMessage at the send site), so the cards that used to be
@@ -1180,10 +1187,22 @@ export default function Chat() {
      * ids live here and are resolved locally by exact name.
      */
     const [goalRefs, setGoalRefs] = useState<ProposalGoalRef[]>([]);
+    // Read by the send path (a stale closure there) to resolve a contribution card's goal.
+    const goalRefsRef = useRef<ProposalGoalRef[]>([]);
+    useEffect(() => { goalRefsRef.current = goalRefs; }, [goalRefs]);
+    // The wallet currency, read by the card rebuild below without making every
+    // loader depend on the context object.
+    const restoreCurrencyRef = useRef<string | null>(null);
+    const restoreCurrency = context?.currencyCode ?? userCurrencyCode ?? null;
+    useEffect(() => { restoreCurrencyRef.current = restoreCurrency; }, [restoreCurrency]);
     const applyClientMeta = useCallback((m: Message): Message => {
         const meta = clientMetaRef.current.get(m.id);
-        return meta ? { ...m, ...meta } : m;
-    }, []);
+        const decorated = meta ? { ...m, ...meta } : m;
+        // Solon: a stored reply that carried a card gets it back on reopen.
+        if (persona !== 'solon' || decorated.actionProposal) return decorated;
+        const restored = restoredSolonProposal(decorated, restoreCurrencyRef.current);
+        return restored ? { ...decorated, actionProposal: restored, restoredCard: true } : decorated;
+    }, [persona]);
     // Unit A3 — mirrors currentConversationId so executeSend (a plain async
     // function, not itself reactive) can read the *latest* value instead of
     // whatever was captured in its closure at call time.
@@ -2232,7 +2251,7 @@ export default function Chat() {
                 if (data.length > 0) {
                     setMessages(prev => {
                         const existingIds = new Set(prev.map(m => m.id));
-                        const olderOnly = data.filter((m: Message) => !existingIds.has(m.id));
+                        const olderOnly = data.filter((m: Message) => !existingIds.has(m.id)).map(applyClientMeta);
                         return [...prev, ...olderOnly];
                     });
                 }
@@ -2245,7 +2264,7 @@ export default function Chat() {
             setLoadingOlder(false);
             loadingOlderRef.current = false;
         }
-    }, [user, currentConversationId, messages, hasMoreOlder]);
+    }, [user, currentConversationId, messages, hasMoreOlder, applyClientMeta]);
 
     // Reset conversation state when switching personas (Atlas <-> Solon)
     useEffect(() => {
@@ -2714,8 +2733,17 @@ export default function Chat() {
             // Atlas, whose prompt is already ~55k chars; 24 for Solon, matching the
             // voice call's MAX_HISTORY_TURNS, so a dislike or a price stated ten
             // turns ago is still in the model's memory (CONVERSATION MEMORY rules).
-            let history = [...messages].reverse()
-                .filter(m => !m.id.startsWith('opener-') && !m.sendFailed)
+            // A Solon turn that carried a card says what is known about it (confirmed,
+            // saving, partly saved, not confirmed, or unknown), from the device's own
+            // records and, where those can't vouch for it, the write's receipts. So the
+            // model never offers a saved card again (a second row) and never says
+            // "nothing was saved" without evidence (lib/solonCardPersistence.ts).
+            const sendable = [...messages].reverse().filter(m => !m.id.startsWith('opener-') && !m.sendFailed);
+            const cardStates: Map<string, CardWriteState> = persona === 'solon' && user
+                // Only the turns that can be sent (the 24-turn window): older cards are not in the history.
+                ? await solonCardStatesForMessages(user.id, sendable.slice(-24), goalRefsRef.current)
+                : new Map();
+            let history = sendable
                 .map(msg => {
                     let text = msg.content;
                     if (msg.role === 'assistant') {
@@ -2723,22 +2751,36 @@ export default function Chat() {
                             const parsed = safeParseGeminiResponse(msg.content);
                             if (parsed.text_reply) text = parsed.text_reply;
                         } catch { /* plain-text message from before the upgrade */ }
+                        if (persona === 'solon' && msg.actionProposal && user) {
+                            text = historyTextWithCardState(text, true, cardStates.get(msg.id) ?? { state: 'unknown' });
+                        }
                     }
                     return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };
                 });
-            history = history.slice(persona === 'solon' ? -24 : -12);
             // The proxy caps the whole serialized payload (MAX_TEXT_PAYLOAD_CHARS,
             // 250k) and counts history ITEMS, not bytes — so a wider window also
             // needs a byte trim or a long thread turns into a hard 413. Drop the
             // oldest turns until the history text fits comfortably.
             const MAX_HISTORY_CHARS = 40_000;
-            let historyChars = history.reduce((n, h) => n + h.parts[0].text.length, 0);
-            while (history.length > 2 && historyChars > MAX_HISTORY_CHARS) {
-                historyChars -= history[0].parts[0].text.length;
-                history = history.slice(1);
-            }
-            while (history.length > 0 && history[0].role !== 'user') {
-                history = history.slice(1);
+            if (persona === 'solon') {
+                // Same window as the voice call. windowHistory carries the user's own
+                // "don't call me that" / "no jokes" requests forward when old turns are
+                // dropped, and normalizeHistoryRoles stops a saved message whose reply
+                // never arrived from sending two user turns in a row.
+                history = windowHistory(
+                    normalizeHistoryRoles(history as ChatTurn[]),
+                    { maxTurns: 24, maxChars: MAX_HISTORY_CHARS },
+                );
+            } else {
+                history = history.slice(-12);
+                let historyChars = history.reduce((n, h) => n + h.parts[0].text.length, 0);
+                while (history.length > 2 && historyChars > MAX_HISTORY_CHARS) {
+                    historyChars -= history[0].parts[0].text.length;
+                    history = history.slice(1);
+                }
+                while (history.length > 0 && history[0].role !== 'user') {
+                    history = history.slice(1);
+                }
             }
 
             // The reply wait starts here: from now "Stop waiting" is real. Set only
@@ -2867,11 +2909,12 @@ export default function Chat() {
                         // A purchase already made (Solon flag) is never offered an
                         // affordability card; the reply suppressor below backs this up.
                         affordability: affordabilityAllowedForIntent(turnIntentId),
-                        memory: persona === 'atlas' && !roastTurn
+                        // Solon reads memory too (read-only on the server); focus is Atlas's.
+                        memory: !roastTurn
                             ? {
                                 turnRef: memoryTurnRefs.current.refFor(userMessage, convId),
                                 conversationId: convId,
-                                focusMemoryId: focusMemoryIdRef.current,
+                                focusMemoryId: persona === 'atlas' ? focusMemoryIdRef.current : null,
                             }
                             : undefined,
                     },
@@ -5057,6 +5100,8 @@ export default function Chat() {
                         proposalRef={item.id}
                         currencyCode={context?.currencyCode ?? userCurrencyCode}
                         goals={goalRefs}
+                        verifyReceipt={item.restoredCard === true}
+                        proposedAt={item.created_at}
                         onCompleted={() => { void fetchContext(); }}
                     />
                 )}

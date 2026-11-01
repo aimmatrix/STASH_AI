@@ -1,0 +1,18 @@
+Source: cached origin/main ad044b6e
+Isolated archive: /private/tmp/solon-audit-20261028-oNTD94
+Dependencies: existing workspace node_modules; no fresh install.
+Command: node node_modules/jest/bin/jest.js --runInBand __tests__/atlasPrompt.test.ts __tests__/atlasResponse.test.ts __tests__/purchaseCheck.test.ts __tests__/standingRequests.test.ts __tests__/geminiModel.test.ts __tests__/solonVoiceTurn.test.ts __tests__/ttsPipeline.test.ts
+
+PASS __tests__/atlasResponse.test.ts
+PASS __tests__/atlasPrompt.test.ts
+PASS __tests__/purchaseCheck.test.ts
+PASS __tests__/standingRequests.test.ts
+PASS __tests__/solonVoiceTurn.test.ts
+PASS __tests__/geminiModel.test.ts
+PASS __tests__/ttsPipeline.test.ts
+
+Test Suites: 7 passed, 7 total
+Tests:       3 skipped, 1106 passed, 1109 total
+Snapshots:   17 passed, 17 total
+Time:        2.263 s
+Ran all test suites matching /__tests__\/atlasPrompt.test.ts|__tests__\/atlasResponse.test.ts|__tests__\/purchaseCheck.test.ts|__tests__\/standingRequests.test.ts|__tests__\/geminiModel.test.ts|__tests__\/solonVoiceTurn.test.ts|__tests__\/ttsPipeline.test.ts/i.

@@ -14,7 +14,7 @@
 // functions here return counts and tokens for those, never content, and the DB
 // layer never copies a Postgres error message (a CHECK failure quotes the row).
 
-import { MEMORY_CAP, MEMORY_V2_CAP } from './clientCaps.ts';
+import { MEMORY_CAP, MEMORY_V2_CAP, SOLON_MEMORY_READ_CAP } from './clientCaps.ts';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -148,6 +148,13 @@ export interface EligibilityInput {
     voiceCall: boolean;
     roastMode: boolean;
     caps: ReadonlySet<string> | null | undefined;
+    /**
+     * Solon's stored coaching style. `roastMode` is the Atlas Roast Me flag and is
+     * always false on a Solon turn; Solon's roast is this setting (review, 28 Oct).
+     * Unknown (the proxy reads the profile after the memory read starts) = not roast;
+     * the prompt builder decides again with the stored value before any row is used.
+     */
+    solonCoachIntensity?: string | null;
 }
 
 /**
@@ -162,6 +169,22 @@ export function isMemoryEligibleTurn(i: EligibilityInput): boolean {
         && i.voiceCall !== true
         && i.roastMode !== true
         && !!i.caps && (i.caps.has(MEMORY_CAP) || i.caps.has(MEMORY_V2_CAP));
+}
+
+/**
+ * Solon text chat, read-only: a private Solon TEXT turn from a build that declares
+ * memory.solon_read.v1, on any coaching style except Roast me (a roast never gets
+ * the user's saved commitments to aim at, the same rule as Atlas Roast Me). The
+ * proxy loads the same rows as for Atlas; nothing on a Solon turn writes, updates,
+ * resolves or forgets a memory.
+ */
+export function isSolonMemoryReadTurn(i: EligibilityInput): boolean {
+    return i.action === 'atlas_chat'
+        && i.persona === 'solon'
+        && i.voiceCall !== true
+        && i.roastMode !== true
+        && i.solonCoachIntensity !== 'roast'
+        && !!i.caps && i.caps.has(SOLON_MEMORY_READ_CAP);
 }
 
 /** The build can display V2-only kinds and outcomes. */

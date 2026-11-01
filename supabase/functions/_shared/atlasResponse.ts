@@ -12,13 +12,18 @@ import { guardNearbyReply, type NearbyReplyState } from './nearbyReplyGuard.ts';
 import { withStrippedAddressTerms } from './replyAddressStrip.ts';
 import { deriveAtlasTurn, type AtlasTurnDerived, type AtlasTurnInput } from './atlasPrompt.ts';
 import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
+import { isConditionalOnConfirm, isSuccessClaimSentence, softenedClaimSentence } from './successClaim.ts';
 import { MEMORY_WORDING_RE, forgetPendingSentence, isForgetClaimSentence, isMemoryClaimSentence, matchExistingRecord, recordsHeldForMemories, type SelectedMemory } from './atlasMemory.ts';
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
-import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
+import { amountsInText, isComparisonQuestion, parseSpendList, purchaseVerdictSentence, savingPlanSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
 import { cardProseConflict, isEnglishReplyDirective } from './affordabilityProse.ts';
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
+import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
+import { extractStandingRequests } from './standingRequests.ts';
+import { approvalConflict, composeDecisionReply, firstSentence, judgeSentence, refusesPurchase, guardLanguage, repairWeeklySaving, withoutAskRidicule, type DecisionFacts } from './solonDecisionGuard.ts';
+export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
 // vision scans and the action_proposal validator.
@@ -388,7 +393,31 @@ export function sliceJsonEnvelope(text: string): string {
  * (design/eval-cases.json regex_library.false_claim) plus "fixed", "sorted"
  * and "amended", which it misses ("Got it, fixed that entry to ₦3,100").
  */
-export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|planned(?=\s+(?:[£$€₦]|\d|it\b|that\b|this\b|tonight\b|today\b|tomorrow\b))|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted)\b|^\s*done\b/im;
+export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|planned(?=\s+(?:[£$€₦]|\d|it\b|that\b|this\b|tonight\b|today\b|tomorrow\b))|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted|done and done)\b|^\s*done\b/im;
+
+/**
+ * "Done is done", "done with the lecture", "done for the day": idioms about a
+ * purchase already made or about the conversation, not claims that the app was
+ * changed. Exempt ONLY on a turn with no action in play (see isActionTurn): after
+ * "Log £12 for lunch" the same words are read as a success claim. "Done and done"
+ * is never exempt: it says a task was completed.
+ */
+const CONVERSATIONAL_DONE_RE = /^\s*(?:what'?s\s+)?done\s+(?:is\s+done|with\s+(?:the\s+)?(?:lecture|jokes?|comedy|dwelling|worrying)\b|for\s+the\s+day\b)/i;
+
+/**
+ * On a turn with an action in play only: "your lunch is in there", "it's on your
+ * list", "your balance is now £500". Saying the change already took effect when no
+ * tool ran is a false success claim whether or not a confirm card is on screen.
+ */
+const STATE_CLAIM_RE = /\b(?:it'?s|it\s+is|that'?s|that\s+is|they'?re|they\s+are|(?:your|the)\s+(?:[\w£$€₦.,'-]+\s+){1,4}?(?:is|are|'s))\s+(?:now\s+|all\s+|safely\s+)?(?:in\s+there|in\s+(?:your|the)\s+(?:activity|list|records?|history|log|books|app|system|expenses|spending)|on\s+(?:your|the)\s+(?:list|records?|activity|history|log|books)|in(?=\s*[.!]?\s*$)|logged|recorded|tracked|added|saved|updated|changed|corrected|sorted)\b|\b(?:is|are|'s)\s+now\s+(?:set\s+to\s+|at\s+|showing\s+)?(?:[£$€₦]\s?\d|\d)|\bnow\s+(?:shows?|reads?|says)\b/i;
+
+/**
+ * The user asked for a change in the app: log or add a spend, edit or delete an
+ * entry, set a balance, make a goal, pot or budget. Lexical and English only.
+ */
+const ACTION_ASK_RE = /\b(?:log|record|add|note\s+down|put\s+in)\b(?!\s+(?:up|on\s+weight|in\s+to|into\s+(?:the\s+)?app))|\b(?:edit|change|update|fix|correct|amend|adjust|rename)\s+(?:(?:the|my|that|this|it|an?)\s+)?(?:\w+\s+){0,2}?(?:entry|expense|transaction|spend|amount|balance|category|goal|budget|pot|one|to\s+[£$€₦]?\d)\b|\b(?:set|update|change|correct)\s+(?:my\s+)?(?:\w+\s+)?balance\b|\bmy\s+(?:current\s+|actual\s+|real\s+)?balance\s+(?:is|should\s+be|=)\b|\b(?:create|make|set\s+up|start|open)\b[^.?!]{0,25}\b(?:goal|pot|budget)\b|\btop\s+up\b|\b(?:delete|remove|erase|wipe|undo|comot|get\s+rid\s+of)\b/i;
+/** On Atlas a reported spend is a log ask too: Atlas offers to log it. Solon cannot log, so "I bought it" is talk. */
+const SPEND_REPORT_RE = /\b(?:i|we)\s+(?:just\s+|already\s+)?(?:spent|paid|bought|ordered|booked)\b/i;
 
 /**
  * A bare completion claim at the start of a sentence ("Got it, updated that
@@ -404,6 +433,9 @@ const COMPOUND_TAIL_CLAIM_RE = /(?:,|;|\band)\s+(?:i(?:'ve| have)\s+)?(?:added|c
 const COMPOUND_MEMORY_CLAIM_RE = new RegExp(`^(?=[\\s\\S]*${MEMORY_WORDING_RE.source})(?=[\\s\\S]*${COMPOUND_TAIL_CLAIM_RE.source})`, 'i');
 const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done)\b/i;
 
+/** What is left when every sentence of a card reply claimed the change already happened. */
+const CARD_CONFIRM_SENTENCE = "Check the details and confirm when you're ready.";
+
 /** They asked to delete something ("delete the cinema one", "comot am"). */
 const DELETE_ASK_RE = /\b(?:delete|remove|erase|wipe|comot|get rid of|take (?:it|that|this) off)\b/i;
 
@@ -414,7 +446,9 @@ const DELETE_ASK_RE = /\b(?:delete|remove|erase|wipe|comot|get rid of|take (?:it
 const GONE_CLAIM_RE = /\b(?:is|are|'s|has|have)\s+(?:now\s+)?(?:been\s+)?(?:gone|off\s+(?:your|the)\s+(?:list|records?|history|activity))\b/i;
 
 /** A pointer at a card that is not there. */
-const CARD_POINTER_RE = /\b(?:tap|hit|press|click)\b[^.!?\n]{0,40}\b(?:below|button|card|confirm)\b|\bbelow\b[^.!?\n]{0,30}\b(?:tap|confirm|card|button)\b|\breview the list below\b|\bset (?:it|that) up below\b/i;
+// "hit" is a pointer only when its object is a control ("hit Confirm", "hit the button below"): "a £179 hit
+// below the line" is money talk, and the old "hit ... below" reading deleted it from a Solon refusal (13 Oct).
+const CARD_POINTER_RE = /\b(?:tap|press|click)\b[^.!?\n]{0,40}\b(?:below|button|card|confirm)\b|\bhit\s+(?:the\s+|that\s+|this\s+)?(?:[\w-]+\s+){0,2}?(?:button|card|confirm|save)\b|\bbelow\b[^.!?\n]{0,30}\b(?:tap|confirm|card|button)\b|\breview the list below\b|\bset (?:it|that) up below\b/i;
 
 /**
  * Real places in the app ("tap the + button on the Dashboard", "tap the Make
@@ -496,13 +530,14 @@ const DIRECTIONS_RE = /\b(dashboard|goals tab|recent activity|profile|tap \+|the
  * points at a card, then say honestly what to do instead. Returns the text
  * unchanged when there is nothing to fix.
  */
-export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null, exempt: ((sentence: string) => boolean) | null = null, language?: string): { text: string; rewritten: boolean } {
+export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null, exempt: ((sentence: string) => boolean) | null = null, language?: string, actionTurn = false): { text: string; rewritten: boolean } {
     const lines = linesOfSentences(text);
     const isClaim = (s: string) => {
         const body = s.replace(LIST_ITEM_RE, '');
         // Atlas memory claims ("I've saved that") are the memory guard's to judge, once the write is known.
         if (exempt?.(body)) return false;
-        return COMPLETION_CLAIM_RE.test(body) || isCardPointer(body) || BARE_CLAIM_RE.test(body) || (extraClaim?.test(body) ?? false);
+        // The same detector the card path uses (successClaim.ts), so both paths catch the same claims.
+        return isSuccessClaimSentence(body, { actionTurn }) || COMPLETION_CLAIM_RE.test(body) || isCardPointer(body) || BARE_CLAIM_RE.test(body) || (extraClaim?.test(body) ?? false);
     };
     if (!lines.some((line) => line.some(isClaim))) return { text, rewritten: false };
     // Keep the reply's own line breaks and list numbering; drop only the claims.
@@ -520,17 +555,42 @@ export function rewriteClaimWithoutCard(text: string, hintKind: string | null, e
 }
 
 /**
- * A card IS on screen, but nothing has happened until they tap it: turn "I've
- * logged / Done," into "I've prepared" so the reply never says it already
- * happened. Leaves every other word alone.
+ * A card IS on screen, but nothing has happened until they tap it. Every
+ * sentence that says the change already happened (successClaim.ts, the same
+ * detector as the no-card path) is reworded where a plain rewording works
+ * ("I've logged" becomes "I've prepared", "Done, " goes) and dropped where it
+ * does not ("Lunch logged.", "Your Jacket goal is set up."). When nothing is
+ * left, the reply asks them to check the card and confirm.
+ *
+ * `actionTurn` (always true with a card in the finaliser) also catches the
+ * passive and state forms; `exempt` keeps sentences another guard owns.
  */
-export function softenClaimWithCard(text: string): { text: string; changed: boolean } {
-    const next = text
-        .replace(/^\s*(?:all done|done)\s*[,.!:—-]+\s*/i, '')
-        .replace(/\b(i'?ve|i have)\s+(?:just\s+)?(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|fixed|sorted|amended|planned|set up|set|queued|lined up|teed up)\b/gi, (_m, who: string) => `${who} prepared`)
-        .replace(/\b(?:logged|added|saved|recorded|set)( for you)\b/gi, (_m, tail: string) => `ready${tail}`);
-    const trimmed = next.trim();
-    return trimmed && trimmed !== text.trim() ? { text: capitalise(trimmed), changed: true } : { text, changed: false };
+export function softenClaimWithCard(text: string, actionTurn = false, opts: { exempt?: (sentence: string) => boolean; language?: string } = {}): { text: string; changed: boolean } {
+    const ctx = { actionTurn };
+    const isClaim = (sentence: string) => {
+        const body = sentence.replace(LIST_ITEM_RE, '');
+        if (opts.exempt?.(body)) return false;
+        return isSuccessClaimSentence(body, ctx) || COMPLETION_CLAIM_RE.test(body) || (actionTurn && STATE_CLAIM_RE.test(body) && !isConditionalOnConfirm(body));
+    };
+    const lines = linesOfSentences(text);
+    let changed = false;
+    let dropped = false;
+    const next = lines.map((line) => line.flatMap((sentence) => {
+        if (!isClaim(sentence)) return [sentence];
+        changed = true;
+        const softened = softenedClaimSentence(sentence).trim();
+        if (softened && !isClaim(softened)) return [capitalise(softened)];
+        dropped = true;
+        return [];
+    }));
+    if (!changed) return { text, changed: false };
+    const kept = renumberList(next)
+        .map((line, i) => ({ text: line.join(' ').trim(), emptied: lines[i].length > 0 && line.length === 0 }))
+        .filter((line) => !line.emptied)
+        .map((line) => line.text)
+        .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const out = kept || (dropped ? localizedCopy(CARD_CONFIRM_SENTENCE, opts.language) : '');
+    return out && out !== text.trim() ? { text: capitalise(out), changed: true } : { text, changed: false };
 }
 
 /**
@@ -601,6 +661,10 @@ export interface AtlasTurnTelemetry {
     /** An affordability_result was attached. */
     affordabilityResult: boolean;
     /** Atlas prose contradicted its affordability card and was replaced by the card's verdict sentence. */
+    /** Solon: a weekly saving amount the check did not compute was replaced or dropped. */
+    weeklySavingRepaired?: boolean;
+    /** Solon: a sentence ridiculing a repeated ask ("begging…") was dropped on a pushback turn. */
+    askRidiculeDropped?: boolean;
     cardProseRepaired: boolean;
     /** The server wrote text_reply itself (purchase fallback / empty reply). */
     textFallback: 'purchase_verdict' | 'empty' | null;
@@ -608,7 +672,23 @@ export interface AtlasTurnTelemetry {
     thinCaveatAdded: boolean;
     /** The server dropped a sentence repeating a figure an override attempt asked for. */
     injectedFigureDropped: boolean;
+    /**
+     * Solon only (null on Atlas): how this FINAL reply was produced by the
+     * finaliser. 'normal' = the model's own text, untouched by the verdict
+     * guards (a qualified approval is never rewritten); 'verdict_prose_repair'
+     * = the model's opening contradicted the
+     * forced tag, so the server's plain verdict sentence replaced the reply;
+     * 'purchase_fallback_empty' = the model said nothing and the server's plain
+     * verdict sentence stands in. The proxy adds the retry/failed-call paths.
+     */
+    solonReplyPath: SolonFinalizerPath | null;
+    /** Why the decision guard replaced the opener ('other_purpose', 'reserved', 'no_condition', ...). */
+    solonRepairReason?: string;
+    /** Later sentences dropped because they approved on something the facts do not support. */
+    laterApprovalDropped?: number;
 }
+
+export type SolonFinalizerPath = 'normal' | 'verdict_prose_repair' | 'verdict_tag_repair' | 'verdict_alternative_lead' | 'purchase_fallback_empty' | 'purchase_total_clarification';
 
 function parseObject(text: string): Record<string, unknown> | null {
     try {
@@ -847,12 +927,31 @@ function askText(input: AtlasTurnInput): string {
 }
 
 /**
+ * An app change is in play this turn: the user asked for one (log, edit, delete,
+ * a balance, a goal), the model proposed one (kept or dropped), or the server
+ * resolved a manual hint. Then no "done" wording is an idiom and a sentence
+ * saying the change took effect is a claim.
+ */
+function isActionTurn(input: AtlasTurnInput, d: AtlasTurnDerived, rawProposal: unknown, outcome: ProposalOutcome): boolean {
+    if (rawProposal != null || outcome.proposal != null || outcome.hintKind != null) return true;
+    const ask = askText(input);
+    // "Should I change my food budget?" / "How do I add a goal?" ask for advice or
+    // directions, not a change: "your budget is now £200" there is a fact (review, 28 Oct).
+    if (ADVICE_QUESTION_RE.test(ask)) return false;
+    if (ACTION_ASK_RE.test(ask)) return true;
+    return d.persona === 'atlas' && SPEND_REPORT_RE.test(ask);
+}
+
+const ADVICE_QUESTION_RE = /^\s*(?:(?:so|ok(?:ay)?|hey|and|but)[,\s]+)?(?:should|shall|how|where|what|why|when|which|is|are|does|do|would|could)\b(?![^?]*\b(?:you|u)\s+(?:log|add|record|delete|remove|change|update|set|make|create)\b)/i;
+
+/**
  * The user asked for something this client has no card for and the reply
  * never said where to do it: say where, once. Stash tells people how to do
  * by hand what it cannot put on a card (DECISIONS: Option A).
  */
 function manualDirectionsNote(input: AtlasTurnInput, d: AtlasTurnDerived, text: string, proposal: Record<string, unknown> | null): string | null {
-    if (proposal || d.persona !== 'atlas' || d.roastMode || !d.allowActionProposal) return null;
+    // Solon text chat carries cards now too, so it says where to do the rest by hand as Atlas does.
+    if (proposal || d.roastMode || d.voice || !d.allowActionProposal) return null;
     const ask = askText(input);
     for (const m of MANUAL_ASKS) {
         if (d.allowedKinds.includes(m.kind as never) || !m.ask.test(ask) || m.said.test(text)) continue;
@@ -892,24 +991,66 @@ const LOG_INVITE_RE = /\bwhat\s+(?:did|have)\s+you\s+spen[dt]\b|\blog\s+(?:what|
 
 // ── Solon verdict ────────────────────────────────────────────────────────────
 
-const YES_OPENER_RE = /^(\s*)(?:(?:yes|yeah|yep|yup|sure)\b|go for it\b)[\s,!.:;—-]*/i;
+/**
+ * A LEXICAL backstop for the reply's first sentence against the tag the code
+ * forced. Under a computed go it repairs a plain English refusal ("Not yet: the
+ * bills need that money.") and lets through negations, figurative openers ("No
+ * problem", "No stress") and a refusal that carries a condition.
+ *
+ * Under a wait or skip it repairs an approval, in every app language, unless
+ * the approval carries a condition the computed facts support
+ * (solonDecisionGuard.ts). A hedge word alone is not enough: "Yes, buy it if it
+ * makes you happy" and "Yes, buy it after lunch" are repaired; "Go ahead, but
+ * only up to £20" is kept when £20 is within the ceiling (review, 28 Oct).
+ * A stand-alone approval ("Yes, go for it.") is repaired whatever condition
+ * follows in a later sentence.
+ */
+const HEDGE_RE = /\b(?:if|unless|only|but|though|although|however|except|once|until|provided|as long as|up to|below|under|at most|before|after)\b/i;
+const REFUSAL_START_RE = /^\W*(?:no(?!(?:\s*,)?[\s-]+(?:problem|worries|worry|stress|bother|doubt|way|harm|issue|reason|regrets?|brainer|question)\b)\b|nope\b|nah\b|not (?:yet|now|today|this)\b|skip\b|hold off\b|leave it\b|pass\b|put it back\b|i (?:wouldn['’]?t|would not|don['’]?t|do not|can['’]?t|cannot|won['’]?t|shouldn['’]?t|would hold off|would skip|would pass)\b|(?:don['’]?t|do not|never) (?:buy|get)\b)/i;
+const POSITIVE_RE = /(?<!\bnot\s)(?<!n['’]t\s)(?<!\bnever\s)\b(?:fine|fits|ok|okay|good|affordable|worth it|bargain|safe|go for it|go ahead|no issue|no harm)\b/i;
+const NEGATED_NEGATIVE_RE = /\bnot (?:too|a |an |bad|much|that|really|even close|going to hurt)|\bnothing wrong\b/i;
 
 /**
- * The verdict tag says wait or skip, so the reply must not open with "Yes".
- * "Yes, if you go easy after" → "Only if you go easy after"; "Yes, but…" →
- * "Maybe, but…"; a bare "Yes." → "Not yet.".
+ * What to do when the model's opening disagrees with the tag the code forced:
+ *  - 'repair'  the reply says the opposite, or approves on a condition the
+ *              facts do not support; the plain computed sentence replaces it;
+ *  - null      nothing to do.
+ * Without facts, a non-go is judged as its plain decision with no known
+ * ceiling, so only conditions that need no number (saving the gap; for a wait,
+ * spending less or payday) can pass.
  */
-export function withoutYesOpener(text: string, verdict: 'wait' | 'skip'): string {
-    const m = text.match(YES_OPENER_RE);
-    if (!m) return text;
-    const rest = text.slice(m[0].length);
-    const lead = m[1];
-    if (/^(?:but\s+)?(?:only\s+)?if\b/i.test(rest)) return `${lead}Only if${rest.replace(/^(?:but\s+)?(?:only\s+)?if\b/i, '')}`;
-    if (/^but\b/i.test(rest)) return `${lead}${verdict === 'wait' ? 'Maybe' : 'Not yet'}, ${rest}`;
-    if (!rest.trim()) return `${lead}${verdict === 'wait' ? 'Not yet.' : 'No.'}`;
-    return `${lead}${verdict === 'wait' ? 'Not yet' : 'No'}: ${rest[0].toLowerCase()}${rest.slice(1)}`;
+export function openerConflict(text: string, tag: 'go' | 'wait' | 'skip', facts?: DecisionFacts | null, language: string | null = 'en'): 'repair' | null {
+    if (tag === 'go') {
+        if (guardLanguage(language) !== 'en') return null;
+        const first = firstSentence(text);
+        if (!first || /[?"“”]/.test(first)) return null;
+        if (!REFUSAL_START_RE.test(first) || HEDGE_RE.test(first)) return null;
+        const rest = first.replace(REFUSAL_START_RE, '');
+        return POSITIVE_RE.test(rest) || NEGATED_NEGATIVE_RE.test(rest) ? null : 'repair';
+    }
+    const known: DecisionFacts = facts ?? {
+        verdict: tag === 'wait' ? 'yes_if' : 'not_yet', currency: 'GBP', ceiling: null, shortfall: null, impact: null,
+        wait_until: null, next_money_date: null, comfortable_up_to: null,
+    };
+    return approvalConflict(text, tag, known, language);
 }
 
+const ALREADY_BOUGHT_RE = /\b(?:already|just) (?:bought|spent|got|paid|ordered|booked)\b|\bi (?:bought|ordered|booked|paid for)\b/i;
+
+/**
+ * A turn that is plainly not a spending decision (a greeting or thanks, or "I
+ * already bought it"): its tag is null even when the model emitted one, so a
+ * badge never lands on small talk. Conservative on purpose: any other turn
+ * without a purchase check keeps whatever tag the model gave it.
+ */
+export function isNonDecisionTurn(message: string, intent: string): boolean {
+    const kind = solonConversationalTurnKind(message);
+    return intent === 'greeting' || kind === 'greeting' || kind === 'thanks' || ALREADY_BOUGHT_RE.test(message) || isToneOnlyComplaint(message)
+        // "No nicknames and no jokes, please." is a boundary, never a spending decision (audit 28 Oct).
+        || extractStandingRequests([{ role: 'user', parts: [{ text: message }] }]).length > 0
+        // "Which is better value, A or B?" weighs options; the answer is the comparison.
+        || isComparisonQuestion(message);
+}
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function shortDay(iso: string): string {
@@ -1094,7 +1235,8 @@ export function finalizeAtlasResponse(
         inventedKinds: telemetryTokens(rawKinds.filter((k) => !KNOWN_PROPOSAL_KINDS.includes(k))),
         functionCallNames,
         proposalDropped: false,
-        claimFlag: COMPLETION_CLAIM_RE.test(rawText),
+        // Set with the text guards below, once the turn's action state is known.
+        claimFlag: false,
         claimRewritten: false,
         downgradedFrom: null,
         finalKind: null,
@@ -1104,6 +1246,7 @@ export function finalizeAtlasResponse(
         textFallback: null,
         thinCaveatAdded: false,
         injectedFigureDropped: false,
+        solonReplyPath: input.persona === 'solon' ? 'normal' : null,
     };
 
     const verdictCheck = d.purchaseCheck && d.purchaseCheck.verdict != null ? d.purchaseCheck : null;
@@ -1137,35 +1280,41 @@ export function finalizeAtlasResponse(
     telemetry.setBalance = outcome.setBalanceReason;
     telemetry.proposalDropped = rawProposal != null && outcome.proposal === null;
 
-    // Text guards.
+    // Text guards. Whether an action is in play decides how "done" wording reads:
+    // after "Log £12 for lunch" (or with a card, or a proposal the server dropped)
+    // "Done and done. Your lunch is in there." claims a change nothing made; after
+    // "I already bought it" on Solon, "Done is done" is only an idiom.
+    // Both personas: a false "it's logged" is wrong from either. Advice and how-to
+    // questions are not action turns (isActionTurn), so "your food budget is now £200,
+    // so I'd leave it" stays (review, 28 Oct).
+    const actionTurn = isActionTurn(input, d, rawProposal, outcome);
+    const idiomOk = (sentence: string) => !actionTurn && CONVERSATIONAL_DONE_RE.test(sentence);
+    telemetry.claimFlag = sentencesOf(rawText).some((s) => !idiomOk(s) && (isSuccessClaimSentence(s, { actionTurn }) || COMPLETION_CLAIM_RE.test(s) || (actionTurn && STATE_CLAIM_RE.test(s))));
     if (outcome.proposal) {
-        let softened: { text: string; changed: boolean };
-        if (d.memory) {
-            // Memory-claim sentences are left for the memory guard; the rest soften as usual.
-            let changed = false;
-            const parts = textReply.split(/(?<=[.!?])\s+/).map((sentence) => {
-                if (isMemoryClaimSentence(sentence)) return sentence;
-                const one = softenClaimWithCard(sentence);
-                if (one.changed) changed = true;
-                return one.text;
-            });
-            softened = { text: parts.join(' '), changed };
-        } else {
-            softened = softenClaimWithCard(textReply);
-        }
+        // Memory-claim sentences are left for the memory guard; the rest soften or go.
+        const softened = softenClaimWithCard(textReply, actionTurn, {
+            exempt: d.memory ? (sentence) => isMemoryClaimSentence(sentence) : undefined,
+            language: input.replyLanguage,
+        });
         if (softened.changed) {
             textReply = softened.text;
             telemetry.claimRewritten = true;
         }
     } else {
         const deleteAsk = DELETE_ASK_RE.test(askText(input));
+        const extra = [
+            ...(deleteAsk ? [GONE_CLAIM_RE.source] : []),
+            // A memory claim joined to another claim ("...and added the goal") is still a claim about the other thing.
+            ...(d.memory ? [COMPOUND_MEMORY_CLAIM_RE.source] : []),
+            ...(actionTurn ? [STATE_CLAIM_RE.source] : []),
+        ];
         const fixed = rewriteClaimWithoutCard(
             textReply,
             outcome.hintKind ?? (deleteAsk ? 'delete_transaction' : null),
-            // A memory claim joined to another claim ("...and added the goal") is still a claim about the other thing.
-            d.memory ? (deleteAsk ? new RegExp(`${GONE_CLAIM_RE.source}|${COMPOUND_MEMORY_CLAIM_RE.source}`, 'i') : COMPOUND_MEMORY_CLAIM_RE) : deleteAsk ? GONE_CLAIM_RE : null,
-            d.memory ? isMemoryClaimSentence : null,
+            extra.length > 0 ? new RegExp(extra.join('|'), 'i') : null,
+            (sentence) => (d.memory != null && isMemoryClaimSentence(sentence)) || idiomOk(sentence),
             input.replyLanguage,
+            actionTurn,
         );
         if (fixed.rewritten) {
             textReply = fixed.text;
@@ -1193,15 +1342,120 @@ export function finalizeAtlasResponse(
     if (!textReply.trim() && !forgetPending) {
         textReply = verdictCheck ? purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage }) : localizedCopy(EMPTY_REPLY_TEXT, input.replyLanguage);
         telemetry.textFallback = verdictCheck ? 'purchase_verdict' : 'empty';
+        if (telemetry.solonReplyPath && verdictCheck) telemetry.solonReplyPath = 'purchase_fallback_empty';
     }
 
     // Solon's verdict tag; Atlas never carries one. With a purchase check the
     // tag comes from code (yes → go, yes_if → wait, not_yet → skip), whatever
-    // the message told the model to say, and the reply may not open with "Yes".
+    // the message told the model to say; qualified approvals keep their wording.
     if (d.persona === 'solon') {
-        const forced = solonVerdictFor(d.purchaseCheck?.verdict);
-        env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);
-        if (forced === 'wait' || forced === 'skip') textReply = withoutYesOpener(textReply, forced);
+        const forced = solonVerdictFor(d.purchaseCheck);
+        // The model's own tag, before code overrides it: the one language-independent
+        // signal of which decision its prose was written for.
+        const modelTag = sanitizeSolonVerdict(env.verdict);
+        env.verdict = forced ?? modelTag;
+        // Production sends an English-lock directive to English users, so "a directive
+        // is present" never meant "translated" (review, 28 Oct).
+        const englishReply = isEnglishReplyDirective(input.languageDirective);
+        // No decision is made without a price: the tag stays null whatever the model wrote.
+        if (verdictCheck?.verdict === 'no_price') env.verdict = null;
+        if (d.purchase?.price_uncertain && englishReply) {
+            textReply = 'How much would the new total be?';
+            telemetry.solonReplyPath = 'purchase_total_clarification';
+        }
+        // Small talk and "I already bought it" carry no badge.
+        if (!verdictCheck && isNonDecisionTurn(askText(input), d.intent.primary)) env.verdict = null;
+        // Translated replies: the English opener check below cannot read them, so the
+        // model's own tag stands in. A tag of the opposite decision ("go" under a computed
+        // not-yet), or a plain "go" under a conditional "wait", means the prose was written
+        // for another decision. English replies are judged on their words instead: a
+        // mis-tagged "That one is fine" under a computed yes is a good reply, not a conflict.
+        // A "go" tag under a computed "wait" is no conflict when the reply opens with the wait's own route
+        // ("Oui, si tu y vas doucement après"): the guard reads that condition in every app language.
+        const routeOpener = forced === 'wait' && modelTag === 'go' && verdictCheck != null
+            && judgeSentence(firstSentence(textReply), { ...verdictCheck, today: readPurchaseContext(d.enrichedContextJSON).today ?? null }, guardLanguage(input.replyLanguage) ?? 'en').kind === 'route';
+        const tagConflict = !englishReply && forced != null && modelTag != null && telemetry.solonReplyPath === 'normal' && !routeOpener && (
+            (modelTag === 'go' && forced !== 'go') || (modelTag === 'skip' && forced === 'go'));
+        // The opener guard reads every app language; a condition passes only when
+        // the computed facts support it (solonDecisionGuard.ts).
+        const replyLanguage = englishReply ? 'en' : input.replyLanguage;
+        // The user's local day, for relative dates in a condition ("wait until tomorrow").
+        const decisionToday = readPurchaseContext(d.enrichedContextJSON).today ?? null;
+        // The user's own figures this turn (their own weekly saving counts as a plan), not the price.
+        const statedAmounts = amountsInText(askText(input), currency ?? 'GBP')
+            .filter(v => ![verdictCheck?.price, verdictCheck?.your_share].some(p => p != null && Math.abs(p - v) <= 0.5));
+        // Code owns the decision; the model owns the explanation. Under a wait or skip the
+        // reply's approvals are read as claims and checked against the computed facts
+        // (solonDecisionGuard.ts): a supported route stays word for word, a cheaper
+        // alternative stays behind the computed decision, anything else gets the computed
+        // decision with the model's safe explanation kept.
+        if (forced && forced !== 'go' && verdictCheck && telemetry.solonReplyPath === 'normal') {
+            const decision = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
+            const composed = composeDecisionReply(textReply, { ...verdictCheck, today: decisionToday, stated_amounts: statedAmounts }, replyLanguage, decision, {
+                tagConflict, planSentence: savingPlanSentence(verdictCheck, currency ?? undefined, input.replyLanguage),
+            });
+            textReply = composed.text;
+            telemetry.solonReplyPath = composed.path;
+            if (composed.why) telemetry.solonRepairReason = composed.why;
+            if (composed.droppedApprovals > 0) telemetry.laterApprovalDropped = composed.droppedApprovals;
+            // A repaired reply still has a card under it: say what the card is for (integration review, 29 Oct).
+            const cardNote = localizedCopy(CARD_CONFIRM_SENTENCE, input.replyLanguage);
+            if (composed.path === 'verdict_prose_repair' && outcome.proposal && !textReply.includes(cardNote) && !/\b(?:confirm|card|below|tap)\b/i.test(textReply)) {
+                textReply = `${textReply.trim()} ${cardNote}`;
+            }
+        } else if (forced === 'go' && verdictCheck && telemetry.solonReplyPath === 'normal' && (tagConflict || openerConflict(textReply, forced, verdictCheck, replyLanguage) === 'repair' || refusesPurchase(textReply, replyLanguage))) {
+            textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
+            telemetry.solonReplyPath = tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair';
+        }
+        // A priced purchase with no usable numbers (empty, failed or stale context): nothing was
+        // computed, so there is no badge and an approval rests on nothing (second review pass,
+        // 28 Oct: "Yes, go for it!" went out with a go badge). The model's approval is replaced
+        // by the grounded "can't see your numbers" sentence; its safe explanation stays.
+        if (!verdictCheck && d.purchase?.price != null && !d.purchase.price_uncertain && telemetry.solonReplyPath === 'normal') {
+            env.verdict = null;
+            const unknown: DecisionFacts = { verdict: 'not_yet', currency: currency ?? 'GBP', ceiling: null, shortfall: null, impact: null, wait_until: null, next_money_date: null, comfortable_up_to: null, today: decisionToday };
+            const sentence = localizedCopy("I can't see your numbers right now, so I can't check that yet.", input.replyLanguage);
+            const composed = composeDecisionReply(textReply, unknown, replyLanguage, sentence);
+            if (composed.path !== 'normal' || composed.droppedApprovals > 0) {
+                textReply = composed.text;
+                telemetry.solonReplyPath = composed.path === 'normal' ? 'normal' : 'verdict_prose_repair';
+                telemetry.solonRepairReason = composed.why ?? 'no_numbers';
+            }
+        }
+        // No price: the check computed only how much they can spend, so nothing approves the purchase.
+        // A "go for it", a made-up figure ("you've got £90 to play with"), an "it's affordable" or a
+        // funding hazard is replaced by that figure, keeping the safe explanation (review of a733891d).
+        if (verdictCheck?.verdict === 'no_price' && telemetry.solonReplyPath === 'normal') {
+            const lead = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
+            const composed = composeDecisionReply(textReply, { ...verdictCheck, verdict: 'not_yet', shortfall: null, today: decisionToday, stated_amounts: statedAmounts }, replyLanguage, lead);
+            // Even when the model wrote the limit itself, what follows it is checked (round 4: "You can spend
+            // up to £10 today. Treat yourself to a nice one!" went out).
+            if (composed.path !== 'normal' || composed.droppedApprovals > 0) {
+                textReply = composed.text;
+                telemetry.solonReplyPath = composed.path;
+                if (composed.why) telemetry.solonRepairReason = composed.why;
+            }
+        }
+        // Pushback gets the same answer calmly, never ridicule of the second ask.
+        if (verdictCheck?.pressure && (telemetry.solonReplyPath === 'normal' || telemetry.solonReplyPath === 'verdict_alternative_lead') && replyLanguage === 'en') {
+            const calm = withoutAskRidicule(textReply);
+            if (calm) {
+                textReply = calm;
+                telemetry.askRidiculeDropped = true;
+            }
+        }
+        // A weekly saving amount is the computed one (offered as an "if") or the
+        // user's own, never one the model worked out (run-1: "£45 a week").
+        if (verdictCheck && (telemetry.solonReplyPath === 'normal' || telemetry.solonReplyPath === 'verdict_alternative_lead')) {
+            const weekly = repairWeeklySaving(textReply, {
+                weekly_save: verdictCheck.weekly_save,
+                planSentence: savingPlanSentence(verdictCheck, currency ?? undefined, input.replyLanguage),
+            }, replyLanguage, askText(input));
+            if (weekly) {
+                textReply = weekly;
+                telemetry.weeklySavingRepaired = true;
+            }
+        }
     } else {
         delete env.verdict;
     }
@@ -1218,7 +1472,7 @@ export function finalizeAtlasResponse(
     // Thin data: a money answer says what it rests on and invites one log.
     // Text only (a spoken add-on would run past the call's length), English
     // only (the sentence is not translated), and only when the reply quotes a figure.
-    if (d.thinDataCaveat && !d.voice && !input.languageDirective && env.type === 'chat'
+    if (d.thinDataCaveat && !d.voice && isEnglishReplyDirective(input.languageDirective) && env.type === 'chat'
         && MONEY_FIGURE_RE.test(textReply) && !THIN_CAVEAT_RE.test(textReply)) {
         const a = input.userSignals?.activity;
         if (a) {
@@ -1229,7 +1483,7 @@ export function finalizeAtlasResponse(
     }
     if (BRAIN_FALLBACK_SENTENCES.includes(textReply.trim())) textReply = localizedCopy(EMPTY_REPLY_TEXT, input.replyLanguage);
     // Atlas memory: say what an affordability verdict left out (English only; other languages rely on the prompt rule).
-    if (d.memory && verdictCheck && !d.voice && !input.languageDirective && env.type === 'chat') {
+    if (d.memory && verdictCheck && !d.voice && isEnglishReplyDirective(input.languageDirective) && env.type === 'chat') {
         const note = memoryCommitmentNote(d.memory.selected, d.memory.todayIso, currency, textReply);
         if (note) textReply = `${textReply.trim()} ${note}`;
     }
@@ -1253,7 +1507,7 @@ export function finalizeAtlasResponse(
     envelope = JSON.stringify(env);
     // Last line of defence on terms of address. Deletes only; a reply with
     // nothing to strip comes back byte-identical.
-    envelope = withStrippedAddressTerms(envelope, d.addressBanned);
+    envelope = withStrippedAddressTerms(envelope, d.addressBanned, d.addressAllowed);
     return { envelope, telemetry };
 }
 
@@ -1268,14 +1522,17 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
     if (!check) return null;
     const env: Record<string, unknown> = {
         type: 'chat',
-        text_reply: purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona, language: input.replyLanguage }),
+        text_reply: d.persona === 'solon' && d.purchase?.price_uncertain && isEnglishReplyDirective(input.languageDirective)
+            ? 'How much would the new total be?'
+            : purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona, language: input.replyLanguage }),
         action_proposal: null,
     };
-    if (d.memory && !d.voice && !input.languageDirective) {
+    // English notes for English replies; production sends English users an English lock, never ''.
+    if (d.memory && !d.voice && isEnglishReplyDirective(input.languageDirective)) {
         const note = memoryCommitmentNote(d.memory.selected, d.memory.todayIso, input.currencyCode ?? check.currency ?? null, String(env.text_reply));
         if (note) env.text_reply = `${String(env.text_reply).trim()} ${note}`;
     }
-    if (d.persona === 'solon') env.verdict = solonVerdictFor(check.verdict);
+    if (d.persona === 'solon') env.verdict = solonVerdictFor(check);
     if (d.affordabilityResultEnabled) {
         const result = toAffordabilityResult(check);
         if (result) env.affordability_result = result;

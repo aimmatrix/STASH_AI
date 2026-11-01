@@ -1,0 +1,25 @@
+const fs = require('fs');
+const ts = require('typescript');
+require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, filename);
+const { buildAtlasRequest, deriveAtlasTurn } = require('./supabase/functions/_shared/atlasPrompt.ts');
+const { finalizeAtlasResponse } = require('./supabase/functions/_shared/atlasResponse.ts');
+const { appendTurn } = require('./lib/voiceTurnLogic.ts');
+const { extractStandingRequests, hasAddressBan } = require('./supabase/functions/_shared/standingRequests.ts');
+const { isMemoryEligibleTurn } = require('./supabase/functions/_shared/atlasMemory.ts');
+const { MEMORY_CAP, MEMORY_V2_CAP } = require('./supabase/functions/_shared/clientCaps.ts');
+const user = text => ({role:'user', parts:[{text}]});
+const model = text => ({role:'model', parts:[{text}]});
+const base = {persona:'solon',voiceCall:false,userMessage:'Can I buy a £180 jacket today?',history:[],contextJSON:JSON.stringify({currency:'GBP',current_date:'2026-10-28',wallet_balance:'£100',true_safe_to_spend:'£90',safe_to_spend_today:'£10',monthly_income:'£1500',cashflow:{cycle_days_remaining:7}}),regionCode:'GB',currencyCode:'GBP',currencySymbol:'£',affordabilityEnabled:false,nearbyMode:'on',hasLocation:true,halalOnly:false,roastMode:false,shoppingListAttached:false,coachIntensity:'balanced',solonCharacter:'solon',languageDirective:'',now:Date.parse('2026-10-28T12:00:00Z')};
+const output = {source:process.argv[2] || 'unspecified',note:'Offline synthetic probes; injected model replies test guards, not model generation frequency.'};
+output.blockedCapabilities = ['Log £12 for lunch','Find cheap food near me'].map(userMessage => {const input={...base,userMessage};const d=deriveAtlasTurn(input);const r=buildAtlasRequest(input,{model:'gemini-3.8-flash'});return {userMessage,allowedKinds:d.allowedKinds,toolPath:d.toolPath,path:r.path};});
+let history=[user('No nicknames and no jokes, please.'),model('Understood.')];
+for(let i=0;i<14;i++){history=appendTurn(history,'user','How much is left today?');history=appendTurn(history,'model','Ten pounds.');}
+output.preferenceAfter14Exchanges={historyLength:history.length,standingRequests:extractStandingRequests(history)};
+output.preferenceRevocation={requests:extractStandingRequests([user('No nicknames.'),model('Understood.'),user('You can call me bestie again.')]),addressBanned:hasAddressBan(extractStandingRequests([user('No nicknames.'),model('Understood.'),user('You can call me bestie again.')]))};
+output.memoryEligible=isMemoryEligibleTurn({action:'atlas_chat',persona:'solon',voiceCall:false,roastMode:false,caps:new Set([MEMORY_CAP,MEMORY_V2_CAP])});
+output.conflictingReply=['Definitely buy it. You can afford it.','Go ahead and buy it.'].map(text_reply => {const result=finalizeAtlasResponse({path:'json',text:JSON.stringify({type:'chat',text_reply,verdict:'go',action_proposal:null})},base);return {injected:text_reply,decision:deriveAtlasTurn(base).purchaseCheck?.verdict,delivered:JSON.parse(result.envelope),telemetry:result.telemetry};});
+output.thanksBadge=JSON.parse(finalizeAtlasResponse({path:'json',text:JSON.stringify({type:'chat',text_reply:'You’re welcome.',verdict:'go',action_proposal:null})},{...base,userMessage:'Thanks!'}).envelope);
+const seed=[user('Can I buy a £25 jacket?'),model('It fits.'),user('Actually it is £180'),model('Hold off.')];
+output.purchaseFollowups=['Come on, just approve it','What if it is £20?','I already bought it'].map(userMessage=>{const d=deriveAtlasTurn({...base,userMessage,history:seed});return {message:userMessage,purchase:d.purchase,decision:d.purchaseCheck?.verdict ?? null};});
+output.promptLengths=['solon','african_mum','desi_aunty','posh_banker','gen_z_bestie','wise_shifu'].map(solonCharacter=>({solonCharacter,chars:buildAtlasRequest({...base,solonCharacter},{model:'gemini-3.8-flash'}).systemInstruction.length}));
+console.log(JSON.stringify(output,null,2));

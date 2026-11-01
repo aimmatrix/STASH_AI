@@ -306,6 +306,14 @@ export const getFinancialAdvice = async (
 const ATLAS_MEMORY_CAP = 'memory.v1';
 /** Atlas memory V2 (2026-10-10): this build renders intentions, patterns and non-paid outcomes. Filtered exactly like memory.v1. */
 const ATLAS_MEMORY_V2_CAP = 'memory.v2';
+/** Solon text reads the user's saved memories; the server never writes on a Solon turn. */
+export const SOLON_MEMORY_READ_CAP = 'memory.solon_read.v1';
+/**
+ * Solon text chat renders action cards and keeps an unconfirmed one across a
+ * reopen (the proposal is saved with the message). Builds without it get no
+ * Solon cards even though they send the Atlas proposal caps (review, 29 Oct).
+ */
+export const SOLON_PROPOSALS_CAP = 'proposal.solon.v1';
 export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'envelope.v1',
     'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint',
@@ -334,7 +342,10 @@ export const ATLAS_CLIENT_CAPS: readonly string[] = [
  */
 export function clientCapsFor(turn: { persona: AssistantPersona; roastMode?: boolean }): string[] {
     const memoryEligible = turn.persona === 'atlas' && turn.roastMode !== true;
-    return ATLAS_CLIENT_CAPS.filter((cap) => (cap !== ATLAS_MEMORY_CAP && cap !== ATLAS_MEMORY_V2_CAP) || memoryEligible);
+    const caps = ATLAS_CLIENT_CAPS.filter((cap) => (cap !== ATLAS_MEMORY_CAP && cap !== ATLAS_MEMORY_V2_CAP) || memoryEligible);
+    // Solon text READS saved memories (never writes them): owner decision, 28 Oct 2026.
+    // Solon cards are declared on every Solon text turn; the server withholds them on Roast me.
+    return turn.persona === 'solon' && turn.roastMode !== true ? [...caps, SOLON_MEMORY_READ_CAP, SOLON_PROPOSALS_CAP] : caps;
 }
 
 /** Sent by the AI Whisper on `chat`: it reads a {text, action} JSON reply. */
@@ -2165,7 +2176,8 @@ export const getAtlasResponse = async (
     // the caller actually has them for this turn (toggle on + permission +
     // fresh fix). Both are false/omitted for solon or a voice call.
     const isAtlasTextTurn = persona === 'atlas' && opts?.voiceCall !== true;
-    const memoryTurn = isAtlasTextTurn && opts?.roastMode !== true && opts?.memory?.turnRef ? opts.memory : null;
+    // Solon text sends the same turn ref so the server can READ memory for it.
+    const memoryTurn = (isAtlasTextTurn || (persona === 'solon' && opts?.voiceCall !== true)) && opts?.roastMode !== true && opts?.memory?.turnRef ? opts.memory : null;
 
     try {
         assertLanguageRequestCurrent(turnLanguage);
@@ -2351,8 +2363,9 @@ export const getAtlasResponse = async (
             nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
             // Atlas memory: validated, client-only (never stored in chat_history).
             // Read from the envelope, or the response body's sibling field; only
-            // for a turn that asked for memory, so no other path can surface it.
-            ...(memoryTurn
+            // for a turn that asked for memory, so no other path can surface it. Solon
+            // only READS memory: a memory receipt on a Solon reply is never shown.
+            ...(memoryTurn && persona === 'atlas'
                 ? (() => {
                     const memory = parseMemoryEnvelope(parsed.memory ?? atlasChatData?.memory);
                     return memory ? { memory, memory_turn_ref: memoryTurn.turnRef } : {};

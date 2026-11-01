@@ -1,0 +1,5 @@
+SUPERSEDED - do not send this folder to raters.
+
+This packet was made from the first evaluation run (eval/final-run, candidate 9cdc8be6).
+The final prompts are in 673e00bd; raters use eval/final-human-2 (made from eval/final-run-2),
+scored with the key in ~/solon-eval-key-2.

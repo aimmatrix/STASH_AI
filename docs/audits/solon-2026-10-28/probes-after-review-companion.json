@@ -1,0 +1,15 @@
+{
+  "source": "branch head",
+  "offline": true,
+  "interruption": "[They cut in before hearing this reply.] [They cut in during this sentence, so treat it as not heard: \"Yes, but only if you reduce the price to twenty pounds.\"]",
+  "evalRequest": {
+    "generationConfig": {
+      "responseMimeType": "application/json",
+      "maxOutputTokens": 12288,
+      "thinkingConfig": {
+        "thinkingLevel": "low"
+      }
+    },
+    "attemptTimeoutMs": 12250
+  }
+}

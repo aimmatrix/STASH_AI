@@ -49,7 +49,6 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { v5 as uuidv5 } from 'uuid';
 import { ActivityIndicator, StyleSheet, useWindowDimensions, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { CalendarDays, Check, Pencil, PiggyBank, Receipt, Target, Trash2, Wallet } from 'lucide-react-native';
@@ -62,6 +61,7 @@ import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { supabase } from '../../lib/supabase';
 import { allowanceEditRefused } from '../../lib/access/accessAllowance';
 import { isAccessRequiredError } from '../../lib/access/admissionWrites';
+import { USER_FACING_MESSAGES } from '../../lib/userFacingError';
 import { noteReturnAction } from '../../lib/access/accessNotes';
 import { canCreatePot, canCreateGoal } from '../../lib/subscription';
 import { useGoalWithdrawals } from '../../hooks/useGoalWithdrawals';
@@ -74,7 +74,17 @@ import { afterExpenseLogged, trackTransactionLogged, type ExpenseLogSurface } fr
 import { beginExpenseJourney, classifyExpenseError, type JourneyHandle, type SaveTry } from '../../lib/expenseJourney';
 import type { ErrorCode } from '../../lib/analyticsPolicy';
 import { PLAN_LABEL_DEFAULT, sameProposalAmount, type ActionProposal, type ProposedLogItem } from '../../lib/api/geminiWrapper';
-import { appliedProposalKey, hydrateAppliedProposals, isProposalApplied, markProposalApplied } from '../../lib/appliedProposals';
+import {
+    appliedProposalKey,
+    beginProposalWrite,
+    clearProposalWrite,
+    hydrateAppliedProposals,
+    isProposalApplied,
+    isProposalWriteInFlight,
+    markProposalApplied,
+    proposalAttempt,
+    settleProposalWrite,
+} from '../../lib/appliedProposals';
 import { loadPlanDayCheck, planDayView, samePlanDayView, type PlanDayCheck, type PlanDayReady, type PlanDayView } from '../../lib/planDayCard';
 import { requestPlanDaySheet } from '../../lib/planDaySheetEvents';
 import { pickedDateLabel } from '../../lib/planCopy';
@@ -82,8 +92,15 @@ import { planBigDay } from '../../lib/spendPlanStore';
 import { dismissMemorySuggestion, emitMemoriesChanged, noteRecordForMessage, savedMemoryIdForMessage } from '../../lib/atlasMemory';
 import { PLAN_WRITE_STALE } from '../../lib/spendPlans';
 
-/** uuid v5 namespace for deterministic Atlas-proposal request ids (any fixed uuid). */
-const PROPOSAL_REQUEST_NAMESPACE = '6b1f3a7e-2c4d-4e8a-9b0f-5d6c7e8f9a10';
+import {
+    cardWriteCount,
+    goalContributionRequestId,
+    hasProposalReceipt,
+    readProposalReceipts,
+    resolveCardWriteState,
+    type CardWriteState,
+} from '../../lib/solonCardPersistence';
+import { EXPIRED_CARD_TEXT, isProposalExpired, logTimestampFor } from '../../lib/proposalTiming';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
 export interface ProposalGoalRef {
@@ -112,15 +129,61 @@ interface ActionProposalCardProps {
     onCompleted?: () => void;
     /** Called when the user dismisses the proposal. */
     onDismiss?: () => void;
+    /**
+     * A card rebuilt from a stored reply (the chat was left and reopened, or opened
+     * on another device): read the write's own receipts and open as what they say:
+     * done (even if this device never saw the confirm), partly logged with "Try
+     * again" for the rest, or "Couldn't check" when they can't be read.
+     */
+    verifyReceipt?: boolean;
+    /**
+     * When the reply carrying this card was written (the chat row's created_at).
+     * A log is dated then, not at the tap; a stale contribution or a plan for a
+     * past day expires instead of applying (lib/proposalTiming.ts).
+     */
+    proposedAt?: string | null;
 }
 
 type Status =
     | { state: 'idle' }
     | { state: 'working' }
     | { state: 'done'; alreadyRecorded?: true }
-    | { state: 'error'; message: string };
+    | { state: 'error'; message: string }
+    /**
+     * Rebuilt card whose receipts could not be read and that this device cannot
+     * vouch for: neither done nor a fresh Confirm on a guess. `checking` while
+     * "Check again" reads them.
+     */
+    | { state: 'unknown'; checking?: true };
 
 const failed = (): Status => ({ state: 'error', message: translateUiString("That didn't work. Try again.") });
+/** Some rows of a multi-log landed: the same card's retry logs only the rest. */
+const partlyLogged = (done: number, total: number): Status => ({
+    state: 'error',
+    message: fillTokens(translateUiString('Logged {done} of {total}. Try again to finish.'), {
+        '{done}': String(done),
+        '{total}': String(total),
+    }),
+});
+/**
+ * What a rebuilt card shows for what is known about it. null = keep what it
+ * shows (a write is running on this device).
+ */
+function statusForCardState(state: CardWriteState, total: number): Status | null {
+    switch (state.state) {
+        case 'confirmed': return { state: 'done' };
+        case 'partial': return partlyLogged(state.items.filter((o) => o === 'saved').length, total);
+        case 'unknown': return { state: 'unknown' };
+        case 'unconfirmed': return { state: 'idle' };
+        case 'in_flight': return null;
+    }
+}
+/**
+ * The free-Pro pilot refused the write (PT402 access_required, inside the same
+ * transaction, so nothing landed). Retrying cannot change that, so the card says
+ * what QuickExpenseModal and userFacingError say, never "Try again".
+ */
+const accessRefused = (): Status => ({ state: 'error', message: translateUiString(USER_FACING_MESSAGES.accessRequired) });
 
 /** The text scale from which the action buttons stack, one to a row (same threshold as the dashboard's plan line). */
 const LARGE_TEXT_SCALE = 1.3;
@@ -139,8 +202,11 @@ export function shortDate(ymd: string): string {
 /** Case/whitespace-insensitive exact match — "japan trip" must find "Japan Trip". */
 const normalizeName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
-/** One row to log, with the reference its idempotency key is derived from. */
-export type LogRequest = ProposedLogItem & { reference: string };
+/**
+ * One row to log, with the reference its idempotency key is derived from, and
+ * the time it is recorded at (default: now).
+ */
+export type LogRequest = ProposedLogItem & { reference: string; createdAt?: string };
 
 /**
  * Log rows through log_manual_transaction: the insert and the wallet move in
@@ -162,20 +228,27 @@ export async function logProposedItems(opts: {
 }): Promise<{
     logged: number;
     failed: number;
+    /** Positions (in `items`) whose row is confirmed saved, this call or an earlier one. */
+    savedIndexes: number[];
     /** Analytics: rows an earlier attempt had already committed (counted in `logged`). */
     duplicates: number;
     /** Analytics: the first failure's closed code. */
     errorCode?: ErrorCode;
+    /** A row was refused by the free-Pro pilot (access_required): a retry cannot land it. */
+    accessRefused?: true;
 }> {
     let logged = 0;
     let failedCount = 0;
     let duplicates = 0;
     let firstError: ErrorCode | undefined;
+    let refused = false;
+    const savedIndexes: number[] = [];
     const noteFailure = (err: unknown) => {
         if (firstError === undefined) firstError = classifyExpenseError(err).error_code;
+        if (isAccessRequiredError(err)) refused = true;
     };
     const ctx = opts.analytics?.journeyId ? { journeyId: opts.analytics.journeyId } : undefined;
-    for (const item of opts.items) {
+    for (const [index, item] of opts.items.entries()) {
         const signed = item.type === 'expense' ? -Math.abs(item.amount) : Math.abs(item.amount);
         try {
             const { data, error } = await supabase.rpc('log_manual_transaction', {
@@ -184,7 +257,7 @@ export async function logProposedItems(opts: {
                 p_merchant: item.description,
                 p_category: item.category,
                 p_type: item.type,
-                p_created_at: new Date().toISOString(),
+                p_created_at: item.createdAt ?? new Date().toISOString(),
                 p_external_id: txnExternalIdForLocalId(item.reference),
             });
             const row = (Array.isArray(data) ? data[0] : data) as { transaction_id?: string; inserted?: boolean } | null;
@@ -194,6 +267,7 @@ export async function logProposedItems(opts: {
                 continue;
             }
             logged += 1;
+            savedIndexes.push(index);
             // inserted:false = an earlier attempt of this same row committed
             // and its response was lost. The row is there; its effects ran then.
             if (row.inserted !== true) {
@@ -222,7 +296,7 @@ export async function logProposedItems(opts: {
         }
     }
     if (logged > 0) emitDashboardInvalidate('atlas-log');
-    return { logged, failed: failedCount, duplicates, ...(firstError ? { errorCode: firstError } : {}) };
+    return { logged, failed: failedCount, savedIndexes, duplicates, ...(firstError ? { errorCode: firstError } : {}), ...(refused ? { accessRefused: true as const } : {}) };
 }
 
 /**
@@ -357,6 +431,8 @@ function MoneyActionProposalCard({
     goals,
     onCompleted,
     onDismiss,
+    verifyReceipt,
+    proposedAt,
 }: Omit<ActionProposalCardProps, 'proposal'> & { proposal: Exclude<ActionProposal, { kind: 'shopping_list' }> }) {
     // A card confirmed before (this row remounted: a conversation switch or a
     // far scroll) opens as done, never with a live Confirm to tap again.
@@ -414,12 +490,64 @@ function MoneyActionProposalCard({
         return goals.find((g) => normalizeName(g.name) === wanted) ?? null;
     }, [proposal, goals]);
 
+    // A rebuilt card (reopened, or opened on another device): the receipts, plus any
+    // write this device started, say where it stands: done, partly logged (the same
+    // card's "Try again" finishes it, on the same keys), still to confirm, or unknown
+    // when the receipts can't be read (never done or a fresh Confirm on a guess). Only
+    // moves a card the user is not acting on (idle or unknown). plan_day has no receipt
+    // and re-planning the same date changes the same row, so it keeps its own flow.
+    const matchedGoalId = matchedGoal?.id ?? null;
+    const [receiptCheck, setReceiptCheck] = useState(0);
+    useEffect(() => {
+        if ((!verifyReceipt && receiptCheck === 0) || !hasProposalReceipt(proposal)) return;
+        let live = true;
+        const settle = (next: Status) => setStatus((prev) => (prev.state === 'idle' || prev.state === 'unknown' ? next : prev));
+        void (async () => {
+            await hydrateAppliedProposals();
+            if (!live) return;
+            if (isProposalApplied(appliedKey)) { settle({ state: 'done' }); return; }
+            const receipts = await readProposalReceipts(userId, proposalRef, proposal, { goalId: matchedGoalId });
+            if (!live) return;
+            if (isProposalApplied(appliedKey)) { settle({ state: 'done' }); return; }
+            const total = cardWriteCount(proposal);
+            const state = resolveCardWriteState({
+                total,
+                applied: false,
+                inFlight: isProposalWriteInFlight(appliedKey),
+                attempt: proposalAttempt(appliedKey),
+                receipts,
+            });
+            if (state.state === 'confirmed') markProposalApplied(appliedKey);
+            // Read, and nothing landed: no write is outstanding any more.
+            if (state.state === 'unconfirmed' && receipts.read) clearProposalWrite(appliedKey);
+            const next = statusForCardState(state, total);
+            if (next) settle(next);
+        })();
+        return () => { live = false; };
+    }, [verifyReceipt, appliedKey, userId, proposalRef, proposal, matchedGoalId, receiptCheck]);
+    const checkAgain = useCallback(() => {
+        setStatus({ state: 'unknown', checking: true });
+        setReceiptCheck((n) => n + 1);
+    }, []);
+
+    /**
+     * Recorded on the device right BEFORE a write leaves it (lib/appliedProposals):
+     * a lost response or an app killed mid-write then reads as "outcome unknown"
+     * until the receipts say otherwise, never as "nothing was saved".
+     */
+    const writeStartedRef = useRef(false);
+    const beginWrite = useCallback(async () => {
+        writeStartedRef.current = true;
+        await beginProposalWrite(appliedKey);
+    }, [appliedKey]);
+
     // plan_day: the card prices the plan itself from a FRESH engine result, loaded
     // when the card shows and again at the tap. This row is rendered whenever the chat
     // opens, which can be a day after Atlas wrote it, so nothing here is read from the
     // message or from the screen's earlier context.
     const isPlanDay = proposal.kind === 'plan_day';
     const planIsDone = status.state === 'done';
+
     const [planCheck, setPlanCheck] = useState<PlanDayCheck | null>(null);
     const [planLoadFailed, setPlanLoadFailed] = useState(false);
     const [planLoadNonce, setPlanLoadNonce] = useState(0);
@@ -438,14 +566,27 @@ function MoneyActionProposalCard({
         [proposal, planCheck],
     );
     const planReady: PlanDayReady | null = planView?.kind === 'ready' ? planView : null;
+    // Read at render, so a card left open past midnight expires on the next render;
+    // the confirm checks again at the tap. A plan's day is judged on the plan engine's
+    // own clock (the loaded check), the same clock planDayView prices it on.
+    const pastExpiry = status.state !== 'done' && isProposalExpired(proposal, {
+        proposedAt,
+        now: isPlanDay ? planCheck?.now : undefined,
+    }) && (!isPlanDay || planCheck != null);
+    // A started write whose outcome is not known yet: past its expiry it may still have landed, so it
+    // shows "Couldn't check" rather than "This offer has expired. Nothing was changed."
+    const outcomeOpen = status.state !== 'done' && hasProposalReceipt(proposal) && proposalAttempt(appliedKey) != null;
+    const expired = pastExpiry && !outcomeOpen;
 
     const runLog = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'log_transaction' && proposal.kind !== 'log_transactions') return { state: 'idle' };
         // A single log keeps the key it always had (the message id); each row
         // of a multi-log gets its own, so a retry finishes only what is missing.
+        // Dated when they told Stash about it (the reply's time), never at the tap.
+        const createdAt = logTimestampFor(proposedAt);
         const items: LogRequest[] = proposal.kind === 'log_transaction'
-            ? [{ amount: proposal.amount, type: proposal.type, description: proposal.description, category: proposal.category, reference: proposalRef }]
-            : proposal.items.map((item, i) => ({ ...item, reference: `${proposalRef}:${i}` }));
+            ? [{ amount: proposal.amount, type: proposal.type, description: proposal.description, category: proposal.category, reference: proposalRef, createdAt }]
+            : proposal.items.map((item, i) => ({ ...item, reference: `${proposalRef}:${i}`, createdAt }));
         // Analytics: the tap is the journey; a "Try again" tap is its next save try.
         const held = logJourneyRef.current;
         const journey = held && held.ref === proposalRef && !held.journey.isEnded()
@@ -455,23 +596,22 @@ function MoneyActionProposalCard({
         const saveTry = (journey.currentAttempt() ?? journey.beginAttempt('atlas_proposal')).beginSave();
         journey.stage('saving_server');
         let result: Awaited<ReturnType<typeof logProposedItems>>;
+        await beginWrite();
         try {
             result = await logProposedItems({ userId, currencyCode, items, surface: 'atlas_proposal', analytics: { journeyId: journey.id } });
         } catch (err) {
+            settleProposalWrite(appliedKey);
             noteAtlasLogThrew(journey, saveTry, err, !mountedRef.current);
             throw err;
         }
+        // Which rows came back saved; the rest are not known to have failed (a
+        // failure response can hide a committed row), so they stay unrecorded.
+        settleProposalWrite(appliedKey, result.savedIndexes);
         noteAtlasLogResult(journey, saveTry, result, !mountedRef.current);
         if (result.failed === 0) return { state: 'done' };
-        if (result.logged === 0) return failed();
-        return {
-            state: 'error',
-            message: fillTokens(translateUiString('Logged {done} of {total}. Try again to finish.'), {
-                '{done}': String(result.logged),
-                '{total}': String(items.length),
-            }),
-        };
-    }, [proposal, userId, proposalRef, currencyCode]);
+        if (result.logged === 0) return result.accessRefused ? accessRefused() : failed();
+        return partlyLogged(result.logged, items.length);
+    }, [proposal, userId, proposalRef, currencyCode, proposedAt, beginWrite, appliedKey]);
 
     const runPlanAction = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'create_pot' && proposal.kind !== 'create_goal' && proposal.kind !== 'update_budget' && proposal.kind !== 'add_planned_bill') return { state: 'idle' };
@@ -486,13 +626,14 @@ function MoneyActionProposalCard({
             ? savedMemoryIdForMessage(appliedKey)
             : null;
         const action = savedMemoryId ? { ...proposal, memory_id: savedMemoryId } : proposal;
+        await beginWrite();
         const { error, data } = await supabase.rpc('atlas_apply_plan_action', {
             p_reference: proposalRef, p_action: action, p_currency: currencyCode,
         });
         // The memory this came from is already linked to a record: the work is
         // done, so show it as done rather than as a failure.
         const alreadyRecorded = !!error && /already recorded/i.test(String((error as { message?: unknown }).message ?? ''));
-        if (error && !alreadyRecorded) return failed();
+        if (error && !alreadyRecorded) return isAccessRequiredError(error) ? accessRefused() : failed();
         emitDashboardInvalidate('atlas-plan-action');
         const linkedMemory = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') ? (proposal.memory_id ?? savedMemoryId) : null;
         if (linkedMemory) emitMemoriesChanged();
@@ -508,7 +649,7 @@ function MoneyActionProposalCard({
         // is applied, Atlas goals start medium, which is safe.
         if (proposal.kind === 'create_goal') emitGoalsChanged({ reason: 'created', goalId: data?.id });
         return { state: 'done' };
-    }, [proposal, proposalRef, userId, currencyCode, appliedKey]);
+    }, [proposal, proposalRef, userId, currencyCode, appliedKey, beginWrite]);
 
     const runContributeToGoal = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'contribute_to_goal') return { state: 'idle' };
@@ -518,7 +659,8 @@ function MoneyActionProposalCard({
         // A request id derived from THIS card (user + proposal + goal) makes the
         // write idempotent across double taps, retries and reopening the chat:
         // the server records it at most once (record_personal_goal_saving).
-        const requestId = uuidv5(`goal-contribution:${userId}:${proposalRef}:${matchedGoal.id}`, PROPOSAL_REQUEST_NAMESPACE);
+        const requestId = goalContributionRequestId(userId, proposalRef, matchedGoal.id);
+        await beginWrite();
         const res = await saveToGoal(matchedGoal.id, proposal.amount, { name: matchedGoal.name }, { requestId });
         if (!res.success) {
             return {
@@ -527,7 +669,7 @@ function MoneyActionProposalCard({
             };
         }
         return { state: 'done' };
-    }, [proposal, matchedGoal, saveToGoal, userId, proposalRef]);
+    }, [proposal, matchedGoal, saveToGoal, userId, proposalRef, beginWrite]);
 
     const runSetCategoryBudget = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'set_category_budget') return { state: 'idle' };
@@ -601,6 +743,7 @@ function MoneyActionProposalCard({
         }
         // One date, one plan: re-tapping (or a retry after a lost response) changes the
         // same row, never adds a second. The store refreshes the dashboard itself.
+        await beginWrite();
         const res = await planBigDay({
             day: now.date,
             amount: now.amount,
@@ -613,6 +756,9 @@ function MoneyActionProposalCard({
         });
         if (res.ok) return { state: 'done' };
         if (res.error === PLAN_WRITE_STALE) {
+            // The server refused before writing: nothing is outstanding for this card.
+            clearProposalWrite(appliedKey);
+            writeStartedRef.current = false;
             // Another device planned this date between our read and our write, so nothing was
             // written. Load the numbers again (they now include that plan), redraw, and ask for
             // another tap: never the generic failure, and never overwrite a plan the user has
@@ -625,7 +771,7 @@ function MoneyActionProposalCard({
             return { state: 'error', message: translateUiString('Your numbers just changed. Check the card and tap again.') };
         }
         return failed();
-    }, [proposal, planReady, userId, currencyCode]);
+    }, [proposal, planReady, userId, currencyCode, beginWrite, appliedKey]);
 
     const handleChangeAmount = useCallback(() => {
         if (proposal.kind !== 'plan_day' || !planReady) return;
@@ -642,7 +788,11 @@ function MoneyActionProposalCard({
     const handleConfirm = useCallback(async () => {
         if (inFlightRef.current) return;
         if (status.state === 'working' || status.state === 'done') return;
+        // Checked again at the tap: the day may have turned since the card drew. (A plan's
+        // day is checked again in runPlanDay against the fresh engine read.)
+        if (proposal.kind !== 'plan_day' && isProposalExpired(proposal, { proposedAt })) return;
         inFlightRef.current = true;
+        writeStartedRef.current = false;
         setStatus({ state: 'working' });
         let next: Status;
         try {
@@ -651,15 +801,30 @@ function MoneyActionProposalCard({
                 setStatus({ state: 'done' });
                 return;
             }
-            switch (proposal.kind) {
-                case 'log_transaction':
-                case 'log_transactions': next = await runLog(); break;
-                case 'contribute_to_goal': next = await runContributeToGoal(); break;
-                case 'set_category_budget': next = await runSetCategoryBudget(); break;
-                case 'delete_transaction': next = await runDeleteTransaction(); break;
-                case 'edit_transaction': next = await runEditTransaction(); break;
-                case 'plan_day': next = await runPlanDay(); break;
-                default: next = await runPlanAction();
+            try {
+                switch (proposal.kind) {
+                    case 'log_transaction':
+                    case 'log_transactions': next = await runLog(); break;
+                    case 'contribute_to_goal': next = await runContributeToGoal(); break;
+                    case 'set_category_budget': next = await runSetCategoryBudget(); break;
+                    case 'delete_transaction': next = await runDeleteTransaction(); break;
+                    case 'edit_transaction': next = await runEditTransaction(); break;
+                    case 'plan_day': next = await runPlanDay(); break;
+                    default: next = await runPlanAction();
+                }
+            } catch {
+                next = failed();
+            }
+            // The write came back (or threw). A failure is not proof nothing landed:
+            // the response of a committed write can be lost. The receipts settle it,
+            // so a committed card shows done and a partly logged one says how far it got.
+            if (writeStartedRef.current) settleProposalWrite(appliedKey, next.state === 'done' ? [0] : []);
+            if (next.state === 'error' && writeStartedRef.current && hasProposalReceipt(proposal)) {
+                const receipts = await readProposalReceipts(userId, proposalRef, proposal, { goalId: matchedGoal?.id ?? null });
+                const total = cardWriteCount(proposal);
+                const known = resolveCardWriteState({ total, applied: false, inFlight: false, attempt: proposalAttempt(appliedKey), receipts });
+                if (known.state === 'confirmed') next = { state: 'done' };
+                else if (known.state === 'partial') next = partlyLogged(known.items.filter((o) => o === 'saved').length, total);
             }
         } catch {
             next = failed();
@@ -676,7 +841,7 @@ function MoneyActionProposalCard({
             noteReturnAction(userId, 'action_approved');
             onCompleted?.();
         }
-    }, [status.state, appliedKey, userId, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, runPlanDay, onCompleted]);
+    }, [status.state, appliedKey, userId, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, runPlanDay, onCompleted, proposal, proposedAt, proposalRef, matchedGoal]);
 
     const memoryId = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') ? proposal.memory_id : undefined;
     const handleDismiss = useCallback(() => {
@@ -811,7 +976,7 @@ function MoneyActionProposalCard({
                 </>
             )}
 
-            {proposal.kind === 'plan_day' && (
+            {proposal.kind === 'plan_day' && !expired && (
                 planReady ? (
                     <>
                         {/* Never a refusal: the plan is written as asked. Past the comfortable room the
@@ -858,6 +1023,37 @@ function MoneyActionProposalCard({
                         {status.alreadyRecorded ? translateUiString('Already in Stash') : doneLabel}
                     </Text>
                 </View>
+            ) : status.state === 'unknown' || (pastExpiry && outcomeOpen) ? (
+                // Receipts unreadable: say so, and offer the one thing that helps. Never a
+                // fresh Confirm (it may already be saved) and never "expired, nothing changed".
+                <>
+                    <Text style={styles.noticeText}>{translateUiString("Couldn't check if this was saved.")}</Text>
+                    <View style={styles.actionRow}>
+                        <Pressable
+                            style={styles.confirmButton}
+                            onPress={checkAgain}
+                            disabled={status.state === 'unknown' && status.checking === true}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Check again')}
+                        >
+                            {status.state === 'unknown' && status.checking ? (
+                                <ActivityIndicator size="small" color="#0B1220" />
+                            ) : (
+                                <Text style={styles.confirmText}>{translateUiString('Check again')}</Text>
+                            )}
+                        </Pressable>
+                        <Pressable
+                            style={[styles.dismissButton, largeText && styles.dismissButtonLarge]}
+                            onPress={handleDismiss}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Dismiss suggestion')}
+                        >
+                            <Text style={styles.dismissText}>{translateUiString('Not now')}</Text>
+                        </Pressable>
+                    </View>
+                </>
+            ) : expired ? (
+                <Text style={styles.noticeText}>{translateUiString(EXPIRED_CARD_TEXT)}</Text>
             ) : unresolvedGoal ? (
                 <Text style={styles.errorText}>{translateUiString("I couldn't find that goal.")}</Text>
             ) : (

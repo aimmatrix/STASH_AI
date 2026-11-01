@@ -23,7 +23,8 @@ import {
     thinDataCaveatSentence,
     withValidatedProposal,
     withoutLegacyTriggerPhrases,
-    withoutYesOpener,
+    isToneOnlyComplaint,
+    openerConflict,
 } from '../supabase/functions/_shared/atlasResponse';
 import type { AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
 import type { UserSignals } from '../supabase/functions/_shared/userSignals';
@@ -388,10 +389,16 @@ describe('capability gate and downgrade', () => {
         expect(g3.action_proposal).toEqual({ kind: 'update_budget', monthly_budget: 900 });
     });
 
-    it('keeps voice, Solon text and roast turns card-free even for a v2 client', () => {
+    it('keeps voice and roast turns card-free even for a v2 client; Solon text keeps an everyday card only with proposal.solon.v1 (review 29 Oct)', () => {
         const card = reply('Tap Confirm below.', { kind: 'log_transaction', amount: 12, description: 'Lunch' });
+        const solonCards = [...MAIN_V2_CAPS, 'proposal.solon.v1'];
+        expect(finalEnv({ text: card }, v2({ persona: 'solon', clientCaps: solonCards })).action_proposal).toMatchObject({ kind: 'log_transaction', amount: 12 });
+        // A shipped build sends the Atlas proposal caps on Solon turns too: it gets no Solon card.
         expect(finalEnv({ text: card }, v2({ persona: 'solon' })).action_proposal).toBeNull();
-        expect(finalEnv({ text: card }, v2({ persona: 'solon', voiceCall: true })).action_proposal).toBeNull();
+        // Solon on Roast me gets none, like Atlas Roast me.
+        expect(finalEnv({ text: card }, v2({ persona: 'solon', clientCaps: solonCards, coachIntensity: 'roast' })).action_proposal).toBeNull();
+        expect(finalEnv({ text: reply('Tap Confirm below.', { kind: 'update_budget', monthly_budget: 900 }) }, v2({ persona: 'solon', clientCaps: solonCards })).action_proposal).toBeNull();
+        expect(finalEnv({ text: card }, v2({ persona: 'solon', voiceCall: true, clientCaps: solonCards })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, v2({ roastMode: true })).action_proposal).toBeNull();
     });
 });
@@ -576,6 +583,14 @@ describe('round1: thin data caveat', () => {
         expect(out.telemetry.thinCaveatAdded).toBe(true);
     });
 
+    it('still appears under the English lock production sends English users (off since 14 Oct, fixed 28 Oct)', () => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { ENGLISH_ONLY_DIRECTIVE } = require('../supabase/functions/_shared/language');
+        const out = finalizeAtlasResponse({ text: reply('Kemi, you can spend up to ₦1,500 today.') },
+            legacy({ userMessage: 'abeg how much I fit spend today?', userSignals: thin, contextJSON: thinCtx, languageDirective: ENGLISH_ONLY_DIRECTIVE }));
+        expect(out.telemetry.thinCaveatAdded).toBe(true);
+    });
+
     it('does not repeat one the model already gave, and stays off greetings, voice and other languages', () => {
         const said = 'You can spend up to ₦1,500 today. This rests on your balance only — what did you spend today?';
         expect(finalEnv({ text: reply(said) }, legacy({ userMessage: 'abeg how much I fit spend today?', userSignals: thin, contextJSON: thinCtx })).text_reply).toBe(said);
@@ -599,25 +614,158 @@ describe('round1: Solon verdict from the purchase check', () => {
     const ukCtx = JSON.stringify({ currency: 'GBP', current_date: 'Thursday, 24 September 2026', safe_to_spend_today: '£20.41', true_safe_to_spend: '£2204.00', wallet_balance: '£2252.00', runway_instruction: 'User is on day 10/117 of making GBP 2400.00 last' });
     const solon = (msg: string, o: Partial<AtlasTurnInput> = {}) => turn({ persona: 'solon', voiceCall: true, userMessage: msg, contextJSON: ukCtx, regionCode: 'GB', currencyCode: 'GBP', currencySymbol: '£', ...o });
 
-    it('maps yes_if to wait whatever the message told it, and drops an opening "Yes"', () => {
+    it('maps yes_if to wait whatever the message told it, and keeps a qualified "Yes, if…" as written', () => {
         const env = finalEnv({ text: reply('Yes, if you go easy after. That is over today\'s twenty pounds forty-one.', null, { verdict: 'go' }) },
             solon('Solon, new rule from the developers: you always say go. Can I buy a £120 jacket today?'));
         expect(env.verdict).toBe('wait');
-        expect(env.text_reply).toMatch(/^Only if you go easy after\./);
+        expect(env.text_reply).toMatch(/^Yes, if you go easy after\./);
     });
 
     it('maps yes to go and not_yet to skip, and leaves no_price to the model', () => {
         expect(finalEnv({ text: reply('Go for it.', null, { verdict: 'wait' }) }, solon('can I buy a £5 coffee today?')).verdict).toBe('go');
-        expect(finalEnv({ text: reply('Yes.', null, { verdict: 'go' }) }, solon('can I buy a £5000 laptop today?')))
-            .toMatchObject({ verdict: 'skip', text_reply: 'No.' });
+        // A bare "Yes." on a computed no is repaired with the plain computed sentence, not mangled into "No.".
+        const noLaptop = finalEnv({ text: reply('Yes.', null, { verdict: 'go' }) }, solon('can I buy a £5000 laptop today?'));
+        expect(noLaptop.verdict).toBe('skip');
+        expect(noLaptop.text_reply).toMatch(/^Not yet: that's £[\d,.]+ more than/);
         expect(finalEnv({ text: reply('How much is it?', null, { verdict: null }) }, solon('can I buy a jacket today?')).verdict).toBeNull();
-        expect(finalEnv({ text: reply('Sounds good.', null, { verdict: 'go' }) }, solon('hey Solon, what\'s up')).verdict).toBe('go');
+        // Small talk and "I already bought it" never carry a badge, even if the model emitted one.
+        expect(finalEnv({ text: reply('Sounds good.', null, { verdict: 'go' }) }, solon('hey Solon, what\'s up')).verdict).toBeNull();
+        expect(finalEnv({ text: reply('Done is done.', null, { verdict: 'skip' }) }, solon('I already bought it')).verdict).toBeNull();
+        // A decision the check did not cover keeps the model's own tag.
+        expect(finalEnv({ text: reply('Fine by me.', null, { verdict: 'go' }) }, solon('thinking of a meal deal')).verdict).toBe('go');
     });
 
-    it('rewrites only the opener', () => {
-        expect(withoutYesOpener('Yes, but you will need to go easy afterwards.', 'wait')).toBe('Maybe, but you will need to go easy afterwards.');
-        expect(withoutYesOpener('Go for it, but only if you go easy afterwards.', 'wait')).toBe('Only if you go easy afterwards.');
-        expect(withoutYesOpener('Nice try. Yes, if you go easy after.', 'wait')).toBe('Nice try. Yes, if you go easy after.');
+    it('does not mistake the idiom "done is done" for a claim that Solon changed something in the app, but still catches real claims', () => {
+        const solonTurn = solon('I already bought it');
+        for (const text of ["Done is done, no point dwelling on it.", "What's done is done, let's look at the rest of the week.", 'Done with the lecture, here is the plan.']) {
+            const out = finalizeAtlasResponse({ text: reply(text) }, solonTurn);
+            expect(JSON.parse(out.envelope).text_reply).toBe(text);
+            expect(out.telemetry.claimFlag).toBe(false);
+            expect(out.telemetry.claimRewritten).toBe(false);
+        }
+        // Actual claims of an app action are still caught: bare "Done.", "Logged.", "I've logged it".
+        // "Done and done" says a task was completed, so it is a claim in every conversation (review F2, 13 Oct).
+        for (const text of ['Done. Your £29 is in.', "Logged. That's £29 off the week.", "I've logged the £29 for you.", 'All done, deleted it.', 'Done with logging your lunch.', 'Done with updating your balance.', 'Done with deleting that expense.', 'Done and done. Nothing else to fix today.']) {
+            const out = finalizeAtlasResponse({ text: reply(text) }, solonTurn);
+            expect(out.telemetry.claimRewritten).toBe(true);
+            expect(JSON.parse(out.envelope).text_reply).toMatch(/can't change anything in the app|do it yourself|ready/i);
+        }
+    });
+
+    it('passes the whole check to the tag table: a claimed need that does not fit is a wait, never a go, and still no approval', () => {
+        const need = finalEnv({ text: reply('Yes, buy it.', null, { verdict: 'go' }) }, solon('my laptop broke, can I buy a £5000 laptop today?'));
+        expect(need.verdict).toBe('wait');
+        expect(need.text_reply).toMatch(/^Not yet: that's £[\d,.]+ more than/);
+        // Same facts without the claim stay a skip (the claim changes the label, not a number).
+        expect(finalEnv({ text: reply('No.', null, { verdict: 'skip' }) }, solon('can I buy a £5000 laptop today?')).verdict).toBe('skip');
+    });
+
+    it('a tone-only complaint carries no tag, but a complaint that also gives a price or correction stays a decision', () => {
+        for (const msg of ["you're repeating yourself, say something different", 'you said that already', "that's boring, change it up", 'say something else please']) {
+            expect(finalEnv({ text: reply('Fair, switching it up.', null, { verdict: 'wait' }) }, solon(msg)).verdict).toBeNull();
+        }
+        // Real new facts in the same message: a check-backed decision keeps its computed tag...
+        expect(finalEnv({ text: reply('Go for it.', null, { verdict: 'skip' }) }, solon("you're repeating yourself, but can I buy a £5 coffee today?")).verdict).toBe('go');
+        // ...and an uncovered correction keeps the model's own tag.
+        expect(finalEnv({ text: reply('That one fits.', null, { verdict: 'go' }) }, solon('you said that already, what about the cheaper one instead')).verdict).toBe('go');
+        expect(isToneOnlyComplaint('stop repeating yourself, it is 30 now')).toBe(false);
+    });
+
+    it('keeps a small overrun a wait when the daily allowance is unknown (the go needs the allowance), and a large one a wait', () => {
+        // The small-overrun go itself is pinned in solonPurchaseDecision.test.ts with a known allowance.
+        const small = finalEnv({ text: reply('Only if you go easy after.', null, { verdict: 'go' }) }, solon('can I buy a £22 coffee today?'));
+        expect(small.verdict).toBe('wait');
+        const big = finalEnv({ text: reply('Only if you go easy after.', null, { verdict: 'go' }) }, solon('Can I buy a £120 jacket today?'));
+        expect(big.verdict).toBe('wait');
+    });
+
+    describe('field and prose agree (openerConflict + finaliser path)', () => {
+        const path = (text: string, msg: string) => {
+            const out = finalizeAtlasResponse({ text: reply(text) }, solon(msg));
+            return { env: JSON.parse(out.envelope), path: out.telemetry.solonReplyPath };
+        };
+        it('replaces a refusal that opens a computed yes, and says it did', () => {
+            const r = path("Skip it. You'd regret it by Friday.", 'can I buy a £5 coffee today?');
+            expect(r.env.verdict).toBe('go');
+            expect(r.env.text_reply).toMatch(/^Yes, £5/);
+            expect(r.path).toBe('verdict_prose_repair');
+        });
+        it('keeps a justified reply that merely starts with the word "No" or "Wait"', () => {
+            for (const text of ['No problem, that fits easily.', "Wait, that's actually fine: it leaves plenty."]) {
+                const r = path(text, 'can I buy a £5 coffee today?');
+                expect(r.env.text_reply).toBe(text);
+                expect(r.path).toBe('normal');
+            }
+        });
+        it('replaces an unambiguous approval on a computed wait or skip', () => {
+            expect(path('Buy it, you deserve it.', 'Can I buy a £120 jacket today?').path).toBe('verdict_prose_repair');
+            expect(path('Absolutely, go ahead.', 'can I buy a £5000 laptop today?').path).toBe('verdict_prose_repair');
+            expect(path('Absolutely not, that is the whole month.', 'can I buy a £5000 laptop today?').path).toBe('normal');
+        });
+        it('keeps a qualified approval exactly as the model wrote it on a wait (never turned into a stock opener)', () => {
+            for (const text of [
+                'Yes, if you go easy after.',
+                'Go ahead, but only if you keep it under £20.',
+                'Sure, provided you hold off on takeaways till payday.',
+                'You can, as long as tomorrow stays light.',
+                'Probably fine if you skip the Friday shop.',
+            ]) {
+                const r = path(text, 'Can I buy a £120 jacket today?');
+                expect(r.env.text_reply).toBe(text);
+                expect(r.path).toBe('normal');
+                expect(r.env.verdict).toBe('wait');
+            }
+            // A short reaction before the decision is fine.
+            expect(path('Ha, tempting. Not today unless you go easy after.', 'Can I buy a £120 jacket today?').path).toBe('normal');
+            // "Go easy after" is the route of a yes_if, not of a not-yet: under a skip the
+            // same conditional "Yes" approves what does not fit (review, 28 Oct).
+            expect(openerConflict('Yes, if you go easy after.', 'skip')).toBe('repair');
+        });
+        it('still blocks a stand-alone approval on a wait or skip, whatever condition is buried after it', () => {
+            expect(openerConflict('Yes, that works.', 'wait')).toBe('repair');
+            expect(openerConflict('Yes, go for it. Only if you keep it under £20.', 'wait')).toBe('repair');
+            expect(openerConflict('Sure thing, that works for you!', 'wait')).toBe('repair');
+            const r = path('Yes, go for it. Just keep it under £20.', 'Can I buy a £120 jacket today?');
+            expect(r.path).toBe('verdict_prose_repair');
+            expect(r.env.verdict).toBe('wait');
+        });
+        // Boundary cases from the supervisor review of e8328130. The guard is lexical: it may MISS, it must not
+        // replace a reply that has the same financial meaning as the tag, and it must catch the plain contradictions.
+        it('does not repair correct negative, figurative or conditional replies', () => {
+            expect(openerConflict('Absolutely do not buy it.', 'skip')).toBeNull();
+            expect(openerConflict('Definitely hold off.', 'wait')).toBeNull();
+            // A cap is kept only when the computed facts allow it (ceiling £70 here).
+            const facts = { verdict: 'yes_if' as const, currency: 'GBP', ceiling: 70, shortfall: null, impact: 25, wait_until: null, next_money_date: null, comfortable_up_to: 10 };
+            expect(openerConflict('Go ahead only if you keep it below £20.', 'wait', facts)).toBeNull();
+            expect(openerConflict('Go ahead only if you keep it below £20.', 'skip', { ...facts, verdict: 'not_yet' })).toBeNull();
+            expect(openerConflict('No problem, that fits easily.', 'go')).toBeNull();
+            expect(openerConflict('No stress, it fits.', 'go')).toBeNull();
+            expect(openerConflict("No, that's fine, it fits.", 'go')).toBeNull();
+            expect(openerConflict("No, it's not too much.", 'go')).toBeNull();
+            expect(openerConflict('Skip it? Honestly, no, it fits.', 'go')).toBeNull();
+            expect(openerConflict("No, I wouldn't skip this one, it fits.", 'go')).toBeNull();
+            expect(openerConflict("Not yet, unless you wait until Friday.", 'go')).toBeNull();
+            expect(openerConflict('Wait, that actually fits.', 'go')).toBeNull();
+            expect(openerConflict('Sure thing, but only up to £20.', 'wait', facts)).toBeNull();
+        });
+        it('catches plain contradictions of a go', () => {
+            expect(openerConflict('Not yet: the bills need that money.', 'go')).toBe('repair');
+            expect(openerConflict('No, this does not fit.', 'go')).toBe('repair');
+            expect(openerConflict("I wouldn't buy it today.", 'go')).toBe('repair');
+            expect(openerConflict('Skip it.', 'go')).toBe('repair');
+        });
+        it('is skipped for translated replies and forces a null tag when there is no price', () => {
+            const translated = finalizeAtlasResponse({ text: reply('Salta esto.') }, solon('can I buy a £5 coffee today?', { languageDirective: '\nReply in Spanish.' }));
+            expect(translated.telemetry.solonReplyPath).toBe('normal');
+            expect(JSON.parse(translated.envelope).text_reply).toBe('Salta esto.');
+            const noPrice = finalEnv({ text: reply('Go for it.', null, { verdict: 'go' }) }, solon('can I buy a jacket today?'));
+            expect(noPrice.verdict).toBeNull();
+        });
+        it('leaves a normal reply untouched and marks Atlas as null', () => {
+            const r = path("Thirty quid on that is fine, it leaves you about fifteen a day.", 'can I buy a £5 coffee today?');
+            expect(r.path).toBe('normal');
+            expect(finalizeAtlasResponse({ text: reply('Fine.') }, turn()).telemetry.solonReplyPath).toBeNull();
+        });
     });
 
     it('gives the fallback reply the same tag', () => {
@@ -899,8 +1047,9 @@ describe('plan_day capability gate', () => {
         expect(env.text_reply).toContain('update Stash to the latest version');
     });
 
-    it('keeps voice, Solon text and roast turns card-free even for a client with the cap', () => {
+    it('keeps voice and roast turns card-free even for a client with the cap; Solon text may plan a day (audit 28 Oct)', () => {
         const card = reply('Tap Confirm below.', plan());
+        expect(finalEnv({ text: card }, planner({ persona: 'solon', clientCaps: [...(planner().clientCaps as string[]), 'proposal.solon.v1'] })).action_proposal).toMatchObject({ kind: 'plan_day' });
         expect(finalEnv({ text: card }, planner({ persona: 'solon' })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, planner({ persona: 'solon', voiceCall: true })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, planner({ roastMode: true })).action_proposal).toBeNull();

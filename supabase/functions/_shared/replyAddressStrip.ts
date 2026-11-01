@@ -78,7 +78,9 @@ function stripTerm(text: string, { term, commaRequired }: AddressTerm): string {
     let out = text;
 
     // "..., bestie." / "..., bestie" at a clause or sentence end.
-    out = out.replace(new RegExp(String.raw`\s*,\s*${t}\s*(?=[.!?,;:]|$)`, 'gi'), '');
+    // Starts only where a whitespace run starts: an unanchored \s* re-scanned 30k spaces from every
+    // position (9 s on a reply of spaces, round 4 timings).
+    out = out.replace(new RegExp(String.raw`(?<!\s)\s*,\s*${t}\s*(?=[.!?,;:]|$)`, 'gi'), '');
 
     // "No, bestie, absolutely not." — comma on both sides, mid-sentence.
     out = out.replace(new RegExp(String.raw`(,\s*)${t}\s*,\s*`, 'gi'), '$1');
@@ -117,9 +119,12 @@ function tidy(text: string): string {
  * false strips only the never-licensed endearments, true also strips every
  * character's own nickname.
  */
-export function stripAddressTermsFromReply(reply: string, addressBanned: boolean): string {
+export function stripAddressTermsFromReply(reply: string, addressBanned: boolean, allowed: readonly string[] = []): string {
     if (typeof reply !== 'string' || reply.length === 0) return reply;
-    const terms = (addressBanned ? [...ALWAYS, ...ON_BAN_ONLY] : [...ALWAYS]).sort(byLengthDesc);
+    // A nickname the user allowed by name under a blanket ban ("No nicknames except bestie") stays.
+    const keep = new Set(allowed.map((t) => t.toLowerCase()));
+    const banned = ON_BAN_ONLY.filter((t) => !keep.has(t.term));
+    const terms = (addressBanned ? [...ALWAYS, ...banned] : [...ALWAYS]).sort(byLengthDesc);
     let out = reply;
     for (const term of terms) out = stripTerm(out, term);
     return out === reply ? reply : tidy(out);
@@ -130,7 +135,7 @@ export function stripAddressTermsFromReply(reply: string, addressBanned: boolean
  * that is not a parseable envelope comes back untouched — the client's salvage
  * path handles those, and half-rewriting one would be worse than leaving it.
  */
-export function withStrippedAddressTerms(raw: string, addressBanned: boolean): string {
+export function withStrippedAddressTerms(raw: string, addressBanned: boolean, allowed: readonly string[] = []): string {
     let parsed: unknown;
     try {
         parsed = JSON.parse(raw);
@@ -140,7 +145,7 @@ export function withStrippedAddressTerms(raw: string, addressBanned: boolean): s
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return raw;
     const env = parsed as Record<string, unknown>;
     if (typeof env.text_reply !== 'string') return raw;
-    const cleaned = stripAddressTermsFromReply(env.text_reply, addressBanned);
+    const cleaned = stripAddressTermsFromReply(env.text_reply, addressBanned, allowed);
     if (cleaned === env.text_reply) return raw;
     env.text_reply = cleaned;
     return JSON.stringify(parsed);

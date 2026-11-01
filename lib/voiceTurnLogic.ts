@@ -8,6 +8,8 @@
 
 import { getCallGreeting } from './voice/voiceStrings';
 import type { LanguageCode } from '../constants/i18n/languages';
+// Pure and import-free, so safe on the device. The server reads the lead-in this builds (see windowHistory).
+import { pinnedLeadIn, stripPinnedLeadIn } from '../supabase/functions/_shared/standingRequests';
 
 export type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };
 
@@ -205,12 +207,71 @@ export function looksLikeSilenceHallucination(
 /** Rolling history window: 24 turns = 12 user/model exchanges. */
 export const MAX_HISTORY_TURNS = 24;
 
+const turnTextOf = (turn: ChatTurn): string => turn.parts.map((p) => p.text).join(' ');
+
+/**
+ * Trim a history to the LAST `maxTurns` turns (and, when given, to `maxChars` of
+ * text), dropping leading 'model' turns so it starts with 'user' (Gemini
+ * requires that). Never mutates the input.
+ *
+ * Trimming used to throw away what the user asked for early on: "don't call me
+ * bestie" from the first minute of a call fell out of the 24-turn window and the
+ * server stopped honouring it. When anything is dropped, the user's own surviving
+ * restrictions (no jokes, no nickname, just the number, a roast tap-out — see
+ * standingRequests.pinnedLeadIn) are carried as lead-in lines on the first turn
+ * kept. No turn is added, so the history length and the server's item bound are
+ * unchanged, and the server reads the lines exactly as it reads any user turn.
+ */
+export function windowHistory(
+    history: ChatTurn[],
+    opts: { maxTurns?: number; maxChars?: number } = {},
+): ChatTurn[] {
+    const maxTurns = opts.maxTurns ?? MAX_HISTORY_TURNS;
+    if (maxTurns <= 0) return [];
+
+    let kept = history.length > maxTurns ? history.slice(-maxTurns) : [...history];
+    if (opts.maxChars !== undefined) {
+        let chars = kept.reduce((n, turn) => n + turnTextOf(turn).length, 0);
+        while (kept.length > 2 && chars > opts.maxChars) {
+            chars -= turnTextOf(kept[0]!).length;
+            kept = kept.slice(1);
+        }
+    }
+    // Drop any leading 'model' turns so history starts with 'user'.
+    let start = 0;
+    while (start < kept.length && kept[start]!.role === 'model') {
+        start += 1;
+    }
+    if (start > 0) kept = kept.slice(start);
+
+    if (kept.length === history.length || kept.length === 0) return kept;
+
+    // Something was dropped: carry the user's restrictions forward. The lead-in an earlier
+    // trim put on the (old) first turn is part of `history`, so it is carried too.
+    const leadIn = pinnedLeadIn(history);
+    const withLeadIn = (turns: ChatTurn[]): ChatTurn[] => {
+        const first = turns[0]!;
+        const ownText = stripPinnedLeadIn(first.parts[0]?.text ?? '');
+        if (leadIn === '' && ownText === (first.parts[0]?.text ?? '')) return turns;
+        return [{ ...first, parts: [{ text: `${leadIn}${ownText}` }, ...first.parts.slice(1)] }, ...turns.slice(1)];
+    };
+    let out = withLeadIn(kept);
+    // The lead-in counts towards maxChars too: drop the oldest exchange until it fits.
+    if (opts.maxChars !== undefined) {
+        const total = (turns: ChatTurn[]) => turns.reduce((n, turn) => n + turnTextOf(turn).length, 0);
+        while (out.length > 2 && total(out) > opts.maxChars) {
+            kept = kept.slice(1);
+            while (kept.length > 0 && kept[0]!.role === 'model') kept = kept.slice(1);
+            if (kept.length === 0) break;
+            out = withLeadIn(kept);
+        }
+    }
+    return out;
+}
+
 /**
  * Returns a NEW history array with `{ role, parts: [{ text }] }` appended, then
- * trimmed to the LAST `maxTurns` items. If trimming leaves a leading 'model'
- * turn, leading 'model' turns are dropped so the result starts with a 'user'
- * turn (Gemini requires conversation history to begin with a user turn).
- * Never mutates the input array.
+ * windowed (see windowHistory). Never mutates the input array.
  */
 export function appendTurn(
     history: ChatTurn[],
@@ -218,17 +279,27 @@ export function appendTurn(
     text: string,
     maxTurns = MAX_HISTORY_TURNS,
 ): ChatTurn[] {
-    const next: ChatTurn[] = [...history, { role, parts: [{ text }] }];
+    return windowHistory([...history, { role, parts: [{ text }] }], { maxTurns });
+}
 
-    // Keep only the last maxTurns items.
-    const trimmed = maxTurns > 0 ? next.slice(-maxTurns) : [];
-
-    // Drop any leading 'model' turns so history starts with 'user'.
-    let start = 0;
-    while (start < trimmed.length && trimmed[start]!.role === 'model') {
-        start += 1;
+/**
+ * Merge consecutive same-role turns and drop empty ones, so a saved user message
+ * whose reply never arrived cannot send "user, user" (the Gemini SDK rejects that
+ * order in startChat history). Starts with a 'user' turn. Never mutates the input.
+ */
+export function normalizeHistoryRoles(history: ChatTurn[]): ChatTurn[] {
+    const out: ChatTurn[] = [];
+    for (const turn of history) {
+        const text = turnTextOf(turn).trim();
+        if (!text) continue;
+        const prev = out[out.length - 1];
+        if (prev && prev.role === turn.role) {
+            out[out.length - 1] = { role: prev.role, parts: [{ text: `${turnTextOf(prev)}\n\n${text}` }] };
+        } else if (prev || turn.role === 'user') {
+            out.push({ role: turn.role, parts: [{ text }] });
+        }
     }
-    return start === 0 ? trimmed : trimmed.slice(start);
+    return out;
 }
 
 /**
@@ -965,4 +1036,194 @@ export function buildVoiceAccessibilityAnnouncement(input: VoiceAccessibilityInp
     // Suppress listening→listening style no-ops (shouldn't happen, but safe).
     if (state === prevState) return null;
     return label;
+}
+
+// ── What the user actually heard (audit 28 Oct, finding 7; review 28 Oct) ──
+//
+// The full generated reply enters the call history before playback starts. When
+// the user cuts Solon off, or the audio fails, the next turn used to assume they
+// had heard all of it ("as I said, …"). The history now keeps only the sentences
+// that finished playing and says plainly what was not heard.
+//
+// A sentence that had STARTED is not a sentence they heard: "Yes, but only if you
+// get it for twenty pounds" cut after "Yes," loses its condition. Playback has no
+// word timings (progress is a share of the clip's duration), so the sentence in
+// progress is kept as clearly marked unheard, never as heard, and never trimmed
+// to a guessed prefix.
+
+/** Marker the server reads as "the user cut this reply off here". */
+export const INTERRUPTED_REPLY_NOTE = '[They tapped to cut in here, so they did not hear the rest of this reply.]';
+export const UNHEARD_REPLY_NOTE = '[They cut in before hearing this reply.]';
+export const AUDIO_FAILED_NOTE = '[The audio cut out here, so they did not hear the rest of this reply.]';
+export const AUDIO_FAILED_UNHEARD_NOTE = '[The audio failed, so they did not hear this reply.]';
+
+/** The sentence playing at the cut, which they may not have heard (the model must not rely on it). */
+export function partialSentenceNote(sentence: string): string {
+    return `[They cut in during this sentence, so treat it as not heard: "${sentence.replace(/["“”]/g, "'").trim()}"]`;
+}
+
+/** Playback of one reply: sentences that finished, and the one playing now. */
+export interface HeardReply {
+    finished: Record<number, string>;
+    playing: { index: number; sentence: string } | null;
+}
+
+export function startHeardReply(): HeardReply {
+    return { finished: {}, playing: null };
+}
+
+/** onChunkStart: a sentence began playing. It is not heard until it ends. */
+export function heardChunkStarted(r: HeardReply, index: number, sentence: string): HeardReply {
+    return { finished: r.finished, playing: { index, sentence } };
+}
+
+/** onChunkEnd: the pipeline reports a chunk only when it played to the end (never on a cancel). */
+export function heardChunkEnded(r: HeardReply, index: number): HeardReply {
+    if (!r.playing || r.playing.index !== index) return r;
+    return { finished: { ...r.finished, [index]: r.playing.sentence }, playing: null };
+}
+
+export type CutShortReason = 'tap' | 'audio_failed';
+
+/**
+ * Replace the LAST model turn with what was heard of it plus a note. Chunks are
+ * the speakable text (amounts in words), which is exactly what was played. Accepts
+ * a plain list of finished sentences (older callers) or a HeardReply. Never
+ * mutates the input; returns it unchanged when the last turn is not a model turn.
+ */
+export function markReplyInterrupted(
+    history: ChatTurn[],
+    heard: readonly string[] | HeardReply,
+    reason: CutShortReason = 'tap',
+): ChatTurn[] {
+    const last = history[history.length - 1];
+    if (!last || last.role !== 'model') return history;
+    const record: HeardReply = Array.isArray(heard)
+        ? { finished: Object.fromEntries((heard as readonly string[]).map((c, i) => [i, c])), playing: null }
+        : heard as HeardReply;
+    const finished = Object.keys(record.finished).map(Number).sort((a, b) => a - b)
+        .map((i) => record.finished[i]!.trim()).filter(Boolean).join(' ');
+    const playing = reason === 'tap' && record.playing?.sentence.trim() ? partialSentenceNote(record.playing.sentence) : '';
+    let text: string;
+    if (reason === 'audio_failed') {
+        text = finished ? `${finished} ${AUDIO_FAILED_NOTE}` : AUDIO_FAILED_UNHEARD_NOTE;
+    } else if (finished) {
+        text = playing ? `${finished} ${playing} ${INTERRUPTED_REPLY_NOTE}` : `${finished} ${INTERRUPTED_REPLY_NOTE}`;
+    } else {
+        text = playing ? `${UNHEARD_REPLY_NOTE} ${playing}` : UNHEARD_REPLY_NOTE;
+    }
+    return [...history.slice(0, -1), { role: 'model', parts: [{ text }] }];
+}
+
+/**
+ * The call screen's record of the reply in flight, as one object so the screen
+ * and the tests drive exactly the same transitions from the TTS pipeline hooks.
+ * `cutShort` returns the history to keep and ends the record (a second cut, or the
+ * playback-end that follows a tap, changes nothing).
+ */
+export function createHeardReplyTracker() {
+    let record: HeardReply | null = null;
+    return {
+        begin(): void { record = startHeardReply(); },
+        end(): void { record = null; },
+        active(): boolean { return record !== null; },
+        onChunkStart(index: number, sentence: string): void { if (record) record = heardChunkStarted(record, index, sentence); },
+        onChunkEnd(index: number): void { if (record) record = heardChunkEnded(record, index); },
+        cutShort(history: ChatTurn[], reason: CutShortReason): ChatTurn[] {
+            if (!record) return history;
+            const out = markReplyInterrupted(history, record, reason);
+            record = null;
+            return out;
+        },
+    };
+}
+
+export type HeardReplyTracker = ReturnType<typeof createHeardReplyTracker>;
+
+// ── Call context freshness ───────────────────────────────────────────────────
+
+/** A call's financial snapshot older than this is rebuilt between turns. */
+export const CALL_CONTEXT_MAX_AGE_MS = 3 * 60_000;
+/**
+ * A call with no real snapshot yet (the first build failed or never landed) or
+ * one missing a core reading retries this often, not every turn.
+ */
+export const CALL_CONTEXT_RETRY_MS = 30_000;
+
+/**
+ * Readings a money answer rests on. A snapshot missing one of these is
+ * "degraded": it is retried sooner, and a rebuild that loses one never
+ * replaces a snapshot that had it. 'all' is the builder's fully-failed marker.
+ */
+export const CALL_CONTEXT_CORE_FIELDS: readonly string[] = ['all', 'profile', 'transactions', 'safe_to_spend_today', 'true_safe_to_spend', 'runway'];
+
+/** The shape of the call snapshot these helpers read (lib/atlasContext.ts AtlasFinancialContext). */
+export interface CallContextHealth {
+    data_incomplete?: boolean;
+    data_incomplete_fields?: readonly string[];
+    currency_code?: string;
+}
+
+/** What the snapshot says it is missing. An incomplete snapshot that does not say what is missing counts as fully failed. */
+function missingFields(c: CallContextHealth): readonly string[] {
+    if (Array.isArray(c.data_incomplete_fields) && c.data_incomplete_fields.length > 0) return c.data_incomplete_fields;
+    return c.data_incomplete === true ? ['all'] : [];
+}
+
+/**
+ * True when the snapshot cannot be trusted for money: fully failed, a core
+ * reading missing, or no currency (spoken money would lose its currency).
+ * A minor gap (net worth, card alerts) is not degraded.
+ */
+export function isDegradedCallContext(c: CallContextHealth | null | undefined): boolean {
+    if (!c) return true;
+    if (c.currency_code === '') return true;
+    return missingFields(c).some((f) => CALL_CONTEXT_CORE_FIELDS.includes(f));
+}
+
+/**
+ * The context was built once at call start and reused for the whole call, so a
+ * long call, or a spend logged mid-call, answered from stale numbers. True when a
+ * background rebuild should start (never while one is running):
+ * - something changed (`changed`);
+ * - there is no real snapshot (`builtAtMs` null: the first build failed or never
+ *   landed) or it is `degraded`: retry every CALL_CONTEXT_RETRY_MS;
+ * - otherwise the snapshot is CALL_CONTEXT_MAX_AGE_MS old.
+ * Every retry is also spaced from the last ATTEMPT (`lastAttemptMs`), so a
+ * rebuild that keeps failing (and so keeps the old snapshot and its old clock)
+ * runs once per interval, not on every turn.
+ */
+export function shouldRefreshCallContext(args: {
+    builtAtMs: number | null;
+    nowMs: number;
+    inFlight: boolean;
+    changed?: boolean;
+    maxAgeMs?: number;
+    lastAttemptMs?: number | null;
+    degraded?: boolean;
+    retryMs?: number;
+}): boolean {
+    if (args.inFlight) return false;
+    if (args.changed === true) return true;
+    const maxAge = args.maxAgeMs ?? CALL_CONTEXT_MAX_AGE_MS;
+    const sinceAttempt = args.lastAttemptMs == null ? Infinity : args.nowMs - args.lastAttemptMs;
+    if (args.builtAtMs == null || args.degraded === true) return sinceAttempt >= (args.retryMs ?? CALL_CONTEXT_RETRY_MS);
+    return args.nowMs - args.builtAtMs >= maxAge && sinceAttempt >= maxAge;
+}
+
+/**
+ * Which snapshot to keep after a background rebuild. The builder never throws:
+ * a failed read comes back flagged data_incomplete (fully failed: fields
+ * ['all'] and possibly no currency). The fresh snapshot wins unless it is worse
+ * where it matters: it lost the currency, or it is missing a core reading the
+ * previous one had. A fresh snapshot missing only a minor field still wins (its
+ * balance and safe-to-spend are newer).
+ */
+export function pickCallContext<C extends CallContextHealth>(previous: C | null, fresh: C): C {
+    if (!previous) return fresh;
+    if (fresh.currency_code === '' && !!previous.currency_code) return previous;
+    const before = new Set(missingFields(previous));
+    if (before.has('all')) return fresh;
+    const lostCore = missingFields(fresh).some((f) => CALL_CONTEXT_CORE_FIELDS.includes(f) && !before.has(f));
+    return lostCore ? previous : fresh;
 }

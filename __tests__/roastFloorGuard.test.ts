@@ -391,7 +391,8 @@ describe('gemini-proxy atlas_chat uses the roast floor guard', () => {
         // The same helper the blocked-roast catch uses: no second copy of the rebuild.
         expect(gateBody).not.toContain('buildAtlasRequest(');
         expect(gateBody).not.toContain('runAtlasModel(');
-        expect(source.split("buildAtlasRequest({ ...atlasTurn, coachIntensity: 'balanced' }")).toHaveLength(2);
+        // balancedRetryTurn: the balanced voice, and no saved memories when the setting was Roast me (review 29 Oct).
+        expect(source.split('buildAtlasRequest(balancedRetryTurn(atlasTurn)')).toHaveLength(2);
     });
 
     it('gives the retry its own catch that only logs, so a failure never reaches the blocked-roast handling', () => {

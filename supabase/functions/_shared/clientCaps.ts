@@ -40,6 +40,22 @@ export const MEMORY_CAP = 'memory.v1';
  */
 export const MEMORY_V2_CAP = 'memory.v2';
 
+/**
+ * Solon text chat may READ the user's saved memories (never write, change or
+ * forget them). Declared only by a build that ships it, so it is off for every
+ * build released before it (owner decision, 28 Oct 2026).
+ */
+export const SOLON_MEMORY_READ_CAP = 'memory.solon_read.v1';
+
+/**
+ * Solon text chat may carry action cards (log a spend, a goal, a pot, a day
+ * plan). Declared only by a build whose chat keeps an unconfirmed Solon card
+ * across a reopen and tells the next turn whether it was confirmed. Every build
+ * released before it sends the full Atlas proposal caps on Solon turns too, so
+ * the proposal caps alone must never unlock Solon cards (review, 29 Oct).
+ */
+export const SOLON_PROPOSALS_CAP = 'proposal.solon.v1';
+
 export const PROPOSAL_KINDS = [...V1_FLOOR_KINDS, ...V1_G3_KINDS, ...V2_KINDS] as const;
 export type ProposalKind = typeof PROPOSAL_KINDS[number];
 

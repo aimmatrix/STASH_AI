@@ -254,9 +254,9 @@ describe('gemini-proxy atlas_chat uses the retry', () => {
     it('rebuilds the same turn at balanced and makes ONE strict JSON attempt, in the shared helper the gate calls', () => {
         expect(helperStart).toBeGreaterThan(-1);
         expect(source.split('const answerInBalancedVoice = async').length - 1).toBe(1);
-        expect(helperBody).toContain("buildAtlasRequest({ ...atlasTurn, coachIntensity: 'balanced' }, { model: atlasModel })");
-        expect(helperBody).toContain('systemInstruction: balancedRequest.systemInstruction,');
-        expect(helperBody).toContain('generationConfig: balancedRequest.strictGenerationConfig,');
+        expect(helperBody).toContain('buildAtlasRequest(balancedRetryTurn(atlasTurn), { model: atlasModel })');
+        // atlasStrictModelOpts = { systemInstruction, generationConfig: strictGenerationConfig } (atlasCallPlan.ts).
+        expect(helperBody).toContain('atlasStrictModelOpts(balancedRequest),');
         expect(helperBody).toContain('model.startChat({ history }).sendMessage(userMessage)');
         expect(helperBody).toMatch(/'json',\s*extraMeta,\s*\)\)\.response\.text\(\)/);
         expect(helperBody.split('runAtlasModel(').length - 1).toBe(1);

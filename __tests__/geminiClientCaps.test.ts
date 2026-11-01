@@ -45,6 +45,7 @@ import { localDayKey } from '../lib/localDay';
 import { readPlansContext, readPurchaseContext } from '../supabase/functions/_shared/purchaseCheck';
 import {
     ATLAS_CLIENT_CAPS,
+    SOLON_PROPOSALS_CAP,
     WHISPER_CLIENT_CAPS,
     clientCapsFor,
     currentClientBuild,
@@ -157,9 +158,25 @@ describe('atlas_chat request', () => {
 
         await getAtlasResponse([], CONTEXT, 'Should I buy it?', 'solon');
 
-        // Everything but memory.v1 / memory.v2: Solon never reads or writes Atlas memory.
-        expect(atlasChatBody().client_caps).toEqual(ATLAS_CLIENT_CAPS.filter((cap) => cap !== 'memory.v1' && cap !== 'memory.v2'));
+        // Everything but memory.v1 / memory.v2 (Solon never writes Atlas memory), plus the
+        // read-only Solon memory cap (audit 28 Oct; the server still decides each turn).
+        expect(atlasChatBody().client_caps).toEqual([...ATLAS_CLIENT_CAPS.filter((cap) => cap !== 'memory.v1' && cap !== 'memory.v2'), 'memory.solon_read.v1', 'proposal.solon.v1']);
         expect(atlasChatBody().client_caps).toEqual(clientCapsFor({ persona: 'solon' }));
+    });
+
+    it('declares proposal.solon.v1 on Solon text turns only, with the server\'s own name (review 29 Oct)', () => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const server = require('../supabase/functions/_shared/clientCaps');
+        expect(SOLON_PROPOSALS_CAP).toBe(server.SOLON_PROPOSALS_CAP);
+        expect(clientCapsFor({ persona: 'solon' })).toContain(SOLON_PROPOSALS_CAP);
+        expect(clientCapsFor({ persona: 'atlas' })).not.toContain(SOLON_PROPOSALS_CAP);
+        expect(ATLAS_CLIENT_CAPS).not.toContain(SOLON_PROPOSALS_CAP);
+    });
+
+    it('the final evaluation harness declares exactly what a Solon text build declares', () => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { SOLON_TEXT_CAPS } = require('../scripts/bench/solon-final-eval.cjs');
+        expect(SOLON_TEXT_CAPS).toEqual(clientCapsFor({ persona: 'solon' }));
     });
 
     it('declares no caps on a voice turn', async () => {

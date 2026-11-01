@@ -13,6 +13,7 @@
 
 import { isGeminiSafetyBlock } from './geminiRest.ts';
 import { roastFloorViolation } from './roastFloorGuard.ts';
+import type { AtlasTurnInput } from './atlasPrompt.ts';
 
 export interface BlockedRoastRetryInput {
     /** What the turn threw. */
@@ -45,6 +46,17 @@ export function shouldRetryBlockedRoast(o: BlockedRoastRetryInput): boolean {
         && o.tone === 'roast'
         && o.remainingMs >= o.minMs
         && isGeminiSafetyBlock(o.err);
+}
+
+/**
+ * The turn a blocked or floor-breaking roast is answered with: the same turn in
+ * the balanced voice. The user's setting is still Roast me, so everything Roast
+ * me withholds stays withheld: no saved memories reach the retry prompt
+ * (isSolonMemoryReadTurn would otherwise see 'balanced' and add them).
+ */
+export function balancedRetryTurn(turn: AtlasTurnInput): AtlasTurnInput {
+    const wasRoast = turn.coachIntensity === 'roast';
+    return { ...turn, coachIntensity: 'balanced', ...(wasRoast ? { memory: undefined } : {}) };
 }
 
 export interface RoastFloorInput {
