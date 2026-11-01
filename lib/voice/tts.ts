@@ -693,13 +693,14 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
     const settleReject = (e: unknown) => {
       if (firstSettled) {
         // Audio already played and the caller's promise already resolved, so a
-        // rejection would reach no one. Stop the rest of this utterance, tell
-        // the caller the reply was cut short, and give the one owed end-signal
-        // so the call can listen again.
+        // rejection would reach no one. Tell the caller the reply was cut short,
+        // then stop the utterance through the normal stop path: it releases any
+        // sound still loaded, its temp files and requests, and gives the one
+        // owed end-signal so the call can listen again. Only reached while this
+        // utterance still owns the player (a cancelled one resolves instead).
         abandoned = true;
-        abortChunkSynthsFor(session);
         reportTruncated(heardChunks, chunks.length);
-        fireChunkEnd();
+        void stopVoicePlayback().catch(() => {});
         return;
       }
       // Chunk 0 failed fatally — nothing was spoken, so this utterance owes no
