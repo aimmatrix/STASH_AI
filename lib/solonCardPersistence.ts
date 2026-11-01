@@ -41,6 +41,7 @@ import {
     isProposalWriteInFlight,
     markProposalApplied,
     proposalAttempt,
+    proposalStateRevision,
 } from './appliedProposals';
 
 /** The namespace every action card's request ids are minted in (ActionProposalCard). */
@@ -215,6 +216,38 @@ export function resolveCardWriteState(input: {
 }
 
 /**
+ * The card's state once a receipt read comes back, from the device's state as
+ * it is NOW (never as it was when the read started). `revisionAtRead` is
+ * proposalStateRevision(key) taken before the read. If the device learned
+ * something meanwhile (a write started, settled or was applied), the read is
+ * an older snapshot: rows it found still count (a row never disappears), but
+ * its "not found" is no longer evidence, so those items are unknown until a
+ * fresh read. `stale` tells the caller not to keep or act on that read.
+ */
+export function cardWriteStateAfterRead(
+    key: string,
+    total: number,
+    receipts: ProposalReceipts | null,
+    revisionAtRead: number,
+): { state: CardWriteState; stale: boolean } {
+    const stale = receipts !== null && proposalStateRevision(key) !== revisionAtRead;
+    let attempt = proposalAttempt(key);
+    let evidence = receipts;
+    if (stale && receipts?.read) {
+        attempt = { ...(attempt ?? { at: 0, settled: true }), saved: [...new Set([...(attempt?.saved ?? []), ...receipts.saved])] };
+        evidence = { read: false };
+    }
+    const state = resolveCardWriteState({
+        total,
+        applied: isProposalApplied(key),
+        inFlight: isProposalWriteInFlight(key),
+        attempt,
+        receipts: evidence,
+    });
+    return { state, stale };
+}
+
+/**
  * Whether the device alone can vouch for a card: only one it showed live and
  * never started a write for. A card rebuilt from storage may have been
  * confirmed elsewhere; a started write may have landed.
@@ -226,7 +259,7 @@ export function cardNeedsReceiptRead(restored: boolean, attempt: unknown): boole
 const RECEIPT_READ_TIMEOUT_MS = 3000;
 /** A read that came back (saved or not) is reused for a minute, so every send does not read every card again. */
 const RECEIPT_REUSE_MS = 60_000;
-const recentReceipts = new Map<string, { at: number; receipts: ProposalReceipts }>();
+const recentReceipts = new Map<string, { at: number; revision: number; receipts: ProposalReceipts }>();
 
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
     return new Promise<T>((resolve) => {
@@ -255,11 +288,12 @@ export async function solonCardStatesForHistory(
         const attempt = proposalAttempt(key);
         const applied = isProposalApplied(key);
         const inFlight = isProposalWriteInFlight(key);
+        const revision = proposalStateRevision(key);
         let receipts: ProposalReceipts | null = null;
         if (!applied && !inFlight && cardNeedsReceiptRead(card.restored, attempt)) {
             const recent = recentReceipts.get(key);
             // Reused only while this device has not written for the card since.
-            if (recent && Date.now() - recent.at < RECEIPT_REUSE_MS && !attempt) {
+            if (recent && Date.now() - recent.at < RECEIPT_REUSE_MS && !attempt && recent.revision === revision) {
                 receipts = recent.receipts;
             } else {
                 receipts = await withTimeout(
@@ -267,11 +301,12 @@ export async function solonCardStatesForHistory(
                     timeoutMs,
                     { read: false } as ProposalReceipts,
                 );
-                if (receipts.read) recentReceipts.set(key, { at: Date.now(), receipts });
             }
         }
-        const state = resolveCardWriteState({ total, applied, inFlight: isProposalWriteInFlight(key), attempt: proposalAttempt(key) ?? attempt, receipts });
-        if (state.state === 'confirmed' && !applied) markProposalApplied(key);
+        // Everything local is re-read after the await: a save can finish while the read is out.
+        const { state, stale } = cardWriteStateAfterRead(key, total, receipts, revision);
+        if (receipts?.read && !stale) recentReceipts.set(key, { at: Date.now(), revision, receipts });
+        if (state.state === 'confirmed' && !isProposalApplied(key)) markProposalApplied(key);
         return [card.ref, state];
     }));
     return new Map(entries);

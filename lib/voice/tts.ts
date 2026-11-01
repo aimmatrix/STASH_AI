@@ -676,31 +676,54 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
   };
 
   let firstSettled = false;
+  // Chunks that played to their end, and whether a truncation was already reported.
+  let heardChunks = 0;
+  let truncationReported = false;
+  const reportTruncated = (spokenChunks: number, totalChunks: number) => {
+    if (truncationReported) return;
+    truncationReported = true;
+    try {
+      options.onTruncated?.({ truncated: true, spokenChunks, totalChunks });
+    } catch {
+      /* a listener must never abort the utterance's end-signal */
+    }
+  };
   return new Promise<void>((resolve, reject) => {
     const settleResolve = () => { if (!firstSettled) { firstSettled = true; resolve(); } };
     const settleReject = (e: unknown) => {
+      if (firstSettled) {
+        // Audio already played and the caller's promise already resolved, so a
+        // rejection would reach no one. Stop the rest of this utterance, tell
+        // the caller the reply was cut short, and give the one owed end-signal
+        // so the call can listen again.
+        abandoned = true;
+        abortChunkSynthsFor(session);
+        reportTruncated(heardChunks, chunks.length);
+        fireChunkEnd();
+        return;
+      }
       // Chunk 0 failed fatally — nothing was spoken, so this utterance owes no
       // end-signal (the screen surfaces the rejection instead).
       if (chunkEndSession === session) chunkEndSession = 0;
-      if (!firstSettled) { firstSettled = true; reject(e); }
+      firstSettled = true;
+      reject(e);
     };
 
     runChunkedPlayback(chunks, player, {
       isCancelled,
       onFirstPlaying: settleResolve,
-      onChunkStart: options.onChunkStart,
-      onChunkEnd: options.onChunkEnd,
-      // A later chunk failed to synthesize: the user heard a reply that stops
-      // mid-thought. Surface it rather than reporting a clean success.
-      onTruncated: options.onTruncated
-        ? (spokenChunks, totalChunks) => {
-            try {
-              options.onTruncated?.({ truncated: true, spokenChunks, totalChunks });
-            } catch {
-              /* a listener must never abort the utterance's end-signal */
-            }
-          }
-        : undefined,
+      // UI callbacks: a throwing listener must never abort playback, which
+      // would skip the cleanup and the end-signal.
+      onChunkStart: (index, sentence) => {
+        try { options.onChunkStart?.(index, sentence); } catch { /* UI callback */ }
+      },
+      onChunkEnd: (index) => {
+        heardChunks = Math.max(heardChunks, index + 1);
+        try { options.onChunkEnd?.(index); } catch { /* UI callback */ }
+      },
+      // A later chunk failed to synthesize or to start: the user heard a reply
+      // that stops mid-thought. Surface it rather than reporting a clean success.
+      onTruncated: reportTruncated,
       // Natural end → fire the single owed end-signal (idempotent: a prior
       // interrupt would already have fired + cleared it).
       onAllEnd: fireChunkEnd,

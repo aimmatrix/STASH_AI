@@ -6,6 +6,8 @@ import {
     appliedProposalKey,
     beginProposalWrite,
     clearProposalWrite,
+    isProposalApplied,
+    markProposalApplied,
     proposalAttempt,
     settleProposalWrite,
 } from '../lib/appliedProposals';
@@ -80,4 +82,76 @@ it('clearing keeps rows an earlier try saved', async () => {
     settleProposalWrite(key, [1]);
     clearProposalWrite(key);
     expect(proposalAttempt(key)?.saved).toEqual([1]);
+});
+
+// Code review, 1 Nov (P2): a receipt read that started before this device's write finished is an older
+// snapshot. Its "no rows" must never replace what the device learned since.
+describe('a receipt read overtaken by a write on this device', () => {
+    const ONE: ActionProposal = { kind: 'log_transaction', amount: 12, type: 'expense', category: 'Food', description: 'Lunch' } as unknown as ActionProposal;
+
+    function heldRead() {
+        let release!: (v: unknown) => void;
+        let began!: () => void;
+        const started = new Promise<void>((r) => { began = r; });
+        mockReceiptRead.mockImplementationOnce(() => { began(); return new Promise((r) => { release = r; }); });
+        return { started, release: (v: unknown) => release(v) };
+    }
+
+    it('a save that completes during the read stays confirmed when the older read finds nothing', async () => {
+        const key = appliedProposalKey(USER, 'race-1');
+        const read = heldRead();
+        const history = solonCardStatesForHistory(USER, [{ ref: 'race-1', proposal: ONE, restored: true }], { timeoutMs: 60_000 });
+        await read.started;
+        await beginProposalWrite(key);
+        settleProposalWrite(key, [0]);
+        markProposalApplied(key);
+        read.release({ data: [], error: null });
+        expect((await history).get('race-1')).toEqual({ state: 'confirmed' });
+        expect(isProposalApplied(key)).toBe(true);
+    });
+
+    it('a write that starts during the read is still in flight, not "nothing saved"', async () => {
+        const key = appliedProposalKey(USER, 'race-2');
+        const read = heldRead();
+        const history = solonCardStatesForHistory(USER, [{ ref: 'race-2', proposal: ONE, restored: true }], { timeoutMs: 60_000 });
+        await read.started;
+        await beginProposalWrite(key);
+        read.release({ data: [], error: null });
+        expect((await history).get('race-2')).toEqual({ state: 'in_flight' });
+    });
+
+    it('a write whose response was lost during the read is unknown, and the stale read is not reused', async () => {
+        const key = appliedProposalKey(USER, 'race-3');
+        const read = heldRead();
+        const card = { ref: 'race-3', proposal: ONE, restored: true };
+        const history = solonCardStatesForHistory(USER, [card], { timeoutMs: 60_000 });
+        await read.started;
+        await beginProposalWrite(key);
+        settleProposalWrite(key, []);
+        read.release({ data: [], error: null });
+        expect((await history).get('race-3')).toEqual({ state: 'unknown' });
+        expect(proposalAttempt(key)).not.toBeNull();
+        // The next send reads again, after the write: now the receipts can be believed.
+        expect((await solonCardStatesForHistory(USER, [card])).get('race-3')).toEqual({ state: 'unconfirmed' });
+        expect(mockReceiptRead).toHaveBeenCalledTimes(2);
+    });
+
+    it('rows an overtaken read did find still count', async () => {
+        const key = appliedProposalKey(USER, 'race-4');
+        const read = heldRead();
+        const history = solonCardStatesForHistory(USER, [{ ref: 'race-4', proposal: LOG, restored: true }], { timeoutMs: 60_000 });
+        await read.started;
+        await beginProposalWrite(key);
+        settleProposalWrite(key, []);
+        read.release({ data: [{ external_id: 'local:race-4:0' }], error: null });
+        expect((await history).get('race-4')).toEqual({ state: 'partial', items: ['saved', 'unknown'] });
+    });
+
+    it('a read with no write since is unchanged: no rows is still "not confirmed"', async () => {
+        const read = heldRead();
+        const history = solonCardStatesForHistory(USER, [{ ref: 'race-5', proposal: ONE, restored: true }], { timeoutMs: 60_000 });
+        await read.started;
+        read.release({ data: [], error: null });
+        expect((await history).get('race-5')).toEqual({ state: 'unconfirmed' });
+    });
 });

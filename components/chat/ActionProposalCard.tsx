@@ -80,9 +80,9 @@ import {
     clearProposalWrite,
     hydrateAppliedProposals,
     isProposalApplied,
-    isProposalWriteInFlight,
     markProposalApplied,
     proposalAttempt,
+    proposalStateRevision,
     settleProposalWrite,
 } from '../../lib/appliedProposals';
 import { loadPlanDayCheck, planDayView, samePlanDayView, type PlanDayCheck, type PlanDayReady, type PlanDayView } from '../../lib/planDayCard';
@@ -94,10 +94,10 @@ import { PLAN_WRITE_STALE } from '../../lib/spendPlans';
 
 import {
     cardWriteCount,
+    cardWriteStateAfterRead,
     goalContributionRequestId,
     hasProposalReceipt,
     readProposalReceipts,
-    resolveCardWriteState,
     type CardWriteState,
 } from '../../lib/solonCardPersistence';
 import { EXPIRED_CARD_TEXT, isProposalExpired, logTimestampFor } from '../../lib/proposalTiming';
@@ -506,20 +506,16 @@ function MoneyActionProposalCard({
             await hydrateAppliedProposals();
             if (!live) return;
             if (isProposalApplied(appliedKey)) { settle({ state: 'done' }); return; }
+            const revision = proposalStateRevision(appliedKey);
             const receipts = await readProposalReceipts(userId, proposalRef, proposal, { goalId: matchedGoalId });
             if (!live) return;
             if (isProposalApplied(appliedKey)) { settle({ state: 'done' }); return; }
             const total = cardWriteCount(proposal);
-            const state = resolveCardWriteState({
-                total,
-                applied: false,
-                inFlight: isProposalWriteInFlight(appliedKey),
-                attempt: proposalAttempt(appliedKey),
-                receipts,
-            });
+            // The device's state as it is now: a write may have started or settled while the read was out.
+            const { state, stale } = cardWriteStateAfterRead(appliedKey, total, receipts, revision);
             if (state.state === 'confirmed') markProposalApplied(appliedKey);
-            // Read, and nothing landed: no write is outstanding any more.
-            if (state.state === 'unconfirmed' && receipts.read) clearProposalWrite(appliedKey);
+            // Read after everything this device did, and nothing landed: no write is outstanding any more.
+            if (state.state === 'unconfirmed' && receipts.read && !stale) clearProposalWrite(appliedKey);
             const next = statusForCardState(state, total);
             if (next) settle(next);
         })();
@@ -820,9 +816,10 @@ function MoneyActionProposalCard({
             // so a committed card shows done and a partly logged one says how far it got.
             if (writeStartedRef.current) settleProposalWrite(appliedKey, next.state === 'done' ? [0] : []);
             if (next.state === 'error' && writeStartedRef.current && hasProposalReceipt(proposal)) {
+                const revision = proposalStateRevision(appliedKey);
                 const receipts = await readProposalReceipts(userId, proposalRef, proposal, { goalId: matchedGoal?.id ?? null });
                 const total = cardWriteCount(proposal);
-                const known = resolveCardWriteState({ total, applied: false, inFlight: false, attempt: proposalAttempt(appliedKey), receipts });
+                const { state: known } = cardWriteStateAfterRead(appliedKey, total, receipts, revision);
                 if (known.state === 'confirmed') next = { state: 'done' };
                 else if (known.state === 'partial') next = partlyLogged(known.items.filter((o) => o === 'saved').length, total);
             }

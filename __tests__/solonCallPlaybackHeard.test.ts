@@ -10,14 +10,17 @@ jest.mock('../lib/languageService', () => ({
 }));
 const mockFetchCalls: { body: any; signal: AbortSignal; release: () => void; fail: () => void }[] = [];
 const mockSounds: { finish: () => void; stopAsync: jest.Mock; playAsync: jest.Mock; unloadAsync: jest.Mock }[] = [];
+/** Positions (in creation order) whose native playAsync rejects. */
+const mockFailPlay = new Set<number>();
 
 jest.mock('expo-av', () => ({
     Audio: {
         setAudioModeAsync: jest.fn(async () => {}),
         Sound: {
             createAsync: jest.fn(async (_src: unknown, _init: unknown, onStatus: (s: any) => void) => {
+                const at = mockSounds.length;
                 const sound = {
-                    playAsync: jest.fn(async () => {}),
+                    playAsync: jest.fn(async () => { if (mockFailPlay.has(at)) throw new Error('native playAsync failed'); }),
                     stopAsync: jest.fn(async () => {}),
                     unloadAsync: jest.fn(async () => {}),
                 };
@@ -48,7 +51,7 @@ jest.mock('../lib/voice/types', () => ({
     commitVoiceTtsUsage: jest.fn(async () => {}),
 }));
 
-import { playVoiceTtsChunked, stopVoicePlayback, subscribeVoicePlaybackEnd } from '../lib/voice/tts';
+import { isVoicePlaybackActive, playVoiceTtsChunked, stopVoicePlayback, subscribeVoicePlaybackEnd } from '../lib/voice/tts';
 import {
     AUDIO_FAILED_NOTE, AUDIO_FAILED_UNHEARD_NOTE, INTERRUPTED_REPLY_NOTE, UNHEARD_REPLY_NOTE, createHeardReplyTracker, type ChatTurn,
 } from '../lib/voiceTurnLogic';
@@ -73,6 +76,7 @@ beforeEach(async () => {
     await flush();
     mockFetchCalls.length = 0;
     mockSounds.length = 0;
+    mockFailPlay.clear();
 });
 
 const S1 = 'Not yet, that is too much before payday.';
@@ -205,6 +209,84 @@ it('the first sentence fails to synthesize: nothing was heard and the screen get
     expect(c.errored()).toBeTruthy();
     expect(c.kept()).toBe(AUDIO_FAILED_UNHEARD_NOTE);
     c.unsub();
+});
+
+// Code review, 1 Nov (P2): the native player itself rejects playAsync.
+describe('native playback fails (playAsync rejects)', () => {
+    it('on the first sentence: nothing was heard, the screen gets the error, and everything is released', async () => {
+        mockFailPlay.add(0);
+        const c = callReply();
+        await flush();
+        mockFetchCalls[0]!.release();
+        await c.speaking;
+        await flush();
+        expect(c.errored()).toBeTruthy();
+        expect(c.kept()).toBe(AUDIO_FAILED_UNHEARD_NOTE);
+        expect(c.chunkStarts).toEqual([]);
+        expect(mockSounds[0]!.unloadAsync).toHaveBeenCalled();
+        // The second sentence's request is cut, and can never play later.
+        expect(mockFetchCalls[1]!.signal.aborted).toBe(true);
+        expect(isVoicePlaybackActive()).toBe(false);
+        // A failed first sentence owes no end-signal; a later stop adds none.
+        await stopVoicePlayback();
+        await flush();
+        expect(c.ended).not.toHaveBeenCalled();
+        expect(c.truncated).not.toHaveBeenCalled();
+        c.unsub();
+    });
+
+    it('on the second sentence: only the first is heard, the call is told, and playback ends exactly once', async () => {
+        mockFailPlay.add(1);
+        const c = callReply();
+        await flush();
+        mockFetchCalls[0]!.release();
+        await c.speaking; // resolved when the first sentence started
+        await flush();
+        mockFetchCalls[1]!.release();
+        await flush();
+        mockSounds[0]!.finish();
+        await flush();
+        expect(c.errored()).toBeNull();
+        expect(c.chunkStarts).toEqual([0]);
+        expect(c.truncated).toHaveBeenCalledTimes(1);
+        expect(c.kept()).toBe(`${S1} ${AUDIO_FAILED_NOTE}`);
+        expect(c.ended).toHaveBeenCalledTimes(1);
+        expect(mockSounds[0]!.unloadAsync).toHaveBeenCalled();
+        expect(mockSounds[1]!.unloadAsync).toHaveBeenCalled();
+        expect(isVoicePlaybackActive()).toBe(false);
+        // A later stop (the screen re-listening) owes nothing more.
+        await stopVoicePlayback();
+        await flush();
+        expect(c.ended).toHaveBeenCalledTimes(1);
+        expect(c.truncated).toHaveBeenCalledTimes(1);
+        c.unsub();
+    });
+});
+
+it('a throwing chunk listener never stops playback or its end-signal', async () => {
+    const ended = jest.fn();
+    const unsub = subscribeVoicePlaybackEnd(ended);
+    const speaking = playVoiceTtsChunked(REPLY, {
+        keepRecordingMode: true,
+        persona: 'solon',
+        onChunkStart: () => { throw new Error('listener start'); },
+        onChunkEnd: () => { throw new Error('listener end'); },
+    });
+    await flush();
+    mockFetchCalls[0]!.release();
+    await speaking;
+    await flush();
+    mockFetchCalls[1]!.release();
+    await flush();
+    mockSounds[0]!.finish();
+    await flush();
+    expect(mockSounds[1]!.playAsync).toHaveBeenCalled();
+    mockSounds[1]!.finish();
+    await flush();
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(mockSounds.every((m) => m.unloadAsync.mock.calls.length > 0)).toBe(true);
+    expect(isVoicePlaybackActive()).toBe(false);
+    unsub();
 });
 
 // DEVICE-CHECKLIST item 13 / RESPONSE.md §2: the first sentence failed while the

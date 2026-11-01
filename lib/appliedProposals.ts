@@ -44,6 +44,21 @@ export interface ProposalAttempt {
 const attempts = new Map<string, ProposalAttempt>();
 /** Writes running right now in this JS session (never persisted). */
 const inFlight = new Set<string>();
+/**
+ * Bumped whenever this device learns something about a card (a write starts,
+ * settles or is refused, or the card is applied). A receipt read started at an
+ * older revision is an older snapshot: its "no rows" cannot overrule what the
+ * device learned while it was out (code review, 1 Nov).
+ */
+const revisions = new Map<string, number>();
+function bumpRevision(key: string): void {
+    revisions.set(key, (revisions.get(key) ?? 0) + 1);
+}
+
+/** The card's revision on this device; compare before and after an await. */
+export function proposalStateRevision(key: string): number {
+    return revisions.get(key) ?? 0;
+}
 
 function cleanIndexes(v: unknown): number[] {
     if (!Array.isArray(v)) return [];
@@ -101,6 +116,7 @@ export function isProposalApplied(key: string): boolean {
 }
 
 export function markProposalApplied(key: string): void {
+    bumpRevision(key);
     applied.delete(key);
     applied.add(key);
     while (applied.size > MAX_KEPT) {
@@ -130,6 +146,7 @@ function persistAttempts(): Promise<void> {
  */
 export async function beginProposalWrite(key: string): Promise<void> {
     await hydrateAppliedProposals();
+    bumpRevision(key);
     inFlight.add(key);
     const prev = attempts.get(key);
     attempts.delete(key);
@@ -146,6 +163,7 @@ export function settleProposalWrite(key: string, saved: number[] = []): void {
     const wasInFlight = inFlight.delete(key);
     const prev = attempts.get(key);
     if (!prev && !wasInFlight) return;
+    bumpRevision(key);
     attempts.set(key, {
         at: prev?.at ?? Date.now(),
         settled: true,
@@ -159,6 +177,7 @@ export function settleProposalWrite(key: string, saved: number[] = []): void {
  * "not confirmed", with no write outstanding. Saved positions from an earlier try are kept.
  */
 export function clearProposalWrite(key: string): void {
+    bumpRevision(key);
     inFlight.delete(key);
     const prev = attempts.get(key);
     if (!prev) return;
@@ -182,5 +201,6 @@ export function __resetAppliedProposalsForTests(): void {
     applied.clear();
     attempts.clear();
     inFlight.clear();
+    revisions.clear();
     hydration = null;
 }
