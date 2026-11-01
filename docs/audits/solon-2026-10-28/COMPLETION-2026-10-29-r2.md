@@ -16,7 +16,17 @@ decision 1. **Automated quality evaluation: passed on the second run** (`673e00b
 two gates, see below). **Prompts frozen at `673e00bd`** (owner decision, 29 Oct): the evaluated
 prompt files are `atlasPrompt.ts` blob `3d32046a5c90`, `solonCharacters.ts` `1cb7d7a14df0`,
 `standingRequests.ts` `8cdbd83e76f1` (`git rev-parse <commit>:supabase/functions/_shared/<file>`);
-any change to them before release needs a third evaluation run. **Overall build: not complete.** The human ratings and device checks have not
+any change to them before release needs a third evaluation run. **Published 1 Nov 2026 at the owner's instruction, without the human ratings or device checks:** the
+candidate was merged with `origin/main` (clean merge, `7edbf94b`; prompts and server code
+byte-identical to the evaluated `673e00bd`) and `gemini-proxy` was deployed to production as **v198**
+(live files 66/66 identical to this tree; v197 was the rollback and its source is archived in
+`eval/baseline-v197.tar.gz`). `tts-stream` and `whisper-stt` were not deployed (no change). No app
+update (OTA) was published, so customers get the character voices and safer answers now, and the
+log/goal cards only after an app update. Gates on the merge: tsc 0, `test:release` 25/25, full Jest
+37,930 passed with 5 known failing suites plus `auditStorage` (already failing on `origin/main`: its
+2,500-character window no longer reaches `clearStrategicAuditStorage()` after main's sign-out fix;
+the 36,000-transaction speed test missed its 1 s limit by 16 ms under load and passes alone).
+**Overall build: not complete.** The human ratings and device checks have not
 run; they need two people and a device (one request at the end). **Ready for release: no.**
 Nothing is pushed, merged, deployed or published. Paid calls: the two owner-authorized evaluation
 runs only (379 calls each, ≈ US$2.10 each); no TTS call.
