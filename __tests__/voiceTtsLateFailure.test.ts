@@ -7,8 +7,19 @@ jest.mock('../lib/languageService', () => ({
     captureLanguageRequest: async () => ({ code: 'en', accountId: null, revision: 0 }),
     assertLanguageRequestCurrent: jest.fn(),
 }));
-// The pipeline is faked below, so no sound is ever created.
-jest.mock('expo-av', () => ({ Audio: { setAudioModeAsync: jest.fn(async () => {}), Sound: { createAsync: jest.fn() } } }));
+const mockSounds: { stopAsync: jest.Mock; unloadAsync: jest.Mock }[] = [];
+jest.mock('expo-av', () => ({
+    Audio: {
+        setAudioModeAsync: jest.fn(async () => {}),
+        Sound: {
+            createAsync: jest.fn(async () => {
+                const sound = { playAsync: jest.fn(async () => {}), stopAsync: jest.fn(async () => {}), unloadAsync: jest.fn(async () => {}) };
+                mockSounds.push(sound);
+                return { sound };
+            }),
+        },
+    },
+}));
 jest.mock('expo-file-system/legacy', () => ({
     cacheDirectory: 'cache/',
     EncodingType: { Base64: 'base64' },
@@ -18,7 +29,10 @@ jest.mock('expo-file-system/legacy', () => ({
 }));
 jest.mock('../lib/voice/ttsPipeline', () => ({
     ...jest.requireActual('../lib/voice/ttsPipeline'),
-    runChunkedPlayback: jest.fn(async (chunks: string[], _player: unknown, hooks: any) => {
+    // The real player loads and starts the first sentence, then something fails while it is still loaded.
+    runChunkedPlayback: jest.fn(async (chunks: string[], player: any, hooks: any) => {
+        const first = await player.preload(0, chunks[0]);
+        await player.play(first);
         hooks.onFirstPlaying();
         hooks.onChunkStart(0, chunks[0]);
         hooks.onChunkEnd(0);
@@ -39,6 +53,10 @@ import { isVoicePlaybackActive, playVoiceTtsChunked, stopVoicePlayback, subscrib
 
 const flush = async () => { for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r)); };
 
+beforeAll(() => {
+    (globalThis as any).fetch = jest.fn(async () => ({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }));
+});
+
 it('a failure after the first sentence played: caller resolved once, truncation reported once, playback ends once', async () => {
     const ended = jest.fn();
     const truncated = jest.fn();
@@ -49,6 +67,10 @@ it('a failure after the first sentence played: caller resolved once, truncation 
     expect(truncated).toHaveBeenCalledTimes(1);
     expect(truncated).toHaveBeenCalledWith({ truncated: true, spokenChunks: 1, totalChunks: 2 });
     expect(ended).toHaveBeenCalledTimes(1);
+    // The sentence that was still loaded is stopped and released, not left registered.
+    expect(mockSounds).toHaveLength(1);
+    expect(mockSounds[0]!.stopAsync).toHaveBeenCalled();
+    expect(mockSounds[0]!.unloadAsync).toHaveBeenCalled();
     expect(isVoicePlaybackActive()).toBe(false);
     // A later stop owes nothing more.
     await stopVoicePlayback();

@@ -1,8 +1,10 @@
 /**
  * Solon action cards need their own capability (review, 29 Oct, findings 3 and 4).
  *
- * Every shipped build (2.3.3 @f981086b, release/2.3.5-journey, origin/main on
- * 29 Oct) sends the full Atlas proposal caps on a Solon text turn. Those builds
+ * Every shipped build (2.3.3 @f981086b, release/2.3.5-journey, and the last OTAs
+ * before Solon cards merged: iOS 2.3.5 @ef43442e, Android 2.3.5 @b5a7e788) sends
+ * the full Atlas proposal caps on a Solon text turn. These are pinned commits, not
+ * origin/main: main has carried proposal.solon.v1 since #199 (1 Nov). Those builds
  * drop an unconfirmed Solon card on reopen while the saved text still says to
  * confirm it, so a server deploy must not start giving them Solon cards. Only a
  * build that declares proposal.solon.v1 gets them; Solon on Roast me never does,
@@ -18,7 +20,7 @@ import { SOLON_PROPOSALS_CAP } from '../supabase/functions/_shared/clientCaps';
 const { SOLON_TEXT_CAPS } = require('../scripts/bench/solon-final-eval.cjs') as { SOLON_TEXT_CAPS: string[] };
 const clientCapsFor = (_t: { persona: 'solon' }) => SOLON_TEXT_CAPS;
 
-/** lib/gemini_v2.ts ATLAS_CLIENT_CAPS on the shipped refs (identical on all three), minus the memory constants Solon drops. */
+/** lib/gemini_v2.ts ATLAS_CLIENT_CAPS on the shipped refs (identical on all four), minus the memory constants Solon drops. */
 const SHIPPED_SOLON_CAPS = [
     'envelope.v1', 'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint', 'places.v1', 'verdict.v1',
     'proposal.log_transaction', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.update_budget', 'proposal.create_goal',
@@ -38,7 +40,7 @@ const fin = (t: AtlasTurnInput, text: string) => JSON.parse(finalizeAtlasRespons
 
 describe('Solon proposals are gated on proposal.solon.v1', () => {
     it('the pinned shipped caps match what the shipped refs really send (when the refs are present)', () => {
-        for (const ref of ['origin/main', 'origin/release/2.3.5-journey', 'f981086b']) {
+        for (const ref of ['ef43442e', 'b5a7e788', 'origin/release/2.3.5-journey', 'f981086b']) {
             let src: string;
             try {
                 src = execFileSync('git', ['show', `${ref}:lib/gemini_v2.ts`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
