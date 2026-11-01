@@ -23,7 +23,10 @@
 //                       plan's finite count), and a companion whose subscription
 //                       is gone belongs to a bill the user deleted or cancelled.
 //                       Any other row reserves, unless an active subscription of
-//                       the same name exists (a proven shadow).
+//                       the same name AND amount exists (a proven shadow). The
+//                       same name at another amount is reserved too, and listed
+//                       (code review 2026-10-31: a second "Netflix" at £15.99
+//                       next to a £10.99 subscription is not proven to be it).
 //   obligations         The user's own bills. A bill with a sinking-fund pot is
 //                       reserved NET of that pot: transfer_to_pot already took the
 //                       pot's money out of the spendable wallet, so holding the
@@ -37,12 +40,24 @@
 //                       standard engine's payday / horizon end); a dated bill on
 //                       that day still belongs to the next window (review R1).
 //
+// A planned expense still tagged with another currency than the home one (a
+// currency switch converts obligations and pots, not planned rows) is converted
+// with the fetched rate like a recurring row, and unresolved without one.
+//
 // A non-subscription row that is an exact copy of an active subscription (same
 // name, same amount, same cadence or due within a few days) is dropped: the same
 // bill entered twice. A row that only shares a name is kept — not proven. A
 // dropped obligation's sinking-fund pot is NOT dropped with it: the pot funds the
 // surviving subscription (`subscriptionFunding`), whose occurrences then share the
 // one pot allocation with every other bill (review R3).
+//
+// Between the user's own tables (budget review 2026-10-30, finding 2) only an
+// exact copy is one bill: the same name, amount and cadence, due within a few
+// days. The obligation is kept (it carries the pot link), then the recurring
+// row, then the planned one-off. Nothing links these tables to each other, so a
+// near match proves nothing (code review 2026-10-31, finding 1): "Insurance" and
+// "Car insurance", £50 each on the same day, can be two policies. Such pairs are
+// both reserved and listed in `possibleDuplicates` for the user to check.
 //
 // Incomplete data (review R2): a required bill that cannot be converted to the home
 // currency is unknown, not £0. loadCommitmentInventory rejects with
@@ -64,6 +79,8 @@
 // recurring rows keep an honest tag (Convert skips tagged rows), so a foreign one
 // is converted.
 
+import { roundMoney } from '../constants/Currencies';
+import { NAME_SEPARATOR } from './nameSeparators';
 import { isEstimatedCashflow, pendingCashflows, type PlannedCashflow } from './plannedCashflows';
 import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
 
@@ -111,6 +128,7 @@ export interface CommitmentOccurrence {
 export type CommitmentExclusionReason =
     | 'subscription_companion'
     | 'duplicate_of_subscription'
+    | 'duplicate_commitment'
     | 'inactive'
     | 'not_pending'
     | 'needs_exchange_rate'
@@ -127,6 +145,12 @@ export interface CommitmentInventory {
      */
     subscriptionFunding?: Record<string, string>;
     excluded: { id: string; reason: CommitmentExclusionReason }[];
+    /**
+     * Pairs that look alike (same amount and cadence, one name inside the other)
+     * but are not proven to be one bill. Both stay reserved; callers list them for
+     * the user to check. The kept-first copy comes first.
+     */
+    possibleDuplicates?: { ids: [string, string] }[];
 }
 
 /** The subscriptions columns the inventory reads on top of the engine's own. */
@@ -231,14 +255,20 @@ function nextOccurrence(due: Date, cadence: CommitmentCadence, billingDay: numbe
 
 // ─── Normalising ─────────────────────────────────────────────────────────────
 
-/** Exact name key: case, spacing and surrounding punctuation only. */
+// Letters of every script are part of a name (lib/nameSeparators).
+const NAME_EDGE = new RegExp(`^${NAME_SEPARATOR}+|${NAME_SEPARATOR}+$`, 'g');
+const NAME_SPLIT = new RegExp(`${NAME_SEPARATOR}+`);
+
+/** Exact name key: case, spacing and surrounding punctuation only. A name that
+ *  is nothing but symbols ("🏠") is its own key, so its copies are still found. */
 export function commitmentKey(name: string | null | undefined): string {
-    return String(name ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '').trim();
+    const spaced = String(name ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+    return spaced.replace(NAME_EDGE, '').trim() || spaced;
 }
 
 /** Every frequency spelling the tables hold → one cadence; unknown = one payment. */
 export function normalizeCadence(value: string | null | undefined, fallback: CommitmentCadence): CommitmentCadence {
-    const v = String(value ?? '').toLowerCase().replace(/[\s-]+/g, '_');
+    const v = String(value ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
     if (!v) return fallback;
     if (v === 'weekly') return 'weekly';
     if (v === 'biweekly' || v === 'fortnightly' || v === 'bi_weekly') return 'biweekly';
@@ -265,7 +295,7 @@ function convert(
     if (!c || c === homeCurrency.toUpperCase()) return amount;
     const rate = rates.get(c);
     if (rate == null || !Number.isFinite(rate) || rate <= 0) return null;
-    return Math.round(amount * rate * 100) / 100;
+    return roundMoney(amount * rate, homeCurrency.toUpperCase());
 }
 
 /** Foreign currencies the inventory (and, for the plan path, subscriptions) needs a rate for. */
@@ -277,6 +307,7 @@ export function foreignCurrencies(
     const home = homeCurrency.toUpperCase();
     const codes = [
         ...sources.recurring.map(r => r.currency_code),
+        ...sources.planned.filter(p => p.direction === 'expense').map(p => p.currency_code),
         ...subscriptions.map(s => s.currency_code),
     ];
     return [...new Set(codes.map(c => c?.toUpperCase()).filter((c): c is string => !!c && c !== home))];
@@ -333,17 +364,55 @@ export function subscriptionCommitments(
 
 // ─── Reconciliation ──────────────────────────────────────────────────────────
 
-function duplicatedSubscription(c: Commitment, subs: readonly Commitment[]): Commitment | undefined {
-    const key = commitmentKey(c.name);
-    if (!key) return undefined;
-    return subs.find(s => {
-        if (commitmentKey(s.name) !== key || Math.abs(s.amount - c.amount) >= 0.01) return false;
-        if (c.cadence !== 'once') return c.cadence === s.cadence;
-        const a = parseDay(c.nextDue);
-        const b = parseDay(s.nextDue);
-        return !!a && !!b && Math.abs(dayGap(a, b)) <= DUPLICATE_DATE_TOLERANCE_DAYS;
-    });
+/** The same to half a penny, without float noise: £40.00 and £40.01 differ, £40 and £40.004 do not. */
+const sameAmount = (a: number, b: number) => Math.abs(a - b) < 0.005 - 1e-9;
+
+const dueWithinTolerance = (c: Commitment, s: Commitment) => {
+    const a = parseDay(c.nextDue);
+    const b = parseDay(s.nextDue);
+    return !!a && !!b && Math.abs(dayGap(a, b)) <= DUPLICATE_DATE_TOLERANCE_DAYS;
+};
+
+/** Every word of the shorter name is in the longer one ("Rent" / "Rent (flat)"). */
+function namesOverlap(a: string, b: string): boolean {
+    const wa = commitmentKey(a).split(NAME_SPLIT).filter(Boolean);
+    const wb = commitmentKey(b).split(NAME_SPLIT).filter(Boolean);
+    if (wa.length === 0 || wb.length === 0) return false;
+    const [short, long] = wa.length <= wb.length ? [wa, new Set(wb)] : [wb, new Set(wa)];
+    return short.every(w => long.has(w));
 }
+
+/** Same name, same amount, and the same cadence (or, for a one-off, due within a few days). */
+function isSameBill(c: Commitment, s: Commitment): boolean {
+    const key = commitmentKey(c.name);
+    if (!key || commitmentKey(s.name) !== key || !sameAmount(s.amount, c.amount)) return false;
+    if (c.cadence !== 'once' && s.cadence !== 'once') return c.cadence === s.cadence;
+    return dueWithinTolerance(c, s);
+}
+
+/** Across the user's own tables only an exact copy is one bill: the same name,
+ *  amount and cadence, due within a few days. */
+function isExactCopy(c: Commitment, s: Commitment): boolean {
+    return isSameBill(c, s) && dueWithinTolerance(c, s);
+}
+
+/** Alike but unproven: the same amount and cadence, one name inside the other
+ *  ("Insurance" / "Car insurance"), or the same name on another day or at
+ *  another amount. */
+function looksAlike(c: Commitment, s: Commitment): boolean {
+    const key = commitmentKey(c.name);
+    return (!!key && key === commitmentKey(s.name))
+        || (c.cadence === s.cadence && sameAmount(s.amount, c.amount) && namesOverlap(c.name, s.name));
+}
+
+function duplicatedSubscription(c: Commitment, subs: readonly Commitment[]): Commitment | undefined {
+    return subs.find(s => isSameBill(c, s));
+}
+
+/** Which of two copies of one bill survives: the user's own bill first. */
+const SOURCE_PRIORITY: Record<CommitmentSource, number> = {
+    subscription: 0, obligation: 1, recurring_payment: 2, planned_cashflow: 3,
+};
 
 /**
  * Pure: the four tables → one reconciled list of non-subscription commitments.
@@ -361,14 +430,22 @@ export function reconcileCommitments(
     // Every active subscription in its own currency, converted where we can: a
     // duplicate is judged against what the user actually pays.
     const activeSubs = subscriptionCommitments(subscriptions, home, rates).commitments;
-    const activeSubKeys = new Set<string>();
-    for (const s of subscriptions) {
-        if (s.is_active === false || s.is_sample === true) continue;
+    // Name key → the amounts its active subscriptions charge (home currency;
+    // null = not comparable: no rate, or a finished plan).
+    const activeSubAmounts = new Map<string, (number | null)[]>();
+    const activeById = new Map(activeSubs.map(c => [c.id, c.amount]));
+    subscriptions.forEach((s, index) => {
+        if (s.is_active === false || s.is_sample === true) return;
+        // A subscription with no usable date is never reserved (see
+        // subscriptionCommitments), so it must not shadow a dated manual copy of
+        // itself: the bill would then be in neither list.
+        if (!parseDay(s.next_billing_date)) return;
+        const amount = activeById.get(subscriptionCommitmentId(s, index)) ?? null;
         for (const n of [s.merchant, s.name]) {
             const k = commitmentKey(n);
-            if (k) activeSubKeys.add(k);
+            if (k) activeSubAmounts.set(k, [...(activeSubAmounts.get(k) ?? []), amount]);
         }
-    }
+    });
 
     const candidates: Commitment[] = [];
 
@@ -379,14 +456,17 @@ export function reconcileCommitments(
             excluded.push({ id, reason: 'subscription_companion' });
             continue;
         }
-        if (activeSubKeys.has(commitmentKey(r.name))) {
+        const shadowAmounts = activeSubAmounts.get(commitmentKey(r.name));
+        const raw = Math.abs(Number(r.amount));
+        const due = parseDay(r.next_due_date);
+        const amount = Number.isFinite(raw) && raw > 0 ? convert(raw, r.currency_code, home, rates) : null;
+        // A shadow at the subscription's amount, or one whose amount cannot be
+        // compared (unreadable, or no rate), is the subscription's own row.
+        if (shadowAmounts && (amount == null || shadowAmounts.some(a => a == null || sameAmount(a, amount)))) {
             excluded.push({ id, reason: 'subscription_companion' });
             continue;
         }
-        const raw = Math.abs(Number(r.amount));
-        const due = parseDay(r.next_due_date);
         if (!Number.isFinite(raw) || raw <= 0 || !due) { excluded.push({ id, reason: 'invalid' }); continue; }
-        const amount = convert(raw, r.currency_code, home, rates);
         if (amount == null) { excluded.push({ id, reason: 'needs_exchange_rate' }); continue; }
         candidates.push({
             id, source: 'recurring_payment', name: String(r.name ?? '').trim(), amount,
@@ -408,14 +488,20 @@ export function reconcileCommitments(
         });
     }
 
-    const pending = new Set(pendingCashflows(sources.planned, home, opts.now).map(p => p.id));
+    // Pending is judged on status and date only. A row still tagged with another
+    // currency (a currency switch converts obligations and pots, not planned rows)
+    // is converted like a recurring row, or unresolved without a rate: it used to
+    // be dropped as not pending, so the bill was reserved nowhere.
+    const pending = new Set(pendingCashflows(sources.planned.map(p => ({ ...p, currency_code: home })), home, opts.now).map(p => p.id));
     for (const p of sources.planned) {
         if (p.direction !== 'expense') continue;
         const id = `planned_cashflow:${p.id}`;
         if (!pending.has(p.id)) { excluded.push({ id, reason: 'not_pending' }); continue; }
-        const amount = Math.abs(Number(p.amount));
+        const raw = Math.abs(Number(p.amount));
         const due = parseDay(p.due_date);
-        if (!Number.isFinite(amount) || amount <= 0 || !due) { excluded.push({ id, reason: 'invalid' }); continue; }
+        if (!Number.isFinite(raw) || raw <= 0 || !due) { excluded.push({ id, reason: 'invalid' }); continue; }
+        const amount = convert(raw, p.currency_code, home, rates);
+        if (amount == null) { excluded.push({ id, reason: 'needs_exchange_rate' }); continue; }
         candidates.push({
             id, source: 'planned_cashflow', name: String(p.label ?? '').trim(), amount,
             cadence: 'once', nextDue: isoDay(due), billingDay: due.getDate(),
@@ -424,15 +510,45 @@ export function reconcileCommitments(
         });
     }
 
-    const commitments: Commitment[] = [];
+    const survivors: Commitment[] = [];
     const subscriptionFunding: Record<string, string> = {};
     for (const c of candidates) {
         const same = duplicatedSubscription(c, activeSubs);
-        if (!same) { commitments.push(c); continue; }
+        if (!same) { survivors.push(c); continue; }
         excluded.push({ id: c.id, reason: 'duplicate_of_subscription' });
         // The same bill: its pot now funds the subscription that survives. A second
         // duplicate naming another pot cannot be told apart, so the first link stays.
         if (c.fundingPotId && !subscriptionFunding[same.id]) subscriptionFunding[same.id] = c.fundingPotId;
+    }
+
+    // One bill in two of the user's own tables (see the header): keep the
+    // higher-priority copy of an exact copy, in the original list order.
+    const dropped = new Set<string>();
+    const byPriority = survivors.map((c, order) => ({ c, order }))
+        .sort((a, b) => SOURCE_PRIORITY[a.c.source] - SOURCE_PRIORITY[b.c.source] || a.order - b.order);
+    for (let i = 0; i < byPriority.length; i++) {
+        const keep = byPriority[i].c;
+        if (dropped.has(keep.id)) continue;
+        for (let j = i + 1; j < byPriority.length; j++) {
+            const other = byPriority[j].c;
+            if (dropped.has(other.id) || other.source === keep.source || !isExactCopy(other, keep)) continue;
+            dropped.add(other.id);
+            excluded.push({ id: other.id, reason: 'duplicate_commitment' });
+        }
+    }
+    const commitments = survivors.filter(c => !dropped.has(c.id));
+
+    // Alike but unproven, across tables and against the subscriptions: both stay.
+    const possibleDuplicates: { ids: [string, string] }[] = [];
+    const reserved = [...activeSubs, ...commitments.map((c, order) => ({ c, order }))
+        .sort((a, b) => SOURCE_PRIORITY[a.c.source] - SOURCE_PRIORITY[b.c.source] || a.order - b.order)
+        .map(x => x.c)];
+    for (let i = 0; i < reserved.length; i++) {
+        for (let j = i + 1; j < reserved.length; j++) {
+            const [a, b] = [reserved[i], reserved[j]];
+            if (a.source === b.source || !looksAlike(a, b)) continue;
+            possibleDuplicates.push({ ids: [a.id, b.id] });
+        }
     }
 
     // Pot balances follow the home currency like obligations (see the header).
@@ -442,7 +558,7 @@ export function reconcileCommitments(
         if (Number.isFinite(locked) && locked > 0) funding[pot.id] = locked;
     }
 
-    return { commitments, funding, subscriptionFunding, excluded };
+    return { commitments, funding, subscriptionFunding, excluded, possibleDuplicates };
 }
 
 // ─── Allocation ──────────────────────────────────────────────────────────────
@@ -465,7 +581,10 @@ export interface FundableOccurrence {
 export function allocatePotFunding<T extends FundableOccurrence>(
     items: readonly T[],
     funding: Readonly<Record<string, number>>,
+    /** Rounds in this currency's minor unit (OMR keeps its third decimal). */
+    homeCurrency = 'GBP',
 ): T[] {
+    const round = (n: number) => roundMoney(n, homeCurrency.toUpperCase());
     const out = items.map(o => ({ ...o }));
     const left: Record<string, number> = { ...funding };
     const byDue = out.map((o, order) => ({ o, order }))
@@ -475,9 +594,9 @@ export function allocatePotFunding<T extends FundableOccurrence>(
         const available = left[occ.potId] ?? 0;
         if (available <= 0) continue;
         const cover = Math.min(available, occ.amount);
-        left[occ.potId] = Math.round((available - cover) * 100) / 100;
-        occ.funded = Math.round((occ.funded + cover) * 100) / 100;
-        occ.amount = Math.round((occ.amount - cover) * 100) / 100;
+        left[occ.potId] = round(available - cover);
+        occ.funded = round(occ.funded + cover);
+        occ.amount = round(occ.amount - cover);
     }
     return out;
 }
@@ -538,8 +657,9 @@ export function commitmentOccurrences(
     funding: Readonly<Record<string, number>>,
     from: Date,
     untilExclusive: Date,
+    homeCurrency?: string,
 ): CommitmentOccurrence[] {
-    return allocatePotFunding(rawCommitmentOccurrences(commitments, from, untilExclusive), funding)
+    return allocatePotFunding(rawCommitmentOccurrences(commitments, from, untilExclusive), funding, homeCurrency)
         .filter(o => o.amount > 0)
         .map(({ potId: _p, ...occ }) => occ);
 }

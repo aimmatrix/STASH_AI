@@ -13,6 +13,7 @@
  *   lib/budgetCategories.ts
  *   lib/currencyBidi.ts
  *   lib/i18n/translationStore (stub: identity, site is English-only)
+ *   lib/nameSeparators.ts
  *   lib/scoreBands.ts
  *   lib/spendingAudit.ts
  *   lib/statementAnalysis.ts
@@ -298,7 +299,7 @@ function canonicalizeBudgetCategory(name) {
     if (!trimmed)
         return 'Other';
     const lower = trimmed.toLowerCase();
-    const exact = CANONICAL_BY_LOWER[lower];
+    const exact = Object.prototype.hasOwnProperty.call(CANONICAL_BY_LOWER, lower) ? CANONICAL_BY_LOWER[lower] : undefined;
     if (exact)
         return exact;
     for (const [pattern, canonical] of KEYWORD_RULES) {
@@ -311,7 +312,8 @@ function canonicalizeTransactionCategory(name) {
     const trimmed = String(name !== null && name !== void 0 ? name : '').trim();
     if (!trimmed)
         return 'Other';
-    const exact = CANONICAL_BY_LOWER[trimmed.toLowerCase()];
+    const exact = Object.prototype.hasOwnProperty.call(CANONICAL_BY_LOWER, trimmed.toLowerCase())
+        ? CANONICAL_BY_LOWER[trimmed.toLowerCase()] : undefined;
     if (exact)
         return exact;
     const lower = trimmed.toLowerCase().replace(/[_-]+/g, ' ');
@@ -398,6 +400,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
 // Identity: the site is English-only, where the app's translateUiString(text) returns text.
 exports.translateUiString = function translateUiString(text) { return text; };
 },
+"lib/nameSeparators": function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.NAME_SEPARATOR = void 0;
+exports.NAME_SEPARATOR = '(?:[\\s!-/:-@[-`{-~\\u00a0-\\u00bf\\u2000-\\u2bff\\ufe0f\\u200d]|[\\ud800-\\udbff][\\udc00-\\udfff])';
+},
 "lib/scoreBands": function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -455,9 +463,11 @@ function pillarColor(pillarScore) {
 "lib/spendingAudit": function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BUILD_CONFIDENCE_LABELS = exports.BUILD_FROM_SPENDING_NOTES = void 0;
+exports.BUILD_CONFIDENCE_LABELS = exports.BUILD_FROM_SPENDING_NOTES = exports.transactionMerchantKey = void 0;
 exports.bucketForCategory = bucketForCategory;
 exports.committedMonthlyByCategory = committedMonthlyByCategory;
+exports.commitmentCategoryFromName = commitmentCategoryFromName;
+exports.moneyText = moneyText;
 exports.budgetObligationFloors = budgetObligationFloors;
 exports.auditSpending = auditSpending;
 exports.fillBuildNote = fillBuildNote;
@@ -469,6 +479,7 @@ const Currencies_1 = require("../constants/Currencies");
 const budgetCategories_1 = require("./budgetCategories");
 const transactionFilters_1 = require("./transactionFilters");
 const subscriptionMath_1 = require("./subscriptionMath");
+const nameSeparators_1 = require("./nameSeparators");
 const NEEDS_CATEGORIES = ['Housing', 'Bills', 'Transport', 'Health', 'Food'];
 const SAVINGS_CATEGORIES = ['Savings'];
 function bucketForCategory(category) {
@@ -499,26 +510,43 @@ function committedMonthlyByCategory(subs, homeCurrency) {
         const category = (0, budgetCategories_1.canonicalizeTransactionCategory)(sub.category || 'Subscriptions');
         if (category === 'Savings')
             continue;
-        out[category] = Math.round((((_d = out[category]) !== null && _d !== void 0 ? _d : 0) + monthly) * 100) / 100;
+        out[category] = (0, Currencies_1.roundMoney)(((_d = out[category]) !== null && _d !== void 0 ? _d : 0) + monthly, homeCurrency);
     }
     return out;
 }
 const ESSENTIAL_FIXED_CATEGORIES = new Set(['Housing', 'Bills', 'Health']);
+function commitmentCategoryFromName(name) {
+    const text = name !== null && name !== void 0 ? name : '';
+    if (/\b(car|van|vehicle|bike|scooter|equipment|tools?|tv|television)\b/i.test(text))
+        return 'Bills';
+    if (/\b(rent|mortgage)\b/i.test(text))
+        return 'Housing';
+    return (0, budgetCategories_1.canonicalizeBudgetCategory)(text) === 'Housing'
+        && /\b(rents?|rental|housing|home|property|board|accommodation|landlord|lettings?|lodging)\b/i.test(text)
+        ? 'Housing' : 'Bills';
+}
+function moneyText(amount, currencyCode) {
+    const rounded = (0, Currencies_1.roundMoney)(amount, currencyCode);
+    if (Number.isInteger(rounded))
+        return rounded.toLocaleString();
+    const digits = (0, Currencies_1.currencyFractionDigits)(currencyCode);
+    return rounded.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
 function budgetObligationFloors(rows) {
-    var _a;
     const floors = { Housing: 0, Bills: 0 };
     for (const row of rows) {
         if (!Number.isFinite(row.amount) || row.amount < 0)
             throw new Error('Invalid obligation amount');
-        const category = (0, budgetCategories_1.canonicalizeBudgetCategory)((_a = row.name) !== null && _a !== void 0 ? _a : '') === 'Housing' ? 'Housing' : 'Bills';
-        floors[category] += row.amount;
+        floors[commitmentCategoryFromName(row.name)] += row.amount;
     }
     return floors;
 }
 const INCOME_CATEGORY_RE = /\b(income|salary|wage|payroll|pay cheque|paycheck|benefit|pension income)\b/i;
 const isExpense = (t) => t.type !== 'transfer' && t.type !== 'income' &&
     (0, transactionFilters_1.isCountableSpend)(t);
-const merchantKey = (t) => { var _a, _b; return String((_b = (_a = t.merchant) !== null && _a !== void 0 ? _a : t.description) !== null && _b !== void 0 ? _b : '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+const MERCHANT_SEPARATORS = new RegExp(`${nameSeparators_1.NAME_SEPARATOR}+`, 'g');
+const merchantKey = (t) => String(t.merchant || t.description || '').toLowerCase().replace(MERCHANT_SEPARATORS, ' ').trim();
+exports.transactionMerchantKey = merchantKey;
 const matchingExpenseCategory = (t, expenseMerchantKeys) => {
     const key = merchantKey(t);
     if (!key)
@@ -548,9 +576,18 @@ const isIncome = (t) => t.type !== 'transfer' && t.type !== 'expense' &&
     (0, transactionFilters_1.isCountableIncome)(t);
 const monthKey = (iso) => {
     const m = /^(\d{4})-(\d{2})/.exec(iso !== null && iso !== void 0 ? iso : '');
-    return m ? `${m[1]}-${m[2]}` : 'unknown';
+    if (!m)
+        return 'unknown';
+    if (/[+-](?!00:?00$)\d\d:?\d\d$/.test(iso)) {
+        const d = new Date(iso);
+        if (Number.isFinite(d.getTime()))
+            return d.toISOString().slice(0, 7);
+    }
+    return `${m[1]}-${m[2]}`;
 };
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const minOf = (values) => values.reduce((m, n) => (n < m ? n : m), Infinity);
+const maxOf = (values) => values.reduce((m, n) => (n > m ? n : m), -Infinity);
 const median = (values) => {
     if (values.length === 0)
         return 0;
@@ -570,10 +607,22 @@ const MIN_FIRST_MONTH_DAYS = 10;
 const SPIKE_MIN_MONTHS = 2;
 const SPIKE_SHARE = 0.8;
 const SPIKE_TYPICAL_MULTIPLE = 3;
+const CONFIRM_BEFORE_ANNUALIZING = new Set(['Housing']);
+const ASK_ABOUT_SPIKES = new Set(['Housing', 'Bills']);
+const STALE_AFTER_DAYS = 45;
+const REGULAR_INCOME_SHARE = 0.75;
+const REGULAR_INCOME_MEDIAN_SHARE = 0.8;
 const daysInUtcMonth = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
 function auditSpending(transactions, opts = {}) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z, _0, _1, _2, _3;
+    const seenIds = new Set();
     const txns = (Array.isArray(transactions) ? transactions : []).filter((t) => {
+        if (t.id != null) {
+            const id = String(t.id);
+            if (seenIds.has(id))
+                return false;
+            seenIds.add(id);
+        }
         if (!Number.isFinite(Number(t.amount)) || t.exclude_from_budget === true ||
             (0, transactionFilters_1.isForeignLinkedTxn)(t, opts.currencyCode))
             return false;
@@ -584,16 +633,24 @@ function auditSpending(transactions, opts = {}) {
         const end = opts.analysisEnd ? new Date(opts.analysisEnd).getTime() : null;
         return (start === null || when >= start) && (end === null || when <= end);
     });
-    const expenses = txns.filter(isExpense);
+    const allExpenses = txns.filter(isExpense);
+    const chargeIds = opts.commitmentChargeIds;
+    const isCommitmentCharge = (t) => !!chargeIds && !!t.id && chargeIds.has(t.id);
+    const expenses = allExpenses.filter((t) => !isCommitmentCharge(t));
     const expenseMerchantKeys = new Set();
     const oneOffMerchantKeys = new Set();
-    for (const t of expenses) {
+    const commitmentChargeMax = new Map();
+    for (const t of allExpenses) {
         const key = merchantKey(t);
         if (!key)
             continue;
         const category = (0, budgetCategories_1.canonicalizeTransactionCategory)(t.category || 'Other');
         expenseMerchantKeys.add(`${category}:${key}`);
-        if (t.is_one_off === true)
+        if (isCommitmentCharge(t)) {
+            const payee = `${category}:${key}`;
+            commitmentChargeMax.set(payee, Math.max((_a = commitmentChargeMax.get(payee)) !== null && _a !== void 0 ? _a : 0, Math.abs(Number(t.amount) || 0)));
+        }
+        else if (t.is_one_off === true)
             oneOffMerchantKeys.add(`${category}:${key}`);
     }
     const refunds = txns.filter((t) => isLikelyRefund(t, expenseMerchantKeys));
@@ -605,6 +662,7 @@ function auditSpending(transactions, opts = {}) {
     const oneOffTotals = new Map();
     const spendMonthKeys = new Set();
     const regularEntries = [];
+    const entriesByPayee = new Map();
     const addMonthly = (target, category, key, delta) => {
         var _a;
         let months = target.get(category);
@@ -620,7 +678,7 @@ function auditSpending(transactions, opts = {}) {
         if (amount <= 0)
             continue;
         if (t.is_one_off === true) {
-            oneOffTotals.set(category, ((_a = oneOffTotals.get(category)) !== null && _a !== void 0 ? _a : 0) + amount);
+            oneOffTotals.set(category, ((_b = oneOffTotals.get(category)) !== null && _b !== void 0 ? _b : 0) + amount);
             continue;
         }
         const key = monthKey(t.created_at);
@@ -628,26 +686,38 @@ function auditSpending(transactions, opts = {}) {
             continue;
         addMonthly(byCategoryMonth, category, key, amount);
         spendMonthKeys.add(key);
-        regularEntries.push({ id: regularEntries.length, category, amount, left: amount, key, time: new Date(t.created_at).getTime(), row: t });
+        const entry = { id: regularEntries.length, category, amount, left: amount, key, time: new Date(t.created_at).getTime(), merchant: merchantKey(t), row: t };
+        regularEntries.push(entry);
+        if (entry.merchant) {
+            const payee = `${category}:${entry.merchant}`;
+            const list = entriesByPayee.get(payee);
+            if (list)
+                list.push(entry);
+            else
+                entriesByPayee.set(payee, [entry]);
+        }
     }
     const orderedRefunds = [...refunds].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
     for (const t of orderedRefunds) {
         const canonical = (0, budgetCategories_1.canonicalizeTransactionCategory)(t.category || 'Other');
         const category = canonical === 'Other'
-            ? (_b = matchingExpenseCategory(t, expenseMerchantKeys)) !== null && _b !== void 0 ? _b : canonical
+            ? (_c = matchingExpenseCategory(t, expenseMerchantKeys)) !== null && _c !== void 0 ? _c : canonical
             : canonical;
         const amount = Math.abs(Number(t.amount) || 0);
         const key = merchantKey(t);
+        const billCharge = key ? commitmentChargeMax.get(`${category}:${key}`) : undefined;
+        if (billCharge !== undefined && amount <= billCharge * 1.05 + 1e-9)
+            continue;
         if (key && oneOffMerchantKeys.has(`${category}:${key}`)) {
-            oneOffTotals.set(category, Math.max(0, ((_c = oneOffTotals.get(category)) !== null && _c !== void 0 ? _c : 0) - amount));
+            oneOffTotals.set(category, Math.max(0, ((_d = oneOffTotals.get(category)) !== null && _d !== void 0 ? _d : 0) - amount));
         }
         else {
             let unallocated = amount;
             if (key) {
                 const refundTime = new Date(t.created_at).getTime();
-                const purchases = regularEntries
-                    .filter((e) => e.category === category && e.left > 0 && e.time <= refundTime && merchantKey(e.row) === key)
-                    .sort((a, b) => b.time - a.time);
+                const purchases = ((_e = entriesByPayee.get(`${category}:${key}`)) !== null && _e !== void 0 ? _e : [])
+                    .filter((e) => e.left > 0 && e.time <= refundTime)
+                    .sort((a, b) => b.time - a.time || b.id - a.id);
                 const apply = (purchase) => {
                     var _a;
                     const take = Math.min(purchase.left, unallocated);
@@ -656,7 +726,7 @@ function auditSpending(transactions, opts = {}) {
                     purchase.left -= take;
                     unallocated -= take;
                 };
-                const minorUnit = 1 / (0, Currencies_1.currencyMinorUnitFactor)((_d = opts.currencyCode) !== null && _d !== void 0 ? _d : 'GBP');
+                const minorUnit = 1 / (0, Currencies_1.currencyMinorUnitFactor)((_f = opts.currencyCode) !== null && _f !== void 0 ? _f : 'GBP');
                 const exact = purchases.find((e) => Math.abs(e.left - unallocated) <= minorUnit + 1e-9);
                 if (exact) {
                     apply(exact);
@@ -683,7 +753,7 @@ function auditSpending(transactions, opts = {}) {
         for (const e of regularEntries) {
             if (e.left <= 0.005)
                 continue;
-            const merchant = merchantKey(e.row);
+            const merchant = e.merchant;
             if (!merchant)
                 continue;
             const payee = `${e.category}:${merchant}`;
@@ -692,7 +762,7 @@ function auditSpending(transactions, opts = {}) {
                 months = new Map();
                 perPayee.set(payee, months);
             }
-            const cell = (_e = months.get(e.key)) !== null && _e !== void 0 ? _e : { count: 0, amount: 0 };
+            const cell = (_g = months.get(e.key)) !== null && _g !== void 0 ? _g : { count: 0, amount: 0 };
             cell.count += 1;
             cell.amount += e.left;
             months.set(e.key, cell);
@@ -719,7 +789,7 @@ function auditSpending(transactions, opts = {}) {
         const observedTimes = txns
             .map((t) => new Date(t.created_at).getTime())
             .filter((n) => Number.isFinite(n));
-        const firstObserved = observedTimes.length > 0 ? new Date(Math.min(...observedTimes)) : analysisEnd;
+        const firstObserved = observedTimes.length > 0 ? new Date(minOf(observedTimes)) : analysisEnd;
         const start = configuredStart && Number.isFinite(configuredStart.getTime())
             ? configuredStart
             : firstObserved;
@@ -732,7 +802,7 @@ function auditSpending(transactions, opts = {}) {
             cursor.setUTCMonth(cursor.getUTCMonth() + 1);
         }
         const regularTimes = regularEntries.map((e) => new Date(e.row.created_at).getTime());
-        const firstRegular = regularTimes.length > 0 ? Math.min(...regularTimes) : null;
+        const firstRegular = regularTimes.length > 0 ? minOf(regularTimes) : null;
         trackedStart = firstRegular !== null && firstRegular > start.getTime()
             ? new Date(firstRegular)
             : start;
@@ -753,6 +823,13 @@ function auditSpending(transactions, opts = {}) {
     }
     const completeMonthSet = new Set(completeMonthKeys);
     const baselineMonthSet = new Set(baselineMonthKeys);
+    const recordMonthSet = new Set(txns.filter((t) => (isExpense(t) && !isCommitmentCharge(t)) || isIncome(t)).map((t) => monthKey(t.created_at)));
+    const expenseMonthSet = new Set(expenses.map((t) => monthKey(t.created_at)));
+    const sampleMonthKeys = baselineMonthKeys.filter((key) => expenseMonthSet.has(key));
+    const lastRecordTime = expenses.reduce((latest, t) => Math.max(latest, new Date(t.created_at).getTime()), -Infinity);
+    const lastRecordAt = Number.isFinite(lastRecordTime) ? new Date(lastRecordTime).toISOString() : null;
+    const stale = !!analysisEnd && (lastRecordAt === null
+        || analysisEnd.getTime() - lastRecordTime > STALE_AFTER_DAYS * 86400000);
     const currentRegularCount = currentMonthKey
         ? expenses.filter((t) => t.is_one_off !== true && monthKey(t.created_at) === currentMonthKey).length
         : 0;
@@ -767,6 +844,8 @@ function auditSpending(transactions, opts = {}) {
         ? clamp(daysInUtcMonth(analysisEnd) / Math.max(1, currentObservedDays), 1, MAX_PARTIAL_SCALE)
         : 1;
     const movedEntries = new Set();
+    const provisionalByCategory = new Map();
+    const provisionalCharges = [];
     if (useCalendarBaselines) {
         const sampledKeys = (key) => (baselineMonthKeys.length > 0
             ? baselineMonthSet.has(key) || (usedPartialMonth && key === currentMonthKey)
@@ -791,7 +870,7 @@ function auditSpending(transactions, opts = {}) {
                 monthsWithSpend.set(e.category, new Set([e.key]));
         }
         for (const [category, entries] of perCategory) {
-            if (((_g = (_f = monthsWithSpend.get(category)) === null || _f === void 0 ? void 0 : _f.size) !== null && _g !== void 0 ? _g : 0) >= SPIKE_MIN_MONTHS)
+            if (((_j = (_h = monthsWithSpend.get(category)) === null || _h === void 0 ? void 0 : _h.size) !== null && _j !== void 0 ? _j : 0) >= SPIKE_MIN_MONTHS)
                 continue;
             const total = entries.reduce((s, e) => s + e.left, 0);
             const biggest = entries.reduce((a, b) => (b.left > a.left ? b : a));
@@ -800,7 +879,7 @@ function auditSpending(transactions, opts = {}) {
             const months = byCategoryMonth.get(category);
             if (!months)
                 continue;
-            months.set(biggest.key, Math.max(0, ((_h = months.get(biggest.key)) !== null && _h !== void 0 ? _h : 0) - biggest.left));
+            months.set(biggest.key, Math.max(0, ((_k = months.get(biggest.key)) !== null && _k !== void 0 ? _k : 0) - biggest.left));
             let unrefunded = biggest.left;
             const merchant = merchantKey(biggest.row);
             if (merchant) {
@@ -811,12 +890,27 @@ function auditSpending(transactions, opts = {}) {
                         continue;
                     const take = Math.min(refund.amount, unrefunded);
                     const refundMonths = refundsByCategoryMonth.get(category);
-                    refundMonths === null || refundMonths === void 0 ? void 0 : refundMonths.set(refund.month, Math.max(0, ((_j = refundMonths.get(refund.month)) !== null && _j !== void 0 ? _j : 0) - take));
+                    refundMonths === null || refundMonths === void 0 ? void 0 : refundMonths.set(refund.month, Math.max(0, ((_l = refundMonths.get(refund.month)) !== null && _l !== void 0 ? _l : 0) - take));
                     refund.amount -= take;
                     unrefunded -= take;
                 }
             }
-            oneOffTotals.set(category, ((_k = oneOffTotals.get(category)) !== null && _k !== void 0 ? _k : 0) + unrefunded);
+            const keepMonthly = CONFIRM_BEFORE_ANNUALIZING.has(category);
+            if (keepMonthly) {
+                provisionalByCategory.set(category, ((_m = provisionalByCategory.get(category)) !== null && _m !== void 0 ? _m : 0) + unrefunded);
+            }
+            else {
+                oneOffTotals.set(category, ((_o = oneOffTotals.get(category)) !== null && _o !== void 0 ? _o : 0) + unrefunded);
+            }
+            if (ASK_ABOUT_SPIKES.has(category) && unrefunded > 0) {
+                provisionalCharges.push({
+                    category,
+                    name: String(biggest.row.merchant || biggest.row.description || '').trim(),
+                    amount: unrefunded,
+                    date: biggest.row.created_at,
+                    treatment: keepMonthly ? 'monthly' : 'spread',
+                });
+            }
             movedEntries.add(biggest.row);
         }
         spendMonthKeys.clear();
@@ -830,14 +924,15 @@ function auditSpending(transactions, opts = {}) {
         .map((t) => new Date(t.created_at).getTime())
         .filter((n) => Number.isFinite(n));
     const spanDays = expenseDates.length > 0
-        ? (Math.max(...expenseDates) - Math.min(...expenseDates)) / 86400000
+        ? (maxOf(expenseDates) - minOf(expenseDates)) / 86400000
         : 0;
     const durationMonths = Math.max(1, Math.round(spanDays / 30.44));
     const monthsCovered = useCalendarBaselines
-        ? Math.max(1, baselineMonthKeys.length + (usedPartialMonth ? 1 : 0))
+        ? Math.max(1, sampleMonthKeys.length + (usedPartialMonth ? 1 : 0))
         : durationMonths;
     let income = Math.max(0, Number(opts.monthlyIncome) || 0);
     let incomeWasEstimated = false;
+    let incomeBasis = { source: income > 0 ? 'profile' : 'none', monthsWithIncome: 0, observedMonths: 0, unknownMonths: 0 };
     if (income <= 0) {
         const incomeByMonth = new Map();
         for (const t of txns.filter((row) => isIncome(row) && !refundRows.has(row))) {
@@ -848,12 +943,36 @@ function auditSpending(transactions, opts = {}) {
                 continue;
             if (!useCalendarBaselines && currentMonthKey && key === currentMonthKey)
                 continue;
-            incomeByMonth.set(key, ((_l = incomeByMonth.get(key)) !== null && _l !== void 0 ? _l : 0) + Math.abs(Number(t.amount) || 0));
+            incomeByMonth.set(key, ((_p = incomeByMonth.get(key)) !== null && _p !== void 0 ? _p : 0) + Math.abs(Number(t.amount) || 0));
         }
         const incomeMonths = [...incomeByMonth.values()].filter((n) => n > 0);
-        if (incomeMonths.length >= 2) {
+        if (useCalendarBaselines) {
+            const firstRecordMonth = [...recordMonthSet].filter((k) => k !== 'unknown').sort()[0];
+            const incomeWindow = completeMonthKeys.filter((k) => !firstRecordMonth || k >= firstRecordMonth);
+            const observed = incomeWindow.filter((k) => recordMonthSet.has(k));
+            incomeBasis = {
+                source: 'none',
+                monthsWithIncome: incomeMonths.length,
+                observedMonths: observed.length,
+                unknownMonths: incomeWindow.length - observed.length,
+            };
+            if (incomeMonths.length >= 2) {
+                incomeWasEstimated = true;
+                const average = incomeMonths.reduce((s, n) => s + n, 0) / Math.max(1, observed.length);
+                if (incomeMonths.length >= observed.length * REGULAR_INCOME_SHARE && median(incomeMonths) >= average * REGULAR_INCOME_MEDIAN_SHARE) {
+                    income = median(incomeMonths);
+                    incomeBasis.source = 'history';
+                }
+                else {
+                    income = average;
+                    incomeBasis.source = 'history_irregular';
+                }
+            }
+        }
+        else if (incomeMonths.length >= 2) {
             income = median(incomeMonths);
             incomeWasEstimated = true;
+            incomeBasis = { source: 'history', monthsWithIncome: incomeMonths.length, observedMonths: incomeMonths.length, unknownMonths: 0 };
         }
     }
     const oneOffWindowMonths = useCalendarBaselines
@@ -864,17 +983,18 @@ function auditSpending(transactions, opts = {}) {
         ...byCategoryMonth.keys(),
         ...oneOffTotals.keys(),
         ...refundsByCategoryMonth.keys(),
+        ...provisionalByCategory.keys(),
     ]);
     const byCategory = [];
     for (const category of categories) {
-        const monthMap = (_m = byCategoryMonth.get(category)) !== null && _m !== void 0 ? _m : new Map();
-        const refundMonthMap = (_o = refundsByCategoryMonth.get(category)) !== null && _o !== void 0 ? _o : new Map();
+        const monthMap = (_q = byCategoryMonth.get(category)) !== null && _q !== void 0 ? _q : new Map();
+        const refundMonthMap = (_r = refundsByCategoryMonth.get(category)) !== null && _r !== void 0 ? _r : new Map();
         let regularAverage = 0;
         let sampleMonths = 0;
-        if (useCalendarBaselines && baselineMonthKeys.length > 0) {
-            const nets = baselineMonthKeys.map((key) => { var _a, _b; return ((_a = monthMap.get(key)) !== null && _a !== void 0 ? _a : 0) - ((_b = refundMonthMap.get(key)) !== null && _b !== void 0 ? _b : 0); });
+        if (useCalendarBaselines && sampleMonthKeys.length > 0) {
+            const nets = sampleMonthKeys.map((key) => { var _a, _b; return ((_a = monthMap.get(key)) !== null && _a !== void 0 ? _a : 0) - ((_b = refundMonthMap.get(key)) !== null && _b !== void 0 ? _b : 0); });
             if (usedPartialMonth && currentMonthKey) {
-                nets.push(((_p = monthMap.get(currentMonthKey)) !== null && _p !== void 0 ? _p : 0) - ((_q = refundMonthMap.get(currentMonthKey)) !== null && _q !== void 0 ? _q : 0));
+                nets.push(((_s = monthMap.get(currentMonthKey)) !== null && _s !== void 0 ? _s : 0) - ((_t = refundMonthMap.get(currentMonthKey)) !== null && _t !== void 0 ? _t : 0));
             }
             for (let i = nets.length - 1; i >= 1; i--) {
                 if (nets[i] < 0) {
@@ -893,14 +1013,14 @@ function auditSpending(transactions, opts = {}) {
                 if (usedPartialMonth && currentMonthKey && i === nets.length - 1) {
                     return scaleMonth(net, currentMonthKey, currentScale);
                 }
-                return firstMonth && i === 0 ? scaleMonth(net, firstMonth.key, firstMonth.scale) : net;
+                return firstMonth && sampleMonthKeys[i] === firstMonth.key ? scaleMonth(net, firstMonth.key, firstMonth.scale) : net;
             });
             regularAverage = robustMonthly(samples);
             sampleMonths = samples.length;
         }
         else if (usedPartialMonth && currentMonthKey && analysisEnd) {
-            const current = ((_r = monthMap.get(currentMonthKey)) !== null && _r !== void 0 ? _r : 0) - ((_s = refundMonthMap.get(currentMonthKey)) !== null && _s !== void 0 ? _s : 0);
-            const face = Math.min(Math.max(0, current), (_u = (_t = recurringByCategoryMonth.get(category)) === null || _t === void 0 ? void 0 : _t.get(currentMonthKey)) !== null && _u !== void 0 ? _u : 0);
+            const current = ((_u = monthMap.get(currentMonthKey)) !== null && _u !== void 0 ? _u : 0) - ((_v = refundMonthMap.get(currentMonthKey)) !== null && _v !== void 0 ? _v : 0);
+            const face = Math.min(Math.max(0, current), (_x = (_w = recurringByCategoryMonth.get(category)) === null || _w === void 0 ? void 0 : _w.get(currentMonthKey)) !== null && _x !== void 0 ? _x : 0);
             regularAverage = face + (current - face) * currentScale;
             sampleMonths = 1;
         }
@@ -915,12 +1035,12 @@ function auditSpending(transactions, opts = {}) {
             sampleMonths = monthsCovered;
         }
         regularAverage = Math.max(0, regularAverage);
-        const oneOffTotal = (_v = oneOffTotals.get(category)) !== null && _v !== void 0 ? _v : 0;
+        const oneOffTotal = (_y = oneOffTotals.get(category)) !== null && _y !== void 0 ? _y : 0;
         const oneOffReserve = bucketForCategory(category) === 'needs'
             ? oneOffTotal / Math.max(12, oneOffWindowMonths)
             : 0;
         oneOffMonthlyReserve += oneOffReserve;
-        const monthlyAvg = regularAverage + oneOffReserve;
+        const monthlyAvg = regularAverage + oneOffReserve + ((_z = provisionalByCategory.get(category)) !== null && _z !== void 0 ? _z : 0);
         if (monthlyAvg <= 0)
             continue;
         byCategory.push({
@@ -931,7 +1051,7 @@ function auditSpending(transactions, opts = {}) {
             sampleMonths,
         });
     }
-    byCategory.sort((a, b) => b.monthlyAvg - a.monthlyAvg);
+    byCategory.sort((a, b) => b.monthlyAvg - a.monthlyAvg || a.category.localeCompare(b.category));
     const completeSpendMonths = useCalendarBaselines
         ? [...spendMonthKeys].filter((key) => baselineMonthSet.has(key)).length
         : spendMonthKeys.size;
@@ -946,9 +1066,21 @@ function auditSpending(transactions, opts = {}) {
     const confidenceMonths = useCalendarBaselines
         ? completeSpendMonths + (usedPartialMonth ? 1 : 0)
         : durationMonths;
-    const confidence = confidenceMonths >= 3 && confidenceTransactions >= 24
+    const coverage = useCalendarBaselines
+        ? {
+            windowMonths: baselineMonthKeys.length,
+            observedMonths: sampleMonthKeys.length,
+            unknownMonths: baselineMonthKeys.length - sampleMonthKeys.length,
+            lastRecordAt,
+            stale,
+        }
+        : undefined;
+    const wellCovered = !coverage || coverage.windowMonths === 0
+        || coverage.observedMonths >= coverage.windowMonths * 0.75;
+    const recent = !coverage || !coverage.stale;
+    const confidence = recent && wellCovered && confidenceMonths >= 3 && confidenceTransactions >= 24
         ? 'high'
-        : (confidenceMonths >= 2 && confidenceTransactions >= 12) || usedPartialMonth
+        : recent && ((confidenceMonths >= 2 && confidenceTransactions >= 12) || usedPartialMonth)
             ? 'medium'
             : 'low';
     const hasSufficientData = confidence !== 'low';
@@ -957,7 +1089,7 @@ function auditSpending(transactions, opts = {}) {
         buckets[c.bucket] += c.monthlyAvg;
     const totalMonthlySpend = buckets.needs + buckets.wants;
     const savingsRate = income > 0 ? clamp((income - totalMonthlySpend) / income, -1, 1) : 0;
-    const subscriptionsMonthly = (_x = (_w = byCategory.find((c) => c.category === 'Subscriptions')) === null || _w === void 0 ? void 0 : _w.monthlyAvg) !== null && _x !== void 0 ? _x : 0;
+    const subscriptionsMonthly = (_1 = (_0 = byCategory.find((c) => c.category === 'Subscriptions')) === null || _0 === void 0 ? void 0 : _0.monthlyAvg) !== null && _1 !== void 0 ? _1 : 0;
     const recurringMonthly = byCategory
         .filter((c) => c.category === 'Subscriptions' || c.bucket === 'needs')
         .reduce((sum, c) => sum + c.monthlyAvg, 0);
@@ -980,9 +1112,9 @@ function auditSpending(transactions, opts = {}) {
             });
         }
     }
-    const sym = (_y = opts.currencySymbol) !== null && _y !== void 0 ? _y : '';
-    const ccy = (_z = opts.currencyCode) !== null && _z !== void 0 ? _z : 'GBP';
-    const fmt = (n) => `${sym}${(0, Currencies_1.roundMoney)(Math.max(0, n), ccy).toLocaleString()}`;
+    const sym = (_2 = opts.currencySymbol) !== null && _2 !== void 0 ? _2 : '';
+    const ccy = (_3 = opts.currencyCode) !== null && _3 !== void 0 ? _3 : 'GBP';
+    const fmt = (n) => `${sym}${moneyText(Math.max(0, n), ccy)}`;
     const insights = [];
     if (byCategory.length > 0) {
         const top = byCategory[0];
@@ -1022,7 +1154,10 @@ function auditSpending(transactions, opts = {}) {
         oneOffMonthlyReserve,
         flags,
         insights,
-        hasData: expenses.length > 0,
+        hasData: allExpenses.length > 0,
+        ...(coverage ? { coverage } : {}),
+        incomeBasis,
+        provisionalCharges,
     };
 }
 exports.BUILD_FROM_SPENDING_NOTES = {
@@ -1047,6 +1182,8 @@ exports.BUILD_FROM_SPENDING_NOTES = {
     raisedToMatchSpend: '{category} goes up from {from} to {to} to match what you actually spend.',
     keptLimits: 'Kept the limits you set.',
     goalGap: 'Your dated goals need {amount} a month more than this savings allocation; review their amounts or dates.',
+    deepCut: 'To fund your goals and savings, {category} drops by {pct}% ({from} \u2192 {to}). If that is not realistic, move a goal date or lower a target.',
+    savingsAim: 'Saving {pct}% is a starting aim, not a rule. Set your own Savings limit to change it.',
 };
 exports.BUILD_CONFIDENCE_LABELS = {
     high: 'high confidence',
@@ -1063,7 +1200,7 @@ function fillBuildNote(parts, translate = (s) => s) {
     }).join(' ');
 }
 function buildBudgetFromAudit(audit, opts = {}) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u;
     const sym = (_a = opts.currencySymbol) !== null && _a !== void 0 ? _a : '';
     const ccy = (_b = opts.currencyCode) !== null && _b !== void 0 ? _b : 'GBP';
     const minorFactor = (0, Currencies_1.currencyMinorUnitFactor)(ccy);
@@ -1074,15 +1211,28 @@ function buildBudgetFromAudit(audit, opts = {}) {
         const canonical = (0, budgetCategories_1.canonicalizeBudgetCategory)(category);
         current[canonical] = ((_d = current[canonical]) !== null && _d !== void 0 ? _d : 0) + Math.max(0, Number(amount) || 0);
     }
+    const committed = {};
+    for (const [category, amount] of Object.entries((_e = opts.committedMonthly) !== null && _e !== void 0 ? _e : {})) {
+        const floor = Math.max(0, Number(amount) || 0);
+        const canonical = (0, budgetCategories_1.canonicalizeBudgetCategory)(category);
+        if (floor <= 0 || canonical === 'Savings')
+            continue;
+        committed[canonical] = ((_f = committed[canonical]) !== null && _f !== void 0 ? _f : 0) + floor;
+    }
     const proposed = new Map();
     for (const c of audit.byCategory)
         proposed.set(c.category, Math.max(0, c.monthlyAvg));
+    if (opts.commitmentsSeparateFromSpending) {
+        for (const [category, amount] of Object.entries(committed)) {
+            proposed.set(category, ((_g = proposed.get(category)) !== null && _g !== void 0 ? _g : 0) + amount);
+        }
+    }
     const tracked = new Map(proposed);
     const proposedBefore = (category) => { var _a; return (_a = proposed.get(category)) !== null && _a !== void 0 ? _a : 0; };
     for (const category of ESSENTIAL_FIXED_CATEGORIES) {
-        const saved = (_e = current[category]) !== null && _e !== void 0 ? _e : 0;
+        const saved = (_h = current[category]) !== null && _h !== void 0 ? _h : 0;
         if (saved > 0)
-            proposed.set(category, Math.max(saved, (_f = proposed.get(category)) !== null && _f !== void 0 ? _f : 0));
+            proposed.set(category, Math.max(saved, (_j = proposed.get(category)) !== null && _j !== void 0 ? _j : 0));
     }
     if (audit.confidence === 'low') {
         for (const [category, saved] of Object.entries(current)) {
@@ -1105,23 +1255,15 @@ function buildBudgetFromAudit(audit, opts = {}) {
     }
     const billsFloor = Math.max(0, Number(opts.monthlyBillsNeed) || 0);
     if (billsFloor > 0)
-        proposed.set('Bills', Math.max(billsFloor, (_g = proposed.get('Bills')) !== null && _g !== void 0 ? _g : 0));
+        proposed.set('Bills', Math.max(billsFloor, (_k = proposed.get('Bills')) !== null && _k !== void 0 ? _k : 0));
     for (const category of ['Housing', 'Bills']) {
-        const floor = Number((_h = opts.monthlyObligationFloors) === null || _h === void 0 ? void 0 : _h[category]);
+        const floor = Number((_l = opts.monthlyObligationFloors) === null || _l === void 0 ? void 0 : _l[category]);
         if (Number.isFinite(floor) && floor > 0) {
-            proposed.set(category, Math.max(floor, (_j = proposed.get(category)) !== null && _j !== void 0 ? _j : 0));
+            proposed.set(category, Math.max(floor, (_m = proposed.get(category)) !== null && _m !== void 0 ? _m : 0));
         }
     }
-    const committed = {};
-    for (const [category, amount] of Object.entries((_k = opts.committedMonthly) !== null && _k !== void 0 ? _k : {})) {
-        const floor = Math.max(0, Number(amount) || 0);
-        const canonical = (0, budgetCategories_1.canonicalizeBudgetCategory)(category);
-        if (floor <= 0 || canonical === 'Savings')
-            continue;
-        committed[canonical] = ((_l = committed[canonical]) !== null && _l !== void 0 ? _l : 0) + floor;
-    }
     for (const [category, floor] of Object.entries(committed)) {
-        proposed.set(category, Math.max(floor, (_m = proposed.get(category)) !== null && _m !== void 0 ? _m : 0));
+        proposed.set(category, Math.max(floor, (_o = proposed.get(category)) !== null && _o !== void 0 ? _o : 0));
     }
     const needsCats = [];
     const wantsCats = [];
@@ -1139,27 +1281,25 @@ function buildBudgetFromAudit(audit, opts = {}) {
     }
     let needsTotal = needsCats.reduce((s, c) => s + c.monthlyAvg, 0);
     const observedWants = wantsCats.reduce((s, c) => s + c.monthlyAvg, 0);
-    const observedSavings = Math.max(audit.buckets.savings, (_o = current.Savings) !== null && _o !== void 0 ? _o : 0);
+    const observedSavings = Math.max(audit.buckets.savings, (_p = current.Savings) !== null && _p !== void 0 ? _p : 0);
     let wantsTotal = observedWants;
     let savingsTotal = observedSavings;
     let trimmed = 0;
     let savingsTarget = 0;
-    const needsFlex = needsCats.map((c) => {
-        var _a, _b;
-        return (ESSENTIAL_FIXED_CATEGORIES.has(c.category)
-            ? 0
-            : Math.max(0, c.monthlyAvg - Math.max((_a = tracked.get(c.category)) !== null && _a !== void 0 ? _a : 0, (_b = committed[c.category]) !== null && _b !== void 0 ? _b : 0)));
-    });
-    const needsFlexTotal = needsFlex.reduce((s, n) => s + n, 0);
+    let aimDrivesSavings = false;
+    let deepCut = null;
+    const aimPct = ((_q = current.Savings) !== null && _q !== void 0 ? _q : 0) > 0 ? 0 : clamp(Number((_r = opts.savingsAimPct) !== null && _r !== void 0 ? _r : SAVINGS_FLOOR_PCT) || 0, 0, 0.9);
     if (income > 0) {
-        const remainingAfterNeeds = Math.max(0, income - (needsTotal - needsFlexTotal));
+        const remainingAfterNeeds = Math.max(0, income - needsTotal);
         const goalNeed = Math.max(0, Number(opts.monthlyGoalsNeed) || 0);
-        savingsTarget = Math.min(Math.max(income * SAVINGS_FLOOR_PCT, goalNeed, observedSavings), remainingAfterNeeds);
+        savingsTarget = Math.min(Math.max(income * aimPct, goalNeed, observedSavings), remainingAfterNeeds);
+        aimDrivesSavings = income * aimPct > Math.max(goalNeed, observedSavings) && savingsTarget > 0;
         const promisedSavings = Math.min(Math.max(goalNeed, observedSavings), remainingAfterNeeds);
         const wantsFlex = wantsCats.map((c) => { var _a; return Math.max(0, c.monthlyAvg - ((_a = committed[c.category]) !== null && _a !== void 0 ? _a : 0)); });
-        const spendAboveHardNeeds = needsFlexTotal + observedWants;
-        const mustCut = Math.max(0, spendAboveHardNeeds + promisedSavings - remainingAfterNeeds);
-        const wantedCut = Math.max(0, spendAboveHardNeeds + savingsTarget - remainingAfterNeeds);
+        const incomeCut = Math.max(0, observedWants - remainingAfterNeeds);
+        const mustCut = Math.max(0, observedWants + promisedSavings - remainingAfterNeeds);
+        const wantedCut = Math.max(0, observedWants + savingsTarget - remainingAfterNeeds);
+        const before = new Map(wantsCats.map((c) => [c.category, c.monthlyAvg]));
         const trimPool = (pool, amount) => {
             const total = pool.reduce((s, p) => s + p.share, 0);
             const take = Math.min(Math.max(0, amount), total);
@@ -1172,21 +1312,27 @@ function buildBudgetFromAudit(audit, opts = {}) {
                 var _a, _b;
                 return Math.min(wantsFlex[i], Math.max(0, ((_a = tracked.get(c.category)) !== null && _a !== void 0 ? _a : 0) - ((_b = committed[c.category]) !== null && _b !== void 0 ? _b : 0)));
             });
-            const unlogged = [
-                ...needsCats.map((c, i) => ({ c, share: needsFlex[i] })),
-                ...wantsCats.map((c, i) => ({ c, share: wantsFlex[i] - wantsLogged[i] })),
-            ];
+            const unlogged = wantsCats.map((c, i) => ({ c, share: wantsFlex[i] - wantsLogged[i] }));
             const fromUnlogged = trimPool(unlogged, mustCut);
             const loggedTotal = wantsLogged.reduce((s, n) => s + n, 0);
             const fromLogged = trimPool(wantsCats.map((c, i) => ({ c, share: wantsLogged[i] })), Math.min(wantedCut - fromUnlogged, Math.max(mustCut - fromUnlogged, loggedTotal * MAX_GRADUAL_CUT_PCT)));
             trimmed = fromUnlogged + fromLogged;
         }
         else {
-            const flexibleTotal = needsFlexTotal + wantsFlex.reduce((s, n) => s + n, 0);
-            trimmed = trimPool([
-                ...needsCats.map((c, i) => ({ c, share: needsFlex[i] })),
-                ...wantsCats.map((c, i) => ({ c, share: wantsFlex[i] })),
-            ], Math.min(wantedCut, Math.max(mustCut, flexibleTotal * MAX_GRADUAL_CUT_PCT)));
+            const flexibleTotal = wantsFlex.reduce((s, n) => s + n, 0);
+            trimmed = trimPool(wantsCats.map((c, i) => ({ c, share: wantsFlex[i] })), Math.min(wantedCut, Math.max(mustCut, flexibleTotal * MAX_GRADUAL_CUT_PCT)));
+        }
+        if (trimmed - incomeCut > 0.5) {
+            const goalShare = clamp((trimmed - incomeCut) / trimmed, 0, 1);
+            for (const c of wantsCats) {
+                const original = (_s = before.get(c.category)) !== null && _s !== void 0 ? _s : 0;
+                const from = original - (original - c.monthlyAvg) * (1 - goalShare);
+                if (from <= 0 || from - c.monthlyAvg <= from * MAX_GRADUAL_CUT_PCT + 1 / minorFactor + 1e-9)
+                    continue;
+                if (!deepCut || (from - c.monthlyAvg) / from > (deepCut.from - deepCut.to) / deepCut.from) {
+                    deepCut = { category: c.category, from, to: c.monthlyAvg };
+                }
+            }
         }
         needsTotal = needsCats.reduce((s, c) => s + c.monthlyAvg, 0);
         wantsTotal = wantsCats.reduce((s, c) => s + c.monthlyAvg, 0);
@@ -1233,7 +1379,7 @@ function buildBudgetFromAudit(audit, opts = {}) {
     const savingsBreakdown = savingsTotal > 0 ? [{ category: 'Savings', amount: savingsTotal }] : [];
     const denom = income > 0 ? income : needsTotal + wantsTotal + savingsTotal || 1;
     const pct = (n) => Math.round((n / denom) * 100);
-    const fmt = (n) => `${sym}${money(n).toLocaleString()}`;
+    const fmt = (n) => `${sym}${moneyText(money(n), ccy)}`;
     const N = exports.BUILD_FROM_SPENDING_NOTES;
     const parts = [{
             text: audit.monthsCovered === 1 ? N.builtFromOneMonth : N.builtFromMonths,
@@ -1244,7 +1390,7 @@ function buildBudgetFromAudit(audit, opts = {}) {
     const leftOver = income > 0 ? money(income - needsTotal - wantsTotal - savingsTotal) : 0;
     const finalLine = new Map();
     for (const line of [...needsBreakdown, ...wantsBreakdown]) {
-        finalLine.set(line.category, ((_p = finalLine.get(line.category)) !== null && _p !== void 0 ? _p : 0) + line.amount);
+        finalLine.set(line.category, ((_t = finalLine.get(line.category)) !== null && _t !== void 0 ? _t : 0) + line.amount);
     }
     const raises = Object.entries(current)
         .filter(([category, saved]) => category !== 'Savings' && saved > 0)
@@ -1297,9 +1443,21 @@ function buildBudgetFromAudit(audit, opts = {}) {
             if (savingsTotal + 0.5 < savingsTarget) {
                 parts.push({ text: N.firstStep, tokens: { '{amount}': fmt(savingsTarget) } });
             }
+            if (aimDrivesSavings)
+                parts.push({ text: N.savingsAim, tokens: { '{pct}': String(Math.round(aimPct * 100)) } });
+            if (deepCut) {
+                const cut = deepCut;
+                parts.push({
+                    text: N.deepCut,
+                    tokens: { '{pct}': String(Math.round(((cut.from - cut.to) / cut.from) * 100)), '{from}': fmt(cut.from), '{to}': fmt(cut.to) },
+                    sourceTokens: { '{category}': cut.category },
+                });
+            }
         }
         else {
-            if (hasSavedPlan && !changeNote)
+            const savedSavings = (_u = current.Savings) !== null && _u !== void 0 ? _u : 0;
+            const savingsKept = savedSavings <= 0 || Math.abs(savingsTotal - savedSavings) < 0.5;
+            if (hasSavedPlan && !changeNote && savingsKept)
                 parts.push({ text: N.keptLimits });
             parts.push({ text: N.fits, tokens: { '{amount}': fmt(savingsTotal), '{pct}': String(pct(savingsTotal)) } });
             if (leftOver >= 1)

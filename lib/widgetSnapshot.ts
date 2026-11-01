@@ -42,14 +42,27 @@ const BALANCE_HIDDEN_KEY = 'balance_hidden';
 const STALENESS_TOUCH_MS = 6 * 3600_000;
 let lastContentKey: string | null = null;
 let lastWriteAt = 0;
-/** Last successful inputs — lets refreshWidgetSnapshot() re-derive without a
- *  dashboard fetch (the balance-hidden toggle needs the widget to follow the
- *  eye NOW, not on the next derivation — audit B2). */
+/** The newest calculation's inputs: set when writeWidgetSnapshot is CALLED, not
+ *  when its build finishes, so an older build that finishes late can never make
+ *  its inputs current again. refreshWidgetSnapshot() re-derives from these
+ *  without a dashboard fetch (the balance-hidden toggle needs the widget to
+ *  follow the eye NOW, not on the next derivation — audit B2). */
 let lastInputs: WidgetSnapshotInputs | null = null;
 /** Bumped by clearWidgetSnapshot: an in-flight write that started before a
  *  sign-out must not land after the wipe and resurrect the previous account's
  *  figures (audit R6). */
 let writeGeneration = 0;
+// Ordering (weekly safe-to-spend re-review of 82a45baa). Only a new calculation
+// (writeWidgetSnapshot) changes lastInputs; a refresh (the eye, privacy, language,
+// colour, a change in what is withheld) rebuilds lastInputs and never picks a figure.
+// Every build, of either kind, takes the next latestBuild number before its first
+// await, and only the newest build commits: it started last, so it built the newest
+// calculation under the newest state. Anything older is dropped, never retried.
+let latestBuild = 0;
+/** Whether the App Group may still hold a spendable figure: unknown (so true) at
+ *  launch, since an earlier session may have written today's; false once this
+ *  session has committed the unavailable state or wiped the snapshot. */
+let nativeMayShowFigure = true;
 // The reload signal must fire at least once per app launch even when content
 // is unchanged — after an app/extension update or device reboot, WidgetKit
 // may hold a timeline built by the OLD binary, and skipping the reload along
@@ -101,8 +114,28 @@ export function setWidgetAccessUnavailable(userId: string | null): void {
     void refreshWidgetSnapshot();
 }
 
+// Weekly safe-to-spend review R2: the dashboard's last pass could not read or convert
+// a required bill (hooks/useDashboardData, lib/billsUnresolvedMarker), so every figure
+// computed before then reserves nothing for it. Set even when there is no cached
+// dashboard to show "Allowance unavailable" over; only a complete pass clears it.
+let billsUnresolvedUserId: string | null = null;
+export function setWidgetBillsUnresolved(userId: string, unresolved: boolean): void {
+    if (unresolved ? billsUnresolvedUserId === userId : billsUnresolvedUserId !== userId) return;
+    billsUnresolvedUserId = unresolved ? userId : null;
+    void refreshWidgetSnapshot();
+}
+
+/** Something the app knows right now says the widget must not show money: for the
+ *  newest calculation's account, or for any account when there is none yet. */
+function widgetWithheld(): boolean {
+    if (lastInputs) return applyHeroOverride(lastInputs).heroUnavailable === true;
+    return accessUnavailableUserId != null || billsUnresolvedUserId != null
+        || (heroOverride != null && 'unavailable' in heroOverride.figure);
+}
+
 function applyHeroOverride(inputs: WidgetSnapshotInputs): WidgetSnapshotInputs {
     if (accessUnavailableUserId && accessUnavailableUserId === inputs.userId) return { ...inputs, heroUnavailable: true };
+    if (billsUnresolvedUserId && billsUnresolvedUserId === inputs.userId) return { ...inputs, heroUnavailable: true };
     if (!heroOverride || heroOverride.userId !== inputs.userId) return inputs;
     if ('unavailable' in heroOverride.figure) return { ...inputs, heroUnavailable: true };
     // A runway is not stretch mode: the hero shows its "of £X/day" caption. A runway or
@@ -211,6 +244,52 @@ export function pickNextBill(
     };
 }
 
+/** Every label the Swift views draw, in the app-selected language. */
+function widgetChromeLabels(wk: Pick<WeeklySafeToSpend, 'left'> | null): Record<string, string> {
+    return {
+        labelLeftToday: translateUiString(wk ? (wk.left < 0 ? 'Over this week' : 'Left this week') : 'Left today'),
+        labelMoneyHealth: translateUiString('Money health'),
+        labelOutOf100: translateUiString('out of 100'),
+        labelRunAudit: translateUiString('run an audit'),
+        labelDayLogged: translateUiString('day logged'),
+        labelDaysLogged: translateUiString('days logged'),
+        labelNextBill: translateUiString('Next bill'),
+        labelNoneTracked: translateUiString('None tracked'),
+        labelOpenStash: translateUiString('Open Stash'),
+        labelOpenStashSub: translateUiString(wk ? "to refresh this week's number" : "to refresh today's number"),
+        labelAllAccounts: translateUiString('All accounts'),
+        labelTapToReveal: translateUiString('Tap to reveal'),
+    };
+}
+
+/**
+ * The widget with no figure at all: the unavailable day key (Swift draws its
+ * neutral "Open Stash" state for the whole tile), no money and no account pages.
+ * Needs no dashboard inputs, so a fresh JS session can withhold a figure that an
+ * earlier session left in the App Group. Exported for tests.
+ */
+export function buildUnavailableWidgetSnapshot(now: Date = new Date()): Record<string, unknown> {
+    return {
+        safeRemaining: '',
+        safeRemainingCompact: '',
+        safeSubline: '',
+        accentColor: '',
+        accounts: [],
+        ringFraction: 0,
+        toneFraction: 0,
+        scoreValue: -1,
+        streakDays: 0,
+        nextBillMerchant: '',
+        nextBillAmount: '',
+        nextBillWhen: '',
+        // The weekly hero is the default, and its wording is Swift's own fallback.
+        ...widgetChromeLabels({ left: 0 }),
+        privateMode: true,
+        dayKey: WIDGET_DAY_UNAVAILABLE,
+        updatedAt: Math.round(now.getTime() / 1000),
+    };
+}
+
 /** Build the flat record the Swift side reads. Exported for tests. */
 export async function buildWidgetSnapshot(
     inputs: WidgetSnapshotInputs,
@@ -302,6 +381,11 @@ export async function buildWidgetSnapshot(
                 color: '',
             };
         }
+        // Home drops the pager while it withholds the figure: keep the page (the
+        // widget's Account picker lists it) but ship none of its money.
+        if (heroUnavailable) {
+            return { id: p.id, label: p.label, safeRemaining: '', safeRemainingCompact: '', safeSubline: '', overdrawn: false, color: '' };
+        }
         const overdrawn = !!p.isNegativeBalance;
         const isCard = p.accountType === 'CREDIT_CARD';
         // Weekly hero: a current account's page shows its week, as the hero pager does
@@ -348,7 +432,8 @@ export async function buildWidgetSnapshot(
         // No daily budget → full ring, matching the hero (audit R2), not the
         // grey at-the-line state. The grey state stays reserved for a real
         // spent-out day.
-        ringFraction: wk
+        // Withheld: no ring either, it is the figure as a fraction.
+        ringFraction: heroUnavailable ? 0 : wk
             ? (wk.noAllowance ? 1 : wk.progress)
             : inputs.emptyRing ? 0 : dailyAllowance > 0
                 ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance))
@@ -356,7 +441,7 @@ export async function buildWidgetSnapshot(
         // The ring's COLOUR, which a week judges by pace (lib/weeklySafeToSpend.ts
         // weekPaceBase), so the widget's tone matches the hero's. The fill stays ringFraction.
         // A widget built before this field reads its colour from ringFraction.
-        toneFraction: wk
+        toneFraction: heroUnavailable ? 0 : wk
             ? (wk.noAllowance ? 1 : wk.left <= 0 ? 0 : Math.min(1, wk.left / Math.max(Number.EPSILON, weekPaceBase(wk))))
             : inputs.emptyRing ? 0 : dailyAllowance > 0
                 ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance))
@@ -364,31 +449,22 @@ export async function buildWidgetSnapshot(
         scoreValue,
         streakDays,
         // Only the daily spending figure is private. Next bill stays readable.
-        nextBillMerchant: bill?.merchant ?? '',
-        nextBillAmount: bill?.amount ?? '',
-        nextBillWhen: bill?.when ?? '',
+        // Withheld: none either, as in the sentinel. Swift draws "Open Stash" over the whole
+        // tile then, and with bills unresolved this may be the very bill it could not read.
+        nextBillMerchant: heroUnavailable ? '' : bill?.merchant ?? '',
+        nextBillAmount: heroUnavailable ? '' : bill?.amount ?? '',
+        nextBillWhen: heroUnavailable ? '' : bill?.when ?? '',
         // Widget chrome in the APP-SELECTED language (audit R4): every label
         // the Swift views draw ships pre-translated in the snapshot, exactly
         // like the values — Swift falls back to English only when a field is
         // absent (a pre-upgrade snapshot). System UI (the gallery card and the
         // Edit Widget picker) localizes separately via the extension's String
         // Catalog, following the DEVICE language as system surfaces should.
-        labelLeftToday: translateUiString(wk ? (wk.left < 0 ? 'Over this week' : 'Left this week') : 'Left today'),
-        labelMoneyHealth: translateUiString('Money health'),
-        labelOutOf100: translateUiString('out of 100'),
-        labelRunAudit: translateUiString('run an audit'),
-        labelDayLogged: translateUiString('day logged'),
-        labelDaysLogged: translateUiString('days logged'),
-        labelNextBill: translateUiString('Next bill'),
-        labelNoneTracked: translateUiString('None tracked'),
-        labelOpenStash: translateUiString('Open Stash'),
-        labelOpenStashSub: translateUiString(wk ? "to refresh this week's number" : "to refresh today's number"),
-        labelAllAccounts: translateUiString('All accounts'),
+        ...widgetChromeLabels(wk),
         // Private widgets: Swift masks the money metrics unless a reveal window
         // (lib/widgetPrivacy.ts) is open. Bill names/dates, streak and score
         // remain visible; bill amounts follow the same reveal as the allowance.
         privateMode,
-        labelTapToReveal: translateUiString('Tap to reveal'),
         // The LOCAL calendar day this figure belongs to. Even the weekly figure moves
         // with the day (the days left, the daily average), so it keeps the per-day
         // staleness rule: Swift compares this with the day it is rendering
@@ -399,42 +475,59 @@ export async function buildWidgetSnapshot(
     };
 }
 
-/** Write + reload, iOS only, best-effort, content-debounced. */
+/** A new calculation from the dashboard: write + reload, iOS only, best-effort,
+ *  content-debounced. From this call on these inputs are the current figure;
+ *  every earlier calculation still building is obsolete. */
 export async function writeWidgetSnapshot(inputs: WidgetSnapshotInputs): Promise<void> {
     if (Platform.OS !== 'ios') return;
+    lastInputs = inputs;
+    await buildAndCommit(inputs);
+}
+
+/** Build from `inputs` under what is withheld now, and commit only if no other
+ *  build started meanwhile (see latestBuild). */
+async function buildAndCommit(inputs: WidgetSnapshotInputs): Promise<void> {
     const generation = writeGeneration;
+    const build = ++latestBuild;
     try {
         const snapshot = await buildWidgetSnapshot(applyHeroOverride(inputs));
         // A sign-out wiped the store while we were reading — landing this
         // write would put the previous account's money back on the home
         // screen for up to 48h (audit R6).
         if (generation !== writeGeneration) return;
-        lastInputs = inputs;
-        // Content identity excludes updatedAt (it changes every build). Skip
-        // only when nothing the widget shows has changed AND updatedAt was
-        // touched recently enough to stay clear of the 48h staleness cutoff.
-        const { updatedAt: _touched, ...content } = snapshot;
-        const contentKey = JSON.stringify(content);
-        const now = Date.now();
-        if (contentKey === lastContentKey && now - lastWriteAt < STALENESS_TOUCH_MS) {
-            if (!reloadedThisLaunch) {
-                reloadedThisLaunch = true;
-                ExtensionStorage.reloadWidget(WIDGET_KIND);
-            }
-            return;
-        }
-        reloadedThisLaunch = true;
-        lastContentKey = contentKey;
-        lastWriteAt = now;
-        // ONE JSON STRING via setString — the Swift side reads string(forKey:)
-        // and parses. Never pass the object: setObject stores JSON *Data*,
-        // which the widget's read API sees as nil (review P0-1).
-        const storage = new ExtensionStorage(WIDGET_APP_GROUP);
-        storage.set(WIDGET_SNAPSHOT_KEY, JSON.stringify(snapshot));
-        ExtensionStorage.reloadWidget(WIDGET_KIND);
+        // A newer calculation, or a newer build of the current one (the hero went or
+        // stopped being "unavailable", the eye, privacy, language), owns the widget now.
+        if (build !== latestBuild) return;
+        commitSnapshot(snapshot);
     } catch {
         // Widgets are a mirror, never a dependency — dashboard flow proceeds.
     }
+}
+
+function commitSnapshot(snapshot: Record<string, unknown>): void {
+    // Content identity excludes updatedAt (it changes every build). Skip
+    // only when nothing the widget shows has changed AND updatedAt was
+    // touched recently enough to stay clear of the 48h staleness cutoff.
+    const { updatedAt: _touched, ...content } = snapshot;
+    const contentKey = JSON.stringify(content);
+    const now = Date.now();
+    if (contentKey === lastContentKey && now - lastWriteAt < STALENESS_TOUCH_MS) {
+        if (!reloadedThisLaunch) {
+            reloadedThisLaunch = true;
+            ExtensionStorage.reloadWidget(WIDGET_KIND);
+        }
+        return;
+    }
+    reloadedThisLaunch = true;
+    lastContentKey = contentKey;
+    lastWriteAt = now;
+    // ONE JSON STRING via setString — the Swift side reads string(forKey:)
+    // and parses. Never pass the object: setObject stores JSON *Data*,
+    // which the widget's read API sees as nil (review P0-1).
+    const storage = new ExtensionStorage(WIDGET_APP_GROUP);
+    storage.set(WIDGET_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    nativeMayShowFigure = snapshot.dayKey !== WIDGET_DAY_UNAVAILABLE;
+    ExtensionStorage.reloadWidget(WIDGET_KIND);
 }
 
 /** Sign-out: wipe the snapshot so the previous account's money never lingers
@@ -445,6 +538,7 @@ export function clearWidgetSnapshot(): void {
         writeGeneration++; // invalidate any write already past its guard check
         const storage = new ExtensionStorage(WIDGET_APP_GROUP);
         storage.remove(WIDGET_SNAPSHOT_KEY);
+        nativeMayShowFigure = false;
         // A reveal window granted seconds before sign-out must not outlive it.
         clearWidgetReveal(false);
         ExtensionStorage.reloadWidget(WIDGET_KIND);
@@ -452,6 +546,7 @@ export function clearWidgetSnapshot(): void {
         lastWriteAt = 0;
         lastInputs = null;
         heroOverride = null;
+        billsUnresolvedUserId = null;
     } catch { /* best-effort */ }
 }
 
@@ -469,11 +564,27 @@ export function setWidgetHeroOverride(
     void refreshWidgetSnapshot();
 }
 
-/** Re-derive and write from the last known inputs — for state that changes
- *  OUTSIDE a dashboard derivation (the balance-hidden eye, audit B2). The
- *  hidden flag is read inside buildWidgetSnapshot, so the masked content
- *  differs and the content debounce lets the write through. No-op before the
- *  first dashboard-driven write. */
+/** Re-derive and write from the newest calculation's inputs — for state that
+ *  changes OUTSIDE a dashboard derivation (the balance-hidden eye, audit B2;
+ *  privacy, language, colour, what is withheld). The hidden flag is read inside
+ *  buildWidgetSnapshot, so the masked content differs and the content debounce
+ *  lets the write through. A refresh never changes which calculation is current.
+ *
+ *  Withholding takes effect at once, before any build: the unavailable snapshot
+ *  needs no inputs. Before this session's first dashboard-driven write the App
+ *  Group still holds whatever an EARLIER session wrote, which can carry today's
+ *  day key (review R2, cold launch); with inputs, the widget may be showing this
+ *  session's figure. Either way the sentinel lands now and, with inputs, the full
+ *  unavailable rebuild (account pages kept for the picker) follows. With nothing
+ *  withheld and no inputs, nothing is written. */
 export async function refreshWidgetSnapshot(): Promise<void> {
-    if (lastInputs) await writeWidgetSnapshot(lastInputs);
+    if (Platform.OS !== 'ios') return;
+    // With inputs, buildAndCommit below takes the next build number before anything can
+    // run, so no build already in flight lands after this; without inputs there is none.
+    if (widgetWithheld() && (!lastInputs || nativeMayShowFigure)) {
+        try {
+            commitSnapshot(buildUnavailableWidgetSnapshot());
+        } catch { /* best-effort, like every widget write */ }
+    }
+    if (lastInputs) await buildAndCommit(lastInputs);
 }

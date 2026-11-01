@@ -62,3 +62,26 @@ export function calendarDaysBetweenKeys(from: string, to: string): number {
     const b = dayNumberFromKey(to);
     return a === null || b === null ? NaN : b - a;
 }
+
+/** A calendar day as its parts; `month` is 0-based like Date's. */
+export interface CalendarDayParts { year: number; month: number; day: number }
+
+/**
+ * Calendar months from one calendar day to a later one, the part month as a
+ * fraction of the month it falls in: 30 Oct to 30 Oct next year is exactly 12,
+ * to 4 Dec is 1 + 4/30. A start day past a month's end anchors to its last day
+ * (31 Jan to 28 Feb is 1). Pure day arithmetic, so no clock change or time zone
+ * moves it; callers pass local or UTC parts as their dates are.
+ */
+export function calendarMonthsBetween(from: CalendarDayParts, to: CalendarDayParts): number {
+    const dayNum = (year: number, month: number, day: number) => Math.floor(Date.UTC(year, month, day) / MS_PER_DAY);
+    const anchor = (offset: number) => {
+        const last = new Date(Date.UTC(from.year, from.month + offset + 1, 0)).getUTCDate();
+        return dayNum(from.year, from.month + offset, Math.min(from.day, last));
+    };
+    const target = dayNum(to.year, to.month, to.day);
+    let months = (to.year - from.year) * 12 + to.month - from.month;
+    if (anchor(months) > target) months--;
+    const lower = anchor(months);
+    return months + (target - lower) / Math.max(1, anchor(months + 1) - lower);
+}

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useExchangeRates } from '../lib/currencyAggregation';
-import { writeWidgetSnapshot } from '../lib/widgetSnapshot';
+import { setWidgetBillsUnresolved, writeWidgetSnapshot } from '../lib/widgetSnapshot';
+import { signOutEpoch } from '../lib/signOutEpoch';
 import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
 import { getExchangeRate, hydrateRateCache, peekRates } from '../lib/exchangeRates';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
@@ -529,8 +530,19 @@ export function useDashboardData() {
      */
     const markHeroStaleIfNewDay = useCallback(async () => {
         const base = baseDataRef.current;
-        if (!base || base.heroStale) return;
         const userId = currentUserIdRef.current;
+        if (!base) {
+            // Nothing on screen to flag (a relaunch with no cache whose pass hung), but the
+            // widget may still hold a figure from before those bills went unresolved (review R2).
+            // Re-checked after the read: a complete pass that landed meanwhile has a snapshot
+            // and already released the hold, which must not come back after it.
+            if (userId && (await billsUnresolvedAtFor(userId)) != null && currentUserIdRef.current === userId
+                && !baseDataRef.current) {
+                setWidgetBillsUnresolved(userId, true);
+            }
+            return;
+        }
+        if (base.heroStale) return;
         const lastGood = lastFetchedAtRef.current;
         let stale = lastGood != null && !isSameLocalDay(lastGood, Date.now());
         if (!stale) stale = snapshotPredatesBillsUnresolved(base.computedAt, await billsUnresolvedAtFor(userId));
@@ -562,6 +574,12 @@ export function useDashboardData() {
         const generation = ++fetchGenerationRef.current;
         /** False once a newer pass has started — stale replies must not publish. */
         const isCurrent = () => overlayMountedRef.current && generation === fetchGenerationRef.current;
+        // Taken before the session read (lib/signOutEpoch). The pass knows its account only
+        // from that read, so once a sign-out has wiped the widget, the offline cache and the
+        // bills markers, nothing this pass read may be written back to them, even while Home
+        // is still mounted. The next pass reads the new session and the new epoch.
+        const epochAtStart = signOutEpoch();
+        const signedOutSinceStart = () => signOutEpoch() !== epochAtStart;
         let fetchSettled = false;
         let fetchUserId: string | null = null;
 
@@ -1264,7 +1282,7 @@ export function useDashboardData() {
                     }, ...allAccountPages]
                     : allAccountPages.length === 1 ? allAccountPages : undefined;
 
-            if (currentUserIdRef.current === user.id && isCurrent()) void writeWidgetSnapshot({
+            if (currentUserIdRef.current === user.id && isCurrent() && !signedOutSinceStart()) void writeWidgetSnapshot({
                 userId: user.id,
                 safeToSpend,
                 dailyAllowance,
@@ -1300,6 +1318,8 @@ export function useDashboardData() {
             if (sts.weekly && !sts.weekly.noAllowance && currentUserIdRef.current === user.id && isCurrent()) {
                 // Re-read before writing: a currency Convert that ran during this pass has
                 // rescaled the saved weeks, and writing back the copy read above would undo it.
+                // Not held back after a sign-out (lib/signOutEpoch): the record is stored under
+                // this account's own key, read only for it, and kept across sign-outs on purpose.
                 const weekTotal = sts.weekly.total;
                 void loadWeekTotals(user.id).then(latest => saveWeekTotals(user.id,
                     rememberWeekTotal(latest, weekStartDayOf(sts, now), weekTotal, homeCurrency || 'GBP')));
@@ -1591,8 +1611,10 @@ export function useDashboardData() {
             // normal allowance is back, and an earlier unresolved-bills failure no longer applies.
             if (billsUnresolvedRef.current?.userId === user.id) billsUnresolvedRef.current = null;
             void clearBillsUnresolved(user.id);
-            cacheDashboardData(dashboardPayload, user.id).catch(() => {});
+            setWidgetBillsUnresolved(user.id, false);
+            if (!signedOutSinceStart()) cacheDashboardData(dashboardPayload, user.id).catch(() => {});
             // What the toast after a logged expense checks before reading the plan state (in memory, per user).
+            // Safe after a sign-out: it lives only in memory and is never read for another account.
             rememberHomeAllowance({
                 userId: user.id,
                 startedAt: now.getTime(),
@@ -1640,11 +1662,21 @@ export function useDashboardData() {
             // Required bills could not be read or converted (review R2). Recorded BEFORE any
             // restore, so the cache below, the snapshot already on screen and every later
             // guard/timeout path apply heroStale to any figure computed before now.
-            if (fetchUserId && isUnresolvedCommitmentError(err)) {
+            if (fetchUserId && isUnresolvedCommitmentError(err) && !signedOutSinceStart()) {
                 const at = Date.now();
                 billsUnresolvedRef.current = { userId: fetchUserId, at };
                 void recordBillsUnresolved(fetchUserId, at);
             }
+            // The widget may still hold a figure an earlier pass (or app session) wrote before
+            // those bills went unresolved, with today's day key. Withhold it even when there is
+            // no cache for Home to show "Allowance unavailable" over: a later failure that is not
+            // about bills keeps it withheld while the marker stands.
+            // isCurrent() again after the read: a newer pass owns the hold once it has started.
+            if (fetchUserId && (await billsUnresolvedAtFor(fetchUserId)) != null && currentUserIdRef.current === fetchUserId
+                && isCurrent() && !signedOutSinceStart()) {
+                setWidgetBillsUnresolved(fetchUserId, true);
+            }
+            if (!isCurrent()) return;
             // On network failure, try to load cached data
             // Only THIS account's own snapshot comes back: the cache records its owner, so a
             // previous user's dashboard is never restored for the next one on a shared phone.

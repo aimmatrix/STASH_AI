@@ -18,20 +18,11 @@ import { Text } from './Text';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
-import { supabase } from '../lib/supabase';
-import { loadCommittedMonthly } from '../lib/budgetCommitments';
 import { useCurrency } from '../context/CurrencyContext';
-import { convertMajorDebt } from '../lib/splitBillConversion';
 import { Analytics } from '../lib/analytics';
-import { fetchFinancialPersonality, fetchPersonalityDrift } from '../lib/financialPersonality';
-import {
-    buildRestructureProposal,
-    computeMonthlyGoalContribution,
-    fillReasonPart,
-    obligationBudgetCategory,
-    type GoalLite,
-    type RestructureProposal,
-} from '../lib/budgetRestructure';
+import { fetchPersonalityDrift } from '../lib/financialPersonality';
+import { fillReasonPart, type GoalLite, type RestructureProposal } from '../lib/budgetRestructure';
+import { buildRebalanceFromFreshData, type RebalanceCheckState } from '../lib/rebalanceProposal';
 import {
     APPLY_SNOOZE_MS,
     getRebalanceSnoozeUntil,
@@ -44,7 +35,9 @@ interface Props {
     monthlyIncome: number;
     goals: GoalLite[];
     currencySymbol: string;
-    onApply: (proposedLimits: Record<string, number>, rationale: string) => void;
+    /** `check` is what the proposal was built from and concluded: the editor
+     *  builds it again from fresh data when it is saved, and compares. */
+    onApply: (proposedLimits: Record<string, number>, rationale: string, check: RebalanceCheckState) => void;
     /** Lets a group of cards own the spacing between them. */
     style?: StyleProp<ViewStyle>;
     /** Home "focused" look: 16px card, chevron (the whole card opens the review). False = today's row. */
@@ -61,7 +54,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
     const { viewerIsPro } = useProStatus();
-    const [proposal, setProposal] = useState<RestructureProposal | null>(null);
+    const [proposal, setProposal] = useState<{ p: RestructureProposal; check: RebalanceCheckState } | null>(null);
     const [dismissed, setDismissed] = useState(false);
     const localSnooze = useRef<{ userId: string; until: number } | null>(null);
 
@@ -106,72 +99,28 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 // From here a read that fails returns without touching the card: a
                 // proposal already on screen was built from data that did load, so it
                 // stays until a refresh settles. A first load simply stays hidden.
-                const bundle = await fetchFinancialPersonality();
-                // null = error OR not entitled server-side; viewerIsPro gates the card.
-                if (!active || !bundle) return;
-                const baselines = bundle.baselines;
-                if (baselines.length === 0) { setProposal(null); return; } // nothing left to propose from
-
-                let monthlyBillsNeed = 0;
-                const monthlyObligationFloors: Partial<Record<'Housing' | 'Bills', number>> = {};
-                try {
-                    const { data, error } = await supabase.rpc('calculate_monthly_obligation_need', { p_user_id: user.id });
-                    if (error || !data) return; // Never advertise bill coverage when obligations could not load.
-                    const obligations = (data as { obligations?: { name?: string; monthly_needed?: number; currency_code?: string }[] }).obligations;
-                    // Mixed-currency totals are not additive; convert each bill.
-                    if (!Array.isArray(obligations)) return;
-                    const needs = await Promise.all(obligations.map(async row => {
-                        const amount = Math.max(0, Number(row.monthly_needed) || 0);
-                        const from = row.currency_code?.toUpperCase() || currencyCode;
-                        if (amount === 0 || from === currencyCode) return amount;
-                        const converted = await convertMajorDebt(amount, from, currencyCode);
-                        if (!converted) throw new Error('Obligation conversion unavailable');
-                        return converted.converted;
-                    }));
-                    needs.forEach((amount, index) => {
-                        const category = obligationBudgetCategory(obligations[index].name);
-                        monthlyObligationFloors[category] = (monthlyObligationFloors[category] ?? 0) + amount;
-                    });
-                    monthlyBillsNeed = monthlyObligationFloors.Bills ?? 0;
-                } catch { return; }
-
-                const now = new Date().toISOString();
-                const goalNeeds = await Promise.all((goals ?? []).filter(goal => !goal.is_shared).map(async goal => {
-                    const amount = computeMonthlyGoalContribution(goal, now);
-                    const from = goal.currency_code?.toUpperCase() || currencyCode;
-                    if (amount === 0 || from === currencyCode) return amount;
-                    const converted = await convertMajorDebt(amount, from, currencyCode);
-                    if (!converted) throw new Error('Goal conversion unavailable');
-                    return converted.converted;
-                }));
-                const monthlyGoalsNeed = goalNeeds.reduce((sum, amount) => sum + amount, 0);
-
-                // Subscriptions already signed up for are a floor, never a cut.
-                // Like obligations above: no proposal when they can't load.
-                let committedMonthly: Record<string, number>;
-                try { committedMonthly = await loadCommittedMonthly(user.id, currencyCode); } catch { return; }
-                if (!active) return;
-
-                // Has the engine flagged a habit shift this month? Colours the reason.
-                const drift = await fetchPersonalityDrift();
-                const driftDetected = (drift ?? []).some(
-                    (d) => d.direction === 'up' && (d.severity === 'high' || d.severity === 'watch'),
-                );
-
-                const p = buildRestructureProposal({
-                    baselines,
+                // Bills, history and baselines as lib/rebalanceProposal reads them,
+                // the same build the editor repeats when the proposal is saved.
+                const built = await buildRebalanceFromFreshData({
+                    userId: user.id,
+                    now: new Date(),
+                    currencyCode,
+                    currencySymbol,
                     currentBudgets: currentBudgets ?? {},
                     monthlyIncome,
-                    monthlyBillsNeed,
-                    monthlyObligationFloors,
-                    monthlyGoalsNeed,
-                    committedMonthly,
-                    currencySymbol,
-                    currencyCode,
-                    now,
-                    driftDetected,
+                    goals: async () => goals ?? [],
+                    // Has the engine flagged a habit shift this month? Colours the reason.
+                    driftDetected: async () => ((await fetchPersonalityDrift()) ?? []).some(
+                        (d) => d.direction === 'up' && (d.severity === 'high' || d.severity === 'watch'),
+                    ),
+                    isCurrent: () => active,
                 });
-                if (!active) return;
+                if (!active || built.kind === 'unavailable' || built.kind === 'stale') return;
+                // Nothing left to propose from; or a bill that cannot be checked, a
+                // settled fact (unlike a failed read): a proposal on screen was built
+                // without it, so it goes. Never advertise coverage it cannot check.
+                if (built.kind !== 'proposal') { setProposal(null); return; }
+                const p = built.proposal;
                 if (!p.warranted) { setProposal(null); return; } // budget now fits → hide the card
                 // The row stays up while a refresh runs, so a tap to review it
                 // meanwhile wins over this result. Un-hide only with a fresh proposal.
@@ -180,7 +129,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 // already on screen is not a new "shown".
                 const appearing = !visibleRef.current;
                 setDismissed(false);
-                setProposal(p);
+                setProposal({ p, check: built.check });
                 if (appearing) Analytics.budgetRebalanceShown({
                     change_count: visibleChangeCount(p),
                     bills_covered: p.billsCovered,
@@ -199,10 +148,11 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
 
     if (!visible) return null;
 
-    const changeCount = visibleChangeCount(proposal);
+    const { p: shown, check } = proposal;
+    const changeCount = visibleChangeCount(shown);
     // With no budget yet every category is new, so "N changes" would say nothing.
-    const title = translateUiString(proposal.noBudget ? 'Your budget is ready' : 'Rebalance your budget');
-    const value = proposal.noBudget || changeCount === 0
+    const title = translateUiString(shown.noBudget ? 'Your budget is ready' : 'Rebalance your budget');
+    const value = shown.noBudget || changeCount === 0
         ? null
         : changeCount === 1
             ? translateUiString('1 change')
@@ -219,10 +169,10 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
         setDismissed(true);
         // Each sentence is translated before its amount goes in: a filled-in
         // string never matches a translation.
-        const rationale = proposal.reasonParts
-            .map((part) => fillReasonPart(part, translateUiString(part.text)))
+        const rationale = shown.reasonParts
+            .map((part) => fillReasonPart(part, translateUiString(part.text), translateUiString))
             .join(' ');
-        onApply(proposal.proposedLimits, rationale);
+        onApply(shown.proposedLimits, rationale, check);
     };
 
     if (focused) {
@@ -232,7 +182,10 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 onPress={handleApply}
                 style={[focusedStyles.card, style]}
                 accessibilityRole="button"
-                accessibilityLabel={title}
+                // Everything the card shows, so VoiceOver hears the change count
+                // and the over-income warning too, not the title alone.
+                accessibilityLabel={[title, value, shown.overIncome ? translateUiString('Your costs are more than your income.') : null]
+                    .filter(Boolean).join('. ')}
                 testID="budget-rebalance-row"
             >
                 <View style={focusedStyles.titleRow}>
@@ -241,7 +194,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     <ChevronRight size={18} color="#9CA3AF" strokeWidth={2} />
                 </View>
                 {value ? <Text style={focusedStyles.detail}>{value}</Text> : null}
-                {proposal.overIncome ? (
+                {shown.overIncome ? (
                     <Text style={focusedStyles.detail}>{translateUiString('Your costs are more than your income.')}</Text>
                 ) : null}
             </Pressable>
@@ -255,7 +208,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
             value={value}
             // A second line only for a problem: a plan whose essentials cost
             // more than comes in must not look like a routine tidy-up.
-            detail={proposal.overIncome ? translateUiString('Your costs are more than your income.') : null}
+            detail={shown.overIncome ? translateUiString('Your costs are more than your income.') : null}
             onPress={handleApply}
             style={style}
             testID="budget-rebalance-row"

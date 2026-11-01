@@ -101,6 +101,8 @@ describe('money-score.js: bundle contents', () => {
             'lib/budgetCategories',
             'lib/currencyBidi',
             'lib/i18n/translationStore',
+            // Import-free: how bill and payee names split into words (spendingAudit merchant keys).
+            'lib/nameSeparators',
             'lib/scoreBands',
             'lib/spendingAudit',
             'lib/statementAnalysis',
