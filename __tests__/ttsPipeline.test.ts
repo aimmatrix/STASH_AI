@@ -2,7 +2,7 @@ import { playbackCaptionProgress, runChunkedPlayback, type ChunkPlayer } from '.
 
 type Ev = [string, number];
 
-function makeFakePlayer(opts: { failPreload?: Set<number> } = {}) {
+function makeFakePlayer(opts: { failPreload?: Set<number>; failPlay?: Set<number> } = {}) {
   const events: Ev[] = [];
   const pendingEnds = new Map<number, () => void>();
   const player: ChunkPlayer<{ i: number }> = {
@@ -11,7 +11,10 @@ function makeFakePlayer(opts: { failPreload?: Set<number> } = {}) {
       if (opts.failPreload?.has(i)) throw new Error(`preload-fail-${i}`);
       return { i };
     },
-    play: async (h) => { events.push(['play', h.i]); },
+    play: async (h) => {
+      events.push(['play', h.i]);
+      if (opts.failPlay?.has(h.i)) throw new Error(`play-fail-${h.i}`);
+    },
     waitForEnd: (h) =>
       new Promise<void>((res) => {
         events.push(['waitStart', h.i]);
@@ -288,6 +291,87 @@ describe('runChunkedPlayback', () => {
     // Chunk 1 was never played, and the natural end-signal is suppressed on cancel.
     expect(events).not.toContainEqual(['play', 1]);
     expect(calls.allEnd).toBe(0);
+  });
+});
+
+// Code review, 1 Nov (P2): the native player's play() can reject (expo-av playAsync). Before any
+// audio that is a fatal failure; after some audio it is a truncation. Either way every handle the
+// pipeline owns is released, the outstanding preloads are abandoned, and exactly one terminal
+// signal is given.
+describe('runChunkedPlayback: native play() rejects', () => {
+  function withAbandon(player: ChunkPlayer<{ i: number }>, events: Ev[]) {
+    return { ...player, abandon: () => { events.push(['abandon', -1]); } };
+  }
+
+  it('chunk 0: rejects with the play error, releases every handle, and signals nothing', async () => {
+    const { player, events } = makeFakePlayer({ failPlay: new Set([0]) });
+    const truncated = jest.fn();
+    const { calls, hooks: h } = hooks({ onTruncated: truncated });
+    await expect(runChunkedPlayback(['A.', 'B.', 'C.'], withAbandon(player, events), h)).rejects.toThrow('play-fail-0');
+    await flush();
+    expect(events.filter(([e]) => e === 'dispose').map(([, i]) => i).sort()).toEqual([0, 1, 2]);
+    expect(events.filter(([e]) => e === 'abandon')).toHaveLength(1);
+    // Nothing was heard: not billed, not started, no end or truncation signal.
+    expect(events.filter(([e]) => e === 'commit')).toEqual([]);
+    expect(calls).toEqual({ starts: [], ends: [], allEnd: 0, firstPlaying: 0 });
+    expect(truncated).not.toHaveBeenCalled();
+  });
+
+  it('a later chunk: stops after the heard chunks, reports the truncation, then ends exactly once', async () => {
+    const { player, events, finish } = makeFakePlayer({ failPlay: new Set([1]) });
+    const order: string[] = [];
+    const truncated = jest.fn(() => { order.push('truncated'); });
+    const { calls, hooks: h } = hooks({ onTruncated: truncated, onAllEnd: () => { order.push('allEnd'); calls.allEnd += 1; } });
+    const done = runChunkedPlayback(['A.', 'B.', 'C.'], withAbandon(player, events), h);
+    await flush();
+    expect(calls.firstPlaying).toBe(1); // the caller's promise settled at chunk 0
+    finish(0);
+    await done; // resolves: the failure is reported through the hooks, not a late rejection
+    await flush();
+    expect(events.filter(([e]) => e === 'dispose').map(([, i]) => i).sort()).toEqual([0, 1, 2]);
+    expect(events.filter(([e]) => e === 'abandon')).toHaveLength(1);
+    expect(calls.starts).toEqual([0]); // chunk 1 never became audible
+    expect(calls.ends).toEqual([0]);
+    expect(events.filter(([e]) => e === 'commit').map(([, i]) => i)).toEqual([0]);
+    expect(truncated).toHaveBeenCalledTimes(1);
+    expect(truncated).toHaveBeenCalledWith(1, 3);
+    expect(order).toEqual(['truncated', 'allEnd']);
+  });
+
+  it('the last chunk: the same, with every earlier chunk counted as spoken', async () => {
+    const { player, events, finish } = makeFakePlayer({ failPlay: new Set([2]) });
+    const truncated = jest.fn();
+    const { calls, hooks: h } = hooks({ onTruncated: truncated });
+    const done = runChunkedPlayback(['A.', 'B.', 'C.'], withAbandon(player, events), h);
+    await flush(); finish(0); await flush(); finish(1);
+    await done;
+    expect(truncated).toHaveBeenCalledWith(2, 3);
+    expect(calls.allEnd).toBe(1);
+    expect(calls.starts).toEqual([0, 1]);
+    expect(events.filter(([e]) => e === 'dispose').map(([, i]) => i).sort()).toEqual([0, 1, 2]);
+  });
+
+  it('a play() that rejects because the reply was cancelled is a cancel, not a failure', async () => {
+    let cancelled = false;
+    const { player, events, finish } = makeFakePlayer();
+    const failing: ChunkPlayer<{ i: number }> = {
+      ...withAbandon(player, events),
+      play: async (handle) => {
+        events.push(['play', handle.i]);
+        if (handle.i === 1) { cancelled = true; throw new Error('Player has been unloaded'); }
+      },
+    };
+    const truncated = jest.fn();
+    const { calls, hooks: h } = hooks({ onTruncated: truncated }, () => cancelled);
+    const done = runChunkedPlayback(['A.', 'B.', 'C.'], failing, h);
+    await flush(); finish(0);
+    await done;
+    await flush();
+    // The platform's stop path owns the single end-signal: none here, and no truncation.
+    expect(calls.allEnd).toBe(0);
+    expect(truncated).not.toHaveBeenCalled();
+    expect(events.filter(([e]) => e === 'abandon')).toHaveLength(0);
+    expect(events.filter(([e]) => e === 'dispose').map(([, i]) => i).sort()).toEqual([0, 1, 2]);
   });
 });
 

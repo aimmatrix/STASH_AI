@@ -18,7 +18,9 @@
 //     nor on a chunk-0 failure.
 //   • A failure on chunk 0 REJECTS (fatal, surfaced before anything is spoken).
 //     A failure on a later chunk (budget/synth) stops cleanly after the last
-//     good chunk and still fires `onAllEnd`.
+//     good chunk and still fires `onAllEnd`. The native player refusing to
+//     start a chunk (play() rejects) is the same failure: fatal for chunk 0,
+//     a truncation for a later chunk, and every handle is released either way.
 //   • Either failure is reported THE MOMENT the chunk that should play next is
 //     known to be bad — never after the later prefetches settle. The remaining
 //     prefetches are abandoned (player.abandon) and drained in the background,
@@ -32,7 +34,10 @@ export interface ChunkPlayer<H> {
    * Throws on hard failure (chunk 0 → fatal; later chunks → clean stop).
    */
   preload(index: number, text: string): Promise<H>;
-  /** Begin audible playback of a preloaded handle. */
+  /**
+   * Begin audible playback of a preloaded handle. A rejection means the chunk
+   * never became audible (chunk 0 → fatal; later chunks → truncation).
+   */
   play(handle: H): Promise<void>;
   /** Resolves when the handle finishes playing — OR when it is stopped/disposed. */
   waitForEnd(handle: H): Promise<void>;
@@ -58,7 +63,7 @@ export interface PipelineHooks {
   /** The WHOLE reply finished naturally. Fires exactly once (not on cancel). */
   onAllEnd?(): void;
   /**
-   * A NON-FIRST chunk failed to synthesize/preload, so playback stopped after
+   * A NON-FIRST chunk failed to synthesize/preload/start, so playback stopped after
    * the last good chunk and the user heard a reply that ends mid-thought.
    * Fires at most once, BEFORE onAllEnd, and only for a genuine truncation —
    * never on cancellation (the user cut Solon off on purpose) and never on a
@@ -160,7 +165,16 @@ export async function runChunkedPlayback<H>(
   }
   if (cancelled()) { await player.dispose(current).catch(() => {}); await drainFrom(1); return; }
 
-  await player.play(current);
+  try {
+    await player.play(current);
+  } catch (err) {
+    // A stop unloads the sound under us: that is the cancel, not a failure.
+    if (cancelled()) { await player.dispose(current).catch(() => {}); await drainFrom(1); return; }
+    // The native player refused the first chunk: nothing was heard (fatal, like a failed preload).
+    abandonFrom(1);
+    await player.dispose(current).catch(() => {});
+    throw err;
+  }
   // Commit BEFORE the cancel re-check: the audio has begun, so the chunk must be
   // billed even if an interrupt lands in this instant (otherwise a played chunk
   // goes uncounted — and "cut in as a chunk starts" is the designed interaction).
@@ -205,7 +219,18 @@ export async function runChunkedPlayback<H>(
     }
 
     current = next;
-    await player.play(current);                     // start the next chunk FIRST (gapless seam)
+    try {
+      await player.play(current);                   // start the next chunk FIRST (gapless seam)
+    } catch {
+      await player.dispose(finished).catch(() => {});
+      await player.dispose(current).catch(() => {});
+      if (cancelled()) { await drainFrom(i + 2); return; }
+      // The native player refused this chunk: it was never heard. Same as a
+      // failed preload — stop after the i + 1 chunks that played, and say so.
+      abandonFrom(i + 2);
+      hooks.onTruncated?.(i + 1, chunks.length);
+      break;
+    }
     void player.dispose(finished).catch(() => {});  // …then tear down the previous one in the background
     await commitSafe(i + 1);                        // bill the started chunk (best-effort; never aborts)
     if (cancelled()) { await player.dispose(current).catch(() => {}); await drainFrom(i + 2); return; }

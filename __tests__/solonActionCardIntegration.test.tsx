@@ -175,7 +175,7 @@ jest.mock('../lib/planDayCard', () => ({
 import ActionProposalCard from '../components/chat/ActionProposalCard';
 import type { ActionProposal } from '../lib/api/geminiWrapper';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { __resetAppliedProposalsForTests, appliedProposalKey, beginProposalWrite, isProposalApplied, markProposalApplied, settleProposalWrite } from '../lib/appliedProposals';
+import { __resetAppliedProposalsForTests, appliedProposalKey, beginProposalWrite, isProposalApplied, markProposalApplied, proposalAttempt, settleProposalWrite } from '../lib/appliedProposals';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { pickedDateLabel } from '../lib/planCopy';
@@ -472,6 +472,22 @@ describe('a Solon card survives leaving and reopening the chat', () => {
         expect(queryByText('Logged to your spending.')).toBeNull();
         expect(queryByLabelText('Check again')).toBeTruthy();
         expect(isProposalApplied(appliedProposalKey('user-1', 'solon-msg-1'))).toBe(false);
+    });
+
+    it('a receipt read overtaken by a lost write keeps the attempt record (code review, 1 Nov)', async () => {
+        // The read goes out, then this card's write starts and its response is lost; the older read finds nothing.
+        let release!: (v: unknown) => void;
+        mockTxnIn.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+        const key = appliedProposalKey('user-1', 'solon-msg-1');
+        const card = restoredSolonProposal(storedRow('Tap Confirm below to log it.', LOG_LUNCH), 'GBP')!;
+        const { findByText } = renderRestored(card);
+        await waitFor(() => expect(mockTxnIn).toHaveBeenCalledTimes(1));
+        await beginProposalWrite(key);
+        settleProposalWrite(key, []);
+        await act(async () => { release({ data: [], error: null }); });
+        // Not "nothing was saved": the write may have landed after that snapshot.
+        expect(await findByText("Couldn't check if this was saved.")).toBeTruthy();
+        expect(proposalAttempt(key)).not.toBeNull();
     });
 
     it('the next turn says whether the card was confirmed, with no figures in the note', () => {
