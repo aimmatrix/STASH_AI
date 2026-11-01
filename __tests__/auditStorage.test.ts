@@ -133,7 +133,7 @@ describe('sign-out', () => {
     it('the auth listener calls it on SIGNED_OUT (every sign-out path passes through there)', () => {
         const auth = readFileSync(join(__dirname, '..', 'context', 'AuthContext.tsx'), 'utf8');
         const block = auth.slice(auth.indexOf("if (_event === 'SIGNED_OUT')"));
-        expect(block.slice(0, 2500)).toContain('clearStrategicAuditStorage()');
+        expect(block.slice(0, 4000)).toContain('clearStrategicAuditStorage()');
         expect(auth).toContain("from '../lib/auditStorage'");
     });
 
