@@ -36,7 +36,12 @@ jest.mock('../lib/supabase', () => {
             auth: {
                 getUser: (...a: unknown[]) => mockGetUser(...a),
                 onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-                getSession: async () => ({ data: { session: null } }),
+                // Identity is read from the local session (lib/sessionUser); it mirrors
+                // whatever user mockGetUser is set to return.
+                getSession: async () => {
+                    const r = await mockGetUser();
+                    return { data: { session: r?.data?.user ? { user: r.data.user } : null } };
+                },
             },
         },
     };

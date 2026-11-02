@@ -21,6 +21,7 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
+import { getSessionUser } from '../lib/sessionUser';
 import { currencyCodeField } from '../lib/walletCurrency';
 
 export interface Goal {
@@ -389,7 +390,7 @@ function useGoalsStore(enabled: boolean) {
         if (refusal) return alertFailure(refusal);
 
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) return alertFailure('Please sign in again.');
             if (!goalId || !Number.isFinite(amount) || amount <= 0) {
                 return alertFailure('Please enter a valid amount.');
@@ -552,7 +553,7 @@ function useGoalsStore(enabled: boolean) {
 
     const deleteGoal = useCallback(async (goalId: string): Promise<boolean> => {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) return false;
 
             const { error } = await supabase
@@ -587,7 +588,7 @@ function useGoalsStore(enabled: boolean) {
 
     const setTopGoal = useCallback(async (goalId: string): Promise<boolean> => {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) return false;
 
             // First, reset all goals to not be top goal

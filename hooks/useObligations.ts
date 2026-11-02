@@ -27,6 +27,7 @@ import {
     OBLIGATIONS_LIST_SELECT_WITH_REMINDERS,
 } from '../lib/obligationSchema';
 import { supabase } from '../lib/supabase';
+import { getSessionUser } from '../lib/sessionUser';
 
 export type ObligationFrequency = 'weekly' | 'monthly' | 'quarterly' | 'semi_annual' | 'yearly';
 
@@ -177,7 +178,7 @@ export function useObligations(): UseObligationsResult {
         setError(null);
 
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) {
                 setObligations([]);
                 setSummary(null);
@@ -235,7 +236,7 @@ export function useObligations(): UseObligationsResult {
             return null;
         }
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) throw new Error('Not signed in');
 
             const name = input.name.trim();
@@ -294,7 +295,7 @@ export function useObligations(): UseObligationsResult {
 
     const updateObligation = useCallback(async (id: string, input: UpdateObligationInput): Promise<boolean> => {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) throw new Error('Not signed in');
 
             const patch: Record<string, any> = {};
@@ -346,7 +347,7 @@ export function useObligations(): UseObligationsResult {
 
     const deleteObligation = useCallback(async (id: string): Promise<boolean> => {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) throw new Error('Not signed in');
 
             // We intentionally do NOT delete the associated Sinking Fund pot —
