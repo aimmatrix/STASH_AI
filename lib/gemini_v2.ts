@@ -112,7 +112,9 @@ function mapProxyHttpError(
         }
         throw new Error('SERVICE_UNAVAILABLE');
     }
-    throw new Error(serverMsg || fallbackMsg);
+    // Keep the status: the chat mapper below tells a server-side failure (the
+    // proxy's generic 500, an upstream 502) from a connection problem by it.
+    throw Object.assign(new Error(serverMsg || fallbackMsg), { status });
 }
 
 /**
@@ -269,6 +271,12 @@ function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
         return CLIENT_ERROR_TEXT.serverConfig;
     }
     if (msg === 'SERVICE_UNAVAILABLE') {
+        return CLIENT_ERROR_TEXT.unavailable;
+    }
+    // A 5xx that matched no contract is the service failing, not the person's
+    // connection — "check your internet" sent them to fix the wrong thing.
+    const status = (error as { status?: unknown } | null)?.status;
+    if (typeof status === 'number' && status >= 500) {
         return CLIENT_ERROR_TEXT.unavailable;
     }
     return CLIENT_ERROR_TEXT.network;
