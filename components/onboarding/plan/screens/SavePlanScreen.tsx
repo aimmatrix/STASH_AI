@@ -338,16 +338,19 @@ export function SavePlanScreen({
             if (!captured) return;
             try { Analytics.signupMethodSelected({ method: provider }); } catch { /* best-effort */ }
             await onBeforeAuth(captured);
-            const { error: socialError } = provider === 'apple'
+            const { error: socialError, cancelled } = provider === 'apple'
                 ? await signInWithApple()
                 : await signInWithGoogle();
-            // A failure shows the one translated "Sign-in didn't complete" line and
-            // the retry buttons; the provider's own message is untranslated system
-            // text ("The authorization attempt failed…"), so it is not repeated.
-            // A cancel returns no error at all (AuthContext), so it shows nothing.
-            if (socialError) setAuthFailed(true);
+            const outcome = socialError ? 'error' : cancelled ? 'cancel' : 'ok';
+            try { Analytics.signupMethodResult({ method: provider, outcome }); } catch { /* best-effort */ }
+            // A failure or a cancel shows the one translated "Sign-in didn't
+            // complete… your answers are still here" line and the retry buttons. A
+            // cancel used to show nothing, which read as "did that work?". The
+            // provider's own message is untranslated system text, so it is not repeated.
+            if (outcome !== 'ok') setAuthFailed(true);
             // Success: the session lands via onAuthStateChange and the flow saves.
         } catch {
+            try { Analytics.signupMethodResult({ method: provider, outcome: 'error' }); } catch { /* best-effort */ }
             setAuthFailed(true);
         } finally {
             setBusy(null);

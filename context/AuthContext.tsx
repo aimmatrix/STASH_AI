@@ -144,8 +144,9 @@ type AuthContextType = {
     refreshProfile: () => Promise<void>;
     signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
     signUp: (email: string, password: string) => Promise<{ error: Error | null }>;
-    signInWithGoogle: () => Promise<{ error: Error | null }>;
-    signInWithApple: () => Promise<{ error: Error | null }>;
+    /** `cancelled`: the person closed the provider sheet; not an error, but not signed in either. */
+    signInWithGoogle: () => Promise<{ error: Error | null; cancelled?: boolean }>;
+    signInWithApple: () => Promise<{ error: Error | null; cancelled?: boolean }>;
     /**
      * Ends the session. Defaults describe the username gate; Profile passes its
      * own surface and `clearsLocalData` for the analytics event. `error` is set
@@ -844,7 +845,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     return { error: sessionError as Error };
                 }
                 try { Analytics.signIn(); } catch {}
-            } else if (result.type !== 'cancel' && result.type !== 'dismiss') {
+            } else if (result.type === 'cancel' || result.type === 'dismiss') {
+                return { error: null, cancelled: true };
+            } else {
                 console.error('[Auth] Google auth session unexpected type:', result.type);
             }
             return { error: null };
@@ -874,7 +877,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } catch (err: any) {
             // User cancelled the sign-in — not a real error
             if (err.code === 'ERR_REQUEST_CANCELED') {
-                return { error: null };
+                return { error: null, cancelled: true };
             }
             console.error('Apple Sign-In Error:', err);
             return { error: err as Error };

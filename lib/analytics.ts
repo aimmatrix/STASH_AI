@@ -482,6 +482,10 @@ export const Analytics = {
   signupPromptViewed: () => track('signup_prompt_viewed', { flow_variant: flowVariant(), flow_version: flowVersion() }),
   signupMethodSelected: (props: { method: 'email' | 'apple' | 'google' }) =>
     track('signup_method_selected', { ...props, flow_variant: flowVariant(), flow_version: flowVersion() }),
+  // What the provider sheet answered. Before this, a cancel or a failure left no
+  // trace: devices reached the wall repeatedly and never signed up (2 Nov 2026 audit).
+  signupMethodResult: (props: { method: 'apple' | 'google'; outcome: 'ok' | 'cancel' | 'error' }) =>
+    track('signup_method_result', { ...props, flow_variant: flowVariant(), flow_version: flowVersion() }),
   // Returning user bailed out of the anonymous flow via the header "Log in"
   // pill (2026-09-01) — distinct from the signup step's own login link.
   onboardingLoginExit: (props: { step_id: string }) =>

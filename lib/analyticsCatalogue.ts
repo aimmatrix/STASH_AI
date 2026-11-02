@@ -1440,6 +1440,7 @@ export const LEGACY_EVENTS: readonly string[] = Object.freeze([
   'sign_in',
   'sign_out',
   'sign_up',
+  'signup_method_result',
   'signup_method_selected',
   'signup_prompt_viewed',
   'smart_import_completed',
