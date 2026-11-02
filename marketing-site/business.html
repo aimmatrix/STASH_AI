@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Stash for Business — Founding Membership</title>
+<meta name="description" content="We're building Stash for Business to help small business owners understand their money and know what to do next. Become a founding member for £15, paid once." />
+<link rel="canonical" href="https://stashai.co.uk/business" />
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#04070c" />
+<meta name="color-scheme" content="dark" />
+
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://stashai.co.uk/business" />
+<meta property="og:title" content="Stash for Business — Founding Membership" />
+<meta property="og:description" content="Understand your business money and know what to do next. Founding membership: £15, paid once." />
+<meta property="og:image" content="https://stashai.co.uk/og-image.png" />
+<meta property="og:site_name" content="Stash AI" />
+<meta name="twitter:card" content="summary_large_image" />
+
+<link rel="icon" href="/favicon.ico" sizes="any" />
+<link rel="icon" type="image/png" sizes="64x64" href="/img/favicon-64.png" />
+<link rel="apple-touch-icon" href="/img/logo-512.png" />
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="preconnect" href="https://api.fontshare.com" />
+<link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-display@500,600,700&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@1&display=swap" />
+
+<style>
+:root {
+  --bg: #04070c;
+  --ink: #f2f6fb;
+  --ink-2: #a4b0c0;
+  --ink-3: #7b8697;
+  --line: rgba(255,255,255,0.08);
+  --line-2: rgba(255,255,255,0.14);
+  --glass: rgba(255,255,255,0.035);
+  --glass-2: rgba(255,255,255,0.06);
+  --em: #10B981;
+  --em-bright: #43e5a0;
+  --em-ink: #03291c;
+  --rose: #fb7185;
+  --display: "Clash Display", "Geist", system-ui, sans-serif;
+  --body: "Geist", -apple-system, "SF Pro Text", system-ui, sans-serif;
+  --serif: "Instrument Serif", Georgia, serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
+  --gutter: clamp(16px, 4vw, 32px);
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; scroll-padding-top: 96px; -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--body); font-size: 1.0625rem; line-height: 1.6;
+  -webkit-font-smoothing: antialiased; overflow-x: hidden;
+}
+a { color: inherit; }
+p, li { text-wrap: pretty; }
+::selection { background: rgba(16,185,129,0.35); color: #eafff6; }
+:focus-visible { outline: 2px solid var(--em-bright); outline-offset: 3px; border-radius: 8px; }
+
+.grain { position: fixed; inset: 0; z-index: 90; pointer-events: none; opacity: 0.045; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"); }
+.aurora { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.aurora i { position: absolute; border-radius: 50%; }
+.aurora .a1 { width: 70vw; height: 70vw; top: -28vw; right: -22vw; background: radial-gradient(circle, rgba(16,185,129,0.17) 0%, transparent 62%); }
+.aurora .a2 { width: 56vw; height: 56vw; top: 40vh; left: -24vw; background: radial-gradient(circle, rgba(20,120,110,0.12) 0%, transparent 60%); }
+
+.wrap { position: relative; z-index: 1; width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 var(--gutter); }
+.narrow { max-width: 760px; }
+
+/* ============ Nav (same floating pill as the home page) ============ */
+.nav {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 120;
+  width: max-content; max-width: calc(100vw - 2 * var(--gutter));
+  display: flex; align-items: center; gap: 18px;
+  padding: 8px 8px 8px 18px; border-radius: 999px;
+  border: 1px solid var(--line); background: rgba(7,12,20,0.66);
+  backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  transition: background 0.6s var(--ease), border-color 0.6s var(--ease), box-shadow 0.6s var(--ease);
+}
+.nav.scrolled { background: rgba(6,10,17,0.88); border-color: var(--line-2); box-shadow: 0 12px 40px rgba(0,0,0,0.45); }
+.nav-logo { flex: none; display: inline-flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 600; font-size: 1.02rem; letter-spacing: -0.01em; white-space: nowrap; text-decoration: none; }
+.logo-mark { width: 26px; height: 26px; border-radius: 8px; display: block; object-fit: cover; box-shadow: 0 0 18px rgba(16,185,129,0.3); }
+.nav-links { display: flex; gap: 2px; }
+.nav-links a { padding: 8px 13px; border-radius: 999px; font-size: 0.88rem; color: var(--ink-2); white-space: nowrap; text-decoration: none; transition: color 0.4s var(--ease-snap), background 0.4s var(--ease-snap); }
+.nav-links a:hover { color: var(--ink); background: var(--glass-2); }
+.status { flex: none; display: inline-flex; align-items: center; gap: 7px; font-size: 0.76rem; color: var(--ink-2); border: 1px solid var(--line-2); border-radius: 999px; padding: 6px 12px; white-space: nowrap; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--em); box-shadow: 0 0 8px var(--em); }
+
+/* ============ Type ============ */
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass);
+  font-size: 0.68rem; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase;
+  color: var(--em-bright); margin-bottom: 1.25rem;
+}
+.eyebrow::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--em); box-shadow: 0 0 8px var(--em); }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; }
+h1 { letter-spacing: -0.025em; line-height: 1.02; font-size: clamp(2.35rem, 6.2vw, 4.1rem); }
+h2 { letter-spacing: -0.02em; line-height: 1.08; font-size: clamp(1.75rem, 4.2vw, 2.7rem); }
+h3 { letter-spacing: -0.01em; line-height: 1.2; font-size: 1.22rem; }
+.serif-accent { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: 0; color: var(--em-bright); }
+.lead { color: var(--ink-2); font-size: clamp(1.05rem, 1.6vw, 1.18rem); max-width: 34em; }
+.sub { color: var(--ink-2); margin-top: 14px; max-width: 36em; }
+.note { color: var(--ink-3); font-size: 0.86rem; margin-top: 22px; }
+.ans a, .foot a, .note a, .sub a, .clarify a, .bonus a, .help a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255,255,255,0.3); }
+
+/* ============ Primary action: the only filled button on the page ============ */
+.btn-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 12px;
+  min-height: 56px; padding: 8px 8px 8px 26px; border-radius: 999px; text-decoration: none;
+  background: var(--em); color: var(--em-ink); font-weight: 600; font-size: 1rem; line-height: 1.25;
+  box-shadow: 0 10px 34px rgba(16,185,129,0.32), inset 0 1px 0 rgba(255,255,255,0.28);
+  position: relative; overflow: hidden; isolation: isolate;
+  transition: transform 0.5s var(--ease-snap), box-shadow 0.5s var(--ease-snap);
+}
+.btn-primary::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,0.34) 50%, transparent 65%);
+  transform: translateX(-130%);
+}
+.btn-primary:hover::before { transform: translateX(130%); transition: transform 0.9s var(--ease-snap); }
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 16px 44px rgba(16,185,129,0.42), inset 0 1px 0 rgba(255,255,255,0.28); }
+.btn-primary:active { transform: scale(0.97); }
+.btn-primary:focus-visible { outline-color: var(--ink); outline-offset: 4px; }
+.btn-orb { width: 40px; height: 40px; border-radius: 50%; flex: none; background: rgba(3,41,28,0.2); display: grid; place-items: center; transition: transform 0.5s var(--ease-snap); }
+.btn-primary:hover .btn-orb { transform: translate(2px, -2px) scale(1.06); }
+.btn-label { text-align: left; }
+
+/* ============ Double-bezel card ============ */
+.shell { border: 1px solid var(--line); background: var(--glass); border-radius: 30px; padding: 7px; }
+.core {
+  border-radius: 23px; padding: clamp(22px, 3vw, 32px);
+  background: linear-gradient(168deg, rgba(255,255,255,0.055), rgba(255,255,255,0.015) 46%, rgba(255,255,255,0.03));
+  border: 1px solid rgba(255,255,255,0.06); box-shadow: inset 0 1px 0 rgba(255,255,255,0.09);
+  height: 100%;
+}
+
+/* ============ Checkout-return notice (?checkout=...) ============ */
+.notice { display: none; margin: 0 auto 20px; max-width: 760px; padding: 16px 18px; border-radius: 18px; border: 1px solid rgba(16,185,129,0.4); background: rgba(16,185,129,0.09); }
+.notice.show { display: block; }
+.notice strong { display: block; font-weight: 600; margin-bottom: 4px; }
+.notice p { color: var(--ink-2); font-size: 0.95rem; }
+
+/* ============ Hero ============ */
+.hero { padding: clamp(112px, 15vw, 168px) 0 clamp(64px, 9vw, 112px); }
+.hero-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: clamp(36px, 6vw, 80px); align-items: center; }
+.hero .lead { margin: 1.4rem 0 2.2rem; }
+.hero-meta { margin-top: 1.4rem; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 0.86rem; color: var(--ink-2); list-style: none; }
+.hero-meta li { display: inline-flex; align-items: center; gap: 8px; }
+.hero-meta svg { color: var(--em-bright); flex: none; }
+.reassure { color: var(--ink-3); font-size: 0.86rem; margin-top: 12px; max-width: 34em; }
+
+/* Illustrative app preview */
+.preview { position: relative; }
+.preview::before { content: ""; position: absolute; inset: 10% 6% -4%; background: radial-gradient(ellipse at center, rgba(16,185,129,0.28), transparent 70%); filter: blur(30px); z-index: -1; }
+.preview .core { padding: 22px; }
+.pv-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+.pv-biz { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 0.95rem; }
+.pv-avatar { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: linear-gradient(135deg, #1d3b33, #0f241f); border: 1px solid rgba(67,229,160,0.25); color: var(--em-bright); font-family: var(--display); font-size: 0.9rem; }
+.pv-period { font-size: 0.75rem; color: var(--ink-2); border: 1px solid var(--line-2); border-radius: 999px; padding: 4px 10px; }
+.pv-label { font-size: 0.78rem; color: var(--ink-2); }
+.pv-big { font-family: var(--display); font-weight: 600; font-size: 2.4rem; letter-spacing: -0.02em; line-height: 1.05; margin: 2px 0 16px; }
+.pv-big small { font-family: var(--body); font-size: 0.85rem; font-weight: 500; color: var(--em-bright); margin-left: 8px; letter-spacing: 0; }
+.pv-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pv-tile { border: 1px solid var(--line); background: rgba(255,255,255,0.03); border-radius: 16px; padding: 12px 14px; }
+.pv-tile b { display: block; font-size: 1.15rem; font-weight: 600; margin-top: 2px; }
+.pv-in b { color: var(--em-bright); }
+.pv-out b { color: var(--rose); }
+.pv-bars { display: flex; align-items: flex-end; gap: 7px; height: 64px; margin: 18px 2px 6px; }
+.pv-bars i { flex: 1; border-radius: 6px 6px 3px 3px; background: linear-gradient(180deg, rgba(67,229,160,0.85), rgba(16,185,129,0.35)); }
+.pv-bars i.dim { background: rgba(255,255,255,0.1); }
+.pv-days { display: flex; gap: 7px; font-size: 0.68rem; color: var(--ink-3); margin: 0 2px 16px; }
+.pv-days span { flex: 1; text-align: center; }
+.pv-next { display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; border-radius: 16px; padding: 14px; background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.3); }
+.pv-next .ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgba(16,185,129,0.18); color: var(--em-bright); }
+.pv-next small { display: block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--em-bright); }
+.pv-next p { font-size: 0.93rem; margin-top: 2px; }
+.pv-caption { text-align: center; color: var(--ink-3); font-size: 0.78rem; margin-top: 12px; }
+
+/* ============ Sections ============ */
+.section { padding: clamp(64px, 9vw, 112px) 0; }
+.section-head { max-width: 640px; margin-bottom: clamp(28px, 4vw, 44px); }
+
+.problems { list-style: none; display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.problems .core { display: flex; flex-direction: column; gap: 10px; }
+.p-ic { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; color: var(--em-bright); background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.25); margin-bottom: 6px; }
+.problems .q { font-family: var(--serif); font-style: italic; font-size: 1.45rem; line-height: 1.2; color: var(--ink); }
+.problems .a { color: var(--ink-2); font-size: 0.98rem; }
+
+/* Offer */
+.offer-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 20px; align-items: start; }
+.offer .core { position: relative; overflow: hidden; }
+.offer .core::after { content: ""; position: absolute; top: -40%; right: -30%; width: 70%; height: 80%; background: radial-gradient(circle, rgba(16,185,129,0.18), transparent 65%); pointer-events: none; }
+.offer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.offer-name { color: var(--ink-2); font-size: 0.92rem; }
+.badge { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--em-bright); border: 1px solid rgba(16,185,129,0.35); background: rgba(16,185,129,0.08); border-radius: 999px; padding: 5px 11px; white-space: nowrap; }
+.price { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px; }
+.price b { font-family: var(--display); font-weight: 600; font-size: clamp(3.4rem, 8vw, 4.4rem); line-height: 1; letter-spacing: -0.03em; }
+.price span { color: var(--ink-2); font-size: 1.1rem; }
+.ticks { list-style: none; margin: 24px 0 28px; display: grid; gap: 16px; }
+.ticks li { display: grid; grid-template-columns: 28px 1fr; gap: 12px; align-items: start; }
+.tick { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(16,185,129,0.14); color: var(--em-bright); }
+.ticks b { font-weight: 600; display: block; }
+.ticks span { color: var(--ink-2); font-size: 0.95rem; }
+.offer .btn-primary { width: 100%; }
+.clarify { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 18px; color: var(--ink-2); font-size: 0.92rem; }
+.clarify p + p { margin-top: 8px; }
+
+.side { display: grid; gap: 20px; }
+.bonus .tag { display: inline-block; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--em-bright); margin-bottom: 10px; }
+.bonus p { color: var(--ink-2); margin-top: 8px; font-size: 0.97rem; }
+.bonus .costs { color: var(--ink); font-weight: 500; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.04); border: 1px solid var(--line); }
+
+.steps { list-style: none; counter-reset: step; margin-top: 18px; display: grid; gap: 18px; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 34px 1fr; gap: 14px; align-items: start; }
+.steps li::before { content: counter(step); width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 0.9rem; color: var(--em-bright); border: 1px solid rgba(16,185,129,0.45); background: rgba(16,185,129,0.1); }
+.steps b { font-weight: 600; display: block; }
+.steps span { color: var(--ink-2); font-size: 0.95rem; }
+
+/* FAQ + terms (native <details>: keyboard + screen-reader state for free) */
+.faq-grid { display: grid; grid-template-columns: 0.75fr 1.25fr; gap: clamp(28px, 5vw, 64px); align-items: start; }
+.help { color: var(--ink-2); margin-top: 14px; font-size: 0.97rem; }
+.faq { border-top: 1px solid var(--line); }
+details { border-bottom: 1px solid var(--line); }
+summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 20px 2px; font-weight: 500; min-height: 56px; transition: color 0.3s var(--ease); }
+summary:hover { color: var(--em-bright); }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line-2); color: var(--ink-2); font-size: 1.15rem; line-height: 1; transition: transform 0.3s var(--ease), background 0.3s var(--ease); }
+details[open] > summary::after { transform: rotate(45deg); background: var(--glass-2); }
+.ans { padding: 0 2px 22px; color: var(--ink-2); font-size: 0.97rem; max-width: 62ch; }
+.ans p + p, .ans p + ul, .ans ul + p { margin-top: 10px; }
+.ans ul { padding-left: 1.2em; }
+.ans li + li { margin-top: 6px; }
+.terms-block { margin-top: clamp(40px, 6vw, 64px); }
+.terms-block .sub { margin-bottom: 18px; }
+
+/* Closing */
+.closing .core { text-align: center; padding: clamp(40px, 7vw, 72px) clamp(22px, 5vw, 56px); position: relative; overflow: hidden; }
+.closing .core::before { content: ""; position: absolute; inset: auto 10% -60% 10%; height: 100%; background: radial-gradient(ellipse at center, rgba(16,185,129,0.22), transparent 65%); pointer-events: none; }
+.closing .sub { margin-left: auto; margin-right: auto; }
+.closing .btn-primary { margin-top: 28px; }
+.closing .reassure { margin-left: auto; margin-right: auto; }
+
+/* Footer */
+.foot { border-top: 1px solid var(--line); margin-top: clamp(48px, 7vw, 80px); padding: 32px 0 48px; color: var(--ink-3); font-size: 0.85rem; display: flex; justify-content: space-between; gap: 20px 40px; flex-wrap: wrap; }
+.foot p + p { margin-top: 6px; }
+.foot nav { display: flex; flex-wrap: wrap; gap: 0 20px; color: var(--ink-2); }
+.foot nav a { display: inline-block; padding: 10px 0; }
+
+/* Mobile sticky action: appears only when no other join button is on screen */
+.sticky-cta { display: none; }
+
+/* ============ Responsive ============ */
+@media (max-width: 960px) {
+  .hero-grid, .offer-grid, .faq-grid { grid-template-columns: 1fr; }
+  .preview { max-width: 440px; width: 100%; margin: 0 auto; }
+}
+@media (max-width: 720px) {
+  .nav-links { display: none; }
+  .problems { grid-template-columns: 1fr; gap: 12px; }
+  .problems .core { display: grid; grid-template-columns: 40px 1fr; column-gap: 14px; row-gap: 4px; padding: 18px; }
+  .p-ic { width: 40px; height: 40px; border-radius: 12px; margin: 0; grid-row: span 2; }
+  .problems .q { font-size: 1.22rem; }
+  .problems .a { font-size: 0.95rem; }
+  .shell { border-radius: 26px; padding: 6px; }
+  .core { border-radius: 20px; }
+  .hero .btn-primary { width: 100%; }
+  .btn-primary { font-size: 0.97rem; padding: 8px 20px; }
+  .btn-orb { display: none; }
+  .btn-label { text-align: center; }
+  .foot { flex-direction: column; }
+  body.has-sticky .foot { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+
+  .sticky-cta {
+    display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 110;
+    padding: 12px var(--gutter) calc(12px + env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, rgba(4,7,12,0), rgba(4,7,12,0.92) 30%);
+    transform: translateY(110%); visibility: hidden;
+    transition: transform 0.45s var(--ease-snap), visibility 0s linear 0.45s;
+  }
+  .sticky-cta.show { transform: none; visibility: visible; transition: transform 0.45s var(--ease-snap), visibility 0s; }
+  .sticky-cta .btn-primary { width: 100%; min-height: 54px; }
+}
+@media (max-width: 340px) {
+  .status { display: none; }
+  .pv-big { font-size: 2rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+<div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i></div>
+
+<nav class="nav" id="nav" aria-label="Main">
+  <a class="nav-logo" href="/" aria-label="Stash AI home"><img class="logo-mark" src="/img/logo-128.png" alt="" width="26" height="26" decoding="async" />Stash AI</a>
+  <div class="nav-links"><a href="#offer">Membership</a><a href="#how">How it works</a><a href="#faq">Questions</a></div>
+  <span class="status">In development</span>
+</nav>
+
+<main>
+  <div class="wrap">
+    <header class="hero">
+      <div class="notice" id="notice" role="status" aria-live="polite"><strong id="notice-title"></strong><p id="notice-body"></p></div>
+      <div class="hero-grid">
+        <div>
+          <p class="eyebrow">Stash for Business</p>
+          <h1>Understand your business money and <span class="serif-accent">know what to do next.</span></h1>
+          <p class="lead">We're building Stash for Business to help small business owners track money coming in and going out, understand what they're earning, and plan ahead, even if they've never managed business finances before.</p>
+          <a class="btn-primary js-join" href="https://buy.stripe.com/bJe5kE5qCgNv2V0e9gfnO00"><span class="btn-label">Become a founding member&nbsp;— £15&nbsp;once</span><span class="btn-orb" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></span></a>
+          <p class="reassure">One-time joining payment. Includes three months of platform access from activation. No recurring subscription is started by this payment.</p>
+          <ul class="hero-meta">
+            <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Secure checkout by Stripe</li>
+            <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Releasing 24 November 2026</li>
+          </ul>
+        </div>
+
+        <figure class="preview" aria-labelledby="pv-caption">
+          <div class="shell"><div class="core" aria-hidden="true">
+            <div class="pv-top">
+              <div class="pv-biz"><span class="pv-avatar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h16v10H4zM3 10l2-6h14l2 6M9 20v-5h6v5"/></svg></span>Your business</div>
+              <span class="pv-period">This week</span>
+            </div>
+            <span class="pv-label">Yours to keep</span>
+            <div class="pv-big">£630<small>after costs</small></div>
+            <div class="pv-rows">
+              <div class="pv-tile pv-in"><span class="pv-label">Money in</span><b>£1,240</b></div>
+              <div class="pv-tile pv-out"><span class="pv-label">Money out</span><b>£610</b></div>
+            </div>
+            <div class="pv-bars"><i style="height:46%"></i><i style="height:62%"></i><i style="height:38%"></i><i style="height:74%"></i><i style="height:100%"></i><i style="height:88%"></i><i class="dim" style="height:22%"></i></div>
+            <div class="pv-days"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
+            <div class="pv-next">
+              <span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+              <div><small>Next step</small><p>Saturdays bring in the most. Put £120 aside this week for your next bill.</p></div>
+            </div>
+          </div></div>
+          <figcaption class="pv-caption" id="pv-caption">Illustrative preview with made-up figures.</figcaption>
+        </figure>
+      </div>
+    </header>
+
+    <section class="section" aria-labelledby="who" style="padding-top:0">
+      <div class="section-head">
+        <p class="eyebrow">Who it's for</p>
+        <h2 id="who">For people who run a business, not an accounts department</h2>
+        <p class="sub">Barbers, freelancers, sole traders, small shops and anyone about to start trading. If the money side feels like guesswork, this is what we're building for you.</p>
+      </div>
+      <ul class="problems">
+        <li class="shell"><div class="core"><span class="p-ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg></span><span class="q">"Where did this week's money go?"</span><span class="a">See money in and out in one place, starting with a quick scan of your bank-app screenshots. Manual entry will work offline too.</span></div></li>
+        <li class="shell"><div class="core"><span class="p-ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.2a3 3 0 0 0-5 1c0 3 5 1.6 5 4.6a3 3 0 0 1-5 1M12 6.5v1.4M12 16.1v1.4"/></svg></span><span class="q">"What am I actually earning?"</span><span class="a">A plain-English overview of what comes in, what goes out and what's left for you.</span></div></li>
+        <li class="shell"><div class="core"><span class="p-ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 3 8-8M15 7h5v5"/></svg></span><span class="q">"Can I afford it?"</span><span class="a">Plan ahead with forecasts that show their assumptions, so you can see what a decision might mean before you make it.</span></div></li>
+        <li class="shell"><div class="core"><span class="p-ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg></span><span class="q">"What should I do next?"</span><span class="a">One clear next step based on your own figures, explained without jargon.</span></div></li>
+      </ul>
+      <p class="note">These are planned features. Founding members help decide what comes first, and details may change before launch.</p>
+    </section>
+
+    <section class="section" aria-labelledby="offer" style="padding-top:0">
+      <div class="section-head">
+        <p class="eyebrow">The offer</p>
+        <h2 id="offer">Founding membership</h2>
+        <p class="sub">Join before launch, use it first and help shape what we build.</p>
+      </div>
+
+      <div class="offer-grid">
+        <div class="shell offer"><div class="core">
+          <div class="offer-top"><p class="offer-name">Stash for Business Founding Membership</p><span class="badge">One-time</span></div>
+          <div class="price"><b>£15</b><span>paid once</span></div>
+          <ul class="ticks">
+            <li><span class="tick" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>Early access</b><span>Use the business app before it opens to the public.</span></div></li>
+            <li><span class="tick" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>Three months of platform access</b><span>Included, counted from activation.</span></div></li>
+            <li><span class="tick" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>A say before launch</b><span>Share feedback and help shape the platform while it's being built.</span></div></li>
+          </ul>
+          <a class="btn-primary js-join" href="https://buy.stripe.com/bJe5kE5qCgNv2V0e9gfnO00"><span class="btn-label">Become a founding member&nbsp;— £15&nbsp;once</span><span class="btn-orb" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></span></a>
+          <div class="clarify">
+            <p>The £15 is a one-time joining payment. It isn't a free trial and it doesn't set up any future charges.</p>
+            <p>The price after your included three months hasn't been set yet. See <a href="#faq-after">what happens afterwards</a>.</p>
+          </div>
+        </div></div>
+
+        <div class="side">
+          <div class="shell bonus"><div class="core" role="group" aria-labelledby="bonus-title">
+            <span class="tag">Added bonus</span>
+            <h3 id="bonus-title">A website for your business</h3>
+            <p>Founding members also get a business website built at no extra build charge.</p>
+            <p class="costs">You pay for your own domain and hosting separately. The £15 doesn't cover them.</p>
+            <p>Scope and timing are in the <a href="#terms">membership terms</a>.</p>
+          </div></div>
+
+          <div class="shell"><div class="core" role="group" aria-labelledby="how">
+            <h3 id="how">How joining works</h3>
+            <ol class="steps">
+              <li><div><b>Pay £15 securely with Stripe</b><span>You'll enter your email, name and business name. It shows on your statement as STASH AI LTD.</span></div></li>
+              <li><div><b>Get your confirmation</b><span>Stripe emails your receipt. Keep it for your records.</span></div></li>
+              <li><div><b>Hear from us when access is ready</b><span>We'll email you your access and onboarding details when early access opens.</span></div></li>
+            </ol>
+          </div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="faq" style="padding-top:0">
+      <div class="faq-grid">
+        <div>
+          <p class="eyebrow">Questions</p>
+          <h2 id="faq">Good to know before you join</h2>
+          <p class="help">Something not covered? Email <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a>.</p>
+        </div>
+        <div>
+          <div class="faq">
+            <details>
+              <summary>What exists today?</summary>
+              <div class="ans"><p>Stash for Business is in development and isn't available to the public yet. Our personal-finance app, Stash AI, is live, but it isn't the business platform and doesn't come with this membership.</p></div>
+            </details>
+            <details>
+              <summary>When does early access begin?</summary>
+              <div class="ans"><p>Stash for Business will be released on 24 November 2026. Founding members get access before public launch, and we'll email you when early access opens.</p><p>If release is delayed, you can request a full refund of your £15 joining payment while you wait.</p></div>
+            </details>
+            <details>
+              <summary>What does the £15 cover?</summary>
+              <div class="ans"><p>A one-time founding membership: early access before public launch, three months of platform access from activation, and the chance to give feedback before launch. The website build is an added bonus. Domain and hosting costs aren't included.</p></div>
+            </details>
+            <details>
+              <summary>When do my three months start?</summary>
+              <div class="ans"><p>From activation, not from the day you pay, so time spent waiting for launch doesn't use up your included access.</p><p>Your three months start on the day we switch on your account. We'll email you that day, so you'll always know when your included access began.</p></div>
+            </details>
+            <details id="faq-after">
+              <summary>What happens after three months?</summary>
+              <div class="ans"><p>We haven't set a price for continuing yet. This payment doesn't set up any future charges.</p><p>Before your three months end, we'll email you the price and you choose whether to continue. If you don't opt in, your access simply ends and you aren't charged.</p></div>
+            </details>
+            <details>
+              <summary>What's included in the website, and what costs extra?</summary>
+              <div class="ans"><p>The website build is included at no extra build charge. You pay for your own domain and hosting separately.</p><p>It's a simple website for your business. We'll agree what goes on it and when it's ready with you before we start. Before you pay for anything, we'll tell you which domain and hosting you need and roughly what they cost. The website is yours to keep.</p></div>
+            </details>
+            <details>
+              <summary>Can I get a refund?</summary>
+              <div class="ans"><p>You can request a full refund of your £15 joining payment any time before release by emailing <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a>. If release is delayed, that option remains available until release.</p><p>If we decide not to launch Stash for Business, we'll refund your £15 in full.</p><p>Full details are in the <a href="#terms">membership terms</a>.</p></div>
+            </details>
+            <details>
+              <summary>How do I give feedback?</summary>
+              <div class="ans"><p>We'll invite founding members to share feedback as we build. You can also email <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a> any time.</p></div>
+            </details>
+            <details>
+              <summary>How do I contact you?</summary>
+              <div class="ans"><p>Email <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a>. Include the email address you used at checkout so we can find your membership.</p></div>
+            </details>
+          </div>
+
+          <div class="terms-block" aria-labelledby="terms-title">
+            <h3 id="terms-title">Membership terms</h3>
+            <p class="sub">These terms cover the Stash for Business Founding Membership only. Our <a href="/terms">general terms</a> cover the Stash AI personal app.</p>
+            <div class="faq">
+              <details id="terms">
+                <summary>Founding membership terms</summary>
+                <div class="ans">
+                  <p><strong>Seller.</strong> STASH AI LTD, registered in England and Wales, company number 17428170.</p>
+                  <p><strong>What you buy.</strong> A one-time founding membership for £15 (tax included), paid through Stripe. It is not a subscription, and the payment doesn't save your card for future charges.</p>
+                  <p><strong>Product status.</strong> Stash for Business is in development. Planned features may change before launch.</p>
+                  <p><strong>What's included.</strong></p>
+                  <ul>
+                    <li>Early access to the business platform before public launch.</li>
+                    <li>Three months of platform access from activation. Your three months start on the day we switch on your account, and we'll email you that day.</li>
+                    <li>Opportunities to give feedback before launch. Feedback doesn't guarantee a particular feature will be built.</li>
+                    <li>A business website build at no extra build charge. Domain and hosting are paid separately by you. We'll agree the content and timing with you before we start, and tell you the expected domain and hosting costs before you pay for them. The finished website is yours to keep.</li>
+                  </ul>
+                  <p><strong>Not included.</strong> Lifetime access, a locked future price, equity or shares, guaranteed features, or guaranteed business results. Membership doesn't include Stash AI Pro for the personal app.</p>
+                  <p><strong>After the included period.</strong> Before your three months end, we'll email you the price to continue. You choose whether to continue; if you don't opt in, your access ends and you aren't charged. Nothing is charged automatically by this payment.</p>
+                  <p><strong>Release timing.</strong> Stash for Business will be released on 24 November 2026. Founding members will receive early access before public launch and will be notified by email.</p>
+                  <p><strong>Refunds.</strong> You can request a full refund of your £15 joining payment any time before release by emailing <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a>. If release is delayed, refunds remain available on request until release. If we decide not to launch Stash for Business, we'll refund your £15 in full. This does not affect any statutory rights. Refunds go back to your original payment method through Stripe, usually within 5 to 10 working days. If your website has already been delivered, you keep it.</p>
+                  <p><strong>Your data.</strong> Stripe processes your payment and shares your email, name and business name with us so we can manage your membership. See our <a href="/privacy">privacy notice</a>.</p>
+                  <p><strong>Contact.</strong> <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a></p>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing" aria-labelledby="closing">
+      <div class="shell"><div class="core">
+        <h2 id="closing">Help build the money tool small businesses <span class="serif-accent">actually need</span></h2>
+        <p class="sub">£15 once. Early access, three months of platform access from activation, and a say in what we build.</p>
+        <a class="btn-primary js-join" href="https://buy.stripe.com/bJe5kE5qCgNv2V0e9gfnO00"><span class="btn-label">Become a founding member&nbsp;— £15&nbsp;once</span><span class="btn-orb" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></span></a>
+        <p class="reassure">No recurring subscription is started by this payment.</p>
+      </div></div>
+    </section>
+  </div>
+</main>
+
+<div class="wrap">
+  <footer class="foot">
+    <div>
+      <p>STASH AI LTD · Registered in England and Wales · Company no. 17428170</p>
+      <p>Registered office: 167-169 Great Portland Street, 5th Floor, London, W1W 5PF, United Kingdom</p>
+    </div>
+    <nav aria-label="Legal and support"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="#terms">Membership terms</a><a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a></nav>
+  </footer>
+</div>
+
+<div class="sticky-cta" id="sticky">
+  <a class="btn-primary js-join" href="https://buy.stripe.com/bJe5kE5qCgNv2V0e9gfnO00"><span class="btn-label">Become a founding member&nbsp;— £15&nbsp;once</span></a>
+</div>
+
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+
+  // ?src=barbers is passed to Stripe as client_reference_id so a paid checkout
+  // can be traced to the conversation that sent it (Stripe allows letters,
+  // digits, - and _). A click is not a payment: only Stripe confirms that.
+  var src = (params.get('src') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  if (src) {
+    document.querySelectorAll('.js-join').forEach(function (a) {
+      var url = new URL(a.href);
+      url.searchParams.set('client_reference_id', 'biz_' + src);
+      a.href = url.toString();
+    });
+  }
+
+  // Only shown if the Stripe payment link is later set to redirect here.
+  // A return URL proves nothing about payment, so never announce membership.
+  var states = {
+    success: ['Thanks — we’re checking your payment', 'Stripe will email your receipt from Stash AI LTD. Once your payment is confirmed, we’ll email your founding membership details. Nothing arrived within a day? Email support@stashai.co.uk.'],
+    pending: ['Your payment is still processing', 'Some payment methods take a little longer. Stripe will email you when it completes, and we’ll follow up once it’s confirmed.'],
+    cancelled: ['Checkout cancelled', 'You haven’t been charged. You can join whenever you’re ready.']
+  };
+  var s = states[params.get('checkout')];
+  if (s) {
+    document.getElementById('notice-title').textContent = s[0];
+    document.getElementById('notice-body').textContent = s[1];
+    document.getElementById('notice').classList.add('show');
+  }
+
+  // Links to #terms or #faq-after open the disclosure they point at.
+  function openTarget() {
+    var el = location.hash && document.getElementById(location.hash.slice(1));
+    if (el && el.tagName === 'DETAILS') { el.open = true; el.scrollIntoView(); }
+  }
+  window.addEventListener('hashchange', openTarget);
+  openTarget();
+
+  // Nav gets a solid background once the page scrolls.
+  var nav = document.getElementById('nav');
+  function onScroll() { nav.classList.toggle('scrolled', window.scrollY > 8); }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  // Phone-width sticky button: shown after the hero button scrolls away, and
+  // hidden whenever another join button is on screen, so there is only ever
+  // one primary action in view.
+  var sticky = document.getElementById('sticky');
+  if ('IntersectionObserver' in window) {
+    var buttons = Array.prototype.filter.call(document.querySelectorAll('.js-join'), function (a) { return !sticky.contains(a); });
+    var visible = new Set();
+    var heroPassed = false;
+    var hero = buttons[0];
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) visible.add(e.target); else visible.delete(e.target);
+        if (e.target === hero) heroPassed = !e.isIntersecting && e.boundingClientRect.top < 0;
+      });
+      sticky.classList.toggle('show', heroPassed && visible.size === 0);
+      document.body.classList.toggle('has-sticky', heroPassed);
+    });
+    buttons.forEach(function (b) { io.observe(b); });
+  }
+})();
+</script>
+</body>
+</html>
