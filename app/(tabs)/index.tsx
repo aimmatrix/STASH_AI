@@ -92,6 +92,8 @@ import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '.
 import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
 import { BillsSheet } from '../../components/BillsSheet';
+import { KeptAsideSheet } from '../../components/KeptAsideSheet';
+import { saveKeptAside } from '../../lib/keptAsideSave';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
 import { planWeekFigure, weeklyAiFigures } from '../../lib/weeklySafeToSpend';
@@ -448,7 +450,7 @@ function SlotItem({ id, winner, onContent, children }: {
 
 export default function DashboardScreen() {
     const memoLanguage = useUiLanguage();
-  const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
+  const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges, previewKeptAside } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   // The Stash Bot Home Screen widget (iOS, Pro only, like the bot): written on each return here.
   useStashBotHomeWidget({ budgets: data?.categoryBudgets, goals });
@@ -2531,6 +2533,17 @@ export default function DashboardScreen() {
     Haptics.selectionAsync().catch(() => {});
     setBillsSheetOpen(true);
   }, []);
+  // "Kept aside ›" in the bills sheet opens this editor (lib/keptAsideSave.ts). It
+  // reads the same snapshot, so it closes with it too.
+  const [keptAsideOpen, setKeptAsideOpen] = useState(false);
+  useEffect(() => {
+    if (!whyBreakdownPresent) setKeptAsideOpen(false);
+  }, [whyBreakdownPresent]);
+  const handleSaveKeptAside = useCallback(async (amount: number) => {
+    if (!user?.id) throw new Error('Not signed in');
+    await saveKeptAside({ userId: user.id, amount });
+    refetch();
+  }, [user?.id, refetch]);
   const handleExplainAllowance = useCallback(() => {
     Haptics.selectionAsync().catch(() => {});
     setWhySheetOpen(true);
@@ -3456,6 +3469,7 @@ export default function DashboardScreen() {
         billsLine={isBillsLineShownFor(user?.created_at)
           ? Math.abs(data.allowanceDetail?.breakdown.rows.find(r => r.key === 'bills')?.amount ?? 0)
           : null}
+        keptAsideLine={data.allowanceDetail?.keptAside ?? null}
         onOpenBills={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleOpenBills}
         onSetBudget={handleOpenBudgetModal}
         focused={focusedHome}
@@ -4478,6 +4492,18 @@ export default function DashboardScreen() {
             breakdown={data?.allowanceDetail?.breakdown ?? null}
             currencyCode={currencyCode}
             onExplainAllowance={handleExplainAllowance}
+            keptAside={data?.allowanceDetail?.keptAside ?? 0}
+            keptAsideCovered={data?.allowanceDetail?.keptAsideCovered ?? null}
+            onChangeKeptAside={() => setKeptAsideOpen(true)}
+          />
+
+          <KeptAsideSheet
+            visible={keptAsideOpen}
+            onClose={() => setKeptAsideOpen(false)}
+            current={data?.allowanceDetail?.keptAside ?? 0}
+            currencyCode={currencyCode}
+            preview={previewKeptAside}
+            onSave={handleSaveKeptAside}
           />
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}

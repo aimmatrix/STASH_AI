@@ -37,6 +37,7 @@ import { loadWeekTotals, recordedWeekTotal, rememberWeekTotal, saveWeekTotals } 
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { fetchPlanHistoryTransactions, loadLastWeekResult, resolveWalletKnown } from '../lib/safeToSpendInputs';
+import { fetchKeptAside } from '../lib/keptAside';
 import { CommitmentSourcesReadError, fetchCommitmentSources, isUnresolvedCommitmentError, loadCommitmentInventory } from '../lib/commitmentInventory';
 import { clearBillsUnresolved, getBillsUnresolvedAt, recordBillsUnresolved, snapshotPredatesBillsUnresolved } from '../lib/billsUnresolvedMarker';
 import { loadActiveSpendPlans } from '../lib/spendPlansLoader';
@@ -202,6 +203,10 @@ export interface AllowanceDetail {
     breakdown: SafeToSpendBreakdown;
     /** Why the hero reads £0.00 — null for a normal positive figure. */
     zero: HeroZeroState | null;
+    /** The kept-aside amount and how much of it the cash after bills covers (null =
+     *  cash unknown). Absent on snapshots cached before 3 Nov 2026 (read as 0). */
+    keptAside?: number;
+    keptAsideCovered?: number | null;
 }
 
 export interface SafeToSpendPagerPage {
@@ -421,6 +426,9 @@ export function useDashboardData() {
     // Default '$' is only used until the first successful profile fetch.
     const currencySymbolRef = useRef<string>('$');
     const lastFetchedAtRef = useRef<number | null>(null);
+    // The last engine inputs, kept out of the cached snapshot (they are not plain JSON
+    // and are only needed live): the kept-aside editor previews its new week with them.
+    const stsInputsRef = useRef<SafeToSpendInputs | null>(null);
     const transactionListenersRef = useRef(new Set<TransactionChangeHandler>());
     /** Last server/cache snapshot WITHOUT offline overlay — re-apply from here. */
     const baseDataRef = useRef<DashboardData | null>(IS_DEMO ? DEMO_DASHBOARD_DATA : null);
@@ -684,6 +692,8 @@ export function useDashboardData() {
             // user onto the degraded fallback (no pay_day / next_payday / working
             // days = wrong pay cycles). It never rejects: any error is "no marker".
             const creditedMarkerPromise = fetchLastCreditedPayday(supabase, user.id);
+            // Money kept in the account until payday. Never rejects: unreadable = 0.
+            const keptAsidePromise = fetchKeptAside(supabase, user.id);
             // Every bill table besides subscriptions (obligations, standalone legacy
             // recurring payments, planned expenses + pot balances), read with the
             // other queries and awaited where the engine inputs are built. Same
@@ -1070,7 +1080,10 @@ export function useDashboardData() {
                 // Planned days (2026-10-01): active home-currency big days; the engine
                 // applies the window and ignores them in stretch mode.
                 plannedDays: plannedDaysFromRows(spendPlanRows, homeCurrency),
+                // Kept in the account until payday (lib/keptAside.ts): off the cash side.
+                keptAside: await keptAsidePromise,
             };
+            stsInputsRef.current = stsInputs;
             const stsEngine = deriveSafeToSpend(stsInputs);
             // An opted-out user (sts_reserve_basis = false) had NOTHING held back: the
             // engine still reports what their targets ask (`goalReserve`) but took none
@@ -1359,6 +1372,8 @@ export function useDashboardData() {
             const allowanceDetail: AllowanceDetail = {
                 breakdown: buildSafeToSpendBreakdown(sts),
                 zero: heroZeroState(sts, currencyMinorUnitFactor(currencyCode)),
+                keptAside: sts.keptAside ?? 0,
+                keptAsideCovered: sts.keptAsideCovered ?? null,
             };
 
             // Planned days + the comeback, derived once from the SAME engine result
@@ -2112,5 +2127,15 @@ export function useDashboardData() {
         }
     }, []);
 
-    return { data, loading, refreshing, error, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges };
+    // What this week would read with a different kept-aside amount: the same engine
+    // run as the hero, with only that input changed. null before a live load (a
+    // cached snapshot carries no inputs), so the editor simply shows no preview.
+    const previewKeptAside = useCallback((amount: number): { weekLeft: number; covered: number | null } | null => {
+        const inputs = stsInputsRef.current;
+        if (!inputs) return null;
+        const result = deriveSafeToSpend({ ...inputs, keptAside: amount, now: new Date() });
+        return result.weekly ? { weekLeft: result.weekly.left, covered: result.keptAsideCovered ?? null } : null;
+    }, []);
+
+    return { data, loading, refreshing, error, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges, previewKeptAside };
 }

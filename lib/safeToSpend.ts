@@ -379,6 +379,15 @@ export interface SafeToSpendInputs {
      */
     reserveForTargets?: boolean;
     /**
+     * profiles.kept_aside_amount (lib/keptAside.ts): money the user keeps in the
+     * account until payday. Taken off the CASH side once, alongside the bills,
+     * in both modes; a budget pace that is already lower is left alone. It never
+     * shrinks bills: when cash after bills can't cover it, it is only partly
+     * covered (`keptAsideCovered`) and the figure floors at 0. Home currency.
+     * Absent / not finite / negative = 0, the behaviour before it existed.
+     */
+    keptAside?: number;
+    /**
      * goal_contributions rows (goal-currency, signed: withdrawals negative) with
      * created_at >= payCycle.cycleStart, for the goals above. Lets the cycle
      * hold use remaining-at-cycle-start so funding a goal is headline-neutral,
@@ -471,6 +480,14 @@ export interface SafeToSpendResult {
      *  (sum = upcomingBillsReserve). Optional: absent on results cached before
      *  26 Oct 2026. */
     upcomingBills?: UpcomingBillItem[];
+    /** The kept-aside amount the user asked for (the `keptAside` input, 0 when
+     *  none). Optional: absent on results cached before 3 Nov 2026. */
+    keptAside?: number;
+    /** How much of `keptAside` the cash after bills actually covers (≤ keptAside).
+     *  Less than keptAside = it doesn't fit, and the cash side reads 0. null when
+     *  the cash position is unknown (budget mode with no cash signal), so the
+     *  amount could not be checked against anything. */
+    keptAsideCovered?: number | null;
     /**
      * Priority-weighted target reservation actually held back (0 when no `goals`
      * input was provided, or when `reserveForTargets` is false: nothing is held
@@ -1192,6 +1209,10 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     let upcomingBillsReserve: number;
     let upcomingBills: UpcomingBillItem[];
     let limitingConstraint: SafeToSpendResult['limitingConstraint'];
+    // Kept aside until payday (the `keptAside` input): off the cash side once,
+    // after the bills. Covered = the part the cash after bills can hold.
+    const keptAside = Number.isFinite(Number(inputs.keptAside)) ? Math.max(0, Number(inputs.keptAside)) : 0;
+    let keptAsideCovered: number | null = null;
     // Goal reserve for the result. BUDGET mode: the per-cycle hold (already
     // inside dailyAllowance below). STRETCH mode: the legacy per-day haircut,
     // applied after the branch.
@@ -1252,8 +1273,9 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         const startOfDayWallet = stretchCashBasis + todayManualSpending;
         startOfDayLiquidOut = startOfDayWallet;
 
+        keptAsideCovered = Math.min(keptAside, Math.max(0, startOfDayWallet - upcomingBillsReserve));
         dailyAllowance = Math.max(0,
-            (startOfDayWallet - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
+            (startOfDayWallet - upcomingBillsReserve - keptAside) / Math.max(1, stretchHorizonDays));
         limitingConstraint = 'cash';
         // A monthly budget the user set is a ceiling here too. Without it, cash
         // spread over a short horizon told someone with a £360/month budget and
@@ -1270,7 +1292,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         // Tomorrow: the cash basis (already net of today's manual spend — no
         // add-back) spread over the SAME rolling horizon, under the same ceiling.
         projectedBase = Math.max(0,
-            (stretchCashBasis - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
+            (stretchCashBasis - upcomingBillsReserve - keptAside) / Math.max(1, stretchHorizonDays));
         if (budgetPacePerDay != null) projectedBase = Math.min(projectedBase, budgetPacePerDay);
 
         // Legacy per-day haircut (no cycle exists to hold from). Applied LAST,
@@ -1354,11 +1376,13 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         // ≈ discretionary cash at cycle START = start-of-day liquid + user-logged
         // spend − bills still due. Spending already left the wallet, so it does not
         // move as the user spends; a bill moving due → posted does not move it.
+        // The kept-aside amount is never discretionary, so it is out of the basis too.
         const cashCycleBasis = startOfDayLiquid == null ? null : Math.max(0,
             startOfDayLiquid
             + spentBeforeToday
             - upcomingBillsReserve
-            - billsPosted);
+            - billsPosted
+            - keptAside);
 
         // Manual wallet only (no linked TRANSACTION account) and a known cash
         // position: the wallet is stale for unlogged days (header, CASH note).
@@ -1445,11 +1469,13 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         if (startOfDayLiquid != null) {
             cashGoalHoldOut = cashHold;
             cashAssumedOut = manualCash ? assumedHold : 0;
-            const afterBills = startOfDayLiquid - cashAssumedOut - upcomingBillsReserve;
+            const cashAfterBills = startOfDayLiquid - cashAssumedOut - upcomingBillsReserve;
+            keptAsideCovered = Math.min(keptAside, Math.max(0, cashAfterBills));
+            const afterBills = cashAfterBills - keptAside;
             const cashAllowance = Math.max(0,
                 (afterBills - cashGoalHoldOut) / Math.max(1, payCycle.daysRemaining));
             const cashAllowanceNoHold = Math.max(0,
-                (startOfDayLiquid - (manualCash ? assumedNoHold : 0) - upcomingBillsReserve)
+                (startOfDayLiquid - (manualCash ? assumedNoHold : 0) - upcomingBillsReserve - keptAside)
                 / Math.max(1, payCycle.daysRemaining));
             // No budget (known date, unknown amount — pocket money that varies)
             // must not min() with a £0 budget pace, or safe-to-spend collapses
@@ -1486,7 +1512,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             const billsPostedTomorrow = Math.max(0, cycleSpent - userLoggedThroughToday);
             const billsWholeTomorrow = upcomingBillsReserve + billsPostedTomorrow;
             const cashBasisTomorrow = liquidNow == null ? null : Math.max(0,
-                liquidNow + cycleSpent - upcomingBillsReserve - billsPostedTomorrow);
+                liquidNow + cycleSpent - upcomingBillsReserve - billsPostedTomorrow - keptAside);
             // The cash hold is capped at a fraction of the cash BASIS, and tomorrow's
             // basis already folds today's linked spend back in (it is not "stable"
             // across midnight for a linked account), so reusing today's hold
@@ -1506,7 +1532,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             const tomorrowBudget = calculateDailyAllowance(
                 cycleBudget - holdTotal, cycleSpent + assumedTomorrow, 0, tomorrowDays, upcomingBillsReserve);
             if (liquidNow != null) {
-                const afterBills = liquidNow - (manualCash ? assumedTomorrow : 0) - upcomingBillsReserve;
+                const afterBills = liquidNow - (manualCash ? assumedTomorrow : 0) - upcomingBillsReserve - keptAside;
                 const tomorrowCash = Math.max(0, (afterBills - cashHoldTomorrow) / tomorrowDays);
                 projectedBase = cycleBudget <= 0
                     ? tomorrowCash
@@ -1622,6 +1648,8 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         payCycle,
         upcomingBillsReserve,
         upcomingBills,
+        keptAside,
+        keptAsideCovered,
         goalReservePerDay: reserveApplies ? goalReserve.appliedPerDay : 0,
         goalHoldToday: Math.max(0, allowanceBeforeGoalHold - dailyAllowance),
         pacingMode,

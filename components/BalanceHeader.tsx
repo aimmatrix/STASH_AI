@@ -278,6 +278,9 @@ interface BalanceHeaderProps {
      *  bills-line cohort (lib/featureFlags.ts isBillsLineShownFor); omitted = the
      *  hero as before. Shown only with onOpenBills. */
     billsLine?: number | null;
+    /** The kept-aside amount (lib/keptAside.ts, major units): adds "· £80 kept aside"
+     *  to the bills line. Shown only above £0 and only with the bills line. */
+    keptAsideLine?: number | null;
     /** Opens the bills sheet (components/BillsSheet.tsx). Omit when the hero shows a
      *  runway or plan figure, whose own explanations the reserve would contradict. */
     onOpenBills?: () => void;
@@ -404,6 +407,7 @@ const BalanceHeaderImpl = ({
     beforeBills = false,
     onExplainAllowance,
     billsLine,
+    keptAsideLine,
     onOpenBills,
     onSetBudget,
     belowRing,
@@ -789,6 +793,19 @@ const BalanceHeaderImpl = ({
                     : translateUiString('Your balance is covering upcoming bills');
                 zeroReasonPress = onExplainAllowance;
                 break;
+            case 'kept_aside': {
+                // Bills are paid for and the kept-aside amount holds the rest. When it
+                // only partly fits, say how much of it is covered (it shrinks to fit).
+                const money = (n: number) => formatIsolatedAmount('', formatMoney(n, currencyCode as CurrencyCode));
+                zeroReasonText = staticZero.amount - staticZero.covered >= 0.005
+                    ? fillTokens(translateUiString('Bills are covered. {covered} of {amount} kept aside'), {
+                        '{covered}': money(staticZero.covered),
+                        '{amount}': money(staticZero.amount),
+                    })
+                    : translateUiString('Bills are covered. The rest is kept aside');
+                zeroReasonPress = onExplainAllowance;
+                break;
+            }
             case 'plan_shortfall': {
                 // shortBy is how much the period is over (protected + counted bills −
                 // balance), not "bills − cash". Name the gap and the date it has to last.
@@ -979,7 +996,7 @@ const BalanceHeaderImpl = ({
     // "£700 for bills ›": what the bills already take, on the budget page only, opening
     // the bills sheet. Translated as a whole template,
     // then split at {amount} so the figure is set heavier, like the weekly pill.
-    let billsPill: { head: string; amount: string; tail: string } | null = null;
+    let billsPill: { head: string; amount: string; tail: string; kept: { head: string; amount: string; tail: string } | null } | null = null;
     if (billsLine != null && billsLine > 0 && onOpenBills && !allowanceUnavailable
         && !isBalanceHidden && onEnvelopePage && !currentAccountWeek) {
         const cc = currencyCode as CurrencyCode;
@@ -989,10 +1006,26 @@ const BalanceHeaderImpl = ({
             const template = translateUiString('{amount} for bills');
             const at = template.indexOf('{amount}');
             if (at >= 0) {
+                // "· £80 kept aside": its own whole template, set the same way, and only
+                // when it would not print £0.00.
+                let kept: { head: string; amount: string; tail: string } | null = null;
+                const keptMoney = keptAsideLine != null && keptAsideLine > 0 ? formatMoney(keptAsideLine, cc) : null;
+                if (keptMoney && keptMoney !== formatMoney(0, cc)) {
+                    const keptTemplate = translateUiString('{amount} kept aside');
+                    const keptAt = keptTemplate.indexOf('{amount}');
+                    if (keptAt >= 0) {
+                        kept = {
+                            head: keptTemplate.slice(0, keptAt),
+                            amount: formatIsolatedAmount('', keptMoney),
+                            tail: keptTemplate.slice(keptAt + '{amount}'.length),
+                        };
+                    }
+                }
                 billsPill = {
                     head: template.slice(0, at),
                     amount: formatIsolatedAmount('', money),
                     tail: template.slice(at + '{amount}'.length),
+                    kept,
                 };
             }
         }
@@ -1359,7 +1392,8 @@ const BalanceHeaderImpl = ({
                     hitSlop={8}
                     style={styles.weeklyPill}
                     accessibilityRole="button"
-                    accessibilityLabel={stripIsolates(`${billsPill.head}${billsPill.amount}${billsPill.tail}`)}
+                    accessibilityLabel={stripIsolates(`${billsPill.head}${billsPill.amount}${billsPill.tail}`
+                        + (billsPill.kept ? ` · ${billsPill.kept.head}${billsPill.kept.amount}${billsPill.kept.tail}` : ''))}
                     accessibilityHint={translateUiString('Reserved for bills')}
                     testID="hero-bills-line"
                 >
@@ -1367,6 +1401,14 @@ const BalanceHeaderImpl = ({
                         {billsPill.head}
                         <Text translate={false} style={styles.weeklyPillStrong}>{billsPill.amount}</Text>
                         {billsPill.tail}
+                        {billsPill.kept ? (
+                            <>
+                                {' · '}
+                                {billsPill.kept.head}
+                                <Text translate={false} style={styles.weeklyPillStrong}>{billsPill.kept.amount}</Text>
+                                {billsPill.kept.tail}
+                            </>
+                        ) : null}
                     </Text>
                     <ChevronRight size={14} color="#6B7280" strokeWidth={2} />
                 </Pressable>

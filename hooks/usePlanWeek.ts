@@ -103,6 +103,10 @@ export interface UsePlanWeek {
     estimatedBills?: boolean;
     /** When the plan was saved (the first-use scan's balance anchor). */
     savedAt?: string;
+    /** The money this plan keeps aside (weekly_plans.protected_amount) and the part
+     *  of it the balance after bills covers (it shrinks to fit on Home). */
+    keptAside?: number;
+    keptAsideCovered?: number;
     refresh: () => Promise<void>;
     setEndDate?: (date: string) => Promise<void>;
 }
@@ -131,6 +135,8 @@ const IDLE: Omit<UsePlanWeek, 'refresh'> = {
     billsUnknown: false,
     estimatedBills: false,
     savedAt: '',
+    keptAside: 0,
+    keptAsideCovered: 0,
 };
 
 interface ProfileRow {
@@ -297,6 +303,9 @@ export function usePlanWeek(
                 today,
                 balance: Number(row.manual_wallet_balance),
                 protectedAmount: marker.protectedAmount ?? 0,
+                // Home: kept-aside money shrinks to fit what the bills leave and the
+                // figure reads £0, never "short" because of money the user chose to keep.
+                shrinkProtected: true,
                 endDate,
                 dateMode: marker.dateMode,
                 payments,
@@ -355,6 +364,8 @@ export function usePlanWeek(
                 billsUnknown: vnext && marker.billsUnknown === true && !billsAddedOnHome,
                 estimatedBills,
                 savedAt: marker.savedAt,
+                keptAside: Math.max(0, marker.protectedAmount ?? 0),
+                keptAsideCovered: result.protectedCovered ?? 0,
             } });
         } catch {
             // A known plan failure withholds its allowance; an unknown lookup leaves

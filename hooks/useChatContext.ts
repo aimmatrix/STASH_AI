@@ -9,6 +9,7 @@ import { getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { weeklyAiFigures, weeklyAiLine, type WeeklyAiFigures } from '../lib/weeklySafeToSpend';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
+import { fetchKeptAside } from '../lib/keptAside';
 import { loadCommitmentInventory } from '../lib/commitmentInventory';
 import { getExchangeRate } from '../lib/exchangeRates';
 import { manualWalletFromProfile } from '../lib/wallet';
@@ -431,6 +432,8 @@ export function useChatContext(): ChatContext {
                 // (useDashboardData) and app/assistant/[id].tsx, so Atlas and the
                 // dashboard can never report a different figure.
                 const goalReserveInputs = await loadGoalReserveInputs(user.id);
+                // Money kept in the account until payday; unreadable = 0 (lib/keptAside.ts).
+                const keptAside = await fetchKeptAside(supabase, user.id);
                 // The dashboard's other bills too (lib/commitmentInventory.ts). A failed
                 // bill read, or a bill with no exchange rate, leaves the figure unknown
                 // (review R2): Atlas is told it is unavailable, never a number computed
@@ -466,6 +469,7 @@ export function useChatContext(): ChatContext {
                     goals: goalReserveInputs.goals,
                     goalPriorityPrefs: goalReserveInputs.prefs,
                     reserveForTargets: goalReserveInputs.reserveForTargets,
+                    keptAside,
                 });
                 setSafeToSpend(derivedSafe ? derivedSafe.safeToSpend : null);
                 setSafeWeek(derivedSafe ? weeklyAiFigures(derivedSafe.weekly) : null);

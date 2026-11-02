@@ -45,9 +45,10 @@ export type BreakdownInput = Pick<SafeToSpendResult,
     | 'startOfDayLiquid' | 'cashGoalHold'>
     & Partial<Pick<SafeToSpendResult,
         'pacingMode' | 'cycleDaysTotal' | 'assumedUnloggedSpend' | 'cashAssumedUnlogged' | 'billsThisCycle'
-        | 'allowanceWithoutPlans' | 'plannedToday' | 'plansAhead' | 'planAdjustment' | 'upcomingBills'>>;
+        | 'allowanceWithoutPlans' | 'plannedToday' | 'plansAhead' | 'planAdjustment' | 'upcomingBills'
+        | 'keptAside' | 'keptAsideCovered'>>;
 
-export type BreakdownRowKey = 'budgetLeft' | 'assumed' | 'cash' | 'bills' | 'goals';
+export type BreakdownRowKey = 'budgetLeft' | 'assumed' | 'cash' | 'bills' | 'keptAside' | 'goals';
 
 export interface BreakdownRow {
     key: BreakdownRowKey;
@@ -122,6 +123,13 @@ export interface SafeToSpendBreakdown {
 
 /** The row label for the unlogged-day assumption (a source string; translated). */
 export const ASSUMED_LABEL = "Days you didn't log are counted at your usual pace";
+
+/** The kept-aside row (cash and stretch bases only: on the budget basis the cash
+ *  side did not bind, so the amount did not move the figure and has no row). */
+function keptAsideRow(result: BreakdownInput): BreakdownRow | null {
+    const amount = Math.max(0, result.keptAside ?? 0);
+    return amount > 0 ? { key: 'keptAside', label: 'Kept aside', amount: -amount } : null;
+}
 
 /** Money floated off binary noise. Never returns −0 (which would print "-£0.00"). */
 const clean = (n: number): number => {
@@ -229,12 +237,12 @@ function goalRow(amountHeld: number, result: BreakdownInput): BreakdownRow | nul
  *      perDay = max(0, pool) ÷ daysRemaining
  *  CASH (constraint 'cash', budget mode — also the no-budget cash user):
  *      pool = start-of-day cash − assumed unlogged days (manual wallet only)
- *             − bills − unfunded goal hold
+ *             − bills − kept aside − unfunded goal hold
  *      (cashGoalHold is the unfunded hold capped at ½ × a STABLE cycle-start
  *      cash basis — see lib/safeToSpend.ts — so it does not shrink as the user
  *      spends; the row is the engine's own figure, nothing is re-derived here)
  *  STRETCH:
- *      perDay = max(0, cash − bills) ÷ horizon − per-day goal haircut
+ *      perDay = max(0, cash − bills − kept aside) ÷ horizon − per-day goal haircut
  *
  * `spentBeforeToday` is cycleSpent − todaySpending. todaySpending is the
  * DISCRETIONARY part (tracked subscription charges are folded into "before
@@ -281,7 +289,9 @@ export function buildSafeToSpendBreakdown(result: BreakdownInput): SafeToSpendBr
         const cash = result.startOfDayLiquid ?? 0;
         rows.push({ key: 'cash', label: 'Cash in your accounts', amount: clean(cash) });
         if (bills > 0) rows.push({ key: 'bills', label: 'Upcoming bills', amount: clean(-bills) });
-        const pool = cash - bills;
+        const kept = keptAsideRow(result);
+        if (kept) rows.push({ ...kept, amount: clean(kept.amount) });
+        const pool = cash - bills + (kept?.amount ?? 0);
         return finish('stretch', pool, days, {
             perDayBeforeHold: Math.max(0, pool) / days,
             perDayHold: Math.max(0, result.goalReserve?.appliedPerDay ?? 0),
@@ -304,6 +314,8 @@ export function buildSafeToSpendBreakdown(result: BreakdownInput): SafeToSpendBr
         rows.push({ key: 'cash', label: 'Cash in your accounts', amount: clean(cash) });
         if (cashAssumed > 0) rows.push(assumedRow(cashAssumed));
         if (bills > 0) rows.push({ key: 'bills', label: 'Upcoming bills', amount: clean(-bills) });
+        const kept = keptAsideRow(result);
+        if (kept) rows.push({ ...kept, amount: clean(kept.amount) });
         const hold = goalRow(result.cashGoalHold ?? 0, result);
         if (hold) rows.push(hold);
         return finish('cash', rows.reduce((sum, r) => sum + r.amount, 0), daysRemaining, {
@@ -354,6 +366,9 @@ export type HeroZeroState =
      *  bills (bills − cash): the hero then says "Your balance is {amount} short of
      *  upcoming bills" instead of claiming the balance is covering them. */
     | { kind: 'covering_bills'; shortfall?: number }
+    /** Cash-limited to £0: the cash covers the bills, and the kept-aside amount
+     *  takes the rest. `covered` < `amount` when it only partly fits. */
+    | { kind: 'kept_aside'; covered: number; amount: number }
     /** Cash-limited to £0 with no bills to blame: the wallet is empty. */
     | { kind: 'no_cash' }
     /** A weekly plan whose (protected money + counted bills) exceeds the
@@ -390,6 +405,12 @@ export function heroZeroState(result: BreakdownInput, minorUnitFactor = 100): He
             // the next step is the balance.
             const bills = result.upcomingBillsReserve ?? 0;
             const liquid = result.startOfDayLiquid ?? 0;
+            // The cash after bills is there, and the kept-aside amount holds it.
+            const keptAside = Math.max(0, result.keptAside ?? 0);
+            const covered = Math.max(0, result.keptAsideCovered ?? 0);
+            if (keptAside > 0 && covered >= halfUnit) {
+                return { kind: 'kept_aside', covered: clean(covered), amount: clean(keptAside) };
+            }
             // The cash DOES cover the bills; the unlogged days' assumed spend (a
             // manual wallet is stale for them) is what used the rest up.
             if ((result.cashAssumedUnlogged ?? 0) > 0 && liquid - bills > 0) {

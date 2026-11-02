@@ -194,6 +194,13 @@ export interface PlanMathInput {
     balance: number | null; // null = not answered
     /** Money deliberately kept outside this plan. */
     protectedAmount?: number;
+    /**
+     * Home only: when the money left after counted bills can't hold all of
+     * `protectedAmount`, keep only what fits and read £0, instead of a shortfall
+     * (BUILD-PLAN.md step 2, decided 2 Nov 2026). Bills never shrink. Onboarding
+     * leaves it off, so its "Change money kept aside" step still catches it.
+     */
+    shrinkProtected?: boolean;
     endDate: string; // YYYY-MM-DD
     dateMode: DateMode;
     payments: PlanPayment[];
@@ -222,6 +229,9 @@ export interface PlanResult {
     beforeBills: boolean;
     /** balance - protectedAmount - dueCounted; null when balance is missing. */
     left: number | null;
+    /** The part of protectedAmount actually taken off (less than it only when
+     *  `shrinkProtected` shrank it to fit). Absent when balance is missing. */
+    protectedCovered?: number;
     /** Whole units for min(7, days) remaining days; null for shortfall/missing. */
     weekly: number | null;
     /** Amount by which bills exceed the available plan money, else 0. */

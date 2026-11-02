@@ -437,25 +437,40 @@ test('idle and expired plans do not claim to be before bills', async () => {
     expect(r.current.beforeBills).toBe(false);
 });
 
+test('bills the balance cannot cover: a shortfall, as before', async () => {
+    mockMarker.value = { ...MARKER, protectedAmount: 0 };
+    mockRecurring.rows = [{ name: 'Rent', amount: 1500, next_due_date: addDaysIso(todayIso(), 3) }];
+    const r = await load();
+    expect(r.current.kind).toBe('shortfall');
+    expect(r.current.shortfallCause).toBe('bills');
+    const figure = resolveHeroFigure({ runway: null, data: { monthlyBudget: 0, safeToSpend: 3 }, plan: r.current });
+    expect(figure.zeroState?.kind).toBe('plan_shortfall');
+});
+
+// Kept-aside money shrinks to fit what the bills leave on Home (BUILD-PLAN.md step 2,
+// decided 2 Nov 2026): £0 with a "kept aside" reason, never "short" because of it.
 test.each([
-    [0, 1500, 'bills'],
-    [1500, 0, 'protected_money'],
-    [1500, 20, 'bills'],
-] as const)('carries the shortfall cause from counted payments (protected %s, bills %s)', async (protectedAmount, bill, cause) => {
+    [1500, 0, 1200],
+    [1500, 20, 1180],
+] as const)('kept aside %s with bills %s: shrinks to %s, reads £0, no shortfall', async (protectedAmount, bill, covered) => {
     mockMarker.value = { ...MARKER, protectedAmount };
     mockRecurring.rows = bill ? [{ name: 'Rent', amount: bill, next_due_date: addDaysIso(todayIso(), 3) }] : [];
     const r = await load();
-    expect(r.current.kind).toBe('shortfall');
-    expect(r.current.shortfallCause).toBe(cause);
+    expect(r.current.kind).toBe('estimate');
+    expect(r.current.shortfallCause).toBeNull();
+    expect(r.current.daily).toBe(0);
+    expect(r.current.keptAside).toBe(protectedAmount);
+    expect(r.current.keptAsideCovered).toBe(covered);
     const figure = resolveHeroFigure({ runway: null, data: { monthlyBudget: 0, safeToSpend: 3 }, plan: r.current });
-    expect(figure.zeroState?.kind).toBe(cause === 'bills' ? 'plan_shortfall' : 'no_cash');
+    expect(figure.zeroState).toEqual({ kind: 'kept_aside', covered, amount: protectedAmount });
 });
 
-test('payments beyond the plan end do not turn a protected-money shortfall into a bills warning', async () => {
+test('payments beyond the plan end are not counted against the kept-aside money', async () => {
     mockMarker.value = { ...MARKER, protectedAmount: 1500 };
     mockRecurring.rows = [{ name: 'Future rent', amount: 600, next_due_date: addDaysIso(todayIso(), 35) }];
     const r = await load();
-    expect(r.current.shortfallCause).toBe('protected_money');
+    expect(r.current.kind).toBe('estimate');
+    expect(r.current.keptAsideCovered).toBe(1200);
 });
 
 test('recurring bills are reserved for every occurrence, not just the next one', async () => {
