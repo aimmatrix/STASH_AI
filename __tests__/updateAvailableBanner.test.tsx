@@ -22,23 +22,28 @@ jest.mock('../lib/i18n/translationStore', () => ({
     subscribeActiveLanguage: () => () => {},
 }));
 
+jest.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+
 const mockGetAvailability = jest.fn();
 const mockDismiss = jest.fn();
+const mockOpenStoreListing = jest.fn();
 jest.mock('../lib/appUpdate', () => ({
-    APP_STORE_URL: 'https://apps.apple.com/app/id6760971684',
     getUpdateAvailability: (...a: unknown[]) => mockGetAvailability(...a),
     dismissUpdateBanner: (...a: unknown[]) => mockDismiss(...a),
+    // Which URL each platform opens is pinned in __tests__/appUpdate.test.ts.
+    openStoreListing: (...a: unknown[]) => mockOpenStoreListing(...a),
 }));
 
 import React from 'react';
-import { Linking } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { UpdateAvailableBanner } from '../components/UpdateAvailableBanner';
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockDismiss.mockResolvedValue(undefined);
-    jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
+    mockOpenStoreListing.mockResolvedValue(undefined);
 });
 
 it('renders nothing when no update is available', async () => {
@@ -66,12 +71,12 @@ it('shows the update copy when an update is available', async () => {
     expect(ui.getByLabelText('Update now')).toBeTruthy();
 });
 
-it('opens the App Store listing when the CTA is pressed', async () => {
+it('opens the store listing when the CTA is pressed', async () => {
     mockGetAvailability.mockResolvedValue({ visible: true, storeVersion: '2.3.0' });
     const ui = render(<UpdateAvailableBanner />);
     await waitFor(() => expect(ui.getByLabelText('Update now')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Update now'));
-    expect(Linking.openURL).toHaveBeenCalledWith('https://apps.apple.com/app/id6760971684');
+    expect(mockOpenStoreListing).toHaveBeenCalledTimes(1);
 });
 
 it('hides itself and records the dismissal against the store version shown', async () => {
@@ -97,12 +102,20 @@ describe('blocking wall (mode="wall")', () => {
         expect(ui.queryByTestId('update-available-banner')).toBeNull();
     });
 
-    it('opens the App Store from the wall CTA', async () => {
+    it('opens the store listing from the wall CTA', async () => {
         mockGetAvailability.mockResolvedValue(blocked);
         const ui = render(<UpdateAvailableBanner mode="wall" />);
         await waitFor(() => expect(ui.getByTestId('update-required-wall-cta')).toBeTruthy());
         fireEvent.press(ui.getByTestId('update-required-wall-cta'));
-        expect(Linking.openURL).toHaveBeenCalledWith('https://apps.apple.com/app/id6760971684');
+        expect(mockOpenStoreListing).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders the same wall for an Android result (no store version, blocking only)', async () => {
+        mockGetAvailability.mockResolvedValue({ visible: true, blocking: true, storeVersion: null, minSupportedBuild: 28 });
+        const ui = render(<UpdateAvailableBanner mode="wall" />);
+        await waitFor(() => expect(ui.getByTestId('update-required-wall')).toBeTruthy());
+        expect(ui.getByText('Update Stash')).toBeTruthy();
+        expect(ui.queryByTestId('update-available-banner-dismiss')).toBeNull();
     });
 
     it('renders nothing in wall mode when only the dismissable card is due', async () => {

@@ -62,6 +62,7 @@ import {
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { UpdateAvailableBanner } from '../components/UpdateAvailableBanner';
+import { openStoreListing } from '../lib/appUpdate';
 import { AuthTimeoutBanner } from '../components/AuthTimeoutBanner';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
@@ -419,7 +420,8 @@ function handleTypedNotificationTap(data: unknown): Promise<string> | void {
     return;
   }
   if (data.type === 'app_update') {
-    Linking.openURL('https://apps.apple.com/app/id6760971684').catch(() => {});
+    // App Store on iOS, Play Store on Android (the push was iOS-only until the Android wall).
+    void openStoreListing();
     return;
   }
   if (data.type === 'goal_chat_message' && typeof (data as { goal_id?: unknown }).goal_id === 'string') {

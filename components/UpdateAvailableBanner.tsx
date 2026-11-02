@@ -9,17 +9,19 @@
  * for the full comparison/caching/dismissal logic; this component only
  * renders what that module decides.
  *
- * iOS only (the lookup lib/appUpdate.ts uses has no Android equivalent) and
- * silently renders nothing when there is nothing to show — never an empty
- * spacer — so mounting it unconditionally on the dashboard is safe.
+ * The dismissable card is iOS only (the lookup lib/appUpdate.ts uses has no
+ * Android equivalent); the wall works on both. It silently renders nothing
+ * when there is nothing to show — never an empty spacer — so mounting it
+ * unconditionally on the dashboard is safe.
  *
  * Styling mirrors components/PromoBanner.tsx (same card idiom, mint accent
  * used elsewhere for neutral/informational dashboard banners) rather than
  * inventing a new look.
  *
  * BLOCKING MODE: when the installed native build is below the server-set
- * minimum (`app_config.min_supported_ios_build`), the same component renders a
- * full-screen wall instead — one sentence and one button, no dismiss — because
+ * minimum (`app_config.min_supported_ios_build` on iOS,
+ * `app_config.min_supported_android_version_code` on Android), the same
+ * component renders a full-screen wall instead — one sentence and one button, no dismiss — because
  * such a build can never receive a JS fix. The Modal is deliberately opaque
  * (`presentationStyle="fullScreen"`, never `transparent`): transparent modals
  * are a known freeze class in this app, and an opaque one is the correct idiom
@@ -28,10 +30,11 @@
 
 import { ArrowUpCircle, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { AppState, Image, Linking, Modal, StyleSheet, View } from 'react-native';
+import { AppState, Image, Modal, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { dismissUpdateBanner, getUpdateAvailability, APP_STORE_URL } from '../lib/appUpdate';
+import { dismissUpdateBanner, getUpdateAvailability, openStoreListing } from '../lib/appUpdate';
 import { translateUiString } from '../lib/i18n/translationStore';
 
 const MINT = '#10B981';
@@ -52,6 +55,9 @@ export interface UpdateAvailableBannerProps {
 export const UpdateAvailableBanner = React.memo(function UpdateAvailableBanner({ mode = 'card' }: UpdateAvailableBannerProps) {
     const [storeVersion, setStoreVersion] = useState<string | null>(null);
     const [blocking, setBlocking] = useState(false);
+    // Android draws edge-to-edge (app.json edgeToEdgeEnabled), so a full-screen
+    // Modal runs under the status and navigation bars; keep the button clear of both.
+    const insets = useSafeAreaInsets();
 
     useEffect(() => {
         let cancelled = false;
@@ -84,7 +90,8 @@ export const UpdateAvailableBanner = React.memo(function UpdateAvailableBanner({
     }, [mode]);
 
     const handleUpdate = useCallback(() => {
-        Linking.openURL(APP_STORE_URL).catch(() => {});
+        // App Store on iOS; Play Store app (web listing as fallback) on Android.
+        void openStoreListing();
     }, []);
 
     const handleDismiss = useCallback(() => {
@@ -103,7 +110,13 @@ export const UpdateAvailableBanner = React.memo(function UpdateAvailableBanner({
                 presentationStyle="fullScreen"
                 onRequestClose={() => {}}
             >
-                <View style={styles.wall} testID="update-required-wall">
+                <View
+                    style={[
+                        styles.wall,
+                        { paddingTop: Math.max(24, insets.top + 12), paddingBottom: Math.max(32, insets.bottom + 12) },
+                    ]}
+                    testID="update-required-wall"
+                >
                     <View style={styles.wallCentre}>
                         <Image
                             source={require('../assets/images/icon.png')}
