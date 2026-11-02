@@ -1,0 +1,104 @@
+{
+  "evaluatedAt": "2026-10-03T01:38:20.341Z",
+  "results": [
+    {
+      "name": "Sandbox providers",
+      "status": "pass",
+      "ms": 297,
+      "details": [
+        {
+          "id": "sb_amex",
+          "name": "American Express Sandbox"
+        },
+        {
+          "id": "sb_lloyds_personal",
+          "name": "Lloyds Sandbox"
+        },
+        {
+          "id": "sb_natwest",
+          "name": "NatWest Sandbox"
+        },
+        {
+          "id": "sb_orion",
+          "name": "Orion Sandbox"
+        }
+      ]
+    },
+    {
+      "name": "Authenticated consent",
+      "status": "pass",
+      "ms": 43,
+      "details": {
+        "status": "authorized",
+        "expiry": "2026-10-04",
+        "scopes": [
+          "accounts",
+          "balance",
+          "transactions"
+        ],
+        "retro": "2018-10-03"
+      }
+    },
+    {
+      "name": "Invalid API key rejected",
+      "status": "pass",
+      "ms": 101,
+      "details": {
+        "httpStatus": 401
+      }
+    },
+    {
+      "name": "Unknown account rejected",
+      "status": "pass",
+      "ms": 143,
+      "details": {
+        "httpStatus": 400
+      }
+    },
+    {
+      "name": "Account pagination and no duplicate IDs",
+      "status": "pass",
+      "ms": 44,
+      "details": {
+        "count": 1,
+        "classes": [
+          "savings"
+        ],
+        "currencies": [
+          "gbp"
+        ]
+      }
+    },
+    {
+      "name": "Data ba_Nb451uALyTgydu44vSx7B7m1o",
+      "status": "pass",
+      "ms": 161,
+      "details": {
+        "class": "savings",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 50,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:30:52Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "actual",
+            "currentMinor": 10000000,
+            "availableMinor": 10000000
+          }
+        ]
+      }
+    }
+  ],
+  "unverified": [
+    "Live banks",
+    "Production autosync",
+    "Enrichment quality",
+    "Real-bank expiry and pending-to-booked replacement"
+  ]
+}

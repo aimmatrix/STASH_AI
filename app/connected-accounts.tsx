@@ -52,6 +52,7 @@ import { TRUELAYER_INVITE_COUNTRIES } from '../lib/banking/onboardingBankInvite'
 import { supabase } from '../lib/supabase';
 import { confirmAction } from '../lib/webConfirm';
 import { isBankLinkingEnabled, isEnableBankingEnabled, isOpenBankingEnabled, isPlaidEnabled } from '../lib/featureFlags';
+import { finexerLabEnabled } from '../lib/banking/finexerLab';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { openGlobalPaywall } from '../context/ProStatusContext';
@@ -850,6 +851,7 @@ export default function ConnectedAccountsScreen() {
                                     </Pressable>
                                 </>
                             ) : null}
+                            {finexerLabEnabled ? <Pressable onPress={() => router.push('/finexer-test' as Href)} style={styles.manualCardBtn} accessibilityRole="button" accessibilityLabel="Open Finexer sandbox test"><Text style={styles.manualCardBtnText}>Finexer sandbox test</Text></Pressable> : null}
                             {isEnableBankingEnabled() ? (
                                 <Pressable
                                     onPress={() => router.push('/enablebanking-connect' as Href)}

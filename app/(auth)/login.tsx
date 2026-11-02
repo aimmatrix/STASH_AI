@@ -5,7 +5,7 @@
 // sits under the password field, right-aligned, because it belongs to that
 // field rather than to the form as a whole.
 
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { Lock, Mail } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -28,6 +28,7 @@ import { TextInput } from '../../components/TextInput';
 import { accent, spacing, type as typeScale } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
 import { isValidEmail } from '../../lib/authValidation';
+import { finexerLabEnabled } from '../../lib/banking/finexerLab';
 
 export default function LoginScreen() {
     const [email, setEmail] = useState('');
@@ -150,6 +151,8 @@ export default function LoginScreen() {
                 onApple={() => handleSocial('apple')}
                 onGoogle={() => handleSocial('google')}
             />
+
+            {finexerLabEnabled && <Pressable accessibilityRole="button" onPress={() => router.push('/finexer-test' as Href)} style={{minHeight:48,paddingVertical:12}}><Text style={{color:accent.light}}>Finexer sandbox test</Text></Pressable>}
 
             <AuthSpacer />
 

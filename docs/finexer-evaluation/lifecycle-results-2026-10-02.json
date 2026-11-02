@@ -1,0 +1,55 @@
+[
+  {
+    "test": "repeat import 0",
+    "status": 200,
+    "count": 11,
+    "unique": 11
+  },
+  {
+    "test": "repeat import 1",
+    "status": 200,
+    "count": 11,
+    "unique": 11
+  },
+  {
+    "test": "create unauthorised Orion consent",
+    "status": 200,
+    "id": "bc_Yj4FFbBmZAlEl8j5mEeOg6XAexR9Q"
+  },
+  {
+    "test": "revoke unauthorised consent",
+    "status": 200,
+    "result": {
+      "id": "bc_Yj4FFbBmZAlEl8j5mEeOg6XAexR9Q",
+      "object": "consent",
+      "created_at": "2026-10-02T21:41:00Z",
+      "updated_at": "2026-10-02T21:41:00Z",
+      "provider": "sb_orion",
+      "vendor": null,
+      "customer": "cus_6HNZRCQt7LKJJPXmzqSW",
+      "consent_link": null,
+      "failure_code": null,
+      "failure_message": null,
+      "expiry_date": "2026-10-03",
+      "retro_date": "2018-10-03",
+      "scopes": [
+        "accounts",
+        "balance",
+        "transactions"
+      ],
+      "authed_at": null,
+      "renewed_at": null,
+      "status": "canceled",
+      "metadata": {}
+    }
+  },
+  {
+    "test": "unknown callback",
+    "status": 400,
+    "result": {
+      "error": {
+        "message": "Unknown connection attempt"
+      }
+    }
+  }
+]

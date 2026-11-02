@@ -1,0 +1,372 @@
+{
+  "evaluatedAt": "2026-10-03T01:35:13.769Z",
+  "results": [
+    {
+      "name": "Sandbox providers",
+      "status": "pass",
+      "ms": 407,
+      "details": [
+        {
+          "id": "sb_amex",
+          "name": "American Express Sandbox"
+        },
+        {
+          "id": "sb_lloyds_personal",
+          "name": "Lloyds Sandbox"
+        },
+        {
+          "id": "sb_natwest",
+          "name": "NatWest Sandbox"
+        },
+        {
+          "id": "sb_orion",
+          "name": "Orion Sandbox"
+        }
+      ]
+    },
+    {
+      "name": "Authenticated consent",
+      "status": "pass",
+      "ms": 56,
+      "details": {
+        "status": "authorized",
+        "expiry": "2026-10-04",
+        "scopes": [
+          "accounts",
+          "balance",
+          "transactions"
+        ],
+        "retro": "2018-10-03"
+      }
+    },
+    {
+      "name": "Invalid API key rejected",
+      "status": "pass",
+      "ms": 28,
+      "details": {
+        "httpStatus": 401
+      }
+    },
+    {
+      "name": "Unknown account rejected",
+      "status": "pass",
+      "ms": 129,
+      "details": {
+        "httpStatus": 400
+      }
+    },
+    {
+      "name": "Account pagination and no duplicate IDs",
+      "status": "pass",
+      "ms": 310,
+      "details": {
+        "count": 11,
+        "classes": [
+          "credit_card",
+          "current",
+          "savings"
+        ],
+        "currencies": [
+          "gbp",
+          "eur"
+        ]
+      }
+    },
+    {
+      "name": "Data ba_KN2IcmNgY81h5bN4XhFgs5leV",
+      "status": "pass",
+      "ms": 169,
+      "details": {
+        "class": "credit_card",
+        "currency": "gbp",
+        "balanceCount": 2,
+        "booked": 12,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:33Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "actual",
+            "currentMinor": 144872,
+            "availableMinor": 289872
+          },
+          {
+            "type": "interim",
+            "currentMinor": -128,
+            "availableMinor": 144872
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_pyBqGYYfWV4eodFHMQEz5QCIA",
+      "status": "pass",
+      "ms": 367,
+      "details": {
+        "class": "current",
+        "currency": "gbp",
+        "balanceCount": 2,
+        "booked": 469,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:35Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "actual",
+            "currentMinor": 269260,
+            "availableMinor": 269260
+          },
+          {
+            "type": "interim",
+            "currentMinor": 269260,
+            "availableMinor": 279260
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_VTBu3wnOiropFfqTUVI7LIWg9",
+      "status": "pass",
+      "ms": 83,
+      "details": {
+        "class": "credit_card",
+        "currency": "gbp",
+        "balanceCount": 2,
+        "booked": 11,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:36Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "actual",
+            "currentMinor": 63820,
+            "availableMinor": 128820
+          },
+          {
+            "type": "interim",
+            "currentMinor": -1180,
+            "availableMinor": 63820
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_CXkga1e8p1qeUq7Ke1NHO5JsS",
+      "status": "pass",
+      "ms": 199,
+      "details": {
+        "class": "current",
+        "currency": "eur",
+        "balanceCount": 1,
+        "booked": 216,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:36Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "actual",
+            "currentMinor": -345381,
+            "availableMinor": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_CvIVocsp2778sYQ8VApaVg7Tm",
+      "status": "pass",
+      "ms": 84,
+      "details": {
+        "class": "credit_card",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 11,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:36Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "actual",
+            "currentMinor": 148527,
+            "availableMinor": 298527
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_oKZrldmDE29bCWzFlf66jfjmM",
+      "status": "pass",
+      "ms": 151,
+      "details": {
+        "class": "current",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 1,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:36Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "interim",
+            "currentMinor": -10000,
+            "availableMinor": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_3pAyfV9F5KojQWxfdWSVpBu3x",
+      "status": "pass",
+      "ms": 58,
+      "details": {
+        "class": "savings",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 10,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:37Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "interim",
+            "currentMinor": 0,
+            "availableMinor": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_24ITUsHnpnocty1ibrBd7Cc6j",
+      "status": "pass",
+      "ms": 58,
+      "details": {
+        "class": "savings",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 1,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:37Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "interim",
+            "currentMinor": -10000,
+            "availableMinor": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_4xlPMDjKsoffbS3FanX2UFOOl",
+      "status": "pass",
+      "ms": 123,
+      "details": {
+        "class": "savings",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 193,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:37Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "interim",
+            "currentMinor": 270000,
+            "availableMinor": 270000
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_dQEURRnvFEJnCVwBCj9XX44fD",
+      "status": "pass",
+      "ms": 88,
+      "details": {
+        "class": "current",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 19,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:37Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "interim",
+            "currentMinor": 226789,
+            "availableMinor": 226789
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_BNL1magr5PcwJ45PCUdwxRtp4",
+      "status": "pass",
+      "ms": 93,
+      "details": {
+        "class": "current",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 10,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2018-10-03T01:00:00Z",
+          "synced_to": "2026-10-03T02:26:38Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "interim",
+            "currentMinor": 0,
+            "availableMinor": 0
+          }
+        ]
+      }
+    }
+  ],
+  "unverified": [
+    "Live banks",
+    "Production autosync",
+    "Enrichment quality",
+    "Real-bank expiry and pending-to-booked replacement"
+  ]
+}

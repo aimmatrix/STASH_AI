@@ -1,0 +1,130 @@
+{
+  "evaluatedAt": "2026-10-03T01:38:17.761Z",
+  "results": [
+    {
+      "name": "Sandbox providers",
+      "status": "pass",
+      "ms": 378,
+      "details": [
+        {
+          "id": "sb_amex",
+          "name": "American Express Sandbox"
+        },
+        {
+          "id": "sb_lloyds_personal",
+          "name": "Lloyds Sandbox"
+        },
+        {
+          "id": "sb_natwest",
+          "name": "NatWest Sandbox"
+        },
+        {
+          "id": "sb_orion",
+          "name": "Orion Sandbox"
+        }
+      ]
+    },
+    {
+      "name": "Authenticated consent",
+      "status": "pass",
+      "ms": 53,
+      "details": {
+        "status": "authorized",
+        "expiry": "2026-10-04",
+        "scopes": [
+          "accounts",
+          "balance",
+          "transactions"
+        ],
+        "retro": "2018-10-03"
+      }
+    },
+    {
+      "name": "Invalid API key rejected",
+      "status": "pass",
+      "ms": 28,
+      "details": {
+        "httpStatus": 401
+      }
+    },
+    {
+      "name": "Unknown account rejected",
+      "status": "pass",
+      "ms": 254,
+      "details": {
+        "httpStatus": 400
+      }
+    },
+    {
+      "name": "Account pagination and no duplicate IDs",
+      "status": "pass",
+      "ms": 40,
+      "details": {
+        "count": 2,
+        "classes": [
+          "savings",
+          "current"
+        ],
+        "currencies": [
+          "gbp"
+        ]
+      }
+    },
+    {
+      "name": "Data ba_oTxh9PkQbwtcnC9oNsUbKBpth",
+      "status": "pass",
+      "ms": 180,
+      "details": {
+        "class": "savings",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 1,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2026-07-06T00:00:00Z",
+          "synced_to": "2026-10-03T01:35:08Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "interim",
+            "currentMinor": 19578,
+            "availableMinor": 19578
+          }
+        ]
+      }
+    },
+    {
+      "name": "Data ba_zsinse6tLahlpfmY3tZKBVDJO",
+      "status": "pass",
+      "ms": 58,
+      "details": {
+        "class": "current",
+        "currency": "gbp",
+        "balanceCount": 1,
+        "booked": 36,
+        "pending": 0,
+        "sync": {
+          "synced_from": "2026-07-06T00:00:00Z",
+          "synced_to": "2026-10-03T01:35:09Z",
+          "status": "idle",
+          "auto_sync_interval": null
+        },
+        "balances": [
+          {
+            "type": "interim",
+            "currentMinor": 200828,
+            "availableMinor": 200828
+          }
+        ]
+      }
+    }
+  ],
+  "unverified": [
+    "Live banks",
+    "Production autosync",
+    "Enrichment quality",
+    "Real-bank expiry and pending-to-booked replacement"
+  ]
+}

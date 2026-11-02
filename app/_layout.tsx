@@ -87,6 +87,7 @@ import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
 import { canUseSolonCall } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
+import { finexerScreenParams } from '../lib/banking/finexerPrivacy';
 import { createScreenTimer } from '../lib/screenTimer';
 import { setCurrentRoute } from '../lib/currentRoute';
 import { createDeepLinkDeduper, parseDeepLinkAttribution } from '../lib/deepLinkAttribution';
@@ -1160,7 +1161,7 @@ export default function RootLayout() {
       try {
         trackScreen(pathname, {
           previous_screen: previousPathname.current ?? null,
-          params,
+          params: finexerScreenParams(pathname, params),
         });
       } catch {
         // Analytics must never crash the app.

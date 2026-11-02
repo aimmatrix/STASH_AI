@@ -1,0 +1,11 @@
+{
+  "checkedAt": "2026-10-02T22:00:24.896Z",
+  "before": "authorized",
+  "after": "canceled",
+  "cachedBalanceCount": 2,
+  "sync": {
+    "status": 400,
+    "code": "invalid_consent",
+    "message": "The consent given for the supplied account has expired, revoked or invalid."
+  }
+}

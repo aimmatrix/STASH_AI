@@ -38,6 +38,7 @@ import { clearAllStatementScanData } from '../lib/statementScanStore';
 import { resetWebAuditSessionState } from '../lib/webAudit';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
 import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute';
+import { finexerLabEnabled } from '../lib/banking/finexerLab';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
 import { clearPlanDraft } from '../lib/plan/planDraft';
 import { flushPendingPreferredName } from '../lib/preferredNameSync';
@@ -210,6 +211,9 @@ function useProtectedRoute(
         // Wait for the navigation tree to be ready before redirecting
         if (!navigationState?.key) return;
         if (isLoading) return;
+        // The loopback sandbox lab contains only synthetic fixtures and needs no
+        // Supabase session. This exception is impossible in release builds.
+        if (finexerLabEnabled && ['finexer-test', 'finexer-callback'].includes(segments[0])) return;
 
         // Every rule about WHERE someone belongs lives in decideAuthRoute, so
         // the cases are enumerable in a test rather than discovered from a bug

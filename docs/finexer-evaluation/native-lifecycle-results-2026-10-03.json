@@ -1,0 +1,35 @@
+{
+  "evaluatedAt": "2026-10-03",
+  "nativeSignedCallbacks": [
+    {
+      "consent": "bc_1rIdhuOAHcQ8F74rfP4vsPAxO8dLX",
+      "provider": "sb_lloyds_personal",
+      "used": true
+    },
+    {
+      "consent": "bc_4uM3GtdFAPosdCY9sTAHnTpuCQymv",
+      "provider": "sb_orion",
+      "used": true
+    },
+    {
+      "consent": "bc_DSt9fRmEgSlQ8LRAnzioIBLIg4C7j",
+      "provider": "sb_natwest",
+      "used": true
+    },
+    {
+      "consent": "bc_QPzjePP9ehUD1I8g2X4mxCo7vj8K4",
+      "provider": "sb_orion",
+      "used": true
+    }
+  ],
+  "afterOrionRevocation": 13,
+  "afterOrionReconnection": 14,
+  "uniqueFingerprints": 14,
+  "bookedTransactions": 1040,
+  "pendingTransactions": 0,
+  "amex": {
+    "native": "Access Denied before login",
+    "chrome": "Access Denied before login",
+    "host": "qwww.americanexpress.com"
+  }
+}
