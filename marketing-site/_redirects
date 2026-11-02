@@ -16,6 +16,9 @@
 /add-friend/*  /invite-friend.html    200
 /add-friend    /invite-friend.html    200
 
+# Stash for Business founding membership.
+/business    /business.html    200
+
 # "No job? Perfect." landing page — the no-income positioning entry point.
 /no-job    /no-job.html    200
 
