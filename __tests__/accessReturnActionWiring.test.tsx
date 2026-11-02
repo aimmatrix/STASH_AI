@@ -38,7 +38,10 @@ jest.mock('../lib/supabase', () => {
         supabase: {
             from: () => chain,
             rpc: () => Promise.resolve({ data: null, error: null }),
-            auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) },
+            auth: {
+                getUser: async () => ({ data: { user: { id: 'u1' } } }),
+                getSession: async () => ({ data: { session: { user: { id: 'u1' } } } }),
+            },
         },
     };
 });

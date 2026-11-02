@@ -19,7 +19,7 @@ import { detectRecurringPayments } from '../lib/subscriptionDetector';
 jest.mock('../lib/supabase', () => ({
   supabase: {
     from: jest.fn(),
-    auth: { getUser: jest.fn() },
+    auth: { getUser: jest.fn(), getSession: jest.fn() },
   },
 }));
 
@@ -40,7 +40,7 @@ jest.mock('../lib/analytics', () => ({
 const { supabase } = require('../lib/supabase') as {
   supabase: {
     from: jest.MockedFunction<any>;
-    auth: { getUser: jest.MockedFunction<any> };
+    auth: { getUser: jest.MockedFunction<any>; getSession: jest.MockedFunction<any> };
   };
 };
 
@@ -80,6 +80,7 @@ function makeSubsChain(data: any[]) {
 
 function setupDetectorMocks(transactions: any[], existingSubs: any[] = []) {
   supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+  supabase.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } });
   supabase.from.mockImplementation((table: string) => {
     if (table === 'transactions') return makeTxChain(transactions);
     if (table === 'subscriptions') return makeSubsChain(existingSubs);
@@ -98,6 +99,7 @@ describe('detectRecurringPayments', () => {
 
   it('returns empty array when user is not authenticated', async () => {
     supabase.auth.getUser.mockResolvedValue({ data: { user: null } });
+    supabase.auth.getSession.mockResolvedValue({ data: { session: null } });
 
     const result = await detectRecurringPayments();
 

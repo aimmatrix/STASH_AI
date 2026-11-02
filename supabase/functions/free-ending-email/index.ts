@@ -101,7 +101,7 @@ Deno.serve(async (req) => {
 
     const { data: profiles, error: profilesError } = await serviceClient
         .from('profiles')
-        .select('id, full_name, is_internal, is_pro, platform');
+        .select('id, full_name, is_internal, is_pro, platform, currency_code');
     if (profilesError) {
         console.error('[free-ending-email] profiles read failed:', profilesError);
         return json({ error: 'profiles read failed' }, 500);
@@ -136,8 +136,14 @@ Deno.serve(async (req) => {
             if (p.is_internal) { skip('internal'); continue; }
             if (p.is_pro) { skip('pro'); continue; }
             if (p.platform === 'android') { skip('android'); continue; }
+            // The pilot only admits GBP App Store storefronts, and the server has no
+            // store country for an account that has not opened a pilot build. The
+            // profile currency is the best signal it has: checking everyone as
+            // GBR/GBP promised free Pro to NGN/USD/EUR accounts the app then refuses.
+            const currency = String(p.currency_code ?? '').trim().toUpperCase();
+            if (currency !== 'GBP') { skip(`non_gbp_currency:${currency || 'none'}`); continue; }
             const { data: state, error: stateError } = await serviceClient.rpc('access_state_for', {
-                p_user: u.id, p_storefront: 'GBR', p_currency: 'GBP',
+                p_user: u.id, p_storefront: 'GBR', p_currency: currency,
             });
             if (stateError) { skip('state_error'); continue; }
             const eligibility = (state as { eligibility?: string } | null)?.eligibility ?? 'unknown';

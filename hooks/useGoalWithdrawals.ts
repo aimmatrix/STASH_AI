@@ -7,6 +7,7 @@ import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { enqueue as enqueueOfflineTransaction } from '../lib/offlineQueue';
 import { computeSharedRefundCredit } from '../lib/sharedGoalWithdraw';
 import { supabase } from '../lib/supabase';
+import { getSessionUser } from '../lib/sessionUser';
 import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 
@@ -182,7 +183,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
         }
         setLoading(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) {
                 setContributions([]);
                 setWithdrawals([]);
@@ -302,7 +303,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             const refusal = accessRefusalSource('coreWrite');
             if (refusal) return { success: false, error: 'access_required', message: translateUiString(refusal) };
 
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) return { success: false, error: 'not_authenticated' };
 
             // M2: convert the typed profile-currency amount into the goal's
@@ -496,7 +497,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 return { success: false, error: 'invalid_amount' };
             }
 
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) return { success: false, error: 'not_authenticated' };
             // Before any money moves, so a slow lookup never sits between them.
             const walletCurrency = await resolveWalletCurrency(supabase, user.id);
@@ -585,7 +586,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 return { success: false, error: 'invalid_args' };
             }
 
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) return { success: false, error: 'not_authenticated' };
             // Before any money moves, so a slow lookup never sits between them.
             const walletCurrency = await resolveWalletCurrency(supabase, user.id);
@@ -667,7 +668,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 return { success: false, error: 'invalid_amount' };
             }
 
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) return { success: false, error: 'not_authenticated' };
             // Before any money moves, so a slow lookup never sits between them.
             const walletCurrency = await resolveWalletCurrency(supabase, user.id);
@@ -753,7 +754,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 return { success: false, error: 'invalid_args' };
             }
 
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getSessionUser();
             if (!user) return { success: false, error: 'not_authenticated' };
             // Before any money moves, so a slow lookup never sits between them.
             const walletCurrency = await resolveWalletCurrency(supabase, user.id);

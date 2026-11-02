@@ -8,7 +8,7 @@ import { AppState } from 'react-native';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { readStoredSession, supabase } from '../lib/supabase';
 import { clearUnseenReferralGrant, resetReferralSessionState } from '../lib/referral';
 import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
@@ -144,8 +144,9 @@ type AuthContextType = {
     refreshProfile: () => Promise<void>;
     signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
     signUp: (email: string, password: string) => Promise<{ error: Error | null }>;
-    signInWithGoogle: () => Promise<{ error: Error | null }>;
-    signInWithApple: () => Promise<{ error: Error | null }>;
+    /** `cancelled`: the person closed the provider sheet; not an error, but not signed in either. */
+    signInWithGoogle: () => Promise<{ error: Error | null; cancelled?: boolean }>;
+    signInWithApple: () => Promise<{ error: Error | null; cancelled?: boolean }>;
     /**
      * Ends the session. Defaults describe the username gate; Profile passes its
      * own surface and `clearsLocalData` for the analytics event. `error` is set
@@ -537,7 +538,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             if (result === AUTH_BOOTSTRAP_TIMEOUT) {
                 console.warn('[Auth] Session restore timed out twice. Continuing startup with retry banner instead of blocking the app.');
-                await applySession(null, { timedOut: true });
+                // An expired token that cannot refresh (offline, stalled network)
+                // is still this person's session: keep them signed in from what is
+                // stored instead of routing them to login. supabase-js finishes the
+                // refresh later and its auth event replaces this, or signs out.
+                const stored = await readStoredSession();
+                if (authEventSeen) return;
+                await applySession(stored, { timedOut: true });
                 return;
             }
 
@@ -838,7 +845,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     return { error: sessionError as Error };
                 }
                 try { Analytics.signIn(); } catch {}
-            } else if (result.type !== 'cancel' && result.type !== 'dismiss') {
+            } else if (result.type === 'cancel' || result.type === 'dismiss') {
+                return { error: null, cancelled: true };
+            } else {
                 console.error('[Auth] Google auth session unexpected type:', result.type);
             }
             return { error: null };
@@ -868,7 +877,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } catch (err: any) {
             // User cancelled the sign-in — not a real error
             if (err.code === 'ERR_REQUEST_CANCELED') {
-                return { error: null };
+                return { error: null, cancelled: true };
             }
             console.error('Apple Sign-In Error:', err);
             return { error: err as Error };

@@ -290,6 +290,9 @@ export interface CreditSummary {
     topCategorySpendMinor: number | null;
 }
 
+/** Categories paid once a month; budget warnings pace them by month, not week. */
+const MONTHLY_BILL_CATEGORIES: ReadonlySet<string> = new Set(['Housing', 'Bills', 'Subscriptions']);
+
 export interface CategoryBudgetStatus {
     category: string;
     limit: number; // Weekly limit
@@ -646,6 +649,30 @@ export function useDashboardData() {
                 lastExactBankNetRef.current = null;
             }
             fetchUserId = user.id;
+
+            // Cache-first paint. A cold start used to show the skeleton until the
+            // whole query batch landed (3–4 serial round trips), and only read this
+            // account's saved snapshot after a failure or the 15s guard. Paint it now
+            // and let this pass replace it silently. The same guards as the 15s path
+            // apply, and a fresher snapshot that lands first always wins.
+            if (reason === 'initial' && !baseDataRef.current) {
+                const cacheUserId = user.id;
+                const stillWanted = () => !fetchSettled && isCurrent() && !signedOutSinceStart()
+                    && currentUserIdRef.current === cacheUserId && !baseDataRef.current;
+                void (async () => {
+                    try {
+                        const cached = await getCachedDashboardData(cacheUserId);
+                        if (!cached || !stillWanted()) return;
+                        const restored = await flagIfAllowanceOutdated(cached, cacheUserId, await billsUnresolvedAtFor(cacheUserId));
+                        if (!stillWanted()) return;
+                        replaceBaseSnapshot(restored);
+                        await applyLatestBaseOverlay();
+                        if (!fetchSettled && isCurrent()) setLoading(false);
+                    } catch {
+                        // The network pass is still running; it owns the outcome.
+                    }
+                })();
+            }
 
             const now = new Date();
             const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -1475,10 +1502,18 @@ export function useDashboardData() {
                 dayFraction: week.dayFraction,
             };
 
-            // Fire budget warning notifications for categories >= 80%
+            // Fire budget warning notifications for categories >= 80%.
+            // Bill categories (rent, bills, subscriptions — the same set as
+            // BILL_LIKE in lib/budgetInputs) are paid once a month, so their
+            // weekly slice is meaningless: £600 rent against a £138 week read
+            // "433%" and re-fired daily for a week. Judge those against the
+            // month instead.
             categoryBudgets.forEach(cb => {
-                if (cb.limit > 0) {
-                    const pct = (cb.spent / cb.limit) * 100;
+                const monthly = MONTHLY_BILL_CATEGORIES.has(cb.category);
+                const spent = monthly ? (categorySpending[cb.category] || 0) : cb.spent;
+                const limit = monthly ? cb.monthlyLimit : cb.limit;
+                if (limit > 0) {
+                    const pct = (spent / limit) * 100;
                     if (pct >= 80) {
                         scheduleBudgetWarning(cb.category, pct).catch(() => {});
                     }

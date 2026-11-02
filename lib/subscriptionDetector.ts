@@ -6,6 +6,7 @@ import {
     scheduleSubscriptionReminder,
 } from './subscriptionNotifications';
 import { supabase } from './supabase';
+import { getSessionUser } from './sessionUser';
 import { Analytics } from './analytics';
 import { getNextBillingDate } from './nextBillingDate';
 import { emitDashboardInvalidate } from './offlineEvents';
@@ -117,7 +118,7 @@ export interface ConfirmSubscriptionTrial {
  * Excludes merchants already in the subscriptions table.
  */
 export async function detectRecurringPayments(currencyCode = 'GBP'): Promise<DetectedSubscription[]> {
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getSessionUser();
     if (!user) return [];
 
     // 1. Fetch last 60 days of negative (spending) transactions
@@ -267,7 +268,7 @@ export async function confirmSubscription(
     merchant = (merchant ?? '').trim();
     if (!merchant) return false;
 
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getSessionUser();
     if (!user) return false;
 
     const trialActive = !!(trial?.isFreeTrial && trial.trialEndDate);
@@ -372,7 +373,7 @@ export async function confirmSubscription(
  * Returns all active subscriptions due within the next N days.
  */
 export async function getUpcomingSubscriptions(withinDays: number = 7): Promise<Subscription[]> {
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getSessionUser();
     if (!user) return [];
 
     const futureDate = new Date();

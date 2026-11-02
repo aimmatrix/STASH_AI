@@ -13,8 +13,12 @@ jest.mock('../lib/referral', () => ({ getPendingReferralCode: (...args: unknown[
 const mockSocial = jest.fn();
 const mockResend = jest.fn();
 const mockMethodSelected = jest.fn();
+const mockMethodResult = jest.fn();
 jest.mock('../lib/analytics', () => ({
-    Analytics: { signupMethodSelected: (...args: unknown[]) => mockMethodSelected(...args) },
+    Analytics: {
+        signupMethodSelected: (...args: unknown[]) => mockMethodSelected(...args),
+        signupMethodResult: (...args: unknown[]) => mockMethodResult(...args),
+    },
 }));
 jest.mock('../lib/supabase', () => ({ supabase: { auth: { resend: (...args: unknown[]) => mockResend(...args) } } }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ signUp: jest.fn(), signInWithApple: mockSocial, signInWithGoogle: mockSocial }) }));
@@ -80,6 +84,32 @@ test('the chosen sign-up method is tracked before sign-in opens', async () => {
     await waitFor(() => expect(mockSocial).toHaveBeenCalledTimes(1));
     expect(mockMethodSelected).toHaveBeenCalledWith({ method: 'google' });
     expect(order).toEqual(['tracked', 'before_auth']);
+});
+
+// 2 Nov 2026 audit: a cancelled Apple/Google sheet showed nothing and left no
+// event, so a device could reach the wall 13 times with no trace of why.
+test('a cancelled sign-in says so, keeps the retry, and is recorded', async () => {
+    mockSocial.mockResolvedValue({ error: null, cancelled: true });
+    const ui = render(<SavePlanScreen {...props()} />);
+    fireEvent.press(ui.getByText('Continue with Google'));
+    await waitFor(() => expect(mockMethodResult).toHaveBeenCalledWith({ method: 'google', outcome: 'cancel' }));
+    expect(ui.getByText(/Sign-in didn.t complete/)).toBeTruthy();
+    expect(ui.getByText('Try Google again')).toBeTruthy();
+});
+
+test('a completed sign-in is recorded as ok and shows no failure line', async () => {
+    mockSocial.mockResolvedValue({ error: null });
+    const ui = render(<SavePlanScreen {...props()} />);
+    fireEvent.press(ui.getByText('Continue with Google'));
+    await waitFor(() => expect(mockMethodResult).toHaveBeenCalledWith({ method: 'google', outcome: 'ok' }));
+    expect(ui.queryByText(/Sign-in didn.t complete/)).toBeNull();
+});
+
+test('a provider error is recorded as error', async () => {
+    mockSocial.mockResolvedValue({ error: { message: 'provider down' } });
+    const ui = render(<SavePlanScreen {...props()} />);
+    fireEvent.press(ui.getByText('Continue with Google'));
+    await waitFor(() => expect(mockMethodResult).toHaveBeenCalledWith({ method: 'google', outcome: 'error' }));
 });
 
 test('skipped bills remain visible on the signup summary', () => {
