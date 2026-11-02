@@ -74,6 +74,7 @@ import { LanguageProvider } from '../context/LanguageContext';
 import { NetworkProvider } from '../context/NetworkContext';
 import { openGlobalPaywall, ProStatusProvider } from '../context/ProStatusContext';
 import { AccessProvider } from '../context/AccessContext';
+import { AccessLandingArrivalHost } from '../components/access/AccessLandingArrivalHost';
 import { RegionProvider } from '../context/RegionProvider';
 import { GoalsProvider } from '../hooks/useGoals';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
@@ -1078,6 +1079,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       />
       <ExpenseLoggedToast />
       <FeedbackPromptHost />
+      {/* The 14-day start notice for a launch that lands off Home (stream I). */}
+      {realUserId ? (
+        <AccessLandingArrivalHost
+          busy={!splashFinished || quickExpenseVisible || quickSubscriptionVisible || balanceCheckInSource != null}
+        />
+      ) : null}
       {/* An invite share with no username asks for one here (D17 moved the
           ask from sign-up to the first share; lib/usernamePrompt.ts). Real
           accounts only: the anonymous scan session never shares. */}

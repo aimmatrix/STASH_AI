@@ -18,6 +18,7 @@
     "production": {
       "channel": "production",
       "distribution": "store",
+      "environment": "production",
       "autoIncrement": true,
       "env": {
         "SENTRY_ALLOW_FAILURE": "true"

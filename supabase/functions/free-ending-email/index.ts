@@ -56,7 +56,12 @@ export function buildCopy(firstName: string | null) {
         paragraphs: [
             `Hi ${firstName ?? 'there'},`,
             "Stash Free is ending. Before it does, we're giving you every Stash Pro feature for 14 days, completely free. No card, nothing to pay.",
-            'To get it, update Stash from the App Store, then open it. Your 14 days start right away, and the app shows you the exact day they end.',
+            // Corrected 2 Nov 2026 (stream I) for future sends only; the 28 Oct
+            // send promised the days start "right away", which is not true on the
+            // first open after an update (the 2.3.5 store build carries the pilot
+            // only in the OTA, which applies on the NEXT launch). TOUCH_KEY is kept
+            // on purpose: nobody who already had the email gets it again.
+            "To get it, update Stash from the App Store and open it. Your 14 days start when Stash shows you the screen that says so, with the exact day they end. If you don't see it, close Stash and open it again.",
             '1. Ask Stash AI about your money. By chat or by call, any time.',
             '2. Screenshot your bank app. Your spending is logged in seconds.',
             '3. Plans, bills and goals. Plus a weekly recap of how you did.',

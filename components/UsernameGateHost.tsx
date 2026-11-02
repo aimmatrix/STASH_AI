@@ -31,6 +31,7 @@ import { View } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { shouldShowUsernameGate, usernameGatePhase, type UsernameGatePhase } from '../lib/usernameGate';
 import { supabase } from '../lib/supabase';
+import { setLaunchTakeoverUp } from '../lib/access/launchTakeoverHold';
 import { ProWelcomeHost } from './pro/ProWelcomeHost';
 import { ScreenOverlay } from './ScreenOverlay';
 import { UsernameForm } from './UsernameGate';
@@ -81,6 +82,11 @@ export function useUsernameGatePhase(): UsernameGatePhase {
 export function LaunchTakeovers({ splashDone }: { splashDone: boolean }) {
     const { signOut } = useAuth();
     const phase = useUsernameGatePhase();
+    // The 14-day start notice must not open (and start a clock) beneath this form.
+    useEffect(() => {
+        setLaunchTakeoverUp(phase !== 'off');
+        return () => setLaunchTakeoverUp(false);
+    }, [phase]);
     return (
         <>
             {/* Native modal window: only once the gate is answered and gone. */}
