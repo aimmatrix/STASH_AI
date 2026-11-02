@@ -1254,14 +1254,24 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
 
         dailyAllowance = Math.max(0,
             (startOfDayWallet - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
+        limitingConstraint = 'cash';
+        // A monthly budget the user set is a ceiling here too. Without it, cash
+        // spread over a short horizon told someone with a £360/month budget and
+        // £5,000 in the wallet that £263 a day was safe (2 Nov 2026 audit). The
+        // cap is the budget's daily pace; cash still wins when it is lower.
+        const budgetPacePerDay = monthlyBudget > 0 ? (monthlyBudget * 12) / 365 : null;
+        if (budgetPacePerDay != null && dailyAllowance > budgetPacePerDay) {
+            dailyAllowance = budgetPacePerDay;
+            limitingConstraint = 'budget';
+        }
         allowanceBeforeGoalHold = dailyAllowance;
         safeToSpend = Math.max(0, dailyAllowance - todaySpending);
-        limitingConstraint = 'cash';
 
         // Tomorrow: the cash basis (already net of today's manual spend — no
-        // add-back) spread over the SAME rolling horizon.
+        // add-back) spread over the SAME rolling horizon, under the same ceiling.
         projectedBase = Math.max(0,
             (stretchCashBasis - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
+        if (budgetPacePerDay != null) projectedBase = Math.min(projectedBase, budgetPacePerDay);
 
         // Legacy per-day haircut (no cycle exists to hold from). Applied LAST,
         // to the allowance already produced, so it composes with the bill reserve
