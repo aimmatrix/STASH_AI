@@ -43,19 +43,14 @@ const FOOTER_AIR = 12;
 export function KeptAsideSheet({ visible, onClose, current, currencyCode, preview, onSave }: Props) {
     const insets = useScreenOverlaySafeInsets();
     const { isOnline } = useNetwork();
-    const [draft, setDraft] = useState('');
+    // Seeded once: Home mounts the sheet only while it is open, so every open starts
+    // from the saved amount, and a refresh behind it never overwrites the draft.
+    const [draft, setDraft] = useState(() => (current > 0 ? String(current) : ''));
     const [attempted, setAttempted] = useState(false);
     const [failed, setFailed] = useState(false);
     const [saving, setSaving] = useState(false);
     const savingRef = useRef(false);
     const [keyboardVisible, setKeyboardVisible] = useState(false);
-
-    useEffect(() => {
-        if (!visible) return;
-        setDraft(current > 0 ? String(current) : '');
-        setAttempted(false);
-        setFailed(false);
-    }, [visible, current]);
 
     useEffect(() => {
         const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';

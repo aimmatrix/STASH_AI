@@ -4497,14 +4497,15 @@ export default function DashboardScreen() {
             onChangeKeptAside={() => setKeptAsideOpen(true)}
           />
 
-          <KeptAsideSheet
-            visible={keptAsideOpen}
+          {/* Mounted only while open, so each open starts from the saved amount. */}
+          {keptAsideOpen ? <KeptAsideSheet
+            visible
             onClose={() => setKeptAsideOpen(false)}
             current={data?.allowanceDetail?.keptAside ?? 0}
             currencyCode={currencyCode}
             preview={previewKeptAside}
             onSave={handleSaveKeptAside}
-          />
+          /> : null}
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}
           <BankNameSheet

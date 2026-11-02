@@ -431,9 +431,12 @@ export function useChatContext(): ChatContext {
                 // (lib/safeToSpend.ts) — identical to the dashboard
                 // (useDashboardData) and app/assistant/[id].tsx, so Atlas and the
                 // dashboard can never report a different figure.
-                const goalReserveInputs = await loadGoalReserveInputs(user.id);
-                // Money kept in the account until payday; unreadable = 0 (lib/keptAside.ts).
-                const keptAside = await fetchKeptAside(supabase, user.id);
+                // With the money kept in the account until payday, read alongside
+                // (never rejects; unreadable = 0, lib/keptAside.ts).
+                const [goalReserveInputs, keptAside] = await Promise.all([
+                    loadGoalReserveInputs(user.id),
+                    fetchKeptAside(supabase, user.id),
+                ]);
                 // The dashboard's other bills too (lib/commitmentInventory.ts). A failed
                 // bill read, or a bill with no exchange rate, leaves the figure unknown
                 // (review R2): Atlas is told it is unavailable, never a number computed
