@@ -41,7 +41,7 @@ export const ATTRIBUTION_METHODS = [
     'referral_code',
     // The person's own answer to "How did you hear about Stash?" (lib/plan/firstUseSource.ts). Low
     // confidence: memory is fuzzy, so it only ever beats 'unknown' and a store-organic Play signal.
-    // The server accepts it once 20261102160000_acquisition_self_reported is applied.
+    // The server accepts it since 20261102160000_acquisition_self_reported (applied 2 Nov 2026).
     'self_reported',
     'unknown',
 ] as const;

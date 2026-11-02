@@ -17,7 +17,7 @@ import {
 const MIGRATIONS = path.join(__dirname, '..', 'supabase', 'migrations');
 const acquisition = fs.readFileSync(path.join(MIGRATIONS, '20261010152745_profiles_acquisition_attribution.sql'), 'utf8');
 const views = fs.readFileSync(path.join(MIGRATIONS, '20261010152821_analytics_canonical_views.sql'), 'utf8');
-/** Staged 2 Nov 2026 (NOT applied): adds 'self_reported'. It redefines the constraint and both functions, so it is the current rule. */
+/** Applied 2 Nov 2026: adds 'self_reported'. It redefines the constraint and both functions, so it is the current rule. */
 const selfReported = fs.readFileSync(path.join(MIGRATIONS, '20261102160000_acquisition_self_reported.sql'), 'utf8');
 
 /** The SQL with comment lines removed, so a rule is checked against code, not prose. */
@@ -98,8 +98,9 @@ describe('profiles_acquisition_attribution', () => {
             expect(sql).toMatch(/grant execute on function public\.record_acquisition\([^)]*\) to authenticated;/);
             expect(sql).toMatch(/revoke all on function public\.acquisition_rank\(text, text\) from public, anon, authenticated;/);
         }
-        // Staged, not applied: says so, and how to apply it by name.
-        expect(selfReported).toContain('NOT APPLIED');
+        // Recorded as applied, and says how to re-apply it by name.
+        expect(selfReported).toContain('APPLIED to production');
+        expect(selfReported).not.toContain('NOT APPLIED');
         expect(selfReported).toContain('never\n-- `supabase db push`');
         expect('20261102160000_acquisition_self_reported.sql' > '20261010152821_analytics_canonical_views.sql').toBe(true);
     });

@@ -2,8 +2,8 @@
 -- profiles.acquisition_*: accept the person's own answer ('self_reported')
 -- 2026-11-02 (organic-growth stream G)
 --
--- NOT APPLIED. Apply BY NAME through MCP apply_migration
--- (name: acquisition_self_reported) after the owner's go, never
+-- APPLIED to production 2026-11-02 (version 20261102174137). Apply BY NAME
+-- through MCP apply_migration (name: acquisition_self_reported), never
 -- `supabase db push` (local migrations without a remote row). Depends on
 -- 20261010152745_profiles_acquisition_attribution (applied 2026-10-10).
 --
@@ -12,9 +12,9 @@
 -- step and the first-use card now ask "How did you hear about Stash?" with
 -- closed chips (lib/plan/firstUseSource.ts). The app turns an answer into a
 -- touch with method 'self_reported', confidence 'low' (lib/installAttribution.ts
--- touchFromSelfReport). Until this is applied record_acquisition() answers
--- 'invalid' for it; the client keeps the record and retries on a later launch
--- (lib/installAttributionCapture.ts syncAttributionToProfile), so nothing is lost.
+-- touchFromSelfReport). Before this was applied record_acquisition() answered
+-- 'invalid' for it; the client kept the record and retries on a later launch
+-- (lib/installAttributionCapture.ts syncAttributionToProfile), so nothing was lost.
 --
 -- Rank: low (1) * 10 + 4 = 14. It beats only 'unknown' (0) and a store-organic
 -- Play referrer (low + 3 = 13); any tagged link (deep link 21, Play campaign
