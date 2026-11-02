@@ -290,6 +290,9 @@ export interface CreditSummary {
     topCategorySpendMinor: number | null;
 }
 
+/** Categories paid once a month; budget warnings pace them by month, not week. */
+const MONTHLY_BILL_CATEGORIES: ReadonlySet<string> = new Set(['Housing', 'Bills', 'Subscriptions']);
+
 export interface CategoryBudgetStatus {
     category: string;
     limit: number; // Weekly limit
@@ -1475,10 +1478,18 @@ export function useDashboardData() {
                 dayFraction: week.dayFraction,
             };
 
-            // Fire budget warning notifications for categories >= 80%
+            // Fire budget warning notifications for categories >= 80%.
+            // Bill categories (rent, bills, subscriptions — the same set as
+            // BILL_LIKE in lib/budgetInputs) are paid once a month, so their
+            // weekly slice is meaningless: £600 rent against a £138 week read
+            // "433%" and re-fired daily for a week. Judge those against the
+            // month instead.
             categoryBudgets.forEach(cb => {
-                if (cb.limit > 0) {
-                    const pct = (cb.spent / cb.limit) * 100;
+                const monthly = MONTHLY_BILL_CATEGORIES.has(cb.category);
+                const spent = monthly ? (categorySpending[cb.category] || 0) : cb.spent;
+                const limit = monthly ? cb.monthlyLimit : cb.limit;
+                if (limit > 0) {
+                    const pct = (spent / limit) * 100;
                     if (pct >= 80) {
                         scheduleBudgetWarning(cb.category, pct).catch(() => {});
                     }
