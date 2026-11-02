@@ -108,6 +108,9 @@ function useGoalsStore(enabled: boolean) {
     const [goals, setGoals] = useState<Goal[]>(IS_DEMO ? DEMO_GOALS : []);
     const [loading, setLoading] = useState(!IS_DEMO);
     const [refreshing, setRefreshing] = useState(false);
+    // True when the last pass could not read the goals list. Lets the Goals tab
+    // say "couldn't load" instead of "No goals yet" to someone who has goals.
+    const [loadFailed, setLoadFailed] = useState(false);
     // Single-flight coordination — see fetchGoals below.
     const goalsInFlightRef = useRef<Promise<void> | null>(null);
     const goalsRerunRef = useRef(false);
@@ -162,6 +165,7 @@ function useGoalsStore(enabled: boolean) {
                 setViewerUserId(null);
                 authUserIdRef.current = null;
                 setGoals([]);
+                setLoadFailed(false);
                 setLoading(false);
                 return;
             }
@@ -235,6 +239,7 @@ function useGoalsStore(enabled: boolean) {
 
             if (goalsError) {
                 console.error('Error fetching goals:', goalsError);
+                setLoadFailed(true);
                 setLoading(false);
                 return;
             }
@@ -301,6 +306,7 @@ function useGoalsStore(enabled: boolean) {
             // High → Medium → Low, then the recency order established above.
             // Array#sort is stable, so this groups without reshuffling bands.
             setGoals(sortGoalsByPriority(goalsWithPercentage));
+            setLoadFailed(false);
 
             // STEP 3: sub-goal counts per parent (single follow-up query).
             // Small N, no need for a view/computed column.
@@ -325,6 +331,7 @@ function useGoalsStore(enabled: boolean) {
             setSubGoalCounts(nextCounts);
         } catch (error) {
             console.error('Error fetching goals:', error);
+            setLoadFailed(true);
         } finally {
             setLoading(false);
         }
@@ -755,8 +762,8 @@ function useGoalsStore(enabled: boolean) {
     const refetch = useCallback(() => fetchGoals('refresh'), [fetchGoals]);
 
     return useMemo(
-        () => ({ goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts }),
-        [goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts],
+        () => ({ goals, loading, refreshing, loadFailed, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts }),
+        [goals, loading, refreshing, loadFailed, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts],
     );
 }
 

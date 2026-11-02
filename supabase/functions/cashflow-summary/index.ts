@@ -73,6 +73,7 @@ interface TransactionRow {
     created_at: string;
     bank_account_id: string | null;
     currency?: string | null;
+    exclude_from_budget?: boolean | null;
 }
 
 // Internal transfers (Manual Stash / Goal contributions) live in the
@@ -84,6 +85,36 @@ const INTERNAL_TRANSFER_CATEGORIES = new Set(['Manual Stash', 'Goal']);
 function isInternalTransfer(category: string | null | undefined): boolean {
     if (!category) return false;
     return INTERNAL_TRANSFER_CATEGORIES.has(category);
+}
+
+// Mirrors lib/transactionFilters.ts (isLinkedCreditCardRepayment,
+// isCountableSpend, isCountableIncome) so these totals agree with the
+// dashboard's. Balance check-in 'Adjustment' rows, rows the user kept out of
+// budgets, and card repayments between linked accounts are not spending or
+// income; counting them handed Atlas a cycle spend several times the user's
+// income (2 Nov 2026 audit). Parity: __tests__/cashflowCountableParity.test.ts.
+function isLinkedCreditCardRepayment(tx: TransactionRow): boolean {
+    if (!tx.bank_account_id) return false;
+    const text = `${tx.category ?? ''} ${tx.merchant ?? ''} ${tx.description ?? ''}`;
+    return /\bcredit[\s-]*card\s+(payment|repayment)\b|\bcard\s+repayment\b|\bpayment\s+to\s+(my\s+)?credit[\s-]*card\b/i.test(text);
+}
+
+function isCountableSpend(tx: TransactionRow): boolean {
+    const amt = Number(tx.amount);
+    if (!Number.isFinite(amt) || amt >= 0) return false;
+    if (tx.exclude_from_budget === true) return false;
+    if (tx.category === 'Adjustment') return false;
+    return !isInternalTransfer(tx.category) && !isLinkedCreditCardRepayment(tx);
+}
+
+function isCountableIncome(tx: TransactionRow): boolean {
+    const amt = Number(tx.amount);
+    if (!Number.isFinite(amt) || amt <= 0) return false;
+    if (tx.exclude_from_budget === true) return false;
+    if (isInternalTransfer(tx.category)) return false;
+    if (isLinkedCreditCardRepayment(tx)) return false;
+    if (tx.category === 'Adjustment') return false;
+    return true;
 }
 
 interface SubscriptionRow {
@@ -782,7 +813,7 @@ async function fetchWindowTransactions(
 
     const fromCreated = await serviceClient
         .from('transactions')
-        .select('id, amount, category, merchant, description, created_at, bank_account_id')
+        .select('id, amount, category, merchant, description, created_at, bank_account_id, exclude_from_budget')
         .eq('user_id', userId)
         .gte('created_at', createdStart.toISOString())
         .lt('created_at', createdEndExclusive.toISOString());
@@ -1466,12 +1497,8 @@ Deno.serve(async (req: Request) => {
             fetchGoalReserveInputs(ctx.serviceClient, ctx.user.id),
         ]);
 
-        const incomeTxs = windowTxs.filter((tx) =>
-            asNumber(tx.amount) > 0 && !isInternalTransfer(tx.category),
-        );
-        const expenseTxs = windowTxs.filter((tx) =>
-            asNumber(tx.amount) < 0 && !isInternalTransfer(tx.category),
-        );
+        const incomeTxs = windowTxs.filter(isCountableIncome);
+        const expenseTxs = windowTxs.filter(isCountableSpend);
         const primaryCurrency = pickPrimaryCurrency(profile as ProfileRow, [...windowTxs, ...previousTxs]);
 
         const actualIncomeMinor = incomeTxs.reduce((sum, tx) => sum + Math.round(asNumber(tx.amount) * 100), 0);
@@ -1494,10 +1521,10 @@ Deno.serve(async (req: Request) => {
             : 0;
 
         const prevIncomeMinor = previousTxs
-            .filter((tx) => asNumber(tx.amount) > 0 && !isInternalTransfer(tx.category))
+            .filter(isCountableIncome)
             .reduce((sum, tx) => sum + Math.round(asNumber(tx.amount) * 100), 0);
         const prevExpenseMinor = previousTxs
-            .filter((tx) => asNumber(tx.amount) < 0 && !isInternalTransfer(tx.category))
+            .filter(isCountableSpend)
             .reduce((sum, tx) => sum + Math.round(Math.abs(asNumber(tx.amount)) * 100), 0);
 
         const comparison = cycle === 'previous' || previousTxs.length === 0
@@ -1509,9 +1536,7 @@ Deno.serve(async (req: Request) => {
                     const key = categoryLabel(tx.category);
                     currByCategory.set(key, (currByCategory.get(key) ?? 0) + Math.round(Math.abs(asNumber(tx.amount)) * 100));
                 }
-                for (const tx of previousTxs.filter((t) =>
-                    asNumber(t.amount) < 0 && !isInternalTransfer(t.category),
-                )) {
+                for (const tx of previousTxs.filter(isCountableSpend)) {
                     const key = categoryLabel(tx.category);
                     prevByCategory.set(key, (prevByCategory.get(key) ?? 0) + Math.round(Math.abs(asNumber(tx.amount)) * 100));
                 }

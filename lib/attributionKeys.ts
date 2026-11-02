@@ -107,7 +107,7 @@ const CAMPAIGNS_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
     ],
     adhoc_push: ['no_log', 'stuck_onboarding'],
     tips: ['sep2026_three_things'],
-    promo: ['sep2026_giveaway_teaser'],
+    promo: ['sep2026_giveaway_teaser', 'oct2026_free_ending'],
     review_ask: ['app_store_v1'],
     winback_monthly: ['1', '2', '3'],
     friend_request: ['reminder'],
