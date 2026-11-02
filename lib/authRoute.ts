@@ -68,6 +68,52 @@ export interface AuthRouteState {
      * null = still resolving, so don't guess.
      */
     anonLanding: AnonLanding | null;
+    /**
+     * A real account that has not finished onboarding, is older than
+     * RETURNING_ACCOUNT_MIN_AGE_MS and has no plan in progress on this device
+     * (isReturningAccount). Such a person lands on Home rather than the
+     * stranger Welcome. null = still resolving (wait); absent = false.
+     */
+    returningAccount?: boolean | null;
+}
+
+/**
+ * How old an un-onboarded account must be before it counts as returning.
+ * A brand-new sign-up is always minutes old (sign-up sits at the END of the
+ * plan flow, and the plan save sets has_completed_onboarding), so three days
+ * only ever catches people coming back to an account they made and left.
+ */
+export const RETURNING_ACCOUNT_MIN_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * Plan-draft screens that hold no answers yet. Opening /onboarding writes a
+ * draft at 'welcome' straight away, so a person who was bounced there once and
+ * left (case 627af587, 2 Nov 2026) has a draft that is not progress.
+ */
+const NO_PROGRESS_DRAFT_SCREENS = new Set(['welcome']);
+
+/**
+ * Is this un-onboarded real account someone COMING BACK, rather than someone
+ * mid sign-up? True only when the account is at least
+ * RETURNING_ACCOUNT_MIN_AGE_MS old AND this device holds no plan in progress
+ * (no draft, or a draft still on Welcome). A draft past Welcome means they
+ * were part-way through: onboarding resumes it, which is where they left off.
+ * An unreadable creation date is never returning (keeps today's behaviour).
+ */
+export function isReturningAccount({
+    createdAt,
+    now,
+    draftScreen,
+}: {
+    createdAt: string | null | undefined;
+    now: number;
+    draftScreen: string | null | undefined;
+}): boolean {
+    if (!createdAt) return false;
+    const created = Date.parse(createdAt);
+    if (!Number.isFinite(created)) return false;
+    if (now - created < RETURNING_ACCOUNT_MIN_AGE_MS) return false;
+    return !draftScreen || NO_PROGRESS_DRAFT_SCREENS.has(draftScreen);
 }
 
 /**
@@ -78,6 +124,7 @@ export function decideAuthRoute({
     user,
     hasCompletedOnboarding,
     anonLanding,
+    returningAccount = false,
 }: AuthRouteState): string | null {
     const group = segments[0];
     const route = segments[1];
@@ -104,6 +151,23 @@ export function decideAuthRoute({
         // Fresh devices land on the question flow (signup sits at its end),
         // known devices on login. Wait for the flag rather than guessing.
         return anonLanding;
+    }
+
+    if (hasCompletedOnboarding === false && !isAnonymous) {
+        // Not known yet whether this account is coming back: wait rather than
+        // flash the stranger Welcome at someone who already has an account.
+        if (returningAccount === null) return null;
+        if (returningAccount === true) {
+            // A returning account belongs on Home, where the start notice and
+            // the runway's own "start one" setup live — not on a Welcome that
+            // pitches sign-up to someone who has an account (627af587 left in
+            // 10 s). If they walk into onboarding themselves (voice-expense's
+            // "Finish setup"), they stay there until they finish or relaunch;
+            // nothing pins them to it.
+            if (inOnboarding) return null;
+            if (inAuthGroup) return '/(tabs)';
+            return null;
+        }
     }
 
     if (hasCompletedOnboarding === false || isAnonymous) {

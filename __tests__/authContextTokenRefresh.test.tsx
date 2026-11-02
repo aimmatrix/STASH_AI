@@ -196,7 +196,7 @@ jest.mock('../lib/onboardingDraft', () => ({
     clearDraft: jest.fn(async () => undefined),
     claimDraft: jest.fn(async () => undefined),
 }));
-jest.mock('../lib/plan/planDraft', () => ({ clearPlanDraft: jest.fn(async () => undefined) }));
+jest.mock('../lib/plan/planDraft', () => ({ clearPlanDraft: jest.fn(async () => undefined), readPlanDraft: jest.fn(async () => null) }));
 jest.mock('../lib/plan/planHome', () => ({ clearPlanHome: jest.fn(async () => undefined) }));
 jest.mock('../lib/firstDaysGate', () => ({ recordActiveDay: jest.fn(async () => undefined) }));
 jest.mock('../lib/reviewMoments', () => ({ cancelAllPendingReviewAsks: jest.fn() }));

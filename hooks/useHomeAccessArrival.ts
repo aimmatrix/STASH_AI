@@ -24,11 +24,20 @@
 //    offered is not final or the start is about to open: the plan Pro card,
 //    the scan-gift popup and the notification pre-prompt wait, so Home never
 //    carries two Pro messages in the first minute.
+//  · Nothing opens while a launch takeover (the legacy username form) is up or
+//    deciding (lib/access/launchTakeoverHold): it paints over every route, and
+//    opening the notice starts the 14 days, so it would start out of sight.
+//
+// useLandingAccessArrival (below) is the same opening for a launch that lands
+// somewhere other than Home (lib/access/accessLandingRoutes): one automatic
+// opening per account per session between the two, whichever screen gets there.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { AccessValue } from '../context/accessValue';
+import { isCalmLandingRoute } from '../lib/access/accessLandingRoutes';
+import { isLaunchTakeoverUp, useLaunchTakeoverUp } from '../lib/access/launchTakeoverHold';
 
 /** After the arrival conditions hold, give Home a beat to paint its number before the notice covers it. */
 export const ARRIVAL_DELAY_MS = 900;
@@ -65,6 +74,13 @@ const openedThisSession = new Set<string>();
 /** Accounts whose arrival re-read already ran in this app session. */
 const refreshedThisSession = new Set<string>();
 
+/** Claim this session's one automatic opening for the account (Home or a landing screen). False if it is taken. */
+function claimArrivalOpening(userId: string): boolean {
+    if (openedThisSession.has(userId)) return false;
+    openedThisSession.add(userId);
+    return true;
+}
+
 /** Tests only: forget this session's openings. */
 export function resetHomeArrivalSession(): void {
     openedThisSession.clear();
@@ -98,6 +114,7 @@ export function useHomeAccessArrival({ userId, access, isFocused, hasBlockingMod
 
     const enabled = access.enabled;
     const armed = access.autoStartArmed;
+    const takeoverUp = useLaunchTakeoverUp();
 
     // First arrival: ask the server again once, in case the Save screen's read was a not-decided-yet answer.
     useEffect(() => {
@@ -113,7 +130,7 @@ export function useHomeAccessArrival({ userId, access, isFocused, hasBlockingMod
 
     // The automatic opening.
     useEffect(() => {
-        if (!userId || !armed || !isFocused || !appActive || openedThisSession.has(userId)) return;
+        if (!userId || !armed || !isFocused || !appActive || takeoverUp || openedThisSession.has(userId)) return;
         if (blockingRef.current()) return; // re-runs when any dashboard modal opens or closes
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -123,8 +140,8 @@ export function useHomeAccessArrival({ userId, access, isFocused, hasBlockingMod
                 if (cancelled || openedThisSession.has(userId)) return;
                 const now = accessRef.current;
                 if (!now.autoStartArmed) return;
-                if (!focusedRef.current || !isAppActive() || blockingRef.current()) return;
-                openedThisSession.add(userId);
+                if (!focusedRef.current || !isAppActive() || blockingRef.current() || isLaunchTakeoverUp()) return;
+                if (!claimArrivalOpening(userId)) return;
                 openedForRef.current = userId;
                 now.openStart(seen ? 'home_retry' : 'home_first_visit');
             }, delayMs);
@@ -133,7 +150,7 @@ export function useHomeAccessArrival({ userId, access, isFocused, hasBlockingMod
             cancelled = true;
             if (timer) clearTimeout(timer);
         };
-    }, [userId, armed, isFocused, appActive, hasBlockingModal, delayMs]);
+    }, [userId, armed, isFocused, appActive, takeoverUp, hasBlockingModal, delayMs]);
 
     // Terminal state: no longer armed after Home opened the notice (started, refused or failed).
     useEffect(() => {
@@ -146,4 +163,75 @@ export function useHomeAccessArrival({ userId, access, isFocused, hasBlockingMod
     }, [armed, userId]);
 
     return { holdUpsells: holdsUpsells({ enabled, phase: access.phase, startPending: access.startPending, autoStartArmed: armed }) };
+}
+
+/** A landing screen waits a little longer than Home: the route must hold still before the notice covers it. */
+export const LANDING_ARRIVAL_DELAY_MS = 1500;
+
+export interface LandingAccessArrivalInput {
+    userId: string | null | undefined;
+    access: Pick<AccessValue, 'autoStartArmed' | 'openStart'>;
+    /** expo-router segments of the current route. */
+    segments: readonly string[];
+    /** Something root-level owns the screen: the vault is locked, the splash is up, a quick-add sheet is open. */
+    busy: boolean;
+    delayMs?: number;
+}
+
+/**
+ * The start notice for a launch that does not land on Home (stream I). Opens it
+ * once per session (shared with Home) when the automatic start is armed, the
+ * current route is a calm, read-only screen (isCalmLandingRoute), the route has
+ * held still for `delayMs`, the app is active, nothing root-level is up and no
+ * launch takeover is showing. Home is never a landing route here: it runs
+ * useHomeAccessArrival with its own dashboard-modal check. Same terminal stamp
+ * as Home, so the next opening is labelled a retry.
+ */
+export function useLandingAccessArrival({ userId, access, segments, busy, delayMs = LANDING_ARRIVAL_DELAY_MS }: LandingAccessArrivalInput): void {
+    const accessRef = useRef(access);
+    accessRef.current = access;
+    const busyRef = useRef(busy);
+    busyRef.current = busy;
+    const openedForRef = useRef<string | null>(null);
+    const takeoverUp = useLaunchTakeoverUp();
+
+    const [appActive, setAppActive] = useState(isAppActive);
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (next) => setAppActive(next !== 'background' && next !== 'inactive'));
+        return () => sub.remove();
+    }, []);
+
+    const armed = access.autoStartArmed;
+    const calm = isCalmLandingRoute(segments);
+    // Any navigation restarts the wait: the notice only covers a screen someone has stopped on.
+    const routeKey = segments.join('/');
+
+    useEffect(() => {
+        if (!userId || !armed || !calm || busy || !appActive || takeoverUp || openedThisSession.has(userId)) return;
+        let cancelled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        void AsyncStorage.getItem(arrivalStampKey(userId)).catch(() => null).then((seen) => {
+            if (cancelled) return;
+            timer = setTimeout(() => {
+                if (cancelled) return;
+                const now = accessRef.current;
+                if (!now.autoStartArmed || !isAppActive() || busyRef.current || isLaunchTakeoverUp()) return;
+                if (!claimArrivalOpening(userId)) return;
+                openedForRef.current = userId;
+                now.openStart(seen ? 'landing_retry' : 'landing_first_visit');
+            }, delayMs);
+        });
+        return () => {
+            cancelled = true;
+            if (timer) clearTimeout(timer);
+        };
+    }, [userId, armed, calm, routeKey, busy, appActive, takeoverUp, delayMs]);
+
+    useEffect(() => {
+        const opened = openedForRef.current;
+        if (!opened || armed) return;
+        openedForRef.current = null;
+        if (opened !== userId) return;
+        void AsyncStorage.setItem(arrivalStampKey(opened), String(Date.now())).catch(() => {});
+    }, [armed, userId]);
 }

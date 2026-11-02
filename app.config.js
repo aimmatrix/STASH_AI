@@ -110,6 +110,12 @@ module.exports = {
       // OFF unless a build sets STASH_ACCESS_PILOT=1. The server decides who
       // is a member (access_pilot_config); this only lets a bundle show the
       // start notice, banner, recap and expiry screens to them.
+      // Store builds read it from the EAS production environment
+      // (eas.json build.production.environment), the same place ota:prepare
+      // reads, where STASH_ACCESS_PILOT=1 is set. Store build 2.3.5 (154) was
+      // made before it was set, so its embedded bundle has the pilot off and
+      // only the OTA, applied on a LATER cold launch, can show it. Check
+      // `eas env:list --environment production` before the next store build.
       accessPilot: process.env['STASH_ACCESS_PILOT'] === '1',
       // "£700 for bills ›" under the daily safe-to-spend ring
       // (docs/design/bills-reserve-buffer/BUILD-PLAN.md). New accounts only:
