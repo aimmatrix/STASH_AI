@@ -3,8 +3,10 @@
  * dismissable dashboard banner shown when the App Store has a newer version
  * than the installed one. The BLOCKING mode is a full-screen, non-dismissable
  * wall shown when the installed NATIVE BUILD is below a server-set minimum
- * (`app_config.min_supported_ios_build`), because such a build can never
- * receive a JS fix at all and a dismissal must not be able to hide that.
+ * (`app_config.min_supported_ios_build` on iOS,
+ * `app_config.min_supported_android_version_code` on Android), because such a
+ * build can never receive a JS fix at all and a dismissal must not be able to
+ * hide that.
  *
  * WHY THIS EXISTS: runtimeVersion policy is `appVersion` (see
  * env_no_ota_channel_configured), so an OTA update only ever reaches a device
@@ -15,22 +17,23 @@
  * App Store and let them go get it themselves. That is all this file does;
  * it has nothing to do with expo-updates' own OTA check.
  *
- * Android is deliberately out of scope: there is no public, unauthenticated
- * "what's the latest version" lookup for the Play Store the way iTunes
- * provides one for the App Store. Scraping the Play Store listing page is
- * fragile and against its terms, and the Play Developer API needs server
- * credentials this client doesn't have. A future Android path would need a
- * small backend endpoint (e.g. an edge function that holds Play API
- * credentials) to mirror this.
+ * Android gets the BLOCKING mode only. The nudge banner needs a "what's the
+ * latest version" lookup, and the Play Store has no public, unauthenticated one
+ * the way iTunes does (scraping the listing is fragile and against its terms;
+ * the Play Developer API needs server credentials). The wall needs no lookup:
+ * it compares the installed versionCode with a number set by hand in
+ * `app_config`, exactly like iOS. Android's once-per-release soft prompt lives
+ * in lib/softUpdatePrompt.ts.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Localization from 'expo-localization';
-import { Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { currentAppVersion } from './whatsNew';
 
 const STORE_VERSION_CACHE_KEY = '@stashai:app_update_store_version_cache';
 const MIN_BUILD_CACHE_KEY = '@stashai:app_update_min_build_cache';
+const MIN_ANDROID_BUILD_CACHE_KEY = '@stashai:app_update_min_android_build_cache';
 const DISMISSAL_KEY = '@stashai:app_update_dismissed';
 
 const STORE_VERSION_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // one lookup a day, max
@@ -38,13 +41,21 @@ const MIN_BUILD_CACHE_TTL_MS = 60 * 60 * 1000; // re-check the floor hourly: it 
 const DISMISS_WINDOW_MS = 24 * 60 * 60 * 1000; // re-show a day after a dismiss: we want everyone on the latest build
 const FETCH_TIMEOUT_MS = 8000;
 
-/** The `app_config` row holding the oldest iOS native build we still support. */
-const MIN_BUILD_CONFIG_KEY = 'min_supported_ios_build';
+/** The `app_config` row holding the oldest iOS native build (CFBundleVersion) we still support. */
+export const MIN_IOS_BUILD_CONFIG_KEY = 'min_supported_ios_build';
+/** The `app_config` row holding the oldest Android versionCode we still support. */
+export const MIN_ANDROID_BUILD_CONFIG_KEY = 'min_supported_android_version_code';
 
 /** apps.apple.com id for STASH AI — see itunes.apple.com/lookup?id=... */
 const APP_STORE_ID = '6760971684';
 
 export const APP_STORE_URL = `https://apps.apple.com/app/id${APP_STORE_ID}`;
+
+/** Google Play package (app.json android.package). */
+const ANDROID_PACKAGE = 'com.ammadd04.stashai';
+export const PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE}`;
+/** Opens the Play Store app straight on the listing; PLAY_STORE_URL is the fallback. */
+export const PLAY_STORE_MARKET_URL = `market://details?id=${ANDROID_PACKAGE}`;
 
 // ---------------------------------------------------------------------------
 // Pure version comparison — no I/O, fully unit-testable.
@@ -250,7 +261,8 @@ export async function dismissUpdateBanner(storeVersion: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
- * The running native build number (iOS CFBundleVersion), e.g. 129. Null when
+ * The running native build number: iOS CFBundleVersion (e.g. 154) or Android
+ * versionCode (e.g. 27); expo-application reports both as `nativeBuildVersion`. Null when
  * expo-application can't supply it or it isn't a clean integer, so callers
  * fail open rather than guess. Never throws.
  */
@@ -294,9 +306,21 @@ interface MinBuildCacheEntry {
     fetchedAt: number;
 }
 
-async function readCachedMinBuild(now: number): Promise<number | null> {
+/** The floor's config row for a platform, or null where there is no wall (web). */
+export function minBuildConfigKeyFor(os: string): string | null {
+    if (os === 'ios') return MIN_IOS_BUILD_CONFIG_KEY;
+    if (os === 'android') return MIN_ANDROID_BUILD_CONFIG_KEY;
+    return null;
+}
+
+/** One cache per config row, so a value cached for one key is never read as the other. */
+function minBuildCacheKeyFor(configKey: string): string {
+    return configKey === MIN_ANDROID_BUILD_CONFIG_KEY ? MIN_ANDROID_BUILD_CACHE_KEY : MIN_BUILD_CACHE_KEY;
+}
+
+async function readCachedMinBuild(configKey: string, now: number): Promise<number | null> {
     try {
-        const raw = await AsyncStorage.getItem(MIN_BUILD_CACHE_KEY);
+        const raw = await AsyncStorage.getItem(minBuildCacheKeyFor(configKey));
         if (!raw) return null;
         const parsed = JSON.parse(raw) as Partial<MinBuildCacheEntry> | null;
         if (!parsed || typeof parsed.build !== 'number' || typeof parsed.fetchedAt !== 'number') {
@@ -309,10 +333,10 @@ async function readCachedMinBuild(now: number): Promise<number | null> {
     }
 }
 
-async function writeCachedMinBuild(build: number, now: number): Promise<void> {
+async function writeCachedMinBuild(configKey: string, build: number, now: number): Promise<void> {
     try {
         const entry: MinBuildCacheEntry = { build, fetchedAt: now };
-        await AsyncStorage.setItem(MIN_BUILD_CACHE_KEY, JSON.stringify(entry));
+        await AsyncStorage.setItem(minBuildCacheKeyFor(configKey), JSON.stringify(entry));
     } catch {
         // best-effort — worst case we read the row again next call.
     }
@@ -343,7 +367,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
     });
 }
 
-async function fetchMinSupportedBuild(): Promise<number | null> {
+async function fetchMinSupportedBuild(configKey: string): Promise<number | null> {
     // Required lazily, not imported: lib/supabase throws at module scope without
     // env vars and drags in the whole client, which would make merely importing
     // this module (e.g. for the pure comparison helpers) expensive and fragile.
@@ -354,34 +378,36 @@ async function fetchMinSupportedBuild(): Promise<number | null> {
     const { data, error } = await supabase
         .from('app_config')
         .select('value')
-        .eq('key', MIN_BUILD_CONFIG_KEY)
+        .eq('key', configKey)
         .maybeSingle();
     if (error || !data) return null;
     return coerceBuildValue((data as { value?: unknown }).value);
 }
 
 /**
- * The server-set minimum supported iOS build, from a 1h AsyncStorage cache
- * when fresh, else a bounded read of the `app_config` row (which is then
- * cached). iOS only. Fails OPEN — any error, timeout, missing row or garbage
- * value returns null, which means no wall. Never throws.
+ * The server-set minimum supported native build for this platform (iOS build
+ * number or Android versionCode), from a 1h AsyncStorage cache when fresh, else
+ * a bounded read of the platform's `app_config` row (which is then cached).
+ * Fails OPEN — any error, timeout, missing row or garbage value returns null,
+ * which means no wall. Null on web. Never throws.
  */
 export async function getMinSupportedBuild(): Promise<number | null> {
-    if (Platform.OS !== 'ios') return null;
+    const configKey = minBuildConfigKeyFor(Platform.OS);
+    if (!configKey) return null;
     // Dev clients and simulators run whatever native build was last compiled
     // (often far behind the store) and have no App Store to go to — a wall
     // there is a lock-out with no exit. The floor only applies to release builds.
     if (__DEV__) return null;
     const now = Date.now();
     try {
-        const cached = await readCachedMinBuild(now);
+        const cached = await readCachedMinBuild(configKey, now);
         if (cached) return cached;
     } catch {
         // fall through to a live read
     }
     try {
-        const fetched = await withTimeout(fetchMinSupportedBuild(), FETCH_TIMEOUT_MS);
-        if (fetched) await writeCachedMinBuild(fetched, now);
+        const fetched = await withTimeout(fetchMinSupportedBuild(configKey), FETCH_TIMEOUT_MS);
+        if (fetched) await writeCachedMinBuild(configKey, fetched, now);
         return fetched;
     } catch {
         return null;
@@ -404,9 +430,9 @@ const NOT_AVAILABLE: UpdateAvailability = {
 };
 
 /**
- * Full decision for what to render right now. iOS only — see the file header
- * for why Android has no equivalent lookup and is out of scope. No-op (never
- * visible) on web and Android. Fails closed on every error path: any
+ * Full decision for what to render right now. iOS gets the wall and the nudge
+ * banner; Android gets the wall only (see the file header for why it has no
+ * store lookup); web gets nothing. Fails closed on every error path: any
  * AsyncStorage/network/parse failure means no banner and no wall, never a
  * thrown error into a UI path.
  *
@@ -415,6 +441,15 @@ const NOT_AVAILABLE: UpdateAvailability = {
  * a previous dismissal must never be able to suppress the wall.
  */
 export async function getUpdateAvailability(): Promise<UpdateAvailability> {
+    if (Platform.OS === 'android') {
+        try {
+            const minSupportedBuild = await getMinSupportedBuild();
+            const blocking = isBuildBlocked(currentNativeBuild(), minSupportedBuild);
+            return { visible: blocking, blocking, storeVersion: null, minSupportedBuild };
+        } catch {
+            return NOT_AVAILABLE;
+        }
+    }
     if (Platform.OS !== 'ios') return NOT_AVAILABLE;
     try {
         const minSupportedBuild = await getMinSupportedBuild();
@@ -441,5 +476,28 @@ export async function getUpdateAvailability(): Promise<UpdateAvailability> {
         return { visible, blocking: false, storeVersion, minSupportedBuild };
     } catch {
         return NOT_AVAILABLE;
+    }
+}
+
+/**
+ * Open this platform's store listing. Android tries the Play Store app first
+ * (`market://`) and falls back to the web listing when there is no Play Store
+ * to handle it; iOS opens the App Store. Never throws.
+ */
+export async function openStoreListing(os: string = Platform.OS): Promise<void> {
+    try {
+        if (os === 'android') {
+            try {
+                await Linking.openURL(PLAY_STORE_MARKET_URL);
+                return;
+            } catch {
+                // No Play Store app (e.g. a de-Googled phone): the web listing still works.
+            }
+            await Linking.openURL(PLAY_STORE_URL);
+            return;
+        }
+        await Linking.openURL(APP_STORE_URL);
+    } catch {
+        // Nothing to do: the wall stays up and the button can be pressed again.
     }
 }
