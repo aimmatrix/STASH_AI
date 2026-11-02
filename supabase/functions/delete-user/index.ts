@@ -6,7 +6,8 @@
 //   2. Delete the caller's own Storage objects (avatars/<uid>/*) while the JWT
 //      (and thus RLS-scoped auth) is still valid. Best-effort: a storage
 //      failure never blocks the row/auth deletion below, so retries remain
-//      possible even if a prior storage delete partially failed.
+//      possible even if a prior storage delete partially failed. Then the
+//      caller's other uploads (2b) and the exit-survey unlink (2c), same rule.
 //   3. Call `delete_user_account()` RPC as the user to atomically remove all
 //      user-scoped rows across the public schema (goals, contributions,
 //      contributors, pots, transactions, push tokens, etc.). The RPC also
@@ -22,19 +23,18 @@
 // gone); and the Admin API delete treats "not found" as success. A retry of
 // this function after any prior attempt — full or partial — is always safe.
 //
-// NOTE: goal-scoped attachments (goal-chat-attachments / goal-journal-
-// attachments buckets, paths `<goalId>/...`) are intentionally NOT deleted
-// here. Those buckets are keyed by goal id, not user id, and shared goals
-// keep their attachment history for remaining members after one member
-// leaves/deletes their account — deleting the goalId folder would destroy
-// other members' shared history. When a goal itself is fully deleted (all
-// members gone / owner deletes a solo goal), that cleanup belongs with goal
-// deletion, not account deletion. The `invite` and `split-bill-proofs`
-// buckets currently have no client upload path, so there is nothing to clean
-// up there today.
+// Other uploads (see ./storageErase.ts): the caller's own files in the
+// personal proof buckets (split-bill payment proofs, chore and summer proofs)
+// are erased. Goal attachments (`<goalId>/...`) in a SHARED goal are kept,
+// because they are the remaining members' chat/journal history; the caller's
+// uploads into a goal that is not shared are erased. The list comes from the
+// service-role-only RPC account_storage_objects (storage.objects.owner), taken
+// before any row is deleted. Exit-survey answers are kept for product
+// learning but unlinked from the account (user_id set to null).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendProductEmail } from '../_shared/email.ts';
+import { goalIdsToCheck, storagePathsToErase, type OwnedObject } from './storageErase.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -173,6 +173,50 @@ Deno.serve(async (req: Request) => {
         } catch (storageErr) {
             // Never let a storage hiccup block account deletion.
             console.warn('delete-user: unexpected storage cleanup error (continuing):', storageErr);
+        }
+
+        // 2b. The caller's other uploads (proofs; attachments in goals nobody
+        //     else shares). Same best-effort rule as the avatars above.
+        try {
+            const { data: owned, error: ownedError } = await serviceClient
+                .rpc('account_storage_objects', { p_user: userId });
+            if (ownedError) {
+                console.warn('delete-user: owned-object list error (continuing):', ownedError.message);
+            } else {
+                const objects = (owned ?? []) as OwnedObject[];
+                const goalIds = goalIdsToCheck(objects);
+                let shared = new Set<string>();
+                if (goalIds.length > 0) {
+                    const { data: goalRows, error: goalError } = await serviceClient
+                        .from('goals').select('id, is_shared').in('id', goalIds);
+                    if (goalError) {
+                        // Unknown sharing state: keep every goal attachment rather than
+                        // risk deleting other members' history.
+                        console.warn('delete-user: goal lookup error, keeping goal attachments:', goalError.message);
+                        shared = new Set(goalIds);
+                    } else {
+                        shared = new Set((goalRows ?? []).filter((g) => g.is_shared).map((g) => String(g.id).toLowerCase()));
+                    }
+                }
+                for (const [bucket, paths] of storagePathsToErase(objects, shared)) {
+                    const { error: removeError } = await serviceClient.storage.from(bucket).remove(paths);
+                    if (removeError) {
+                        console.warn(`delete-user: ${bucket} remove error (continuing):`, removeError.message);
+                    }
+                }
+            }
+        } catch (ownedErr) {
+            console.warn('delete-user: unexpected owned-object cleanup error (continuing):', ownedErr);
+        }
+
+        // 2c. Exit-survey answers carry no foreign key, so the row cascade
+        //     never reaches them. Keep the answers, drop the link to the account.
+        try {
+            const { error: surveyError } = await serviceClient
+                .from('exit_surveys').update({ user_id: null }).eq('user_id', userId);
+            if (surveyError) console.warn('delete-user: exit survey unlink error (continuing):', surveyError.message);
+        } catch (surveyErr) {
+            console.warn('delete-user: unexpected exit survey unlink error (continuing):', surveyErr);
         }
 
         // 3. Call delete_user_account RPC to atomically purge user data.
