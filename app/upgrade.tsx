@@ -7,6 +7,7 @@ import { safeGoBack } from '@/lib/navigation';
 import { ensureStashProSync, restorePurchases } from '@/lib/subscription';
 import { useProStatus } from '@/context/ProStatusContext';
 import { Analytics } from '@/lib/analytics';
+import { emitRestoreStarted } from '@/lib/purchaseFunnel';
 
 const BG = '#111827';
 const TEXT_PRIMARY = '#F9FAFB';
@@ -57,6 +58,7 @@ export default function UpgradeScreen() {
 
   const handleRestore = async () => {
     setRestoring(true);
+    emitRestoreStarted('upgrade');
     const { success, isPro } = await restorePurchases();
     setRestoring(false);
     try {

@@ -19,6 +19,7 @@ import {
 } from '../lib/retentionOffers';
 import { isRetentionOfferAvailable, requestRetentionExtension } from '../lib/retentionGrant';
 import { Analytics } from '../lib/analytics';
+import { emitRestoreStarted } from '../lib/purchaseFunnel';
 import { ensureStashProSync, getSubscriptionStatus, restorePurchases } from '../lib/subscription';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { LEGAL_URLS } from '../constants/Legal';
@@ -267,6 +268,7 @@ export default function CustomerCenterScreen() {
     // Reported once per tap: a throw AFTER the restore answered (the Pro sync)
     // must not add an 'error' on top of its real result.
     let reported = false;
+    emitRestoreStarted('customer_center');
     try {
       const { success, isPro } = await restorePurchases();
       reported = true;
