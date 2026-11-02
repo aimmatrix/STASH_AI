@@ -290,7 +290,7 @@ describe('Home wires it, and keeps room for the last card', () => {
         expect(HOME).toMatch(/const firstUseCardShown = firstUseCardRenders\(\{\s*editMode, unavailableOnly, firstUseEligible, focusedHome, slotWinner,\s*\}\);/);
         expect(HOME).toContain('const firstUseCardMode = firstUseCardShown ? firstUse.mode : null;');
         expect(HOME).toMatch(/const firstUseCardElement = firstUseCardShown \? \(\s*<FirstMoneyActionCard/);
-        expect(HOME).toContain('<HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />');
+        expect(HOME).toContain('<HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} scanFirstShown={scanFirstShown} onPress={handleOpenBottomSheet} />');
         expect(HOME).not.toContain('firstUseCardShown={firstUseCardShown}');
         expect(HOME).toContain('<HomeAddExpenseFab phLabel="home.add-expense-offline" onPress={() => openLogSheet(\'offline\')} />');
         // The old "quiet" variant (a second look for the same button) and the inline copies are gone.

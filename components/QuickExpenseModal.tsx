@@ -73,6 +73,7 @@ import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { unnamedSpendMerchant } from '../lib/unnamedSpend';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
+import { clearExpenseDraft, readExpenseDraft, writeExpenseDraft, type ExpenseDraft } from '../lib/expenseDraft';
 import { useAccess } from '../context/accessValue';
 import { isAccessRequiredError, isAllowanceUsedError } from '../lib/access/admissionWrites';
 import { currentOfflineLeaseId } from '../lib/access/accessClient';
@@ -120,6 +121,11 @@ import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnId
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
+
+/** The draft fields as one comparable string: an open whose form still equals what it opened with writes nothing. */
+function draftKey(form: Omit<ExpenseDraft, 'savedAt'>): string {
+    return JSON.stringify([form.amount, form.merchant, form.categoryTouched ? form.category : '', form.day]);
+}
 
 interface QuickExpenseModalProps {
     /** The open request. The form resets each time this turns true. */
@@ -318,6 +324,20 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     // amount pad stays down and Save is in reach, like a recent chip tap.
     const prefilledRef = useRef(false);
 
+    // The kept draft (lib/expenseDraft.ts): what was typed survives a close or an interruption
+    // and is back on the next open, per account (keyed on the user id via userIdRef, never the
+    // auth `user` object). `draftOpenRef` numbers the opens so a slow read never lands in a
+    // later one; `draftBaseRef` is what this open started with, so an open nobody touched
+    // writes nothing; `draftHeldRef` stops writes once a save has the expense.
+    const [draftRestored, setDraftRestored] = useState(false);
+    const draftOpenRef = useRef(0);
+    const draftReadyRef = useRef(false);
+    const draftHeldRef = useRef(false);
+    const draftBaseRef = useRef('');
+    const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const formRef = useRef({ amount: '', merchant: '' });
+    formRef.current = { amount, merchant };
+
     // Reset the form whenever the sheet opens; the amount pad comes up right away.
     // A caller that knows what's being logged (the AI Whisper's "Log a spend")
     // leaves a one-shot prefill (lib/quickExpensePrefill.ts), taken here.
@@ -358,6 +378,39 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             if (prefill?.yesterday === true) setDay('yesterday');
             prefilledRef.current = !!prefillName && !!prefillAmount;
 
+            // The kept draft: a prefilled open is about something else, so it keeps its prefill
+            // (and the draft stays on disk for the next plain open).
+            const openId = ++draftOpenRef.current;
+            if (draftTimerRef.current) { clearTimeout(draftTimerRef.current); draftTimerRef.current = null; }
+            draftHeldRef.current = false;
+            draftReadyRef.current = false;
+            setDraftRestored(false);
+            const anyPrefill = !!prefillName || !!prefillAmount || isKnownCategory(prefillCategory) || prefill?.yesterday === true;
+            const prefillTouched = isKnownCategory(prefillCategory);
+            draftBaseRef.current = draftKey({ amount: prefillAmount, merchant: prefillName, category: prefillTouched ? prefillCategory : DEFAULT_CATEGORY, categoryTouched: prefillTouched, day: prefill?.yesterday === true ? 'yesterday' : 'today' });
+            const draftUser = userIdRef.current;
+            if (anyPrefill || !draftUser) {
+                draftReadyRef.current = true;
+            } else {
+                void readExpenseDraft(draftUser).then((draft) => {
+                    if (openId !== draftOpenRef.current || userIdRef.current !== draftUser) return;
+                    // Typed into already (the read was slow): what they typed wins.
+                    if (draft && !formRef.current.amount && !formRef.current.merchant) {
+                        const touched = draft.categoryTouched && isKnownCategory(draft.category);
+                        setAmount(draft.amount);
+                        setMerchant(draft.merchant);
+                        if (touched) {
+                            setCategory(draft.category);
+                            setCategoryTouched(true);
+                        }
+                        setDay(draft.day);
+                        setDraftRestored(true);
+                        draftBaseRef.current = draftKey({ amount: draft.amount, merchant: draft.merchant, category: touched ? draft.category : DEFAULT_CATEGORY, categoryTouched: touched, day: draft.day });
+                    }
+                    draftReadyRef.current = true;
+                });
+            }
+
             // Analytics: a new journey for this open, started once the sheet is
             // actually drawn (the vault can hold it hidden). A fresh hand-off
             // from the voice screen continues that journey instead.
@@ -387,6 +440,52 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             try { Analytics.logSheetOpened({ entry }, { journey_id: journeyIdOf(journeyRef.current) }); } catch { /* best-effort */ }
         }
     }, [visible]);
+
+    // Keep the draft as it is typed (debounced): a call, a swipe to another app or the app being
+    // closed must not lose it. Nothing is written for an open nobody touched, or after a save.
+    const draftUserId = user?.id ?? null;
+    useEffect(() => {
+        if (!visible || !draftUserId || !draftReadyRef.current || draftHeldRef.current || saved) return;
+        const snapshot = { amount, merchant, category: categoryTouched ? category : DEFAULT_CATEGORY, categoryTouched, day };
+        if (draftKey(snapshot) === draftBaseRef.current) return;
+        if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = setTimeout(() => {
+            draftTimerRef.current = null;
+            if (draftHeldRef.current) return;
+            void writeExpenseDraft(draftUserId, snapshot);
+        }, 400);
+    }, [visible, draftUserId, amount, merchant, category, categoryTouched, day, saved]);
+    // Closing mid-debounce writes at once, so the last keystrokes are kept too.
+    useEffect(() => {
+        if (visible || !draftTimerRef.current) return;
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+        if (draftHeldRef.current || !draftUserId) return;
+        const { amount: a, merchant: m } = formRef.current;
+        void writeExpenseDraft(draftUserId, { amount: a, merchant: m, category: categoryTouched ? category : DEFAULT_CATEGORY, categoryTouched, day });
+    }, [visible, draftUserId, category, categoryTouched, day]);
+
+    /** The expense is saved (or queued): its draft is done with. */
+    const dropDraft = () => {
+        draftHeldRef.current = true;
+        if (draftTimerRef.current) { clearTimeout(draftTimerRef.current); draftTimerRef.current = null; }
+        setDraftRestored(false);
+        if (userIdRef.current) void clearExpenseDraft(userIdRef.current);
+    };
+
+    /** "Clear" on the restored-draft line: an empty form, and no draft kept. */
+    const discardDraft = () => {
+        if (draftTimerRef.current) { clearTimeout(draftTimerRef.current); draftTimerRef.current = null; }
+        setDraftRestored(false);
+        setAmount('');
+        setMerchant('');
+        setCategory(DEFAULT_CATEGORY);
+        setCategoryTouched(false);
+        setDay('today');
+        draftBaseRef.current = draftKey({ amount: '', merchant: '', category: DEFAULT_CATEGORY, categoryTouched: false, day: 'today' });
+        if (userIdRef.current) void clearExpenseDraft(userIdRef.current);
+        amountRef.current?.focus();
+    };
 
     // Analytics: the journey starts the first time this open is drawn; a vault
     // lock that hides it again (suspended) is counted, never a second start.
@@ -690,6 +789,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 // Round-up needs the network (moves money into a pot), so it's
                 // skipped here — it's applied later when the offline queue syncs
                 // (offlineQueue.flushQueue), so no spare change is lost.
+                dropDraft();
                 await showSaved();
                 handleClose();
             } catch {
@@ -769,6 +869,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         // Analytics: the sheet closes before the server has it (backlog B2);
         // the tail below owns this journey's end from here.
         journey?.stage('saving_server');
+        dropDraft();
         await showSaved();
         handleClose();
 
@@ -1266,12 +1367,16 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         onSpeakExpense={() => {
                             // Analytics: the voice screen continues this journey.
                             if (journeyRef.current) handoffExpenseJourney(journeyRef.current, 'voice');
+                            // Said out loud instead: the typed draft was this same expense.
+                            dropDraft();
                             handleClose();
                             router.push('/voice-expense');
                         }}
                         saveOnNameSubmit
                         day={day}
                         onDayChange={setDay}
+                        draftRestored={draftRestored}
+                        onClearDraft={discardDraft}
                         splitWithOthers={splitWithOthers && !allowanceOn}
                         onSplitWithOthersChange={allowanceOn ? undefined : setSplitWithOthers}
                         allowanceLine={allowance ? allowanceQuietLine(allowance.perWeek, allowance.remaining, allowance.resetsAt) : null}

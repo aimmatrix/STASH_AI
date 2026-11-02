@@ -95,6 +95,12 @@ export type ExpenseEntryProps = {
     /** Rendered between the choice rows and Save (the split-with-others toggle). */
     children?: ReactNode;
     amountRef?: Ref<RNTextInput>;
+    /**
+     * What was typed before the form was closed or interrupted is back (lib/expenseDraft.ts): one quiet line above
+     * the amount says so, with "Clear" (onClearDraft) for a fresh start. Absent or false: the form is exactly as before.
+     */
+    draftRestored?: boolean;
+    onClearDraft?: () => void;
 };
 
 export type LockedCard = 'scan_bank' | 'scan_receipt' | 'speak';
@@ -153,6 +159,7 @@ export function ExpenseEntry({
     day = 'today', onDayChange,
     saved = false, receiptStatus = 'idle', receiptRunId = 0, scanLocked = false,
     scanPending = false, allowanceLine = null, allowanceDots = null, cardsLocked = false, onLockedCardPress,
+    draftRestored = false, onClearDraft,
 }: ExpenseEntryProps) {
     const reduceMotion = useReducedMotion();
     // After a receipt read, the filled fields land in a stagger. Keyed on the
@@ -234,6 +241,16 @@ export function ExpenseEntry({
                     </Text>
                 </View>
             )) : null}
+            {draftRestored && !saved ? (
+                <View style={styles.draftRow} testID="expense-draft-line">
+                    <Text style={styles.draftText} accessibilityLiveRegion="polite">Your unsaved expense is back</Text>
+                    {onClearDraft ? (
+                        <Pressable ph-label="expense.draft-clear" onPress={onClearDraft} style={styles.draftClear} hitSlop={6} accessibilityRole="button" accessibilityLabel="Clear" testID="expense-draft-clear">
+                            <Text style={styles.draftClearText}>Clear</Text>
+                        </Pressable>
+                    ) : null}
+                </View>
+            ) : null}
             <Animated.View key={`${runKey}-amount`} entering={land(0)} style={styles.amountRow}>
                 <Text style={styles.currency} translate={false}>{currencySymbol}</Text>
                 <TextInput
@@ -597,6 +614,10 @@ const styles = StyleSheet.create({
     lockedLink: { flexDirection: 'row', alignItems: 'center', columnGap: 8 },
     lockedLinkText: { color: text.secondary, fontSize: 14, fontWeight: '500', textAlign: 'center' },
     scanHint: { color: text.muted, fontSize: 13, textAlign: 'center', paddingTop: 8 },
+    draftRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: 4, marginBottom: -8 },
+    draftText: { color: text.secondary, fontSize: 13, lineHeight: 18, textAlign: 'center' },
+    draftClear: { minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' },
+    draftClearText: { color: accent.light, fontSize: 13, fontWeight: '600' },
     proLink: { alignSelf: 'center', minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' },
     proLinkText: { color: accent.light, fontSize: 14, fontWeight: '600', textAlign: 'center' },
     disabled: { opacity: 0.4 },
