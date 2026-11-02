@@ -17,6 +17,8 @@ import {
 const MIGRATIONS = path.join(__dirname, '..', 'supabase', 'migrations');
 const acquisition = fs.readFileSync(path.join(MIGRATIONS, '20261010152745_profiles_acquisition_attribution.sql'), 'utf8');
 const views = fs.readFileSync(path.join(MIGRATIONS, '20261010152821_analytics_canonical_views.sql'), 'utf8');
+/** Staged 2 Nov 2026 (NOT applied): adds 'self_reported'. It redefines the constraint and both functions, so it is the current rule. */
+const selfReported = fs.readFileSync(path.join(MIGRATIONS, '20261102160000_acquisition_self_reported.sql'), 'utf8');
 
 /** The SQL with comment lines removed, so a rule is checked against code, not prose. */
 const code = (sql: string) => sql.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
@@ -39,17 +41,17 @@ function listAfter(sql: string, marker: string): string[] {
 }
 
 describe('profiles_acquisition_attribution', () => {
-    it('allows exactly the methods and confidences the client can send', () => {
-        expect(listAfter(acquisition, 'profiles_acquisition_method_check').sort()).toEqual([...ATTRIBUTION_METHODS].sort());
+    it('allows exactly the methods and confidences the client can send (the newest definition)', () => {
+        expect(listAfter(selfReported, 'profiles_acquisition_method_check').sort()).toEqual([...ATTRIBUTION_METHODS].sort());
         expect(listAfter(acquisition, 'profiles_acquisition_confidence_check').sort()).toEqual([...ATTRIBUTION_CONFIDENCES].sort());
         // record_acquisition validates against the same lists.
-        const fn = acquisition.slice(acquisition.indexOf('create or replace function public.record_acquisition'));
+        const fn = selfReported.slice(selfReported.indexOf('create or replace function public.record_acquisition'));
         expect(new Set(listAfter(fn, 'p_method not in'))).toEqual(new Set(ATTRIBUTION_METHODS));
         expect(new Set(listAfter(fn, 'p_confidence not in'))).toEqual(new Set(ATTRIBUTION_CONFIDENCES));
     });
 
-    it('ranks every method and confidence exactly like touchRank', () => {
-        const rank = acquisition.slice(acquisition.indexOf('create or replace function public.acquisition_rank'), acquisition.indexOf('revoke all on function public.acquisition_rank'));
+    it('ranks every method and confidence exactly like touchRank (the newest definition)', () => {
+        const rank = selfReported.slice(selfReported.indexOf('create or replace function public.acquisition_rank'), selfReported.indexOf('revoke all on function public.acquisition_rank'));
         const confidence = Object.fromEntries([...rank.matchAll(/when '(high|medium|low)' then (\d)/g)].map((m) => [m[1], Number(m[2])]));
         const method = Object.fromEntries([...rank.matchAll(/when '([a-z_]+)' then (\d)(?!\d)/g)]
             .filter((m) => !['high', 'medium', 'low'].includes(m[1]))
@@ -82,6 +84,24 @@ describe('profiles_acquisition_attribution', () => {
         for (const campaign of ['ng_payday_oct26', 'JSMCC', 'friend_request', 'winback_monthly:1', 'other']) {
             expect(campaign).toMatch(/^[A-Za-z0-9_:]{1,40}$/);
         }
+    });
+
+    it('the self_reported redefinition keeps every guard of the original', () => {
+        for (const sql of [selfReported]) {
+            expect(code(sql)).not.toMatch(/grant\s+update\s*\(/i);
+            expect(sql).toContain('security definer');
+            expect(sql).toContain("set search_path to ''");
+            expect(sql).toContain("(auth.jwt() ->> 'is_anonymous')::boolean");
+            expect(sql).toContain('where id = v_uid');
+            expect(sql).toContain("if v_new_rank <= v_old_rank then");
+            expect(sql).toMatch(/revoke all on function public\.record_acquisition\([^)]*\) from public, anon;/);
+            expect(sql).toMatch(/grant execute on function public\.record_acquisition\([^)]*\) to authenticated;/);
+            expect(sql).toMatch(/revoke all on function public\.acquisition_rank\(text, text\) from public, anon, authenticated;/);
+        }
+        // Staged, not applied: says so, and how to apply it by name.
+        expect(selfReported).toContain('NOT APPLIED');
+        expect(selfReported).toContain('never\n-- `supabase db push`');
+        expect('20261102160000_acquisition_self_reported.sql' > '20261010152821_analytics_canonical_views.sql').toBe(true);
     });
 
     it('is recorded as applied, and says how to re-apply it by name', () => {

@@ -10,6 +10,8 @@
  *   - Android Play Install Referrer (initInstallAttribution, once per install)
  *   - a deep link's utm (app/_layout.tsx)
  *   - a redeemed creator / referral code, an opened web money-check hand-off
+ *   - the person's own "How did you hear about Stash?" answer (lib/plan/firstUseSource.ts),
+ *     the weakest evidence: it only fills a record that has nothing better
  *
  * OTA-able: everything here is JS. The Play referrer is read through
  * expo-application, a native module already linked into the shipped binaries
@@ -30,6 +32,7 @@ import {
     touchFromCode,
     touchFromDeepLink,
     touchFromInstallReferrer,
+    touchFromSelfReport,
     UNKNOWN_TOUCH,
     withinAcquisitionWindow,
     type AttributionTouch,
@@ -173,6 +176,16 @@ export function recordDeepLinkTouch(link: {
     if (touch) void recordAttributionTouch(touch, { acquisitionOnly: true });
 }
 
+/**
+ * A "How did you hear about Stash?" chip. Low confidence: it replaces only 'unknown' or a
+ * store-organic Play signal, never a link or a code. Not acquisition-window bound: the question
+ * itself is asked at sign-up or on first use. "Prefer not to say" records nothing.
+ */
+export function recordSelfReportTouch(answer: string): Promise<StoredAttribution | null | undefined> {
+    const touch = touchFromSelfReport(answer);
+    return touch ? recordAttributionTouch(touch) : Promise.resolve(undefined);
+}
+
 async function readPlayReferrer(): Promise<string | null> {
     if (Platform.OS !== 'android') return null;
     try {
@@ -242,8 +255,12 @@ export function syncAttributionToProfile(): Promise<void> {
             p_captured_at: stored.captured_at,
         });
         if (error) return;
+        const reason = (result as { reason?: string } | null)?.reason;
         // The sign-up trigger may not have made the profile row yet: retry next launch.
-        if ((result as { reason?: string } | null)?.reason === 'no_profile') return;
+        if (reason === 'no_profile') return;
+        // The client only sends values from its own lists, so 'invalid' means the server is behind
+        // the app (a method such as 'self_reported' before its migration is applied): retry later.
+        if (reason === 'invalid') return;
         await AsyncStorage.setItem(ATTRIBUTION_SYNCED_KEY, syncedKey);
     }).then(() => undefined);
 }

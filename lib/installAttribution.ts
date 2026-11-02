@@ -39,6 +39,10 @@ export const ATTRIBUTION_METHODS = [
     'web_handoff',
     'creator_code',
     'referral_code',
+    // The person's own answer to "How did you hear about Stash?" (lib/plan/firstUseSource.ts). Low
+    // confidence: memory is fuzzy, so it only ever beats 'unknown' and a store-organic Play signal.
+    // The server accepts it once 20261102160000_acquisition_self_reported is applied.
+    'self_reported',
     'unknown',
 ] as const;
 export type AttributionMethod = (typeof ATTRIBUTION_METHODS)[number];
@@ -55,6 +59,8 @@ export const ATTRIBUTION_SOURCES: readonly string[] = [
     'apple_search_ads',
     'meta',
     'google_ads',
+    // Self-reported only (no link carries it).
+    'ai_assistant',
     'unknown',
     'other',
 ];
@@ -207,6 +213,21 @@ export function touchFromCode(kind: 'creator' | 'referral' | 'web_handoff', crea
     return { source: 'web_money_check', medium: 'web', campaign: null, method: 'web_handoff', confidence: 'high' };
 }
 
+/**
+ * "How did you hear about Stash?" answered with one of the closed chips (lib/plan/firstUseSource.ts,
+ * asked at the account step and, as a fallback, on the first-use card). The answer becomes the
+ * source: a "Creator code" answer is the `creator` channel (no code rides along: the person did not
+ * type one here), "App Store search" is `app_store`. Null for "Prefer not to say" or anything that
+ * is not a chip, so a non-answer never touches the record ('other' still counts: it is an answer).
+ */
+export function touchFromSelfReport(answer: unknown): AttributionTouch | null {
+    const key = foldKey(answer);
+    if (key.length === 0 || key === 'prefer_not_to_say' || key === 'unknown') return null;
+    const source = key === 'creator_code' ? 'creator' : cleanSource(key);
+    if (source === null) return null;
+    return { source, medium: null, campaign: null, method: 'self_reported', confidence: 'low' };
+}
+
 // ─── Merging ─────────────────────────────────────────────────────────────────
 
 const CONFIDENCE_WEIGHT: Record<AttributionConfidence, number> = { high: 3, medium: 2, low: 1, unknown: 0 };
@@ -217,6 +238,10 @@ const METHOD_WEIGHT: Record<AttributionMethod, number> = {
     play_install_referrer: 3,
     appsflyer: 2,
     deep_link: 1,
+    // Low confidence + 4 = 14: above a store-organic Play referrer (low + 3 = 13), below any tagged link
+    // (deep link 21, Play campaign 33) or code (34). Someone who saw a TikTok then searched Play is still a
+    // TikTok install; a link or code they actually used always wins.
+    self_reported: 4,
     unknown: 0,
 };
 

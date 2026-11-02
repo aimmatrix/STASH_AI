@@ -16,6 +16,7 @@ import {
     touchFromCode,
     touchFromDeepLink,
     touchFromInstallReferrer,
+    touchFromSelfReport,
     touchRank,
     withinAcquisitionWindow,
     type AttributionTouch,
@@ -154,6 +155,61 @@ describe('merging', () => {
 
     it('a creator code beats anything the install carried', () => {
         expect(mergeTouch(stored(play), creator, NOW).next.method).toBe('creator_code');
+    });
+});
+
+describe('self-reported ("How did you hear about Stash?")', () => {
+    const stored = (t: AttributionTouch): StoredAttribution => ({ ...t, captured_at: '2026-10-01T00:00:00.000Z' });
+
+    it('turns a chip into a low-confidence self_reported touch with no medium or campaign', () => {
+        expect(touchFromSelfReport('tiktok')).toEqual({ source: 'tiktok', medium: null, campaign: null, method: 'self_reported', confidence: 'low' });
+        expect(touchFromSelfReport('reddit')?.source).toBe('reddit');
+        expect(touchFromSelfReport('x')?.source).toBe('x');
+        expect(touchFromSelfReport('youtube')?.source).toBe('youtube');
+        expect(touchFromSelfReport('friend')?.source).toBe('friend');
+        expect(touchFromSelfReport('app_store')?.source).toBe('app_store');
+        expect(touchFromSelfReport('ai_assistant')?.source).toBe('ai_assistant');
+        expect(touchFromSelfReport('other')?.source).toBe('other');
+        // A creator-code answer is the creator channel; no code rides along.
+        expect(touchFromSelfReport('creator_code')).toEqual({ source: 'creator', medium: null, campaign: null, method: 'self_reported', confidence: 'low' });
+    });
+
+    it('Prefer not to say, empty and non-strings are not touches; an unlisted word is other', () => {
+        for (const none of ['prefer_not_to_say', '', '  ', null, undefined, 42, 'unknown']) expect(touchFromSelfReport(none)).toBeNull();
+        expect(touchFromSelfReport('my mate dave')?.source).toBe('other');
+    });
+
+    it('fills only unknown or store-organic: any link, Play campaign or code still wins and is never replaced', () => {
+        const self = touchFromSelfReport('tiktok') as AttributionTouch;
+        const organic = touchFromInstallReferrer('utm_source=google-play&utm_medium=organic') as AttributionTouch;
+        const deep = touchFromDeepLink({ utm_source: 'instagram', utm_medium: null, utm_campaign: null }) as AttributionTouch;
+        const play = touchFromInstallReferrer('utm_source=reddit&utm_medium=community&utm_campaign=uk_organic_nov26_rd') as AttributionTouch;
+        const creator = touchFromCode('creator', 'JSMCC');
+        expect(touchRank(self)).toBe(14);
+        expect(mergeTouch(stored(UNKNOWN_TOUCH), self, NOW).changed).toBe(true);
+        expect(mergeTouch(stored(organic), self, NOW).changed).toBe(true);
+        for (const strong of [deep, play, creator]) {
+            expect(mergeTouch(stored(strong), self, NOW).changed).toBe(false);
+            expect(mergeTouch(stored(self), strong, NOW).changed).toBe(true);
+        }
+        // A second answer never replaces the first.
+        expect(mergeTouch(stored(self), touchFromSelfReport('x') as AttributionTouch, NOW).changed).toBe(false);
+    });
+
+    it('a stored self-report survives a relaunch', () => {
+        const record = { ...(touchFromSelfReport('friend') as AttributionTouch), captured_at: NOW.toISOString() };
+        expect(parseStoredAttribution(JSON.stringify(record))).toEqual(record);
+    });
+});
+
+describe('organic-growth link sources (Nov 2026)', () => {
+    it('a Play referrer or deep link from Reddit, X or a friend keeps its channel instead of reading other', () => {
+        expect(touchFromInstallReferrer('utm_source=reddit&utm_medium=community&utm_campaign=uk_organic_nov26_rd')).toMatchObject({
+            source: 'reddit', medium: 'community', campaign: 'uk_organic_nov26_rd', method: 'play_install_referrer', confidence: 'high',
+        });
+        expect(touchFromInstallReferrer('utm_source=x&utm_medium=social&utm_campaign=uk_organic_nov26_x')?.source).toBe('x');
+        expect(touchFromInstallReferrer('utm_source=friend&utm_medium=referral&utm_campaign=uk_organic_nov26_fr')?.source).toBe('friend');
+        expect(touchFromDeepLink({ utm_source: 'reddit', utm_medium: 'community', utm_campaign: null })?.source).toBe('reddit');
     });
 });
 

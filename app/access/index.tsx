@@ -56,6 +56,7 @@ import { loadAccessOffer, useAccessOffer } from '../../hooks/useAccessOffer';
 import { accessTermsCopy, termsChanged, type AccessOfferTerms } from '../../lib/access/accessOffer';
 import { allowanceFreeRow, allowanceProRow, allowanceUsedNotice } from '../../lib/access/accessAllowance';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
+import { emitPurchaseOutcome, emitPurchaseStarted, emitRestoreStarted, type PurchaseContext } from '../../lib/purchaseFunnel';
 import { PAYWALL_PENDING_WAIT_MS } from '../../lib/access/accessGateRegistry';
 import { allowancePromise, formatAccessDay, formatAccessEnd, isAccessRecapOpen, isFirstWeekRecapOpen } from '../../lib/access/accessPolicy';
 import { buildAccessRecap, loadAccessRecapFacts, type AccessRecap } from '../../lib/access/accessRecap';
@@ -180,7 +181,20 @@ export default function AccessScreen() {
             return;
         }
         setBuy({ kind: 'buying' });
+        // The shared purchase funnel (lib/purchaseFunnel.ts), beside this screen's own access_subscribe_result.
+        const funnel: PurchaseContext = {
+            surface: 'access',
+            trigger: 'access',
+            offering: fresh.pkg?.presentedOfferingContext?.offeringIdentifier ?? null,
+            arm: access.state?.experiment?.arm ?? 'none',
+            plan: 'monthly',
+            product_id: fresh.terms.productId,
+            has_trial: false,
+            paid_intro: fresh.terms.kind === 'intro',
+        };
+        emitPurchaseStarted(funnel);
         const res = await purchasePackage(fresh.pkg);
+        emitPurchaseOutcome(funnel, res);
         const arm = access.state?.experiment?.arm ?? 'none';
         if (res.success && res.isPro) {
             setBuy({ kind: 'done' });
@@ -231,6 +245,7 @@ export default function AccessScreen() {
     const handleRestore = useCallback(async () => {
         setBusyLink('restore');
         setNote(null);
+        emitRestoreStarted('access');
         const res = await restorePurchases();
         setBusyLink(null);
         if (res.success && res.isPro) {

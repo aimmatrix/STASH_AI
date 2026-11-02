@@ -485,18 +485,30 @@
     "acquisition_source_answered": {
       "decision": "Which channels new installs say they came from (TikTok, Instagram, a friend, search, an AI assistant); where to spend creator and content effort",
       "evidence": "self_reported",
-      "fires_on": "A chip of the first-use card's \"How did you hear about Stash?\" row was tapped (once per account; Skip sends nothing).",
+      "fires_on": "\"How did you hear about Stash?\" was answered: a chip chosen at the account step (sent when a sign-up button is tapped), or a chip of the first-use card (once per account; Skip sends nothing). Prefer not to say is sent as an answer.",
       "props": {
+        "placement": {
+          "t": "enum",
+          "values": [
+            "account_step",
+            "first_use"
+          ]
+        },
         "source": {
           "req": true,
           "t": "enum",
           "values": [
             "tiktok",
             "instagram",
+            "youtube",
+            "reddit",
+            "x",
             "friend",
+            "creator_code",
             "app_store",
             "ai_assistant",
-            "other"
+            "other",
+            "prefer_not_to_say"
           ]
         }
       },
@@ -2323,6 +2335,452 @@
       "since": 2,
       "status": "canonical"
     },
+    "paywall_plan_selected": {
+      "decision": "Which plan people reach for (and whether the preselected one is what they buy)",
+      "evidence": "observed",
+      "fires_on": "A plan card on the paywall was tapped (each change of plan; not the preselection).",
+      "props": {
+        "arm": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "has_trial": {
+          "t": "bool"
+        },
+        "offering": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "paid_intro": {
+          "t": "bool"
+        },
+        "plan": {
+          "t": "enum",
+          "values": [
+            "monthly",
+            "annual",
+            "student_monthly",
+            "student_annual",
+            "lifetime"
+          ]
+        },
+        "product_id": {
+          "flags": "",
+          "maxLen": 100,
+          "re": "^[A-Za-z0-9_.:-]{1,100}$",
+          "t": "code"
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "paywall",
+            "access"
+          ]
+        },
+        "trigger": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "purchase_cancelled": {
+      "decision": "Store-sheet abandonment: \"didn't want it\" (cancel) vs \"couldn't buy\" (failed)",
+      "evidence": "observed",
+      "fires_on": "The person closed the store purchase sheet without buying.",
+      "props": {
+        "arm": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "has_trial": {
+          "t": "bool"
+        },
+        "offering": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "paid_intro": {
+          "t": "bool"
+        },
+        "plan": {
+          "t": "enum",
+          "values": [
+            "monthly",
+            "annual",
+            "student_monthly",
+            "student_annual",
+            "lifetime"
+          ]
+        },
+        "product_id": {
+          "flags": "",
+          "maxLen": 100,
+          "re": "^[A-Za-z0-9_.:-]{1,100}$",
+          "t": "code"
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "paywall",
+            "access"
+          ]
+        },
+        "trigger": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "purchase_failed": {
+      "decision": "Which store errors block paying people (fix config / network / eligibility)",
+      "evidence": "observed",
+      "fires_on": "The store or RevenueCat returned an error for a started purchase (never the message, only the closed code).",
+      "props": {
+        "arm": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "error_code": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "network",
+            "timeout",
+            "offline",
+            "auth",
+            "permission",
+            "not_found",
+            "conflict",
+            "constraint",
+            "rate_limited",
+            "pro_required",
+            "server",
+            "bad_request",
+            "cancelled",
+            "store_pending",
+            "store_not_allowed",
+            "store_unavailable",
+            "store_already_owned",
+            "store_ineligible",
+            "store_problem",
+            "store_config",
+            "push_no_fcm",
+            "push_permission",
+            "parse",
+            "unknown",
+            "image_unreadable",
+            "image_too_large",
+            "too_many_pages",
+            "receipt_unreadable",
+            "empty",
+            "unparseable",
+            "parse_rejected",
+            "mic_permission",
+            "dictation_unavailable",
+            "rpc_account_failed",
+            "rpc_wallet_failed",
+            "local_storage",
+            "save_threw",
+            "pending_spends"
+          ]
+        },
+        "has_trial": {
+          "t": "bool"
+        },
+        "offering": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "paid_intro": {
+          "t": "bool"
+        },
+        "plan": {
+          "t": "enum",
+          "values": [
+            "monthly",
+            "annual",
+            "student_monthly",
+            "student_annual",
+            "lifetime"
+          ]
+        },
+        "product_id": {
+          "flags": "",
+          "maxLen": 100,
+          "re": "^[A-Za-z0-9_.:-]{1,100}$",
+          "t": "code"
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "paywall",
+            "access"
+          ]
+        },
+        "trigger": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "purchase_pending": {
+      "decision": "How often Ask to Buy / deferred payment holds a purchase",
+      "evidence": "observed",
+      "fires_on": "The store accepted the purchase but is waiting for approval (Ask to Buy, deferred payment).",
+      "props": {
+        "arm": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "has_trial": {
+          "t": "bool"
+        },
+        "offering": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "paid_intro": {
+          "t": "bool"
+        },
+        "plan": {
+          "t": "enum",
+          "values": [
+            "monthly",
+            "annual",
+            "student_monthly",
+            "student_annual",
+            "lifetime"
+          ]
+        },
+        "product_id": {
+          "flags": "",
+          "maxLen": 100,
+          "re": "^[A-Za-z0-9_.:-]{1,100}$",
+          "t": "code"
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "paywall",
+            "access"
+          ]
+        },
+        "trigger": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "purchase_started": {
+      "decision": "Paywall view to checkout: does the price or the plan lose people before the store sheet",
+      "evidence": "observed",
+      "fires_on": "The store purchase sheet was requested (after every in-app check passed).",
+      "props": {
+        "arm": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "has_trial": {
+          "t": "bool"
+        },
+        "offering": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "paid_intro": {
+          "t": "bool"
+        },
+        "plan": {
+          "t": "enum",
+          "values": [
+            "monthly",
+            "annual",
+            "student_monthly",
+            "student_annual",
+            "lifetime"
+          ]
+        },
+        "product_id": {
+          "flags": "",
+          "maxLen": 100,
+          "re": "^[A-Za-z0-9_.:-]{1,100}$",
+          "t": "code"
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "paywall",
+            "access"
+          ]
+        },
+        "trigger": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "purchase_succeeded": {
+      "decision": "Client-side conversion per surface, trigger, offering and plan (billing truth stays RevenueCat)",
+      "evidence": "observed",
+      "fires_on": "The store completed the purchase. pro_active false = the entitlement had not arrived yet.",
+      "props": {
+        "arm": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "environment": {
+          "t": "enum",
+          "values": [
+            "sandbox",
+            "production"
+          ]
+        },
+        "has_trial": {
+          "t": "bool"
+        },
+        "is_trial": {
+          "t": "bool"
+        },
+        "offering": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        },
+        "paid_intro": {
+          "t": "bool"
+        },
+        "plan": {
+          "t": "enum",
+          "values": [
+            "monthly",
+            "annual",
+            "student_monthly",
+            "student_annual",
+            "lifetime"
+          ]
+        },
+        "pro_active": {
+          "req": true,
+          "t": "bool"
+        },
+        "product_id": {
+          "flags": "",
+          "maxLen": 100,
+          "re": "^[A-Za-z0-9_.:-]{1,100}$",
+          "t": "code"
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "paywall",
+            "access"
+          ]
+        },
+        "trigger": {
+          "flags": "",
+          "maxLen": 48,
+          "re": "^[A-Za-z0-9_.:-]{1,48}$",
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "restore_started": {
+      "decision": "Restore demand per surface; the outcome is purchases_restored",
+      "evidence": "observed",
+      "fires_on": "Restore purchases was tapped (the outcome follows as purchases_restored, or nothing on the pilot screen).",
+      "props": {
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "paywall",
+            "customer_center",
+            "upgrade",
+            "access"
+          ]
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "stash_battery_state": {
       "decision": "How often people let the battery drain; whether nudges recover them",
       "evidence": "system",
@@ -3022,6 +3480,24 @@
       "schema": 2
     },
     {
+      "added_props": [],
+      "detail": "2 Nov 2026: also fired at an email account's first sign-in through its confirmation link (trackSignUpIfNew), deduped by the same install guard, for when the submit-time capture was lost",
+      "event": "sign_up",
+      "kind": "code_path_fix",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "placement"
+      ],
+      "detail": "2 Nov 2026: asked at the account step too (placement account_step | first_use); sources youtube, reddit, x, creator_code and prefer_not_to_say added. An answer now also becomes the install attribution record (method self_reported, confidence low) when nothing stronger is known",
+      "event": "acquisition_source_answered",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
       "added_props": [
         "source",
         "is_trial",
@@ -3356,10 +3832,127 @@
     },
     {
       "added_props": [
-        "source"
+        "source",
+        "placement"
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "acquisition_source_answered",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "surface",
+        "trigger",
+        "offering",
+        "arm",
+        "plan",
+        "product_id",
+        "has_trial",
+        "paid_intro"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "paywall_plan_selected",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "surface",
+        "trigger",
+        "offering",
+        "arm",
+        "plan",
+        "product_id",
+        "has_trial",
+        "paid_intro"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "purchase_started",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "surface",
+        "trigger",
+        "offering",
+        "arm",
+        "plan",
+        "product_id",
+        "has_trial",
+        "paid_intro"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "purchase_cancelled",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "surface",
+        "trigger",
+        "offering",
+        "arm",
+        "plan",
+        "product_id",
+        "has_trial",
+        "paid_intro",
+        "error_code"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "purchase_failed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "surface",
+        "trigger",
+        "offering",
+        "arm",
+        "plan",
+        "product_id",
+        "has_trial",
+        "paid_intro"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "purchase_pending",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "surface",
+        "trigger",
+        "offering",
+        "arm",
+        "plan",
+        "product_id",
+        "has_trial",
+        "paid_intro",
+        "pro_active",
+        "is_trial",
+        "environment"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "purchase_succeeded",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "surface"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "restore_started",
       "kind": "added",
       "removed_props": [],
       "schema": 2
@@ -4574,7 +5167,7 @@
       "type": "int"
     },
     {
-      "meaning": "Per event: subscription_* / free_trial_started / trial_* = the emitting system (client, revenuecat_webhook, atlas_checkin); balance_checkin_* = CheckInSource (plan_card, reminder, link, home_balance, accounts, scan); acquisition_source_answered = AcquisitionSource (tiktok, instagram, friend, app_store, ai_assistant, other); other legacy events unchanged.",
+      "meaning": "Per event: subscription_* / free_trial_started / trial_* = the emitting system (client, revenuecat_webhook, atlas_checkin); balance_checkin_* = CheckInSource (plan_card, reminder, link, home_balance, accounts, scan); acquisition_source_answered = AcquisitionSource (tiktok, instagram, youtube, reddit, x, friend, creator_code, app_store, ai_assistant, other, prefer_not_to_say); other legacy events unchanged.",
       "name": "source",
       "type": "per_event"
     }
