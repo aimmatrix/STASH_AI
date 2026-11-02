@@ -31,6 +31,10 @@
       "destination": "/invite-friend.html"
     },
     {
+      "source": "/business",
+      "destination": "/business.html"
+    },
+    {
       "source": "/no-job",
       "destination": "/no-job.html"
     },

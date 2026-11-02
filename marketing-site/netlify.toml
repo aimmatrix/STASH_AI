@@ -50,6 +50,12 @@
   to = "/invite-friend.html"
   status = 200
 
+# Stash for Business founding membership
+[[redirects]]
+  from = "/business"
+  to = "/business.html"
+  status = 200
+
 # "No job? Perfect." landing page
 [[redirects]]
   from = "/no-job"

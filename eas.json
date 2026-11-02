@@ -42,6 +42,14 @@
         "releaseStatus": "completed",
         "changesNotSentForReview": false
       }
+    },
+    "android-production": {
+      "android": {
+        "serviceAccountKeyPath": "./google-play-service-account.json",
+        "track": "production",
+        "releaseStatus": "completed",
+        "changesNotSentForReview": false
+      }
     }
   },
   "cli": {
