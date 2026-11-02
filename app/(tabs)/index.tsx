@@ -2533,17 +2533,37 @@ export default function DashboardScreen() {
     Haptics.selectionAsync().catch(() => {});
     setBillsSheetOpen(true);
   }, []);
-  // "Kept aside ›" in the bills sheet opens this editor (lib/keptAsideSave.ts). It
-  // reads the same snapshot, so it closes with it too.
+  // The kept-aside editor (lib/keptAsideSave.ts). The regular figure opens it from the
+  // bills sheet's "Kept aside ›" row; a weekly-plan account (no bills sheet) from
+  // "£80 kept aside ›" under the ring and its £0 reason, and saves to its plan.
   const [keptAsideOpen, setKeptAsideOpen] = useState(false);
+  const planKeptAside = planFigure && plan.status === 'ready' && !!plan.setKeptAside;
+  // It reads the snapshot it opened from, so it closes when that goes away.
+  const keptAsideSource = planKeptAside || whyBreakdownPresent;
   useEffect(() => {
-    if (!whyBreakdownPresent) setKeptAsideOpen(false);
-  }, [whyBreakdownPresent]);
+    if (!keptAsideSource) setKeptAsideOpen(false);
+  }, [keptAsideSource]);
+  const handleOpenKeptAside = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setKeptAsideOpen(true);
+  }, []);
   const handleSaveKeptAside = useCallback(async (amount: number) => {
     if (!user?.id) throw new Error('Not signed in');
+    if (planKeptAside && plan.setKeptAside) {
+      await plan.setKeptAside(amount);
+      return;
+    }
     await saveKeptAside({ userId: user.id, amount });
     refetch();
-  }, [user?.id, refetch]);
+  }, [user?.id, refetch, planKeptAside, plan]);
+  // The plan's week with another amount: the hero's own maths (planWeekFigure) on the
+  // plan's own preview, so before and after match what the ring shows.
+  const planPreviewKeptAside = useCallback((amount: number) => {
+    const p = plan.previewKeptAside?.(amount);
+    if (!p) return null;
+    const week = planWeekFigure({ left: p.left ?? 0, days: p.days, savedAt: plan.savedAt, now: new Date(), weekSpend: data?.mainWeekSpend });
+    return week ? { weekLeft: week.left, covered: p.covered } : null;
+  }, [plan, data?.mainWeekSpend]);
   const handleExplainAllowance = useCallback(() => {
     Haptics.selectionAsync().catch(() => {});
     setWhySheetOpen(true);
@@ -3469,7 +3489,10 @@ export default function DashboardScreen() {
         billsLine={isBillsLineShownFor(user?.created_at)
           ? Math.abs(data.allowanceDetail?.breakdown.rows.find(r => r.key === 'bills')?.amount ?? 0)
           : null}
-        keptAsideLine={data.allowanceDetail?.keptAside ?? null}
+        keptAsideLine={planFigure
+          ? (isBillsLineShownFor(user?.created_at) && plan.status === 'ready' ? plan.keptAside ?? null : null)
+          : data.allowanceDetail?.keptAside ?? null}
+        onOpenKeptAside={planKeptAside && !allowanceUnavailable ? handleOpenKeptAside : undefined}
         onOpenBills={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleOpenBills}
         onSetBudget={handleOpenBudgetModal}
         focused={focusedHome}
@@ -4501,9 +4524,9 @@ export default function DashboardScreen() {
           {keptAsideOpen ? <KeptAsideSheet
             visible
             onClose={() => setKeptAsideOpen(false)}
-            current={data?.allowanceDetail?.keptAside ?? 0}
+            current={planKeptAside ? plan.keptAside ?? 0 : data?.allowanceDetail?.keptAside ?? 0}
             currencyCode={currencyCode}
-            preview={previewKeptAside}
+            preview={planKeptAside ? planPreviewKeptAside : previewKeptAside}
             onSave={handleSaveKeptAside}
           /> : null}
 

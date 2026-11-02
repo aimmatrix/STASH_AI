@@ -573,3 +573,21 @@ describe('review R1/R3: Home and the standard engine reserve the same bills', ()
         expect(engine.upcomingBillsReserve).toBe(100);
     });
 });
+
+// The kept-aside editor on a plan account's Home (BUILD-PLAN.md step 2): it previews with
+// Home's own maths and saves to the plan, so the hero moves with no second amount anywhere.
+test('kept aside: previews with Home maths and saves to the plan', async () => {
+    mockMarker.value = { ...MARKER, protectedAmount: 0 };
+    mockRecurring.rows = [{ name: 'Rent', amount: 200, next_due_date: addDaysIso(todayIso(), 3) }];
+    const r = await load();
+    expect(r.current.keptAside).toBe(0);
+    // 1200 balance − 200 bills = 1000 left; 1500 kept aside only fits as 1000.
+    expect(r.current.previewKeptAside?.(100)).toMatchObject({ left: 900, covered: 100 });
+    expect(r.current.previewKeptAside?.(1500)).toMatchObject({ left: 0, covered: 1000 });
+    await act(async () => { await r.current.setKeptAside?.(100); });
+    const { savePlanHomeToServer } = jest.requireMock('../lib/plan/planRecovery') as { savePlanHomeToServer: jest.Mock };
+    expect(savePlanHomeToServer).toHaveBeenLastCalledWith(expect.objectContaining({ protectedAmount: 100 }));
+    expect(r.current.keptAside).toBe(100);
+    expect(r.current.keptAsideCovered).toBe(100);
+    expect(mockNoteReturn).toHaveBeenCalledWith(expect.any(String), 'plan_updated');
+});

@@ -281,6 +281,10 @@ interface BalanceHeaderProps {
     /** The kept-aside amount (lib/keptAside.ts, major units): adds "· £80 kept aside"
      *  to the bills line. Shown only above £0 and only with the bills line. */
     keptAsideLine?: number | null;
+    /** Opens the kept-aside editor from "£80 kept aside ›" when there is no bills line to
+     *  carry it (a weekly-plan account), and from the £0 "kept aside" reason when there is
+     *  no "Why this number" to open. */
+    onOpenKeptAside?: () => void;
     /** Opens the bills sheet (components/BillsSheet.tsx). Omit when the hero shows a
      *  runway or plan figure, whose own explanations the reserve would contradict. */
     onOpenBills?: () => void;
@@ -409,6 +413,7 @@ const BalanceHeaderImpl = ({
     billsLine,
     keptAsideLine,
     onOpenBills,
+    onOpenKeptAside,
     onSetBudget,
     belowRing,
     planLine,
@@ -803,7 +808,7 @@ const BalanceHeaderImpl = ({
                         '{amount}': money(staticZero.amount),
                     })
                     : translateUiString('Bills are covered. The rest is kept aside');
-                zeroReasonPress = onExplainAllowance;
+                zeroReasonPress = onExplainAllowance ?? onOpenKeptAside;
                 break;
             }
             case 'plan_shortfall': {
@@ -996,38 +1001,35 @@ const BalanceHeaderImpl = ({
     // "£700 for bills ›": what the bills already take, on the budget page only, opening
     // the bills sheet. Translated as a whole template,
     // then split at {amount} so the figure is set heavier, like the weekly pill.
-    let billsPill: { head: string; amount: string; tail: string; kept: { head: string; amount: string; tail: string } | null } | null = null;
-    if (billsLine != null && billsLine > 0 && onOpenBills && !allowanceUnavailable
+    // "· £80 kept aside" rides on it; a weekly-plan account (no bills sheet) gets the
+    // kept-aside half on its own, opening the kept-aside editor.
+    type PillPart = { head: string; amount: string; tail: string };
+    let billsPill: (PillPart & { kept: PillPart | null; onPress: () => void; hint: string; testID: string }) | null = null;
+    const pillPart = (template: string, figure: string): PillPart | null => {
+        const at = template.indexOf('{amount}');
+        return at < 0 ? null : {
+            head: template.slice(0, at),
+            amount: formatIsolatedAmount('', figure),
+            tail: template.slice(at + '{amount}'.length),
+        };
+    };
+    if ((onOpenBills || onOpenKeptAside) && !allowanceUnavailable
         && !isBalanceHidden && onEnvelopePage && !currentAccountWeek) {
         const cc = currencyCode as CurrencyCode;
-        const money = formatMoney(billsLine, cc);
-        // Never "£0.00 for bills" from a fraction of a penny.
-        if (money !== formatMoney(0, cc)) {
-            const template = translateUiString('{amount} for bills');
-            const at = template.indexOf('{amount}');
-            if (at >= 0) {
-                // "· £80 kept aside": its own whole template, set the same way, and only
-                // when it would not print £0.00.
-                let kept: { head: string; amount: string; tail: string } | null = null;
-                const keptMoney = keptAsideLine != null && keptAsideLine > 0 ? formatMoney(keptAsideLine, cc) : null;
-                if (keptMoney && keptMoney !== formatMoney(0, cc)) {
-                    const keptTemplate = translateUiString('{amount} kept aside');
-                    const keptAt = keptTemplate.indexOf('{amount}');
-                    if (keptAt >= 0) {
-                        kept = {
-                            head: keptTemplate.slice(0, keptAt),
-                            amount: formatIsolatedAmount('', keptMoney),
-                            tail: keptTemplate.slice(keptAt + '{amount}'.length),
-                        };
-                    }
-                }
-                billsPill = {
-                    head: template.slice(0, at),
-                    amount: formatIsolatedAmount('', money),
-                    tail: template.slice(at + '{amount}'.length),
-                    kept,
-                };
-            }
+        // Never "£0.00 for bills" (or "£0.00 kept aside") from a fraction of a penny.
+        const moneyOrNull = (n: number | null | undefined): string | null => {
+            if (n == null || !(n > 0)) return null;
+            const m = formatMoney(n, cc);
+            return m !== formatMoney(0, cc) ? m : null;
+        };
+        const billsMoney = onOpenBills ? moneyOrNull(billsLine) : null;
+        const keptMoney = moneyOrNull(keptAsideLine);
+        const kept = keptMoney ? pillPart(translateUiString('{amount} kept aside'), keptMoney) : null;
+        const bills = billsMoney ? pillPart(translateUiString('{amount} for bills'), billsMoney) : null;
+        if (bills && onOpenBills) {
+            billsPill = { ...bills, kept, onPress: onOpenBills, hint: translateUiString('Reserved for bills'), testID: 'hero-bills-line' };
+        } else if (kept && onOpenKeptAside) {
+            billsPill = { ...kept, kept: null, onPress: onOpenKeptAside, hint: translateUiString('Change the amount'), testID: 'hero-kept-aside-line' };
         }
     }
 
@@ -1387,15 +1389,15 @@ const BalanceHeaderImpl = ({
 
             {billsShown && billsPill ? (
                 <Pressable
-                    ph-label="home.hero-bills-line"
-                    onPress={onOpenBills}
+                    ph-label={billsPill.testID === "hero-kept-aside-line" ? "home.hero-kept-aside-line" : "home.hero-bills-line"}
+                    onPress={billsPill.onPress}
                     hitSlop={8}
                     style={styles.weeklyPill}
                     accessibilityRole="button"
                     accessibilityLabel={stripIsolates(`${billsPill.head}${billsPill.amount}${billsPill.tail}`
                         + (billsPill.kept ? ` · ${billsPill.kept.head}${billsPill.kept.amount}${billsPill.kept.tail}` : ''))}
-                    accessibilityHint={translateUiString('Reserved for bills')}
-                    testID="hero-bills-line"
+                    accessibilityHint={billsPill.hint}
+                    testID={billsPill.testID}
                 >
                     <Text translate={false} style={styles.weeklyPillText} numberOfLines={2}>
                         {billsPill.head}

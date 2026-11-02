@@ -41,7 +41,8 @@ import {
 } from '../lib/plan/planMath';
 import { tf } from '../components/onboarding/plan/ui/format';
 import { fetchCheckInDaysThisWeek, fetchLastCheckInAt, isToday } from '../lib/balanceCheckIn';
-import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
+import type { PlanMathInput, PlanPayment, PlanResult } from '../components/onboarding/plan/types';
+import { saveKeptAside } from '../lib/keptAsideSave';
 
 /** The subscriptions columns the shared inventory reads (lib/commitmentInventory.ts). */
 const PLAN_SUBSCRIPTION_COLUMNS =
@@ -109,6 +110,11 @@ export interface UsePlanWeek {
     keptAsideCovered?: number;
     refresh: () => Promise<void>;
     setEndDate?: (date: string) => Promise<void>;
+    /** The plan as it would read with a different kept-aside amount (Home's own maths,
+     *  shrink-to-fit included). null before a ready plan. */
+    previewKeptAside?: (amount: number) => { left: number | null; days: number; covered: number } | null;
+    /** Saves the plan's kept-aside amount (weekly_plans.protected_amount) and reloads. */
+    setKeptAside?: (amount: number) => Promise<void>;
 }
 
 const EMPTY_TICKS: number[] = [];
@@ -169,6 +175,8 @@ export function usePlanWeek(
 
     // Guards a slow load from applying over a newer one (userId change, refresh).
     const genRef = useRef(0);
+    /** The last plan maths input, so the kept-aside editor previews with Home's own numbers. */
+    const planInputRef = useRef<PlanMathInput | null>(null);
     /** The latest snapshot, for a load that must not regress a settled state. */
     const snapshotRef = useRef(snapshot);
     snapshotRef.current = snapshot;
@@ -299,7 +307,7 @@ export function usePlanWeek(
             if (payments.some(p => !Number.isFinite(p.amount))) throw new Error('Invalid payment amount');
             const paymentsMode = payments.length > 0 ? 'added' : marker.paymentsMode ?? 'later';
             const vnext = marker.flow === 'vnext';
-            const result = computePlan({
+            const planInput: PlanMathInput = {
                 today,
                 balance: Number(row.manual_wallet_balance),
                 protectedAmount: marker.protectedAmount ?? 0,
@@ -312,7 +320,9 @@ export function usePlanWeek(
                 paymentsMode,
                 // vNext reveals in the currency's own minor unit; Home must match it.
                 ...(vnext ? { currencyCode: row.currency_code ?? 'GBP' } : {}),
-            });
+            };
+            planInputRef.current = planInput;
+            const result = computePlan(planInput);
             const estimatedBills = pendingCashflows(planned, row.currency_code ?? 'GBP')
                 .some((p) => p.direction === 'expense' && isEstimatedCashflow(p) && p.due_date <= endDate);
             // The onboarding's "bills not included yet" holds until the person adds a
@@ -391,6 +401,23 @@ export function usePlanWeek(
         return () => { sub.remove(); };
     }, [load]);
 
+    const previewKeptAside = useCallback((amount: number) => {
+        const input = planInputRef.current;
+        if (!input) return null;
+        const r = computePlan({ ...input, protectedAmount: amount });
+        if (r.kind === 'missing') return null;
+        return { left: r.kind === 'estimate' ? r.left : null, days: r.days, covered: r.protectedCovered ?? 0 };
+    }, []);
+
+    const setKeptAside = useCallback(async (amount: number) => {
+        if (!userId) throw new Error('Plan unavailable');
+        const marker = await recoverPlanHome(userId);
+        if (!marker || marker.userId !== userId) throw new Error('Plan unavailable');
+        await saveKeptAside({ userId, amount, planMarker: marker });
+        noteReturnAction(userId, 'plan_updated');
+        await load();
+    }, [userId, load]);
+
     const setEndDate = useCallback(async (date: string) => {
         const days = daysBetweenIso(todayIso(), date);
         if (!userId || !planDate(date) || days <= 0) throw new Error('Choose a future date');
@@ -406,7 +433,8 @@ export function usePlanWeek(
         await load();
     }, [userId, load]);
 
-    return useMemo(() => ({ ...state, refresh: load, setEndDate }), [state, load, setEndDate]);
+    return useMemo(() => ({ ...state, refresh: load, setEndDate, previewKeptAside, setKeptAside }),
+        [state, load, setEndDate, previewKeptAside, setKeptAside]);
 }
 
 export default usePlanWeek;

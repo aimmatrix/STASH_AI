@@ -348,3 +348,37 @@ describe('strings', () => {
         }
     });
 });
+
+describe('weekly-plan accounts: the line and the £0 reason open the editor', () => {
+    const base = { safeToSpend: 15, walletBalance: 1200, walletName: 'Main wallet', currencyCode: 'GBP', dailyBudget: 15, onEditWallet: jest.fn() };
+
+    it('no bills line: "£80 kept aside ›" on its own, opening the editor', () => {
+        const onOpenKeptAside = jest.fn();
+        const ui = render(<BalanceHeader {...base} keptAsideLine={80} onOpenKeptAside={onOpenKeptAside} />);
+        const line = ui.getByTestId('hero-kept-aside-line');
+        expect(line.props.accessibilityLabel).toBe('£80.00 kept aside');
+        fireEvent.press(line);
+        expect(onOpenKeptAside).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing kept aside, or no editor: no line', () => {
+        expect(render(<BalanceHeader {...base} keptAsideLine={0} onOpenKeptAside={jest.fn()} />).queryByTestId('hero-kept-aside-line', hidden)).toBeNull();
+        expect(render(<BalanceHeader {...base} keptAsideLine={80} />).queryByTestId('hero-kept-aside-line', hidden)).toBeNull();
+    });
+
+    it('with a bills line the kept-aside half rides on it, opening the bills sheet', () => {
+        const onOpenBills = jest.fn();
+        const ui = render(<BalanceHeader {...base} billsLine={700} keptAsideLine={80} onOpenBills={onOpenBills} onOpenKeptAside={jest.fn()} />);
+        expect(ui.queryByTestId('hero-kept-aside-line', hidden)).toBeNull();
+        fireEvent.press(ui.getByTestId('hero-bills-line'));
+        expect(onOpenBills).toHaveBeenCalledTimes(1);
+    });
+
+    it('the £0 reason opens the editor when there is no "Why this number"', () => {
+        const onOpenKeptAside = jest.fn();
+        const ui = render(<BalanceHeader {...base} safeToSpend={0} dailyBudget={0} onOpenKeptAside={onOpenKeptAside}
+            zeroState={{ kind: 'kept_aside', covered: 40, amount: 80 }} />);
+        fireEvent.press(ui.getByTestId('sts-zero-reason'));
+        expect(onOpenKeptAside).toHaveBeenCalledTimes(1);
+    });
+});
