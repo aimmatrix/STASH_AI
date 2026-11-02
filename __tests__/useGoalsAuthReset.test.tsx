@@ -24,6 +24,8 @@ const mockUnsubscribe = jest.fn();
 
 /** Rows returned per table, keyed by the table name passed to .from(). */
 const mockTableData: Record<string, unknown> = {};
+/** Tables whose read should fail, keyed by table name. */
+const mockTableError: Record<string, { message: string } | undefined> = {};
 /** Which user id supabase.auth.getSession() currently reports. */
 const mockSessionUser: { current: string | null } = { current: 'user-a' };
 
@@ -39,8 +41,10 @@ function mockMakeBuilder(table: string) {
     for (const method of ['select', 'eq', 'is', 'in', 'neq', 'order', 'maybeSingle', 'limit']) {
         builder[method] = passthrough;
     }
-    builder.then = (resolve: (v: { data: unknown; error: null }) => unknown) =>
-        Promise.resolve({ data: mockTableData[table] ?? [], error: null }).then(resolve);
+    builder.then = (resolve: (v: { data: unknown; error: { message: string } | null }) => unknown) =>
+        Promise.resolve(mockTableError[table]
+            ? { data: null, error: mockTableError[table] }
+            : { data: mockTableData[table] ?? [], error: null }).then(resolve);
     return builder;
 }
 
@@ -112,6 +116,7 @@ beforeEach(() => {
     mockTableData.goals = [goalRow('g1', 'user-a', "User A's goal")];
     mockTableData.goal_contributors = [];
     mockTableData.profiles = { currency_symbol: '£', currency_code: 'GBP' };
+    delete mockTableError.goals;
 });
 
 describe('useGoals shared store — auth transitions', () => {
@@ -169,5 +174,24 @@ describe('useGoals shared store — auth transitions', () => {
         await new Promise((r) => setTimeout(r, 20));
         expect((supabase.from as jest.Mock).mock.calls.length).toBe(callsBefore);
         expect(result.current.goals).toHaveLength(1);
+    });
+});
+
+describe('useGoals shared store — load failure', () => {
+    it('flags a failed read instead of reporting an empty account, and clears it on a good retry', async () => {
+        mockTableError.goals = { message: 'network down' };
+        const { result } = renderHook(() => useGoals(), { wrapper });
+
+        // The Goals tab keys "Couldn't load your goals" on this flag; without it
+        // a person with goals is told "No goals yet".
+        await waitFor(() => expect(result.current.loadFailed).toBe(true));
+        expect(result.current.goals).toHaveLength(0);
+        expect(result.current.loading).toBe(false);
+
+        delete mockTableError.goals;
+        await act(async () => { await result.current.refetch(); });
+
+        await waitFor(() => expect(result.current.goals).toHaveLength(1));
+        expect(result.current.loadFailed).toBe(false);
     });
 });

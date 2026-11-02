@@ -95,7 +95,7 @@ const NoSeparator = () => null;
 const GOALS_FRESHNESS_MS = 60_000;
 
 export default function GoalsScreen() {
-    const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, setTopGoal } = useGoals();
+    const { goals, loading, refreshing, loadFailed, currencySymbol, currencyCode, refetch, addSavings, setTopGoal } = useGoals();
     const { user } = useAuth();
 
     // The viewer's accepted plans, for each card's one-line summary. Keyed on
@@ -366,6 +366,27 @@ export default function GoalsScreen() {
 
     if (loading) {
         return <GoalsListSkeleton />;
+    }
+
+    // A failed read must not look like an empty account: someone with goals
+    // would otherwise be told "No goals yet" and offered Create.
+    if (loadFailed && goals.length === 0) {
+        return (
+            <View style={[styles.container, styles.emptyState]} testID="goals-load-failed">
+                <Text style={styles.emptySubtitle}>
+                    Couldn't load your goals. Check your connection and try again.
+                </Text>
+                <Pressable
+                    ph-label="goals.retry"
+                    style={({ pressed }) => [styles.createButton, pressed && styles.createButtonPressed]}
+                    onPress={refetch}
+                    accessibilityRole="button"
+                    accessibilityLabel="Try again"
+                >
+                    <Text style={styles.createButtonText}>Try again</Text>
+                </Pressable>
+            </View>
+        );
     }
 
     const goalsRefreshControl = (
