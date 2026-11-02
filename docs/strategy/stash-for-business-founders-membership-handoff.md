@@ -15,6 +15,8 @@ Status: **deployed to production 17 October 2026**. First version was `dpl_A6key
 
 Untouched on purpose: `supabase/functions/business-waitlist/` and its `config.toml` entry. The page no longer calls it. Existing `web_waitlist` rows (`feature = 'business'`) are leads, not members. They aren't proof of payment.
 
+**2 November 2026:** the function's source was dropped from git when this page was recorded on main. It is still deployed on production (version 1, `verify_jwt = false`) and `web_waitlist` has 0 business rows. Delete the deployed function once you're sure nothing links to it; its last source is in commit `71a3b68a` on branch `save/finexer-lab-and-business-page`.
+
 ## Page structure
 
 1. Brand, "In development" label, the promise, primary CTA and reassurance line.

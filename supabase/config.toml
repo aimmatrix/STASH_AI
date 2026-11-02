@@ -247,11 +247,6 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/invite-preview/index.ts"
 
-[functions.business-waitlist]
-enabled = true
-verify_jwt = false
-entrypoint = "./functions/business-waitlist/index.ts"
-
 [functions.lifecycle-unsubscribe]
 enabled = true
 verify_jwt = false
