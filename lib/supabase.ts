@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type Session } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import { LogBox, Platform } from 'react-native';
 import 'react-native-url-polyfill/auto';
@@ -58,6 +58,28 @@ const SecureStorageAdapter = {
         await SecureStore.deleteItemAsync(key);
     },
 };
+
+/**
+ * The session supabase-js persisted, read straight from storage. getSession()
+ * waits for a refresh of an expired access token (retrying for ~25 s offline),
+ * so a cold start on a dead network timed out and routed a signed-in person to
+ * the login screen. The key mirrors supabase-js's default storageKey
+ * (`sb-<project ref>-auth-token`); parsed by hand because RN's URL is partial.
+ * Identity only: the token may be expired and requests still go through the
+ * client, which refreshes or signs out as usual.
+ */
+export async function readStoredSession(): Promise<Session | null> {
+    try {
+        const projectRef = (supabaseUrl ?? '').replace(/^https?:\/\//, '').split(/[./]/)[0];
+        if (!projectRef) return null;
+        const raw = await SecureStorageAdapter.getItem(`sb-${projectRef}-auth-token`);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<Session> | null;
+        return parsed?.user?.id && parsed.access_token ? (parsed as Session) : null;
+    } catch {
+        return null;
+    }
+}
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
