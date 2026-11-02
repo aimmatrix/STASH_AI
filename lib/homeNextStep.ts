@@ -11,8 +11,8 @@
 //   - Priority is fixed (NEXT_STEP_PRIORITY). The first ELIGIBLE candidate wins.
 //   - Each candidate keeps its own eligibility logic and dismissal storage; the
 //     caller passes in only `eligible`.
-//   - Quiet days (hooks/useInQuietDays): only the first five are allowed (the
-//     vNext first-use task, then the original four).
+//   - Quiet days (hooks/useInQuietDays): only the first six are allowed (the
+//     vNext first-use task, the scan-first card, then the original four).
 //   - Dismissed (X) empties the slot for this mount. The next candidate is NOT
 //     promoted until the app is opened again, so the caller passes
 //     `dismissed: true` and gets null back.
@@ -23,6 +23,10 @@ export const NEXT_STEP_PRIORITY = [
     // The vNext onboarding's first useful action (components/plan/FirstMoneyActionCard):
     // eligible only for a plan that onboarding saved, so every other account is unchanged.
     'first_money_action',
+    // An account with no spending yet, that the first-use card no longer reaches (past its week, a second
+    // phone, another onboarding): "Scan a bank screenshot" (components/plan/ScanFirstCard, lib/scanFirstHome).
+    // New accounts only, so every existing account's slot is unchanged.
+    'scan_first',
     'income_question',
     'plan_check',
     'runway_setup',
@@ -37,8 +41,8 @@ export const NEXT_STEP_PRIORITY = [
 
 export type NextStepId = (typeof NEXT_STEP_PRIORITY)[number];
 
-/** How many of the top candidates may show during quiet days (1-5). */
-export const QUIET_DAY_CANDIDATE_COUNT = 5;
+/** How many of the top candidates may show during quiet days (1-6). */
+export const QUIET_DAY_CANDIDATE_COUNT = 6;
 
 export interface NextStepCandidate {
     id: NextStepId;
@@ -48,7 +52,7 @@ export interface NextStepCandidate {
 }
 
 export interface PickNextStepOptions {
-    /** The account is still in its quiet days: only candidates 1-4 may show. */
+    /** The account is still in its quiet days: only candidates 1-6 may show. */
     quietDays?: boolean;
     /** The user dismissed the slot's card this visit: nothing else takes its place. */
     dismissed?: boolean;

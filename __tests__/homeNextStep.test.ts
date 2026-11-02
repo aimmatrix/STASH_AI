@@ -16,6 +16,7 @@ describe('pickNextStep', () => {
     it('keeps the spec priority order', () => {
         expect([...NEXT_STEP_PRIORITY]).toEqual([
             'first_money_action',
+            'scan_first',
             'income_question',
             'plan_check',
             'runway_setup',
@@ -56,8 +57,9 @@ describe('pickNextStep', () => {
     });
 
     describe('quiet days', () => {
-        it('only candidates 1-5 may show (the first-use task, then the original four)', () => {
+        it('only candidates 1-6 may show (the first-use task, the scan-first card, then the original four)', () => {
             expect(isQuietDayCandidate('first_money_action')).toBe(true);
+            expect(isQuietDayCandidate('scan_first')).toBe(true);
             expect(isQuietDayCandidate('income_question')).toBe(true);
             expect(isQuietDayCandidate('plan_check')).toBe(true);
             expect(isQuietDayCandidate('runway_setup')).toBe(true);
@@ -66,17 +68,22 @@ describe('pickNextStep', () => {
             expect(isQuietDayCandidate('layout_offer')).toBe(false);
         });
 
+        it('lets the scan-first card through: it is for the first days', () => {
+            expect(pickNextStep(only('scan_first', 'income_question'), { quietDays: true })).toBe('scan_first');
+            expect(pickNextStep(only('first_money_action', 'scan_first'), { quietDays: true })).toBe('first_money_action');
+        });
+
         it('lets a top-four candidate through', () => {
             expect(pickNextStep(only('friend_request'), { quietDays: true })).toBe('friend_request');
             expect(pickNextStep(all(true), { quietDays: true })).toBe('first_money_action');
             expect(pickNextStep(only('income_question', 'friend_request'), { quietDays: true })).toBe('income_question');
         });
 
-        it('empties the slot when only candidates 6-11 are eligible', () => {
+        it('empties the slot when only candidates 7-12 are eligible', () => {
             expect(pickNextStep(only('reminders_off', 'widget_tip', 'habit_change', 'layout_offer'), { quietDays: true })).toBeNull();
         });
 
-        it('does not block candidates 6-11 outside quiet days', () => {
+        it('does not block candidates 7-12 outside quiet days', () => {
             expect(pickNextStep(only('reminders_off'), { quietDays: false })).toBe('reminders_off');
         });
     });

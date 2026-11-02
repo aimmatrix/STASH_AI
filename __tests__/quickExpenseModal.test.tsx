@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import React from 'react';
 import { DeviceEventEmitter, TextInput as RNTextInput } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { Analytics } from '../lib/analytics';
@@ -127,7 +128,9 @@ const settleSuggestion = async () => {
     });
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+    // The form keeps an unsaved draft per account (lib/expenseDraft.ts): no test inherits another's.
+    await AsyncStorage.clear();
     jest.useFakeTimers();
     jest.clearAllMocks();
     __resetExpenseJourneysForTests();
@@ -202,12 +205,21 @@ describe('QuickExpenseModal', () => {
         expect(nameInput().props.value).toBe('Greggs');
         expect(onClose).not.toHaveBeenCalled();
 
-        // A fresh open request still starts clean.
+        // Closed without saving, then opened again: the unsaved expense is back (lib/expenseDraft.ts), saying so,
+        // and Clear starts clean.
         view.rerender(<QuickExpenseModal visible={false} onClose={onClose} />);
+        await act(async () => {});
         view.rerender(<QuickExpenseModal visible onClose={onClose} />);
         await act(async () => {});
+        expect(amountInput().props.value).toBe('7.20');
+        expect(nameInput().props.value).toBe('Greggs');
+        expect(screen.getByTestId('expense-draft-line')).toBeTruthy();
+        fireEvent.press(screen.getByTestId('expense-draft-clear'));
         expect(amountInput().props.value).toBe('');
         expect(nameInput().props.value).toBe('');
+        expect(screen.queryByTestId('expense-draft-line')).toBeNull();
+        await act(async () => {});
+        expect(await AsyncStorage.getItem('expense_draft_v1:u1')).toBeNull();
     });
 
     it('logs the scan tap before handing off to the scanner', async () => {
@@ -604,6 +616,93 @@ describe('QuickExpenseModal', () => {
  * The AI Whisper's "Log a spend" button leaves a one-shot prefill
  * (lib/quickExpensePrefill.ts) and opens this sheet, which takes it on open.
  */
+// Stream F (2 Nov 2026): 13 of 18 abandoned logs ended at this form. What was typed is kept per account on this phone
+// (lib/expenseDraft.ts) and comes back on the next open, through a close, an interruption or the app being killed.
+describe('QuickExpenseModal kept draft', () => {
+    const KEY = 'expense_draft_v1:u1';
+
+    it('writes the draft as it is typed, so an app killed mid-entry gets it back on the next launch', async () => {
+        const first = render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await screen.findByText('Costa Coffee');
+        fireEvent.changeText(amountInput(), '4.50');
+        fireEvent.changeText(nameInput(), 'Pret');
+        await act(async () => { jest.advanceTimersByTime(500); });
+        await waitFor(async () => expect(JSON.parse((await AsyncStorage.getItem(KEY)) ?? 'null')).toEqual(
+            expect.objectContaining({ amount: '4.50', merchant: 'Pret', day: 'today' }),
+        ));
+        // Killed: no close, no save. A new launch mounts a new form.
+        first.unmount();
+        render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        await waitFor(() => expect(amountInput().props.value).toBe('4.50'));
+        expect(nameInput().props.value).toBe('Pret');
+        expect(screen.getByText('Your unsaved expense is back')).toBeTruthy();
+    });
+
+    it('an open nobody typed into writes nothing, and a plain open with no draft shows no line', async () => {
+        const view = render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await screen.findByText('Costa Coffee');
+        await act(async () => { jest.advanceTimersByTime(1000); });
+        view.rerender(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(await AsyncStorage.getItem(KEY)).toBeNull();
+        expect(screen.queryByTestId('expense-draft-line')).toBeNull();
+    });
+
+    it('a saved expense clears its draft, and the next open starts clean', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = jest.fn(async () => ({ error: null }));
+        try {
+            const view = render(<QuickExpenseModal visible onClose={jest.fn()} />);
+            await screen.findByText('Costa Coffee');
+            fireEvent.changeText(amountInput(), '9');
+            fireEvent.changeText(nameInput(), 'Tesco');
+            await act(async () => { jest.advanceTimersByTime(500); });
+            await waitFor(async () => expect(await AsyncStorage.getItem(KEY)).not.toBeNull());
+            await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+            await act(async () => { jest.advanceTimersByTime(5000); });
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            await waitFor(async () => expect(await AsyncStorage.getItem(KEY)).toBeNull());
+            view.rerender(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
+            view.rerender(<QuickExpenseModal visible onClose={jest.fn()} />);
+            await act(async () => {});
+            expect(amountInput().props.value).toBe('');
+            expect(screen.queryByTestId('expense-draft-line')).toBeNull();
+        } finally {
+            delete supabase.from;
+            delete supabase.rpc;
+        }
+    });
+
+    it('a prefilled open keeps its prefill and leaves the draft for the next plain open', async () => {
+        await AsyncStorage.setItem(KEY, JSON.stringify({ amount: '3', merchant: 'Bus', category: 'Food & Dining', categoryTouched: false, day: 'today', savedAt: new Date().toISOString() }));
+        setQuickExpensePrefill({ description: 'Lunch', amount: 12 });
+        render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(nameInput().props.value).toBe('Lunch');
+        expect(screen.queryByTestId('expense-draft-line')).toBeNull();
+        expect(await AsyncStorage.getItem(KEY)).not.toBeNull();
+    });
+
+    it('never puts a draft over something already typed (a slow read)', async () => {
+        await AsyncStorage.setItem(KEY, JSON.stringify({ amount: '3', merchant: 'Bus', category: 'Food & Dining', categoryTouched: false, day: 'today', savedAt: new Date().toISOString() }));
+        const getItem = jest.spyOn(AsyncStorage, 'getItem');
+        let release: () => void = () => {};
+        getItem.mockImplementationOnce((k: string) => new Promise((resolve) => { release = () => resolve(k === KEY ? JSON.stringify({ amount: '3', merchant: 'Bus', category: 'Food & Dining', categoryTouched: false, day: 'today', savedAt: new Date().toISOString() }) : null); }));
+        try {
+            render(<QuickExpenseModal visible onClose={jest.fn()} />);
+            fireEvent.changeText(amountInput(), '20');
+            await act(async () => { release(); });
+            expect(amountInput().props.value).toBe('20');
+            expect(screen.queryByTestId('expense-draft-line')).toBeNull();
+        } finally {
+            getItem.mockRestore();
+        }
+    });
+});
+
 describe('QuickExpenseModal prefill', () => {
     // A prefilled name filters the recent chips, so open() can't wait on one.
     const openPrefilled = async () => {

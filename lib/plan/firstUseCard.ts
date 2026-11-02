@@ -96,6 +96,11 @@ export function firstUseCardRenders({ editMode, unavailableOnly, firstUseEligibl
  * the card is on screen, null when it is not (Home passes `firstUseCardShown ? firstUse.mode : null`). A mode that
  * (in future) declared no entry would keep the button, so a person is never left without a way to add spending.
  */
-export function floatingAddExpenseRenders({ editMode, firstUseCardMode }: { editMode: boolean; firstUseCardMode: FirstUseMode | null }): boolean {
-    return !editMode && !(firstUseCardMode !== null && firstUseCardOffersExpenseEntry(firstUseCardMode));
+export function floatingAddExpenseRenders({ editMode, firstUseCardMode, scanFirstShown = false }: {
+    editMode: boolean;
+    firstUseCardMode: FirstUseMode | null;
+    /** Home's scan-first card (components/plan/ScanFirstCard) is on screen: it carries "Add one manually", so the button yields to its filled scan button. */
+    scanFirstShown?: boolean;
+}): boolean {
+    return !editMode && !scanFirstShown && !(firstUseCardMode !== null && firstUseCardOffersExpenseEntry(firstUseCardMode));
 }
