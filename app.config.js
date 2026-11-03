@@ -118,11 +118,13 @@ module.exports = {
       // `eas env:list --environment production` before the next store build.
       accessPilot: process.env['STASH_ACCESS_PILOT'] === '1',
       // "£700 for bills ›" under the daily safe-to-spend ring
-      // (docs/design/bills-reserve-buffer/BUILD-PLAN.md). New accounts only:
-      // shown when billsLine is true AND the account was created on or after
-      // billsLineFrom ('YYYY-MM-DD', from midnight UTC). No date = shown to nobody.
+      // (docs/design/bills-reserve-buffer/BUILD-PLAN.md). Shown when billsLine is
+      // true AND the account was created on or after billsLineFrom ('YYYY-MM-DD',
+      // from midnight UTC). No date = shown to nobody. New accounts only from
+      // 2026-10-28; widened to EVERY account on 3 Nov 2026 (owner), hence a start
+      // day before the app existed.
       billsLine: true,
-      billsLineFrom: '2026-10-28',
+      billsLineFrom: '2000-01-01',
       // Stash Bot leads sign-up (colour + name first, then it hosts each step)
       // and sleeps on Today once Pro ends. OFF unless a build sets
       // STASH_BOT_ONBOARDING=1; pair it with the free-Pro pilot (accessPilot).

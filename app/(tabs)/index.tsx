@@ -3523,14 +3523,20 @@ export default function DashboardScreen() {
         zeroState={allowanceUnavailable ? null : planFigure ? heroFigure.zeroState : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
         beforeBills={!!planFigure && plan.status === 'ready' && plan.beforeBills}
         onExplainAllowance={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
-        /* New accounts only (lib/featureFlags.ts), and never over a runway or plan figure. */
+        /* The bills-line cohort (lib/featureFlags.ts, every account since 3 Nov 2026), and
+           never over a runway or plan figure. */
         billsLine={isBillsLineShownFor(user?.created_at)
           ? Math.abs(data.allowanceDetail?.breakdown.rows.find(r => r.key === 'bills')?.amount ?? 0)
           : null}
         keptAsideLine={planFigure
           ? (isBillsLineShownFor(user?.created_at) && plan.status === 'ready' ? plan.keptAside ?? null : null)
           : data.allowanceDetail?.keptAside ?? null}
-        onOpenKeptAside={planKeptAside && !allowanceUnavailable ? handleOpenKeptAside : undefined}
+        /* Everyone can keep money aside: a plan saves to its plan, the regular figure to
+           the profile. With no bills line, "£80 kept aside ›" carries the amount alone. */
+        onOpenKeptAside={allowanceUnavailable ? undefined
+          : planKeptAside ? handleOpenKeptAside
+          : !activeRunwayState && !planFigure && data.allowanceDetail ? handleOpenKeptAside
+          : undefined}
         onOpenBills={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleOpenBills}
         onSetBudget={handleOpenBudgetModal}
         focused={focusedHome}
@@ -4544,6 +4550,9 @@ export default function DashboardScreen() {
               : null}
             upcomingBill={focusedUpcomingBill}
             hint={focusedWhyHint}
+            keptAside={data?.allowanceDetail?.keptAside ?? 0}
+            keptAsideCovered={data?.allowanceDetail?.keptAsideCovered ?? null}
+            onChangeKeptAside={() => setKeptAsideOpen(true)}
           />
 
           {/* "£700 for bills ›" opens this: the bills the figure counts, nothing else. */}

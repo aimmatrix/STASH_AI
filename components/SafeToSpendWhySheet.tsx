@@ -28,6 +28,7 @@ import { requestPlanDaySheet } from '../lib/planDaySheetEvents';
 import { displayBreakdown, type BreakdownPlanRow, type BreakdownRow, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
 import type { WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 import { accent, border, moneyFont, radius, surface, text } from '../constants/designTokens';
+import { KeptAsideRow } from './KeptAsideRow';
 import { Pressable } from './Pressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
@@ -65,6 +66,12 @@ interface Props {
     /** Focused only. The windfall / income-cadence hint the hero used to show, already
      *  translated. Omit/null/'' hides it. */
     hint?: string | null;
+    /** The kept-aside amount (lib/keptAside.ts) and how much of it fits after bills. */
+    keptAside?: number;
+    keptAsideCovered?: number | null;
+    /** Opens the kept-aside editor. Shown only when the figure counts no bills: with bills,
+     *  "£700 for bills ›" opens the bills sheet, which has the same row. Omit to hide it. */
+    onChangeKeptAside?: () => void;
 }
 
 /** A row label in the user's language, with a single goal's name filled in. */
@@ -83,7 +90,7 @@ function planRowLabel(plan: BreakdownPlanRow): string {
     });
 }
 
-export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode, plansSupported = false, weekly = null, focused = false, heldForGoals = null, upcomingBill = null, hint = null }: Props) {
+export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode, plansSupported = false, weekly = null, focused = false, heldForGoals = null, upcomingBill = null, hint = null, keptAside = 0, keptAsideCovered = null, onChangeKeptAside }: Props) {
     const cc = currencyCode as CurrencyCode;
     // At the largest accessibility text sizes a label and its amount can't share a line (the label
     // was squeezed to a few letters per line), so each row stacks: label above amount. And the
@@ -388,6 +395,20 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
                         {hintShown ? <Text translate={false} style={styles.hint} testID="sts-why-hint">{hintShown}</Text> : null}
 
                         {tomorrowLine ? <Text translate={false} style={styles.tomorrow}>{tomorrowLine}</Text> : null}
+
+                        {/* Everyone can keep money aside: with no bills there is no bills sheet,
+                            so the row lives here (docs/design/bills-reserve-buffer/BUILD-PLAN.md). */}
+                        {onChangeKeptAside && !rows.some(r => r.key === 'bills' && r.amount !== 0) ? (
+                            <KeptAsideRow
+                                keptAside={keptAside}
+                                keptAsideCovered={keptAsideCovered}
+                                currencyCode={currencyCode}
+                                onPress={() => { onClose(); onChangeKeptAside(); }}
+                                style={styles.cardAfterFirst}
+                                testID="sts-why-kept-aside"
+                                coveredTestID="sts-why-kept-covered"
+                            />
+                        ) : null}
 
                         {/* A quiet way to talk the number through, above the one action. */}
                         <Pressable

@@ -275,15 +275,16 @@ interface BalanceHeaderProps {
     onExplainAllowance?: () => void;
     /** Bills reserved before payday (major units, home currency): the quiet
      *  "£700 for bills ›" line under the ring. Pass it only for accounts in the
-     *  bills-line cohort (lib/featureFlags.ts isBillsLineShownFor); omitted = the
+     *  bills-line cohort (lib/featureFlags.ts isBillsLineShownFor, every account since
+     *  3 Nov 2026); omitted = the
      *  hero as before. Shown only with onOpenBills. */
     billsLine?: number | null;
     /** The kept-aside amount (lib/keptAside.ts, major units): adds "· £80 kept aside"
      *  to the bills line. Shown only above £0 and only with the bills line. */
     keptAsideLine?: number | null;
     /** Opens the kept-aside editor from "£80 kept aside ›" when there is no bills line to
-     *  carry it (a weekly-plan account), and from the £0 "kept aside" reason when there is
-     *  no "Why this number" to open. */
+     *  carry it, from the £0 "kept aside" reason when there is no "Why this number" to open,
+     *  and from the weekly pill on a figure without "Why this number" (a weekly plan). */
     onOpenKeptAside?: () => void;
     /** Opens the bills sheet (components/BillsSheet.tsx). Omit when the hero shows a
      *  runway or plan figure, whose own explanations the reserve would contradict. */
@@ -964,7 +965,10 @@ const BalanceHeaderImpl = ({
     }
     const weeklyDot = ringTone === 'ok' ? okTone.text : RING_TONE_COLORS[ringTone].text;
     // "Why this number" explains the budget's week, so only the budget page's line opens it.
-    const pillExplains = !!onExplainAllowance && !currentAccountWeek;
+    // A weekly-plan figure has no "Why this number": its line opens the kept-aside editor
+    // instead, so everyone has a way to start keeping money aside.
+    const pillPress = currentAccountWeek ? undefined : onExplainAllowance ?? onOpenKeptAside;
+    const pillExplains = !!pillPress;
     const renderWeeklyPill = () => {
         if (!weeklyPill) return null;
         const body = (
@@ -983,12 +987,12 @@ const BalanceHeaderImpl = ({
         const spoken = stripIsolates(`${weeklyPill.head}${weeklyPill.amount ?? ''}${weeklyPill.tail}`);
         return pillExplains ? (
             <Pressable
-                onPress={onExplainAllowance}
+                onPress={pillPress}
                 hitSlop={8}
                 style={styles.weeklyPill}
                 accessibilityRole="button"
                 accessibilityLabel={spoken}
-                accessibilityHint={translateUiString('Why this number')}
+                accessibilityHint={translateUiString(onExplainAllowance ? 'Why this number' : 'Keep some money aside')}
                 testID="weekly-daily-average"
             >
                 {body}

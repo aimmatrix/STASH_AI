@@ -13,6 +13,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { BalanceHeader } from '../components/BalanceHeader';
 import { BillsSheet } from '../components/BillsSheet';
 import { KeptAsideSheet } from '../components/KeptAsideSheet';
+import { SafeToSpendWhySheet } from '../components/SafeToSpendWhySheet';
 import { KEPT_ASIDE_TRANSLATIONS, KEPT_ASIDE_UI_STRINGS } from '../constants/i18n/keptAsideStrings';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
 import { SUPPORTED_LANGUAGE_CODES, type LanguageCode } from '../constants/i18n/languages';
@@ -21,6 +22,8 @@ import { cleanKeptAside, fetchKeptAside, parseKeptAside } from '../lib/keptAside
 import { computePlan } from '../lib/plan/planMath';
 import { deriveSafeToSpend, type SafeToSpendInputs, type SafeToSpendSubscription } from '../lib/safeToSpend';
 import { breakdownPerDay, buildSafeToSpendBreakdown, heroZeroState } from '../lib/safeToSpendBreakdown';
+import { inBillsLineCohort } from '../lib/featureFlags';
+import { buildWeeklyFigure } from '../lib/weeklySafeToSpend';
 
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: { featureFlags: {} } } } }));
 jest.mock('expo-calendar', () => ({
@@ -380,5 +383,59 @@ describe('weekly-plan accounts: the line and the £0 reason open the editor', ()
             zeroState={{ kind: 'kept_aside', covered: 40, amount: 80 }} />);
         fireEvent.press(ui.getByTestId('sts-zero-reason'));
         expect(onOpenKeptAside).toHaveBeenCalledTimes(1);
+    });
+});
+
+// 3 Nov 2026 (owner): everyone can keep money aside and everyone sees the bills line.
+describe('everyone can start one from £0', () => {
+    const base = { safeToSpend: 15, walletBalance: 1200, walletName: 'Main wallet', currencyCode: 'GBP', dailyBudget: 15, onEditWallet: jest.fn() };
+    const week = buildWeeklyFigure({
+        poolNow: 690, spreadDays: 21, elapsed: 3, todaySpending: 20, spentBeforeToday: 30,
+        window: { daysLeft: 4, endsAtPayday: false, cycleDaysAfter: 17 },
+    });
+
+    it('no bills: "Why this number" carries the row and opens the editor', () => {
+        const breakdown = buildSafeToSpendBreakdown(run({ liquidCash: 1000, subscriptions: [] }));
+        expect(breakdown.rows.some(r => r.key === 'bills')).toBe(false);
+        const onClose = jest.fn();
+        const onChange = jest.fn();
+        const ui = render(<SafeToSpendWhySheet visible onClose={onClose} breakdown={breakdown} currencyCode="GBP" onChangeKeptAside={onChange} />);
+        expect(ui.getByText('Keep some money aside')).toBeTruthy();
+        fireEvent.press(ui.getByTestId('sts-why-kept-aside'));
+        expect(onClose).toHaveBeenCalled();
+        expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('with bills: the row stays in the bills sheet, not "Why this number"', () => {
+        const breakdown = buildSafeToSpendBreakdown(run({ liquidCash: 1000 }));
+        expect(breakdown.rows.some(r => r.key === 'bills')).toBe(true);
+        const ui = render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={breakdown} currencyCode="GBP" onChangeKeptAside={jest.fn()} />);
+        expect(ui.queryByTestId('sts-why-kept-aside')).toBeNull();
+    });
+
+    it('a weekly plan (no "Why this number"): the daily pill opens the editor', () => {
+        const onOpenKeptAside = jest.fn();
+        const ui = render(<BalanceHeader {...base} weekly={week} onOpenKeptAside={onOpenKeptAside} />);
+        const pill = ui.getByTestId('weekly-daily-average');
+        expect(pill.props.accessibilityHint).toBe('Keep some money aside');
+        fireEvent.press(pill);
+        expect(onOpenKeptAside).toHaveBeenCalledTimes(1);
+    });
+
+    it('the regular figure: the pill still opens "Why this number"', () => {
+        const onExplain = jest.fn();
+        const onOpenKeptAside = jest.fn();
+        const ui = render(<BalanceHeader {...base} weekly={week} onExplainAllowance={onExplain} onOpenKeptAside={onOpenKeptAside} />);
+        fireEvent.press(ui.getByTestId('weekly-daily-average'));
+        expect(onExplain).toHaveBeenCalledTimes(1);
+        expect(onOpenKeptAside).not.toHaveBeenCalled();
+    });
+
+    it('the shipped config shows the bills line to accounts of any age', () => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const config = require('../app.config.js');
+        const flags = (typeof config === 'function' ? config({ config: {} }) : config.default ?? config).extra.featureFlags;
+        expect(flags.billsLine).toBe(true);
+        expect(inBillsLineCohort('2025-06-01T09:00:00Z', flags.billsLine, flags.billsLineFrom)).toBe(true);
     });
 });
