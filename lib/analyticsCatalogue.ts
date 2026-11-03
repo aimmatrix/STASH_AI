@@ -104,6 +104,8 @@ export const ENTRY_POINTS = [
   'statement_switch',
   // "Log today's spending" on the Stash pet screen (app/stash.tsx).
   'stash_pet',
+  // "Log a spend" on the runway screen (app/runway.tsx).
+  'runway',
   // The vNext first-use card and, while it shows, Home's scan pill (from=first_use).
   'first_use',
   'unknown',

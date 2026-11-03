@@ -761,6 +761,30 @@ export function dailySpendStrip(
 }
 
 /**
+ * The detail screen's "Last 14 days" chart: the most recent `count` days of the
+ * strip up to and including today, oldest first. Never a future day.
+ */
+export function recentSpendBars(strip: RunwayDayBar[], count = 14): RunwayDayBar[] {
+    const past = strip.filter(bar => !bar.isFuture);
+    return past.slice(Math.max(0, past.length - count));
+}
+
+export type RunwayTone = 'good' | 'warn' | 'danger' | 'unlogged';
+
+/**
+ * Which story the detail screen's headline tells. Same order as the old coach
+ * card: an empty pot first, then "log today" (a zero-spend day reads the same
+ * as an unlogged one for manual users, so we never praise it), then pace.
+ */
+export function runwayTone(
+    state: Pick<RunwayState, 'isBust' | 'hasLoggedToday' | 'spentToday' | 'pace'>,
+): RunwayTone {
+    if (state.isBust) return 'danger';
+    if (!state.hasLoggedToday && state.spentToday === 0) return 'unlogged';
+    return state.pace === 'behind' ? 'warn' : 'good';
+}
+
+/**
  * The single biggest spend category of the stretch — the "biggest leak" line on
  * the finale. Returns null when there is no spend to blame.
  */
