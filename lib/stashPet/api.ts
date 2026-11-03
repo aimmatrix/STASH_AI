@@ -48,6 +48,19 @@ export interface StashPetState {
     name?: string | null;
     /** Not Pro: asleep, and its 7-day clock is stopped (stash_bot_name_and_sleep). */
     asleep?: boolean;
+    // ── stash_bot_lifecycle (owner rules 3 Nov 2026). All absent/false on an older server. ──
+    /** Trial or Pro ended on a bot that had been on: switched off, dies at offDiesAt unless Pro returns. */
+    switchedOff?: boolean;
+    offDiesAt?: string | null;
+    /** Day 7 with no expense: 48 hours (until rescueUntil) to use a spare battery. */
+    dying?: boolean;
+    rescueUntil?: string | null;
+    /** Spares this account has left, of 3. One per bot. */
+    sparesLeft?: number;
+    canUseSpare?: boolean;
+    diedReason?: 'battery' | 'switched_off' | null;
+    /** What this sync changed in the bot's life (kept apart from payout events). */
+    lifecycleEvents?: { reason: 'dying' | 'died'; cause?: 'battery' | 'switched_off' }[];
 }
 
 export type StashPetError = 'unavailable' | 'offline' | 'signed_out' | 'unknown';
@@ -100,7 +113,27 @@ export function parseState(raw: unknown): StashPetState | null {
         proToday: r.pro_today === true,
         name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : null,
         asleep: r.asleep === true,
+        switchedOff: r.switched_off === true,
+        offDiesAt: isoOrNull(r.off_dies_at),
+        dying: r.dying === true && !dead,
+        rescueUntil: isoOrNull(r.rescue_until),
+        sparesLeft: typeof r.spares_left === 'number' ? Math.max(0, Math.min(3, r.spares_left)) : undefined,
+        canUseSpare: r.can_use_spare === true && !dead,
+        diedReason: r.died_reason === 'battery' || r.died_reason === 'switched_off' ? r.died_reason : null,
+        lifecycleEvents: Array.isArray(r.lifecycle_events)
+            ? (r.lifecycle_events as unknown[])
+                .map((e) => (e && typeof e === 'object' ? (e as Record<string, unknown>) : null))
+                .filter((e): e is Record<string, unknown> => !!e && (e.reason === 'dying' || e.reason === 'died'))
+                .map((e) => ({
+                    reason: e.reason as 'dying' | 'died',
+                    cause: e.cause === 'battery' || e.cause === 'switched_off' ? e.cause : undefined,
+                }))
+            : [],
     };
+}
+
+function isoOrNull(v: unknown): string | null {
+    return typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : null;
 }
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: StashPetError; detail?: string };
@@ -169,6 +202,23 @@ export async function sleepStashPet(): Promise<StashPetState | null> {
     const r = await call('stash_pet_sleep');
     if (!r.ok || r.value.none === true) return null;
     return parseState(r.value);
+}
+
+export type SpareFailure = 'not_dying' | 'too_late' | 'no_spare' | 'pro_required' | 'shut_down' | 'no_pet' | StashPetError;
+
+/**
+ * The "Use spare battery" tap (stash_bot_lifecycle). Safe to call twice: a bot already
+ * rescued comes back ok with alreadyRescued and uses nothing.
+ */
+export async function insertSpareBattery(): Promise<{ ok: true; state: StashPetState; alreadyRescued: boolean } | { ok: false; reason: SpareFailure; state?: StashPetState }> {
+    const r = await call('stash_pet_use_spare');
+    if (!r.ok) return { ok: false, reason: r.error };
+    const s = parseState(r.value);
+    if (r.value.ok !== true) {
+        const reason = (['not_dying', 'too_late', 'no_spare', 'pro_required', 'shut_down', 'no_pet'] as const).find((x) => x === r.value.error);
+        return { ok: false, reason: reason ?? 'unknown', state: s ?? undefined };
+    }
+    return s ? { ok: true, state: s, alreadyRescued: r.value.already_rescued === true } : { ok: false, reason: 'unknown' };
 }
 
 export async function rebootStashPet(): Promise<Result<{ state: StashPetState; pointsLost: number }>> {
