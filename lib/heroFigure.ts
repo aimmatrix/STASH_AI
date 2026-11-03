@@ -48,6 +48,9 @@ export interface HeroFigurePlan {
     shortfallCause?: 'bills' | 'protected_money' | null;
     /** 'vnext': the plan's own figure stays the hero even once a budget is set (its budget step). */
     flow?: 'vnext' | null;
+    /** The plan's kept-aside money and the part of it covered (usePlanWeek). */
+    keptAside?: number;
+    keptAsideCovered?: number;
 }
 
 export function resolveHeroFigure(opts: {
@@ -102,8 +105,15 @@ export function resolveHeroFigure(opts: {
             if (plan.kind !== 'estimate' || plan.daily === null || !Number.isFinite(plan.daily) || plan.daily < 0) {
                 return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'unavailable' };
             }
+            // £0 because the kept-aside money holds what the bills leave (it shrinks
+            // to fit on Home): say so, as the regular figure does.
+            const keptAside = Math.max(0, plan.keptAside ?? 0);
+            const covered = Math.max(0, plan.keptAsideCovered ?? 0);
+            const zeroState = plan.daily === 0 && keptAside > 0 && covered > 0
+                ? { kind: 'kept_aside' as const, covered, amount: keptAside }
+                : null;
             return { safeToSpend: plan.daily, dailyAllowance: plan.daily,
-                projectedTomorrowAllowance: null, source: 'plan', zeroState: null };
+                projectedTomorrowAllowance: null, source: 'plan', zeroState };
         }
     }
     if (!data) {

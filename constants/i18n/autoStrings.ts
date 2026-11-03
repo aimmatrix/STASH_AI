@@ -114,6 +114,7 @@ import { SIGNUP_BASICS_TRANSLATIONS } from './signupBasicsStrings';
 import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
 import { BILLS_LINE_TRANSLATIONS } from './billsLineStrings';
+import { KEPT_ASIDE_TRANSLATIONS } from './keptAsideStrings';
 import { WIDE_GOALS_TRANSLATIONS } from './wideGoalsStrings';
 import { PROFILE_CARD_TRANSLATIONS } from './profileCardStrings';
 import { SCAN_FIRST_HOME_TRANSLATIONS } from './scanFirstHomeStrings';
@@ -432,6 +433,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // The bills line under the daily ring and its bill list in "Why this number"
     // (2026-10-26, docs/design/bills-reserve-buffer/BUILD-PLAN.md). Only new sources.
     Object.assign(table, BILLS_LINE_TRANSLATIONS[code]);
+    // The kept-aside amount on the bills line, its sheet row and editor, and the hero's £0
+    // reason (2026-11-03, BUILD-PLAN.md step 2). Only new sources.
+    Object.assign(table, KEPT_ASIDE_TRANSLATIONS[code]);
     // Goals on a wide screen (2026-10-26): the large goal's "to go", the New goal row and the list's empty lines.
     Object.assign(table, WIDE_GOALS_TRANSLATIONS[code]);
     // The Profile tab's split card (2026-10-26). Only new sources.

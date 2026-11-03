@@ -141,9 +141,13 @@ export function computePlan(input: PlanMathInput): PlanResult {
         };
     }
 
-    const protectedMinor = Math.round(Math.max(0, input.protectedAmount ?? 0) * minor);
-    const leftMinor = Math.round(balance * minor) - protectedMinor - Math.round(dueCounted * minor);
+    const askedMinor = Math.round(Math.max(0, input.protectedAmount ?? 0) * minor);
+    const afterBillsMinor = Math.round(balance * minor) - Math.round(dueCounted * minor);
+    // Shrink-to-fit (Home): the kept-aside money takes only what the bills leave.
+    const protectedMinor = input.shrinkProtected ? Math.min(askedMinor, Math.max(0, afterBillsMinor)) : askedMinor;
+    const leftMinor = afterBillsMinor - protectedMinor;
     const left = leftMinor / minor;
+    const protectedCovered = protectedMinor / minor;
 
     if (left < 0) {
         return {
@@ -155,6 +159,7 @@ export function computePlan(input: PlanMathInput): PlanResult {
             dueCounted,
             beforeBills,
             left,
+            protectedCovered,
             weekly: null,
             daily: null,
             shortBy: -left,
@@ -171,6 +176,7 @@ export function computePlan(input: PlanMathInput): PlanResult {
         dueCounted,
         beforeBills,
         left,
+        protectedCovered,
         // floor, never round: a rounded-up weekly number runs the student out
         // of money before the date they told us about.
         weekly: planSpendingAmount(left, days),

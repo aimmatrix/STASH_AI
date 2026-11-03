@@ -33,7 +33,7 @@ import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 
 // Row-dot / bar-segment colours: what each deduction is, at a glance.
-const DOT: Record<string, string> = { bills: '#f59e0b', assumed: '#66748c', goals: '#a78bfa' };
+const DOT: Record<string, string> = { bills: '#f59e0b', keptAside: '#38BDF8', assumed: '#66748c', goals: '#a78bfa' };
 const SKY = '#38BDF8';
 
 // The message "Ask Atlas about this" sends: these two around the sheet's lines. Worded so

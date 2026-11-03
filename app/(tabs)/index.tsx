@@ -92,6 +92,8 @@ import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '.
 import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
 import { BillsSheet } from '../../components/BillsSheet';
+import { KeptAsideSheet } from '../../components/KeptAsideSheet';
+import { saveKeptAside } from '../../lib/keptAsideSave';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
 import { planWeekFigure, weeklyAiFigures } from '../../lib/weeklySafeToSpend';
@@ -451,7 +453,7 @@ function SlotItem({ id, winner, onContent, children }: {
 
 export default function DashboardScreen() {
     const memoLanguage = useUiLanguage();
-  const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
+  const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges, previewKeptAside } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   // The Stash Bot Home Screen widget (iOS, Pro only, like the bot): written on each return here.
   useStashBotHomeWidget({ budgets: data?.categoryBudgets, goals });
@@ -2536,6 +2538,37 @@ export default function DashboardScreen() {
     Haptics.selectionAsync().catch(() => {});
     setBillsSheetOpen(true);
   }, []);
+  // The kept-aside editor (lib/keptAsideSave.ts). The regular figure opens it from the
+  // bills sheet's "Kept aside ›" row; a weekly-plan account (no bills sheet) from
+  // "£80 kept aside ›" under the ring and its £0 reason, and saves to its plan.
+  const [keptAsideOpen, setKeptAsideOpen] = useState(false);
+  const planKeptAside = planFigure && plan.status === 'ready' && !!plan.setKeptAside;
+  // It reads the snapshot it opened from, so it closes when that goes away.
+  const keptAsideSource = planKeptAside || whyBreakdownPresent;
+  useEffect(() => {
+    if (!keptAsideSource) setKeptAsideOpen(false);
+  }, [keptAsideSource]);
+  const handleOpenKeptAside = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setKeptAsideOpen(true);
+  }, []);
+  const handleSaveKeptAside = useCallback(async (amount: number) => {
+    if (!user?.id) throw new Error('Not signed in');
+    if (planKeptAside && plan.setKeptAside) {
+      await plan.setKeptAside(amount);
+      return;
+    }
+    await saveKeptAside({ userId: user.id, amount });
+    refetch();
+  }, [user?.id, refetch, planKeptAside, plan]);
+  // The plan's week with another amount: the hero's own maths (planWeekFigure) on the
+  // plan's own preview, so before and after match what the ring shows.
+  const planPreviewKeptAside = useCallback((amount: number) => {
+    const p = plan.previewKeptAside?.(amount);
+    if (!p) return null;
+    const week = planWeekFigure({ left: p.left ?? 0, days: p.days, savedAt: plan.savedAt, now: new Date(), weekSpend: data?.mainWeekSpend });
+    return week ? { weekLeft: week.left, covered: p.covered } : null;
+  }, [plan, data?.mainWeekSpend]);
   const handleExplainAllowance = useCallback(() => {
     Haptics.selectionAsync().catch(() => {});
     setWhySheetOpen(true);
@@ -3494,6 +3527,10 @@ export default function DashboardScreen() {
         billsLine={isBillsLineShownFor(user?.created_at)
           ? Math.abs(data.allowanceDetail?.breakdown.rows.find(r => r.key === 'bills')?.amount ?? 0)
           : null}
+        keptAsideLine={planFigure
+          ? (isBillsLineShownFor(user?.created_at) && plan.status === 'ready' ? plan.keptAside ?? null : null)
+          : data.allowanceDetail?.keptAside ?? null}
+        onOpenKeptAside={planKeptAside && !allowanceUnavailable ? handleOpenKeptAside : undefined}
         onOpenBills={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleOpenBills}
         onSetBudget={handleOpenBudgetModal}
         focused={focusedHome}
@@ -4516,7 +4553,20 @@ export default function DashboardScreen() {
             breakdown={data?.allowanceDetail?.breakdown ?? null}
             currencyCode={currencyCode}
             onExplainAllowance={handleExplainAllowance}
+            keptAside={data?.allowanceDetail?.keptAside ?? 0}
+            keptAsideCovered={data?.allowanceDetail?.keptAsideCovered ?? null}
+            onChangeKeptAside={() => setKeptAsideOpen(true)}
           />
+
+          {/* Mounted only while open, so each open starts from the saved amount. */}
+          {keptAsideOpen ? <KeptAsideSheet
+            visible
+            onClose={() => setKeptAsideOpen(false)}
+            current={planKeptAside ? plan.keptAside ?? 0 : data?.allowanceDetail?.keptAside ?? 0}
+            currencyCode={currencyCode}
+            preview={planKeptAside ? planPreviewKeptAside : previewKeptAside}
+            onSave={handleSaveKeptAside}
+          /> : null}
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}
           <BankNameSheet

@@ -4,7 +4,8 @@
 // (docs/design/bills-reserve-buffer/BUILD-PLAN.md): the bills the figure already
 // counts, and nothing else. The reserved total, the period it covers, each bill
 // with its day, and the plain fact that the money is only counted, never moved.
-// Read-only: no Save, no "unlock"; changing a bill happens on the bills screen.
+// No Save here: changing a bill happens on the bills screen, and the one row that
+// changes something ("Kept aside ›", step 2) opens its own editor (KeptAsideSheet).
 //
 // The same frame as SafeToSpendWhySheet (ScreenOverlay, scrim sibling, scroll
 // when tall), so the two read as one family. The numbers come from the same
@@ -15,9 +16,10 @@ import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { router } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
-import { formatIsolatedAmount, isolateName } from '../lib/currencyBidi';
+import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { formatDayMonth } from '../lib/plan/planMath';
+import { isRtlLanguage } from '../constants/i18n/languages';
 import type { SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
 import { accent, border, moneyFont, radius, surface, text } from '../constants/designTokens';
 import { Pressable } from './Pressable';
@@ -34,9 +36,17 @@ interface Props {
      *  slot, and that pill was the way into the explainer, so it stays one tap away here.
      *  Omit to hide the link. */
     onExplainAllowance?: () => void;
+    /** The kept-aside amount (lib/keptAside.ts) and how much of it the cash after bills
+     *  covers (null = unknown). */
+    keptAside?: number;
+    keptAsideCovered?: number | null;
+    /** Opens the kept-aside editor. Omit to hide the row. */
+    onChangeKeptAside?: () => void;
 }
 
-export function BillsSheet({ visible, onClose, breakdown, currencyCode, onExplainAllowance }: Props) {
+export function BillsSheet({
+    visible, onClose, breakdown, currencyCode, onExplainAllowance, keptAside = 0, keptAsideCovered = null, onChangeKeptAside,
+}: Props) {
     const cc = currencyCode as CurrencyCode;
     // At the largest text sizes a name and its amount can't share a line: each row stacks.
     const { fontScale } = useWindowDimensions();
@@ -50,6 +60,10 @@ export function BillsSheet({ visible, onClose, breakdown, currencyCode, onExplai
     const period = days <= 1
         ? translateUiString('Bills due today')
         : fillTokens(translateUiString('Bills due in the next {days} days'), { '{days}': String(days) });
+
+    // It shrinks to fit what the bills leave: say how much fits when that is less.
+    const keptShort = keptAside > 0 && keptAsideCovered != null && keptAside - keptAsideCovered >= 0.005;
+    const isRtl = isRtlLanguage(lang);
 
     const reviewBills = () => {
         onClose();
@@ -107,6 +121,39 @@ export function BillsSheet({ visible, onClose, breakdown, currencyCode, onExplai
                     ) : null}
 
                     <Text style={styles.note}>Counted in your plan. The money stays in your account.</Text>
+
+                    {onChangeKeptAside ? (
+                        <Pressable
+                            onPress={() => { onClose(); onChangeKeptAside(); }}
+                            style={[styles.card, styles.keptCard]}
+                            testID="bills-sheet-kept-aside"
+                            accessibilityRole="button"
+                            accessibilityLabel={keptAside > 0
+                                ? stripIsolates(fillTokens(translateUiString('{amount} kept aside'), { '{amount}': money(keptAside) }))
+                                : translateUiString('Keep some money aside')}
+                            accessibilityHint={translateUiString('Change the amount')}
+                        >
+                            <View style={rowStyle}>
+                                <View style={styles.labels}>
+                                    <Text style={styles.name}>{keptAside > 0 ? 'Kept aside' : 'Keep some money aside'}</Text>
+                                    {keptShort ? (
+                                        <Text translate={false} style={styles.due} testID="bills-sheet-kept-covered">
+                                            {fillTokens(translateUiString('{covered} of {amount} fits after bills'), {
+                                                '{covered}': money(keptAsideCovered ?? 0),
+                                                '{amount}': money(keptAside),
+                                            })}
+                                        </Text>
+                                    ) : null}
+                                </View>
+                                <View style={styles.keptRight}>
+                                    {keptAside > 0 ? <Text translate={false} style={styles.amount}>{money(keptAside)}</Text> : null}
+                                    <Svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke={text.secondary} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                                        <Path d={isRtl ? 'M10 3L5 8l5 5' : 'M6 3l5 5-5 5'} />
+                                    </Svg>
+                                </View>
+                            </View>
+                        </Pressable>
+                    ) : null}
 
                     <Pressable
                         onPress={reviewBills}
@@ -174,6 +221,8 @@ const styles = StyleSheet.create({
     name: { color: text.primary, fontSize: 15, lineHeight: 20, fontFamily: 'Inter_500Medium' },
     due: { color: text.secondary, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_400Regular' },
     amount: { color: text.primary, fontSize: 15, fontFamily: moneyFont, letterSpacing: -0.2 },
+    keptCard: { marginTop: 16 },
+    keptRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     note: { color: text.secondary, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_400Regular', textAlign: 'center', marginTop: 16 },
     reviewLink: { marginTop: 8, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
     whyText: { color: text.secondary, fontSize: 15, lineHeight: 20, fontFamily: 'Inter_500Medium' },

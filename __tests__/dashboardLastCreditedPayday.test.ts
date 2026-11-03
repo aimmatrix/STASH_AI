@@ -169,7 +169,7 @@ describe('dashboard reads profiles.last_credited_payday through its OWN query', 
         mockDb.markerError = { code: '42703', message: 'column "last_credited_payday" does not exist' };
         const data = await loadDashboard();
         // Never the degraded list: pay_day survived, so the cycle is the pre-marker one (Sun 1 Nov = 1 day).
-        const mains = mockProfileSelects.filter(c => c !== 'last_credited_payday');
+        const mains = mockProfileSelects.filter(c => c !== 'last_credited_payday' && c !== 'kept_aside_amount');
         expect(mains).toHaveLength(1);
         expect(mains[0]).toMatch(/\bpay_day\b/);
         expect(mains[0]).not.toMatch(/last_credited_payday/);
