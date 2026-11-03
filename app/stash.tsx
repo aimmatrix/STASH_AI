@@ -436,8 +436,8 @@ function StashScreenContent() {
         if (!state?.dying || busy) return;
         void (async () => {
             setBusy(true);
-            const r = await insertSpare();
-            setBusy(false);
+            let r: Awaited<ReturnType<typeof insertSpare>>;
+            try { r = await insertSpare(); } catch { r = { ok: false, reason: 'unknown' }; } finally { setBusy(false); }
             if (r.ok) {
                 track('stash_spare_used', { spares_left: Math.max(0, (state.sparesLeft ?? 1) - 1) });
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
