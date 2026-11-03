@@ -42,6 +42,7 @@ import {
     recordAttributionTouch,
     recordCodeTouch,
     recordDeepLinkTouch,
+    recordSelfReportTouch,
     syncAttributionToProfile,
 } from '../lib/installAttributionCapture';
 import { touchFromDeepLink, type AttributionTouch } from '../lib/installAttribution';
@@ -235,6 +236,28 @@ describe('later touches', () => {
     });
 });
 
+describe('recordSelfReportTouch ("How did you hear about Stash?")', () => {
+    it('fills an iOS install that saw nothing, as self_reported / low, and tells PostHog', async () => {
+        mockPlatform.OS = 'ios';
+        await initInstallAttribution();
+        expect((await stored()).method).toBe('unknown');
+        mockSetPersonProps.mockClear();
+        await recordSelfReportTouch('creator_code');
+        expect(await stored()).toMatchObject({ source: 'creator', medium: null, campaign: null, method: 'self_reported', confidence: 'low' });
+        expect(mockAttributionRecorded).toHaveBeenCalledWith(expect.objectContaining({ method: 'self_reported', replaced_method: 'unknown' }));
+        expect(mockSetPersonProps).toHaveBeenCalledWith(expect.objectContaining({ acquisition_source: 'creator', acquisition_method: 'self_reported' }));
+    });
+
+    it('never replaces a Play campaign, and Prefer not to say records nothing', async () => {
+        await initInstallAttribution();
+        mockAttributionRecorded.mockClear();
+        await recordSelfReportTouch('tiktok');
+        await recordSelfReportTouch('prefer_not_to_say');
+        expect((await stored()).method).toBe('play_install_referrer');
+        expect(mockAttributionRecorded).not.toHaveBeenCalled();
+    });
+});
+
 describe('syncAttributionToProfile', () => {
     it('sends the record to record_acquisition once for a real signed-in account', async () => {
         await initInstallAttribution();
@@ -286,7 +309,24 @@ describe('syncAttributionToProfile', () => {
         expect(await AsyncStorage.getItem(ATTRIBUTION_SYNCED_KEY)).toMatch(/^user-1\|/);
     });
 
-    it('does not retry an answer the server gave on purpose (not stronger, invalid)', async () => {
+    it('retries "invalid": the server is behind the app (self_reported before its migration), so the record waits', async () => {
+        mockPlatform.OS = 'ios';
+        await initInstallAttribution();
+        await recordSelfReportTouch('reddit');
+        // Recording a touch starts its own fire-and-forget sync (signed out here): let it finish
+        // first, or it takes the 'invalid' answer meant for the sync below.
+        await settle();
+        signedInAs('user-1');
+        mockRpc.mockResolvedValueOnce({ data: { applied: false, reason: 'invalid' }, error: null });
+        await syncAttributionToProfile();
+        expect(mockRpc).toHaveBeenLastCalledWith('record_acquisition', expect.objectContaining({ p_source: 'reddit', p_method: 'self_reported', p_confidence: 'low' }));
+        expect(await AsyncStorage.getItem(ATTRIBUTION_SYNCED_KEY)).toBeNull();
+        await syncAttributionToProfile();
+        expect(mockRpc).toHaveBeenCalledTimes(2);
+        expect(await AsyncStorage.getItem(ATTRIBUTION_SYNCED_KEY)).toMatch(/^user-1\|self_reported\|low\|reddit/);
+    });
+
+    it('does not retry an answer the server gave on purpose (not stronger)', async () => {
         await initInstallAttribution();
         signedInAs('user-1');
         mockRpc.mockResolvedValue({ data: { applied: false, reason: 'not_stronger' }, error: null });

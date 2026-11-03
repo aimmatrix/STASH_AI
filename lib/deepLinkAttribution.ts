@@ -28,6 +28,10 @@ export const UTM_SOURCE_ALLOWLIST: readonly string[] = [
     'qr',
     'web',
     'app_store',
+    // Organic-growth links (Nov 2026, docs/growth/attribution-links-2026-11.md): Reddit, X and a friend's post.
+    'reddit',
+    'x',
+    'friend',
 ];
 
 /** utm_medium values that may leave the device; anything else is 'other'. */

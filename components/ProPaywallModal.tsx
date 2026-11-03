@@ -21,6 +21,7 @@ import { isolateName } from '../lib/currencyBidi';
 import { firstChargePrice, paidFirstMonthIntro } from '../lib/introOffer';
 import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
+import { emitPlanSelected, emitPurchaseOutcome, emitPurchaseStarted, emitPurchaseThrew, emitRestoreStarted, type PurchaseContext } from '../lib/purchaseFunnel';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
 import { isAnnualPeriod, isStudentPackage, pickDefaultPackage } from '../lib/proOffer';
 import { getPaywallReason, type PaywallReasonContext } from '../lib/paywallReasons';
@@ -495,10 +496,38 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         return Math.round((1 - annualPrice / monthlyAnnualised) * 100);
     })();
 
+    /**
+     * The purchase-funnel context for one plan (lib/purchaseFunnel.ts): where, which offering, which
+     * plan, and whether a free trial or the paid first month was on screen for it. No price.
+     */
+    const funnelContext = (pkg: PurchasesPackage, studentOption: SubscriptionOption | null): PurchaseContext => {
+        const plan = planFor(pkg) ?? null;
+        const monthlyPlain = plan === 'monthly' && !studentOption;
+        return {
+            surface: 'paywall',
+            trigger: eventTrigger,
+            offering: armRef.current,
+            arm: armRef.current,
+            plan,
+            product_id: pkg.product.identifier,
+            has_trial: plan === 'lifetime' ? false : freeTrialDays(pkg, trialEligible, studentOption) !== null,
+            paid_intro: monthlyPlain ? paidIntroDiscount(pkg, trialEligible) !== null : false,
+        };
+    };
+
+    const handleSelectPlan = (pkg: PurchasesPackage) => {
+        if (selectedPkg?.product.identifier !== pkg.product.identifier) {
+            emitPlanSelected(funnelContext(pkg, studentPricing ? playStudentOption(pkg) : null));
+        }
+        setSelectedPkg(pkg);
+    };
+
     const handleSubscribe = async () => {
         if (busyRef.current) return;
         busyRef.current = true;
         setIsPurchasing(true);
+        // Set once the store sheet is requested; cleared once its answer is reported.
+        let funnel: PurchaseContext | null = null;
         try {
             if (isExpoGo) {
                 Alert.alert(
@@ -529,7 +558,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             // On Play the discount is an offer on the annual base plan, so the
             // option has to be named explicitly or the buyer is charged full price.
             const activeStudentOption = studentPricing ? playStudentOption(activePkg) : null;
+            funnel = funnelContext(activePkg, activeStudentOption);
+            emitPurchaseStarted(funnel);
             const result = await purchasePackage(activePkg, activeStudentOption);
+            emitPurchaseOutcome(funnel, result);
+            funnel = null;
             if (result.userCancelled) return;
             if (result.success && result.isPro) {
                 const arm = armRef.current ?? undefined;
@@ -583,6 +616,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 Alert.alert('Purchase failed', result.error);
             }
         } catch (e: any) {
+            if (funnel) emitPurchaseThrew(funnel);
             Alert.alert('Error', e.message || 'Something went wrong.');
         } finally {
             busyRef.current = false;
@@ -594,6 +628,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (busyRef.current) return;
         busyRef.current = true;
         setIsPurchasing(true);
+        emitRestoreStarted('paywall');
         // Reported once per tap: a throw from onSubscribe after the restore
         // answered must not add an 'error' on top of its real result.
         let reported = false;
@@ -809,7 +844,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             ph-label="paywall.plan-option"
                                             key={p.product.identifier}
                                             style={[styles.planRow, isSelected && styles.planRowSelected]}
-                                            onPress={() => setSelectedPkg(p)}
+                                            onPress={() => handleSelectPlan(p)}
                                             accessibilityRole="button"
                                             accessibilityState={{ selected: isSelected }}
                                         >

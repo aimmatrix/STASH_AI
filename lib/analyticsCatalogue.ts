@@ -332,12 +332,56 @@ export const DISCOVERY_ANSWERS = [
 ] as const;
 export type DiscoveryAnswer = (typeof DISCOVERY_ANSWERS)[number];
 /**
- * `acquisition_source_answered.source` v1: the chips of the first-use card's "How did you hear about
- * Stash?" row (components/plan/FirstMoneyActionCard.tsx, lib/plan/firstUseSource.ts). A self-reported
- * answer, closed words only. Separate from DISCOVERY_ANSWERS (the post-expense feedback card, shipped dark).
+ * `acquisition_source_answered.source`: the chips of "How did you hear about Stash?", asked once at the
+ * account step (components/onboarding/plan/screens/SavePlanScreen.tsx) and, for anyone who did not see
+ * it there, on the first-use card (components/plan/FirstMoneyActionCard.tsx); both through
+ * lib/plan/firstUseSource.ts. A self-reported answer, closed words only. 'prefer_not_to_say' is an
+ * answer too (the response-rate denominator) but never becomes an attribution record. youtube, reddit,
+ * x, creator_code and prefer_not_to_say were added 2 Nov 2026 (organic-growth channels). Separate from
+ * DISCOVERY_ANSWERS (the post-expense feedback card, shipped dark).
  */
-export const ACQUISITION_SOURCES = ['tiktok', 'instagram', 'friend', 'app_store', 'ai_assistant', 'other'] as const;
+export const ACQUISITION_SOURCES = [
+  'tiktok',
+  'instagram',
+  'youtube',
+  'reddit',
+  'x',
+  'friend',
+  'creator_code',
+  'app_store',
+  'ai_assistant',
+  'other',
+  'prefer_not_to_say',
+] as const;
 export type AcquisitionSource = (typeof ACQUISITION_SOURCES)[number];
+/** Where "How did you hear about Stash?" was answered. */
+export const ACQUISITION_PLACEMENTS = ['account_step', 'first_use'] as const;
+export type AcquisitionPlacement = (typeof ACQUISITION_PLACEMENTS)[number];
+
+/** Where a store purchase or restore was started (lib/purchaseFunnel.ts). */
+export const PURCHASE_SURFACES = ['paywall', 'access'] as const;
+export type PurchaseSurface = (typeof PURCHASE_SURFACES)[number];
+export const RESTORE_SURFACES = ['paywall', 'customer_center', 'upgrade', 'access'] as const;
+export const PRO_PLANS = ['monthly', 'annual', 'student_monthly', 'student_annual', 'lifetime'] as const;
+/** RevenueCat offering ids and paywall triggers are short owner-made keys ('default', 'atlasUnlimited'): never user content. */
+const PURCHASE_KEY = { t: 'code', re: /^[A-Za-z0-9_.:-]{1,48}$/, maxLen: 48 } as const;
+/** A store product id (`stash_pro_monthly`, `stash_pro_annual:annual`): the catalogue's name for a plan, not a payment detail. */
+const PRODUCT_ID = { t: 'code', re: /^[A-Za-z0-9_.:-]{1,100}$/, maxLen: 100 } as const;
+/**
+ * The props every purchase_* event shares: where, what was on offer, which plan. The OTA id and the
+ * build ride on every event already (ota_update_id from APP_PROPERTIES; PostHog's own $app_version / $app_build). No price, currency,
+ * receipt, transaction id or store account ever: RevenueCat is the revenue source of truth.
+ */
+const PURCHASE_BASE = {
+  surface: { t: 'enum', values: PURCHASE_SURFACES, req: true },
+  trigger: PURCHASE_KEY,
+  offering: PURCHASE_KEY,
+  arm: PURCHASE_KEY,
+  plan: { t: 'enum', values: PRO_PLANS },
+  product_id: PRODUCT_ID,
+  has_trial: { t: 'bool' },
+  paid_intro: { t: 'bool' },
+} as const;
 /** The union of both questions' codes (validated per question by the prompt itself). */
 export const FEEDBACK_ANSWERS = [
   'just_bought',
@@ -728,10 +772,82 @@ export const CANONICAL_EVENTS = {
     evidence: 'self_reported',
     questions: ['Q1'],
     decision: 'Which channels new installs say they came from (TikTok, Instagram, a friend, search, an AI assistant); where to spend creator and content effort',
-    fires_on: 'A chip of the first-use card\'s "How did you hear about Stash?" row was tapped (once per account; Skip sends nothing).',
+    fires_on:
+      '"How did you hear about Stash?" was answered: a chip chosen at the account step (sent when a sign-up button is tapped), ' +
+      'or a chip of the first-use card (once per account; Skip sends nothing). Prefer not to say is sent as an answer.',
     props: {
       source: { t: 'enum', values: ACQUISITION_SOURCES, req: true },
+      placement: { t: 'enum', values: ACQUISITION_PLACEMENTS },
     },
+  },
+  // ── Purchase funnel (lib/purchaseFunnel.ts): paywall and the pilot's subscribe screen ──
+  paywall_plan_selected: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q6'],
+    decision: 'Which plan people reach for (and whether the preselected one is what they buy)',
+    fires_on: 'A plan card on the paywall was tapped (each change of plan; not the preselection).',
+    props: { ...PURCHASE_BASE },
+  },
+  purchase_started: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q6'],
+    decision: 'Paywall view to checkout: does the price or the plan lose people before the store sheet',
+    fires_on: 'The store purchase sheet was requested (after every in-app check passed).',
+    props: { ...PURCHASE_BASE },
+  },
+  purchase_cancelled: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q6'],
+    decision: 'Store-sheet abandonment: "didn\'t want it" (cancel) vs "couldn\'t buy" (failed)',
+    fires_on: 'The person closed the store purchase sheet without buying.',
+    props: { ...PURCHASE_BASE },
+  },
+  purchase_failed: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q6'],
+    decision: 'Which store errors block paying people (fix config / network / eligibility)',
+    fires_on: 'The store or RevenueCat returned an error for a started purchase (never the message, only the closed code).',
+    props: { ...PURCHASE_BASE, error_code: { t: 'enum', values: ERROR_CODES, req: true } },
+  },
+  purchase_pending: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4'],
+    decision: 'How often Ask to Buy / deferred payment holds a purchase',
+    fires_on: 'The store accepted the purchase but is waiting for approval (Ask to Buy, deferred payment).',
+    props: { ...PURCHASE_BASE },
+  },
+  purchase_succeeded: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q6', 'Q7'],
+    decision: 'Client-side conversion per surface, trigger, offering and plan (billing truth stays RevenueCat)',
+    fires_on: 'The store completed the purchase. pro_active false = the entitlement had not arrived yet.',
+    props: {
+      ...PURCHASE_BASE,
+      pro_active: { t: 'bool', req: true },
+      is_trial: { t: 'bool' },
+      environment: { t: 'enum', values: ['sandbox', 'production'] },
+    },
+  },
+  restore_started: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4'],
+    decision: 'Restore demand per surface; the outcome is purchases_restored',
+    fires_on: 'Restore purchases was tapped (the outcome follows as purchases_restored, or nothing on the pilot screen).',
+    props: { surface: { t: 'enum', values: RESTORE_SURFACES, req: true } },
   },
   // ── Stash, the money pet (app/stash.tsx; points live in stash_pet_ledger) ──
   stash_opened: {
@@ -1844,6 +1960,27 @@ export const CHANGELOG: readonly ChangeEntry[] = [
     event: 'sign_up',
     detail: "now fired by the onboarding email path (markSignUpOnce('email') after a successful signUp())",
     added_props: [],
+    removed_props: [],
+  },
+  {
+    schema: 2,
+    kind: 'code_path_fix',
+    event: 'sign_up',
+    detail:
+      "2 Nov 2026: also fired at an email account's first sign-in through its confirmation link (trackSignUpIfNew), " +
+      'deduped by the same install guard, for when the submit-time capture was lost',
+    added_props: [],
+    removed_props: [],
+  },
+  {
+    schema: 2,
+    kind: 'added_prop',
+    event: 'acquisition_source_answered',
+    detail:
+      '2 Nov 2026: asked at the account step too (placement account_step | first_use); sources youtube, reddit, x, ' +
+      'creator_code and prefer_not_to_say added. An answer now also becomes the install attribution record ' +
+      '(method self_reported, confidence low) when nothing stronger is known',
+    added_props: ['placement'],
     removed_props: [],
   },
   ...['subscription_started', 'free_trial_started'].map(

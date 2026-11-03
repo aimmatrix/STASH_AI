@@ -117,6 +117,8 @@ import { BILLS_LINE_TRANSLATIONS } from './billsLineStrings';
 import { KEPT_ASIDE_TRANSLATIONS } from './keptAsideStrings';
 import { WIDE_GOALS_TRANSLATIONS } from './wideGoalsStrings';
 import { PROFILE_CARD_TRANSLATIONS } from './profileCardStrings';
+import { SCAN_FIRST_HOME_TRANSLATIONS } from './scanFirstHomeStrings';
+import { EXPENSE_DRAFT_TRANSLATIONS } from './expenseDraftStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -442,6 +444,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, STASH_BOT_ONBOARDING_TRANSLATIONS[code]);
     // Sign-up basics (2026-10-27): the vNext budget step and the name step. Only new sources.
     Object.assign(table, SIGNUP_BASICS_TRANSLATIONS[code]);
+    // Home's scan-first card for an empty new account (2026-11-02, stream F). Only new sources.
+    Object.assign(table, SCAN_FIRST_HOME_TRANSLATIONS[code]);
+    // The expense form's kept draft line (2026-11-02, stream F). Only new sources.
+    Object.assign(table, EXPENSE_DRAFT_TRANSLATIONS[code]);
     return table;
 }
 

@@ -46,6 +46,7 @@ import { Analytics, markSignUpOnce } from '../../../../lib/analytics';
 import { safeEmit } from '../../../../lib/analyticsPolicy';
 import { describePassword, friendlySignUpError, isValidEmail, isValidPassword } from '../../../../lib/authValidation';
 import { clampCodeInput } from '../../../../lib/plan/planDraft';
+import { recordAccountStepSource, type AcquisitionSource } from '../../../../lib/plan/firstUseSource';
 import { checkPreferredName } from '../../../../lib/preferredName';
 import { supabase } from '../../../../lib/supabase';
 import { Pressable } from '../../../Pressable';
@@ -58,6 +59,7 @@ import {
 } from '../../../auth/AuthUI';
 import { AlertText, alertTextStyles, AMBER_TEXT, Alert as PlanAlert } from '../ui/Alert';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
+import { SourceChips } from '../ui/SourceChips';
 import { PlanField } from '../ui/PlanField';
 import { StepHeader } from '../ui/StepHeader';
 import { t, tf } from '../ui/format';
@@ -210,6 +212,8 @@ export function SavePlanScreen({
     // Set only by the "Under 13?" escape — continuing IS the affirmation.
     const [underAge, setUnderAge] = useState(false);
     const [showEmailForm, setShowEmailForm] = useState(false);
+    // "How did you hear about Stash?" (optional): recorded when a sign-up button is pressed.
+    const [source, setSource] = useState<AcquisitionSource | null>(null);
     // Seeded from the draft: the confirm card and Resend must still work after
     // the app was killed while waiting for the email link.
     const [email, setEmail] = useState(signupEmail);
@@ -337,6 +341,7 @@ export function SavePlanScreen({
             const captured = await captureCode();
             if (!captured) return;
             try { Analytics.signupMethodSelected({ method: provider }); } catch { /* best-effort */ }
+            if (source) safeEmit(() => { void recordAccountStepSource(source); });
             await onBeforeAuth(captured);
             const { error: socialError, cancelled } = provider === 'apple'
                 ? await signInWithApple()
@@ -366,6 +371,7 @@ export function SavePlanScreen({
             const captured = await captureCode();
             if (!captured) return;
             try { Analytics.signupMethodSelected({ method: 'email' }); } catch { /* best-effort */ }
+            if (source) safeEmit(() => { void recordAccountStepSource(source); });
             await onBeforeAuth(captured);
             const { error: signUpError } = await signUp(email.trim(), password);
             if (signUpError) {
@@ -518,6 +524,9 @@ export function SavePlanScreen({
             </AuthInlineLink>
         </Text>
     );
+
+    // Optional, under the ways in: never in front of the primary choice.
+    const sourceBlock = <SourceChips value={source} onChange={setSource} />;
 
     // Apple, Google, then email: three equal 52px buttons.
     const signInChoices = (
@@ -813,6 +822,7 @@ export function SavePlanScreen({
                     {signInChoices}
                     {errorNode}
                 </View>
+                {sourceBlock}
                 {codeBlock}
                 <View style={styles.pushDown}>{consentLine}</View>
             </>
@@ -823,6 +833,7 @@ export function SavePlanScreen({
                     <View style={p.stack12}>
                         {signInChoices}
                         {errorNode}
+                        {sourceBlock}
                         {consentLine}
                     </View>
                 ) : null}

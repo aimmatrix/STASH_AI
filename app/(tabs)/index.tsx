@@ -144,6 +144,9 @@ import { firstUseHeldForPilot, useFirstUse } from '../../hooks/useFirstUse';
 import { ARRIVAL_DELAY_MS, SAVED_NOTICE_ARRIVAL_DELAY_MS, useHomeAccessArrival } from '../../hooks/useHomeAccessArrival';
 import { notifPrePromptMayQueue, notifPrePromptMayShow, scanGiftMayEvaluate } from '../../lib/access/homePromptHolds';
 import { FirstMoneyActionCard } from '../../components/plan/FirstMoneyActionCard';
+import { ScanFirstCard } from '../../components/plan/ScanFirstCard';
+import { useScanFirstDismissed } from '../../hooks/useScanFirstDismissed';
+import { hasSpending, inScanFirstCohort, scanFirstEligibility } from '../../lib/scanFirstHome';
 import { HomeAddExpenseFab } from '../../components/plan/HomeAddExpenseFab';
 import { ExistingAccountLine } from '../../components/plan/ExistingAccountLine';
 import { useHeroPulse } from '../../components/plan/HeroPulse';
@@ -593,6 +596,8 @@ export default function DashboardScreen() {
   // The done card only asks: with nothing left to ask it is not drawn, and it does not hold the next-step slot.
   const firstUseEligible = doneCardEligibility(firstUse.eligible, firstUse, acquisition.pending);
   const firstUseActive = firstUseEligible === true;
+  // Scan-first card (lib/scanFirstHome.ts): a new account with no spending that the first-use card no longer reaches.
+  const scanFirstDismissal = useScanFirstDismissed(user?.id);
   /** Auto-presented asks also wait while it is still 'unknown' (the plan loading): they must not slip in first. */
   const firstUseMayShow = firstUseEligible !== false;
   const [firstUseReminderOpen, setFirstUseReminderOpen] = useState(false);
@@ -2760,8 +2765,21 @@ export default function DashboardScreen() {
   // runway read has settled). Nothing below an unknown candidate may win or mount.
   const measuredState = (id: NextStepId): boolean | 'unknown' => (slotContent[id] === undefined ? 'unknown' : slotContent[id] === true);
   const runwayPending = !runwaySettledOnceRef.current || runwaySetupDismissed === null;
+  const scanFirstEligible = scanFirstEligibility({
+    focusedHome,
+    inCohort: inScanFirstCohort(user?.created_at),
+    dataLoaded: !!data,
+    hasSpending: hasSpending(data?.recentTransactions ?? [], data?.totalSpentThisMonth),
+    firstUseEligible,
+    dismissed: scanFirstDismissal.dismissed,
+    pilotHold: firstUsePilotHold,
+    isOnline,
+    scanLoading: scanAccess.loading,
+    canScan: scanAccess.canScan,
+  });
   const slotEligibility: Record<NextStepId, boolean | 'unknown'> = {
     first_money_action: firstUseEligible,
+    scan_first: scanFirstEligible,
     income_question: measuredState('income_question'),
     plan_check: !!overDaysState,
     runway_setup: focusedHome && runwayPending ? 'unknown' : runwaySetupEligible,
@@ -2781,7 +2799,7 @@ export default function DashboardScreen() {
   // Nothing below the winner mounts, so a card that cannot win never runs its own
   // impression analytics, seen-caps, fetches or alerts.
   const slotMount: Record<NextStepId, boolean> = {
-    first_money_action: false,
+    first_money_action: false, scan_first: false,
     income_question: false, plan_check: false, runway_setup: false, friend_request: false,
     reminders_off: false, widget_tip: false, student_verification: false,
     habit_change: false, budget_rebalance: false, layout_offer: false,
@@ -2811,6 +2829,8 @@ export default function DashboardScreen() {
   });
   /** The card's mode while it is on screen, else null: the floating button hides while the card shows (lib/plan/firstUseCard.ts). */
   const firstUseCardMode = firstUseCardShown ? firstUse.mode : null;
+  /** The scan-first card is on screen (same place as the first-use card; the two share the slot, so never together). */
+  const scanFirstShown = !editMode && !unavailableOnly && slotWinner === 'scan_first';
   // The first saved expense moved the number: the NUMBER (the ring) pulses once. The card is in the same hero but outside the
   // pulsing view, so it, its buttons and the rows below stay still (components/plan/HeroPulse.tsx, BalanceHeader's numberPulseStyle).
   const heroPulseStyle = useHeroPulse(firstUse.justCompleted && !!firstUse.aha);
@@ -3431,12 +3451,30 @@ export default function DashboardScreen() {
       }}
     />
   ) : null;
+  // Scan-first card: an empty new account's one action, "Scan a bank screenshot", with typing as the quiet link.
+  // The allowance is said before any screenshot is chosen (same rule as the first-use card's label).
+  const scanFirstElement = scanFirstShown ? (
+    <ScanFirstCard
+      freeScansLabel={!scanAccess.isPro && !scanAccess.pilotMember && !holdUpsells && !firstUsePilotHold && (scanAccess.freeLeft ?? 0) > 0
+        ? (scanAccess.freeLeft === 1 ? translateUiString('1 free scan left')
+          : fillTokens(translateUiString('{count} free scans left'), { '{count}': String(scanAccess.freeLeft) }))
+        : null}
+      onScan={() => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        safeEmit(() => noteExpenseEntryPoint('home_daily_scan'));
+        router.push('/scan-expenses' as Href);
+      }}
+      onManual={() => openLogSheet('home')}
+      onDismiss={() => { scanFirstDismissal.dismiss(); dismissSlot('scan_first'); }}
+    />
+  ) : null;
   // Under the number, in this order: the existing-account line (one line, once, for an account that signed in on the Save
-  // screen: it says why its own plan was kept), then the first-use card. Both are PlanHomeRow's beforeRow.
-  const heroBeforeRow = (!editMode && !unavailableOnly && user?.id) || firstUseCardElement ? (
+  // screen: it says why its own plan was kept), then the first-use card or the scan-first card. All are PlanHomeRow's beforeRow.
+  const heroBeforeRow = (!editMode && !unavailableOnly && user?.id) || firstUseCardElement || scanFirstElement ? (
     <>
       {!editMode && !unavailableOnly && user?.id ? <ExistingAccountLine key={user.id} userId={user.id} focused={isFocused} /> : null}
       {firstUseCardElement}
+      {scanFirstElement}
     </>
   ) : null;
 
@@ -3597,7 +3635,7 @@ export default function DashboardScreen() {
           <ScrollView style={styles.wideLeft} contentContainerStyle={styles.wideLeftContent} refreshControl={homeRefreshControl} showsVerticalScrollIndicator={false} testID="home-wide-left">
             {heroBlock}
             <View style={styles.wideLeftSpacer} />
-            <HomeAddExpenseFab docked editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />
+            <HomeAddExpenseFab docked editMode={editMode} firstUseCardMode={firstUseCardMode} scanFirstShown={scanFirstShown} onPress={handleOpenBottomSheet} />
           </ScrollView>
         ) : null}
         <ScrollView
@@ -4226,7 +4264,7 @@ export default function DashboardScreen() {
 
           {/* One persistent, labelled action for daily logging. Not while the first-use card shows, in any mode: this button
               sat on top of its buttons, links and source chips, and every mode of the card has its own way to add spending. */}
-          {wideHome ? null : <HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />}
+          {wideHome ? null : <HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} scanFirstShown={scanFirstShown} onPress={handleOpenBottomSheet} />}
 
           {/* Edit-mode floating chrome — replaces the FABs above while editing.
               "Add widgets" reopens the existing DashboardCustomizeModal (the

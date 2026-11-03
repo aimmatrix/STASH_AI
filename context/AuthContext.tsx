@@ -37,9 +37,9 @@ import { clearStrategicAuditStorage } from '../lib/auditStorage';
 import { clearAllStatementScanData } from '../lib/statementScanStore';
 import { resetWebAuditSessionState } from '../lib/webAudit';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
-import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute';
+import { decideAuthRoute, isAlreadyAt, isReturningAccount, type AnonLanding } from '../lib/authRoute';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
-import { clearPlanDraft } from '../lib/plan/planDraft';
+import { clearPlanDraft, readPlanDraft } from '../lib/plan/planDraft';
 import { flushPendingPreferredName } from '../lib/preferredNameSync';
 import { clearPlanHome } from '../lib/plan/planHome';
 import { clearGeminiParseCaches } from '../lib/api/geminiWrapper';
@@ -201,6 +201,7 @@ function useProtectedRoute(
     isLoading: boolean,
     hasCompletedOnboarding: boolean | null,
     anonLanding: AnonLanding | null,
+    returningAccount: boolean | null,
 ) {
     const segments = useSegments();
     const router = useRouter();
@@ -219,6 +220,7 @@ function useProtectedRoute(
             user: user ? { isAnonymous: user.is_anonymous === true } : null,
             hasCompletedOnboarding,
             anonLanding,
+            returningAccount,
         });
 
         if (!destination) return;
@@ -227,7 +229,7 @@ function useProtectedRoute(
         // frozen.
         if (isAlreadyAt(segments as string[], destination)) return;
         router.replace(destination as never);
-    }, [user, segments, isLoading, hasCompletedOnboarding, anonLanding, navigationState?.key, router]);
+    }, [user, segments, isLoading, hasCompletedOnboarding, anonLanding, returningAccount, navigationState?.key, router]);
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -698,7 +700,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return () => { mounted = false; };
     }, []);
 
-    useProtectedRoute(user, isLoading, hasCompletedOnboarding, anonLanding);
+    // Is an un-onboarded real account someone coming back (lib/authRoute
+    // isReturningAccount)? Resolved per account id from its creation date and
+    // the plan draft on this device; the guard waits while it is unknown.
+    // Keyed on user?.id, never the user object (token refreshes re-issue it).
+    const authCreatedAt = user?.created_at ?? null;
+    const [returningFor, setReturningFor] = useState<{ userId: string; returning: boolean } | null>(null);
+    useEffect(() => {
+        const uid = user?.id;
+        if (!uid || user?.is_anonymous === true || hasCompletedOnboarding !== false) return;
+        let alive = true;
+        readPlanDraft()
+            .catch(() => null)
+            .then((draft) => {
+                if (!alive) return;
+                setReturningFor({ userId: uid, returning: isReturningAccount({ createdAt: authCreatedAt, now: Date.now(), draftScreen: draft?.screen ?? null }) });
+            });
+        return () => { alive = false; };
+    }, [user?.id, user?.is_anonymous, authCreatedAt, hasCompletedOnboarding]);
+    const returningAccount = user?.id && returningFor?.userId === user.id ? returningFor.returning : null;
+
+    useProtectedRoute(user, isLoading, hasCompletedOnboarding, anonLanding, returningAccount);
 
     // Mark the user "active" on every foreground (debounced in lib/lastActive),
     // so the server win-back ladder re-arms and dormancy is measured from the

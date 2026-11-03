@@ -21,6 +21,7 @@ jest.mock('expo-localization', () => ({
 }));
 
 let mockPlatformOS: 'ios' | 'android' | 'web' = 'ios';
+const mockOpenURL = jest.fn(async (_url: string) => true);
 jest.mock('react-native', () => ({
     __esModule: true,
     Platform: {
@@ -28,6 +29,7 @@ jest.mock('react-native', () => ({
             return mockPlatformOS;
         },
     },
+    Linking: { openURL: (url: string) => mockOpenURL(url) },
 }));
 
 let mockVersion = '2.2.5';
@@ -47,26 +49,35 @@ jest.mock('expo-application', () => ({
 // The min-build row is read through the shared client; mocked so the test
 // never touches the network and can drive the value row-by-row.
 let mockMinBuildRow: { data: unknown; error: unknown } = { data: null, error: null };
+const mockConfigKeysRead: string[] = [];
 jest.mock('../lib/supabase', () => ({
     __esModule: true,
     supabase: {
         from: jest.fn(() => ({
             select: jest.fn(() => ({
-                eq: jest.fn(() => ({
-                    maybeSingle: jest.fn(async () => mockMinBuildRow),
-                })),
+                eq: jest.fn((_col: string, key: string) => {
+                    mockConfigKeysRead.push(key);
+                    return { maybeSingle: jest.fn(async () => mockMinBuildRow) };
+                }),
             })),
         })),
     },
 }));
 
 import {
+    APP_STORE_URL,
+    MIN_ANDROID_BUILD_CONFIG_KEY,
+    MIN_IOS_BUILD_CONFIG_KEY,
+    PLAY_STORE_MARKET_URL,
+    PLAY_STORE_URL,
     compareVersions,
     dismissUpdateBanner,
     getMinSupportedBuild,
     getUpdateAvailability,
     isBuildBlocked,
     currentNativeBuild,
+    minBuildConfigKeyFor,
+    openStoreListing,
     shouldShowUpdateBanner,
 } from '../lib/appUpdate';
 
@@ -84,6 +95,9 @@ beforeEach(() => {
     mockVersion = '2.2.5';
     mockNativeBuild = '129';
     mockMinBuildRow = { data: null, error: null };
+    mockConfigKeysRead.length = 0;
+    mockOpenURL.mockReset();
+    mockOpenURL.mockResolvedValue(true);
     (global as any).fetch = undefined;
     (global as any).__DEV__ = false;
 });
@@ -209,11 +223,21 @@ describe('getUpdateAvailability', () => {
         }));
     }
 
-    it('is never visible on non-iOS platforms (no-op on web/Android)', async () => {
+    it('never shows the nudge card on Android (no store lookup there), and never fetches iTunes', async () => {
         mockPlatformOS = 'android';
         mockFetchOnce('2.2.9');
         const result = await getUpdateAvailability();
         expect(result).toEqual({ visible: false, blocking: false, storeVersion: null, minSupportedBuild: null });
+        expect((global as any).fetch).not.toHaveBeenCalled();
+    });
+
+    it('is never visible on web', async () => {
+        mockPlatformOS = 'web';
+        mockMinBuildRow = { data: { value: '999' }, error: null };
+        mockFetchOnce('2.2.9');
+        const result = await getUpdateAvailability();
+        expect(result).toEqual({ visible: false, blocking: false, storeVersion: null, minSupportedBuild: null });
+        expect(mockConfigKeysRead).toEqual([]);
     });
 
     it('is visible on iOS when the store is ahead of the installed version', async () => {
@@ -319,9 +343,39 @@ describe('getMinSupportedBuild', () => {
         expect(await getMinSupportedBuild()).toBeNull();
     });
 
-    it('is null off iOS', async () => {
+    it('reads the iOS row on iOS', async () => {
+        mockMinBuildRow = { data: { value: '154' }, error: null };
+        expect(await getMinSupportedBuild()).toBe(154);
+        expect(mockConfigKeysRead).toEqual([MIN_IOS_BUILD_CONFIG_KEY]);
+    });
+
+    it('reads the Android row on Android, never the iOS one', async () => {
         mockPlatformOS = 'android';
+        mockMinBuildRow = { data: { value: 28 }, error: null };
+        expect(await getMinSupportedBuild()).toBe(28);
+        expect(mockConfigKeysRead).toEqual([MIN_ANDROID_BUILD_CONFIG_KEY]);
+    });
+
+    it('keeps the two platforms in separate caches', async () => {
+        // An iOS build number (154) cached under the Android key would wall every
+        // Android versionCode (27) — the caches must never be shared.
+        mockMinBuildRow = { data: { value: '154' }, error: null };
+        expect(await getMinSupportedBuild()).toBe(154);
+        mockPlatformOS = 'android';
+        mockMinBuildRow = { data: null, error: null };
+        expect(await getMinSupportedBuild()).toBeNull();
+    });
+
+    it('is null on web', async () => {
+        mockPlatformOS = 'web';
         mockMinBuildRow = { data: { value: '129' }, error: null };
+        expect(await getMinSupportedBuild()).toBeNull();
+    });
+
+    it('never reads the Android floor in a dev build either', async () => {
+        (global as any).__DEV__ = true;
+        mockPlatformOS = 'android';
+        mockMinBuildRow = { data: { value: '999' }, error: null };
         expect(await getMinSupportedBuild()).toBeNull();
     });
 });
@@ -374,5 +428,105 @@ describe('getUpdateAvailability — blocking wall', () => {
         const result = await getUpdateAvailability();
         expect(result.blocking).toBe(false);
         expect(result.minSupportedBuild).toBeNull();
+    });
+});
+
+describe('minBuildConfigKeyFor', () => {
+    it('maps each platform to its own row, and web to none', () => {
+        expect(minBuildConfigKeyFor('ios')).toBe('min_supported_ios_build');
+        expect(minBuildConfigKeyFor('android')).toBe('min_supported_android_version_code');
+        expect(minBuildConfigKeyFor('web')).toBeNull();
+    });
+});
+
+describe('getUpdateAvailability — Android blocking wall', () => {
+    beforeEach(() => {
+        mockPlatformOS = 'android';
+        mockVersion = '2.3.5';
+        mockNativeBuild = '27'; // versionCode of 2.3.5
+        (global as any).fetch = jest.fn(async () => { throw new Error('must not fetch iTunes on Android'); });
+    });
+
+    it('walls a versionCode below the server minimum', async () => {
+        mockMinBuildRow = { data: { value: '28' }, error: null };
+        const result = await getUpdateAvailability();
+        expect(result).toEqual({ visible: true, blocking: true, storeVersion: null, minSupportedBuild: 28 });
+        expect((global as any).fetch).not.toHaveBeenCalled();
+    });
+
+    it('does not wall at or above the minimum', async () => {
+        mockMinBuildRow = { data: { value: '27' }, error: null };
+        expect(await getUpdateAvailability()).toEqual({ visible: false, blocking: false, storeVersion: null, minSupportedBuild: 27 });
+    });
+
+    it('fails open with no row (the state before the migration is applied)', async () => {
+        mockMinBuildRow = { data: null, error: null };
+        expect(await getUpdateAvailability()).toEqual({ visible: false, blocking: false, storeVersion: null, minSupportedBuild: null });
+    });
+
+    it('fails open on a read error, a garbage value, zero or a negative', async () => {
+        for (const row of [
+            { data: null, error: { message: 'offline' } },
+            { data: { value: 'soon' }, error: null },
+            { data: { value: 0 }, error: null },
+            { data: { value: -5 }, error: null },
+            { data: { value: 27.5 }, error: null },
+            { data: { value: '2.3.6' }, error: null },
+        ]) {
+            mockMemoryStore.clear();
+            mockMinBuildRow = row;
+            const result = await getUpdateAvailability();
+            expect(result.blocking).toBe(false);
+            expect(result.visible).toBe(false);
+        }
+    });
+
+    it('fails open when the versionCode cannot be read', async () => {
+        mockMinBuildRow = { data: { value: '999' }, error: null };
+        mockNativeBuild = null;
+        expect((await getUpdateAvailability()).blocking).toBe(false);
+        mockMemoryStore.clear();
+        mockNativeBuild = '2.3.5';
+        expect((await getUpdateAvailability()).blocking).toBe(false);
+    });
+
+    it('releases the wall when the floor is lowered (after the 1 h cache)', async () => {
+        mockMinBuildRow = { data: { value: '28' }, error: null };
+        expect((await getUpdateAvailability()).blocking).toBe(true);
+        mockMinBuildRow = { data: { value: '24' }, error: null };
+        mockMemoryStore.clear(); // what the hour does
+        expect((await getUpdateAvailability()).blocking).toBe(false);
+    });
+
+    it('never walls a dev build', async () => {
+        (global as any).__DEV__ = true;
+        mockMinBuildRow = { data: { value: '999' }, error: null };
+        expect((await getUpdateAvailability()).blocking).toBe(false);
+    });
+});
+
+describe('openStoreListing', () => {
+    it('opens the App Store on iOS', async () => {
+        await openStoreListing('ios');
+        expect(mockOpenURL.mock.calls).toEqual([[APP_STORE_URL]]);
+    });
+
+    it('opens the Play Store app on Android', async () => {
+        await openStoreListing('android');
+        expect(mockOpenURL.mock.calls).toEqual([[PLAY_STORE_MARKET_URL]]);
+        expect(PLAY_STORE_MARKET_URL).toBe('market://details?id=com.ammadd04.stashai');
+    });
+
+    it('falls back to the web listing when there is no Play Store app', async () => {
+        mockOpenURL.mockImplementationOnce(async () => { throw new Error('No Activity found'); });
+        await openStoreListing('android');
+        expect(mockOpenURL.mock.calls).toEqual([[PLAY_STORE_MARKET_URL], [PLAY_STORE_URL]]);
+        expect(PLAY_STORE_URL).toBe('https://play.google.com/store/apps/details?id=com.ammadd04.stashai');
+    });
+
+    it('never throws, even when nothing can open', async () => {
+        mockOpenURL.mockImplementation(async () => { throw new Error('nope'); });
+        await expect(openStoreListing('android')).resolves.toBeUndefined();
+        await expect(openStoreListing('ios')).resolves.toBeUndefined();
     });
 });

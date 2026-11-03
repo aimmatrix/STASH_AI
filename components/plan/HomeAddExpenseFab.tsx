@@ -2,7 +2,8 @@
 //
 // Home's one persistent, labelled action for daily logging: the floating "Add expense"
 // button at the bottom right. It is not drawn in dashboard edit mode (Home draws its own
-// edit chrome there) and not while the vNext first-use card is on screen, in any mode: the
+// edit chrome there), not while Home's scan-first card is (it carries "Add one manually"), and
+// not while the vNext first-use card is on screen, in any mode: the
 // button used to sit on top of the card's buttons, links and source chips, so every mode of
 // the card has its own expense entry (a button, or the quiet "Add an expense" link in the
 // morning and done modes). lib/plan/firstUseCard.ts holds the rule.
@@ -24,6 +25,8 @@ export interface HomeAddExpenseFabProps {
     editMode?: boolean;
     /** The first-use card's mode while the card is on screen (lib/plan/firstUseCard.ts firstUseCardRenders). Omitted or null: it is not, and the button is drawn. */
     firstUseCardMode?: FirstUseMode | null;
+    /** Home's scan-first card is on screen (it has its own "Add one manually"): the button is not drawn. */
+    scanFirstShown?: boolean;
     onPress: () => void;
     /** PostHog autocapture label; the offline fallback screen uses its own. */
     phLabel?: string;
@@ -31,8 +34,8 @@ export interface HomeAddExpenseFabProps {
     docked?: boolean;
 }
 
-export function HomeAddExpenseFab({ editMode = false, firstUseCardMode = null, onPress, phLabel = 'home.add-expense', docked = false }: HomeAddExpenseFabProps) {
-    if (!floatingAddExpenseRenders({ editMode, firstUseCardMode })) return null;
+export function HomeAddExpenseFab({ editMode = false, firstUseCardMode = null, scanFirstShown = false, onPress, phLabel = 'home.add-expense', docked = false }: HomeAddExpenseFabProps) {
+    if (!floatingAddExpenseRenders({ editMode, firstUseCardMode, scanFirstShown })) return null;
     return (
         <Pressable
             ph-label={phLabel}

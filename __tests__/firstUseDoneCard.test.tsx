@@ -41,6 +41,7 @@ jest.mock('../lib/analytics', () => ({
     track: (...a: unknown[]) => mockTrack(...a),
     setPersonProps: (...a: unknown[]) => mockSetPersonProps(...a),
 }));
+jest.mock('../lib/installAttributionCapture', () => ({ recordSelfReportTouch: () => Promise.resolve(undefined) }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 // The sheet's own shell and the native time picker are not what these tests are about.
 jest.mock('../components/onboarding/plan/ui/PlanSheet', () => ({
@@ -337,7 +338,7 @@ describe('useAcquisitionSource', () => {
         act(() => { result.current.answer('friend'); });
         // The row goes at once and the answer is recorded in the background.
         expect(result.current.ask).toBe(false);
-        await waitFor(() => expect(mockTrack).toHaveBeenCalledWith('acquisition_source_answered', { source: 'friend' }));
+        await waitFor(() => expect(mockTrack).toHaveBeenCalledWith('acquisition_source_answered', { source: 'friend', placement: 'first_use' }));
         expect(await readAcquisitionAsked('u1')).toBe('answered');
 
         // A new mount (the next visit) never asks again.

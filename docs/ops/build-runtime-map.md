@@ -72,6 +72,7 @@ still on 2.2.6 and only affects 2.2.7+ installs that are already below it (none)
 | Blocking wall from `app_config.min_supported_ios_build` | no | no | no | yes |
 | Soft update prompt (this branch, once per store version, iOS + Android) | no | no | no (needs a separate OTA) | yes, via OTA to runtimes that are still published to |
 | Email (`adhoc-email`, `update_ios`) | server-side, any version | | | |
+| Blocking wall from `app_config.min_supported_android_version_code` (Android) | no | no | no | only in bundles from `feat/force-update-android` onwards (Android 2.3.5 OTA, then 2.3.6); see `docs/ops/force-update-2026-11.md` |
 
 Android has no store-version lookup and no banner: 2 Android accounts were active in the last 30 days on 10 Oct.
 

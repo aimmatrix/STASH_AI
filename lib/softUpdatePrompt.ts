@@ -26,11 +26,12 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
-import { APP_STORE_URL, compareVersions, getStoreVersion } from './appUpdate';
+import { APP_STORE_URL, PLAY_STORE_URL, compareVersions, getStoreVersion } from './appUpdate';
 import { currentAppVersion } from './whatsNew';
 
-const ANDROID_PACKAGE = 'com.ammadd04.stashai';
-export const PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE}`;
+// The listing URL lives in lib/appUpdate (the Android update wall needs it too); re-exported
+// here so existing callers keep importing it from this module.
+export { PLAY_STORE_URL };
 
 /** The `app_config` row holding the newest version live on Google Play. */
 export const ANDROID_LATEST_CONFIG_KEY = 'latest_android_version';

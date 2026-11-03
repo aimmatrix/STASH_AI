@@ -1645,25 +1645,42 @@ export async function markSignUpOnce(method: string): Promise<void> {
 }
 
 /**
- * Fire `sign_up` for a brand-new Google/Apple user. Those sign-in methods are
- * shared by new and returning users, so "new" is detected by comparing two SERVER
- * timestamps — created_at vs last_sign_in_at — which is immune to client clock
- * skew: a returning user's account was created long before this sign-in, while a
- * new user's first sign-in coincides with creation. Idempotent via markSignUpOnce
- * (and harmless for the email path, whose created_at predates verification by far
- * more than the window). Never throws.
+ * Fire `sign_up` for a brand-new account at its first real sign-in. Google/Apple
+ * are shared by new and returning users, so "new" is detected by comparing two
+ * SERVER timestamps — created_at vs last_sign_in_at — which is immune to client
+ * clock skew: a returning user's account was created long before this sign-in,
+ * while a new user's first sign-in coincides with creation.
+ *
+ * Email (2 Nov 2026): the email path fires at submit time (markSignUpOnce('email')
+ * in SavePlanScreen / signup.tsx), but that capture can be lost (the anonymous
+ * session it ran on is signed out, the app is killed before the queue flushes, or
+ * the link is opened on a reinstall). The confirmation link is the account's first
+ * sign-in, so an email user whose first sign-in coincides with email_confirmed_at
+ * is new too. Same install guard: a submit-time sign_up on this install wins and
+ * this is a no-op. Never throws.
  */
 export async function trackSignUpIfNew(
-  user: { created_at?: string; last_sign_in_at?: string; app_metadata?: { provider?: string } } | null | undefined,
+  user: {
+    created_at?: string;
+    last_sign_in_at?: string;
+    email_confirmed_at?: string | null;
+    app_metadata?: { provider?: string };
+  } | null | undefined,
 ): Promise<void> {
   try {
     if (!user?.created_at) return;
     const created = new Date(user.created_at).getTime();
     if (!Number.isFinite(created)) return;
     const lastSignIn = user.last_sign_in_at ? new Date(user.last_sign_in_at).getTime() : created;
+    const provider = user.app_metadata?.provider ?? 'oauth';
     // First sign-in within 60s of account creation ⇒ this session IS the signup.
-    if (Math.abs(lastSignIn - created) > 60_000) return;
-    await markSignUpOnce(user.app_metadata?.provider ?? 'oauth');
+    const freshAccount = Math.abs(lastSignIn - created) <= 60_000;
+    // Email: the confirmation link's sign-in (within 60s of confirming) is the first one.
+    const confirmed = provider === 'email' && user.email_confirmed_at
+      ? new Date(user.email_confirmed_at).getTime() : NaN;
+    const freshConfirmation = Number.isFinite(confirmed) && Math.abs(lastSignIn - confirmed) <= 60_000;
+    if (!freshAccount && !freshConfirmation) return;
+    await markSignUpOnce(provider);
   } catch {
     // best-effort — analytics must never affect auth
   }
