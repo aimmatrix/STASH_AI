@@ -66,7 +66,9 @@ export function buildShelf() {
    middle of its base. setStage(0..3): 0 a taped box, 1 the rocket cut from cardboard and
    taped, 2 painted, 3 trimmed and standing on its launch pad. setColour(hex) paints the hull
    (and a lighter tint on the fins); it shows from stage 2. Both are cheap and safe every frame.
-   About 0.7 tall on its stand.                                                          */
+   About 0.75 tall on its stand. Its paint is its own; the cardboard, trim and metal materials
+   are shared with every other copy (and with other models of the same colour), so clone one
+   before fading it.                                                                     */
 export const SPACESHIP = { standHeight: 0.05, height: 0.73 };
 export const SPACESHIP_AT = new THREE.Vector3(-1.1, 0, -0.2);
 const _hsl = { h: 0, s: 0, l: 0 };
@@ -95,9 +97,9 @@ export function buildSpaceship() {
     parts.trimmed.visible = s === 3;
     parts.stand.visible = s === 3;
     parts.rocket.position.y = s === 3 ? SPACESHIP.standHeight : 0;
-    parts.hull.forEach((m) => { m.material = raw ? M.card : M.paint; });
-    parts.fins.forEach((m) => { m.material = raw ? M.card : M.finPaint; });
-    parts.window.forEach((m) => { m.material = raw ? M.hole : M.glass; });
+    for (let i = 0; i < parts.hull.length; i++) parts.hull[i].material = raw ? M.card : M.paint;
+    for (let i = 0; i < parts.fins.length; i++) parts.fins[i].material = raw ? M.card : M.finPaint;
+    for (let i = 0; i < parts.window.length; i++) parts.window[i].material = raw ? M.hole : M.glass;
   };
   g.userData.stage = 0;
   g.userData.setStage = (n) => { state.stage = clamp(Math.round(Number(n) || 0), 0, 3); g.userData.stage = state.stage; apply(); };
