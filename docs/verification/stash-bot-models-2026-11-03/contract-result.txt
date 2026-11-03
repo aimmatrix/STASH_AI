@@ -1,0 +1,104 @@
+PASSED: 88 ok, 0 failed
+ok   buildBatteryRack is exported
+ok   buildBatteryRack() returns a THREE.Group
+ok   buildBatteryRack has child "slot0"
+ok   buildBatteryRack has child "slot1"
+ok   buildBatteryRack has child "slot2"
+ok   buildBatteryRack userData.setFilled is a function
+ok   buildBatteryRack userData.setFilled takes in-range and out-of-range values without throwing
+ok   buildBatteryRack origin at its base (lowest point y = -0.0000)
+     buildBatteryRack size 0.460 x 0.360 x 0.220
+ok   buildSpareBattery is exported
+ok   buildSpareBattery() returns a THREE.Group
+ok   buildSpareBattery has child "glow"
+ok   buildSpareBattery userData.grip = 'pinch' (got pinch)
+ok   buildSpareBattery userData.setCharge is a function
+ok   buildSpareBattery userData.setCharge takes in-range and out-of-range values without throwing
+ok   buildSpareBattery grip origin on or inside the model (0.000 away)
+     buildSpareBattery size 0.069 x 0.163 x 0.075
+ok   buildChestPanel is exported
+ok   buildChestPanel() returns a THREE.Group
+ok   buildChestPanel has child "door"
+ok   buildChestPanel has child "socket"
+     buildChestPanel size 0.258 x 0.188 x 0.048
+ok   buildWallSocket is exported
+ok   buildWallSocket() returns a THREE.Group
+ok   buildWallSocket origin at its base (lowest point y = -0.0000)
+     buildWallSocket size 0.300 x 0.380 x 0.200
+ok   buildPowerCable is exported
+ok   buildPowerCable() returns a THREE.Group
+ok   buildPowerCable has child "plug"
+ok   buildPowerCable userData.setEnds is a function
+ok   buildPowerCable userData.setEnds takes in-range and out-of-range values without throwing
+     buildPowerCable size 0.080 x 0.058 x 0.173
+ok   buildPaperPlane is exported
+ok   buildPaperPlane() returns a THREE.Group
+ok   buildPaperPlane userData.grip = 'pinch' (got pinch)
+ok   buildPaperPlane userData.setFold is a function
+ok   buildPaperPlane userData.setFold takes in-range and out-of-range values without throwing
+ok   buildPaperPlane grip origin on or inside the model (0.000 away)
+     buildPaperPlane size 0.162 x 0.050 x 0.280
+ok   buildBall is exported
+ok   buildBall() returns a THREE.Group
+ok   buildBall userData.grip = 'fist' (got fist)
+ok   buildBall grip origin on or inside the model (0.000 away)
+     buildBall size 0.150 x 0.157 x 0.150
+ok   buildBottleCap is exported
+ok   buildBottleCap() returns a THREE.Group
+ok   buildBottleCap userData.grip = 'pinch' (got pinch)
+ok   buildBottleCap grip origin on or inside the model (0.000 away)
+     buildBottleCap size 0.090 x 0.022 x 0.090
+ok   buildGoalJar is exported
+ok   buildGoalJar() returns a THREE.Group
+ok   buildGoalJar userData.setFill is a function
+ok   buildGoalJar userData.setFill takes in-range and out-of-range values without throwing
+ok   buildGoalJar origin at its base (lowest point y = 0.0000)
+     buildGoalJar size 0.220 x 0.421 x 0.222
+ok   buildStamp is exported
+ok   buildStamp() returns a THREE.Group
+ok   buildStamp userData.grip = 'fist' (got fist)
+ok   buildStamp grip origin on or inside the model (0.000 away)
+     buildStamp size 0.120 x 0.203 x 0.085
+ok   buildBillSheet is exported
+ok   buildBillSheet() returns a THREE.Group
+ok   buildBillSheet has child "tick"
+ok   buildBillSheet origin at its base (lowest point y = 0.0015)
+     buildBillSheet size 0.260 x 0.008 x 0.340
+ok   buildPartyPopper is exported
+ok   buildPartyPopper() returns a THREE.Group
+ok   buildPartyPopper userData.grip = 'fist' (got fist)
+ok   buildPartyPopper grip origin on or inside the model (0.000 away)
+     buildPartyPopper size 0.108 x 0.347 x 0.108
+ok   buildConfetti is exported
+ok   buildConfetti() returns a THREE.Group
+ok   buildConfetti userData.update is a function
+ok   buildConfetti userData.update takes in-range and out-of-range values without throwing
+     buildConfetti size 1.194 x 0.588 x 0.963
+ok   buildShelf is exported
+ok   buildShelf() returns a THREE.Group
+ok   buildShelf meshes loaded (userData.ready)
+ok   buildShelf has child "spot0"
+ok   buildShelf has child "spot1"
+ok   buildShelf has child "spot2"
+ok   buildShelf has child "spot3"
+ok   buildShelf origin at its base (lowest point y = 0.0000)
+     buildShelf size 2.699 x 0.630 x 0.310
+ok   buildSpaceship is exported
+ok   buildSpaceship() returns a THREE.Group
+ok   buildSpaceship meshes loaded (userData.ready)
+ok   buildSpaceship userData.setStage is a function
+ok   buildSpaceship userData.setStage takes in-range and out-of-range values without throwing
+ok   buildSpaceship userData.setColour is a function
+ok   buildSpaceship userData.setColour takes in-range and out-of-range values without throwing
+ok   buildSpaceship origin at its base (lowest point y = 0.0000)
+     buildSpaceship size 0.663 x 0.750 x 0.530
+ok   chest door swings out toward the camera for rotation.y > 0 (front edge z 0.009 -> 0.181)
+ok   chest door pivots on its left edge as you look at it (pivot x -0.103, leaf x -0.106..0.106)
+ok   chest socket local -y points into the body (-1.000)
+ok   paper plane at 0 is a sheet hanging from the fingers (y -0.300..0.000)
+ok   paper plane at 1 is a flat dart along z (0.162,0.050,0.280)
+ok   cable never goes through the floor (lowest 0.0000)
+ok   cable plug sits at the "to" end
+ok   rack setFilled(1) shows one battery
+ok   bill sheet tick hidden until stamped
+ok   confetti reuses its instance buffer

@@ -1,0 +1,24 @@
+<!-- Local check page for the Stash Bot models (stash-pet/models/). Build its script first:
+       npm i --no-save --ignore-scripts three@0.160.0 esbuild@0.24.0
+       node stash-pet/models/build-check.mjs
+     then open this file. ?view=grid|stages|hands|one (&model=ship), and any control by id. -->
+<!doctype html>
+<meta charset="utf-8">
+<title>Stash Bot models check</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b1220; color: #e2e8f0; font: 13px system-ui, sans-serif; overflow: hidden }
+  #c { position: absolute; left: 0; top: 0; width: calc(100% - 250px); height: 100%; display: block }
+  #labels div { position: absolute; padding: 2px 6px; border-radius: 6px; background: rgba(11, 18, 32, 0.6); pointer-events: none }
+  #panel { position: absolute; right: 0; top: 0; width: 250px; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 10px; background: #111c31 }
+  #panel label { display: block; margin: 0 0 8px }
+  #panel span { display: block; color: #94a3b8; margin-bottom: 2px }
+  #panel select, #panel input { width: 100% }
+  #panel button { margin: 6px 6px 0 0; padding: 6px 10px }
+  body.shot #panel { display: none } body.shot #c { width: 100% }
+</style>
+<canvas id="c"></canvas>
+<div id="labels"></div>
+<div id="panel"></div>
+<pre id="report" style="display:none;position:absolute;left:0;top:0;margin:0;padding:12px;width:calc(100% - 274px);height:100%;overflow:auto;box-sizing:border-box;background:#0b1220;color:#e2e8f0;font:12px Menlo,monospace"></pre>
+<script>if (new URLSearchParams(location.search).has('shot')) document.body.className = 'shot';</script>
+<script src="models/check.bundle.js"></script>
