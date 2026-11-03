@@ -7,15 +7,27 @@
 //      average and count include the owner's own rating, so showing them would be a
 //      misleading review claim. Individual review cards are fine, and js/reviews.js
 //      leaves the owner's own review out.
-//   3. Privacy notice section 13 (the website money check) exists and states its
-//      legal basis.
+//   3. Once the website money check is live, privacy notice section 13 exists and
+//      states its legal basis (see AUDIT_PAGE_LIVE below).
 //   4. js/reviews.js still excludes the owner's own review.
-//   5. The audit page tags its anonymous sign-up (web_money_check) and the privacy
-//      notice describes that session as a random ID stored on our servers.
+//   5. The audit page tags its anonymous sign-up (web_money_check) and, once the
+//      money check is live, the privacy notice describes that session as a random
+//      ID stored on our servers.
 import * as fs from 'fs';
 import * as path from 'path';
 
 const SITE = path.join(__dirname, '..', 'marketing-site');
+
+// audit.html is in this folder but is NOT on the live site: stashai.co.uk is deployed
+// by mirroring the live files, never by shipping this folder, and main's
+// privacy/index.html was made byte-identical to live (PR #205), which has no
+// section 13. So the two privacy-notice guards below stay skipped until the money
+// check ships. Set this to true in the same change that ships audit.html, and bring
+// section 13 back in the privacy notice with it (last present in 4375508d^, the
+// commit before the one that dropped it). Anything that publishes the audit page
+// without that section would collect anonymous sessions the notice does not disclose.
+const AUDIT_PAGE_LIVE = false;
+const itWhenAuditLive = AUDIT_PAGE_LIVE ? it : it.skip;
 
 const SKIP_DIRS = new Set(['node_modules', '.vercel']);
 const TEXT_EXTENSIONS = new Set(['.html', '.js', '.json', '.md']);
@@ -72,13 +84,13 @@ describe('marketing site content guards', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('privacy notice section 13 (website money check) states its legal basis', () => {
+  itWhenAuditLive('privacy notice section 13 (website money check) states its legal basis', () => {
     const privacy = read('privacy/index.html');
     expect(privacy).toContain('id="13-website-money-check"');
     expect(privacy).toContain('our legal basis');
   });
 
-  it('privacy notice explains the anonymous session as a random ID stored on our servers', () => {
+  itWhenAuditLive('privacy notice explains the anonymous session as a random ID stored on our servers', () => {
     expect(read('privacy/index.html')).toContain('a random ID stored on our servers');
   });
 
