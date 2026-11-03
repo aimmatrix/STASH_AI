@@ -3951,6 +3951,7 @@ function portWorld(out) {
 
 /* ---- flights: something thrown, dropped or handed over, in world space ---- */
 const flights = [];
+const flTo = new THREE.Vector3(), flPrev = new THREE.Vector3(); // a flight's own scratch (its target may come back in tmpS)
 function fly(obj, from, to, dur, o = {}) {
   scene.attach(obj); obj.visible = true;
   const f = { obj, from: from.clone(), to: typeof to === 'function' ? to : () => to, dur, t: 0, arc: o.arc ?? 0.3, spin: o.spin || 0, face: !!o.face, shrink: !!o.shrink, scale: o.scale ?? anim.scale, end: o.end };
@@ -3959,7 +3960,7 @@ function fly(obj, from, to, dur, o = {}) {
 function updateFlights(dt) {
   for (let i = flights.length - 1; i >= 0; i--) {
     const f = flights[i]; f.t = Math.min(1, f.t + dt / f.dur);
-    const k = f.t, to = f.to(), prev = tmpS.copy(f.obj.position);
+    const k = f.t, to = flTo.copy(f.to()), prev = flPrev.copy(f.obj.position);
     f.obj.position.lerpVectors(f.from, to, k); f.obj.position.y += Math.sin(k * Math.PI) * f.arc * anim.scale;
     f.obj.scale.setScalar(Math.max(0.001, f.scale * (f.shrink ? 1 - 0.85 * k * k : 1)));
     if (f.spin) { f.obj.rotation.x += f.spin * dt; f.obj.rotation.z += f.spin * 0.6 * dt; }
