@@ -10,7 +10,11 @@ const dir = new URL('../../supabase/migrations/', import.meta.url).pathname;
 const db = new PGlite();
 const id = (n) => `${String(n).repeat(8)}-${String(n).repeat(4)}-${String(n).repeat(4)}-${String(n).repeat(4)}-${String(n).repeat(12)}`;
 const [A, B, C, D, E, F, G, H, S] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(id);
+const J = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; // Pro, quiet for 7 days, never opened since (care cohort)
+const K = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; // Pro, 3 days quiet
+const Q = 'cccccccc-cccc-cccc-cccc-cccccccccccc'; // Pro, 3 days quiet, turned Stash Bot pushes off
 let failures = 0;
+let denied = false;
 const ok = (c, m) => { if (!c) { failures++; console.log('FAIL', m); } else console.log('ok  ', m); };
 
 await db.exec(`
@@ -21,16 +25,20 @@ create table auth.cfg (uid uuid);
 insert into auth.cfg values (null);
 create function auth.uid() returns uuid language sql stable as $$ select uid from auth.cfg $$;
 create table public.profiles (id uuid primary key, timezone text, monthly_budget numeric,
-  is_pro boolean, subscription_status text, subscription_current_period_end timestamptz, access_pro_until timestamptz);
+  is_pro boolean, subscription_status text, subscription_current_period_end timestamptz, access_pro_until timestamptz, language text);
+create table public.push_tokens (user_id uuid, token text);
+create table public.user_notification_prefs (user_id uuid primary key, notify_lifecycle boolean not null default true);
+create table public.lifecycle_messages (id uuid primary key default gen_random_uuid(), user_id uuid, touch_key text, channel text, sent_at timestamptz default now(), unique (user_id, touch_key, channel));
 create table public.transactions (id serial, user_id uuid, amount numeric, type text, category text, merchant text, description text,
   created_at timestamptz, recorded_at timestamptz, is_sample boolean, exclude_from_budget boolean);
 create table public.goal_contributions (id serial, contributor_id uuid, amount numeric, created_at timestamptz);
 create table public.referral_redemptions (referee_id uuid primary key, referrer_id uuid not null, redeemed_at timestamptz not null default now(), referee_reward_days int not null);
 grant usage on schema auth to authenticated; grant select on auth.cfg to authenticated;
-insert into auth.users select u, u || '@example.com' from unnest(array['${A}','${B}','${C}','${D}','${E}','${F}','${G}','${H}','${S}']::uuid[]) u;
+insert into auth.users select u, u || '@example.com' from unnest(array['${A}','${B}','${C}','${D}','${E}','${F}','${G}','${H}','${S}','${J}','${K}','${Q}']::uuid[]) u;
 insert into public.profiles (id, timezone, monthly_budget, is_pro, subscription_status, subscription_current_period_end)
   select u, 'Europe/London', 520, true, 'active', now() + interval '20 days'
-  from unnest(array['${A}','${B}','${C}','${D}','${E}','${F}','${H}','${S}']::uuid[]) u;
+  from unnest(array['${A}','${B}','${C}','${D}','${E}','${F}','${H}','${S}','${J}','${K}','${Q}']::uuid[]) u;
+insert into public.push_tokens select u, 'ExponentPushToken[' || u || ']' from unnest(array['${A}','${B}','${C}','${D}','${E}','${F}','${G}','${H}','${S}','${J}','${K}']::uuid[]) u;
 insert into public.profiles (id, timezone, monthly_budget, is_pro) values ('${G}', 'Europe/London', 520, false);
 `);
 const before = ['20261016120000_stash_pet.sql', '20261016140000_stash_pet_habits.sql', '20261016150000_stash_pet_founder.sql',
@@ -73,7 +81,7 @@ ok((await pet(A)).last_on_at !== null, 'A: seen on');
 await sync(B);
 await charged(B, '7 days');
 s = await sync(B);
-ok(s.dead === false && s.dying === true && s.can_use_spare === true && s.days_since_log === 7 && s.rescue_until, 'B: day 7 = dying, spare offered');
+ok(s.dead === false && s.dying === true && s.can_use_spare === true && s.days_since_log === 6 && s.rescue_until, 'B: day 7 = dying, spare offered; reads as day 6 so older apps never draw a gravestone');
 ok(s.lifecycle_events.some((e) => e.reason === 'dying'), 'B: a dying event, once');
 s = await sync(B);
 ok(s.dying === true && !s.lifecycle_events.some((e) => e.reason === 'dying'), 'B: still dying on a second sync, no second dying event');
@@ -157,9 +165,33 @@ await db.query(`update public.profiles set is_pro = true, subscription_status = 
 s = await sync(H);
 ok(s.dead === false && s.dying === false && s.switched_off === false && s.spares_left === 3, 'H: Pro again = fresh start, spare untouched');
 
+// ── care-push cohort (read-only; never runs sync) ─────────────────────────
+for (const u of [J, K, Q]) await sync(u);
+await charged(J, '7 days');
+await charged(K, '3 days');
+await charged(Q, '3 days');
+await db.query(`insert into public.push_tokens values ($1, 'tok-q')`, [Q]);
+await db.query(`insert into public.user_notification_prefs (user_id, notify_stash_bot) values ($1, false)`, [Q]);
+const cohort = new Map((await db.query(`select * from public.stash_bot_care_cohort()`)).rows.map((r) => [r.user_id, r]));
+ok((await pet(J)).dying_since === null && cohort.get(J)?.state === 'dying' && cohort.get(J)?.rescue_until, 'cohort: J is dying even though nobody has opened the app');
+ok(cohort.get(K)?.state === 'alive' && cohort.get(K)?.days_idle === 3, 'cohort: K is 3 days idle');
+ok(!cohort.has(Q), 'cohort: Q turned Stash Bot pushes off');
+ok(!cohort.has(G), 'cohort: a bot that was never on gets no warnings');
+ok(!cohort.has(C) && !cohort.has(F), 'cohort: dead bots get no warnings');
+ok(cohort.get(S)?.state === 'off' && cohort.get(S)?.days_idle === 0 && cohort.get(S)?.off_dies_at, 'cohort: S is switched off, day 0');
+ok(cohort.get(A)?.state === 'alive' && cohort.get(A)?.bot_name === 'Stash Bot', 'cohort: A is fine and unnamed');
+s = await sync(J);
+ok(s.dying === true && new Date(s.rescue_until).getTime() === new Date(cohort.get(J).rescue_until).getTime(), 'cohort and sync agree on when the 48 hours end');
+await db.query(`insert into public.lifecycle_messages (user_id, touch_key, channel) values ($1, 'stash_bot:low3:x', 'push')`, [K]);
+ok((await q1(`select pushed_today from public.stash_bot_care_cohort() where user_id = $1`, [K])).pushed_today === true, 'cohort: knows a bot push already went today');
+denied = false;
+try { await db.exec(`set role authenticated; select * from public.stash_bot_care_cohort()`); } catch { denied = true; }
+await db.exec('reset role');
+ok(denied, 'authenticated cannot read the care cohort');
+
 // Grants
 await db.exec(`set role authenticated`);
-let denied = false;
+denied = false;
 try { await db.query(`select public.stash_pet_off_since($1, now())`, [A]); } catch { denied = true; }
 await db.exec('reset role');
 ok(denied, 'authenticated cannot call the off_since helper directly');

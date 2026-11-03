@@ -90,6 +90,14 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/lifecycle-push/index.ts"
 
+# Stash Bot care pushes (battery low, spare battery window, switched off). Cron-bearer auth in
+# code like lifecycle-push, so the gateway JWT check must stay off. NOT deployed or scheduled yet
+# (needs 20261103120000_stash_bot_lifecycle.sql live first).
+[functions.stash-bot-care-push]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/stash-bot-care-push/index.ts"
+
 # ─── Remaining cron-secret functions ─────────────────────────────────────────
 # All of these authenticate via assertCronAuth (a plain secret as the Bearer
 # token, NOT a JWT), so verify_jwt MUST be false or the gateway 401s every

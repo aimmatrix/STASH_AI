@@ -291,6 +291,12 @@ async function routeLifecycleTarget(target: string): Promise<string> {
   if (target === 'log') {
     return openLogEntry();
   }
+  if (target === 'stash') {
+    // Stash Bot care push (out of battery): the bot page, where "Use spare battery" is.
+    // A lapsed viewer is sent back to Today by the page's own Pro gate.
+    pushRoute('/stash' as Href, 'stashai:///stash');
+    return 'stash';
+  }
   if (target === 'weekly') {
     // Signal the dashboard to open the weekly recap modal (same flag the local
     // weekly-summary tap uses), then land on home.

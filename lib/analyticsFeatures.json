@@ -404,6 +404,8 @@
     "stash_tapped": "stash_pet",
     "stash_battery_state": "stash_pet",
     "stash_shut_down": "stash_pet",
+    "stash_spare_used": "stash_pet",
+    "stash_spare_failed": "stash_pet",
     "stash_rebooted": "stash_pet",
     "stash_gym": "stash_pet",
     "stash_scene_error": "stash_pet",

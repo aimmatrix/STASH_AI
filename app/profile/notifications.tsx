@@ -99,6 +99,8 @@ export default function NotificationsScreen() {
     // toggles (and omitting them from upsert) so a missing migration cannot
     // break every other pref on this screen.
     const [nudgePrefsSupported, setNudgePrefsSupported] = useState(false);
+    // Stash Bot care pushes (stash_bot_lifecycle). null = this server has no such column yet, so no row.
+    const [notifyStashBot, setNotifyStashBot] = useState<boolean | null>(null);
     const [cardPrefsLoading, setCardPrefsLoading] = useState(false);
     const [cardPrefsError, setCardPrefsError] = useState<string | null>(null);
     const cardPrefsHydratedRef = useRef(false);
@@ -331,6 +333,39 @@ export default function NotificationsScreen() {
         nudgePrefsSupported,
         user?.id,
     ]);
+
+    // Kept apart from the shared prefs load/save above: an older server without
+    // notify_stash_bot must not break the other toggles, it just hides this one.
+    useEffect(() => {
+        if (!user?.id) { setNotifyStashBot(null); return; }
+        let cancelled = false;
+        void (async () => {
+            const { data, error } = await supabase
+                .from('user_notification_prefs')
+                .select('notify_stash_bot')
+                .eq('user_id', user.id)
+                .maybeSingle();
+            if (cancelled) return;
+            if (error) { setNotifyStashBot(null); return; }
+            setNotifyStashBot((data as { notify_stash_bot?: boolean | null } | null)?.notify_stash_bot ?? true);
+        })();
+        return () => { cancelled = true; };
+    }, [user?.id]);
+
+    const changeNotifyStashBot = useCallback((v: boolean) => {
+        if (!user?.id) return;
+        setNotifyStashBot(v);
+        Haptics.selectionAsync().catch(() => {});
+        void (async () => {
+            const { error } = await supabase
+                .from('user_notification_prefs')
+                .upsert({ user_id: user.id, notify_stash_bot: v }, { onConflict: 'user_id' });
+            if (error) {
+                setNotifyStashBot(!v);
+                setCardPrefsError('Could not save reminder settings. Try again.');
+            }
+        })();
+    }, [user?.id]);
 
     const toggleCardLeadChip = (value: CardLeadChipValue) => {
         setCardDueLeadDays((prev) => {
@@ -694,6 +729,27 @@ export default function NotificationsScreen() {
                         </>
                     ) : null}
                 </View>
+
+                {notifyStashBot !== null ? (
+                    <View style={[styles.card, { marginTop: 12 }]}>
+                        <View style={[styles.row, styles.rowLast]}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.rowLabel} translate={false}>Stash Bot</Text>
+                                <Text style={styles.rowHint}>When its battery is low or it’s switched off</Text>
+                            </View>
+                            <Switch
+                                value={notifyStashBot}
+                                onValueChange={changeNotifyStashBot}
+                                trackColor={{ false: '#333333', true: COLORS.emerald }}
+                                thumbColor={notifyStashBot ? '#FFFFFF' : '#666666'}
+                                accessible={true}
+                                accessibilityRole="switch"
+                                accessibilityLabel={translateUiString('Stash Bot alerts')}
+                                testID="notify-stash-bot"
+                            />
+                        </View>
+                    </View>
+                ) : null}
 
                 {cardPrefsError ? <Text style={styles.errorText}>{cardPrefsError}</Text> : null}
             </ScrollView>

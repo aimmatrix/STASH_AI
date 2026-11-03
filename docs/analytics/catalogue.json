@@ -3173,6 +3173,52 @@
       "since": 2,
       "status": "canonical"
     },
+    "stash_spare_failed": {
+      "decision": "Is the 48-hour spare window long enough (too_late) and does the tap work offline",
+      "evidence": "observed",
+      "fires_on": "Use spare battery came back without a rescue.",
+      "props": {
+        "reason": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "not_dying",
+            "too_late",
+            "no_spare",
+            "pro_required",
+            "shut_down",
+            "no_pet",
+            "unavailable",
+            "offline",
+            "signed_out",
+            "unknown"
+          ]
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_spare_used": {
+      "decision": "Does the spare battery save bots people come back to, or just delay the shutdown (stash_bot_lifecycle, 3 Nov 2026)",
+      "evidence": "observed",
+      "fires_on": "The server confirmed a spare battery went in (Use spare battery on a dying bot).",
+      "props": {
+        "spares_left": {
+          "max": 3,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "stash_tab_opened": {
       "decision": "Which parts of the pet screen get used",
       "evidence": "observed",
@@ -4064,6 +4110,26 @@
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "stash_shut_down",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "spares_left"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_spare_used",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "reason"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_spare_failed",
       "kind": "added",
       "removed_props": [],
       "schema": 2

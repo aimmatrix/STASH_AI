@@ -10,6 +10,14 @@
 // gone before Pro ended shows nothing, and so does a server without that function. The flat drawing, not the 3D scene: the dashboard keeps
 // no WebView (the mood card was removed on 22 Oct for taking a row for one line). Hidden
 // while the free-Pro "has ended" banner is showing: one Pro message at a time.
+//
+// stash_bot_lifecycle (owner rules 3 Nov 2026): a bot that had been on is SWITCHED OFF when
+// the trial or Pro ends, and shuts down for good 14 days later unless Pro comes back. The card
+// then says so plainly, with the date: "{name} is switched off" / "Shuts down for good on 17 Nov.
+// Pro switches it back on." For 7 days after that deadline it says the bot has shut down and
+// that Pro starts a NEW bot (never that paying brings the old one back). A bot that has never
+// been on (named at sign-up, no trial yet) keeps the old "asleep" card. An older server sends
+// none of this, so the card stays as it was.
 
 import { useFocusEffect } from '@react-navigation/native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
@@ -31,7 +39,23 @@ import { StashFlat } from '../stashPet/StashFlat';
 import { Text } from '../Text';
 import { useIsRtl } from '../onboarding/plan/ui/useIsRtl';
 
-interface Sleeper { name: string; look: StashLook }
+type SleepKind = 'asleep' | 'off' | 'gone';
+interface Sleeper { name: string; look: StashLook; kind: SleepKind; diesAt: string | null }
+
+const GONE_FOR_DAYS = 7; // how long Today keeps saying a switched-off bot has shut down
+
+function shortDate(iso: string): string {
+    return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+/** What the card shows for this bot, or null for nothing (exported for tests). */
+export function sleeperKind(pet: { dead: boolean; switchedOff?: boolean; offDiesAt?: string | null; diedReason?: string | null; diedAt?: string | null }, now = Date.now()): SleepKind | null {
+    if (pet.dead) {
+        if (pet.diedReason !== 'switched_off' || !pet.diedAt) return null;
+        return now - Date.parse(pet.diedAt) < GONE_FOR_DAYS * 86400000 ? 'gone' : null;
+    }
+    return pet.switchedOff && pet.offDiesAt ? 'off' : 'asleep';
+}
 
 const flagOnNow = () => isBotOnboardingEnabled();
 
@@ -60,13 +84,14 @@ export function StashBotAsleepCard() {
             if (!cached) return; // never named a bot on this phone: nothing to put to sleep
             const pet = await sleepStashPet();
             if (!alive) return;
-            // No answer (no bot, offline, server not ready) or a bot that is gone: no card.
-            if (!pet || pet.dead) { setSleeper(null); return; }
+            // No answer (no bot, offline, server not ready), or a bot that died of neglect: no card.
+            const kind = pet ? sleeperKind(pet) : null;
+            if (!pet || !kind) { setSleeper(null); return; }
             const name = pet.name ?? cached;
             if (pet.name) void rememberBotName(userId, pet.name);
             // Named before the server could keep names: give it the one this phone kept.
             else void setStashBotName(cached);
-            setSleeper({ name, look: pet.look });
+            setSleeper({ name, look: pet.look, kind, diesAt: pet.offDiesAt ?? null });
         })();
         return () => { alive = false; };
     }, [show, userId]));
@@ -75,21 +100,29 @@ export function StashBotAsleepCard() {
     // Today, it is the Pro message and the card stays out of sight. The bot is still put to
     // sleep above, so its 7-day clock stays stopped either way.
     if (!show || !sleeper || freeProEndedBanner) return null;
-    const title = fillTokens(translateUiString('{name} is asleep'), { '{name}': sleeper.name });
+    const name = { '{name}': sleeper.name };
+    const title = fillTokens(translateUiString(
+        sleeper.kind === 'off' ? '{name} is switched off' : sleeper.kind === 'gone' ? '{name} has shut down for good' : '{name} is asleep'), name);
+    const line = sleeper.kind === 'off' && sleeper.diesAt
+        ? fillTokens(translateUiString('Shuts down for good on {date}. Pro switches it back on.'), { '{date}': shortDate(sleeper.diesAt) })
+        : sleeper.kind === 'gone'
+            ? translateUiString('It was switched off for 14 days. Pro starts a new Stash Bot.')
+            : translateUiString('Pro wakes it up.');
+    const life = sleeper.kind === 'asleep' ? 'low' : 'dead';
     return (
         <Pressable
-            onPress={() => openPaywall('stash_bot_asleep')}
+            onPress={() => openPaywall(sleeper.kind === 'off' ? 'stash_bot_switched_off' : sleeper.kind === 'gone' ? 'stash_bot_shut_down' : 'stash_bot_asleep')}
             style={s.card}
             accessibilityRole="button"
-            accessibilityLabel={`${title}. ${translateUiString('Pro wakes it up.')}`}
+            accessibilityLabel={`${title}. ${line}`}
             testID="stash-bot-asleep-card"
         >
             <View style={s.bot} pointerEvents="none">
-                <StashFlat look={sleeper.look} status={{ stage: 'baby', life: 'low', mood: 'happy' }} size={64} />
+                <StashFlat look={sleeper.look} status={{ stage: 'baby', life, mood: 'happy' }} size={64} />
             </View>
             <View style={s.copy}>
                 <Text style={s.title} translate={false} maxFontSizeMultiplier={1.8}>{title}</Text>
-                <Text style={s.line} maxFontSizeMultiplier={1.8}>Pro wakes it up.</Text>
+                <Text style={s.line} translate={false} maxFontSizeMultiplier={1.8}>{line}</Text>
             </View>
             <Chevron size={20} color={textToken.muted} />
         </Pressable>

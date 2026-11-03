@@ -20,12 +20,14 @@ import {
     claimProDaily,
     fetchStashGoals,
     fetchStashPrices,
+    insertSpareBattery,
     rebootStashPet,
     saveStashLook,
     stashGym,
     type GymFailure,
     syncStashPet,
     type BuyFailure,
+    type SpareFailure,
     type StashPetError,
     type StashPetState,
 } from '../lib/stashPet/api';
@@ -187,7 +189,15 @@ export function useStashPet() {
         return r.value.pointsLost;
     }, [commit]);
 
-    return { state, previous, loading, error, refresh, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, goals, claimGoal, refreshGoals };
+    /** "Use spare battery" (stash_bot_lifecycle). Commits whatever the server says now, rescued or not. */
+    const insertSpare = useCallback(async (): Promise<{ ok: true } | { ok: false; reason: SpareFailure }> => {
+        const r = await insertSpareBattery();
+        if (r.ok) { commit({ ...r.state, earned: 0, events: [], created: false }); return { ok: true }; }
+        if (r.state) commit({ ...r.state, earned: 0, events: [], created: false });
+        return { ok: false, reason: r.reason };
+    }, [commit]);
+
+    return { state, previous, loading, error, refresh, buy, saveLook, reboot, gym, insertSpare, acknowledgeSize, priceOf, minStageOf, goals, claimGoal, refreshGoals };
 }
 
 /** The state with a goal payout added (the server already moved the balance; stash_pet_goals doesn't return it). */

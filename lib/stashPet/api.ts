@@ -58,7 +58,11 @@ export interface StashPetState {
     /** Spares this account has left, of 3. One per bot. */
     sparesLeft?: number;
     canUseSpare?: boolean;
+    /** This bot has already had its one spare. */
+    sparedThisLife?: boolean;
     diedReason?: 'battery' | 'switched_off' | null;
+    /** When it shut down (null while alive). */
+    diedAt?: string | null;
     /** What this sync changed in the bot's life (kept apart from payout events). */
     lifecycleEvents?: { reason: 'dying' | 'died'; cause?: 'battery' | 'switched_off' }[];
 }
@@ -119,7 +123,9 @@ export function parseState(raw: unknown): StashPetState | null {
         rescueUntil: isoOrNull(r.rescue_until),
         sparesLeft: typeof r.spares_left === 'number' ? Math.max(0, Math.min(3, r.spares_left)) : undefined,
         canUseSpare: r.can_use_spare === true && !dead,
+        sparedThisLife: r.spared_this_life === true,
         diedReason: r.died_reason === 'battery' || r.died_reason === 'switched_off' ? r.died_reason : null,
+        diedAt: isoOrNull(r.died_at),
         lifecycleEvents: Array.isArray(r.lifecycle_events)
             ? (r.lifecycle_events as unknown[])
                 .map((e) => (e && typeof e === 'object' ? (e as Record<string, unknown>) : null))

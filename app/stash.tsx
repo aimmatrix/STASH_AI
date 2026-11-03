@@ -102,7 +102,28 @@ const WOKE_KEY = 'stash_pet_woke_at_v1'; // when the user last woke Stash Bot at
 const t = (s: string, vars?: Record<string, string>) => (vars ? fillTokens(translateUiString(s), vars) : translateUiString(s));
 const pts = (n: number) => n.toLocaleString('en-GB');
 
-function moodLine(s: { life: string; loggedToday: boolean; daysSinceLog: number }): { tag: string; text: string; tone: 'ok' | 'warn' | 'bad' } {
+type MoodInput = { life: string; loggedToday: boolean; daysSinceLog: number; dying?: boolean; rescueUntil?: string | null; sparesLeft?: number; sparedThisLife?: boolean };
+
+/** When the rescue window closes, in the person's own words ("tomorrow at 00:00", "Thu 5 Nov at 00:00"). */
+function rescueTime(iso: string | null | undefined): string {
+    if (!iso) return t('within 48 hours');
+    const d = new Date(iso);
+    const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const day = new Date(); day.setHours(0, 0, 0, 0);
+    const that = new Date(d); that.setHours(0, 0, 0, 0);
+    const diff = Math.round((that.getTime() - day.getTime()) / 86400000);
+    if (diff === 0) return fillTokens(t('today at {time}'), { '{time}': time });
+    if (diff === 1) return fillTokens(t('tomorrow at {time}'), { '{time}': time });
+    return fillTokens(t('{day} at {time}'), { '{day}': d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }), '{time}': time });
+}
+
+function moodLine(s: MoodInput, name: string): { tag: string; text: string; tone: 'ok' | 'warn' | 'bad' } {
+    // stash_bot_lifecycle: day 7 with a spare = out of battery, not gone. Only a newer server sends dying.
+    if (s.dying) return { tag: t('Out of battery'), text: fillTokens(t('{name} ran out of battery. Use a spare by {time}, or it shuts down for good.'), { '{name}': name, '{time}': rescueTime(s.rescueUntil) }), tone: 'bad' };
+    // A spare still waiting for this bot changes what day 7 means. An older server sends no spare count.
+    const spareWaiting = typeof s.sparesLeft === 'number' && s.sparesLeft > 0 && !s.sparedThisLife;
+    if (spareWaiting && s.life === 'critical') return { tag: t('Last warning'), text: fillTokens(t('Log today, or {name} runs out of battery tomorrow.'), { '{name}': name }), tone: 'bad' };
+    if (spareWaiting && s.life === 'glitch') return { tag: t('Glitching'), text: fillTokens(t('{n} days without a log. At 7 days {name} runs out of battery.'), { '{n}': String(s.daysSinceLog), '{name}': name }), tone: 'warn' };
     if (s.life === 'dead') return { tag: t('Shut down'), text: t('Nothing was logged for 7 days, so Stash Bot ran out of battery.'), tone: 'bad' };
     if (s.life === 'critical') return { tag: t('Last warning'), text: t('Log today or Stash Bot dies tomorrow. If it dies, it’s gone for good.'), tone: 'bad' };
     if (s.life === 'glitch') return { tag: t('Glitching'), text: t('{n} days without a log. At 7 days Stash Bot dies for good.', { '{n}': String(s.daysSinceLog) }), tone: 'warn' };
@@ -161,11 +182,12 @@ function StashScreenContent() {
     const { width, height } = useWindowDimensions();
     // An unfolded foldable or an iPad: Stash Bot gets the left half, the tabs the right half.
     const wide = useWideLayout();
-    const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh, goals, claimGoal, refreshGoals } = useStashPet();
+    const { state, previous, loading, error, buy, saveLook, reboot, gym, insertSpare, acknowledgeSize, priceOf, minStageOf, refresh, goals, claimGoal, refreshGoals } = useStashPet();
     const { viewerIsPro, openPaywall } = useProStatus();
     const isPro = viewerIsPro || STASH_PET_DEMO;
     // The name given at sign-up (botOnboarding); "Stash Bot" for a bot never named.
     const botName = useBotName(state?.name);
+    const botLabel = botName ?? 'Stash Bot'; // for lines that say its name
     const scene = useRef<StashSceneHandle>(null);
     const [tab, setTab] = useState<Tab>('today');
     const [cat, setCat] = useState<Cat>('hat');
@@ -409,6 +431,28 @@ function StashScreenContent() {
         );
     }, [state, busy, reboot, showToast]);
 
+    // ── "Use spare battery" (stash_bot_lifecycle): one tap, no gesture needed ─────────
+    const onUseSpare = useCallback(() => {
+        if (!state?.dying || busy) return;
+        void (async () => {
+            setBusy(true);
+            const r = await insertSpare();
+            setBusy(false);
+            if (r.ok) {
+                track('stash_spare_used', { spares_left: Math.max(0, (state.sparesLeft ?? 1) - 1) });
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                scene.current?.fx('surprise');
+                setTimeout(() => scene.current?.fx('cheer'), 900);
+                showToast(fillTokens(t('{name} is back on, fully charged.'), { '{name}': botLabel }));
+                return;
+            }
+            track('stash_spare_failed', { reason: r.reason });
+            showToast(r.reason === 'too_late' ? t('Too late: the time to use a spare ran out.')
+                : r.reason === 'offline' ? t('No connection. Your spare is still there, so try again.')
+                : t('That didn’t work. Please try again.'));
+        })();
+    }, [state, busy, insertSpare, showToast, botLabel]);
+
     const newWorkoutRules = habits?.gymEffort !== undefined;
     const sessionsToday = habits?.gymSessionsToday ?? (habits?.gymToday ? 1 : 0);
     const gymCost = sessionsToday > 0 ? 0 : GYM_COST;
@@ -535,7 +579,7 @@ function StashScreenContent() {
         : Math.max(300, Math.min(height * 0.44, width * 1.1));
     // A moment (a cheer) wins, then how Stash Bot feels about you, then your habits.
     const status = { stage, life, mood: dead ? 'happy' as const : mood !== 'happy' ? mood : botMood !== 'happy' ? botMood : moodFromHabits(habits) };
-    const battLine = state ? moodLine(state) : null;
+    const battLine = state ? moodLine(state, botLabel) : null;
     const topHabit = lines[0];
     const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash Bot is asleep. Tap it to wake it up.'), tone: 'ok' as const } : battLine;
     const grow = state ? nextStage(state.lifetime) : null;
@@ -554,7 +598,7 @@ function StashScreenContent() {
     const tomb = bot.tomb;
     // The bubble: a quick line of its own (dizzy, "Stop!") wins for a moment over its last line.
     const sayText = quickSay && (!bot.say || bot.say.at < quickSay.at) ? quickSay.text : bot.say?.text ?? null;
-    const tombName = tomb && tomb.lifeNo > 1 ? `Stash Bot ${roman(tomb.lifeNo)}` : 'Stash Bot';
+    const tombName = tomb && tomb.lifeNo > 1 ? `${botLabel} ${roman(tomb.lifeNo)}` : botLabel;
     const tombDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     const tombScene = tomb ? { name: tombName, dates: `${tombDate(tomb.bornAt)} – ${tombDate(tomb.diedAt)}`, epitaph: tomb.epitaph } : null;
 
@@ -663,6 +707,7 @@ function StashScreenContent() {
     // ── the one primary action ──────────────────────────────────────────────────
     let primary: { label: string; onPress: () => void; disabled?: boolean; tone?: 'light' } | null = null;
     if (state && dead) primary = { label: t('Start a new Stash Bot'), onPress: onReboot, tone: 'light' };
+    else if (state?.dying && state.canUseSpare) primary = { label: t('Use spare battery'), onPress: onUseSpare, disabled: busy };
     else if (state && pendingItem) {
         const price = priceOf(itemKey(pendingItem));
         primary = state.balance >= price
@@ -828,7 +873,10 @@ function StashScreenContent() {
                                 ))}
                             </View>
                         ) : null}
-                        <Text style={styles.rowNote} translate={false}>{t('Nothing was logged for 7 days. A Stash Bot can’t be brought back. The next one starts from scratch, with a new personality.')}</Text>
+                        <Text style={styles.rowNote} translate={false}>{state.diedReason === 'switched_off'
+                            ? t('It was switched off for 14 days after Pro ended. A Stash Bot can’t be brought back. The next one starts from scratch, with a new personality.')
+                            : t('Nothing was logged for 7 days. A Stash Bot can’t be brought back. The next one starts from scratch, with a new personality.')}</Text>
+                        {state.sparesLeft === 0 ? <Text style={styles.rowNote} translate={false}>{t('All 3 spare batteries on this account are used, so from now on a shutdown is always final.')}</Text> : null}
                     </ScrollView>
                 ) : (
                     <>
@@ -859,6 +907,23 @@ function StashScreenContent() {
                                         <View style={styles.statusRow} accessible accessibilityLabel={`${fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}. ${ml.text}`}>
                                             <Battery level={batteryLevel(life, state.daysSinceLog)} />
                                             <Text style={[styles.statusText, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false}>{ml.text}</Text>
+                                        </View>
+                                    ) : null}
+                                    {state.dying && state.canUseSpare ? (
+                                        // Before the tap: what a spare does, how many are left, and what happens after the last one.
+                                        <View style={styles.card} testID="stash-spare-card">
+                                            <Text style={styles.cardHead} translate={false} accessibilityRole="header">{t('Spare batteries')}</Text>
+                                            <View style={[styles.infoRow, styles.divider]}>
+                                                <Text style={styles.infoLabel} translate={false}>{t('Left on this account')}</Text>
+                                                <Text style={styles.infoValue} translate={false}>{fillTokens(t('{n} of 3'), { '{n}': String(state.sparesLeft ?? 0) })}</Text>
+                                            </View>
+                                            <View style={[styles.infoRow, styles.divider]}>
+                                                <Text style={styles.infoLabel} translate={false}>{t('Use it by')}</Text>
+                                                <Text style={styles.infoValue} translate={false}>{rescueTime(state.rescueUntil)}</Text>
+                                            </View>
+                                            <Text style={[styles.rowNote, { paddingHorizontal: 16, paddingVertical: 12 }]} translate={false}>
+                                                {fillTokens(t('A spare brings {name} back fully charged, with its Stash Bucks, clothes and memories. Each Stash Bot can be saved once. After 3 spares, every shutdown is final.'), { '{name}': botLabel })}
+                                            </Text>
                                         </View>
                                     ) : null}
                                     {night && !asleep ? (

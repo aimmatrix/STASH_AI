@@ -101,3 +101,48 @@ it('stays out of sight while "Your free Pro has ended" is showing, but still put
     await new Promise((r) => setTimeout(r, 20));
     expect(ui.queryByTestId('stash-bot-asleep-card')).toBeNull();
 });
+
+describe('stash_bot_lifecycle: switched off and shut down', () => {
+    const inDays = (n: number) => new Date(Date.now() + n * 86400000).toISOString();
+
+    it('a switched-off bot says when it shuts down for good, and opens Pro', async () => {
+        await rememberBotName('u1', 'Pip');
+        const diesAt = inDays(11);
+        mockSleep.mockResolvedValue(pet({ switchedOff: true, offDiesAt: diesAt }));
+        const ui = render(<StashBotAsleepCard />);
+        await waitFor(() => expect(ui.getByText('Pip is switched off')).toBeTruthy());
+        const date = new Date(diesAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+        expect(ui.getByText(`Shuts down for good on ${date}. Pro switches it back on.`)).toBeTruthy();
+        fireEvent.press(ui.getByTestId('stash-bot-asleep-card'));
+        expect(mockOpenPaywall).toHaveBeenCalledWith('stash_bot_switched_off');
+    });
+
+    it('after 14 days off it says the bot has gone and that Pro starts a NEW one', async () => {
+        await rememberBotName('u1', 'Pip');
+        mockSleep.mockResolvedValue(pet({ dead: true, diedReason: 'switched_off', diedAt: inDays(-2) }));
+        const ui = render(<StashBotAsleepCard />);
+        await waitFor(() => expect(ui.getByText('Pip has shut down for good')).toBeTruthy());
+        expect(ui.getByText('It was switched off for 14 days. Pro starts a new Stash Bot.')).toBeTruthy();
+        expect(ui.queryByText(/back on/)).toBeNull();
+    });
+
+    it('stops mentioning a shut-down bot after a week, and never shows one that died of neglect', async () => {
+        await rememberBotName('u1', 'Pip');
+        mockSleep.mockResolvedValue(pet({ dead: true, diedReason: 'switched_off', diedAt: inDays(-8) }));
+        const old = render(<StashBotAsleepCard />);
+        await waitFor(() => expect(mockSleep).toHaveBeenCalled());
+        expect(old.queryByTestId('stash-bot-asleep-card')).toBeNull();
+        old.unmount();
+        mockSleep.mockResolvedValue(pet({ dead: true, diedReason: 'battery', diedAt: inDays(-1) }));
+        const neglect = render(<StashBotAsleepCard />);
+        await waitFor(() => expect(mockSleep).toHaveBeenCalledTimes(2));
+        expect(neglect.queryByTestId('stash-bot-asleep-card')).toBeNull();
+    });
+
+    it('a bot that has never been on keeps the asleep card', async () => {
+        await rememberBotName('u1', 'Pip');
+        mockSleep.mockResolvedValue(pet({ switchedOff: false, offDiesAt: null }));
+        const ui = render(<StashBotAsleepCard />);
+        await waitFor(() => expect(ui.getByText('Pip is asleep')).toBeTruthy());
+    });
+});

@@ -21,14 +21,16 @@
 --      apply time, so nobody's 14-day off clock starts before this migration. The one
 --      bot that is asleep at apply time starts its 14 days now.
 --
--- Additive: five columns, one helper, one RPC, one ledger reason; four functions replaced.
--- Today's app ignores the new state keys. Dying bots read as dead=false, days_since_log=7.
+-- Additive: five columns (+ user_notification_prefs.notify_stash_bot), one helper, one RPC, the care-push
+-- cohort function, one ledger reason; four functions replaced.
+-- Today's app ignores the new state keys. Dying bots read as dead=false, days_since_log=6 (critical, not the gravestone).
 --
 -- Rollback:
 --   re-run stash_pet_state, stash_pet_sync, stash_pet_sleep, stash_pet_reboot from
 --   20261027120000_stash_bot_name_and_sleep.sql / pg_proc as of 3 Nov 2026 (bodies below minus
 --   the "-- lifecycle" lines); drop function public.stash_pet_use_spare(), public.stash_pet_off_since(uuid, timestamptz);
 --   restore the ledger reason check without 'spare_battery' (20261019160000_stash_pet_goals.sql);
+--   drop function public.stash_bot_care_cohort(); alter table public.user_notification_prefs drop column notify_stash_bot;
 --   alter table public.stash_pets drop column last_on_at, drop column dying_since,
 --     drop column spares_used, drop column spared_this_life, drop column died_reason;
 
@@ -90,7 +92,9 @@ begin
   v_off := v_pet.asleep_since is not null and v_pet.died_at is null and v_pet.last_on_at is not null;                -- lifecycle
   v_dying := v_pet.dying_since is not null and v_pet.died_at is null and v_pet.asleep_since is null
              and now() < v_pet.dying_since + interval '48 hours';                                                     -- lifecycle
-  if v_dying then v_days := 7; end if;                                                                                -- lifecycle
+  -- lifecycle: a dying bot reads as day 6 ('critical'), never 7: every app before this one draws 7 as the gravestone
+  -- and offers a reboot, for a bot that can still be saved. The 'dying' key tells newer apps the truth.
+  if v_dying then v_days := 6; end if;                                                                                -- lifecycle
   return jsonb_build_object(
     'balance', v_pet.balance,
     'lifetime', v_pet.lifetime,
@@ -422,5 +426,107 @@ $$;
 
 revoke all on function public.stash_pet_off_since(uuid, timestamptz), public.stash_pet_use_spare() from public, anon;
 grant execute on function public.stash_pet_use_spare() to authenticated;
+
+-- ── care pushes: who is due a warning (supabase/functions/stash-bot-care-push) ──
+-- Opt-out on the row-RLS prefs table (default on). The toggle is "Stash Bot" in Profile → Notifications.
+alter table public.user_notification_prefs add column if not exists notify_stash_bot boolean not null default true;
+
+-- One row per bot that may need a warning, READ-ONLY: it never runs stash_pet_sync. The battery
+-- clock below is the same walk stash_pet_sync does (a 7-day gap between logs = day 7), so a bot
+-- nobody has opened is still seen as dying. Only bots with a push token and the pref on. Uses now()
+-- (stash_pet_off_since does too), so call it at the real time.
+--   state 'alive'  days_idle = local days since the last charge, ref_date = that charge day
+--   state 'dying'  day 7 with a spare waiting, inside the 48 hours; ref_date = day 7, rescue_until set
+--   state 'off'    switched off (had been on, not Pro); days_idle = local days since it went off,
+--                  ref_date = the day it went off, off_dies_at set
+-- A dead bot, a bot past its window, a bot that has never been on and an off bot past day 14 are left out.
+create or replace function public.stash_bot_care_cohort()
+returns table (
+  user_id uuid, bot_name text, language text, tz text, local_hour integer, local_today date,
+  state text, days_idle integer, ref_date date, rescue_until timestamptz, off_dies_at timestamptz,
+  spare_waiting boolean, pushed_today boolean
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  r public.stash_pets;
+  v_tz text;
+  v_today date;
+  v_charge date;
+  v_dead_on date;
+  v_day date;
+  v_off timestamptz;
+  v_dying timestamptz;
+begin
+  for r in
+    select p.* from public.stash_pets p
+    where p.died_at is null
+      and exists (select 1 from public.push_tokens t where t.user_id = p.user_id)
+      and coalesce((select n.notify_stash_bot from public.user_notification_prefs n where n.user_id = p.user_id), true)
+  loop
+    v_tz := public.stash_pet_tz(r.user_id);
+    v_today := (now() at time zone v_tz)::date;
+    user_id := r.user_id;
+    bot_name := coalesce(r.name, 'Stash Bot');
+    language := (select pr.language from public.profiles pr where pr.id = r.user_id);
+    tz := v_tz;
+    local_hour := extract(hour from (now() at time zone v_tz))::integer;
+    local_today := v_today;
+    spare_waiting := not r.spared_this_life and r.spares_used < 3;
+    pushed_today := exists (
+      select 1 from public.lifecycle_messages m
+      where m.user_id = r.user_id and m.channel = 'push' and m.touch_key like 'stash_bot:%'
+        and (m.sent_at at time zone v_tz)::date = v_today);
+    rescue_until := null;
+    off_dies_at := null;
+
+    if not public.stash_pet_is_pro(r.user_id) then
+      if r.last_on_at is null then continue; end if;   -- never been on: it only waits
+      v_off := coalesce(r.asleep_since, public.stash_pet_off_since(r.user_id, r.last_on_at));
+      if now() >= v_off + interval '14 days' then continue; end if;
+      state := 'off';
+      ref_date := (v_off at time zone v_tz)::date;
+      days_idle := v_today - ref_date;
+      off_dies_at := v_off + interval '14 days';
+      return next;
+      continue;
+    end if;
+
+    v_charge := (r.last_charged_at at time zone v_tz)::date;
+    v_dead_on := null;
+    for v_day in
+      select distinct (coalesce(t.recorded_at, t.created_at) at time zone v_tz)::date
+      from public.transactions t
+      where t.user_id = r.user_id and coalesce(t.is_sample, false) = false
+        and coalesce(t.recorded_at, t.created_at) > r.last_charged_at
+      order by 1
+    loop
+      if v_day - v_charge >= 7 then v_dead_on := v_charge + 7; exit; end if;
+      v_charge := v_day;
+    end loop;
+    if v_dead_on is null and v_today - v_charge >= 7 then v_dead_on := v_charge + 7; end if;
+
+    if v_dead_on is not null then
+      if not spare_waiting then continue; end if;      -- no spare: it died on day 7, nothing to warn about
+      v_dying := coalesce(r.dying_since, v_dead_on::timestamp at time zone v_tz);
+      if now() >= v_dying + interval '48 hours' then continue; end if;
+      state := 'dying';
+      days_idle := 7;
+      ref_date := v_dead_on;
+      rescue_until := v_dying + interval '48 hours';
+    else
+      state := 'alive';
+      days_idle := v_today - v_charge;
+      ref_date := v_charge;
+    end if;
+    return next;
+  end loop;
+end;
+$$;
+revoke all on function public.stash_bot_care_cohort() from public, anon, authenticated;
+grant execute on function public.stash_bot_care_cohort() to service_role;
 
 commit;
