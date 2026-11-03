@@ -995,6 +995,7 @@
             "statement_import_offer",
             "statement_switch",
             "stash_pet",
+            "runway",
             "first_use",
             "unknown"
           ]
@@ -1342,6 +1343,7 @@
             "statement_import_offer",
             "statement_switch",
             "stash_pet",
+            "runway",
             "first_use",
             "unknown"
           ]
@@ -4779,6 +4781,7 @@
         "statement_import_offer",
         "statement_switch",
         "stash_pet",
+        "runway",
         "first_use",
         "unknown"
       ]

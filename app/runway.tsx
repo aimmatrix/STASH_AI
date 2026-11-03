@@ -1,24 +1,30 @@
 // app/runway.tsx — the deep view behind the "Making it last" dashboard widget.
 //
-// Day-by-day strip, the running numbers, top-ups, and the two destructive-ish
-// controls (move the end date, stop tracking). Past runways sit at the bottom
-// behind a Pro gate: CREATING runways is free forever — that's the acquisition
-// hook — but the history and leak analysis are the Pro upsell.
+// One number (what is left to spend today), one sentence that says whether the
+// money lasts, the day-of-total bar, the last 14 days of spending, then rows
+// that open the detail: how Money left adds up, Money in, the end date and Past
+// runways. "Log a spend" is the one filled button, pinned at the bottom; "Stop
+// tracking" is a quiet link under it. Design: the "Runway screen" canvas
+// (2026-11-02), held to docs/design/PRINCIPLES.md.
+//
+// Past runways stay a Pro gate: CREATING runways is free forever — that's the
+// acquisition hook — but the history and leak analysis are the Pro upsell.
 
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack, useRouter, useLocalSearchParams, useFocusEffect, type Href } from 'expo-router';
-import { ArrowLeft, Timer } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight, Lock, Timer } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, InteractionManager, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
-import { ProGate } from '../components/ProGate';
+import RunwayDetailSheet, { type RunwayDetailMode } from '../components/RunwayDetailSheet';
 import RunwayFinaleModal from '../components/RunwayFinaleModal';
 import RunwaySetupSheet, { type RunwaySetupResult } from '../components/RunwaySetupSheet';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useTranslation } from '../context/LanguageContext';
+import { useProStatus } from '../context/ProStatusContext';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import { useRunway } from '../hooks/useRunway';
 import { Analytics } from '../lib/analytics';
@@ -29,39 +35,51 @@ import {
     fillTemplate,
     normalizeTopups,
     parseRunwayDate,
+    recentSpendBars,
+    runwayTone,
     startOfLocalDay,
     totalRunwayDays,
     type RunwayDayBar,
     type RunwayRecord,
 } from '../lib/runway';
+// Generic sources already translated app-wide ('{amount} a day', the funding
+// gap link) go through translateUiString: one translation per English source.
+import { translateUiString } from '../lib/i18n/translationStore';
+import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { fetchRunwayHistory } from '../lib/runwayStore';
 
 const COLORS = {
-    bg: '#0B1120',
-    surface: '#111827',
-    surfaceAlt: '#1F2937',
-    border: 'rgba(16,185,129,0.22)',
+    bg: '#111827',
+    surface: '#1F2937',
+    line: '#374151',
     text: '#F9FAFB',
+    textSoft: '#D1D5DB',
     textMuted: '#9CA3AF',
     emerald: '#10B981',
+    emeraldText: '#34D399',
+    onEmerald: '#052E21',
     amber: '#F59E0B',
-    danger: '#EF4444',
+    amberText: '#FBBF24',
+    danger: '#F87171',
 };
 
-const BAR_MAX_HEIGHT = 64;
+const CHART_DAYS = 14;
+const CHART_HEIGHT = 104;
 
 export default function RunwayScreen() {
     const { t, language } = useTranslation();
-    const formatDay = (value: string) => formatRunwayDay(value, language);
+    const formatDay = useCallback((value: string) => formatRunwayDay(value, language), [language]);
     const router = useRouter();
     const params = useLocalSearchParams<{ amount?: string; setup?: string }>();
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
+    const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
     const { incomeMode } = useIncomeMode();
     const runway = useRunway(user?.id ?? null, currencyCode);
     const { state, loading, finale } = runway;
 
     const [showPicker, setShowPicker] = useState(false);
+    const [sheet, setSheet] = useState<RunwayDetailMode | null>(null);
     const wantsSetupOnOpen = params.setup === '1' || !!params.amount;
     const [setupOpen, setSetupOpen] = useState(false);
     // A deep-linked setup opens AFTER the push transition settles. A transparent
@@ -91,51 +109,57 @@ export default function RunwayScreen() {
     );
 
     // Derived from the SAME rows the headline used (useRunway.transactions), so
-    // the strip and the big number can never tell different stories.
+    // the chart and the big number can never tell different stories.
     const strip: RunwayDayBar[] = useMemo(
         () => (state ? dailySpendStrip(state.runway, runway.transactions) : []),
         [state, runway.transactions],
     );
+    const recent = useMemo(() => recentSpendBars(strip, CHART_DAYS), [strip]);
 
-    const coachCard = useMemo(() => {
+    const tone = state ? runwayTone(state) : 'good';
+    const toneColor = tone === 'danger' ? COLORS.danger : tone === 'warn' ? COLORS.amber : COLORS.emerald;
+    const toneText = tone === 'danger' ? COLORS.danger : tone === 'warn' ? COLORS.amberText : COLORS.emeraldText;
+
+    const headline = useMemo(() => {
         if (!state) return null;
-        if (state.isBust) {
-            return {
-                tone: 'danger' as const,
-                title: t('runway_coach_bust_title'),
-                body: t('runway_coach_bust_body'),
-            };
+        const date = formatDay(state.runway.end_date);
+        const gap = money(Math.abs(state.paceDelta));
+        let sentence: string;
+        let status: string | null;
+        if (tone === 'danger') {
+            sentence = t('runway_coach_bust_body');
+            status = t('runway_bust_title');
+        } else if (tone === 'unlogged') {
+            sentence = t('runway_pace_unlogged');
+            status = null;
+        } else if (tone === 'warn') {
+            sentence = state.dailyAllowance > 0
+                ? fillTemplate(t('runway_hero_behind'), { amount: gap, daily: money(state.dailyAllowance), date })
+                : fillTemplate(t('runway_hero_none_left'), { date });
+            status = fillTemplate(t('runway_status_behind'), { amount: gap });
+        } else {
+            sentence = fillTemplate(t('runway_hero_lasts'), { date });
+            status = state.pace === 'ahead'
+                ? fillTemplate(t('runway_status_ahead'), { amount: gap })
+                : t('runway_pace_on_track');
         }
-        if (!state.hasLoggedToday && state.spentToday === 0) {
-            return {
-                tone: 'muted' as const,
-                title: t('runway_coach_unlogged_title'),
-                body: t('runway_coach_unlogged_body'),
-            };
-        }
-        if (state.pace === 'ahead') {
-            return {
-                tone: 'good' as const,
-                title: fillTemplate(t('runway_coach_ahead_title'), { amount: money(state.paceDelta) }),
-                body: fillTemplate(t('runway_coach_ahead_body'), { today: money(state.todaySafeToSpend) }),
-            };
-        }
-        if (state.pace === 'behind') {
-            return {
-                tone: 'warn' as const,
-                title: fillTemplate(t('runway_coach_behind_title'), { amount: money(Math.abs(state.paceDelta)) }),
-                body: fillTemplate(
-                    t(state.todaySafeToSpend > 0 ? 'runway_coach_behind_body_room' : 'runway_coach_behind_body_full'),
-                    { today: money(state.todaySafeToSpend), tomorrow: money(state.tomorrowAllowance) },
-                ),
-            };
-        }
-        return {
-            tone: 'good' as const,
-            title: t('runway_coach_on_track_title'),
-            body: fillTemplate(t('runway_coach_on_track_body'), { tomorrow: money(state.tomorrowAllowance) }),
-        };
-    }, [state, money, t]);
+        return { sentence, status };
+    }, [state, tone, money, formatDay, t]);
+
+    const chart = useMemo(() => {
+        if (recent.length < 2) return null;
+        const reference = Math.max(recent[recent.length - 1].linearDaily, 0.01);
+        const half = CHART_HEIGHT / 2;
+        const bars = recent.map(bar => ({
+            bar,
+            height: bar.spent <= 0 ? 4 : Math.max(6, Math.round(Math.min(2, bar.spent / reference) * half)),
+            label: formatWeekday(bar.date, language),
+        }));
+        // Leading empty slots keep the bars a steady width in the first two weeks.
+        const blanks = Math.max(0, CHART_DAYS - bars.length);
+        const overCount = recent.filter(bar => bar.over).length;
+        return { reference, bars, blanks, overCount };
+    }, [recent, language]);
 
     const handleAbandon = useCallback(() => {
         Alert.alert(
@@ -171,20 +195,242 @@ export default function RunwayScreen() {
         return true;
     }, [runway, currencyCode, incomeMode]);
 
+    // The expense form is root-mounted on Home: go back to the tabs (never a
+    // second copy of them), then ask it to open — same hand-off as app/stash.tsx.
+    const handleLogSpend = useCallback(() => {
+        router.navigate('/(tabs)' as Href);
+        setTimeout(() => requestQuickExpenseOpen({ entry: 'home', entryPoint: 'runway' }), 350);
+    }, [router]);
+
+    const handlePastRunways = useCallback(() => {
+        if (viewerIsPro) setSheet('history');
+        else if (!proStatusLoading) openPaywall('runwayHistory');
+    }, [viewerIsPro, proStatusLoading, openPaywall]);
+
+    const handleEditBills = useCallback(() => {
+        setSheet(null);
+        router.push('/money-plan' as Href);
+    }, [router]);
+
     const header = (
         // Every pushed screen renders its OWN back button.
         <View style={styles.header}>
             <Pressable
                 onPress={() => router.back()}
-                hitSlop={12}
+                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={t('cancel')}
                 style={styles.backBtn}
             >
-                <ArrowLeft size={22} color={COLORS.text} />
+                <ArrowLeft size={20} color={COLORS.text} />
             </Pressable>
-            <Text style={styles.headerTitle}>{t('runway_detail_title')}</Text>
-            <View style={styles.backBtn} />
+            <Text style={styles.headerTitle}>{t('runway_setup_title')}</Text>
+            <View style={styles.headerSpacer} />
+        </View>
+    );
+
+    const moneyIn = state ? Math.max(0, state.available - (Number(state.runway.starting_amount) || 0)) : 0;
+    const hasTopups = state ? normalizeTopups(state.runway.topups).length > 0 : false;
+    const dayProgress = state && state.totalDays > 0 ? Math.min(1, state.dayIndex / state.totalDays) : 0;
+
+    let body: React.ReactNode;
+    if (runway.error) {
+        body = (
+            <View style={styles.messageBlock}>
+                <Text style={styles.messageText}>{runway.error}</Text>
+                <Pressable style={styles.retryBtn} accessibilityRole="button" onPress={() => void runway.refresh()}>
+                    <Text style={styles.retryText}>{t('runway_error_retry')}</Text>
+                </Pressable>
+            </View>
+        );
+    } else if (loading && !state) {
+        body = <ActivityIndicator style={styles.loader} color={COLORS.emerald} />;
+    } else if (!state) {
+        body = (
+            <View style={styles.empty}>
+                <View style={styles.emptyIcon}>
+                    <Timer size={32} color={COLORS.emerald} />
+                </View>
+                <Text style={styles.emptyTitle}>{t('runway_empty_title')}</Text>
+                <Text style={styles.emptyBody}>{t('runway_empty_body')}</Text>
+            </View>
+        );
+    } else {
+        body = (
+            <>
+                {/* ── The number ─────────────────────────────────────────── */}
+                <View style={styles.hero}>
+                    <Text style={styles.heroLabel}>{t('runway_hero_label')}</Text>
+                    <Text
+                        style={[styles.heroNumber, { color: tone === 'warn' ? COLORS.amberText : tone === 'danger' ? COLORS.danger : COLORS.emerald }]}
+                        translate={false}
+                        adjustsFontSizeToFit
+                        numberOfLines={1}
+                    >
+                        {money(state.todaySafeToSpend)}
+                    </Text>
+                    {headline ? <Text style={styles.heroSentence}>{headline.sentence}</Text> : null}
+                    {state.runway.reason ? (
+                        <Text style={styles.heroReason} translate={false}>{state.runway.reason}</Text>
+                    ) : null}
+                    {headline?.status ? (
+                        <View style={styles.status}>
+                            <View style={[styles.statusDot, { backgroundColor: toneColor }]} />
+                            <Text style={[styles.statusText, { color: toneText }]}>{headline.status}</Text>
+                        </View>
+                    ) : null}
+                </View>
+
+                {/* ── Day of total ───────────────────────────────────────── */}
+                <View style={styles.track}>
+                    <View style={styles.trackBar}>
+                        <View style={[styles.trackFill, { width: `${dayProgress * 100}%`, backgroundColor: toneColor }]} />
+                        <View style={[styles.trackKnob, { left: `${dayProgress * 100}%`, borderColor: toneColor }]} />
+                    </View>
+                    <View style={styles.trackLabels}>
+                        <Text style={styles.trackEnd} translate={false}>{formatDay(state.runway.start_date)}</Text>
+                        <Text style={styles.trackNow}>
+                            {fillTemplate(t('runway_day_of'), { day: state.dayIndex, total: state.totalDays })}
+                        </Text>
+                        <Text style={styles.trackEnd} translate={false}>{formatDay(state.runway.end_date)}</Text>
+                    </View>
+                </View>
+
+                {/* ── Last 14 days ───────────────────────────────────────── */}
+                {chart ? (
+                    <View style={styles.card}>
+                        <View style={styles.chartHead}>
+                            <Text style={styles.cardTitle}>
+                                {fillTemplate(t('runway_chart_title'), { days: recent.length })}
+                            </Text>
+                            <View style={styles.legend}>
+                                <DashedLine width={16} color={COLORS.textMuted} />
+                                <Text style={styles.legendText} translate={false}>
+                                    {fillTemplate(translateUiString('{amount} a day'), { amount: money(chart.reference) })}
+                                </Text>
+                            </View>
+                        </View>
+                        <View
+                            style={styles.chart}
+                            accessible
+                            accessibilityRole="image"
+                            accessibilityLabel={fillTemplate(t('runway_chart_a11y'), {
+                                days: recent.length,
+                                over: chart.overCount,
+                                amount: money(chart.reference),
+                            })}
+                        >
+                            <View style={styles.paceLine}>
+                                <DashedLine color="rgba(156,163,175,0.55)" />
+                            </View>
+                            <View style={styles.bars}>
+                                {Array.from({ length: chart.blanks }, (_, i) => <View key={`blank-${i}`} style={styles.barSlot} />)}
+                                {chart.bars.map(({ bar, height }) => (
+                                    <View key={bar.date} style={styles.barSlot}>
+                                        <View
+                                            style={[
+                                                styles.bar,
+                                                { height },
+                                                bar.spent <= 0 ? styles.barEmpty : bar.over ? styles.barOver : null,
+                                                bar.isToday && styles.barToday,
+                                            ]}
+                                        />
+                                    </View>
+                                ))}
+                            </View>
+                        </View>
+                        <View style={styles.barLabels} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                            {Array.from({ length: chart.blanks }, (_, i) => <View key={`blank-${i}`} style={styles.barSlot} />)}
+                            {chart.bars.map(({ bar, label }) => (
+                                <Text key={bar.date} style={[styles.barLabel, bar.isToday && styles.barLabelToday]} translate={false}>
+                                    {label}
+                                </Text>
+                            ))}
+                        </View>
+                    </View>
+                ) : null}
+
+                {/* ── Rows ───────────────────────────────────────────────── */}
+                <View style={styles.rows}>
+                    <Row
+                        label={t('runway_row_money_left')}
+                        value={money(state.spendableRemaining)}
+                        valueStyle={state.spendableRemaining < 0 ? styles.valueBad : undefined}
+                        onPress={() => setSheet('breakdown')}
+                    />
+                    {state.spendableRemaining < 0 ? (
+                        <Row
+                            divider
+                            label={translateUiString('Get help with the funding gap')}
+                            labelStyle={styles.valueWarn}
+                            onPress={() => router.push('/student-support' as Href)}
+                        />
+                    ) : null}
+                    {hasTopups ? (
+                        <Row
+                            divider
+                            label={t('runway_row_money_in')}
+                            value={`+${money(moneyIn)}`}
+                            valueStyle={styles.valueGood}
+                            onPress={() => setSheet('topups')}
+                        />
+                    ) : null}
+                    <Row
+                        divider
+                        label={t('runway_row_ends')}
+                        value={formatDay(state.runway.end_date)}
+                        onPress={() => setShowPicker(true)}
+                    />
+                    <Row
+                        divider
+                        label={t('runway_history_title')}
+                        badge={!viewerIsPro && !proStatusLoading}
+                        onPress={handlePastRunways}
+                    />
+                </View>
+
+                {showPicker && (
+                    <View style={styles.pickerWrap}>
+                        <DateTimePicker
+                            value={parseRunwayDate(state.runway.end_date) ?? new Date()}
+                            mode="date"
+                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                            minimumDate={addDays(
+                                parseRunwayDate(state.runway.start_date) ?? startOfLocalDay(new Date()),
+                                1,
+                            )}
+                            themeVariant="dark"
+                            onChange={(_e: unknown, date?: Date) => {
+                                if (Platform.OS === 'android') setShowPicker(false);
+                                if (date) void runway.setEndDate(startOfLocalDay(date));
+                            }}
+                        />
+                        {Platform.OS === 'ios' && (
+                            <Pressable style={styles.pickerDone} onPress={() => setShowPicker(false)} accessibilityRole="button">
+                                <Text style={styles.pickerDoneText}>{t('done')}</Text>
+                            </Pressable>
+                        )}
+                    </View>
+                )}
+            </>
+        );
+    }
+
+    // One filled button per state: log once a runway runs, set one up when none does.
+    const footer = runway.error || (loading && !state) ? null : state ? (
+        <View style={styles.footer}>
+            <Pressable style={styles.primary} onPress={handleLogSpend} accessibilityRole="button">
+                <Text style={styles.primaryText}>{t('runway_log_spend')}</Text>
+            </Pressable>
+            <Pressable style={styles.quietBtn} onPress={handleAbandon} accessibilityRole="button">
+                <Text style={styles.quietText}>{t('runway_detail_abandon_confirm_cta')}</Text>
+            </Pressable>
+        </View>
+    ) : (
+        <View style={styles.footer}>
+            <Pressable style={styles.primary} onPress={() => setSetupOpen(true)} accessibilityRole="button">
+                <Text style={styles.primaryText}>{t('runway_empty_start')}</Text>
+            </Pressable>
         </View>
     );
 
@@ -193,187 +439,24 @@ export default function RunwayScreen() {
             <Stack.Screen options={{ headerShown: false }} />
             {header}
 
-            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-                <Pressable onPress={() => router.push('/money-plan' as Href)} accessibilityRole="button"><Text style={{ color: COLORS.emerald, paddingVertical: 12 }}>Edit funding dates and rent instalments</Text></Pressable>
-                {state && <View style={styles.card}>
-                    <Text style={styles.muted}>{money(state.reservedForBills)} reserved for bills · {money(Math.max(0, state.spendableRemaining))} for everyday spending</Text>
-                    <Text style={styles.muted}>{money(state.todaySafeToSpend * Math.min(7, state.daysLeft))} at today's allowance for the next {Math.min(7, state.daysLeft)} days</Text>
-                    {state.spendableRemaining < 0 && <Pressable onPress={() => router.push('/student-support' as Href)} accessibilityRole="button"><Text style={{ color: COLORS.amber }}>Get help with the funding gap</Text></Pressable>}
-                </View>}
-                {runway.error ? <View style={styles.card}><Text style={styles.muted}>{runway.error}</Text><Pressable accessibilityRole="button" onPress={() => void runway.refresh()}><Text style={{ color: COLORS.emerald, paddingVertical: 12 }}>Try again</Text></Pressable></View> : loading && !state ? (
-                    <ActivityIndicator style={styles.loader} color={COLORS.emerald} />
-                ) : !state ? (
-                    <View style={styles.card}>
-                        <View style={styles.cardHeader}>
-                            <Timer size={18} color={COLORS.emerald} />
-                            <Text style={styles.cardTitle}>{t('runway_empty_title')}</Text>
-                        </View>
-                        <Text style={styles.muted}>{t('runway_empty_body')}</Text>
-                        <Pressable style={styles.primary} onPress={() => setSetupOpen(true)}>
-                            <Text style={styles.primaryText}>{t('runway_empty_cta')}</Text>
-                        </Pressable>
-                    </View>
-                ) : (
-                    <>
-                        {/* ── Headline ─────────────────────────────────────── */}
-                        <View style={styles.card}>
-                            <Text style={styles.bigNumber}>{money(state.todaySafeToSpend)}</Text>
-                            <Text style={styles.muted}>{t('runway_today_label')}</Text>
-                            <Text style={styles.dayOf}>
-                                {fillTemplate(t('runway_day_of'), {
-                                    day: state.dayIndex,
-                                    total: state.totalDays,
-                                })}
-                            </Text>
-                            {state.runway.reason ? (
-                                <Text style={styles.reason} translate={false}>{state.runway.reason}</Text>
-                            ) : null}
-
-                            <View style={styles.statRow}>
-                                <View style={styles.stat}>
-                                    <Text style={styles.statLabel}>{t('runway_detail_available')}</Text>
-                                    <Text style={styles.statValue}>{money(state.available)}</Text>
-                                </View>
-                                <View style={styles.stat}>
-                                    <Text style={styles.statLabel}>{t('runway_detail_spent')}</Text>
-                                    <Text style={styles.statValue}>{money(state.spent)}</Text>
-                                </View>
-                                <View style={styles.stat}>
-                                    <Text style={styles.statLabel}>{t('runway_remaining_label')}</Text>
-                                    <Text style={[styles.statValue, state.isBust && styles.statValueBad]}>
-                                        {money(state.remaining)}
-                                    </Text>
-                                </View>
-                            </View>
-
-                            <Text style={styles.dates}>
-                                {`${fillTemplate(t('runway_detail_started'), { date: formatDay(state.runway.start_date) })} · ${fillTemplate(t('runway_detail_ends'), { date: formatDay(state.runway.end_date) })}`}
-                            </Text>
-                        </View>
-
-                        {coachCard ? (
-                            <View
-                                style={[
-                                    styles.coachCard,
-                                    coachCard.tone === 'good' && styles.coachCardGood,
-                                    coachCard.tone === 'warn' && styles.coachCardWarn,
-                                    coachCard.tone === 'danger' && styles.coachCardDanger,
-                                ]}
-                            >
-                                <Text style={styles.coachTitle}>{coachCard.title}</Text>
-                                <Text style={styles.coachBody}>{coachCard.body}</Text>
-                            </View>
-                        ) : null}
-
-                        {/* ── Day-by-day strip ─────────────────────────────── */}
-                        <View style={styles.card}>
-                            <Text style={styles.cardTitle}>{t('runway_detail_days_bar')}</Text>
-                            <ScrollView horizontal showsHorizontalScrollIndicator={false} directionalLockEnabled>
-                                <View style={styles.strip}>
-                                    {strip.map(bar => {
-                                        const reference = Math.max(bar.linearDaily, 0.01);
-                                        const ratio = Math.min(2, bar.spent / reference);
-                                        const height = bar.isFuture ? 4 : Math.max(4, ratio * (BAR_MAX_HEIGHT / 2));
-                                        return (
-                                            <View key={bar.date} style={styles.barCol}>
-                                                <View style={styles.barTrack}>
-                                                    <View
-                                                        style={[
-                                                            styles.bar,
-                                                            { height },
-                                                            bar.over && styles.barOver,
-                                                            bar.isFuture && styles.barFuture,
-                                                        ]}
-                                                    />
-                                                </View>
-                                                <Text style={[styles.barLabel, bar.isToday && styles.barLabelToday]}>
-                                                    {bar.dayIndex}
-                                                </Text>
-                                            </View>
-                                        );
-                                    })}
-                                </View>
-                            </ScrollView>
-                        </View>
-
-                        {/* ── Top-ups ──────────────────────────────────────── */}
-                        <View style={styles.card}>
-                            <Text style={styles.cardTitle}>{t('runway_detail_topups_title')}</Text>
-                            {normalizeTopups(state.runway.topups).length === 0 ? (
-                                <Text style={styles.muted}>{t('runway_detail_no_topups')}</Text>
-                            ) : (
-                                normalizeTopups(state.runway.topups).map((topup, i) => (
-                                    <View key={`${topup.date}-${i}`} style={styles.topupRow}>
-                                        <Text style={styles.topupDate} translate={false}>
-                                            {formatDay(topup.date)}
-                                        </Text>
-                                        <Text style={styles.topupAmount}>{`+${money(topup.amount)}`}</Text>
-                                    </View>
-                                ))
-                            )}
-                        </View>
-
-                        {/* ── Controls ─────────────────────────────────────── */}
-                        <Pressable style={styles.rowBtn} onPress={() => setShowPicker(true)}>
-                            <Text style={styles.rowBtnText}>{t('runway_detail_edit_end_date')}</Text>
-                        </Pressable>
-                        {showPicker && (
-                            <View style={styles.pickerWrap}>
-                                <DateTimePicker
-                                    value={parseRunwayDate(state.runway.end_date) ?? new Date()}
-                                    mode="date"
-                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                    minimumDate={addDays(
-                                        parseRunwayDate(state.runway.start_date) ?? startOfLocalDay(new Date()),
-                                        1,
-                                    )}
-                                    themeVariant="dark"
-                                    onChange={(_e: unknown, date?: Date) => {
-                                        if (Platform.OS === 'android') setShowPicker(false);
-                                        if (date) void runway.setEndDate(startOfLocalDay(date));
-                                    }}
-                                />
-                                {Platform.OS === 'ios' && (
-                                    <Pressable style={styles.pickerDone} onPress={() => setShowPicker(false)}>
-                                        <Text style={styles.pickerDoneText}>{t('done')}</Text>
-                                    </Pressable>
-                                )}
-                            </View>
-                        )}
-
-                        <Pressable style={styles.rowBtn} onPress={handleAbandon}>
-                            <Text style={[styles.rowBtnText, styles.danger]}>{t('runway_detail_abandon')}</Text>
-                        </Pressable>
-                    </>
-                )}
-
-                {/* ── Past runways (Pro) ───────────────────────────────────── */}
-                <View style={styles.card}>
-                    <Text style={styles.cardTitle}>{t('runway_history_title')}</Text>
-                    <ProGate featureKey="runwayHistory">
-                        {history.length === 0 ? (
-                            <Text style={styles.muted}>{t('runway_history_empty')}</Text>
-                        ) : (
-                            history.map(row => (
-                                <View key={row.id} style={styles.topupRow}>
-                                    <Text style={styles.topupDate} translate={false}>
-                                        {`${formatDay(row.start_date)} → ${formatDay(row.end_date)}`}
-                                    </Text>
-                                    <Text
-                                        style={[
-                                            styles.topupAmount,
-                                            row.outcome === 'ran_out' && styles.danger,
-                                        ]}
-                                    >
-                                        {formatMoneyAnyCurrency(Number(row.starting_amount), row.currency)}
-                                    </Text>
-                                </View>
-                            ))
-                        )}
-                    </ProGate>
-                </View>
+            <ScrollView
+                contentContainerStyle={[styles.content, !state && !runway.error && styles.contentCentered]}
+                showsVerticalScrollIndicator={false}
+            >
+                {body}
             </ScrollView>
 
+            {footer}
+
+            <RunwayDetailSheet
+                mode={sheet}
+                state={state}
+                history={history}
+                money={money}
+                formatDay={formatDay}
+                onClose={() => setSheet(null)}
+                onEditBills={handleEditBills}
+            />
             <RunwaySetupSheet
                 visible={setupOpen}
                 onClose={() => setSetupOpen(false)}
@@ -388,11 +471,69 @@ export default function RunwayScreen() {
     );
 }
 
+/** A list row: label, optional value, a chevron — the whole row is the button. */
+function Row({
+    label,
+    value,
+    valueStyle,
+    labelStyle,
+    badge,
+    divider,
+    onPress,
+}: {
+    label: string;
+    value?: string;
+    valueStyle?: object;
+    labelStyle?: object;
+    /** Shows the Pro lock: tapping opens the paywall. */
+    badge?: boolean;
+    divider?: boolean;
+    onPress: () => void;
+}) {
+    return (
+        <Pressable style={[styles.row, divider && styles.rowDivider]} onPress={onPress} accessibilityRole="button">
+            <Text style={[styles.rowLabel, labelStyle]}>{label}</Text>
+            {value ? <Text style={[styles.rowValue, valueStyle]} translate={false}>{value}</Text> : null}
+            {badge ? (
+                <View style={styles.proBadge}>
+                    <Lock size={14} color={COLORS.amberText} />
+                    <Text style={styles.proBadgeText} translate={false}>Pro</Text>
+                </View>
+            ) : null}
+            <ChevronRight size={16} color={COLORS.textMuted} />
+        </Pressable>
+    );
+}
+
+/**
+ * A dashed rule drawn from short bars: iOS draws a one-sided `borderStyle:
+ * 'dashed'` solid or not at all. Without `width` it fills its parent.
+ */
+function DashedLine({ width, color }: { width?: number; color: string }) {
+    const count = Math.ceil((width ?? 400) / 7);
+    return (
+        <View style={[styles.dashes, width !== undefined && { width }]}>
+            {Array.from({ length: count }, (_, i) => <View key={i} style={[styles.dash, { backgroundColor: color }]} />)}
+        </View>
+    );
+}
+
 /** 'YYYY-MM-DD' → a short local date. Never `new Date(str)` (that reads UTC). */
 function formatRunwayDay(value: string, language: string): string {
     const d = parseRunwayDate(value);
     if (!d) return value;
     return d.toLocaleDateString(language, { day: 'numeric', month: 'short' });
+}
+
+/** 'YYYY-MM-DD' → the weekday's first letter under a chart bar. */
+function formatWeekday(value: string, language: string): string {
+    const d = parseRunwayDate(value);
+    if (!d) return '';
+    try {
+        return d.toLocaleDateString(language, { weekday: 'narrow' });
+    } catch {
+        return '';
+    }
 }
 
 const styles = StyleSheet.create({
@@ -404,218 +545,352 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
+        paddingHorizontal: 20,
+        paddingVertical: 4,
     },
     backBtn: {
-        width: 36,
-        height: 36,
+        width: 44,
+        height: 44,
+        borderRadius: 22,
         alignItems: 'center',
         justifyContent: 'center',
+        backgroundColor: COLORS.surface,
+    },
+    headerSpacer: {
+        width: 44,
+        height: 44,
     },
     headerTitle: {
         color: COLORS.text,
         fontSize: 17,
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'Inter_600SemiBold',
     },
     content: {
-        padding: 16,
-        paddingBottom: 40,
-        gap: 14,
+        paddingHorizontal: 20,
+        paddingTop: 20,
+        paddingBottom: 24,
+        gap: 24,
+    },
+    contentCentered: {
+        flexGrow: 1,
+        justifyContent: 'center',
     },
     loader: {
         marginTop: 40,
+    },
+    messageBlock: {
+        padding: 16,
+        borderRadius: 16,
+        backgroundColor: COLORS.surface,
+        gap: 4,
+    },
+    messageText: {
+        color: COLORS.textSoft,
+        fontSize: 15,
+        lineHeight: 22,
+        fontFamily: 'Inter_400Regular',
+    },
+    retryBtn: {
+        minHeight: 44,
+        justifyContent: 'center',
+    },
+    retryText: {
+        color: COLORS.emeraldText,
+        fontSize: 15,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    empty: {
+        alignItems: 'center',
+        gap: 16,
+        paddingHorizontal: 8,
+    },
+    emptyIcon: {
+        width: 72,
+        height: 72,
+        borderRadius: 36,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(16,185,129,0.14)',
+    },
+    emptyTitle: {
+        color: COLORS.text,
+        fontSize: 26,
+        lineHeight: 32,
+        fontFamily: 'Inter_700Bold',
+        textAlign: 'center',
+    },
+    emptyBody: {
+        color: COLORS.textSoft,
+        fontSize: 16,
+        lineHeight: 24,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        maxWidth: 320,
+    },
+    hero: {
+        alignItems: 'center',
+        gap: 4,
+    },
+    heroLabel: {
+        color: COLORS.textMuted,
+        fontSize: 15,
+        fontFamily: 'Inter_400Regular',
+    },
+    heroNumber: {
+        fontSize: 64,
+        lineHeight: 72,
+        letterSpacing: -1.5,
+        fontFamily: 'Inter_700Bold',
+        fontVariant: ['tabular-nums'],
+    },
+    heroSentence: {
+        color: COLORS.textSoft,
+        fontSize: 15,
+        lineHeight: 22,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        maxWidth: 310,
+    },
+    heroReason: {
+        marginTop: 4,
+        color: COLORS.textMuted,
+        fontSize: 13,
+        lineHeight: 19,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        maxWidth: 310,
+    },
+    status: {
+        marginTop: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    statusDot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+    },
+    statusText: {
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    track: {
+        gap: 10,
+    },
+    trackBar: {
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: COLORS.line,
+    },
+    trackFill: {
+        height: 8,
+        borderRadius: 4,
+    },
+    trackKnob: {
+        position: 'absolute',
+        top: -4,
+        width: 16,
+        height: 16,
+        marginLeft: -8,
+        borderRadius: 8,
+        borderWidth: 3,
+        backgroundColor: COLORS.text,
+    },
+    trackLabels: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    trackEnd: {
+        color: COLORS.textMuted,
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+    },
+    trackNow: {
+        color: COLORS.text,
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
     },
     card: {
         padding: 16,
         borderRadius: 16,
         backgroundColor: COLORS.surface,
-        borderWidth: 1,
-        borderColor: COLORS.border,
-        gap: 6,
-    },
-    cardHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
     },
     cardTitle: {
         color: COLORS.text,
         fontSize: 15,
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 4,
-    },
-    bigNumber: {
-        color: COLORS.text,
-        fontSize: 42,
-        fontFamily: 'Inter_700Bold',
-    },
-    muted: {
-        color: COLORS.textMuted,
-        fontSize: 13,
-        lineHeight: 19,
-        fontFamily: 'Inter_400Regular',
-    },
-    dayOf: {
-        color: COLORS.emerald,
-        fontSize: 14,
         fontFamily: 'Inter_600SemiBold',
-        marginTop: 6,
     },
-    reason: {
-        color: COLORS.textMuted,
-        fontSize: 13,
-        fontFamily: 'Inter_400Regular',
-    },
-    statRow: {
+    chartHead: {
         flexDirection: 'row',
+        alignItems: 'center',
         justifyContent: 'space-between',
         gap: 12,
-        marginTop: 14,
     },
-    stat: {
-        flex: 1,
-    },
-    statLabel: {
-        color: COLORS.textMuted,
-        fontSize: 11,
-        fontFamily: 'Inter_600SemiBold',
-        textTransform: 'uppercase',
-    },
-    statValue: {
-        color: COLORS.text,
-        fontSize: 16,
-        fontFamily: 'Inter_700Bold',
-        marginTop: 2,
-    },
-    statValueBad: {
-        color: COLORS.danger,
-    },
-    dates: {
-        color: COLORS.textMuted,
-        fontSize: 12,
-        fontFamily: 'Inter_400Regular',
-        marginTop: 12,
-    },
-    coachCard: {
-        padding: 14,
-        borderRadius: 16,
-        backgroundColor: '#0F172A',
-        borderWidth: 1,
-        borderColor: 'rgba(148,163,184,0.2)',
+    legend: {
+        flexDirection: 'row',
+        alignItems: 'center',
         gap: 6,
+        flexShrink: 1,
     },
-    coachCardGood: {
-        borderColor: 'rgba(16,185,129,0.3)',
-        backgroundColor: 'rgba(16,185,129,0.08)',
+    dashes: {
+        flexDirection: 'row',
+        gap: 3,
+        overflow: 'hidden',
     },
-    coachCardWarn: {
-        borderColor: 'rgba(245,158,11,0.3)',
-        backgroundColor: 'rgba(245,158,11,0.08)',
+    dash: {
+        width: 4,
+        height: 2,
+        borderRadius: 1,
     },
-    coachCardDanger: {
-        borderColor: 'rgba(239,68,68,0.3)',
-        backgroundColor: 'rgba(239,68,68,0.08)',
-    },
-    coachTitle: {
-        color: COLORS.text,
-        fontSize: 14,
-        fontFamily: 'Inter_700Bold',
-    },
-    coachBody: {
+    legendText: {
         color: COLORS.textMuted,
         fontSize: 13,
-        lineHeight: 19,
         fontFamily: 'Inter_400Regular',
     },
-    strip: {
+    chart: {
+        marginTop: 16,
+        height: CHART_HEIGHT,
+    },
+    paceLine: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: CHART_HEIGHT / 2,
+    },
+    bars: {
+        ...StyleSheet.absoluteFillObject,
         flexDirection: 'row',
         alignItems: 'flex-end',
         gap: 6,
-        paddingTop: 8,
     },
-    barCol: {
-        alignItems: 'center',
-        width: 20,
-    },
-    barTrack: {
-        height: BAR_MAX_HEIGHT,
+    barSlot: {
+        flex: 1,
+        alignItems: 'stretch',
         justifyContent: 'flex-end',
     },
     bar: {
-        width: 12,
-        borderRadius: 6,
+        borderTopLeftRadius: 4,
+        borderTopRightRadius: 4,
+        borderBottomLeftRadius: 2,
+        borderBottomRightRadius: 2,
         backgroundColor: COLORS.emerald,
     },
     barOver: {
         backgroundColor: COLORS.amber,
     },
-    barFuture: {
-        backgroundColor: COLORS.surfaceAlt,
+    barEmpty: {
+        backgroundColor: COLORS.line,
+    },
+    barToday: {
+        borderWidth: 1.5,
+        borderColor: COLORS.text,
+    },
+    barLabels: {
+        marginTop: 8,
+        flexDirection: 'row',
+        gap: 6,
     },
     barLabel: {
+        flex: 1,
+        textAlign: 'center',
         color: COLORS.textMuted,
-        fontSize: 10,
+        fontSize: 12,
         fontFamily: 'Inter_400Regular',
-        marginTop: 6,
     },
     barLabelToday: {
-        color: COLORS.emerald,
+        color: COLORS.text,
         fontFamily: 'Inter_700Bold',
     },
-    topupRow: {
+    rows: {
+        borderRadius: 16,
+        backgroundColor: COLORS.surface,
+        overflow: 'hidden',
+    },
+    row: {
+        minHeight: 56,
+        paddingHorizontal: 16,
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingVertical: 8,
+        gap: 12,
     },
-    topupDate: {
-        color: COLORS.textMuted,
-        fontSize: 13,
+    rowDivider: {
+        borderTopWidth: 1,
+        borderTopColor: COLORS.line,
+    },
+    rowLabel: {
+        flex: 1,
+        color: COLORS.text,
+        fontSize: 15,
         fontFamily: 'Inter_400Regular',
     },
-    topupAmount: {
-        color: COLORS.emerald,
-        fontSize: 14,
-        fontFamily: 'Inter_700Bold',
-    },
-    rowBtn: {
-        padding: 16,
-        borderRadius: 14,
-        backgroundColor: COLORS.surface,
-    },
-    rowBtnText: {
+    rowValue: {
         color: COLORS.text,
-        fontSize: 14,
+        fontSize: 15,
         fontFamily: 'Inter_600SemiBold',
+        fontVariant: ['tabular-nums'],
     },
-    danger: {
+    valueGood: {
+        color: COLORS.emeraldText,
+    },
+    valueBad: {
         color: COLORS.danger,
+    },
+    valueWarn: {
+        color: COLORS.amberText,
+    },
+    proBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
+    proBadgeText: {
+        color: COLORS.amberText,
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
     },
     pickerWrap: {
         backgroundColor: COLORS.surface,
-        borderRadius: 14,
+        borderRadius: 16,
         overflow: 'hidden',
     },
     pickerDone: {
-        paddingVertical: 12,
+        minHeight: 44,
         alignItems: 'center',
+        justifyContent: 'center',
     },
     pickerDoneText: {
-        color: COLORS.emerald,
-        fontSize: 14,
+        color: COLORS.emeraldText,
+        fontSize: 15,
         fontFamily: 'Inter_700Bold',
     },
+    footer: {
+        paddingHorizontal: 20,
+        paddingTop: 8,
+        paddingBottom: 4,
+    },
     primary: {
-        marginTop: 14,
-        paddingVertical: 13,
-        borderRadius: 12,
+        height: 56,
+        borderRadius: 16,
         alignItems: 'center',
+        justifyContent: 'center',
         backgroundColor: COLORS.emerald,
     },
     primaryText: {
-        color: '#000000',
-        fontSize: 14,
-        fontFamily: 'Inter_700Bold',
+        color: COLORS.onEmerald,
+        fontSize: 17,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    quietBtn: {
+        marginTop: 4,
+        minHeight: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    quietText: {
+        color: COLORS.textMuted,
+        fontSize: 15,
+        fontFamily: 'Inter_400Regular',
     },
 });
