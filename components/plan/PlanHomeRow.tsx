@@ -27,10 +27,13 @@ export function PlanHomeRow({ plan, onSetDate, beforeRow = null }: { plan: UsePl
         ? tf('Your plan ended {date} · Set a new date', { '{date}': formatDayMonth(plan.endDate, language) })
         : t('Improve your plan');
     // A vNext plan keeps the reveal's qualifier under the number on Home: the
-    // same words, from the saved plan's own data, never a fresh guess.
+    // same words, from the saved plan's own data, never a fresh guess. A £0 held by the
+    // kept-aside money is not "nothing left after the bills": the hero's own reason says
+    // that one ("Bills are covered…"), so this line steps aside for it.
+    const keptAsideHolds = (plan.keptAside ?? 0) > 0 && (plan.keptAsideCovered ?? 0) > 0;
     const qualifier = !expired && plan.flow === 'vnext'
         ? plan.billsUnknown ? t('Before remaining bills')
-            : plan.kind === 'estimate' && plan.daily === 0 ? t('Nothing left after the bills included')
+            : plan.kind === 'estimate' && plan.daily === 0 ? (keptAsideHolds ? null : t('Nothing left after the bills included'))
                 : plan.estimatedBills ? t('Includes estimated bills') : null
         : null;
     return (

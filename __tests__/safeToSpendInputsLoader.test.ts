@@ -361,7 +361,7 @@ describe('failure policy — mirrors the dashboard (fail closed, goals fail open
         const inputs = await loadSafeToSpendInputs(m.client as any, 'u', { now: NOW });
         // The credited-payday marker's own tiny select is not one of the two
         // profile reads under test.
-        expect(m.selects.profiles.filter(c => c !== 'last_credited_payday')).toHaveLength(2);
+        expect(m.selects.profiles.filter(c => c !== 'last_credited_payday' && c !== 'kept_aside_amount')).toHaveLength(2);
         expect(inputs.homeCurrency).toBe('GBP');
     });
 
@@ -438,7 +438,7 @@ describe('profiles.last_credited_payday (separate, error-tolerant read)', () => 
     it('PRE-MIGRATION (42703 on the marker read): the main select still succeeds and the cycle is exactly as before', async () => {
         const { m, inputs } = await load({ profiles: { data: null, error: { message: 'column does not exist', code: '42703' } } });
         // ONE full profile select (no fallback) plus the marker's own probe.
-        expect([...m.selects.profiles].sort()).toEqual([STS_PROFILE_COLUMNS, 'last_credited_payday'].sort());
+        expect([...m.selects.profiles].sort()).toEqual([STS_PROFILE_COLUMNS, 'last_credited_payday', 'kept_aside_amount'].sort());
         expect((inputs.profile as any).last_credited_payday).toBeUndefined();
         const cycle = getPayCycle(inputs.profile, NOW_OCT31);
         const before = getPayCycle(profileOff, NOW_OCT31);

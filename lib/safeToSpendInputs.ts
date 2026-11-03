@@ -39,6 +39,7 @@
 
 import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from './lastCreditedPayday';
+import { fetchKeptAside } from './keptAside';
 import { AUTO_BILLED_MARKER } from './unloggedDays';
 import {
     deriveLiquidCash,
@@ -193,6 +194,8 @@ export function buildSafeToSpendInputs(rows: {
     /** fetchWalletKnown(): the manual wallet has been used, so a £0 wallet is a
      *  real £0 (audit A4). The window's own rows also count as proof. */
     walletKnown?: boolean;
+    /** fetchKeptAside(): profiles.kept_aside_amount. Omitted = 0. */
+    keptAside?: number;
     /** loadActiveSpendPlans(): the active plan rows. Omitted = no plans. */
     spendPlans?: SpendPlanRow[] | null;
     /** fetchPlanHistoryTransactions(): the plan state's older rows. Omitted = none needed. */
@@ -231,6 +234,8 @@ export function buildSafeToSpendInputs(rows: {
         // non-dashboard surface honours the opt-out, or Atlas / Solon / the export
         // would quote a lower figure than the dashboard for an opted-out user.
         reserveForTargets: rows.reserveForTargets,
+        // Money kept in the account until payday (lib/keptAside.ts): off the cash side.
+        keptAside: rows.keptAside ?? 0,
         // Live bank cash vs the manual wallet alone: decides whether the unlogged
         // days are also taken off the cash (lib/safeToSpend.ts, CASH note).
         hasLinkedCashAccount: hasLiveLinkedCash(visibleBanks, homeCurrency),
@@ -450,14 +455,17 @@ export async function loadSafeToSpendInputs(
     // Every other bill table (review 2026-10-28 finding 4). Rejects on a failed
     // read, like the subscriptions read: a missing bill would read as spendable.
     const commitmentSourcesPromise = fetchCommitmentSources(client, userId);
+    // Never rejects: an unreadable amount is 0 (lib/keptAside.ts).
+    const keptAsidePromise = fetchKeptAside(client, userId);
 
-    const [profile, subsRes, bankRes, goalInputs, spendPlans, commitmentSources] = await Promise.all([
+    const [profile, subsRes, bankRes, goalInputs, spendPlans, commitmentSources, keptAside] = await Promise.all([
         profilePromise,
         subsPromise,
         bankPromise,
         goalsPromise,
         plansPromise,
         commitmentSourcesPromise,
+        keptAsidePromise,
     ]);
     if (subsRes.error) throw new Error(`safe-to-spend subscriptions read failed: ${subsRes.error.message}`);
     if (bankRes.error) throw new Error(`safe-to-spend bank_accounts read failed: ${bankRes.error.message}`);
@@ -497,6 +505,7 @@ export async function loadSafeToSpendInputs(
         goalContributions: goalInputs.contributions,
         reserveForTargets: goalInputs.reserveForTargets,
         walletKnown,
+        keptAside,
         spendPlans,
         planHistory,
         now,
