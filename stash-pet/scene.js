@@ -10,7 +10,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import BED_GLB from './bed.glb'; // modelled in Blender: stash-pet/blender/build_bed.py
-import { buildBatteryRack, buildSpareBattery, buildChestPanel, buildWallSocket, buildPowerCable, buildPaperPlane, buildBall } from './models/index.js'; // the props (stash-pet/models: see its contract)
+import { buildBatteryRack, buildSpareBattery, buildChestPanel, buildWallSocket, buildPowerCable, buildPaperPlane, buildBall, CHEST_PANEL_AT } from './models/index.js'; // the props (stash-pet/models: see its contract)
 
 /* Stash, the money pet: the shared 3D scene.
  * One source for the app (lib/stashPet/sceneHtml.generated.ts, inside a WebView) and the
@@ -3385,12 +3385,13 @@ function updateWorkoutFootwork() {
 
 // Actions that use the held thing only run while Stash holds that kind of thing (a sip needs a drink).
 // What a sequence (Sequences section) keeps on act, cleared whenever an action starts or ends.
-const SEQ_RESET = { seqName: null, seqId: null, opts: null, rm: false, lit: undefined, cable: false, cableGone: false, respondAt: null, waiting: false, inviteOpen: false, more: false, batch: false, flap: 0, faceGlow: undefined, faceCol: undefined, progress: undefined, bin: false, empty: false, familiar: false, dir: 0, legKick: 0 };
+const SEQ_RESET = { seqName: null, seqId: null, opts: null, rm: false, lit: undefined, cable: false, cableGone: false, respondAt: null, waiting: false, inviteOpen: false, more: false, batch: false, flap: 0, faceGlow: undefined, faceCol: undefined, progress: undefined, bin: false, empty: false, familiar: false, dir: 0, legKick: 0, seat: null, boardLift: 0 };
 const LIE_RESET = { duvetOff: 0, duvetPull: null, instant: false, tilt: 0, legTilt: 0, floorY: null, headFree: false, freeHands: false, legSpread: 0, liftK: 1, effort: 0, strain: 0, legKick: 0, benchPress: false, press: 0, runPace: 0, jumpHeight: 0 };
 const NEEDS = { sip: 'drink', flip: 'coin', tug: 'balloon', scroll: 'phone', selfie: 'phone', lick: 'icecream', shake: 'piggy', read: 'receipt' };
 function startAction(name, force) {
   const a = ACTIONS[name]; if (!a || sizeReveal) return false;
   if (NEEDS[name] && !(state._held && GRIPS[state._held] && GRIPS[state._held].kind === NEEDS[name])) return false;
+  if (a.seq && a.needs && !a.needs()) return false; // a signature move only while its item is worn
   if (act.name && !force) return false;
   if (act.name) endAction(true);
   if (WORKOUT_KIT[name]) { const h = state._held && built.get(state._held); if (h) h.visible = false; } // put down at once, before the arms swing it about
@@ -3935,14 +3936,12 @@ const port = mesh(new RoundedBoxGeometry(0.03, 0.075, 0.075, 2, 0.012), M.dark, 
 const portBaby = mesh(new RoundedBoxGeometry(0.03, 0.07, 0.07, 2, 0.012), M.dark, headG, 'head'); portBaby.position.set(0.53, -0.2, 0.12); portBaby.rotation.y = 0.3; portBaby.visible = false;
 const chestPanel = buildChestPanel(); bodyG.add(chestPanel); chestPanel.visible = false;
 chestPanel.traverse((c) => { if (c.isMesh) c.userData.part = 'body'; });
-const panelDoor = chestPanel.getObjectByName('door'), panelSocket = chestPanel.getObjectByName('socket');
-const panelBox = new THREE.Box3().setFromObject(chestPanel), panelC = panelBox.getCenter(new THREE.Vector3());
-const pipMats = [0, 1, 2, 3].map(() => new THREE.MeshStandardMaterial({ color: 0x000000, emissive: new THREE.Color('#34d399'), emissiveIntensity: 0, roughness: 0.3 }));
-const pips = pipMats.map((m, i) => { const s = mesh(new THREE.SphereGeometry(0.011, 12, 8), m, chestPanel, 'body'); s.position.set(panelC.x - 0.045 + i * 0.03, panelBox.max.y + 0.016, panelBox.max.z - 0.004); s.castShadow = false; return s; });
+const panelSocket = chestPanel.getObjectByName('socket');
+const panelC = new THREE.Box3().setFromObject(chestPanel).getCenter(new THREE.Vector3()); // its middle, in its own space
 // a skateboard to ride (the worn one's deck, put under the feet for the ollie)
 const board = grp(root); board.visible = false;
 let boardDeck = null;
-const outletAt = new THREE.Vector3(), plugAt = new THREE.Vector3(), handAt = new THREE.Vector3(), tmpS = new THREE.Vector3();
+const outletAt = new THREE.Vector3(), plugAt = new THREE.Vector3(), plugDir = new THREE.Vector3(), handAt = new THREE.Vector3(), tmpS = new THREE.Vector3();
 // Where the plug end goes: lying on the floor, in the bot's hand, or in its port.
 function portWorld(out) {
   const baby = stageOf() === 'baby', p = baby ? portBaby : port;
@@ -3975,7 +3974,7 @@ const lookAtWorld = (w) => { // eyes (and the face) towards a point in the world
   anim.lookTarget.set(clamp(d.x * 1.6, -1, 1), clamp(d.y * 1.3, -1, 1)); anim.lastPointer = anim.t;
 };
 const lookAtYou = () => { anim.lookTarget.set(0.05, 0.08); anim.lastPointer = anim.t; };
-function rackSlotWorld(i, out) { const s = rack.getObjectByName('slot' + clamp(i, 0, 2)); s.updateWorldMatrix(true, false); return s.localToWorld(out.set(0, 0.08, 0)); }
+function rackSlotWorld(i, out) { const s = rack.getObjectByName('slot' + clamp(i, 0, 2)); const b = s.userData.battery || s; b.updateWorldMatrix(true, false); return b.getWorldPosition(out); } // the top of the battery standing in that slot
 const rackShown = () => clamp(care.filled - care.taken, 0, 3);
 const sfxClick = () => { tone(1900, 0.03, { type: 'square', vol: 0.04 }); tone(240, 0.08, { type: 'sine', vol: 0.08, delay: 0.02, slide: 0.7 }); };
 const sfxClap = () => { tone(2400, 0.04, { type: 'square', vol: 0.05 }); tone(700, 0.08, { type: 'triangle', vol: 0.06, slide: 0.6 }); };
@@ -3988,10 +3987,10 @@ function seqTick(dt, t) {
   const litWant = act.lit !== undefined ? act.lit : power.off ? 0 : 1;
   power.lit = reduceMotion ? litWant : damp(power.lit, litWant, 3.2, dt);
   if (power.off && !act.name && alive) { // the slump: sitting on the floor, head down
-    if (stageOf() === 'baby') { act.bob = -0.02; } else { act.bob = -0.17; act.legX = -1.35; }
+    if (stageOf() === 'baby') act.bob = -0.02; else if (offSeated()) { act.bob = -0.17; act.legX = -1.35; } else act.bob = -0.03;
   }
   // the queue: the next one starts when nothing plays, or cuts in at the running one's safe point
-  for (let i = seqQueue.length - 1; i >= 0; i--) if (t - seqQueue[i].at > 10 || anim.paused) { const [d] = seqQueue.splice(i, 1); seqDone(d.name, d.o, false, 'expired'); }
+  for (let i = seqQueue.length - 1; i >= 0; i--) if (t - seqQueue[i].at > 10) { const [d] = seqQueue.splice(i, 1); seqDone(d.name, d.o, false, 'expired'); }
   if (seqQueue.length) {
     let best = 0; seqQueue.forEach((x, i) => { if (x.prio > seqQueue[best].prio) best = i; });
     const q = seqQueue[best], running = act.name ? ACTIONS[act.name] : null;
@@ -4020,16 +4019,24 @@ function seqTick(dt, t) {
     else if (care.plug === 'fly') plugAt.copy(care.plugFly);
     else { plugAt.copy(PLUG_REST).multiplyScalar(anim.scale); care.wiggle = Math.max(0, (care.wiggle || 0) - dt * 2.5); if (care.wiggle && !reduceMotion) plugAt.y += Math.abs(Math.sin(t * 30)) * 0.03 * care.wiggle; }
     if (care.plug !== 'rest') careProps.worldToLocal(plugAt);
+    let dir = null;
+    if (care.plug === 'port') { // prongs into the port, so the plug's back sits one plug length out (careProps has no turn, only the bot's scale)
+      const pp = stageOf() === 'baby' ? portBaby : port; pp.updateWorldMatrix(true, false);
+      dir = plugDir.set(-1, 0, 0).transformDirection(pp.matrixWorld);
+      plugAt.addScaledVector(dir, -(cable.getObjectByName('plug')?.userData.length ?? 0.145));
+    }
     plugAt.y = Math.max(0.02, plugAt.y);
-    cable.userData.setEnds(outletAt, plugAt, care.plug === 'rest' ? 0.08 : 0.25);
+    cable.userData.setEnds(outletAt, plugAt, care.plug === 'rest' ? 0.6 : 0.35, dir || undefined);
+    if (wallSocket.userData.setOn) wallSocket.userData.setOn(care.plug === 'port');
   }
   // the chest hatch (Kid and up): over a top or a round tummy it keeps its own shape and sits on the front
   chestPanel.visible = care.panelK > 0.01 && stageOf() !== 'baby';
   if (chestPanel.visible) {
     const s = bodyG.scale, extra = shirt.visible ? BODY[2] * (shirt.scale.z - 1) + 0.006 : 0, k = care.panelK;
     chestPanel.scale.set(k / s.x, k / s.y, k / s.z);
-    chestPanel.position.set(-panelC.x * k / s.x + panelC.x, panelC.y - panelC.y * k / s.y, panelC.z + extra - panelC.z * k / s.z);
-    pipMats.forEach((m, i) => { m.emissiveIntensity = i < care.pips ? 2.2 : 0.05; });
+    // the panel's middle stays on the body's front (CHEST_PANEL_AT, plus a top's thickness), keeping its own shape
+    chestPanel.position.set(CHEST_PANEL_AT.x + panelC.x * (1 - k / s.x), CHEST_PANEL_AT.y + panelC.y * (1 - k / s.y), CHEST_PANEL_AT.z + extra + panelC.z * (1 - k / s.z));
+    const ud = chestPanel.userData; if (ud.setLevel) ud.setLevel(care.pips / 3); if (ud.setLight) ud.setLight(power.lit > 0.5 ? effectiveLed() : null); // it covers the chest light: its lens is the light now
   }
   if (stageOf() !== 'baby') chest.visible = stageOf() === 'grown' && !shirt.visible && !chestPanel.visible;
 }
@@ -4042,10 +4049,14 @@ function seqLate(dt, t) {
 }
 
 /* ---- care: switched off (unplugged), back on (replug), the rack, last chance, a spare ---- */
+const tipBack = (x) => (state.wear.back && stageOf() !== 'baby' ? x * 0.3 : x); // with something on its back the head tips back less, so it never lands on it
+// Sitting slumped on the floor; standing slumped instead when a guitar hangs low or the hand holds something (no room for the legs).
+const offSeated = () => stageOf() !== 'baby' && state.wear.back !== 'guitar' && !state._held;
 const OFF_ARMS = { lz: -0.3, lx: -0.25, lez: 0.3, lex: -0.4, rz: 0.3, rx: -0.25, rez: -0.3, rex: -0.4 };
 function offPose(p) { // hands in the lap, head down: a robot with its power out, not asleep (no bed) and not gone (no stone)
   const baby = stageOf() === 'baby';
-  mixPose(p, freeArms(OFF_ARMS), 1); p.lean = 0; p.headX = baby ? 0.32 : 0.42; p.headZ = baby ? 0.22 : 0.1;
+  const cradled = state._held && GRIPS[state._held] && GRIPS[state._held].type === 'cradle';
+  mixPose(p, freeArms(OFF_ARMS), 1); p.lean = 0; p.headX = baby ? 0.32 : cradled ? 0.2 : 0.42; p.headZ = baby ? 0.22 : 0.1;
 }
 function setPower(on, quiet) {
   const was = power.off; power.off = !on;
@@ -4080,7 +4091,7 @@ defSeq('unplug', {
     act.lit = 1 - fade; act.faceGlow = 1 - fade; act.faceCol = mixHex(ledHex(), '#0b1220', fade);
     if (fade < 0.95) act.face = s < 1.4 ? 'sleepy' : 'calm'; else act.face = 'dark';
     const q = {}; offPose(q); mixPose(p, q, slump);
-    if (!baby) { act.bob = -0.17 * slump; act.legX = -1.35 * slump; } else act.bob = -0.02 * slump;
+    if (offSeated()) { act.bob = -0.17 * slump; act.legX = -1.35 * slump; } else act.bob = (baby ? -0.02 : -0.03) * slump;
   },
   cleanup: () => { if (care.plugDummy) { scene.remove(care.plugDummy); care.plugDummy = null; } if (care.plug === 'fly') care.plug = 'rest'; act.cable = false; },
 });
@@ -4116,7 +4127,7 @@ defSeq('replug', {
     const look = k01(s, 0.8, 1.5), reach = k01(s, 1.6, 2.5) * (1 - k01(s, 2.7, 3.4)), stand = k01(s, 2.7, 3.6), toPort = k01(s, 3.0, 3.8) * (1 - k01(s, 4.3, 4.9));
     mixPose(p, q, 1 - stand);
     p.headX -= 0.3 * look * (1 - stand);
-    act.bob = -0.17 * (1 - stand) - 0.04 * reach; act.legX = -1.35 * (1 - stand);
+    const sat = offSeated() ? 1 : 0; act.bob = (sat ? -0.17 : -0.03) * (1 - stand) - 0.04 * reach; act.legX = -1.35 * sat * (1 - stand);
     mixPose(p, { rz: 0.62, rx: -0.75, rez: -0.15, rex: -0.35, headX: 0.32, lean: -0.06 }, reach); // down to the floor on its right
     mixPose(p, { rz: 0.42, rx: 0.12, rez: -1.05, rex: -0.7, headZ: -0.06 }, toPort); // the hand at its right side
     if (s > 0.8 && s < 2.7) lookAtWorld(tmpV.copy(PLUG_REST).multiplyScalar(anim.scale));
@@ -4128,7 +4139,7 @@ defSeq('replug', {
     if (act.once('unplug', s >= 6.0)) { care.plug = 'rest'; act.cableGone = true; SFX.pick(); } // charged: the cable goes back into the floor
     if (act.cableGone) act.cable = false;
     const stretch = envelope(clamp((s - 6.2) / 1.2, 0, 1), 0.3, 0.3) * (s > 6.2 && s < 7.4 ? 1 : 0);
-    mixPose(p, freeArms({ lz: -2.2, lx: 0, lez: -0.25, lex: 0, rz: 2.2, rx: 0, rez: 0.25, rex: 0, headX: -0.12 }), stretch);
+    mixPose(p, freeArms({ lz: -2.2, lx: 0, lez: -0.25, lex: 0, rz: 2.2, rx: 0, rez: 0.25, rex: 0, headX: tipBack(-0.12) }), stretch);
     const hi = s > 7.5 ? envelope(clamp((s - 7.5) / 1.2, 0, 1), 0.2, 0.3) : 0;
     mixPose(p, { rz: 1.4, rx: 0, rez: 1.25 + (act.rm ? 0 : Math.sin(t * 16) * 0.3), rex: 0, headZ: -0.06 }, hi);
     if (act.once('hello', s >= 7.5)) { SFX.boop(); if (fxOk()) anim.bounceV += 1.0; }
@@ -4143,7 +4154,7 @@ function takeSpare(baby) {
   const i = rackShown() - 1;
   if (i < 0) { if (!baby) holdRight(spare); return; } // nothing in the rack: it has its own last one
   const from = rackSlotWorld(i, new THREE.Vector3()); care.taken += 1;
-  if (baby) { fly(spare, from, () => { headG.getWorldPosition(tmpS); return tmpS.add(tmpV.set(0.62, 0.05, 0.35).multiplyScalar(anim.scale)); }, act.rm ? 0.001 : 0.5, { arc: 0.4 }); return; }
+  if (baby) { fly(spare, from, () => { headG.getWorldPosition(tmpS); return tmpS.add(tmpV.set(0.78, 0.0, 0.5).multiplyScalar(anim.scale)); }, act.rm ? 0.001 : 0.5, { arc: 0.15 }); return; }
   fly(spare, from, () => armR.holdFix.getWorldPosition(tmpS), act.rm ? 0.001 : 0.2, { arc: 0.05, end: () => holdRight(spare) });
 }
 function returnSpare() {
@@ -4167,7 +4178,7 @@ defSeq('lastChance', {
     if (baby) { // the spare hops out and floats by its face; it looks at it, then at you
       if (act.once('take', s >= 0.6)) { takeSpare(true); SFX.pick(); }
       const f = flights.find((x) => x.obj === spare);
-      if (!f && spare.visible && s < 4.0 && !act.rm) { headG.getWorldPosition(tmpS); spare.position.copy(tmpS.add(tmpV.set(0.62, 0.05 + Math.sin(t * 2.2) * 0.03, 0.35).multiplyScalar(anim.scale))); }
+      if (!f && spare.visible && s < 4.0 && !act.rm) { headG.getWorldPosition(tmpS); spare.position.copy(tmpS.add(tmpV.set(0.78, Math.sin(t * 2.2) * 0.03, 0.5).multiplyScalar(anim.scale))); }
       if (s < 2.2) { lookAtWorld(spare.visible ? spare.position : rackAt); act.face = 'big'; } else { lookAtYou(); act.face = s < 4 ? 'big' : 'calm'; }
       if (act.once('back', s >= 4.0)) returnSpare();
       return;
@@ -4194,8 +4205,8 @@ defSeq('spareInsert', {
     const rackAt = rackSlotWorld(1, new THREE.Vector3());
     if (baby) {
       if (act.once('take', s >= 0.5)) { takeSpare(true); SFX.pick(); }
-      if (act.once('in', s >= 1.2)) { const f = flights.find((x) => x.obj === spare); if (f) flights.splice(flights.indexOf(f), 1); const from = spare.getWorldPosition(new THREE.Vector3()); fly(spare, from, () => headG.getWorldPosition(tmpS), act.rm ? 0.001 : 0.35, { arc: 0.1, shrink: true, end: () => { spare.visible = false; careProps.add(spare); sfxClick(); } }); }
-      act.face = s < 1.5 ? 'big' : s < 3.0 ? 'charge' : s < 3.8 ? 'phew' : 'content'; act.progress = k01(s, 1.5, 3.0);
+      if (act.once('in', s >= 1.2)) { const f = flights.find((x) => x.obj === spare); if (f) flights.splice(flights.indexOf(f), 1); const from = spare.getWorldPosition(new THREE.Vector3()); fly(spare, from, () => headG.localToWorld(tmpS.set(0, 0.42, -0.3)), act.rm ? 0.001 : 0.5, { arc: 0.08, shrink: true, end: () => { spare.visible = false; careProps.add(spare); sfxClick(); if (fxOk()) { headG.getWorldPosition(tmpV); emit('glow', tmpV.clone(), { size: 1.3 * anim.scale, grow: 0.3, life: 1.6, add: true, color: new THREE.Color(ledHex()).getHex() }); } } }); } // into the back of the pod, by the antenna
+      act.face = s < 1.5 ? 'calm' : s < 3.0 ? 'charge' : s < 3.8 ? 'big' : 'content'; act.progress = k01(s, 1.7, 3.0); act.faceGlow = s < 1.7 ? 0.5 : 1.1; // the pod fills, then the eyes come on
       if (s < 1.5) lookAtWorld(spare.visible ? spare.getWorldPosition(tmpS) : rackAt); else lookAtYou();
       [1.8, 2.2, 2.6, 3.0].forEach((k, i) => { if (act.once('pip' + i, s >= k)) tone(523 * Math.pow(1.26, i), 0.12, { type: 'triangle', vol: 0.05 }); });
       if (act.once('phew', s >= 3.0)) { SFX.ahh(); if (fxOk()) anim.bounceV += 0.8; }
@@ -4206,16 +4217,18 @@ defSeq('spareInsert', {
     mixPose(p, { rz: 0.78, rx: -0.32, rez: -0.12, rex: -0.3, headX: 0.22, lean: -0.05 }, go); act.bob = -0.04 * go;
     if (act.once('take', s >= 0.95)) { takeSpare(false); SFX.pick(); }
     const toChest = k01(s, 1.4, 2.2) * (1 - k01(s, 3.0, 3.5));
-    mixPose(p, { rz: 0, rx: -1.05, rez: -0.95, rex: -0.3, headX: 0.3 }, toChest); // as close as the arm gets: the last bit is a flick into the hatch act.rightUpright = toChest;
+    mixPose(p, { rz: 0, rx: -1.05, rez: -0.95, rex: -0.3, headX: 0.3 }, toChest); act.rightUpright = toChest; // as close as the arm gets: the last bit is a little toss into the hatch
     care.panelK = act.rm ? (s < 6 ? 1 : 0) : k01(s, 1.5, 1.8) * (1 - k01(s, 5.6, 5.9));
     const open = act.rm ? (s > 1.3 && s < 3.6 ? 1 : 0) : k01(s, 1.8, 2.3) * (1 - k01(s, 4.5, 5.0));
-    if (panelDoor) panelDoor.rotation.y = -1.9 * open;
+    if (chestPanel.userData.setOpen) chestPanel.userData.setOpen(open);
     if (act.once('in', s >= 2.4) && spare.visible) {
       const from = spare.getWorldPosition(new THREE.Vector3()); setGrip(armR, 'open');
-      fly(spare, from, () => (panelSocket || chestPanel).getWorldPosition(tmpS), act.rm ? 0.001 : 0.45, { arc: 0.02, shrink: true, end: () => { spare.visible = false; careProps.add(spare); sfxClick(); } });
+      const out = () => (panelSocket ? panelSocket.localToWorld(tmpS.set(0, 0.16, 0)) : chestPanel.getWorldPosition(tmpS));
+      fly(spare, from, out, act.rm ? 0.001 : 0.4, { arc: 0.04, end: () => { if (panelSocket) { panelSocket.add(spare); spare.position.set(0, 0.16, 0); spare.rotation.set(0, 0, 0); spare.scale.setScalar(1); act.seat = act.t; } else spare.visible = false; } });
     }
-    care.pips = s < 3.0 ? 0 : Math.min(4, 1 + Math.floor((s - 3.0) / 0.35));
-    [3.0, 3.35, 3.7, 4.05].forEach((k, i) => { if (act.once('pip' + i, s >= k)) tone(523 * Math.pow(1.26, i), 0.12, { type: 'triangle', vol: 0.05 }); });
+    if (act.seat != null && spare.parent === panelSocket) { const k = act.rm ? 1 : k01(act.t, act.seat, act.seat + 0.3); spare.position.y = 0.16 * (1 - k); if (act.once('click', k >= 1)) sfxClick(); } // pushed home: only its nub shows
+    care.pips = s < 3.0 ? 0 : Math.min(3, 1 + Math.floor((s - 3.0) / 0.45));
+    [3.0, 3.45, 3.9].forEach((k, i) => { if (act.once('pip' + i, s >= k)) tone(523 * Math.pow(1.26, i), 0.12, { type: 'triangle', vol: 0.05 }); });
     act.face = s < 1.4 ? 'calm' : s < 3.0 ? 'big' : s < 4.4 ? 'charge' : s < 5.6 ? 'phew' : 'content'; act.progress = k01(s, 3.0, 4.4);
     if (s < 1.4) lookAtWorld(rackAt); else if (s < 3.0) anim.lookTarget.set(0, -0.8); else lookAtYou();
     const relief = s > 4.9 ? envelope(clamp((s - 4.9) / 1.6, 0, 1), 0.25, 0.35) : 0;
@@ -4223,7 +4236,7 @@ defSeq('spareInsert', {
     if (act.once('phew', s >= 4.9)) { SFX.ahh(); if (fxOk()) { headG.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, -0.2, 0.62)), { v: new THREE.Vector3(0, 0.25, 0.25), size: 0.18, grow: 1.8, life: 1.1, color: 0xe2e8f0 }); } }
     if (act.once('nod', s >= 6.0) && fxOk()) anim.bounceV += 0.5;
   },
-  cleanup: () => { if (panelDoor) panelDoor.rotation.y = 0; },
+  cleanup: () => { if (chestPanel.userData.setOpen) chestPanel.userData.setOpen(0); },
 });
 
 /* ---- logging moments ---- */
@@ -4292,7 +4305,7 @@ defSeq('catch', {
       return;
     }
     const reach = k01(s, 0.05, 0.5) * (1 - k01(s, 1.0, 1.4));
-    mixPose(p, { rz: 0.45, rx: -1.85, rez: -0.25, rex: -0.35, headX: -0.1 }, reach); // up to meet it
+    mixPose(p, { rz: 0.45, rx: -1.85, rez: -0.25, rex: -0.35, headX: tipBack(-0.1) }, reach); // up to meet it
     p.lean -= 0.06 * big * k01(s, 0.7, 0.9) * (1 - k01(s, 1.1, 1.5)); // a big one rocks it back
     const look = k01(s, 1.0, 1.4) * (1 - k01(s, 1.9, 2.1));
     mixPose(p, { rz: 0.25, rx: -1.25, rez: -0.6, rex: -0.65, headX: 0.12 }, look); act.rightUpright = Math.max(look, reach);
@@ -4323,7 +4336,7 @@ defSeq('peekaboo', {
     const reveal = r != null ? envelope(clamp((s - r) / 1.5, 0, 1), 0.08, 0.35) : 0;
     if (!baby) {
       mixPose(p, freeArms({ lz: -0.12, lx: -1.9, lez: 0.6, lex: -0.9, rz: 0.12, rx: -1.9, rez: -0.6, rex: -0.9, headX: 0.3 }), hide);
-      mixPose(p, freeArms({ lz: -2.0, lx: -0.2, lez: -0.4, lex: 0, rz: 2.0, rx: -0.2, rez: 0.4, rex: 0, headX: -0.08 }), reveal);
+      mixPose(p, freeArms({ lz: -2.0, lx: -0.2, lez: -0.4, lex: 0, rz: 2.0, rx: -0.2, rez: 0.4, rex: 0, headX: tipBack(-0.08) }), reveal);
     } else p.headX += 0.12 * hide;
     if (hide > 0.5 && !act.rm) p.headZ += Math.sin(t * 2.4) * 0.06;
     if (r != null) {
@@ -4437,7 +4450,7 @@ defSeq('throwBall', {
     if (held && ball.visible) ball.position.copy(catchAt());
     const wind = k01(s, 1.6, 1.9) * (1 - k01(s, 2.0, 2.15)), toss = s >= 2.0 ? envelope(clamp((s - 2.0) / 1.2, 0, 1), 0.08, 0.5) : 0;
     mixPose(p, { rz: 0.3, rx: -0.6, rez: -0.3, rex: -0.2 }, wind);
-    mixPose(p, { rz: 0.3, rx: -2.0, rez: -0.2, rex: -0.1, headX: -0.06 }, toss);
+    mixPose(p, { rz: 0.3, rx: -2.0, rez: -0.2, rex: -0.1, headX: tipBack(-0.06) }, toss);
     if (!oneHand) { mixPose(p, { lz: -0.3, lx: -0.6, lez: 0.3, lex: -0.2 }, wind); mixPose(p, { lz: -0.3, lx: -2.0, lez: 0.2, lex: -0.1 }, toss); }
     if (act.once('out', s >= 2.05)) { const from = ball.getWorldPosition(new THREE.Vector3()), to = camera.position.clone().lerp(controls.target, 0.25).add(new THREE.Vector3(0, -0.3, 0)); fly(ball, from, to, act.rm ? 0.001 : 0.75, { arc: 0.4, spin: -5, shrink: true, end: () => { ball.visible = false; careProps.add(ball); } }); SFX.whoosh(); }
     if (s < 2.05) lookAtWorld(ball.visible ? ball.getWorldPosition(tmpV) : catchAt()); else lookAtYou();
@@ -4451,12 +4464,13 @@ defSeq('growUp', {
     if (baby) { act.face = s < 2 ? 'big' : 'cheer'; if (act.once('hop', s > 2) && fxOk()) anim.bounceV += 1; return; }
     const hands = k01(s, 0.4, 0.9) * (1 - k01(s, 1.9, 2.2)), feet = k01(s, 2.0, 2.4) * (1 - k01(s, 3.1, 3.4));
     mixPose(p, freeArms({ lz: -0.35, lx: -1.15, lez: 0.9, lex: -0.9, rz: 0.35, rx: -1.15, rez: -0.9, rex: -0.9, headX: 0.3 }), hands);
-    if (hands > 0.5 && !act.rm) { const w = Math.sin(t * 5) * 0.18; p.lez += w; p.rez -= w; } // turning them over
-    mixPose(p, { headX: 0.42, lean: 0.04 * Math.sin(t * 4) * (act.rm ? 0 : 1) }, feet);
+    if (hands > 0.5 && !act.rm) { const w = Math.sin(t * 5) * 0.18; if (!state._held) p.lez += w; p.rez -= w; } // turning them over
+    const cradled = state._held && GRIPS[state._held] && GRIPS[state._held].type === 'cradle'; // a piggy held up on a flat hand: the head only dips
+    mixPose(p, { headX: cradled ? 0.2 : 0.42, lean: 0.04 * Math.sin(t * 4) * (act.rm ? 0 : 1) }, feet);
     act.legKick = act.rm ? 0 : Math.sin(t * 7) * 0.22 * feet; // wiggles its feet
     if (s < 3.2) { anim.lookTarget.set(0, -0.9); anim.lastPointer = anim.t; } else lookAtYou();
     const move = s > 3.4 ? envelope(clamp((s - 3.4) / 1.8, 0, 1), 0.2, 0.3) : 0;
-    mixPose(p, freeArms({ lz: -2.0, lx: 0, lez: -0.4, lex: 0, rz: 2.0, rx: 0, rez: 0.4, rex: 0, headX: -0.06 }), move);
+    mixPose(p, freeArms({ lz: -2.0, lx: 0, lez: -0.4, lex: 0, rz: 2.0, rx: 0, rez: 0.4, rex: 0, headX: tipBack(-0.06) }), move);
     if (act.once('try', s >= 3.5)) { SFX.up(); if (fxOk()) { anim.bounceV += 1.3; burst('star', 12); } }
     act.face = s < 0.4 ? 'surprised' : s < 2.0 ? 'big' : s < 3.2 ? 'surprised' : 'cheer';
   },
@@ -4510,7 +4524,7 @@ defSeq('flutter', { // wings: a crouch, fast wings, up it floats a moment, and d
     const up = act.rm ? (s > 1 && s < 2.4 ? 1 : 0) : k01(s, 0.5, 1.0) * (1 - k01(s, 1.9, 2.4));
     act.bob = 0.26 * up - 0.05 * k01(s, 0.1, 0.4) * (1 - k01(s, 0.45, 0.6)) + (act.rm ? 0 : Math.sin(t * 8) * 0.015 * up);
     act.legX = -0.25 * up;
-    mixPose(p, freeArms({ lz: -0.9, lx: 0.1, lez: -0.3, lex: 0, rz: 0.9, rx: 0.1, rez: 0.3, rex: 0, headX: -0.08 }), up);
+    mixPose(p, freeArms({ lz: -0.9, lx: 0.1, lez: -0.3, lex: 0, rz: 0.9, rx: 0.1, rez: 0.3, rex: 0, headX: tipBack(-0.08) }), up);
     if (act.once('flap', s >= 0.3)) SFX.whoosh();
     if (act.once('land', s >= 2.4)) SFX.step();
     act.face = s < 0.5 ? 'big' : s < 2.3 ? 'kawaii' : 'cheer';
@@ -4520,7 +4534,7 @@ defSeq('hero', { // cape: fists on hips, chin up, the cape in the wind
   prio: 'outcome', dur: 3.4, baby: false, keys: [1.0], needs: () => wearing('cape'),
   seq: (s, p) => {
     const e = envelope(clamp(s / 3.4, 0, 1), 0.2, 0.2);
-    mixPose(p, freeArms({ ...POSES.hips, headX: -0.14, lean: 0 }), e);
+    mixPose(p, freeArms({ ...POSES.hips, headX: tipBack(-0.14), lean: 0 }), e);
     act.headY = 0.25 * e; act.facing = -0.6 * e; // side on, so the cape flies out behind
     capeWind = act.rm ? 0.6 : e;
     if (act.once('sparkle', s >= 1.0) && fxOk()) { headG.getWorldPosition(tmpV); emit('star', tmpV.clone().add(new THREE.Vector3(0.35, 0.3, 0.55)), { size: 0.2, life: 0.6, add: true }); SFX.ding(); }
@@ -4543,7 +4557,7 @@ defSeq('trophyRaise', { // trophy: up over its head, a cheer, a sparkle
   prio: 'outcome', dur: 3.0, baby: false, keys: [1.2], needs: () => wearing('trophy'),
   seq: (s, p) => {
     const e = envelope(clamp(s / 3, 0, 1), 0.25, 0.25);
-    mixPose(p, { lz: -2.35, lx: -0.15, lez: -0.8, lex: 0, rz: 2.3, rx: 0, rez: 0.7, rex: 0, headX: -0.1, lean: -0.12, headZ: -0.06 }, e); // the head is too big to go right over: up at its side, leaning away so it rides high
+    mixPose(p, { lz: -2.35, lx: 0, lez: 0.3, lex: 0, rz: 2.3, rx: 0, rez: 0.7, rex: 0, headX: tipBack(-0.1), lean: -0.12, headZ: -0.06 }, e); // the head is too big to go right over: up at its side, leaning away so it rides high
     if (act.once('shine', s >= 0.9)) { SFX.up(); if (fxOk()) { const tr = built.get('trophy'); if (tr) { tr.getWorldPosition(tmpV); for (let i = 0; i < 10; i++) emit('star', tmpV.clone().add(new THREE.Vector3(0, 0.25, 0)), { v: new THREE.Vector3(rand(-0.6, 0.6), rand(0.2, 0.9), rand(0, 0.4)), size: 0.1, life: 0.8, add: true, drag: 1.5 }); } anim.bounceV += 0.8; } }
     act.face = s < 0.4 ? null : 'cheer';
   },
@@ -5784,7 +5798,8 @@ function handle(msg) {
       break;
     case 'sound': soundOn = !!msg.on; if (soundOn) SFX.pick(); break;
     case 'tomb': setTomb(msg.tomb); break;
-    case 'pause': if (msg.on) { anim.paused = true; anim.pausedAt = performance.now(); } else if (anim.paused) { anim.paused = false; const away = performance.now() - (anim.pausedAt || 0); last = performance.now(); if (!rafId) rafId = requestAnimationFrame(frame); if (away > 8000 && state.life === 'ok' && stageOf() !== 'baby' && !inBed() && !power.off) setTimeout(() => { if (!inBed()) startAction('hello', true); }, 400); nextBedCheck = 0; } break;
+    case 'pause': if (msg.on) { seqQueue.splice(0).forEach((d) => seqDone(d.name, d.o, false, 'expired')); anim.paused = true; // backgrounded: reconcile on return, never replay a backlog (Sequences)
+       anim.pausedAt = performance.now(); } else if (anim.paused) { anim.paused = false; const away = performance.now() - (anim.pausedAt || 0); last = performance.now(); if (!rafId) rafId = requestAnimationFrame(frame); if (away > 8000 && state.life === 'ok' && !power.off && stageOf() !== 'baby' && !inBed()) setTimeout(() => { if (!inBed()) startAction('hello', true); }, 400); nextBedCheck = 0; } break;
     case 'touch': firstTouch(); break;
     case 'faceThumbs': { // pictures of every face for the host's Face tab, in the given light colour
       const col = (LEDS.find((l) => l.id === msg.led) || LEDS[0]).hex; const thumbs = {};
