@@ -270,6 +270,9 @@ export default function RunwayScreen() {
                         {money(state.todaySafeToSpend)}
                     </Text>
                     {headline ? <Text style={styles.heroSentence}>{headline.sentence}</Text> : null}
+                    {state.runway.reason ? (
+                        <Text style={styles.heroReason} translate={false}>{state.runway.reason}</Text>
+                    ) : null}
                     {headline?.status ? (
                         <View style={styles.status}>
                             <View style={[styles.statusDot, { backgroundColor: toneColor }]} />
@@ -644,6 +647,15 @@ const styles = StyleSheet.create({
         color: COLORS.textSoft,
         fontSize: 15,
         lineHeight: 22,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        maxWidth: 310,
+    },
+    heroReason: {
+        marginTop: 4,
+        color: COLORS.textMuted,
+        fontSize: 13,
+        lineHeight: 19,
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
         maxWidth: 310,
