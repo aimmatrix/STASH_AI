@@ -15,6 +15,7 @@ import { isHourlyPayType } from './hourlyPay';
 import { canDeliver, getNotificationPermissionState, permissionStateOf } from './notificationPermission';
 import { fetchLastCheckInAt, isToday } from './balanceCheckIn';
 import { reminderSound } from './notificationSounds';
+import { catchUpPilotOn } from './catchUpPilotFlag';
 
 function parseLocalNotificationDate(value: string): Date {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
@@ -792,6 +793,19 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
  */
 export async function scheduleStreakReminder(days: number, userId: string): Promise<void> {
     try {
+        // Catch-up pilot: while the catch-up reminder is on it is the ONE habit
+        // schedule, so no separate streak-loss nudge on top of it
+        // (docs/implementation/catch-up/REMINDERS.md). One already scheduled from
+        // before the pilot is removed. Someone whose reminder is off keeps their
+        // own streak-reminder setting. Flag off: unchanged below.
+        if (catchUpPilotOn()) {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { loadLoggingReminder } = require('./loggingReminder') as typeof import('./loggingReminder');
+            if ((await loadLoggingReminder(userId))?.enabled) {
+                await Notifications.cancelScheduledNotificationAsync(ID.STREAK_REMINDER).catch(() => {});
+                return;
+            }
+        }
         if (!(await hasPermission())) return;
 
         // Bail if the user has explicitly opted out. No row or true → proceed;

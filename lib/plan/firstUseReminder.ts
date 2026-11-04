@@ -13,16 +13,32 @@
  */
 
 import { track } from '../analytics';
-import { enableReminderFromPrompt } from '../loggingReminder';
+import type { IsoWeekday, ReminderChoice } from '../catchUpReminder';
+import { takeStagedPilotSchedule, type PilotSchedule } from './pilotReminderStage';
+import { enableReminderFromPrompt, saveLoggingReminder } from '../loggingReminder';
 import { canDeliver, getNotificationPermissionState, syncNotificationStateToProfile, type NotificationPermissionState } from '../notificationPermission';
 import { recordPrepromptShown } from '../notificationPrePromptState';
 
-export type ReminderOutcome = 'set' | 'denied' | 'failed';
+export type ReminderOutcome = 'set' | 'denied' | 'failed' | 'off';
 
 export async function setFirstUseReminder(
     userId: string,
     time: { hour: number; minute: number },
+    /** Catch-up pilot only (ReminderChoiceSheet passes it only then). Omitted = the daily reminder, as before. */
+    schedule?: PilotSchedule,
 ): Promise<{ outcome: ReminderOutcome; state: NotificationPermissionState }> {
+    schedule = schedule ?? takeStagedPilotSchedule();
+    if (schedule?.cadence === 'off') {
+        // Off asks for no permission and schedules nothing; it is stored as an explicit off.
+        let state: NotificationPermissionState = 'none';
+        try { state = await getNotificationPermissionState(); } catch { state = 'none'; }
+        try {
+            await saveLoggingReminder(userId, { enabled: false, hour: time.hour, minute: time.minute, source: 'settings' }, { prompt: false });
+            return { outcome: 'off', state };
+        } catch {
+            return { outcome: 'failed', state };
+        }
+    }
     try { track('notif_preprompt_action', { action: 'enable', surface: 'first_use' }); } catch { /* best-effort */ }
     await recordPrepromptShown().catch(() => { /* cadence only */ });
     // Required lazily: notificationService loads the native notifications module.
@@ -38,7 +54,9 @@ export async function setFirstUseReminder(
         return { outcome: 'denied', state };
     }
     service.registerPushToken(userId).catch(() => { /* retried on the next sign-in */ });
-    const ok = await enableReminderFromPrompt(userId, time);
+    const ok = await enableReminderFromPrompt(userId, time, schedule
+        ? { schedule: { cadence: schedule.cadence, weekday: schedule.weekday } }
+        : undefined);
     void syncNotificationStateToProfile(userId);
     return { outcome: ok ? 'set' : 'failed', state };
 }

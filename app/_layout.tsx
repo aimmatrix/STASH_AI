@@ -105,6 +105,8 @@ import {
   type ResponseHandler,
   type TapDeps,
 } from '../lib/notificationTap';
+import { isCatchUpPilotEnabled } from '../lib/featureFlags';
+import { useCatchUpReminderSync } from '../hooks/useCatchUpReminderSync';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 import { friendsRoute } from '../lib/friendsTracking';
@@ -520,6 +522,23 @@ async function openLogEntry(): Promise<'check_in'> {
   return 'check_in';
 }
 
+/**
+ * The catch-up pilot reminder (`action: 'catch_up'`, lib/catchUpReminder.ts):
+ * Home with `?catchUp=1`, which the Home journey reads to open the catch-up sheet
+ * (docs/implementation/catch-up/REMINDERS.md). With the pilot flag off at tap time
+ * (a pilot payload delivered, then the flag withdrawn) it falls back to the
+ * balance check-in, so the tap always lands somewhere safe. Never a paywall.
+ */
+async function openCatchUpEntry(): Promise<string> {
+  if (!isCatchUpPilotEnabled()) return openLogEntry();
+  try {
+    router.navigate({ pathname: '/(tabs)', params: { catchUp: '1' } } as unknown as Href);
+  } catch {
+    try { Linking.openURL('stashai:///(tabs)?catchUp=1').catch(() => {}); } catch { /* noop */ }
+  }
+  return 'catch_up';
+}
+
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 // Wrapped: native bridge can throw during new-arch cold-start on iOS 26 before
 // the JS runtime is fully ready, which crashed build 1.0.0(1) on iPad.
@@ -612,6 +631,8 @@ export function VaultGatedEntryModals({
 
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const { isLoading, user, hasCompletedOnboarding } = useAuth();
+  // Catch-up pilot reminder: re-evaluates the slots when the check-in facts change. Inert with the flag off.
+  useCatchUpReminderSync();
   // The Face ID vault's default lock waits out onboarding and the first 72h
   // (lib/vaultLockPolicy): no prompt on the save or reminder step. Unknown
   // onboarding state (null while the profile loads) is not quiet, so an
@@ -897,6 +918,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     getUserId: () => tapReadyUserId,
     isAuthPending: () => tapAuthPending,
     openLog: openLogEntry,
+    openCatchUp: openCatchUpEntry,
     openQuickAdd: () => {
       if (quickExpenseVisibleRef.current) return;
       noteQuickExpenseOpen({ entry: 'push' });
