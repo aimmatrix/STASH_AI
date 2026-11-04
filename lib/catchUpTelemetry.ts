@@ -303,6 +303,28 @@ export function trackCatchUpSummaryViewed(info: { operationId: string; afterComp
     });
 }
 
+/**
+ * The purpose notice's "Turn it off": EVENTS.md has no notice event, so the choice is a reminder schedule change with
+ * source `migration` (the reminder was migrated to the catch-up). "Keep it" sends nothing.
+ */
+export function trackCatchUpReminderTurnedOff(previousCadence: 'daily' | 'weekly'): void {
+    guard(() => {
+        if (!enabled()) return;
+        helpers()?.catchUpReminderScheduled({ cadence: 'off', outcome: 'cancelled', source: 'migration', previousCadence });
+    });
+}
+
+/** A catch-up reminder was tapped (`catchup_reminder_response`). `cadence` is the payload's; anything else is 'unset'. */
+export function trackCatchUpReminderTap(cadence: unknown): void {
+    guard(() => {
+        if (!enabled()) return;
+        helpers()?.catchUpReminderResponse({
+            cadence: cadence === 'daily' || cadence === 'weekly' ? cadence : 'unset',
+            response: 'tapped',
+        });
+    });
+}
+
 /** Forget everything held for this runtime (tests; sign-out already clears the helpers' own dedupe). */
 export function resetCatchUpTelemetryForTests(): void {
     offers.clear();

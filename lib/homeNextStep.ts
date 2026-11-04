@@ -116,6 +116,22 @@ export interface CatchUpRowGate {
     firstUseOwners?: readonly (boolean | 'unknown')[];
 }
 
+export interface CatchUpNoticeGate extends CatchUpRowGate {
+    /** Home's access arrival holds other messages away (lib/access/homePromptHolds). */
+    holdUpsells: boolean;
+    /** Another auto-presented prompt owns the screen right now: the reminder choice sheet, or the notification ask. */
+    promptOpen: boolean;
+}
+
+/**
+ * Whether Home may draw the one-time "your reminder now asks about spending" notice. It is a quiet card that must
+ * yield: it needs everything the row needs, plus NO winner of the next-step slot at all (not just the first-use ones),
+ * no access-arrival hold and no other prompt on screen, so it never stacks on top of another ask. Flag off: never.
+ */
+export function catchUpNoticeAllowed(gate: CatchUpNoticeGate): boolean {
+    return catchUpRowAllowed(gate) && gate.slotWinner === null && !gate.holdUpsells && !gate.promptOpen;
+}
+
 /** Whether Home may draw the catch-up row. Off means Home is exactly as it was. */
 export function catchUpRowAllowed(gate: CatchUpRowGate): boolean {
     if (!gate.enabled || !gate.focusedHome || gate.editMode || gate.unavailableOnly) return false;

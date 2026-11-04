@@ -3,6 +3,7 @@ import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { accent, border, surface, text } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { catchUpPilotOn } from '../lib/catchUpPilotFlag';
 import { DEFAULT_REMINDER, loadLoggingReminder, reminderWords } from '../lib/loggingReminder';
 import { Pressable } from './Pressable';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
@@ -107,9 +108,16 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
 
                         <View style={styles.copy}>
                             <Text style={styles.heading}>One nudge each evening</Text>
-                            <Text style={styles.body}>
-                                Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.
-                            </Text>
+                            {catchUpPilotOn() ? (
+                                // Catch-up pilot: the reminder asks about spending, so the line says that (flag off: the text below).
+                                <Text style={styles.body} translate={false}>
+                                    {translateUiString('Helps you add what you spent. We’ll also tell you before a bill or subscription charges.')}
+                                </Text>
+                            ) : (
+                                <Text style={styles.body}>
+                                    Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.
+                                </Text>
+                            )}
                         </View>
 
                         <View style={styles.actions}>

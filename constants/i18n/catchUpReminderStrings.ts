@@ -35,6 +35,7 @@ export const CATCH_UP_REMINDER_UI_STRINGS = [
     'Pick how often and when.',
     'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.',
     'We’ll remind you to add your spending. If you’ve already caught up, we’ll skip it.',
+    'Helps you add what you spent. We’ll also tell you before a bill or subscription charges.',
 ] as const;
 
 export const CATCH_UP_REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
@@ -58,6 +59,7 @@ export const CATCH_UP_REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record
         'Pick how often and when.': 'اختر عدد المرات والوقت.',
         'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.': 'يستخدم هذا التذكير التوقيت المحلي لهذا الجهاز ويتخطى الوقت الذي حدّثت فيه مصاريفك بالفعل. يمكنك إيقافه من هنا في أي وقت.',
         'We’ll remind you to add your spending. If you’ve already caught up, we’ll skip it.': 'سنذكّرك بإضافة مصاريفك. إذا حدّثتها بالفعل، فسنتخطى التذكير.',
+        'Helps you add what you spent. We’ll also tell you before a bill or subscription charges.': 'يساعدك على إضافة ما أنفقته. وسنخبرك أيضًا قبل أن تُخصم فاتورة أو اشتراك.',
     },
     de: {
         'Anything to add from today?': 'Etwas von heute nachzutragen?',
@@ -79,6 +81,7 @@ export const CATCH_UP_REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record
         'Pick how often and when.': 'Wähle, wie oft und wann.',
         'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.': 'Diese Erinnerung nutzt die lokale Zeit dieses Geräts und wird übersprungen, wenn du schon nachgetragen hast. Du kannst sie hier jederzeit ausschalten.',
         'We’ll remind you to add your spending. If you’ve already caught up, we’ll skip it.': 'Wir erinnern dich daran, deine Ausgaben einzutragen. Hast du schon nachgetragen, überspringen wir sie.',
+        'Helps you add what you spent. We’ll also tell you before a bill or subscription charges.': 'Hilft dir, deine Ausgaben einzutragen. Wir sagen dir außerdem Bescheid, bevor eine Rechnung oder ein Abo abgebucht wird.',
     },
     fr: {
         'Anything to add from today?': 'Quelque chose à ajouter d’aujourd’hui ?',
@@ -100,6 +103,7 @@ export const CATCH_UP_REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record
         'Pick how often and when.': 'Choisis la fréquence et l’heure.',
         'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.': 'Ce rappel utilise l’heure locale de cet appareil et saute le moment où tu as déjà tout mis à jour. Tu peux le désactiver ici quand tu veux.',
         'We’ll remind you to add your spending. If you’ve already caught up, we’ll skip it.': 'Nous te rappellerons d’ajouter tes dépenses. Si tu as déjà tout mis à jour, nous sauterons le rappel.',
+        'Helps you add what you spent. We’ll also tell you before a bill or subscription charges.': 'T’aide à ajouter ce que tu as dépensé. On te préviendra aussi avant le prélèvement d’une facture ou d’un abonnement.',
     },
     es: {
         'Anything to add from today?': '¿Algo que añadir de hoy?',
@@ -121,6 +125,7 @@ export const CATCH_UP_REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record
         'Pick how often and when.': 'Elige cada cuánto y a qué hora.',
         'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.': 'Este recordatorio usa la hora local de este dispositivo y se omite si ya has puesto tus gastos al día. Puedes desactivarlo aquí cuando quieras.',
         'We’ll remind you to add your spending. If you’ve already caught up, we’ll skip it.': 'Te recordaremos que añadas tus gastos. Si ya los has puesto al día, lo omitiremos.',
+        'Helps you add what you spent. We’ll also tell you before a bill or subscription charges.': 'Te ayuda a añadir lo que gastaste. También te avisaremos antes de que se cobre una factura o suscripción.',
     },
     it: {
         'Anything to add from today?': 'Qualcosa da aggiungere di oggi?',
@@ -142,6 +147,7 @@ export const CATCH_UP_REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record
         'Pick how often and when.': 'Scegli ogni quanto e a che ora.',
         'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.': 'Questo promemoria usa l’ora locale di questo dispositivo e viene saltato se hai già aggiornato le spese. Puoi disattivarlo qui quando vuoi.',
         'We’ll remind you to add your spending. If you’ve already caught up, we’ll skip it.': 'Ti ricorderemo di aggiungere le tue spese. Se hai già aggiornato, lo salteremo.',
+        'Helps you add what you spent. We’ll also tell you before a bill or subscription charges.': 'Ti aiuta ad aggiungere ciò che hai speso. Ti avviseremo anche prima che venga addebitata una bolletta o un abbonamento.',
     },
     nl: {
         'Anything to add from today?': 'Iets van vandaag toe te voegen?',
@@ -163,6 +169,7 @@ export const CATCH_UP_REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record
         'Pick how often and when.': 'Kies hoe vaak en wanneer.',
         'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.': 'Deze herinnering gebruikt de lokale tijd van dit apparaat en wordt overgeslagen als je al hebt bijgewerkt. Je kunt hem hier altijd uitzetten.',
         'We’ll remind you to add your spending. If you’ve already caught up, we’ll skip it.': 'We herinneren je eraan je uitgaven toe te voegen. Heb je al bijgewerkt, dan slaan we hem over.',
+        'Helps you add what you spent. We’ll also tell you before a bill or subscription charges.': 'Helpt je toevoegen wat je hebt uitgegeven. We waarschuwen je ook voordat een rekening of abonnement wordt afgeschreven.',
     },
     tr: {
         'Anything to add from today?': 'Bugünden eklemek istediğin bir şey var mı?',
@@ -184,5 +191,6 @@ export const CATCH_UP_REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record
         'Pick how often and when.': 'Ne sıklıkla ve ne zaman olacağını seç.',
         'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.': 'Bu hatırlatıcı cihazın yerel saatini kullanır ve zaten güncellediysen atlanır. İstediğin zaman buradan kapatabilirsin.',
         'We’ll remind you to add your spending. If you’ve already caught up, we’ll skip it.': 'Harcamalarını eklemeni hatırlatacağız. Zaten güncellediysen atlarız.',
+        'Helps you add what you spent. We’ll also tell you before a bill or subscription charges.': 'Harcadıklarını eklemene yardımcı olur. Bir fatura veya abonelik tahsil edilmeden önce de sana haber veririz.',
     },
 };

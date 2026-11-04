@@ -108,6 +108,7 @@ import {
 } from '../lib/notificationTap';
 import { isCatchUpPilotEnabled } from '../lib/featureFlags';
 import { useCatchUpReminderSync } from '../hooks/useCatchUpReminderSync';
+import { trackCatchUpReminderTap } from '../lib/catchUpTelemetry';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 import { friendsRoute } from '../lib/friendsTracking';
@@ -530,8 +531,10 @@ async function openLogEntry(): Promise<'check_in'> {
  * (a pilot payload delivered, then the flag withdrawn) it falls back to the
  * balance check-in, so the tap always lands somewhere safe. Never a paywall.
  */
-async function openCatchUpEntry(): Promise<string> {
+async function openCatchUpEntry(info?: { cadence?: unknown }): Promise<string> {
   if (!isCatchUpPilotEnabled()) return openLogEntry();
+  // `catchup_reminder_response` (tapped). The tap handler runs this once per tap, cold start included.
+  trackCatchUpReminderTap(info?.cadence);
   try {
     router.navigate({ pathname: '/(tabs)', params: { catchUp: '1' } } as unknown as Href);
   } catch {

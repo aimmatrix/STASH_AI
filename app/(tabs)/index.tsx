@@ -226,8 +226,9 @@ import { clearImportHistoryOpenRequest, requestImportHistoryOpen, subscribeToImp
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 import { isFocusedHomeEnabled } from '../../lib/homeFocused';
 import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
-import { NEXT_STEP_PRIORITY, catchUpRowAllowed, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
+import { NEXT_STEP_PRIORITY, catchUpNoticeAllowed, catchUpRowAllowed, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
 import { CatchUpHomeRow } from '../../components/catchUp/CatchUpHomeRow';
+import { CatchUpReminderChangeNotice } from '../../components/reminders/CatchUpReminderChangeNotice';
 import { CatchUpFreshnessLine } from '../../components/catchUp/CatchUpFreshnessLine';
 import { CatchUpSheet } from '../../components/catchUp/CatchUpSheet';
 import { openCatchUpSession } from '../../lib/catchUpSession';
@@ -617,7 +618,8 @@ export default function DashboardScreen() {
       .then(({ outcome }) => {
         if (outcome === 'set') setFirstUseReminderTime(formatReminderTime(time.hour, time.minute));
         // A scheduling failure with permission granted keeps the question open.
-        if (outcome !== 'failed') firstUse.answerReminder(outcome === 'set' ? 'set' : 'denied');
+        // An Off pick (catch-up pilot) is stored as Off; only a refused permission is a denial.
+        if (outcome !== 'failed') firstUse.answerReminder(outcome === 'set' ? 'set' : outcome === 'off' ? 'off' : 'denied');
       })
       .catch(() => { /* the question stays open */ })
       .finally(() => { setFirstUseReminderBusy(false); setFirstUseReminderOpen(false); });
@@ -2304,7 +2306,7 @@ export default function DashboardScreen() {
   const openCatchUp = useCallback(() => {
     if (!user?.id) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    openCatchUpSession(user.id);
+    openCatchUpSession(user.id, Date.now(), 'home');
   }, [user?.id]);
   const handleCatchUpImport = useCallback(() => requestImportHistoryOpen(), []);
   // A reminder tap arrives as ?catchUp=1: open the sheet once (flag off: ignored).
@@ -3845,6 +3847,16 @@ export default function DashboardScreen() {
 
             {/* Catch-up check-ins (catchUpPilot): one neutral row, never a card. It stands aside while the first-use
                 or scan-first card owns a new account's attention. Renders nothing with the flag off. */}
+            {catchUpNoticeAllowed({
+              enabled: isCatchUpPilotEnabled(),
+              focusedHome,
+              editMode,
+              unavailableOnly,
+              slotWinner,
+              firstUseOwners: [firstUseEligible, scanFirstEligible],
+              holdUpsells,
+              promptOpen: firstUseReminderOpen || notifPromptPending,
+            }) ? <CatchUpReminderChangeNotice /> : null}
             <CatchUpHomeRow
               visible={catchUpRowAllowed({
                 enabled: isCatchUpPilotEnabled(),

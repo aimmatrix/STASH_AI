@@ -339,9 +339,11 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
     }, [userId, doneShownAt, now]);
 
     const answerReminder = useCallback((answer: ReminderAnswer) => {
-        setAnswered(answer === 'not_now' ? null : answer);
-        if (answer === 'not_now') setDismissed(true);
-        if (userId) void updateFirstUse(userId, { reminder: answer, ...(answer === 'not_now' ? { dismissedAt: new Date(now()).toISOString() } : {}) });
+        // 'off' (pilot) closes the question like "Not now" but is stored as what it is: a chosen Off, never a denial.
+        const closes = answer === 'not_now' || answer === 'off';
+        setAnswered(closes ? null : answer);
+        if (closes) setDismissed(true);
+        if (userId) void updateFirstUse(userId, { reminder: answer, ...(closes ? { dismissedAt: new Date(now()).toISOString() } : {}) });
     }, [userId, now]);
 
     return {

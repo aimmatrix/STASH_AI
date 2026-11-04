@@ -60,7 +60,7 @@ export interface TapDeps {
      * (and a flag that is off) falls back to openLog, so a delivered catch-up
      * payload always lands somewhere safe.
      */
-    openCatchUp?(): string | Promise<string>;
+    openCatchUp?(info?: { cadence?: unknown }): string | Promise<string>;
     openQuickAdd(): void;
     markWeeklyRecap(): void;
     openReview(): void;
@@ -317,7 +317,7 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
                 // open means quick add, never a paywall, never a lost tap.
                 let opened: Promise<string>;
                 try {
-                    opened = Promise.resolve(deps.openCatchUp ? deps.openCatchUp() : deps.openLog());
+                    opened = Promise.resolve(deps.openCatchUp ? deps.openCatchUp({ cadence: asRecord(data)?.cadence }) : deps.openLog());
                 } catch (err) {
                     opened = Promise.reject(err);
                 }
@@ -413,7 +413,7 @@ export function forwardTapDeps(ref: { readonly current: TapDeps }): TapDeps {
         getUserId: () => ref.current.getUserId(),
         isAuthPending: () => ref.current.isAuthPending(),
         openLog: () => ref.current.openLog(),
-        openCatchUp: () => (ref.current.openCatchUp ? ref.current.openCatchUp() : ref.current.openLog()),
+        openCatchUp: (info) => (ref.current.openCatchUp ? ref.current.openCatchUp(info) : ref.current.openLog()),
         openQuickAdd: () => ref.current.openQuickAdd(),
         markWeeklyRecap: () => ref.current.markWeeklyRecap(),
         openReview: () => ref.current.openReview(),

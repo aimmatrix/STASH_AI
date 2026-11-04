@@ -74,7 +74,7 @@ beforeEach(() => {
 describe('flag off: Home is exactly what it was', () => {
     it('the row, the freshness line, the sheet and the controller draw nothing', () => {
         mockFlag = false;
-        mockHome = homeOf({ session: { userId: U, open: true, awaiting: null, operationId: 'catchup:abcdefgh', outcome: null, startedAt: Date.now() } });
+        mockHome = homeOf({ session: { userId: U, open: true, awaiting: null, operationId: 'catchup:abcdefgh', outcome: null, startedAt: Date.now(), surface: 'home' } });
         expect(render(<CatchUpHomeRow visible onPress={jest.fn()} />).toJSON()).toBeNull();
         expect(render(<CatchUpFreshnessLine rows={[]} onPress={jest.fn()} />).toJSON()).toBeNull();
         expect(render(<CatchUpSheet {...props()} />).toJSON()).toBeNull();

@@ -17,6 +17,7 @@ import { border, radius, surface, text as textToken } from '../../constants/desi
 import { useAuth } from '../../context/AuthContext';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { catchUpPilotOn } from '../../lib/catchUpPilotFlag';
+import { trackCatchUpReminderTurnedOff } from '../../lib/catchUpTelemetry';
 import { acknowledgeCatchUpPurposeNotice, loadLoggingReminder, turnOffCatchUpReminder } from '../../lib/loggingReminder';
 import { PlanButton } from '../onboarding/plan/ui/PlanFooter';
 import { Text } from '../Text';
@@ -26,6 +27,7 @@ export function CatchUpReminderChangeNotice() {
     const { user } = useAuth();
     const userId = user?.id;
     const [schedule, setSchedule] = useState<string | null>(null);
+    const [cadence, setCadence] = useState<'daily' | 'weekly'>('daily');
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
@@ -34,6 +36,7 @@ export function CatchUpReminderChangeNotice() {
         if (!userId || !catchUpPilotOn()) return undefined;
         loadLoggingReminder(userId).then(value => {
             if (!active || !value?.enabled || value.purposeNotice !== 'pending') return;
+            setCadence(value.cadence ?? 'daily');
             setSchedule(reminderScheduleLabel({ cadence: value.cadence ?? 'daily', weekday: value.weekday, hour: value.hour, minute: value.minute }));
         }).catch(() => { /* no notice is the safe failure */ });
         return () => { active = false; };
@@ -43,19 +46,22 @@ export function CatchUpReminderChangeNotice() {
         if (!userId) return;
         setSchedule(null);
         void acknowledgeCatchUpPurposeNotice(userId);
-        // ANALYTICS(catch-up): reminder_purpose_notice { action: 'keep' } goes here.
+        // Keeping the reminder sends no event (EVENTS.md has none for the notice).
     }, [userId]);
 
     const turnOff = useCallback(() => {
         if (!userId || busy) return;
         setBusy(true);
         turnOffCatchUpReminder(userId)
-            .then(() => setSchedule(null))
+            .then(() => {
+                setSchedule(null);
+                // Turn-off is a schedule change with source `migration`; reported only once the save succeeded.
+                trackCatchUpReminderTurnedOff(cadence);
+            })
             // A failed off keeps the card, so the person can try again.
             .catch(() => { /* stays visible */ })
             .finally(() => setBusy(false));
-        // ANALYTICS(catch-up): reminder_purpose_notice { action: 'turn_off' } goes here.
-    }, [userId, busy]);
+    }, [userId, busy, cadence]);
 
     if (!schedule) return null;
     return (
@@ -71,7 +77,7 @@ export function CatchUpReminderChangeNotice() {
 }
 
 const styles = StyleSheet.create({
-    card: { gap: 8, padding: 16, borderRadius: radius.panel, backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline },
+    card: { gap: 8, marginTop: 12, padding: 16, borderRadius: radius.panel, backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline },
     title: { fontSize: 17, fontWeight: '600', color: textToken.bright },
     body: { fontSize: 15, lineHeight: 22, color: textToken.secondary },
 });

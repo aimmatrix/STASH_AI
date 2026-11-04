@@ -601,15 +601,20 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
         }
 
         const checkInSound = await reminderSound('logExpense');
+        // Catch-up pilot: this 20:30 one-off asks the same question as the pilot's reminder (about spending, not the
+        // balance) and opens the same place; flag off: the balance words and the balance check-in, unchanged.
+        const pilot = catchUpPilotOn();
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const words = pilot ? (require('./catchUpReminder') as typeof import('./catchUpReminder')).catchUpReminderWords('daily') : null;
         await Notifications.scheduleNotificationAsync({
             identifier: ID.DAILY_CHECKIN,
             content: {
-                title: translateUiString('What’s in your account now?'),
-                body: translateUiString('Update it in 5 seconds.'),
+                title: words ? words.title : translateUiString('What’s in your account now?'),
+                body: words ? words.body : translateUiString('Update it in 5 seconds.'),
                 sound: checkInSound.sound,
                 // Routed at tap time (app/_layout.tsx openLogEntry): the
-                // balance check-in. Never a paywall.
-                data: { action: 'scan_expenses' },
+                // balance check-in. Never a paywall. Pilot: the catch-up entry.
+                data: pilot ? { action: 'catch_up', cadence: 'daily' } : { action: 'scan_expenses' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
             trigger: {
