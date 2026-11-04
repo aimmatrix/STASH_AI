@@ -1,6 +1,6 @@
 # Catch-up analytics: events and helper signatures
 
-Status: built 4 Nov 2026 on `feat/catchup-measurement`. Not shipped, no UI wired. The UI and reminder slices call the
+Status: built 4 Nov 2026 on `feat/catchup-measurement`; wired to the journey on `feat/catchup-pilot-wire` through `lib/catchUpTelemetry.ts` (the adapter). Not shipped. The UI and reminder slices call the
 helpers in `lib/catchUpAnalytics.ts`; nothing else should call `track()` for a catch-up.
 
 **One funnel, not two.** The save itself stays the existing expense journey (`expense_journey_started` /
@@ -104,6 +104,17 @@ All carry the platform stamps (`analytics_schema`, `ota_update_id`, local time, 
 "first" from the data, so a caller that cannot tell (a second device) may send its best guess. `items_saved_band` is `0 / 1 / 2-5 / 6-20 / 21+`,
 `log_delay` is the existing calendar-day bucket (`same_day`, `1d`, `2_7d`, ...; pass the bucket from `logDelayBucket`, never a date),
 `elapsed_ms` is clamped to 0–30 min and includes time spent in the bank app.
+
+## How the journey calls them (`lib/catchUpTelemetry.ts`)
+
+The sheet, recorder and controller call the adapter, never `track()`. It mints **one `catchUpId` per visit/round** (keyed by the
+visit's operation id), reads first-use and cadence from this phone (the reminder preference and the stored facts), and applies the
+table above: `catchUpCompleted` once, only for a durable result with nothing unresolved (a partial batch and a retry send
+nothing), `persistence` = `server_confirmed` when the write reached the server else `local_queued`, `catchUpSynced` when the
+foundation's pending count falls to zero **and** the fact is stored as synced (a parked/refused fact is not "confirmed"), and
+`catchUpUndone` with the persistence at that moment. A save with no offer open (a plain Add expense) still reports one completion
+under its own `catchUpId`. The operation id sent is the uuid inside the fact's id (a typed spend's `catchup:x:<uuid>` included, so
+that one does not join the table on `'catchup:' || operation_id`; join it on the uuid). `journey_id` and `log_delay` are not sent yet.
 
 ## What these events deliberately do not do
 

@@ -160,7 +160,7 @@ Rollback (destroys any facts written): `DROP TABLE IF EXISTS public.catchup_chec
 
 ## Known limits / not done here
 
-- No UI, no reminder changes, no analytics events, no `app.config.js` flag wiring.
+- No UI, no reminder changes, no `app.config.js` flag wiring. (Analytics is wired by the integration branch from outside `lib/catchUp/**`: `lib/catchUpTelemetry.ts`, see `docs/metrics/catch-up/EVENTS.md`.)
 - No server-side supersession: spending from a bank feed or another device ends a claim only when a client calls `supersedeNoSpendForDate`, or at read time via `declaredNoSpendDates(facts, knownSpendDates)`. A DB trigger on `transactions` was deliberately not added (it would touch the money table). Consumers should use the read-time form.
 - A client can lie about `local_day` within ±1 day of its clock. Facts are a habit signal only.
 - Legacy `{count, lastDate}` streaks are neither imported nor zeroed.

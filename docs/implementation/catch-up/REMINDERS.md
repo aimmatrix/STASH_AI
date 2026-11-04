@@ -38,7 +38,7 @@ The profile's `reminder_minutes` mirror is unchanged (time only). **No `profiles
 - Reversible: flag off again -> the next restore sees `data.v` 4 slots as stale and rebuilds the balance reminder at the same time.
 
 **The changed purpose is made visible once** by `components/reminders/CatchUpReminderChangeNotice.tsx`: "Your reminder now asks about spending" + the schedule + **Keep it** (primary) / **Turn it off** (quiet). It is self-loading and renders nothing unless pilot + enabled + `pending`. Keep it = `acknowledgeCatchUpPurposeNotice`; Turn it off = `turnOffCatchUpReminder` (explicit off, notice done).
-**Integration needed (slice J):** mount `<CatchUpReminderChangeNotice />` as a quiet card on Home (not a modal; it must yield to the existing prompt arbitration). It is not mounted anywhere yet because Home files belong to another slice. Until it is mounted, a migrated person still sees the new words on the notification itself and on the settings screen.
+**Mounted on Home** in the integration branch (see Analytics below for the gate).
 
 ### Slots, payloads, suppression
 
@@ -75,7 +75,7 @@ Until J reads the param, a tap simply lands on Home. That is safe.
 ### The choice UI
 
 - `components/plan/ReminderChoiceSheet.tsx` (pilot only): Every day / Once a week / Off (shared chips, `components/reminders/CatchUpScheduleChoice.tsx`), weekday chips when weekly, the big time, **and a summary line ("Every Wednesday at 8:30 pm") visible before confirming.** One primary action: "Set reminder" (or "Turn reminders off" when Off is selected). Never "Done". The flag-off sheet renders exactly as before and calls `onSet(time)` with one argument.
-- Home's existing handler calls `setFirstUseReminder(userId, time)` with the time only. The sheet therefore also **stages** the pick (`lib/plan/pilotReminderStage.ts`, 30-second life, consumed once) so it reaches the scheduler without Home changing; Home can forward the second `onSet` argument instead when J integrates (`setFirstUseReminder(userId, time, schedule)` accepts it). `setFirstUseReminder` returns outcome `'off'` for an Off pick (asks for no permission); Home's existing mapping (`app/(tabs)/index.tsx` `commitFirstUseReminder`) calls `firstUse.answerReminder('denied')` for any outcome that is not `'set'` or `'failed'`, so an Off pick is recorded there as the question answered with the `denied` value; J should map `'off'` explicitly when it integrates.
+- Home's existing handler calls `setFirstUseReminder(userId, time)` with the time only. The sheet therefore also **stages** the pick (`lib/plan/pilotReminderStage.ts`, 30-second life, consumed once) so it reaches the scheduler without Home changing; Home can forward the second `onSet` argument instead when J integrates (`setFirstUseReminder(userId, time, schedule)` accepts it). `setFirstUseReminder` returns outcome `'off'` for an Off pick (asks for no permission); Home's existing mapping (`app/(tabs)/index.tsx` `commitFirstUseReminder`) calls `firstUse.answerReminder('denied')` for any outcome that is not `'set'` or `'failed'`, so an Off pick is recorded there as the question answered with the `denied` value; The integration branch maps `'off'` explicitly (`reminderAnswerForOutcome`).
 - `app/logging-reminder.tsx` (settings screen) in the pilot: switch relabelled "Remind me to catch up", the same daily/weekly chips + weekday when on, the resulting schedule line, and copy that says it skips a time you have already caught up. Flag off: unchanged.
 
 ### Edge cases
@@ -86,9 +86,14 @@ Until J reads the param, a tap simply lands on Home. That is safe.
 - **No** extra Sunday rescue push, **no** new streak-loss nudge, **no** new lifecycle drip, no cross-sender cap built.
 - **Legacy streak-protect push** (`scheduleStreakReminder`, 19:00 after a >=3-day streak): in the pilot it is **not scheduled while the catch-up reminder is on** (and a pending one is cancelled), so the person has one habit schedule. Someone whose reminder is off keeps their own `notify_streak_reminder` choice. This is the one behaviour this slice changes for the pilot outside the reminder itself; flag it in review (see open questions).
 
-### Analytics call points (not wired)
+### Analytics (wired in the integration branch `feat/catchup-pilot-wire`)
 
-`// ANALYTICS(catch-up):` comments mark: `reminder_scheduled { cadence, slots }` (in `reconcilePilotWindow`, scheduled, not delivered), `reminder_purpose_notice { action: 'keep' | 'turn_off' }` (the notice). The tap is already tracked by `notification_opened`. Enums/counts only; never amounts, merchants or dates. Scheduling, provider acceptance and tap response stay separate observations.
+- `catchup_reminder_scheduled` (local scheduling, never delivery): sent from `lib/loggingReminder.ts` for a schedule that was created or rebuilt (`scheduled`), an off (`cancelled`), a refusal by the OS (`permission_denied`), a scheduling failure (`failed`) and a completion that emptied a slot (`suppressed_after_completion`). The quiet top-up of a window that already exists sends nothing. Source: `migration` for the first pilot restore of an existing reminder, `settings` for a save the person made on the reminder screen, `other` otherwise.
+- The purpose notice: **Keep it** sends nothing (EVENTS.md has no notice event). **Turn it off** is `catchup_reminder_scheduled { cadence: 'off', outcome: 'cancelled', source: 'migration', previous_cadence }`, sent by the notice once the save succeeded (`turnOffCatchUpReminder` itself is silent).
+- `catchup_reminder_response { response: 'tapped' }`: sent by `openCatchUpEntry` in `app/_layout.tsx`, which the once-gated tap handler calls with the payload's cadence.
+- The purpose notice is mounted on Home (`catchUpNoticeAllowed` in `lib/homeNextStep.ts`): above the quiet row, only when no next-step card won the slot, the first-use and scan-first cards are not asked for, no access-arrival hold and no reminder sheet / notification ask is open. Flag off: never.
+- The legacy 20:30 `daily_checkin` (accounts with no stored reminder) uses the catch-up words and the `catch_up` tap payload in the pilot (`dailyCheckInReminderContent`); the pre-prompt body reads "Helps you add what you spent. We’ll also tell you before a bill or subscription charges." Flag off: unchanged.
+- An Off pick from the reminder sheet is stored on the first-use question as `off` (`reminderAnswerForOutcome`), never as `denied`.
 
 ## Sender map (everything that can notify a person)
 
@@ -97,7 +102,7 @@ Local (scheduled on the device with `expo-notifications`; cancelled by sign-out'
 | Sender | File | When | Pilot |
 |---|---|---|---|
 | **Logging reminder** (this slice) | `lib/loggingReminder.ts` | user-chosen time, 14 daily / 8 weekly one-offs | catch-up words, daily/weekly/off |
-| One-off 20:30 check-in (`daily_checkin`) | `lib/notificationService.ts` `scheduleDailyCheckInReminder`, called from Home (`app/(tabs)/index.tsx`) | only accounts with **no stored logging reminder**; replaced when one is saved | **unchanged (still balance words)**: see open questions |
+| One-off 20:30 check-in (`daily_checkin`) | `lib/notificationService.ts` `scheduleDailyCheckInReminder`, called from Home (`app/(tabs)/index.tsx`) | only accounts with **no stored logging reminder**; replaced when one is saved | catch-up words and the `catch_up` tap (pilot only; flag off unchanged) |
 | Streak-protect (`streak_reminder`) | `notificationService.scheduleStreakReminder`, from `lib/loggingStreak.ts` | 19:00 next day after a log with streak >= 3; `notify_streak_reminder` pref | not scheduled while the catch-up reminder is on |
 | Weekly summary | `notificationService.scheduleWeeklySummaryNotification` | weekly | unchanged |
 | Review queue / payday / hourly-hours / goal reached / trial ending / rating / budget warning / bank tx / solon flag | `notificationService` (`ID.*`) | event-driven or fixed | unchanged |
@@ -125,8 +130,8 @@ Not verified here: a real device. Scheduling was exercised against a mocked `exp
 
 ## Open questions
 
-1. **Legacy 20:30 one-off (`daily_checkin`)** for accounts with no stored logging reminder still uses the balance words in the pilot. Make it catch-up words too (a copy change in `scheduleDailyCheckInReminder`), or leave it as the "existing account" D4 default? Not changed here.
+1. ~~Legacy 20:30 one-off~~ now uses the catch-up words in the pilot (integration branch).
 2. **Streak-protect suppression** while the catch-up reminder is on: confirm this is wanted (brief: "no separate streak-loss nudge") or limit the pilot to leaving it alone.
-3. **Mount the change notice and consume `?catchUp=1`** in the Home slice (J). The notice and param contract are ready.
-4. **Pre-prompt copy** (`components/NotificationPrePrompt.tsx`: "One nudge each evening / Keeps your safe-to-spend right") still describes the old reminder; its preview words follow `reminderWords()`, which is catch-up in the pilot. The surrounding lines are not mine to change here.
+3. ~~Mount the change notice and consume `?catchUp=1`~~ done in the integration branch.
+4. ~~Pre-prompt copy~~ describes the catch-up reminder in the pilot (integration branch).
 5. `stash-bot-mind` and any bot-care push need classifying before a cap (plan §12E, decision 6).
