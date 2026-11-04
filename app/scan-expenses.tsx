@@ -23,6 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProGate } from '../components/ProGate';
 import { Text } from '../components/Text';
 import { CATEGORIES } from '../constants/Categories';
+import { v4 as uuidv4 } from 'uuid';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { useCurrency } from '../context/CurrencyContext';
@@ -120,6 +121,8 @@ interface ReviewRow extends ScannedTransaction {
     bankAccountId: string | null;
     /** Amount as text while the user edits it. */
     amountText: string;
+    /** Catch-up pilot only: this row's stable save identity (lib/scanTransactions.ts ApplyRow.opKey). */
+    opKey?: string;
 }
 
 /** "1 free scan left" / "{count} free scans left", translated. Null when there is nothing to say. */
@@ -440,7 +443,8 @@ export default function ScanExpensesScreen() {
         let alive = true;
         void readCatchUpDraft(catchUpUserId).then((draft) => {
             if (!alive || !draft) return;
-            setRows(draft.rows as unknown as ReviewRow[]);
+            // A kept row keeps its save identity, so rows that landed before the app died dedupe on re-save.
+            setRows((draft.rows as unknown as ReviewRow[]).map((row) => (row.opKey ? row : { ...row, opKey: uuidv4() })));
             setStep('review');
         });
         return () => { alive = false; };
@@ -685,6 +689,7 @@ export default function ScanExpensesScreen() {
                 included: !row.duplicate,
                 bankAccountId: null,
                 amountText: row.amount.toFixed(2),
+                ...(catchUpUserId ? { opKey: uuidv4() } : {}),
             })));
             setStep('review');
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -859,6 +864,12 @@ export default function ScanExpensesScreen() {
                 {
                     skipAdvanceMerchants: merchantsHandled.length ? new Set(merchantsHandled) : undefined,
                     handledIds: progress,
+                    // Catch-up pilot: the kept review loses a row the moment it lands, not only when the whole save ends.
+                    ...(catchUpUserId ? {
+                        onRowHandled: () => {
+                            void writeCatchUpDraft(catchUpUserId, prepared.filter((row) => !progress.has(row.id)) as unknown as DraftRow[]);
+                        },
+                    } : {}),
                     offline: !isOnline,
                     accessAdmissionId: scanAdmissionRef.current,
                     accountCurrencies: Object.fromEntries(bankAccounts.map((a) => [a.id, a.currency])),
