@@ -216,7 +216,7 @@ import {
 } from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { getWalletDisplayName, useWalletDisplayName, markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
-import { isBillsLineShownFor } from '../../lib/featureFlags';
+import { isBillsLineShownFor, isCatchUpPilotEnabled } from '../../lib/featureFlags';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { buildWeeklyStsIntroSlides, hasSeenWeeklyStsIntro, isWeeklyStsIntroAudience, markWeeklyStsIntroSeen } from '../../lib/weeklyStsIntro';
@@ -232,7 +232,6 @@ import { CatchUpFreshnessLine } from '../../components/catchUp/CatchUpFreshnessL
 import { CatchUpSheet } from '../../components/catchUp/CatchUpSheet';
 import { openCatchUpSession } from '../../lib/catchUpSession';
 import { useCatchUpDeepLink } from '../../hooks/useCatchUpDeepLink';
-import { isCatchUpPilotEnabled } from '../../lib/featureFlags';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
 import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';

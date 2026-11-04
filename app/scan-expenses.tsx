@@ -66,10 +66,9 @@ import { countBand, logDelayBucket, safeEmit, type ErrorCode } from '../lib/anal
 import { Analytics } from '../lib/analytics';
 import { alreadyCountedIds, firstUseOutcome, loadBalanceAnchor, splitByAnchor, type BalanceAnchor } from '../lib/plan/firstUseScan';
 import { updateFirstUse } from '../lib/plan/firstUse';
-import { isCatchUpPilotEnabled } from '../lib/featureFlags';
 import { mintCatchUpOperationId } from '../lib/catchUp/ids';
 import { clearCatchUpDraft, readCatchUpDraft, writeCatchUpDraft, type DraftRow } from '../lib/catchUpDraft';
-import { reportCatchUpFlowEvent } from '../lib/catchUpSaveEvents';
+import { isCatchUpFlowObserved, reportCatchUpFlowEvent } from '../lib/catchUpSaveEvents';
 import { ScanAnchorCard } from '../components/scan/ScanAnchorCard';
 import type { CorrectedField } from '../lib/analyticsCatalogue';
 
@@ -426,7 +425,8 @@ export default function ScanExpensesScreen() {
 
     // Catch-up check-ins (flag off: every line below is inert). The review is kept on this phone so
     // "Resume review" can bring it back, and a durable save is reported once per batch.
-    const catchUpUserId = isCatchUpPilotEnabled() && user?.id && user.is_anonymous !== true ? user.id : null;
+    // Observed = the flag is on and the catch-up controller is listening (lib/catchUpSaveEvents.ts), so with it off this is null.
+    const catchUpUserId = isCatchUpFlowObserved() && user?.id && user.is_anonymous !== true ? user.id : null;
     /** One id for this batch's check-in fact: a retry of the same save reuses it, "Scan more" starts a new one. */
     const catchUpBatchIdRef = useRef<string | null>(null);
     const catchUpBatchId = () => (catchUpBatchIdRef.current ??= mintCatchUpOperationId());

@@ -195,7 +195,7 @@ export const CATCHUP_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, s
     'Back to Home': "Retour à l'accueil",
     'Discard this review?': 'Abandonner cette vérification ?',
     'Nothing has been saved. The unsaved expenses will be removed.': "Rien n'a été enregistré. Les dépenses non enregistrées seront supprimées.",
-    'Replace your unsaved review?': 'Remplacer votre vérification non enregistrée ?',
+    'Replace your unsaved review?': 'Remplacer ta vérification non enregistrée ?',
     'Scanning something new will remove the expenses waiting to be saved.': "Scanner autre chose supprimera les dépenses en attente d'enregistrement.",
     'Added today': "Ajouté aujourd'hui",
     'Scan a screenshot or type a spend.': "Scanne une capture d'écran ou saisis une dépense.",

@@ -5,7 +5,6 @@
  *   - a reminder tap arriving as ?catchUp=1 opens the sheet once, only for the signed-in account, never with
  *     the flag off.
  */
-import React from 'react';
 import { renderHook } from '@testing-library/react-native';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
 import { CATCHUP_UI_STRINGS } from '../constants/i18n/catchUpStrings';
