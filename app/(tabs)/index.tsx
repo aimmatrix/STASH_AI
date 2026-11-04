@@ -153,7 +153,7 @@ import { useHeroPulse } from '../../components/plan/HeroPulse';
 import { ReminderChoiceSheet } from '../../components/plan/ReminderChoiceSheet';
 import { countLoggedSince, MORNING_REMINDER } from '../../lib/plan/firstUse';
 import { doneCardEligibility, firstUseCardRenders } from '../../lib/plan/firstUseCard';
-import { declineFirstUseReminder, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
+import { declineFirstUseReminder, reminderAnswerForOutcome, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
 import { loadCoachIntensity, useCoachIntensity } from '../../hooks/useCoachIntensity';
@@ -617,9 +617,10 @@ export default function DashboardScreen() {
     void setFirstUseReminder(userId, time)
       .then(({ outcome }) => {
         if (outcome === 'set') setFirstUseReminderTime(formatReminderTime(time.hour, time.minute));
-        // A scheduling failure with permission granted keeps the question open.
-        // An Off pick (catch-up pilot) is stored as Off; only a refused permission is a denial.
-        if (outcome !== 'failed') firstUse.answerReminder(outcome === 'set' ? 'set' : outcome === 'off' ? 'off' : 'denied');
+        // A scheduling failure with permission granted keeps the question open. An Off pick (catch-up pilot) is stored as
+        // Off; only a refused permission is a denial.
+        const answer = reminderAnswerForOutcome(outcome);
+        if (answer) firstUse.answerReminder(answer);
       })
       .catch(() => { /* the question stays open */ })
       .finally(() => { setFirstUseReminderBusy(false); setFirstUseReminderOpen(false); });

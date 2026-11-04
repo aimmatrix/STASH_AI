@@ -108,6 +108,7 @@ import {
 } from '../lib/notificationTap';
 import { isCatchUpPilotEnabled } from '../lib/featureFlags';
 import { useCatchUpReminderSync } from '../hooks/useCatchUpReminderSync';
+import { CATCHUP_FALLBACK_URL, catchUpRouteTarget } from '../lib/catchUpDeepLink';
 import { trackCatchUpReminderTap } from '../lib/catchUpTelemetry';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
@@ -536,9 +537,9 @@ async function openCatchUpEntry(info?: { cadence?: unknown }): Promise<string> {
   // `catchup_reminder_response` (tapped). The tap handler runs this once per tap, cold start included.
   trackCatchUpReminderTap(info?.cadence);
   try {
-    router.navigate({ pathname: '/(tabs)', params: { catchUp: '1' } } as unknown as Href);
+    router.navigate(catchUpRouteTarget() as unknown as Href);
   } catch {
-    try { Linking.openURL('stashai:///(tabs)?catchUp=1').catch(() => {}); } catch { /* noop */ }
+    try { Linking.openURL(CATCHUP_FALLBACK_URL).catch(() => {}); } catch { /* noop */ }
   }
   return 'catch_up';
 }

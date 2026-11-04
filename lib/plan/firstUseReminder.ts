@@ -13,12 +13,22 @@
  */
 
 import { track } from '../analytics';
+import type { ReminderAnswer } from './firstUse';
 import { takeStagedPilotSchedule, type PilotSchedule } from './pilotReminderStage';
 import { enableReminderFromPrompt, saveLoggingReminder } from '../loggingReminder';
 import { canDeliver, getNotificationPermissionState, syncNotificationStateToProfile, type NotificationPermissionState } from '../notificationPermission';
 import { recordPrepromptShown } from '../notificationPrePromptState';
 
 export type ReminderOutcome = 'set' | 'denied' | 'failed' | 'off';
+
+/**
+ * What Home records on the first-use question for a scheduling outcome (null = a failure leaves the question open).
+ * An Off pick (catch-up pilot) is stored as `off`: a chosen answer, not a permission denial.
+ */
+export function reminderAnswerForOutcome(outcome: ReminderOutcome): ReminderAnswer | null {
+    if (outcome === 'failed') return null;
+    return outcome === 'set' ? 'set' : outcome === 'off' ? 'off' : 'denied';
+}
 
 export async function setFirstUseReminder(
     userId: string,

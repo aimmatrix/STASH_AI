@@ -9,6 +9,17 @@
 
 export const CATCHUP_ROUTE_PARAM = 'catchUp';
 
+/**
+ * Where a catch-up reminder tap goes: Home with the param Home's hook reads. ONE definition, used by the tap handler
+ * (app/_layout.tsx) and read back by hooks/useCatchUpDeepLink, so the two cannot drift apart.
+ */
+export function catchUpRouteTarget(): { pathname: '/(tabs)'; params: { catchUp: '1' } } {
+    return { pathname: '/(tabs)', params: { [CATCHUP_ROUTE_PARAM]: '1' } as { catchUp: '1' } };
+}
+
+/** The same target as a URL, for the rare navigation failure that falls back to the linking layer. */
+export const CATCHUP_FALLBACK_URL = `stashai:///(tabs)?${CATCHUP_ROUTE_PARAM}=1`;
+
 /** The raw route param ('1', or the first of several) means "open the catch-up sheet". */
 export function wantsCatchUp(param: string | string[] | null | undefined): boolean {
     const value = Array.isArray(param) ? param[0] : param;
