@@ -43,6 +43,7 @@ function rememberTxn(txnId: string, operationId: string): void {
 
 export function resetRecorderForTests(): void {
     factByTxn.clear();
+    tails.clear();
 }
 
 async function endNoSpendClaims(api: RecorderApi, dateKeys: readonly string[]): Promise<void> {
@@ -61,8 +62,26 @@ function openVisitOperationId(userId: string): string | undefined {
     return session && (session.awaiting !== null || session.open) ? session.operationId : undefined;
 }
 
-/** Handle one event. Resolves when done; never rejects. */
-export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: RecorderApi): Promise<void> {
+/** Per account: the tail of the events handled so far. One account's events run strictly in arrival order. */
+const tails = new Map<string, Promise<void>>();
+
+/**
+ * Handle one event. Events for the same account run one at a time, in the order they arrived, so an
+ * `expense_undone` always runs after the save event it follows (the save is still on the network when Undo is tapped).
+ * Resolves when this event is done; never rejects. Another account's events are never held up by this one.
+ */
+export function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: RecorderApi): Promise<void> {
+    const previous = tails.get(api.userId) ?? Promise.resolve();
+    const run = previous.then(() => handleEvent(event, api));
+    const tail = run.then(() => undefined, () => undefined);
+    tails.set(api.userId, tail);
+    void tail.then(() => {
+        if (tails.get(api.userId) === tail) tails.delete(api.userId);
+    });
+    return run.catch(() => undefined);
+}
+
+async function handleEvent(event: CatchUpFlowEvent, api: RecorderApi): Promise<void> {
     const now = (api.now ?? Date.now)();
     try {
         if (event.type === 'expense_undone') {
@@ -87,7 +106,11 @@ export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: Reco
             return;
         }
 
-        // expenses_saved. Spending landed: end "nothing spent" for those dates whatever happens to the fact.
+        // expenses_saved. Remember which fact this expense belongs to BEFORE any network call, so the toast's Undo can
+        // always find it (it waits its turn behind this event, and the link does not depend on the write succeeding).
+        if (event.txnId) rememberTxn(event.txnId, event.operationId);
+
+        // Spending landed: end "nothing spent" for those dates whatever happens to the fact.
         await endNoSpendClaims(api, event.dateKeys);
 
         const kind = event.source === 'manual'
@@ -106,7 +129,6 @@ export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: Reco
             operationId: event.operationId,
             ...(event.linkedOperationId ? { linkedOperationId: event.linkedOperationId } : {}),
         });
-        if (event.txnId && result.ok) rememberTxn(event.txnId, event.operationId);
         // Analytics: a catch-up ended with a durable save (a partial batch and a retry are filtered inside).
         if (result.ok) {
             trackCatchUpComplete({
