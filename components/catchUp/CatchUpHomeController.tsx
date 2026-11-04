@@ -50,10 +50,12 @@ function Active(): null {
 
     // Analytics `catchup_synced`: the foundation's queue just emptied, so a completion that was reported as "saved on this
     // phone" may now be confirmed. Observed from outside lib/catchUp/**; the helper checks each fact's stored sync state.
-    const wasPending = useRef(0);
+    const wasPending = useRef<{ userId: string | null; count: number }>({ userId: null, count: 0 });
     useEffect(() => {
-        if (userId && wasPending.current > 0 && status.pendingCount === 0) trackCatchUpQueueDrained(userId);
-        wasPending.current = userId ? status.pendingCount : 0;
+        // Another login's count is not this account's: a switch starts from nothing waiting.
+        const before = wasPending.current.userId === userId ? wasPending.current.count : 0;
+        if (userId && before > 0 && status.pendingCount === 0) trackCatchUpQueueDrained(userId);
+        wasPending.current = { userId, count: userId ? status.pendingCount : 0 };
     }, [userId, status.pendingCount]);
 
     // The money calculations read the declared "nothing spent" days (lib/catchUpNoSpendDays.ts). When the set
