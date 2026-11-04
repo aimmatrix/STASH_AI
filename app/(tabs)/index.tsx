@@ -233,6 +233,7 @@ import { CatchUpFreshnessLine } from '../../components/catchUp/CatchUpFreshnessL
 import { CatchUpSheet } from '../../components/catchUp/CatchUpSheet';
 import { openCatchUpSession } from '../../lib/catchUpSession';
 import { useCatchUpDeepLink } from '../../hooks/useCatchUpDeepLink';
+import { useStoredReminderSchedule } from '../../hooks/useStoredReminderSchedule';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
 import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';
@@ -609,6 +610,8 @@ export default function DashboardScreen() {
   const [firstUseReminderOpen, setFirstUseReminderOpen] = useState(false);
   const [firstUseReminderBusy, setFirstUseReminderBusy] = useState(false);
   const [firstUseReminderTime, setFirstUseReminderTime] = useState<string | null>(null);
+  // Catch-up pilot: the sheet opens on the stored cadence/day/time, so changing a weekly reminder's time keeps it weekly.
+  const storedReminder = useStoredReminderSchedule(user?.id, firstUseReminderOpen);
   /** Schedule the daily reminder at `time` (the sheet's pick, or the morning card's visible time). Permission is asked only now, after the tap. */
   const commitFirstUseReminder = useCallback((time: { hour: number; minute: number }) => {
     if (!user?.id || firstUseReminderBusy) return;
@@ -4309,7 +4312,8 @@ export default function DashboardScreen() {
             busy={firstUseReminderBusy}
             onClose={() => setFirstUseReminderOpen(false)}
             onSet={commitFirstUseReminder}
-            initialTime={firstUse.existingReminder}
+            initialTime={firstUse.existingReminder ?? storedReminder?.time ?? null}
+            initialSchedule={storedReminder?.schedule ?? null}
           />
 
           {/* Catch-up check-ins (catchUpPilot): the sheet. A direct child of the screen root, outside the scroll view. */}
