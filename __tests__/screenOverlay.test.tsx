@@ -152,12 +152,27 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         // outside the screen that owns them.
         'components/PlanDaySheet.tsx',
         'components/ComebackSheet.tsx',
+        // Added 2026-11-04: the catch-up sheet, auto-opened by a reminder tap (`?catchUp=1`) and by Home's row. It is
+        // built on PlanSheet, which is the ScreenOverlay (asserted below), so it is a direct child of Home's root.
+        'components/catchUp/CatchUpSheet.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {
         const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
         expect(src).not.toMatch(/<Modal\b/);
-        expect(src).toMatch(/from ['"](?:\.\.?\/)+ScreenOverlay['"]/);
+        // Straight through ScreenOverlay, or through PlanSheet (which is one: see the next test).
+        const direct = /from ['"](?:\.\.?\/)+ScreenOverlay['"]/.test(src);
+        const viaPlanSheet = /from ['"](?:\.\.?\/)+(?:onboarding\/plan\/ui\/)?PlanSheet['"]/.test(src);
+        expect(direct || viaPlanSheet).toBe(true);
+    });
+
+    it('PlanSheet, which the catch-up sheet is built on, is a ScreenOverlay and never a native Modal', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'components/onboarding/plan/ui/PlanSheet.tsx'), 'utf8');
+        // Its own header comment names the native element, so match code (a line that opens the element), not prose.
+        expect(src).not.toMatch(/^\s*<Modal\b/m);
+        expect(src).not.toMatch(/import\s*\{[^}]*\bModal\b[^}]*\}\s*from 'react-native'/);
+        expect(src).toMatch(/ScreenOverlay,[\s\S]*?from ['"](?:\.\.?\/)+ScreenOverlay['"]/);
+        expect(src).toMatch(/<ScreenOverlay\b/);
     });
 
     it('app/_layout.tsx declares no native <Modal>: root auto-presented surfaces are in-tree', () => {
