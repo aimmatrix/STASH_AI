@@ -108,6 +108,7 @@ function requiredSample(event: string): Record<string, unknown> {
 const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     expense_journey_started: {
         journey_id: 'R local_id',
+        catchup_id: 'O local_id',
         surface: 'R enum',
         entry_point: 'R enum',
         start_kind: 'R enum',
@@ -146,6 +147,7 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     },
     expense_save_result: {
         journey_id: 'R local_id',
+        catchup_id: 'O local_id',
         attempt_index: 'R int 1-20',
         save_try: 'R int 1-50',
         surface: 'R enum',
@@ -165,6 +167,7 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     },
     expense_journey_ended: {
         journey_id: 'R local_id',
+        catchup_id: 'O local_id',
         surface: 'R enum',
         surfaces_path: 'R code 100',
         entry_point: 'R enum',
@@ -321,6 +324,15 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     first_value_reached: { path: 'R enum', phase: 'R enum', minutes_since_access_start: 'O int 0-20160' },
     meaningful_return: { action: 'R enum', phase: 'R enum', days_since_start: 'O int 0-400' },
     finding_event: { finding_kind: 'O code 40', state: 'R enum', action_kind: 'O code 40' },
+    // Catch-up engagement (docs/metrics/catch-up/EVENTS.md): enums, bands and client uuids only.
+    catchup_shown: { catchup_id: 'R local_id', surface: 'R enum', first_use: 'R bool', cadence: 'R enum', net: 'R enum', has_draft: 'O bool' },
+    catchup_method_selected: { catchup_id: 'R local_id', catchup_method: 'R enum', first_use: 'R bool', surface: 'O enum', switched: 'O bool' },
+    catchup_completed: { catchup_id: 'R local_id', operation_id: 'R local_id', kind: 'R enum', catchup_method: 'R enum', persistence: 'R enum', first_completion: 'R bool', cadence: 'R enum', net: 'R enum', items_saved_band: 'O enum', log_delay: 'O enum', elapsed_ms: 'O int 0-1800000', journey_id: 'O local_id' },
+    catchup_synced: { operation_id: 'R local_id', kind: 'R enum', catchup_id: 'O local_id', queue_age: 'O enum' },
+    catchup_undone: { operation_id: 'R local_id', kind: 'R enum', persistence: 'R enum', catchup_id: 'O local_id' },
+    catchup_summary_viewed: { after_completion: 'R bool', catchup_id: 'O local_id', first_completion: 'O bool' },
+    catchup_reminder_scheduled: { cadence: 'R enum', outcome: 'R enum', source: 'R enum', previous_cadence: 'O enum', first_offer: 'O bool' },
+    catchup_reminder_response: { cadence: 'R enum', response: 'R enum' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -407,7 +419,7 @@ function describeProp(p: PropSpec): string {
 }
 
 describe('(a) catalogue integrity', () => {
-    it('is schema 2 with exactly the 25 events of final_design.md §A.2/§A.3/§A.3b', () => {
+    it('is schema 2 with exactly the events of final_design.md §A.2/§A.3/§A.3b plus the access pilot and catch-up events', () => {
         expect(ANALYTICS_SCHEMA).toBe(2);
         expect(NAMES).toEqual([
             'expense_journey_started',
@@ -458,6 +470,14 @@ describe('(a) catalogue integrity', () => {
             'first_value_reached',
             'meaningful_return',
             'finding_event',
+            'catchup_shown',
+            'catchup_method_selected',
+            'catchup_completed',
+            'catchup_synced',
+            'catchup_undone',
+            'catchup_summary_viewed',
+            'catchup_reminder_scheduled',
+            'catchup_reminder_response',
         ]);
         expect(new Set(NAMES).size).toBe(NAMES.length);
     });

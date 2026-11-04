@@ -1,0 +1,73 @@
+-- 23 · Splits of the first-use and repeat measures (HogQL, runs once the catch-up build is live).
+-- platform, app version, cadence at completion, first completion kind, and access state; counts only.
+--
+-- Source      PostHog 156279: catchup_shown, catchup_completed, expense_journey_started (for scan access).
+-- Unit        persons. One row per (platform, app version, cadence, first kind, access). Cadence is the person's
+--             setting at their FIRST completion (the client's view; the table has no cadence column).
+-- Platform    $os_name; app version = $app_version on the event (the build that ran, which an OTA does not change;
+--             use ota_update_id from the event if the question is the update). access = scan_access of the first
+--             expense journey the catch-up launched ('pro' | 'free_left' | 'locked' | 'unknown'), 'n/a' for
+--             no_spend / up_to_date which launch none.
+-- Exclusions  real users (--ids-file), production, non-emulator, schema >= 2, app events.
+-- Window      catchups shown or completed in [{{FROM}}, {{TO}}).
+-- Join misses  a LEFT JOIN miss returns a default (empty string, or NULL for a date), so completion is tested
+--             with first_day > 2000-01-01, never IS NULL.
+-- Reading it  `tiny` = fewer than 10 people in the row: show the counts, make no rate or uplift claim.
+--             Rows are ordered by exposure. repeated_14d needs first_day <= today - 15 (full_window).
+WITH ev AS (
+  SELECT person_id AS pid, event, timestamp, properties
+  FROM events
+  WHERE event IN ('catchup_shown', 'catchup_completed', 'expense_journey_started')
+    AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+    AND properties.$lib = 'posthog-react-native'
+    AND ifNull(toInt(properties.analytics_schema), 0) >= 2
+    AND toString(properties.app_environment) = 'production'
+    AND coalesce(toString(properties.$is_emulator), 'false') != 'true'
+    AND person_id IN (SELECT person_id FROM person_distinct_ids WHERE distinct_id IN ({{REAL_ACCOUNT_IDS}}))
+),
+exposed AS (
+  SELECT pid, argMin(coalesce(toString(properties.$os_name), 'unknown'), timestamp) AS os,
+         argMin(coalesce(toString(properties.$app_version), 'unknown'), timestamp) AS app_version
+  FROM ev WHERE event = 'catchup_shown' AND timestamp < toDateTime('{{TO}} 00:00:00', 'UTC')
+  GROUP BY pid
+),
+scan_access AS (
+  SELECT toString(properties.catchup_id) AS cid, argMin(coalesce(toString(properties.scan_access), 'unknown'), timestamp) AS access
+  FROM ev WHERE event = 'expense_journey_started' AND notEmpty(toString(properties.catchup_id))
+  GROUP BY cid
+),
+ops AS (
+  SELECT pid, toString(properties.operation_id) AS op,
+         argMin(toDate(addMinutes(timestamp, ifNull(toInt(properties.utc_offset_min), 0))), timestamp) AS d,
+         argMin(toString(properties.kind), timestamp) AS kind,
+         argMin(coalesce(toString(properties.cadence), 'unset'), timestamp) AS cadence,
+         argMin(toString(properties.catchup_id), timestamp) AS cid
+  FROM ev WHERE event = 'catchup_completed' AND notEmpty(toString(properties.operation_id))
+  GROUP BY pid, op
+),
+firsts AS (
+  SELECT pid, min(d) AS first_day, argMin(kind, d) AS first_kind, argMin(cadence, d) AS first_cadence, argMin(cid, d) AS first_cid
+  FROM ops GROUP BY pid
+),
+per AS (
+  SELECT f.pid AS pid, f.first_day AS first_day, f.first_kind AS first_kind, f.first_cadence AS first_cadence, f.first_cid AS first_cid,
+         uniqIf(o.d, o.d > f.first_day AND o.d <= f.first_day + 14) AS later_days
+  FROM firsts f JOIN ops o ON o.pid = f.pid
+  GROUP BY f.pid, f.first_day, f.first_kind, f.first_cadence, f.first_cid
+)
+SELECT
+  e.os AS platform, e.app_version AS app_version,
+  if(p.first_day > toDate('2000-01-01'), p.first_cadence, 'none_yet') AS cadence,
+  if(p.first_day > toDate('2000-01-01'), p.first_kind, 'none_yet') AS first_kind,
+  if(p.first_kind IN ('no_spend', 'up_to_date'), 'n/a', if(empty(a.access), 'unknown', a.access)) AS access,
+  count() AS exposed_persons,
+  countIf(p.first_day > toDate('2000-01-01')) AS first_completers,
+  countIf(p.first_day > toDate('2000-01-01') AND p.first_day <= today() - 15) AS full_window,
+  countIf(p.first_day > toDate('2000-01-01') AND p.first_day <= today() - 15 AND p.later_days >= 1) AS repeated_14d,
+  if(count() < 10, 'tiny', 'ok') AS size_label
+FROM exposed e
+LEFT JOIN per p ON p.pid = e.pid
+LEFT JOIN scan_access a ON a.cid = p.first_cid
+GROUP BY platform, app_version, cadence, first_kind, access
+ORDER BY exposed_persons DESC
+LIMIT 100
