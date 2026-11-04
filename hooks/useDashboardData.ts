@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getDeclaredNoSpendDays } from '../lib/catchUpNoSpendDays';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
@@ -1082,6 +1083,9 @@ export function useDashboardData() {
                 plannedDays: plannedDaysFromRows(spendPlanRows, homeCurrency),
                 // Kept in the account until payday (lib/keptAside.ts): off the cash side.
                 keptAside: await keptAsidePromise,
+                // Catch-up check-ins: days declared "nothing spent" are not assumed spent
+                // (lib/unloggedDays.ts exemptDays). undefined unless the pilot flag put some there.
+                noSpendDays: getDeclaredNoSpendDays(user.id),
             };
             stsInputsRef.current = stsInputs;
             const stsEngine = deriveSafeToSpend(stsInputs);

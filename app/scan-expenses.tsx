@@ -66,6 +66,10 @@ import { countBand, logDelayBucket, safeEmit, type ErrorCode } from '../lib/anal
 import { Analytics } from '../lib/analytics';
 import { alreadyCountedIds, firstUseOutcome, loadBalanceAnchor, splitByAnchor, type BalanceAnchor } from '../lib/plan/firstUseScan';
 import { updateFirstUse } from '../lib/plan/firstUse';
+import { isCatchUpPilotEnabled } from '../lib/featureFlags';
+import { mintCatchUpOperationId } from '../lib/catchUp/ids';
+import { clearCatchUpDraft, readCatchUpDraft, writeCatchUpDraft, type DraftRow } from '../lib/catchUpDraft';
+import { reportCatchUpFlowEvent } from '../lib/catchUpSaveEvents';
 import { ScanAnchorCard } from '../components/scan/ScanAnchorCard';
 import type { CorrectedField } from '../lib/analyticsCatalogue';
 
@@ -319,7 +323,7 @@ export default function ScanExpensesScreen() {
     const pilot = useAccess();
     const scanAdmissionRef = useRef<string | null>(null);
     const { isPro: accessIsPro, refresh: refreshAccess, applyServerCount } = access;
-    const { from } = useLocalSearchParams<{ from?: string }>();
+    const { from, resume } = useLocalSearchParams<{ from?: string; resume?: string }>();
     const fromLog = from === 'log';
     // Opened from the statement screen's "Just adding transactions?" link: its
     // own "Analyse statement" link goes back there instead of stacking another.
@@ -419,6 +423,28 @@ export default function ScanExpensesScreen() {
     const [handledMerchants, setHandledMerchants] = useState<string[]>([]);
     /** Ids of prepared rows already inserted — survives failed save retries. */
     const [insertedIds, setInsertedIds] = useState<Set<string>>(new Set());
+
+    // Catch-up check-ins (flag off: every line below is inert). The review is kept on this phone so
+    // "Resume review" can bring it back, and a durable save is reported once per batch.
+    const catchUpUserId = isCatchUpPilotEnabled() && user?.id && user.is_anonymous !== true ? user.id : null;
+    /** One id for this batch's check-in fact: a retry of the same save reuses it, "Scan more" starts a new one. */
+    const catchUpBatchIdRef = useRef<string | null>(null);
+    const catchUpBatchId = () => (catchUpBatchIdRef.current ??= mintCatchUpOperationId());
+    useEffect(() => {
+        if (!catchUpUserId || step !== 'review') return;
+        // Rows already saved by an earlier try of this review are not part of what is still unsaved.
+        void writeCatchUpDraft(catchUpUserId, rows.filter((row) => !insertedIds.has(row.id)) as unknown as DraftRow[]);
+    }, [catchUpUserId, step, rows, insertedIds]);
+    useEffect(() => {
+        if (!catchUpUserId || resume !== '1') return;
+        let alive = true;
+        void readCatchUpDraft(catchUpUserId).then((draft) => {
+            if (!alive || !draft) return;
+            setRows(draft.rows as unknown as ReviewRow[]);
+            setStep('review');
+        });
+        return () => { alive = false; };
+    }, [catchUpUserId, resume]);
 
     // Analytics (schema 2, lib/expenseJourney.ts): this visit's expense journey,
     // the current scan attempt, the rows as the AI read them, and the save try
@@ -845,6 +871,29 @@ export default function ScanExpensesScreen() {
             setResult(applied);
             // First value and a meaningful return for the free-Pro pilot (EXPERIMENT.md): rows really saved.
             if (applied.inserted + applied.queued > 0) noteSavedWork(user.id, { path: 'scan', action: 'scan_saved' });
+            // Catch-up check-ins (flag off: skipped). The rows are durable (committed or queued) by now: report
+            // the batch once. Rows the server refused or that could not be stored are "unresolved", so a partial
+            // save never reads as caught up. Whatever is left unsaved (rows not stored anywhere) stays a draft.
+            if (catchUpUserId) {
+                const savedRows = applied.inserted + applied.queued;
+                const left = prepared.filter((row) => !progress.has(row.id));
+                void (left.length > 0
+                    ? writeCatchUpDraft(catchUpUserId, left as unknown as DraftRow[])
+                    : clearCatchUpDraft(catchUpUserId));
+                reportCatchUpFlowEvent({
+                    type: 'expenses_saved',
+                    source: 'scan',
+                    savedRows,
+                    queuedRows: applied.queued,
+                    foundRows: rows.length,
+                    duplicateRows: rows.filter((row) => row.duplicate && !row.included).length,
+                    unresolvedRows: applied.rejected + applied.failed,
+                    dateKeys: prepared.filter((row) => row.direction === 'expense' && progress.has(row.id)).map((row) => row.dateISO),
+                    operationId: catchUpBatchId(),
+                    txnId: null,
+                    linkedOperationId: null,
+                });
+            }
             if (firstUse && applied.inserted + applied.queued > 0) {
                 // The first genuine money action of a vNext plan: Home turns its
                 // card into "{count} expenses saved." and offers a reminder.
@@ -900,7 +949,7 @@ export default function ScanExpensesScreen() {
             });
             settle(false);
         }
-    }, [user, currencySymbol, currencyCode, isOnline, bankAccounts, firstUse]);
+    }, [user, currencySymbol, currencyCode, isOnline, bankAccounts, firstUse, catchUpUserId, rows]);
 
     const runSave = useCallback(async () => {
         if (!user || includedRows.length === 0) {
@@ -1019,6 +1068,7 @@ export default function ScanExpensesScreen() {
         setMatchError(null);
         setHandledMerchants([]);
         setInsertedIds(new Set());
+        catchUpBatchIdRef.current = null;
         // First use: the next batch is placed against a fresh anchor (a balance
         // match just now re-anchors it) and gets its own anchor-day question.
         if (firstUse) {
@@ -1562,7 +1612,26 @@ export default function ScanExpensesScreen() {
                             ) : anchorQuestionOpen ? (
                                 <Text style={styles.footerHint}>Answer the question above to save.</Text>
                             ) : includedRows.length === 0 && rows.length > 0 && rows.every((r) => r.duplicate) ? (
-                                <Text style={styles.footerHint}>All of these look already logged. Tick any you still want to add.</Text>
+                                <>
+                                    <Text style={styles.footerHint}>All of these look already logged. Tick any you still want to add.</Text>
+                                    {catchUpUserId ? (
+                                        // Catch-up check-ins: a duplicate-only review is an explicit "already up to date",
+                                        // never a new expense save. Nothing is written to the ledger.
+                                        <Pressable
+                                            style={styles.catchUpTextAction}
+                                            testID="scan-already-up-to-date"
+                                            accessibilityRole="button"
+                                            accessibilityLabel={translateUiString('Already up to date')}
+                                            onPress={() => {
+                                                reportCatchUpFlowEvent({ type: 'reviewed_up_to_date', duplicateRows: rows.length, operationId: catchUpBatchId() });
+                                                void clearCatchUpDraft(catchUpUserId);
+                                                leaveScanner();
+                                            }}
+                                        >
+                                            <Text style={styles.catchUpTextActionLabel}>Already up to date</Text>
+                                        </Pressable>
+                                    ) : null}
+                                </>
                             ) : (
                                 <View style={styles.footerSummary}>
                                     <Text style={styles.footerCount} translate={false}>
@@ -2165,6 +2234,9 @@ const styles = StyleSheet.create({
     footerCount: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
     footerTotal: { fontSize: 15, color: COLORS.text, fontWeight: '700', fontFamily: 'Inter_700Bold' },
     footerHint: { fontSize: 13, lineHeight: 19, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', paddingHorizontal: 8 },
+    // Catch-up check-ins: a quiet text action with a 44pt target (no filled button beside Save).
+    catchUpTextAction: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+    catchUpTextActionLabel: { fontSize: 15, color: COLORS.emeraldLight, fontFamily: 'Inter_500Medium' },
 
     // ── Done step ────────────────────────────────────────────────────────────
     doneContent: { padding: 24, paddingTop: 48, alignItems: 'center', gap: 14 },

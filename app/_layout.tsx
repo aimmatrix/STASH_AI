@@ -47,6 +47,7 @@ import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
 import { FeedbackPromptHost } from '../components/FeedbackPromptCard';
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
+import { CatchUpHomeController } from '../components/catchUp/CatchUpHomeController';
 import { PlanDaySheet } from '../components/PlanDaySheet';
 import { ComebackSheet } from '../components/ComebackSheet';
 import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
@@ -606,6 +607,9 @@ export function VaultGatedEntryModals({
           open from the Why-this-number sheet, the hero, Atlas and the toast alike. */}
       <PlanDaySheet suspended={!unlocked} />
       <ComebackSheet suspended={!unlocked} />
+      {/* Catch-up check-ins (catchUpPilot): one reader for Home's row/sheet/freshness line, and the recorder of
+          saves from any entry point. Renders nothing with the flag off. */}
+      <CatchUpHomeController />
     </>
   );
 }

@@ -1,0 +1,130 @@
+// lib/catchUpRecorder.ts
+//
+// Turns "an expense / a reviewed scan was saved" (lib/catchUpSaveEvents.ts) into a
+// check-in fact via the foundation API, and tells the open catch-up visit what
+// happened. Pure of React: components/catchUp/CatchUpRecorder.tsx wires it up.
+//
+// Order of operations (CONTRACT.md "What other slices must do"):
+//   1. The expense is ALREADY committed (live or queued) by the time this runs.
+//   2. Record the fact with a stable operation id. If that write fails, the expense
+//      stays saved and we say so (`factFailed`); we never resubmit the expense.
+//   3. End the claim of "nothing spent" for every date real spending landed on.
+//   4. One fact per batch (classifyReviewOutcome), never one per row.
+//
+// Nothing here can throw into a saving flow.
+
+import { classifyReviewOutcome } from './catchUp';
+import type { RecordCatchUpInput, RecordCatchUpResult, UndoCatchUpResult } from './catchUp';
+import type { CatchUpFlowEvent } from './catchUpSaveEvents';
+import type { CatchUpOutcome } from './catchUpSession';
+import { clearAwaitingMethod, patchCatchUpOutcome, setCatchUpOutcome } from './catchUpSession';
+
+export interface RecorderApi {
+    userId: string;
+    recordCatchUp: (input: RecordCatchUpInput) => Promise<RecordCatchUpResult>;
+    undoCatchUp: (operationId: string) => Promise<UndoCatchUpResult>;
+    supersedeNoSpendForDate: (spendDate: string) => Promise<{ ok: boolean; affectedLocally: number }>;
+    now?: () => number;
+}
+
+/** txnId → fact operation id, so the toast's Undo can take the check-in back too. Per app run, small. */
+const factByTxn = new Map<string, string>();
+const MAX_TRACKED = 30;
+
+function rememberTxn(txnId: string, operationId: string): void {
+    factByTxn.set(txnId, operationId);
+    while (factByTxn.size > MAX_TRACKED) {
+        const first = factByTxn.keys().next();
+        if (first.done) break;
+        factByTxn.delete(first.value);
+    }
+}
+
+export function resetRecorderForTests(): void {
+    factByTxn.clear();
+}
+
+async function endNoSpendClaims(api: RecorderApi, dateKeys: readonly string[]): Promise<void> {
+    for (const date of new Set(dateKeys)) {
+        try {
+            await api.supersedeNoSpendForDate(date);
+        } catch {
+            // a claim that cannot be ended here is also ended at read time (declaredNoSpendDates(knownSpendDates))
+        }
+    }
+}
+
+/** Handle one event. Resolves when done; never rejects. */
+export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: RecorderApi): Promise<void> {
+    const now = (api.now ?? Date.now)();
+    try {
+        if (event.type === 'expense_undone') {
+            const operationId = factByTxn.get(event.txnId);
+            if (!operationId) return;
+            factByTxn.delete(event.txnId);
+            await api.undoCatchUp(operationId);
+            return;
+        }
+
+        if (event.type === 'reviewed_up_to_date') {
+            const result = await api.recordCatchUp({ kind: 'up_to_date', operationId: event.operationId });
+            const outcome: CatchUpOutcome = {
+                kind: 'up_to_date', savedRows: 0, queuedRows: 0, unresolvedRows: 0,
+                operationId: event.operationId,
+                factSynced: result.ok && result.synced, factFailed: !result.ok,
+                txnId: null, noSpendDate: null, at: now,
+            };
+            setCatchUpOutcome(api.userId, outcome, now);
+            return;
+        }
+
+        // expenses_saved. Spending landed: end "nothing spent" for those dates whatever happens to the fact.
+        await endNoSpendClaims(api, event.dateKeys);
+
+        const kind = event.source === 'manual'
+            ? (event.savedRows > 0 ? 'expense_save' : null)
+            : classifyReviewOutcome({
+                foundRows: Math.max(event.foundRows, event.savedRows + event.duplicateRows + event.unresolvedRows),
+                savedRows: event.savedRows,
+                duplicateRows: event.duplicateRows,
+                unresolvedRows: event.unresolvedRows,
+            }).kind;
+        // A scan with nothing durably saved, nothing duplicate-confirmed: no check-in, no "caught up".
+        if (kind === null) return;
+
+        const result = await api.recordCatchUp({
+            kind,
+            operationId: event.operationId,
+            ...(event.linkedOperationId ? { linkedOperationId: event.linkedOperationId } : {}),
+        });
+        if (event.txnId && result.ok) rememberTxn(event.txnId, event.operationId);
+
+        // A typed spend is acknowledged by Quick Expense's own toast ("logged" + Undo), which stays the one
+        // confirmation and the one Undo for it: the sheet does not reopen over it. The fact still counts.
+        if (event.source === 'manual') {
+            clearAwaitingMethod(api.userId);
+            return;
+        }
+
+        const outcome: CatchUpOutcome = {
+            kind,
+            savedRows: event.savedRows,
+            queuedRows: event.queuedRows,
+            unresolvedRows: event.unresolvedRows,
+            operationId: event.operationId,
+            factSynced: result.ok && result.synced,
+            factFailed: !result.ok,
+            txnId: event.txnId,
+            noSpendDate: null,
+            at: now,
+        };
+        setCatchUpOutcome(api.userId, outcome, now);
+    } catch {
+        // never into the saving flow
+    }
+}
+
+/** The fact synced after the sheet showed "saved on this phone". */
+export function noteFactSynced(userId: string): void {
+    patchCatchUpOutcome(userId, { factSynced: true });
+}

@@ -222,11 +222,16 @@ import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/wh
 import { buildWeeklyStsIntroSlides, hasSeenWeeklyStsIntro, isWeeklyStsIntroAudience, markWeeklyStsIntroSeen } from '../../lib/weeklyStsIntro';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
-import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
+import { clearImportHistoryOpenRequest, requestImportHistoryOpen, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 import { isFocusedHomeEnabled } from '../../lib/homeFocused';
 import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
-import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
+import { NEXT_STEP_PRIORITY, catchUpRowAllowed, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
+import { CatchUpHomeRow } from '../../components/catchUp/CatchUpHomeRow';
+import { CatchUpFreshnessLine } from '../../components/catchUp/CatchUpFreshnessLine';
+import { CatchUpSheet } from '../../components/catchUp/CatchUpSheet';
+import { openCatchUpSession } from '../../lib/catchUpSession';
+import { isCatchUpPilotEnabled } from '../../lib/featureFlags';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
 import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';
@@ -2295,6 +2300,13 @@ export default function DashboardScreen() {
   // It replaced a separate "Update balance" sheet (EditWalletModal, since
   // deleted: Accounts opens this sheet too). Retention plan S4, 2026-09-28.
   const handleEditWallet = useCallback(() => requestBalanceCheckInOpen('home_balance'), []);
+  // Catch-up check-ins (catchUpPilot): the row, the freshness line and the sheet all open the same visit.
+  const openCatchUp = useCallback(() => {
+    if (!user?.id) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    openCatchUpSession(user.id);
+  }, [user?.id]);
+  const handleCatchUpImport = useCallback(() => requestImportHistoryOpen(), []);
   // Another account's balance lives on its own screen; the pencil only ever
   // updates the main account (user report 2026-09-28: a manual account's
   // balance "could not be changed", the edit landed on the main account).
@@ -3580,6 +3592,9 @@ export default function DashboardScreen() {
         )}
       />
 
+      {/* Catch-up check-ins (catchUpPilot): balance date and spending date, separately, under the summary. */}
+      <CatchUpFreshnessLine rows={data.recentTransactions} refreshToken={data} onPress={openCatchUp} />
+
       {/* The ring's "of £X/day" caption now covers the daily-budget
           line, so only the windfall / stretch hints remain here. */}
       {focusedHome || planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
@@ -3825,6 +3840,20 @@ export default function DashboardScreen() {
                 </>
               </View>
             ) : null}
+
+            {/* Catch-up check-ins (catchUpPilot): one neutral row, never a card. It stands aside while the first-use
+                or scan-first card owns a new account's attention. Renders nothing with the flag off. */}
+            <CatchUpHomeRow
+              visible={catchUpRowAllowed({
+                enabled: isCatchUpPilotEnabled(),
+                focusedHome,
+                editMode,
+                unavailableOnly,
+                slotWinner,
+                firstUseOwners: [firstUseEligible, scanFirstEligible],
+              })}
+              onPress={openCatchUp}
+            />
 
             {/* Compact shortcuts keep the dashboard's money overview in view. */}
             <ScrollView
@@ -4266,6 +4295,26 @@ export default function DashboardScreen() {
             onClose={() => setFirstUseReminderOpen(false)}
             onSet={commitFirstUseReminder}
             initialTime={firstUse.existingReminder}
+          />
+
+          {/* Catch-up check-ins (catchUpPilot): the sheet. A direct child of the screen root, outside the scroll view. */}
+          <CatchUpSheet
+            rows={data?.recentTransactions ?? []}
+            scanAccess={{
+              loading: scanAccess.loading,
+              canScan: scanAccess.canScan,
+              freeLeft: scanAccess.freeLeft,
+              isPro: scanAccess.isPro,
+              pilotMember: scanAccess.pilotMember,
+            }}
+            reminderAllowed={!inQuietDays && firstUseEligible === false && !firstUseReminderOpen}
+            summary={tourHero
+              ? { label: tourHero.weekly ? 'Weekly Safe to Spend' : 'Daily Safe to Spend', amount: formatMoney(tourHero.amount, currencyCode) }
+              : 'updating'}
+            onTypeSpend={handleOpenBottomSheet}
+            onUpdateBalance={handleEditWallet}
+            onImportStatement={handleCatchUpImport}
+            onSetReminder={() => setFirstUseReminderOpen(true)}
           />
 
           {/* One persistent, labelled action for daily logging. Not while the first-use card shows, in any mode: this button

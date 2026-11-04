@@ -21,6 +21,7 @@ import { reserveBills } from './billReserves';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import { roundMoney } from '../constants/Currencies';
+import { getDeclaredNoSpendDays } from './catchUpNoSpendDays';
 import {
     computeRunwayState,
     normalizeTopups,
@@ -357,7 +358,7 @@ export async function loadActiveRunwayState(userId: string, strict = false): Pro
         const transactions = (txns ?? []) as RunwayTxn[];
         const schedule = await fetchBillSchedule(userId);
         const now = new Date();
-        return computeRunwayState({ runway: active, transactions, now,
+        return computeRunwayState({ runway: active, transactions, now, noSpendDays: getDeclaredNoSpendDays(userId),
             billReserve: reserveBills(schedule, active.currency, parseRunwayDate(active.end_date)!, now, transactions) });
     } catch (error) {
         if (strict) throw error;

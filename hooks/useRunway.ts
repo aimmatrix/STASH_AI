@@ -19,6 +19,7 @@ import { reserveBills, type BillSchedule } from '../lib/billReserves';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { withDeadline } from '../lib/withDeadline';
+import { getDeclaredNoSpendDays, useDeclaredNoSpendDays } from '../lib/catchUpNoSpendDays';
 import { Analytics } from '../lib/analytics';
 import {
     biggestLeak,
@@ -100,6 +101,8 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [schedule, setSchedule] = useState<BillSchedule | null>(null);
+    // Catch-up check-ins: days declared "nothing spent" (undefined with the flag off, so nothing changes).
+    const declaredNoSpend = useDeclaredNoSpendDays(userId);
 
     // Guards a slow load from applying over a newer one (userId change, refresh).
     const genRef = useRef(0);
@@ -157,7 +160,7 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
             if (gen !== genRef.current) return;
 
             const now = new Date();
-            const computed = computeRunwayState({ runway: active, transactions: txns, now, billReserve: reserveBills(bills, active.currency, parseRunwayDate(active.end_date)!, now, txns) });
+            const computed = computeRunwayState({ runway: active, transactions: txns, now, noSpendDays: getDeclaredNoSpendDays(userId), billReserve: reserveBills(bills, active.currency, parseRunwayDate(active.end_date)!, now, txns) });
 
             // Lazy end-of-runway resolution — the end date may have passed while
             // the app was closed, so this is the only place it can happen.
@@ -210,9 +213,9 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     }, [load]);
 
     const state = useMemo(
-        () => (runway && schedule && !error ? computeRunwayState({ runway, transactions,
+        () => (runway && schedule && !error ? computeRunwayState({ runway, transactions, noSpendDays: declaredNoSpend,
             billReserve: reserveBills(schedule, runway.currency, parseRunwayDate(runway.end_date)!, new Date(), transactions) }) : null),
-        [runway, transactions, schedule, error],
+        [runway, transactions, schedule, error, declaredNoSpend],
     );
 
     const pendingTopup = useMemo(() => {

@@ -129,6 +129,11 @@ module.exports = {
       // and sleeps on Today once Pro ends. OFF unless a build sets
       // STASH_BOT_ONBOARDING=1; pair it with the free-Pro pilot (accessPilot).
       botOnboarding: process.env['STASH_BOT_ONBOARDING'] === '1',
+      // Catch-up check-ins (docs/implementation/catch-up/CONTRACT.md): Home's catch-up row,
+      // the sheet and the freshness line. OFF unless a build or OTA sets STASH_CATCHUP_PILOT=1.
+      // Baked here, at bundle time, like botOnboarding: the migration must be applied first
+      // (an unapplied table only queues work on the phone; nothing is lost).
+      catchUpPilot: process.env['STASH_CATCHUP_PILOT'] === '1',
     },
   },
 };

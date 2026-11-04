@@ -89,3 +89,36 @@ export function pickNextStep(
     }
     return null;
 }
+
+// ─── Catch-up row (catchUpPilot) ────────────────────────────────────────────────
+//
+// Home's neutral catch-up row is NOT a slot candidate: it is a quiet navigation row,
+// never a second dominant card, so it takes no slot and cannot displace anything. It
+// only stands aside for the two cards that own a new account's first useful action.
+// The Pro banner, compact shortcuts and the user's layout are untouched. Pure.
+
+/** The slot winners that already ask for the first scan or first money action. */
+export const FIRST_USE_OWNED_SLOTS: readonly NextStepId[] = ['first_money_action', 'scan_first'];
+
+export interface CatchUpRowGate {
+    /** isCatchUpPilotEnabled(). */
+    enabled: boolean;
+    focusedHome: boolean;
+    editMode: boolean;
+    /** The allowance is unavailable: only errors and money risks stay on Home. */
+    unavailableOnly: boolean;
+    /** The card that won the next-step slot this visit, or null. */
+    slotWinner: NextStepId | null;
+    /**
+     * The first-money-action and scan-first eligibilities. While either is true, or still 'unknown'
+     * (an async read), the row waits: it must never appear and then be displaced by them.
+     */
+    firstUseOwners?: readonly (boolean | 'unknown')[];
+}
+
+/** Whether Home may draw the catch-up row. Off means Home is exactly as it was. */
+export function catchUpRowAllowed(gate: CatchUpRowGate): boolean {
+    if (!gate.enabled || !gate.focusedHome || gate.editMode || gate.unavailableOnly) return false;
+    if (gate.firstUseOwners?.some((eligible) => eligible !== false)) return false;
+    return gate.slotWinner === null || !FIRST_USE_OWNED_SLOTS.includes(gate.slotWinner);
+}
