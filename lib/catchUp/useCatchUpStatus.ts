@@ -45,8 +45,13 @@ export interface CatchUpStatus {
     week: WeekProgress;
     /** Distinct credited days in the cached window (one per local day). */
     creditedDayCount: number;
-    /** Still-standing no-spend dates (queued ones included), for the guide/runway slice. */
+    /** Still-standing no-spend dates (queued ones included), for the guide/runway slice. Known spending wins over a claim. */
     declaredNoSpendDates: string[];
+    /**
+     * Standing claims that known spending has overridden (spending landed from another source). The caller ends them
+     * with supersedeNoSpendForDate; it is idempotent, and the day keeps its credit.
+     */
+    endedBySpendingDates: string[];
     /** Work waiting to reach the server ("Saved on this phone — will sync" while > 0). */
     pendingCount: number;
     recordCatchUp: (input: RecordCatchUpInput) => Promise<RecordCatchUpResult>;
@@ -59,7 +64,16 @@ export interface CatchUpStatus {
 
 const DISABLED = { ok: false, reason: 'disabled' } as const;
 
-export function useCatchUpStatus(): CatchUpStatus {
+export interface CatchUpStatusOptions {
+    /**
+     * Local day keys with known spending, from any source (Home's own expense feed: typed, Siri, another device, the
+     * bank). Real spending wins over a "Nothing spent" claim on display. Omitted: facts only.
+     */
+    knownSpendDates?: ReadonlySet<string>;
+}
+
+export function useCatchUpStatus(opts?: CatchUpStatusOptions): CatchUpStatus {
+    const knownSpendDates = opts?.knownSpendDates;
     const { user } = useAuth();
     const userId: string | null = user?.id ?? null;
     const enabled = isCatchUpPilotEnabled() && !!userId;
@@ -121,13 +135,16 @@ export function useCatchUpStatus(): CatchUpStatus {
 
     const derived = useMemo(() => {
         const list = facts ?? [];
+        const standing = declaredNoSpendDates(list);
+        const declared = knownSpendDates ? declaredNoSpendDates(list, knownSpendDates) : standing;
         return {
-            today: todayState(list, todayKey),
+            today: todayState(list, todayKey, knownSpendDates),
             week: weekProgress(list, todayKey),
             creditedDayCount: creditedDayCount(list),
-            declaredNoSpendDates: declaredNoSpendDates(list),
+            declaredNoSpendDates: declared,
+            endedBySpendingDates: standing.filter((d) => !declared.includes(d)),
         };
-    }, [facts, todayKey]);
+    }, [facts, todayKey, knownSpendDates]);
 
     const recordCatchUp = useCallback(
         async (input: RecordCatchUpInput): Promise<RecordCatchUpResult> => {

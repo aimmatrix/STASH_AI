@@ -81,7 +81,11 @@ export function weekProgress(facts: readonly LocalFact[], todayKey: string): Wee
  * no-spend (credit kept, claim gone), then facts that exist only on this phone
  * ("queued"). Actual spending beats a zero-spend claim.
  */
-export function todayState(facts: readonly LocalFact[], todayKey: string): CatchUpTodayState {
+export function todayState(
+    facts: readonly LocalFact[],
+    todayKey: string,
+    knownSpendDates?: ReadonlySet<string>,
+): CatchUpTodayState {
     const today = facts.filter(f => f.local_day === todayKey && isCreditingFact(f));
     const synced = today.filter(f => f.sync === 'synced');
     const none: CatchUpTodayState = { status: 'none', kind: null, operationId: null, noSpendSuperseded: false };
@@ -90,7 +94,14 @@ export function todayState(facts: readonly LocalFact[], todayKey: string): Catch
     if (real) return { status: 'checked_in', kind: real.kind, operationId: real.operation_id, noSpendSuperseded: false };
 
     const claim = synced.find(f => isActiveNoSpendClaim(f));
-    if (claim) return { status: 'no_spend', kind: 'no_spend', operationId: claim.operation_id, noSpendSuperseded: false };
+    if (claim) {
+        // Spending from another source (Siri, another device, the bank) already landed today: it beats the claim on
+        // display even before the supersede write reaches this phone. The day keeps its credit.
+        if (knownSpendDates?.has(todayKey)) {
+            return { status: 'checked_in', kind: 'no_spend', operationId: claim.operation_id, noSpendSuperseded: true };
+        }
+        return { status: 'no_spend', kind: 'no_spend', operationId: claim.operation_id, noSpendSuperseded: false };
+    }
 
     const superseded = synced.find(f => f.kind === 'no_spend');
     if (superseded) {
@@ -103,7 +114,7 @@ export function todayState(facts: readonly LocalFact[], todayKey: string): Catch
             status: 'queued',
             kind: queued.kind,
             operationId: queued.operation_id,
-            noSpendSuperseded: queued.kind === 'no_spend' && queued.superseded_at != null,
+            noSpendSuperseded: queued.kind === 'no_spend' && (queued.superseded_at != null || knownSpendDates?.has(todayKey) === true),
         };
     }
     return none;

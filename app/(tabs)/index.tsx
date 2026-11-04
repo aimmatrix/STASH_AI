@@ -232,6 +232,8 @@ import { CatchUpReminderChangeNotice } from '../../components/reminders/CatchUpR
 import { CatchUpFreshnessLine } from '../../components/catchUp/CatchUpFreshnessLine';
 import { CatchUpSheet } from '../../components/catchUp/CatchUpSheet';
 import { openCatchUpSession } from '../../lib/catchUpSession';
+import { setKnownSpendDates } from '../../lib/catchUpKnownSpend';
+import { spendDayKeys } from '../../lib/catchUpFreshness';
 import { useCatchUpDeepLink } from '../../hooks/useCatchUpDeepLink';
 import { useStoredReminderSchedule } from '../../hooks/useStoredReminderSchedule';
 import { calendarDaysBetween } from '../../utils/calendarDays';
@@ -2315,6 +2317,15 @@ export default function DashboardScreen() {
   const handleCatchUpImport = useCallback(() => requestImportHistoryOpen(), []);
   // A reminder tap arrives as ?catchUp=1: open the sheet once (flag off: ignored).
   useCatchUpDeepLink(user?.id);
+  // Catch-up pilot: the days Home knows spending for (typed, Siri, another device, the bank), so a "Nothing spent today"
+  // claim stops showing once real spending lands. Day keys only; nothing is published with the flag off.
+  const knownSpendRows = data?.recentTransactions;
+  const catchUpSpendUserId = user?.id ?? null;
+  useEffect(() => {
+    if (!isCatchUpPilotEnabled()) return;
+    setKnownSpendDates(catchUpSpendUserId, catchUpSpendUserId ? spendDayKeys(knownSpendRows ?? []) : []);
+  }, [catchUpSpendUserId, knownSpendRows]);
+  useEffect(() => () => { setKnownSpendDates(null, []); }, []);
   // Another account's balance lives on its own screen; the pencil only ever
   // updates the main account (user report 2026-09-28: a manual account's
   // balance "could not be changed", the edit landed on the main account).

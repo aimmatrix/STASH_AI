@@ -58,6 +58,23 @@ function Active(): null {
         wasPending.current = { userId, count: userId ? status.pendingCount : 0 };
     }, [userId, status.pendingCount]);
 
+    // Spending that landed from another source (Siri, another device, the bank) ended these "Nothing spent" claims on
+    // display; end them for real too. Idempotent on the server, the day keeps its credit, and nothing is recorded:
+    // an automatic or background row never earns credit.
+    const endedKey = status.endedBySpendingDates.join(',');
+    const endedAsked = useRef<{ userId: string | null; dates: Set<string> }>({ userId: null, dates: new Set() });
+    useEffect(() => {
+        if (!enabled || !userId || !status.ready) return;
+        if (endedAsked.current.userId !== userId) endedAsked.current = { userId, dates: new Set() };
+        for (const date of status.endedBySpendingDates) {
+            if (endedAsked.current.dates.has(date)) continue;
+            endedAsked.current.dates.add(date);
+            void supersedeNoSpendForDate(date).catch(() => endedAsked.current.dates.delete(date));
+        }
+        // keyed by the dates' content: a new array with the same days is not a change
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [enabled, userId, status.ready, endedKey, supersedeNoSpendForDate]);
+
     // The money calculations read the declared "nothing spent" days (lib/catchUpNoSpendDays.ts). When the set
     // changes (a declaration, its undo, or later spending ending it) Home's figure is recomputed.
     const declared = status.declaredNoSpendDates;

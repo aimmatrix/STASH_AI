@@ -19,6 +19,7 @@ import { runtimeDeps } from '../lib/catchUp/runtime';
 import { useCatchUpStatus, type CatchUpStatus } from '../lib/catchUp/useCatchUpStatus';
 import { CATCHUP_DRAFT_CHANGED_EVENT, draftUnsavedCount, readCatchUpDraft } from '../lib/catchUpDraft';
 import { daysSinceLastCredit } from '../lib/catchUpJourney';
+import { useKnownSpendDates } from '../lib/catchUpKnownSpend';
 import { getCatchUpSession, getCatchUpSessionRaw, subscribeCatchUpSession, type CatchUpSession } from '../lib/catchUpSession';
 
 export interface CatchUpHome {
@@ -36,7 +37,7 @@ export interface CatchUpHome {
 export function useCatchUpHome(): CatchUpHome {
     const { user } = useAuth();
     const userId = user?.id ?? null;
-    const status = useCatchUpStatus();
+    const status = useCatchUpStatus({ knownSpendDates: useKnownSpendDates(userId) });
 
     const [credited, setCredited] = useState<{ userId: string; days: string[] } | null>(null);
     const loadCredited = useCallback(async (id: string) => {

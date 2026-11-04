@@ -134,3 +134,23 @@ it('effects are keyed on the user id: a re-issued user object (token refresh) re
     expect(selects()).toBe(before);
     expect(result.current.ready).toBe(true);
 });
+
+it('known spending (Siri, another device, the bank) ends a standing no-spend on display and lists it to be ended for real', async () => {
+    const { result, rerender } = renderHook(({ known }: { known?: ReadonlySet<string> }) => useCatchUpStatus({ knownSpendDates: known }), { initialProps: {} as { known?: ReadonlySet<string> } });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => { await result.current.recordCatchUp({ kind: 'no_spend', scope: SCOPE }); });
+    await waitFor(() => expect(result.current.today.status).toBe('no_spend'));
+    const [date] = result.current.declaredNoSpendDates;
+    expect(result.current.endedBySpendingDates).toEqual([]);
+
+    rerender({ known: new Set([date]) });
+    expect(result.current.today).toMatchObject({ status: 'checked_in', noSpendSuperseded: true });
+    expect(result.current.declaredNoSpendDates).toEqual([]);
+    expect(result.current.endedBySpendingDates).toEqual([date]);
+    expect(result.current.creditedDayCount).toBe(1); // the day keeps its credit
+
+    // Ending it for real removes it from the list; nothing was recorded by the spending itself.
+    await act(async () => { await result.current.supersedeNoSpendForDate(date); });
+    await waitFor(() => expect(result.current.endedBySpendingDates).toEqual([]));
+    expect(h.server.rows.filter(r => r.kind !== 'no_spend')).toHaveLength(0);
+});
