@@ -226,6 +226,21 @@ describe('useFirstUse', () => {
         await waitFor(() => expect(again.result.current.eligible).toBe(false));
     });
 
+    it('an Off pick (catch-up pilot) is stored as off, retires the card like Not now, and is never read as a denial', async () => {
+        await seedMarker();
+        await updateFirstUse('u1', { firstAction: { kind: 'scan', count: 1, alreadyCounted: 1, balanceAfter: 500, at: '' } });
+        const { result } = renderHook(() => useFirstUse(base()));
+        await waitFor(() => expect(result.current.eligible).toBe(true));
+        act(() => { result.current.answerReminder('off'); });
+        await waitFor(() => expect(result.current.eligible).toBe(false));
+        expect(result.current.reminderAnswered).toBeNull(); // the card does not claim notifications are off for Stash
+        const stored = await readFirstUse('u1');
+        expect(stored).toMatchObject({ reminder: 'off' });
+        expect(stored.dismissedAt).toBeTruthy();
+        const again = renderHook(() => useFirstUse(base()));
+        await waitFor(() => expect(again.result.current.eligible).toBe(false));
+    });
+
     it('an existing reminder means there is nothing to ask', async () => {
         mockStoredReminder = { enabled: true, hour: 20, minute: 30 };
         await seedMarker();

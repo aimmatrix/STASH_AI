@@ -34,7 +34,11 @@ jest.mock('../lib/loggingReminder', () => ({
     turnOffCatchUpReminder: (...a: unknown[]) => (mockTurnOff as unknown as (...x: unknown[]) => Promise<void>)(...a),
 }));
 
+const mockTurnedOff = jest.fn();
+jest.mock('../lib/catchUpTelemetry', () => ({ trackCatchUpReminderTurnedOff: (...a: unknown[]) => mockTurnedOff(...a) }));
+
 beforeEach(() => {
+    mockTurnedOff.mockClear();
     mockPilot.on = false;
     mockReminder.value = null;
     mockAck.mockClear();
@@ -124,6 +128,7 @@ describe('CatchUpReminderChangeNotice', () => {
         expect(ui.getByTestId('catch-up-reminder-notice')).toHaveTextContent(/Now it reminds you to add what you spent: Every day at /);
         fireEvent.press(ui.getByText('Keep it'));
         expect(mockAck).toHaveBeenCalledWith('u1');
+        expect(mockTurnedOff).not.toHaveBeenCalled(); // keeping it sends nothing
         expect(ui.queryByTestId('catch-up-reminder-notice')).toBeNull();
         expect(mockTurnOff).not.toHaveBeenCalled();
     });
@@ -136,6 +141,25 @@ describe('CatchUpReminderChangeNotice', () => {
         fireEvent.press(ui.getByText('Turn it off'));
         await waitFor(() => expect(ui.queryByTestId('catch-up-reminder-notice')).toBeNull());
         expect(mockTurnOff).toHaveBeenCalledWith('u1');
+        // One schedule change with source `migration` (EVENTS.md has no notice event), with the cadence it had.
+        expect(mockTurnedOff).toHaveBeenCalledTimes(1);
+        expect(mockTurnedOff).toHaveBeenCalledWith('daily');
+    });
+
+    it('a failed Turn it off keeps the card and reports nothing', async () => {
+        mockPilot.on = true;
+        mockReminder.value = { ...migrated, cadence: 'weekly', weekday: 3 };
+        mockTurnOff.mockRejectedValueOnce(new Error('denied'));
+        const ui = render(<CatchUpReminderChangeNotice />);
+        await waitFor(() => expect(ui.getByText('Turn it off')).toBeTruthy());
+        fireEvent.press(ui.getByText('Turn it off'));
+        await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+        expect(ui.getByTestId('catch-up-reminder-notice')).toBeTruthy();
+        expect(mockTurnedOff).not.toHaveBeenCalled();
+        // The retry succeeds and reports the weekly cadence it had.
+        fireEvent.press(ui.getByText('Turn it off'));
+        await waitFor(() => expect(ui.queryByTestId('catch-up-reminder-notice')).toBeNull());
+        expect(mockTurnedOff).toHaveBeenCalledWith('weekly');
     });
 
     it.each([
