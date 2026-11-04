@@ -231,6 +231,7 @@ import { CatchUpHomeRow } from '../../components/catchUp/CatchUpHomeRow';
 import { CatchUpFreshnessLine } from '../../components/catchUp/CatchUpFreshnessLine';
 import { CatchUpSheet } from '../../components/catchUp/CatchUpSheet';
 import { openCatchUpSession } from '../../lib/catchUpSession';
+import { useCatchUpDeepLink } from '../../hooks/useCatchUpDeepLink';
 import { isCatchUpPilotEnabled } from '../../lib/featureFlags';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
@@ -2307,6 +2308,8 @@ export default function DashboardScreen() {
     openCatchUpSession(user.id);
   }, [user?.id]);
   const handleCatchUpImport = useCallback(() => requestImportHistoryOpen(), []);
+  // A reminder tap arrives as ?catchUp=1: open the sheet once (flag off: ignored).
+  useCatchUpDeepLink(user?.id);
   // Another account's balance lives on its own screen; the pencil only ever
   // updates the main account (user report 2026-09-28: a manual account's
   // balance "could not be changed", the edit landed on the main account).
@@ -4307,7 +4310,7 @@ export default function DashboardScreen() {
               isPro: scanAccess.isPro,
               pilotMember: scanAccess.pilotMember,
             }}
-            reminderAllowed={!inQuietDays && firstUseEligible === false && !firstUseReminderOpen}
+            reminderAllowed={!inQuietDays && firstUseEligible === false && !firstUseReminderOpen && !firstUse.existingReminder && firstUse.reminderAnswered === null}
             summary={tourHero
               ? { label: tourHero.weekly ? 'Weekly Safe to Spend' : 'Daily Safe to Spend', amount: formatMoney(tourHero.amount, currencyCode) }
               : 'updating'}

@@ -18,6 +18,7 @@ import type { RecordCatchUpInput, RecordCatchUpResult, UndoCatchUpResult } from 
 import type { CatchUpFlowEvent } from './catchUpSaveEvents';
 import type { CatchUpOutcome } from './catchUpSession';
 import { clearAwaitingMethod, patchCatchUpOutcome, setCatchUpOutcome } from './catchUpSession';
+import { trackCatchUpComplete, trackCatchUpUndo } from './catchUpTelemetry';
 
 export interface RecorderApi {
     userId: string;
@@ -62,7 +63,8 @@ export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: Reco
             const operationId = factByTxn.get(event.txnId);
             if (!operationId) return;
             factByTxn.delete(event.txnId);
-            await api.undoCatchUp(operationId);
+            const undone = await api.undoCatchUp(operationId);
+            if (undone.ok) trackCatchUpUndo({ operationId }); // analytics call point (not wired)
             return;
         }
 
@@ -74,6 +76,7 @@ export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: Reco
                 factSynced: result.ok && result.synced, factFailed: !result.ok,
                 txnId: null, noSpendDate: null, at: now,
             };
+            if (result.ok) trackCatchUpComplete({ kind: 'up_to_date', savedRows: 0, unresolvedRows: 0, synced: result.synced, operationId: event.operationId }); // call point (not wired)
             setCatchUpOutcome(api.userId, outcome, now);
             return;
         }
@@ -98,6 +101,10 @@ export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: Reco
             ...(event.linkedOperationId ? { linkedOperationId: event.linkedOperationId } : {}),
         });
         if (event.txnId && result.ok) rememberTxn(event.txnId, event.operationId);
+        // Analytics call point (not wired): a catch-up ended with a durable save.
+        if (result.ok) {
+            trackCatchUpComplete({ kind, savedRows: event.savedRows, unresolvedRows: event.unresolvedRows, synced: result.synced, operationId: event.operationId });
+        }
 
         // A typed spend is acknowledged by Quick Expense's own toast ("logged" + Undo), which stays the one
         // confirmation and the one Undo for it: the sheet does not reopen over it. The fact still counts.

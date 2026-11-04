@@ -42,6 +42,15 @@ export function getDeclaredNoSpendDays(userId: string | null | undefined): numbe
     return userId && current && current.userId === userId ? current.days : undefined;
 }
 
+/**
+ * The signed-in account's declared day numbers, for the shared figure loaders that have no user id to hand
+ * (lib/safeToSpendInputs.ts computeSafeToSpend). The controller clears the set the moment the account changes
+ * or its state is not ready, so this is never another login's. undefined with the flag off.
+ */
+export function getCurrentDeclaredNoSpendDays(): number[] | undefined {
+    return current ? current.days : undefined;
+}
+
 function subscribe(listener: () => void): () => void {
     listeners.add(listener);
     return () => {

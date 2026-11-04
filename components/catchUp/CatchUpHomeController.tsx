@@ -52,8 +52,9 @@ function Active(): null {
     const declared = status.declaredNoSpendDates;
     const declaredKey = declared.join(',');
     useEffect(() => {
-        if (!enabled || !userId || !status.ready) return;
-        if (setDeclaredNoSpendDays(userId, declared)) emitDashboardInvalidate('catchup-no-spend');
+        // Not ready (account just changed, still reading): nothing is declared, never the previous login's days.
+        const live = enabled && !!userId && status.ready;
+        if (setDeclaredNoSpendDays(live ? userId : null, live ? declared : [])) emitDashboardInvalidate('catchup-no-spend');
         // `declared` is keyed by its content: a new array with the same days is not a change.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [enabled, userId, status.ready, declaredKey]);

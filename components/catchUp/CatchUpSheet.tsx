@@ -37,6 +37,7 @@ import {
     type CatchUpMethod,
 } from '../../lib/catchUpSession';
 import { isCatchUpPilotEnabled } from '../../lib/featureFlags';
+import { trackCatchUpComplete, trackCatchUpMethod, trackCatchUpShown, trackCatchUpUndo } from '../../lib/catchUpTelemetry';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { Disclosure } from '../ui/Disclosure';
 import { PlanButton } from '../onboarding/plan/ui/PlanFooter';
@@ -131,8 +132,17 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
         saving,
         writeFailed,
         outcome,
-        reminderAllowed,
+        // The quiet reminder follows the FIRST success only, and only when Home says nothing else owns attention.
+        reminderAllowed: reminderAllowed && (status?.creditedDayCount ?? 0) <= 1,
     });
+
+    // Analytics call point: the sheet was shown in this state (not wired; see lib/catchUpTelemetry.ts).
+    const shownState = open ? view.id : null;
+    useEffect(() => {
+        if (shownState && session) trackCatchUpShown({ state: shownState, operationId: session.operationId });
+        // one call per opening or state change
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shownState]);
 
     const close = useCallback(() => {
         if (userId) closeCatchUpSession(userId);
@@ -153,6 +163,7 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
             });
             // Success is claimed only for a durable result (on this phone at least).
             if (result.ok) {
+                trackCatchUpComplete({ kind: 'no_spend', savedRows: 0, unresolvedRows: 0, synced: result.synced, operationId: result.operationId });
                 setCatchUpOutcome(userId, {
                     kind: 'no_spend', savedRows: 0, queuedRows: 0, unresolvedRows: 0,
                     operationId: result.operationId, factSynced: result.synced, factFailed: false,
@@ -174,7 +185,10 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
         setUndoing(true);
         try {
             const result = await status.undoCatchUp(outcome.operationId);
-            if (result.ok) startNextRound(userId);
+            if (result.ok) {
+                trackCatchUpUndo({ operationId: outcome.operationId });
+                startNextRound(userId);
+            }
         } finally {
             setUndoing(false);
         }
@@ -192,14 +206,35 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
         );
     }, [userId]);
 
+    // A new scan would overwrite the saved review (the scanner keeps one), so it asks first. Typing a spend,
+    // updating the balance or importing a statement leave the draft exactly where it is.
+    const confirmReplaceDraft = useCallback((proceed: () => void) => {
+        Alert.alert(
+            translateUiString('Replace your unsaved review?'),
+            translateUiString('Scanning something new will remove the expenses waiting to be saved.'),
+            [
+                { text: translateUiString('Keep it'), style: 'cancel' },
+                { text: translateUiString('Replace'), style: 'destructive', onPress: proceed },
+            ],
+        );
+    }, []);
+
     const act = useCallback((id: CatchUpActionId) => {
         if (!userId) return;
         const method = METHOD_FOR[id];
+        // Analytics call point (not wired): a way to add spending was chosen.
+        if (method && session) trackCatchUpMethod({ method, operationId: session.operationId });
         switch (id) {
-            case 'scan':
-                beginCatchUpMethod(userId, 'scan');
-                router.push('/scan-expenses?from=catchup' as never);
+            case 'scan': {
+                const go = () => {
+                    void clearCatchUpDraft(userId);
+                    beginCatchUpMethod(userId, 'scan');
+                    router.push('/scan-expenses?from=catchup' as never);
+                };
+                if ((home?.draftCount ?? 0) > 0) confirmReplaceDraft(go);
+                else go();
                 return;
+            }
             case 'resume':
             case 'review_remaining':
                 beginCatchUpMethod(userId, 'scan');
@@ -240,7 +275,7 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
             default:
                 if (method) beginCatchUpMethod(userId, method);
         }
-    }, [userId, router, onTypeSpend, onUpdateBalance, onImportStatement, onSetReminder, recordNoSpend, confirmDiscard, undo, close]);
+    }, [userId, session, home?.draftCount, router, onTypeSpend, onUpdateBalance, onImportStatement, onSetReminder, recordNoSpend, confirmDiscard, confirmReplaceDraft, undo, close]);
 
     if (!home || !status?.enabled) return null;
 

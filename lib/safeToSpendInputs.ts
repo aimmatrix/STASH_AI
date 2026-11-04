@@ -66,6 +66,7 @@ import {
     type SpendPlanRow,
 } from './spendPlans';
 import { localDayNumber } from '../utils/calendarDays';
+import { getCurrentDeclaredNoSpendDays } from './catchUpNoSpendDays';
 import { deriveLastWeekResult, deriveYesterday, isFirstDayOfWeek, lastWeekStart } from './safeToSpendTrend';
 import type { LastWeekResult } from './weeklySafeToSpend';
 
@@ -521,7 +522,10 @@ export function computeSafeToSpend(
     inputs: LoadedSafeToSpendInputs,
     now: Date = new Date(),
 ): SafeToSpendResult {
-    return deriveSafeToSpend({ ...inputs, now });
+    // Catch-up check-ins: the same declared "nothing spent" days the Home figure uses (undefined with the flag off,
+    // so the inputs are exactly what they were). The explicit key wins only when the caller did not set one.
+    const noSpendDays = inputs.noSpendDays ?? getCurrentDeclaredNoSpendDays();
+    return deriveSafeToSpend(noSpendDays ? { ...inputs, noSpendDays, now } : { ...inputs, now });
 }
 
 /** Convenience: load the inputs and run the engine. */

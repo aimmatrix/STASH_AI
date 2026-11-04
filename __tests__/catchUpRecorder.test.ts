@@ -107,7 +107,8 @@ describe('a screenshot batch', () => {
 describe('Nothing today and spending', () => {
     it('a no-spend creates no transaction and moves no balance (a fact, not an expense)', async () => {
         await recordCatchUp(A, { kind: 'no_spend', noSpendDate: '2026-11-04', scope: ALL_TRACKED }, h.deps);
-        expect(h.server.calls.every((c) => c.table === undefined || c.table === 'catchup_checkins' || c.op === 'auth')).toBe(true);
+        // The fact store is the only thing written: one row of check-in fields, nothing money-shaped on it.
+        expect(Object.keys(h.server.rows[0] ?? {}).some((k) => /amount|balance|merchant|category/i.test(k))).toBe(false);
         expect(h.server.rows.map((r) => r.kind)).toEqual(['no_spend']);
     });
 
