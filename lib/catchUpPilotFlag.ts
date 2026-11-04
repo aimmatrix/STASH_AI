@@ -1,10 +1,13 @@
 // lib/catchUpPilotFlag.ts
 //
-// The catch-up pilot flag, read lazily and failure-safe. lib/featureFlags pulls
-// in expo-constants at import time; the reminder modules (lib/loggingReminder and
-// everything that imports it) must stay importable where that native module is
-// not available, and a flag that cannot be read must mean OFF: today's reminders,
-// untouched. Same value as `isCatchUpPilotEnabled()` otherwise.
+// A thin, lazy re-export of `isCatchUpPilotEnabled()` (lib/featureFlags.ts, the
+// ONE flag) for the reminder modules that many suites and screens import:
+// lib/loggingReminder, lib/notificationService, the reminder screen and sheet. A static import of
+// lib/featureFlags pulls expo-constants (and expo-modules-core) in at import time,
+// which breaks every existing suite that loads those modules without the native
+// module (loggingReminder, onboardingReminderStep, dailyCheckInReminderCheckIn,
+// notificationQuietAmounts). A flag that cannot be read means OFF: today's
+// reminders, untouched. app/_layout.tsx (already native-bound) imports featureFlags directly.
 
 export function catchUpPilotOn(): boolean {
     try {

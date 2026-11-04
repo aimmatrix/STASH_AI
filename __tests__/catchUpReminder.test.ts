@@ -2,8 +2,6 @@
  * lib/catchUpReminder.ts (slice R): the pure slot rules. Zone pinned to
  * Europe/London so the late-March and late-October clock changes are real.
  */
-process.env.TZ = 'Europe/London';
-
 import {
     CATCH_UP_CONTENT_VERSION,
     CATCH_UP_DAILY_WINDOW_DAYS,
@@ -16,6 +14,8 @@ import {
     type CatchUpSlotInput,
 } from '../lib/catchUpReminder';
 import { weekDayKeys } from '../lib/catchUp/days';
+
+process.env.TZ = 'Europe/London';
 
 const keysOf = (now: Date) => weekDayKeys(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`);
 const base = (now: Date, over: Partial<CatchUpSlotInput> = {}): CatchUpSlotInput => ({

@@ -4,10 +4,14 @@
  * flag-off form is unchanged; the one-time change notice shows only for a
  * migrated reminder and has an easy off.
  */
-process.env.TZ = 'Europe/London';
-
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+
+import { ReminderChoiceSheet } from '../components/plan/ReminderChoiceSheet';
+import { CatchUpReminderChangeNotice } from '../components/reminders/CatchUpReminderChangeNotice';
+import { takeStagedPilotSchedule } from '../lib/plan/pilotReminderStage';
+
+process.env.TZ = 'Europe/London';
 
 jest.mock('../components/onboarding/plan/ui/PlanSheet', () => ({
     PlanSheet: ({ visible, title, children }: { visible: boolean; title: string; children: React.ReactNode }) => {
@@ -29,10 +33,6 @@ jest.mock('../lib/loggingReminder', () => ({
     acknowledgeCatchUpPurposeNotice: (...a: unknown[]) => (mockAck as unknown as (...x: unknown[]) => Promise<void>)(...a),
     turnOffCatchUpReminder: (...a: unknown[]) => (mockTurnOff as unknown as (...x: unknown[]) => Promise<void>)(...a),
 }));
-
-import { ReminderChoiceSheet } from '../components/plan/ReminderChoiceSheet';
-import { CatchUpReminderChangeNotice } from '../components/reminders/CatchUpReminderChangeNotice';
-import { takeStagedPilotSchedule } from '../lib/plan/pilotReminderStage';
 
 beforeEach(() => {
     mockPilot.on = false;

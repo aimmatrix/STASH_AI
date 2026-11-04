@@ -13,7 +13,6 @@
  */
 
 import { track } from '../analytics';
-import type { IsoWeekday, ReminderChoice } from '../catchUpReminder';
 import { takeStagedPilotSchedule, type PilotSchedule } from './pilotReminderStage';
 import { enableReminderFromPrompt, saveLoggingReminder } from '../loggingReminder';
 import { canDeliver, getNotificationPermissionState, syncNotificationStateToProfile, type NotificationPermissionState } from '../notificationPermission';

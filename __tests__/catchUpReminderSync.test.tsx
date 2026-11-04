@@ -5,13 +5,19 @@
  */
 import { act, renderHook } from '@testing-library/react-native';
 
+import { DeviceEventEmitter } from 'react-native';
+import { CATCHUP_CHANGED_EVENT } from '../lib/catchUp/storage';
+import { useCatchUpReminderSync } from '../hooks/useCatchUpReminderSync';
+import { setFirstUseReminder } from '../lib/plan/firstUseReminder';
+import { stagePilotReminderSchedule } from '../lib/plan/pilotReminderStage';
+
 const mockPilot = { on: true };
 jest.mock('../lib/featureFlags', () => ({ isCatchUpPilotEnabled: () => mockPilot.on }));
 let mockUser: { id: string } | null = { id: 'u1' };
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: mockUser }) }));
 
-const listeners: Array<{ event: string; fn: (e?: unknown) => void; remove: jest.Mock }> = [];
-const appListeners: Array<{ fn: (s: string) => void; remove: jest.Mock }> = [];
+const listeners: { event: string; fn: (e?: unknown) => void; remove: jest.Mock }[] = [];
+const appListeners: { fn: (s: string) => void; remove: jest.Mock }[] = [];
 jest.mock('react-native', () => ({
     Platform: { OS: 'ios' },
     DeviceEventEmitter: {
@@ -40,12 +46,6 @@ jest.mock('../lib/notificationPermission', () => ({
 jest.mock('../lib/notificationPrePromptState', () => ({ recordPrepromptShown: jest.fn(async () => undefined) }));
 const mockRequest = jest.fn(async () => 'granted');
 jest.mock('../lib/notificationService', () => ({ requestPermissionsInteractively: () => mockRequest(), registerPushToken: jest.fn(async () => undefined) }));
-
-import { DeviceEventEmitter } from 'react-native';
-import { CATCHUP_CHANGED_EVENT } from '../lib/catchUp/storage';
-import { useCatchUpReminderSync } from '../hooks/useCatchUpReminderSync';
-import { setFirstUseReminder } from '../lib/plan/firstUseReminder';
-import { stagePilotReminderSchedule } from '../lib/plan/pilotReminderStage';
 
 beforeEach(() => {
     mockPilot.on = true;

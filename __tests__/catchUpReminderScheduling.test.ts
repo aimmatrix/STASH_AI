@@ -7,6 +7,24 @@
  * balance check-in), restored by an undo before the slot and never after it.
  * Zone pinned to Europe/London.
  */
+import * as Notifications from 'expo-notifications';
+import { CATCH_UP_CONTENT_VERSION } from '../lib/catchUpReminder';
+import {
+    REMINDER_CONTENT_VERSION,
+    REMINDER_WINDOW_DAYS,
+    acknowledgeCatchUpPurposeNotice,
+    cancelLoggingRemindersFor,
+    cancelTodaysLoggingReminder,
+    enableReminderFromPrompt,
+    loadLoggingReminder,
+    restoreLoggingReminder,
+    saveLoggingReminder,
+    syncCatchUpReminderSlots,
+    turnOffCatchUpReminder,
+} from '../lib/loggingReminder';
+import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
+import { scheduleStreakReminder } from '../lib/notificationService';
+
 process.env.TZ = 'Europe/London';
 
 const storage: Record<string, string> = {};
@@ -42,24 +60,6 @@ jest.mock('../lib/balanceCheckIn', () => ({
 const mockPilot = { on: false };
 jest.mock('../lib/featureFlags', () => ({ isCatchUpPilotEnabled: () => mockPilot.on }));
 
-import * as Notifications from 'expo-notifications';
-import { CATCH_UP_CONTENT_VERSION } from '../lib/catchUpReminder';
-import {
-    REMINDER_CONTENT_VERSION,
-    REMINDER_WINDOW_DAYS,
-    acknowledgeCatchUpPurposeNotice,
-    cancelLoggingRemindersFor,
-    cancelTodaysLoggingReminder,
-    enableReminderFromPrompt,
-    loadLoggingReminder,
-    restoreLoggingReminder,
-    saveLoggingReminder,
-    syncCatchUpReminderSlots,
-    turnOffCatchUpReminder,
-} from '../lib/loggingReminder';
-import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
-import { scheduleStreakReminder } from '../lib/notificationService';
-
 const getPerms = Notifications.getPermissionsAsync as jest.Mock;
 const requestPerms = Notifications.requestPermissionsAsync as jest.Mock;
 const schedule = Notifications.scheduleNotificationAsync as jest.Mock;
@@ -83,7 +83,7 @@ type Req = { identifier: string; content: { title: string; body: string; data: {
 const requests = () => schedule.mock.calls.map(c => c[0] as Req);
 const cancelled = () => cancel.mock.calls.map(c => c[0] as string);
 
-function putFacts(userId: string, facts: Array<{ day: string; kind?: string; undone?: boolean; op?: string }>) {
+function putFacts(userId: string, facts: { day: string; kind?: string; undone?: boolean; op?: string }[]) {
     storage[FACTS_KEY(userId)] = JSON.stringify({
         v: 1, user_id: userId, ops: [], rejected: [], fetched_at: null,
         facts: facts.map((f, i) => ({
@@ -132,6 +132,14 @@ describe('flag OFF: exactly the balance reminder as today', () => {
             })),
         );
         expect(JSON.parse(storage[PREF_KEY(USER)])).toEqual({ enabled: true, hour: 20, minute: 30, source: 'settings' });
+    });
+
+    it('the scheduled requests match the snapshot taken from origin/main (810cd4a3), field for field', async () => {
+        await saveLoggingReminder(USER, { enabled: true, hour: 20, minute: 30, source: 'settings' });
+        // Identifier, content and trigger exactly as handed to expo-notifications, dates as ISO strings.
+        expect(schedule.mock.calls.map(c => c[0])).toMatchSnapshot();
+        expect(cancel.mock.calls).toMatchSnapshot('cancels');
+        expect(storage[PREF_KEY(USER)]).toMatchSnapshot('stored preference');
     });
 
     it('a balance check-in today still skips today, and cancelTodaysLoggingReminder still cancels blind', async () => {
