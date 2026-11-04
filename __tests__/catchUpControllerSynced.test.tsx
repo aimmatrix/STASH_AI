@@ -20,7 +20,7 @@ import { CatchUpHomeController } from '../components/catchUp/CatchUpHomeControll
 const homeOf = (userId: string | null, pendingCount: number): Home => ({
     userId,
     status: {
-        enabled: true, ready: true, today: { status: 'none' }, week: {} as never, creditedDayCount: 0, declaredNoSpendDates: [], pendingCount,
+        enabled: true, ready: true, today: { status: 'none' }, week: {} as never, creditedDayCount: 0, declaredNoSpendDates: [], endedBySpendingDates: [], pendingCount,
         recordCatchUp: jest.fn(), undoCatchUp: jest.fn(), supersedeNoSpendForDate: jest.fn(), refresh: jest.fn(),
     } as unknown as Home['status'],
     daysSinceLastCredit: null, draftCount: 0, session: null, todayKey: '2026-11-04',

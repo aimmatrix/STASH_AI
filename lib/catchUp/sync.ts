@@ -156,21 +156,63 @@ export interface FlushResult {
 
 let flushing: Promise<FlushResult> | null = null;
 
+/** A flush asked for while one was running: one extra pass per account, merged, run after the current pass. */
+interface ExtraPass {
+    userId: string;
+    deps: FlushDeps;
+    force: boolean;
+    waiters: ((result: FlushResult) => void)[];
+}
+let extraPasses: ExtraPass[] = [];
+
+const NOTHING_SENT: FlushResult = { sent: 0, remaining: 0, rejected: 0 };
+
 /**
  * Send queued work for `userId`, oldest first, stopping at the first failure that
  * means "try later" so an undo can never overtake the record it follows.
  * Refuses (and sends nothing) unless `userId` is the signed-in account, and
  * never touches ops owned by anyone else. Never throws.
+ *
+ * A flush asked for while another is running is not dropped: the running flush makes
+ * one more pass when it finishes (requests made during it are merged into that one
+ * pass), so an op written mid-flush does not wait for the next foreground. Passes run
+ * strictly one after another, so ordering holds, and every pass re-checks the signed-in
+ * account and the sign-out epoch itself, so nothing is written after a sign-out.
+ * The caller's promise resolves with the result of the pass that covers its request.
  */
 export function flushCatchUpQueue(
     userId: string,
     deps: FlushDeps,
     opts?: { force?: boolean },
 ): Promise<FlushResult> {
-    if (flushing) return flushing.then(() => ({ sent: 0, remaining: 0, rejected: 0, skipped: 'in_flight' as const }));
-    const run = doFlush(userId, deps, opts?.force === true)
-        .catch((): FlushResult => ({ sent: 0, remaining: 0, rejected: 0 }))
-        .finally(() => { flushing = null; });
+    const force = opts?.force === true;
+    if (flushing) {
+        return new Promise<FlushResult>((resolve) => {
+            const existing = extraPasses.find((p) => p.userId === userId);
+            if (existing) {
+                existing.force = existing.force || force;
+                existing.deps = deps;
+                existing.waiters.push(resolve);
+            } else {
+                extraPasses.push({ userId, deps, force, waiters: [resolve] });
+            }
+        });
+    }
+    const pass = (id: string, d: FlushDeps, f: boolean) => doFlush(id, d, f).catch((): FlushResult => NOTHING_SENT);
+    const run = (async () => {
+        const first = await pass(userId, deps, force);
+        while (extraPasses.length > 0) {
+            const next = extraPasses.shift() as ExtraPass;
+            const result = await pass(next.userId, next.deps, next.force);
+            for (const resolve of next.waiters) resolve(result);
+        }
+        return first;
+    })().finally(() => {
+        flushing = null;
+        // Defensive: nothing may be left waiting if a pass above threw past its own catch.
+        for (const left of extraPasses) for (const resolve of left.waiters) resolve(NOTHING_SENT);
+        extraPasses = [];
+    });
     flushing = run;
     return run;
 }
