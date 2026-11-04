@@ -1,0 +1,41 @@
+-- 24 · Reminder choice, response and the completion that follows (HogQL, runs once reminders ship).
+--
+-- Source      PostHog 156279: catchup_reminder_scheduled, catchup_reminder_response, catchup_shown (surface = 'reminder'),
+--             catchup_completed.
+-- Definitions scheduled = local scheduling evaluated or changed (NOT provider acceptance, NOT delivery, NOT viewing);
+--             response  = the person tapped / dismissed it, or it arrived with the app open;
+--             notification-led return = a catchup_shown with surface 'reminder' (the reminder tap landed on the offer),
+--             followed by a catchup_completed with the same catchup_id; self-initiated = every other completion.
+--             Server provider acceptance (Expo tickets/receipts) is a separate server-side log, not in PostHog.
+-- Exclusions  real users (--ids-file), production, non-emulator, schema >= 2, app events.
+-- Window      events in [{{FROM}}, {{TO}}).   Small n: label any row under 10 people "tiny".
+WITH ev AS (
+  SELECT person_id AS pid, event, timestamp, properties
+  FROM events
+  WHERE event IN ('catchup_reminder_scheduled', 'catchup_reminder_response', 'catchup_shown', 'catchup_completed')
+    AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+    AND timestamp < toDateTime('{{TO}} 00:00:00', 'UTC')
+    AND properties.$lib = 'posthog-react-native'
+    AND ifNull(toInt(properties.analytics_schema), 0) >= 2
+    AND toString(properties.app_environment) = 'production'
+    AND coalesce(toString(properties.$is_emulator), 'false') != 'true'
+    AND person_id IN (SELECT person_id FROM person_distinct_ids WHERE distinct_id IN ({{REAL_ACCOUNT_IDS}}))
+)
+SELECT
+  toString(properties.cadence) AS cadence,
+  uniqIf(pid, event = 'catchup_reminder_scheduled' AND toString(properties.outcome) = 'scheduled') AS persons_scheduled,
+  uniqIf(pid, event = 'catchup_reminder_scheduled' AND toString(properties.outcome) = 'cancelled') AS persons_cancelled,
+  uniqIf(pid, event = 'catchup_reminder_scheduled' AND toString(properties.outcome) = 'permission_denied') AS persons_permission_denied,
+  uniqIf(pid, event = 'catchup_reminder_scheduled' AND toString(properties.outcome) = 'failed') AS persons_schedule_failed,
+  uniqIf(pid, event = 'catchup_reminder_scheduled' AND toString(properties.outcome) = 'suppressed_after_completion') AS persons_suppressed_after_completion,
+  uniqIf(pid, event = 'catchup_reminder_response' AND toString(properties.response) = 'tapped') AS persons_tapped,
+  uniqIf(pid, event = 'catchup_reminder_response' AND toString(properties.response) = 'dismissed') AS persons_dismissed,
+  uniqIf(pid, event = 'catchup_reminder_response' AND toString(properties.response) = 'received_foreground') AS persons_received_in_app,
+  uniqIf(pid, event = 'catchup_shown' AND toString(properties.surface) = 'reminder') AS persons_landed_from_reminder,
+  if(uniq(pid) < 10, 'tiny', 'ok') AS size_label
+FROM ev
+WHERE event IN ('catchup_reminder_scheduled', 'catchup_reminder_response')
+   OR (event = 'catchup_shown' AND toString(properties.surface) = 'reminder')
+GROUP BY cadence
+ORDER BY persons_scheduled DESC
+LIMIT 20

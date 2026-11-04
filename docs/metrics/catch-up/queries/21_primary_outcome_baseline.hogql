@@ -1,0 +1,49 @@
+-- 21 · Primary outcome, BASELINE proxy from the existing expense journey (HogQL, runs now).
+-- "A first completer completes another deliberate save on a different local day within the next 14 days."
+--
+-- Source      PostHog 156279, expense_journey_started / expense_journey_ended (schema 2, first seen 13 Oct 2026).
+-- Completion  a journey whose terminal outcome is saved / partially_saved (a reviewed save by a scan, import or form).
+--             Automatic bank/Apple Pay/subscription rows are NOT journeys, so they never count. A balance check-in is
+--             not a journey. No no_spend / up_to_date exists before the catch-up flow.
+-- Local day   the journey's start timestamp + its utc_offset_min property (the person's own clock), as a date.
+-- Numerator   first completers with a save on a LATER local day inside (first_day, first_day + 14].
+-- Denominator first completers whose window is fully observed: first_day <= today - 15.
+-- Exclusions  real users (--ids-file), production, non-emulator, schema >= 2, app events.
+-- Window      journeys started in [{{FROM}}, {{TO}}). "first" = the first inside this window; events begin 13 Oct 2026, so
+--             this can be a person's second-ever save. 26_primary_outcome_db_proxy_baseline.sql has the full-history proxy.
+-- Small n     the result is a handful of people: quote counts, never a rate with a claim.
+WITH j AS (
+  SELECT
+    toString(properties.journey_id) AS jid,
+    argMinIf(person_id, timestamp, event = 'expense_journey_started') AS pid,
+    minIf(timestamp, event = 'expense_journey_started') AS start_ts,
+    argMinIf(toDate(addMinutes(timestamp, ifNull(toInt(properties.utc_offset_min), 0))), timestamp, event = 'expense_journey_started') AS d,
+    argMinIf(toString(properties.outcome), tuple(if(toString(properties.reconstructed) = 'true', 1, 0), timestamp), event = 'expense_journey_ended') AS outcome
+  FROM events
+  WHERE event IN ('expense_journey_started', 'expense_journey_ended')
+    AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+    AND properties.$lib = 'posthog-react-native'
+    AND ifNull(toInt(properties.analytics_schema), 0) >= 2
+    AND toString(properties.app_environment) = 'production'
+    AND coalesce(toString(properties.$is_emulator), 'false') != 'true'
+    AND person_id IN (SELECT person_id FROM person_distinct_ids WHERE distinct_id IN ({{REAL_ACCOUNT_IDS}}))
+  GROUP BY jid
+  HAVING countIf(event = 'expense_journey_started') > 0
+     AND start_ts >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+     AND start_ts < toDateTime('{{TO}} 00:00:00', 'UTC')
+),
+saved AS (SELECT pid, d FROM j WHERE outcome IN ('saved', 'partially_saved')),
+firsts AS (SELECT pid, min(d) AS first_day FROM saved GROUP BY pid),
+per AS (
+  SELECT f.pid AS pid, f.first_day AS first_day,
+         uniqIf(s.d, s.d > f.first_day AND s.d <= f.first_day + 14) AS later_days
+  FROM firsts f JOIN saved s ON s.pid = f.pid
+  GROUP BY f.pid, f.first_day
+)
+SELECT
+  count() AS first_completers,
+  countIf(first_day <= today() - 15) AS full_window,
+  countIf(first_day <= today() - 15 AND later_days >= 1) AS repeated_within_14d,
+  countIf(first_day > today() - 15) AS immature
+FROM per
+LIMIT 10
