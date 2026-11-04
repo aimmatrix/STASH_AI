@@ -26,7 +26,7 @@ export function useCatchUpDeepLink(userId: string | null | undefined): void {
     useEffect(() => {
         if (!flagOn || !gate.current) return;
         if (!gate.current.take(param, canOpen)) return;
-        if (userId) openCatchUpSession(userId);
+        if (userId) openCatchUpSession(userId, Date.now(), 'reminder');
         try {
             router.setParams({ [CATCHUP_ROUTE_PARAM]: undefined } as never);
         } catch {

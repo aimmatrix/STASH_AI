@@ -37,7 +37,7 @@ import {
     type CatchUpMethod,
 } from '../../lib/catchUpSession';
 import { isCatchUpPilotEnabled } from '../../lib/featureFlags';
-import { trackCatchUpComplete, trackCatchUpMethod, trackCatchUpShown, trackCatchUpUndo } from '../../lib/catchUpTelemetry';
+import { trackCatchUpComplete, trackCatchUpMethod, trackCatchUpShown, trackCatchUpSummaryViewed, trackCatchUpUndo } from '../../lib/catchUpTelemetry';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { Disclosure } from '../ui/Disclosure';
 import { PlanButton } from '../onboarding/plan/ui/PlanFooter';
@@ -136,13 +136,24 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
         reminderAllowed: reminderAllowed && (status?.creditedDayCount ?? 0) <= 1,
     });
 
-    // Analytics call point: the sheet was shown in this state (not wired; see lib/catchUpTelemetry.ts).
-    const shownState = open ? view.id : null;
+    // Analytics: the offer is visible. One `catchUpId` per visit/round (lib/catchUpTelemetry.ts dedupes), so a state
+    // change inside the same visit (saving, completed, partial) is not a second offer.
+    const shownOperationId = open ? session?.operationId ?? null : null;
+    const shownSurface = session?.surface;
+    const shownHasDraft = (home?.draftCount ?? 0) > 0;
     useEffect(() => {
-        if (shownState && session) trackCatchUpShown({ state: shownState, operationId: session.operationId });
-        // one call per opening or state change
+        if (shownOperationId && userId) trackCatchUpShown({ userId, operationId: shownOperationId, surface: shownSurface, hasDraft: shownHasDraft });
+        // one call per opening or new round
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [shownState]);
+    }, [shownOperationId, userId]);
+
+    // Analytics: the money summary is on screen straight after a completion (not while it is still "updating").
+    const summaryOperationId = open && view.id === 'completed' && summary !== null && summary !== 'updating'
+        ? outcome?.operationId ?? null
+        : null;
+    useEffect(() => {
+        if (summaryOperationId) trackCatchUpSummaryViewed({ operationId: summaryOperationId, afterCompletion: true });
+    }, [summaryOperationId]);
 
     const close = useCallback(() => {
         if (userId) closeCatchUpSession(userId);
@@ -163,7 +174,7 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
             });
             // Success is claimed only for a durable result (on this phone at least).
             if (result.ok) {
-                trackCatchUpComplete({ kind: 'no_spend', savedRows: 0, unresolvedRows: 0, synced: result.synced, operationId: result.operationId });
+                trackCatchUpComplete({ userId, kind: 'no_spend', savedRows: 0, unresolvedRows: 0, synced: result.synced, operationId: result.operationId, duplicate: result.duplicate });
                 setCatchUpOutcome(userId, {
                     kind: 'no_spend', savedRows: 0, queuedRows: 0, unresolvedRows: 0,
                     operationId: result.operationId, factSynced: result.synced, factFailed: false,
@@ -186,7 +197,7 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
         try {
             const result = await status.undoCatchUp(outcome.operationId);
             if (result.ok) {
-                trackCatchUpUndo({ operationId: outcome.operationId });
+                trackCatchUpUndo({ operationId: outcome.operationId, kind: outcome.kind });
                 startNextRound(userId);
             }
         } finally {
@@ -222,8 +233,9 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
     const act = useCallback((id: CatchUpActionId) => {
         if (!userId) return;
         const method = METHOD_FOR[id];
-        // Analytics call point (not wired): a way to add spending was chosen.
-        if (method && session) trackCatchUpMethod({ method, operationId: session.operationId });
+        // Analytics: a way to add spending was chosen ("Nothing today" included; a balance check is not one).
+        const chosen = method ?? (id === 'no_spend' || id === 'retry' ? 'no_spend' : undefined);
+        if (chosen && session) trackCatchUpMethod({ method: chosen, operationId: session.operationId });
         switch (id) {
             case 'scan': {
                 const go = () => {

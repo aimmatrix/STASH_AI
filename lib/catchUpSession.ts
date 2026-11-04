@@ -48,7 +48,12 @@ export interface CatchUpSession {
     operationId: string;
     outcome: CatchUpOutcome | null;
     startedAt: number;
+    /** How this visit was opened (analytics `surface`): Home's row/line, or a reminder tap. */
+    surface: CatchUpOpenSurface;
 }
+
+/** Where a visit was opened from; a subset of the analytics `surface` values. */
+export type CatchUpOpenSurface = 'home' | 'reminder' | 'summary' | 'settings' | 'link' | 'other' | 'unknown';
 
 /** A result older than this no longer reopens the sheet by itself (someone wandered off mid-flow). */
 export const SESSION_FRESH_MS = 15 * 60 * 1000;
@@ -84,7 +89,7 @@ export function getCatchUpSessionRaw(): CatchUpSession | null {
 }
 
 /** Open the sheet. Keeps an unfinished visit's id and result; a stale one starts fresh. */
-export function openCatchUpSession(userId: string, now: number = Date.now()): CatchUpSession {
+export function openCatchUpSession(userId: string, now: number = Date.now(), surface: CatchUpOpenSurface = 'home'): CatchUpSession {
     const existing = getCatchUpSession(userId);
     if (existing && now - existing.startedAt < SESSION_FRESH_MS) {
         const next = { ...existing, open: true };
@@ -92,7 +97,7 @@ export function openCatchUpSession(userId: string, now: number = Date.now()): Ca
         return next;
     }
     const next: CatchUpSession = {
-        userId, open: true, awaiting: null, operationId: mintCatchUpOperationId(), outcome: null, startedAt: now,
+        userId, open: true, awaiting: null, operationId: mintCatchUpOperationId(), outcome: null, startedAt: now, surface,
     };
     set(next);
     return next;

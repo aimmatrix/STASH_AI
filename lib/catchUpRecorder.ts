@@ -17,7 +17,7 @@ import { classifyReviewOutcome } from './catchUp';
 import type { RecordCatchUpInput, RecordCatchUpResult, UndoCatchUpResult } from './catchUp';
 import type { CatchUpFlowEvent } from './catchUpSaveEvents';
 import type { CatchUpOutcome } from './catchUpSession';
-import { clearAwaitingMethod, patchCatchUpOutcome, setCatchUpOutcome } from './catchUpSession';
+import { clearAwaitingMethod, getCatchUpSession, patchCatchUpOutcome, setCatchUpOutcome } from './catchUpSession';
 import { trackCatchUpComplete, trackCatchUpUndo } from './catchUpTelemetry';
 
 export interface RecorderApi {
@@ -55,6 +55,12 @@ async function endNoSpendClaims(api: RecorderApi, dateKeys: readonly string[]): 
     }
 }
 
+/** The visit this save belongs to (the person came through the sheet and has not come back yet), for analytics only. */
+function openVisitOperationId(userId: string): string | undefined {
+    const session = getCatchUpSession(userId);
+    return session && (session.awaiting !== null || session.open) ? session.operationId : undefined;
+}
+
 /** Handle one event. Resolves when done; never rejects. */
 export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: RecorderApi): Promise<void> {
     const now = (api.now ?? Date.now)();
@@ -64,7 +70,7 @@ export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: Reco
             if (!operationId) return;
             factByTxn.delete(event.txnId);
             const undone = await api.undoCatchUp(operationId);
-            if (undone.ok) trackCatchUpUndo({ operationId }); // analytics call point (not wired)
+            if (undone.ok) trackCatchUpUndo({ operationId });
             return;
         }
 
@@ -76,7 +82,7 @@ export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: Reco
                 factSynced: result.ok && result.synced, factFailed: !result.ok,
                 txnId: null, noSpendDate: null, at: now,
             };
-            if (result.ok) trackCatchUpComplete({ kind: 'up_to_date', savedRows: 0, unresolvedRows: 0, synced: result.synced, operationId: event.operationId }); // call point (not wired)
+            if (result.ok) trackCatchUpComplete({ userId: api.userId, kind: 'up_to_date', savedRows: 0, unresolvedRows: 0, synced: result.synced, operationId: event.operationId, duplicate: result.duplicate, offerOperationId: openVisitOperationId(api.userId) });
             setCatchUpOutcome(api.userId, outcome, now);
             return;
         }
@@ -101,9 +107,13 @@ export async function processCatchUpFlowEvent(event: CatchUpFlowEvent, api: Reco
             ...(event.linkedOperationId ? { linkedOperationId: event.linkedOperationId } : {}),
         });
         if (event.txnId && result.ok) rememberTxn(event.txnId, event.operationId);
-        // Analytics call point (not wired): a catch-up ended with a durable save.
+        // Analytics: a catch-up ended with a durable save (a partial batch and a retry are filtered inside).
         if (result.ok) {
-            trackCatchUpComplete({ kind, savedRows: event.savedRows, unresolvedRows: event.unresolvedRows, synced: result.synced, operationId: event.operationId });
+            trackCatchUpComplete({
+                userId: api.userId, kind, savedRows: event.savedRows, unresolvedRows: event.unresolvedRows,
+                synced: result.synced, operationId: event.operationId, duplicate: result.duplicate,
+                offerOperationId: openVisitOperationId(api.userId),
+            });
         }
 
         // A typed spend is acknowledged by Quick Expense's own toast ("logged" + Undo), which stays the one

@@ -10,13 +10,14 @@
 //
 // Flag off: renders nothing and creates no hooks, listeners or timers.
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { publishCatchUpHome, useCatchUpHome } from '../../hooks/useCatchUpHome';
 import { isCatchUpPilotEnabled } from '../../lib/featureFlags';
 import { subscribeCatchUpFlowEvents } from '../../lib/catchUpSaveEvents';
 import { setDeclaredNoSpendDays } from '../../lib/catchUpNoSpendDays';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { noteFactSynced, processCatchUpFlowEvent } from '../../lib/catchUpRecorder';
+import { trackCatchUpQueueDrained } from '../../lib/catchUpTelemetry';
 
 export function CatchUpHomeController(): React.ReactElement | null {
     if (!isCatchUpPilotEnabled()) return null;
@@ -46,6 +47,14 @@ function Active(): null {
     useEffect(() => {
         if (userId && waiting && status.pendingCount === 0) noteFactSynced(userId);
     }, [userId, waiting, status.pendingCount]);
+
+    // Analytics `catchup_synced`: the foundation's queue just emptied, so a completion that was reported as "saved on this
+    // phone" may now be confirmed. Observed from outside lib/catchUp/**; the helper checks each fact's stored sync state.
+    const wasPending = useRef(0);
+    useEffect(() => {
+        if (userId && wasPending.current > 0 && status.pendingCount === 0) trackCatchUpQueueDrained(userId);
+        wasPending.current = userId ? status.pendingCount : 0;
+    }, [userId, status.pendingCount]);
 
     // The money calculations read the declared "nothing spent" days (lib/catchUpNoSpendDays.ts). When the set
     // changes (a declaration, its undo, or later spending ending it) Home's figure is recomputed.

@@ -193,6 +193,34 @@ function reconcileWindow(userId: string, time: { hour: number; minute: number })
 // none of it is reached and the reminder is exactly the balance reminder above.
 // Contract: docs/implementation/catch-up/REMINDERS.md.
 
+type ReminderEventSource = 'after_first_catchup' | 'settings' | 'migration' | 'other';
+
+/**
+ * Pilot analytics: `catchup_reminder_scheduled` (local scheduling, never delivery). Required lazily like the flag so this
+ * module, which many suites load without the native modules, gains no static import. Pilot only, never throws, never
+ * carries a time, date or amount: a cadence and an outcome enum.
+ */
+function reportReminderScheduled(p: {
+    cadence: ReminderCadence | 'off';
+    outcome: 'scheduled' | 'cancelled' | 'permission_denied' | 'suppressed_after_completion' | 'failed';
+    source: ReminderEventSource;
+    previousCadence?: ReminderCadence | 'off' | 'unset';
+}): void {
+    try {
+        if (!catchUpPilotOn()) return;
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        (require('./catchUpAnalytics') as typeof import('./catchUpAnalytics')).catchUpReminderScheduled(p);
+    } catch {
+        // analytics never fails a reminder
+    }
+}
+
+/** The cadence a stored reminder had, as the analytics enum ('unset' = never chosen). */
+function storedCadence(stored: LoggingReminder | null): ReminderCadence | 'off' | 'unset' {
+    if (!stored) return 'unset';
+    return stored.enabled ? stored.cadence ?? 'daily' : 'off';
+}
+
 /** Cadence/day/notice defaults for a pilot save; a stored weekly choice survives a plain re-save. */
 async function withPilotDefaults(userId: string, value: LoggingReminder): Promise<LoggingReminder> {
     let stored: LoggingReminder | null = null;
@@ -220,7 +248,7 @@ async function withPilotDefaults(userId: string, value: LoggingReminder): Promis
  *    land on the next call.
  * A balance check-in is never consulted. Throws only when the OS refuses a schedule.
  */
-function reconcilePilotWindow(userId: string, pref: LoggingReminder): Promise<void> {
+function reconcilePilotWindow(userId: string, pref: LoggingReminder, source: ReminderEventSource = 'other'): Promise<void> {
     return serial(async () => {
         const now = new Date();
         const todayKey = catchUpLocalDayKey(now);
@@ -273,8 +301,11 @@ function reconcilePilotWindow(userId: string, pref: LoggingReminder): Promise<vo
                 trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: slot.date, ...(channelId ? { channelId } : {}) },
             });
         }
-        // ANALYTICS(catch-up): reminder_scheduled { cadence, slots: want.length } goes here
-        // (scheduled, not delivered; integration wires the measurement branch).
+        // Analytics (scheduled, never delivered): only a schedule that was created or rebuilt, or one a completion
+        // emptied. The daily top-up of a window that already exists is not a change and sends nothing.
+        const credited = cadence === 'weekly' ? week.habitMet : creditedToday;
+        if (want.length > 0 && (rebuild || have.size === 0)) reportReminderScheduled({ cadence, outcome: 'scheduled', source });
+        else if (credited && (surplus.length > 0 || rebuild)) reportReminderScheduled({ cadence, outcome: 'suppressed_after_completion', source });
     });
 }
 
@@ -293,11 +324,13 @@ export async function syncCatchUpReminderSlots(userId: string): Promise<void> {
     try {
         let value = await loadLoggingReminder(userId);
         if (!value?.enabled || !canDeliver(await getNotificationPermissionState())) return;
+        let source: ReminderEventSource = 'other';
         if (value.cadence === undefined || value.purposeNotice === undefined) {
             value = { ...value, cadence: value.cadence ?? 'daily', purposeNotice: value.purposeNotice ?? 'pending' };
             await AsyncStorage.setItem(key(userId), JSON.stringify(value));
+            source = 'migration';
         }
-        await reconcilePilotWindow(userId, value);
+        await reconcilePilotWindow(userId, value, source);
     } catch {
         // best-effort: the next focus or check-in change tries again
     }
@@ -329,7 +362,8 @@ export async function turnOffCatchUpReminder(userId: string): Promise<void> {
         ...(stored?.cadence ? { cadence: stored.cadence } : {}),
         ...(stored?.weekday ? { weekday: stored.weekday } : {}),
         purposeNotice: 'seen',
-    }, { prompt: false });
+        // The notice reports this choice itself (source 'migration'); the save must not report it twice.
+    }, { prompt: false, analyticsSource: null });
 }
 
 /**
@@ -400,20 +434,38 @@ export function reminderWords(): { title: string; body: string } {
 async function persistReminder(
     userId: string,
     value: LoggingReminder,
-    opts: { prompt: boolean; track: boolean },
+    opts: { prompt: boolean; track: boolean; analyticsSource?: ReminderEventSource | null },
 ): Promise<void> {
     if (!Number.isInteger(value.hour) || value.hour < 0 || value.hour > 23 || !Number.isInteger(value.minute) || value.minute < 0 || value.minute > 59) throw new Error('Choose a valid reminder time.');
     let state: NotificationPermissionState = await getNotificationPermissionState();
+    // Pilot analytics: who made this change (null = the caller reports it itself).
+    const reportSource: ReminderEventSource | null = opts.analyticsSource === undefined
+        ? (value.source === 'settings' ? 'settings' : 'other')
+        : opts.analyticsSource;
+    const pilotCadence: ReminderCadence = value.cadence ?? 'daily';
     if (value.enabled) {
         // Only a never-asked user sees the OS prompt. Quiet already delivers,
         // and denied can only be undone in Settings.
         if (!canDeliver(state) && opts.prompt && state === 'none') state = await requestFullPermission();
-        if (!canDeliver(state)) throw new Error('Allow notifications in your device settings to receive reminders.');
-        if (catchUpPilotOn()) await reconcilePilotWindow(userId, value);
-        else await reconcileWindow(userId, value);
+        if (!canDeliver(state)) {
+            if (reportSource) reportReminderScheduled({ cadence: pilotCadence, outcome: 'permission_denied', source: reportSource });
+            throw new Error('Allow notifications in your device settings to receive reminders.');
+        }
+        try {
+            if (catchUpPilotOn()) await reconcilePilotWindow(userId, value, reportSource ?? 'other');
+            else await reconcileWindow(userId, value);
+        } catch (err) {
+            if (reportSource) reportReminderScheduled({ cadence: pilotCadence, outcome: 'failed', source: reportSource });
+            throw err;
+        }
         // One reminder per user: the daily one replaces the one-off check-in.
         await Notifications.cancelScheduledNotificationAsync(DAILY_CHECKIN_ID).catch(() => {});
-    } else await serial(() => cancelUsersReminders(userId));
+    } else {
+        let previous: ReminderCadence | 'off' | 'unset' | undefined;
+        if (reportSource && catchUpPilotOn()) previous = storedCadence(await loadLoggingReminder(userId).catch(() => null));
+        await serial(() => cancelUsersReminders(userId));
+        if (reportSource) reportReminderScheduled({ cadence: 'off', outcome: 'cancelled', source: reportSource, previousCadence: previous });
+    }
     await AsyncStorage.setItem(key(userId), JSON.stringify(value));
     void syncNotificationStateToProfile(userId, { reminderMinutes: value.enabled ? value.hour * 60 + value.minute : null });
     if (opts.track) {
@@ -433,10 +485,10 @@ async function persistReminder(
 export async function saveLoggingReminder(
     userId: string,
     value: LoggingReminder,
-    opts?: { prompt?: boolean },
+    opts?: { prompt?: boolean; analyticsSource?: ReminderEventSource | null },
 ): Promise<void> {
     if (catchUpPilotOn()) value = await withPilotDefaults(userId, value);
-    await persistReminder(userId, value, { prompt: opts?.prompt ?? true, track: true });
+    await persistReminder(userId, value, { prompt: opts?.prompt ?? true, track: true, analyticsSource: opts?.analyticsSource });
 }
 
 /**
