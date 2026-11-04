@@ -239,6 +239,19 @@ describe('useFirstUse', () => {
         expect(stored.dismissedAt).toBeTruthy();
         const again = renderHook(() => useFirstUse(base()));
         await waitFor(() => expect(again.result.current.eligible).toBe(false));
+        // And nothing offers the reminder again: only the reminder screen in Settings brings it back.
+        expect(result.current.reminderOff).toBe(true);
+        await waitFor(() => expect(again.result.current.reminderOff).toBe(true));
+    });
+
+    it('a Not now or a denial is not an Off pick', async () => {
+        await seedMarker();
+        await updateFirstUse('u1', { firstAction: { kind: 'scan', count: 1, alreadyCounted: 1, balanceAfter: 500, at: '' } });
+        const { result } = renderHook(() => useFirstUse(base()));
+        await waitFor(() => expect(result.current.eligible).toBe(true));
+        expect(result.current.reminderOff).toBe(false);
+        act(() => { result.current.answerReminder('denied'); });
+        expect(result.current.reminderOff).toBe(false);
     });
 
     it('an existing reminder means there is nothing to ask', async () => {

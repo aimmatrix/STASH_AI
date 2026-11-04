@@ -76,6 +76,11 @@ export interface FirstUseView {
     existingReminder: ExistingReminder | null;
     /** Answered on this visit: the card confirms it until the next visit. */
     reminderAnswered: ReminderAnswer | null;
+    /**
+     * The person chose Off on the reminder sheet (this visit or an earlier one). Nothing offers a reminder again after it;
+     * only the reminder screen in Settings brings it back.
+     */
+    reminderOff: boolean;
     dismiss: () => void;
     answerReminder: (answer: ReminderAnswer) => void;
     /**
@@ -115,6 +120,8 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
     const [existingReminder, setExistingReminder] = useState<ExistingReminder | null>(null);
     const [answered, setAnswered] = useState<ReminderAnswer | null>(null);
     const [dismissed, setDismissed] = useState(false);
+    /** The person picked Off on the reminder sheet this visit (catch-up pilot). */
+    const [offPicked, setOffPicked] = useState(false);
     // Read once per visit: the notice shows on this visit even after it is cleared on disk.
     const [noticeThisVisit, setNoticeThisVisit] = useState(false);
     // The done card was first drawn on THIS visit: it stays until Home loses focus, then never again.
@@ -137,7 +144,7 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
         })();
     }, [userId]);
 
-    useEffect(() => { setAnswered(null); setDismissed(false); setNoticeThisVisit(false); reload(); }, [reload]);
+    useEffect(() => { setAnswered(null); setDismissed(false); setOffPicked(false); setNoticeThisVisit(false); reload(); }, [reload]);
     useFocusEffect(useCallback(() => { reload(); }, [reload]));
 
     const current = loaded && loaded.userId === userId ? loaded : null;
@@ -342,6 +349,7 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
         // 'off' (pilot) closes the question like "Not now" but is stored as what it is: a chosen Off, never a denial.
         const closes = answer === 'not_now' || answer === 'off';
         setAnswered(closes ? null : answer);
+        if (answer === 'off') setOffPicked(true);
         if (closes) setDismissed(true);
         if (userId) void updateFirstUse(userId, { reminder: answer, ...(closes ? { dismissedAt: new Date(now()).toISOString() } : {}) });
     }, [userId, now]);
@@ -356,6 +364,7 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
         reminderAsk,
         existingReminder,
         reminderAnswered: answered,
+        reminderOff: offPicked || store.reminder === 'off',
         dismiss,
         answerReminder,
         markDoneShown,

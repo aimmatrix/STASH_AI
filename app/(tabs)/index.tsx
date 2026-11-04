@@ -4322,7 +4322,7 @@ export default function DashboardScreen() {
               isPro: scanAccess.isPro,
               pilotMember: scanAccess.pilotMember,
             }}
-            reminderAllowed={!inQuietDays && firstUseEligible === false && !firstUseReminderOpen && !firstUse.existingReminder && firstUse.reminderAnswered === null}
+            reminderAllowed={!inQuietDays && firstUseEligible === false && !firstUseReminderOpen && !firstUse.existingReminder && firstUse.reminderAnswered === null && !firstUse.reminderOff}
             summary={tourHero
               ? { label: tourHero.weekly ? 'Weekly Safe to Spend' : 'Daily Safe to Spend', amount: formatMoney(tourHero.amount, currencyCode) }
               : 'updating'}
