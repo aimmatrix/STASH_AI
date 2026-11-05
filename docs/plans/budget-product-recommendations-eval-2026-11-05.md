@@ -296,3 +296,29 @@ target. Confirm from a real run. Spend this session: about $1.3 of Parallel, $0 
 ### To finish, once credits are back
 
 Run `scripts/shopping-eval/run.ts --mode new` twice a few minutes apart, then `summarize.mjs` on each, and re-spot-check.
+
+## Third pass: OpenAI failover runs (5 Nov, about 15:15 UTC)
+
+Gemini still returned 402 after the owner's top-up, polled for 20 minutes to 15:17 UTC. The owner asked to use OpenAI, so
+every model call below ran on `gpt-4o-mini` through the failover, with the key in `.env.bench` (not production's key).
+**These are failover results, not Gemini results.** The summary's "gemini" token and cost lines are 0 because OpenAI use
+is not metered by the eval. Commit 26b52628 gave failover its own time budget; before it, every search failed.
+
+| Metric | Run 1 `15-13-48` | Run 2 `15-15-30` |
+| --- | --- | --- |
+| Feasible queries, main list | 14% (3/22) | 9% (2/22) |
+| Feasible queries, main or unconfirmed | 64% (14/22) | 45% (10/22) |
+| Queries with status `error` | 6 | 7 |
+| Infeasible queries returning an offer | 0 | 0 |
+| Offers over the cap | 0 | 0 |
+| Total response p50 / p95 / max | 10.0 / 11.9 / 13.0 s | 8.2 / 11.6 / 12.8 s |
+| Page reads succeeded | 48% | 78% |
+
+Causes seen: `gpt-4o-mini` pass 1 hit the 8 s cap on 1 and 3 queries; pass 2 calls were aborted by the reply window; two
+pass 1 calls failed with `fetch failed`; most offers had no confirmed delivery (76% and 89%).
+
+Independent spot-check of all 29 unique offers against the live pages (an AI agent, not a person): 23 correct, 0 wrong
+prices, 0 wrong delivery. Six had problems: 4 links went to listing pages (q06, q11, q22 kenable, q29; q11 and q29 were
+main-list offers, so 2 of 6), 1 wrong product (q22 extension cable), 1 missed out-of-stock (q05 Dunelm, shown as unknown).
+
+Gates: coverage fails, p95 fails, and the "price and link tied to one product page" gate fails. Do not enable the flag.
