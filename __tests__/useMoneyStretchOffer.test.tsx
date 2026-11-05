@@ -309,6 +309,26 @@ describe('accept: salaried (a Runway)', () => {
         expect(result.current.sheet).toBeNull();
     });
 
+    it('a salaried plan leaves the goal money out, so the sheet, the button and the Runway agree', async () => {
+        const base = makeData();
+        const held = makeData({ moneyStretch: { ...base.moneyStretch, goalHoldPerDay: 5 } as DashboardData['moneyStretch'] });
+        const { result } = mount(held);
+        await settle();
+        const model = result.current.sheet?.model;
+        expect(model).toMatchObject({ kind: 'plan', goalHold: 70, spendable: 70, perDay: 5 });
+        await act(async () => { result.current.accept(); await jest.advanceTimersByTimeAsync(10); });
+        expect(mockCreateRunway).toHaveBeenCalledWith(expect.objectContaining({ amount: 130 })); // £5 x 14 + £60 of bills
+    });
+
+    it('offers nothing when goals take all the spare money: no £0 plan, no made-up shortfall', async () => {
+        const base = makeData();
+        const held = makeData({ moneyStretch: { ...base.moneyStretch, goalHoldPerDay: 10 } as DashboardData['moneyStretch'] });
+        const { result } = mount(held);
+        await settle();
+        expect(result.current.sheet).toBeNull();
+        expect(result.current.row).toBeNull();
+    });
+
     it('re-reads first: changed numbers are shown, never committed silently', async () => {
         const changed = makeData({ cash: 260, computedAt: 2000 });
         const { result } = mount(makeData(), { readLatest: jest.fn(async () => changed) });

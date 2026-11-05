@@ -1666,7 +1666,7 @@ export function useDashboardData() {
                         && new Date(t.created_at) >= today && new Date(t.created_at) <= now)
                     .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0),
                 budgetPerDay: sts.monthlyBudget > 0 ? (sts.monthlyBudget * 12) / 365 : null,
-                goalHoldPerDay: isStretchMode ? Math.max(0, sts.allowanceBeforeGoalHold - sts.dailyAllowance) : 0,
+                goalHoldPerDay: sts.goalHoldToday,
                 nextMoneyDate: isStretchMode
                     ? sts.stretchEndDate
                     : hasRealPayday ? stretchDateKey(payCycle.nextPayday) : null,
