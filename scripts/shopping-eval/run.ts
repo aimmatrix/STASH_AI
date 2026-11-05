@@ -14,7 +14,7 @@
 // environment only and are never written. Results keep short price snippets
 // and metrics, never full page text.
 
-import { runShoppingPipeline, type PipelineTraceEvent } from '../../supabase/functions/_shared/shoppingPipeline.ts';
+import { DEFAULT_SHOPPING_GEMINI_MODEL, runShoppingPipeline, type PipelineTraceEvent } from '../../supabase/functions/_shared/shoppingPipeline.ts';
 import { isSupportedMarket, moneyTokens, sanitizeShoppingRequest } from '../../supabase/functions/_shared/shoppingOffers.ts';
 import { parallelExtract, parallelSearch } from '../../supabase/functions/_shared/parallelClient.ts';
 import type { ShoppingOfferV1, ShoppingRequestV1 } from '../../supabase/functions/_shared/shoppingContract.ts';
@@ -31,8 +31,12 @@ declare const Deno: {
 const HERE = new URL('.', import.meta.url).pathname.replace(/\/$/, '');
 const join = (...p: string[]) => p.join('/');
 const MAX_CONCURRENCY = 3;
-/** Same model the shopping-search function resolves by default ('hard' family). */
-const NEW_MODEL = Deno.env.get('SHOPPING_GEMINI_MODEL') || 'gemini-2.5-flash';
+/** Same model the shopping-search function resolves by default. */
+const NEW_MODEL = Deno.env.get('SHOPPING_GEMINI_MODEL') || DEFAULT_SHOPPING_GEMINI_MODEL;
+/** --cached: let Parallel answer from its cache when a live read fails (never 'verified'). */
+const ALLOW_CACHED = Deno.args.includes('--cached');
+/** --excerpts: use search excerpts as evidence for unreadable pages (off in production; see the eval doc). */
+const USE_EXCERPTS = Deno.args.includes('--excerpts');
 /** gemini-proxy DEFAULT_GEMINI_MODEL, used by the existing product_discovery case. */
 const BASELINE_MODEL = 'gemini-2.5-flash';
 
@@ -67,6 +71,8 @@ interface Meter {
     parallelSearch: number;
     parallelExtract: number;
     parallelExtractUrls: number;
+    /** Eval only: the product URLs sent to Extract, so the spot-check can re-read the same pages. */
+    extractedUrls: string[];
     geminiCalls: number;
     geminiPromptTokens: number;
     geminiOutputTokens: number;
@@ -76,7 +82,7 @@ interface Meter {
 
 function newMeter(): Meter {
     return {
-        parallelSearch: 0, parallelExtract: 0, parallelExtractUrls: 0,
+        parallelSearch: 0, parallelExtract: 0, parallelExtractUrls: 0, extractedUrls: [],
         geminiCalls: 0, geminiPromptTokens: 0, geminiOutputTokens: 0, geminiThoughtTokens: 0, geminiErrors: [],
     };
 }
@@ -90,6 +96,7 @@ function meteredFetch(meter: Meter): typeof fetch {
             try {
                 const body = JSON.parse(String(init?.body ?? '{}'));
                 meter.parallelExtractUrls += Array.isArray(body.urls) ? body.urls.length : 0;
+                if (Array.isArray(body.urls)) meter.extractedUrls.push(...body.urls.map(String));
             } catch { /* ignore */ }
         }
         const res = await fetch(input, init);
@@ -142,7 +149,7 @@ async function runNew(q: EvalQuery, request: ShoppingRequestV1) {
     const events: PipelineTraceEvent[] = [];
     const startedAt = Date.now();
     const result = await runShoppingPipeline(request, {
-        parallelKey, geminiKey, geminiModel: NEW_MODEL,
+        parallelKey, geminiKey, geminiModel: NEW_MODEL, allowCachedPages: ALLOW_CACHED, useSearchExcerpts: USE_EXCERPTS,
         fetchImpl: meteredFetch(meter),
         startedAt,
         trace: (e) => events.push(e),
@@ -153,6 +160,7 @@ async function runNew(q: EvalQuery, request: ShoppingRequestV1) {
         itemPriceMinor: o.itemPriceMinor, deliveryMinor: o.deliveryMinor, totalMinor: o.totalMinor,
         totalComplete: o.totalComplete, availability: o.availability, verification: o.verification,
         priceText: o.evidence.priceText, sourceObservedAt: o.evidence.sourceObservedAt,
+        fromExcerpt: o.evidence.source === 'search_excerpt',
     });
     return {
         status: result.status,
@@ -362,7 +370,7 @@ const stamp = runStartedAt.replace(/[:.]/g, '-');
 const path = join(HERE, 'results', `${stamp}.json`);
 await Deno.writeTextFile(path, JSON.stringify({
     runStartedAt, runEndedAt: new Date().toISOString(), mode, concurrency,
-    newModel: NEW_MODEL, baselineModel: BASELINE_MODEL, country: file.country, currency: file.currency,
+    newModel: NEW_MODEL, allowCachedPages: ALLOW_CACHED, useSearchExcerpts: USE_EXCERPTS, baselineModel: BASELINE_MODEL, country: file.country, currency: file.currency,
     results: out,
 }, null, 1));
 console.log(`saved ${path}`);

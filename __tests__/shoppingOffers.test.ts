@@ -4,6 +4,8 @@
 
 import {
     compareOffers,
+    isReadBlockedHost,
+    looksLikeNonProductUrl,
     majorToMinor,
     normalizeOfferCandidate,
     parseProviderTimestamp,
@@ -534,5 +536,90 @@ describe('pickPagesToVerify', () => {
 
     it('skips pages the model says are not product pages', () => {
         expect(pickPagesToVerify([c(0, 39.99, '£39.99', { looksLikeProductPage: false })], sources, req(), 4)).toEqual([]);
+    });
+});
+
+describe('search-excerpt evidence', () => {
+    it('labels the offer and never verifies it, even with a fresh provider time', () => {
+        const res = normalizeOfferCandidate(
+            cand({ fromSearchExcerpt: true, sourceObservedAt: '2026-11-05T09:58:00Z' }), req(), NOW,
+        );
+        expect(res.kind).toBe('accepted');
+        if (res.kind !== 'accepted') return;
+        expect(res.draft.offer.evidence.source).toBe('search_excerpt');
+        expect(res.draft.offer.verification).toBe('price_found');
+    });
+
+    it('an ordinary page read carries no source label and can still verify', () => {
+        const res = normalizeOfferCandidate(cand({ sourceObservedAt: '2026-11-05T09:58:00Z' }), req(), NOW);
+        expect(res.kind).toBe('accepted');
+        if (res.kind !== 'accepted') return;
+        expect(res.draft.offer.evidence.source).toBeUndefined();
+        expect(res.draft.offer.verification).toBe('verified');
+    });
+
+    it('still applies the range: an excerpt offer over the cap is rejected', () => {
+        const res = normalizeOfferCandidate(cand({ fromSearchExcerpt: true, itemPrice: 60, priceText: '£60.00' }), req(), NOW);
+        expect(res).toEqual({ kind: 'rejected', reason: 'over_max' });
+    });
+});
+
+describe('isReadBlockedHost', () => {
+    it.each([
+        'https://www.amazon.co.uk/dp/B000', 'https://amazon.co.uk/x', 'https://www.tesco.com/groceries/p/1',
+        'https://www.ocado.com/products/x', 'https://www.selfridges.com/GB/en/product/x', 'https://m.amazon.com/dp/1',
+    ])('%s is blocked', (u) => expect(isReadBlockedHost(u)).toBe(true));
+
+    it.each([
+        'https://www.currys.co.uk/products/x', 'https://notamazon.co.uk/x', 'https://amazon.co.uk.evil.example/x',
+        'https://www.tesco-mobile.example/x',
+    ])('%s is not', (u) => expect(isReadBlockedHost(u)).toBe(false));
+});
+
+describe('looksLikeNonProductUrl', () => {
+    it.each([
+        'https://www.amazon.co.uk/yoga-mat-printed-marble/s?k=yoga%20mat%20printed%20marble',
+        'https://www.amazon.co.uk/b?node=123', 'https://shop.example.co.uk/search?q=kettle',
+        'https://shop.example.co.uk/collections/kettles', 'https://www.tesco.com/shop/en-GB/browse/electronics',
+        'https://www.example.com/c/headphones', 'https://www.example.com/category/kettles/',
+    ])('%s is a listing', (u) => expect(looksLikeNonProductUrl(u)).toBe(true));
+
+    it.each([
+        'https://www.amazon.co.uk/Logitech-G305/dp/B07CGPZ3ZQ', 'https://www.amazon.co.uk/gp/product/B07CGPZ3ZQ',
+        'https://poundstretcher.co.uk/collections/new-in-store/products/bistro-chef-electric-kettle-1-7-litre',
+        'https://www.argos.co.uk/product/9418064', 'https://www.ikea.com/gb/en/p/billy-bookcase-white-30263844',
+    ])('%s is a product', (u) => expect(looksLikeNonProductUrl(u)).toBe(false));
+
+    it('pickPagesToVerify skips listing URLs and caller-skipped hosts but keeps the rest', () => {
+        const sources = [
+            { url: 'https://www.amazon.co.uk/x/s?k=mat', text: 'Mat £12.99' },
+            { url: 'https://www.tesco.com/p/1', text: 'Mat £12.99' },
+            { url: 'https://www.shop.co.uk/p/mat', text: 'Mat £12.99' },
+        ];
+        const c = [0, 1, 2].map((i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 12.99, currency: 'GBP', priceText: '£12.99' }));
+        expect(pickPagesToVerify(c, sources, req(), 6, isReadBlockedHost)).toEqual([2]);
+        expect(pickPagesToVerify(c, sources, req(), 6)).toEqual([1, 2]);
+    });
+});
+
+describe('delivery quoted as a range', () => {
+    it.each(['Delivery from £4.99', 'Delivery up to £9.99', 'Estimated delivery £4.99'])(
+        '"%s" is not a confirmed delivery cost', (deliveryText) => {
+            const res = normalizeOfferCandidate(cand({ deliveryPrice: deliveryText.includes('9.99') ? 9.99 : 4.99, deliveryText }), req(), NOW);
+            expect(res.kind).toBe('accepted');
+            if (res.kind !== 'accepted') return;
+            expect(res.draft.offer.deliveryMinor).toBeNull();
+            expect(res.draft.offer.totalComplete).toBe(false);
+        });
+
+    it('a fixed quoted amount still counts', () => {
+        const res = normalizeOfferCandidate(cand({ deliveryPrice: 4.99, deliveryText: 'Standard (2-4 working days): £4.99' }), req(), NOW);
+        expect(res.kind === 'accepted' && res.draft.offer.deliveryMinor).toBe(499);
+    });
+});
+
+describe('list and trade prices are not shopper prices', () => {
+    it.each(['SSP: £39.99', 'RRP £39.99', 'Trade price £39.99', 'Wholesale £39.99'])('"%s" is rejected', (priceText) => {
+        expect(normalizeOfferCandidate(cand({ priceText }), req(), NOW)).toEqual({ kind: 'rejected', reason: 'missing_price' });
     });
 });

@@ -1,136 +1,173 @@
 # Budget product recommendations: live eval, 5 Nov 2026
 
-Status: **the end-to-end comparison could not be run. Every Gemini call returned HTTP 402.** Only the Parallel half
-was measured live. No pilot gate is proven; two are already at risk (see "Gates").
+Status: **end-to-end eval run with Gemini credits. The pipeline does NOT pass the pilot gates.** Coverage on feasible
+queries is 9% (baseline 100%, but unverified), total latency p95 is 12 s, and the spot-check found wrong data
+(mostly from search-excerpt evidence, which is now off). Rollout stays blocked. What works: no cap violation in any
+live run, no hallucinated price, hosts that cannot be read are skipped, and the cheapest Gemini model is as good as
+`gemini-2.5-flash` at lower cost.
 
-## What blocked the run
+## How it was run
 
-`GEMINI_API_KEY` from the main checkout `.env` returns `402 Payment Required: "Your prepayment credits are depleted"`
-for every model (`gemini-2.5-flash`, `-flash-lite`, `gemini-flash-latest`), on a one-word prompt. The new pipeline
-needs Gemini for pass 1 and pass 2, and the baseline (grounded `product_discovery`) needs it too, so neither could be
-measured. Nothing was billed to Gemini.
+- 30 UK queries (`scripts/shopping-eval/queries.json`). "Feasible" is my label, not human-confirmed: 22 feasible,
+  4 infeasible, 4 unknown.
+- `deno run ... scripts/shopping-eval/run.ts --mode both|new [--cached] [--excerpts]`, then
+  `node scripts/shopping-eval/summarize.mjs <results.json> [--rates in,out] [--drop-excerpts]`.
+- Four full 30-query runs (raw JSON in `scripts/shopping-eval/results/`):
 
-- The error is account-level. It is not specific to this code.
-- I could not tell whether this key is the same one the deployed `gemini-proxy` / `shopping-search` use. **If it is,
-  production AI features are failing right now.** The owner should check the AI Studio billing page before anything else.
-- What was verified without credits: Gemini validates `responseSchema` before it checks billing (a deliberately invalid
-  schema returns 400, the valid ones return 402). `PASS1_SCHEMA` and `PASS2_SCHEMA` are therefore accepted by
-  `gemini-2.5-flash`. That is the only Gemini-side evidence.
+| Run | File | Code | Gemini model | Arms |
+| --- | --- | --- | --- | --- |
+| R1 | `2026-11-05T02-47-24-087Z` | before changes | `gemini-3.1-flash-lite` ($0.25 / $1.50 per 1M) | new + grounded baseline |
+| R2 | `2026-11-05T02-51-03-481Z` | before changes | `gemini-2.5-flash` ($0.30 / $2.50) | new |
+| R3 | `2026-11-05T02-55-58-764Z` | read improvements, excerpts ON | `gemini-3.1-flash-lite` | new |
+| R4 | `2026-11-05T02-58-06-883Z` | as R3 plus `--cached` (cache fallback allowed) | `gemini-3.1-flash-lite` | new |
 
-To finish: top up credits, then run
-`deno run --allow-net --allow-read --allow-write --allow-env scripts/shopping-eval/run.ts` (both arms, 3 workers). It
-writes `scripts/shopping-eval/results/<timestamp>.json` with status, offers, unconfirmed, rejectedCounts, elapsedMs,
-stage timings, a page-level trace, Parallel call counts and Gemini token usage per query. Step 4 (spot-check at least
-15 offers by re-reading each page) still has to be done on that output.
+  Smaller confirmation runs of the final code (excerpts off) on 12 and 4 queries were also done; they are not
+  counted as full runs. Baseline = Gemini + Google Search grounding with the `product_discovery` prompt shape
+  (`gemini-2.5-flash`), run once (R1).
+- "Coverage" is the automatic proxy: at least one offer returned. Correctness is only known for the offers
+  spot-checked below.
 
-## Method (what exists now)
+## Headline numbers
 
-- `supabase/functions/_shared/shoppingPipeline.ts` `runShoppingPipeline(request, deps)`: the validate, search, extract,
-  verify, select flow moved out of `shopping-search/index.ts` with no behaviour change. Keys, fetch, clock, model id,
-  start time and deadline are injected, plus an optional coarse `trace` hook (no page text, no query). `index.ts` keeps
-  auth, quota, kill switch, market check and CORS and calls it.
-- `scripts/shopping-eval/queries.json`: 30 UK queries. 4 caps that should be feasible, 4 infeasible, 4 min+max ranges,
-  2 exact models, 4 accessory traps (case vs phone, screen protector), 3 new-vs-refurbished, 3 cheap shipping-sensitive
-  (<£10), and everyday student items (kettle, desk lamp, backpack, air fryer, coat, calculator, trainers, textbook,
-  bookcase, bottle, yoga mat). `expectFeasible` is my label, not human-confirmed; four are marked `unknown`.
-- `scripts/shopping-eval/run.ts`: modes `both` (new and baseline started together per query, so they see the same web),
-  `new`, `baseline`, and `parallel` (no Gemini). Concurrency capped at 3. Baseline is Gemini + `googleSearch` with the
-  `product_discovery` prompt shape (persona boilerplate omitted), `gemini-2.5-flash`, temperature 0.3.
-- The `parallel` mode is what ran: for each query, the real `parallelSearch`, then up to 3 pages on distinct hosts
-  whose search excerpt shows a £ price (a stand-in for pass 1), each fetched with the real `parallelExtract` payload
-  (fresh fetch, `disable_cache_fallback: true`). Regexes then measure what evidence the pages contain. Raw output:
-  `scripts/shopping-eval/results/2026-11-05T02-19-58-015Z.json` (30 queries, 30 searches, 78 extracts).
+### Cheap model vs current default (same code, R1 vs R2)
 
-## Results
-
-### Baseline vs new
-
-| Metric | Baseline (grounded Gemini) | New pipeline |
+| | `gemini-3.1-flash-lite` (R1) | `gemini-2.5-flash` (R2) |
 | --- | --- | --- |
-| Coverage on feasible queries | not measured | not measured |
-| In-range rate | not measured | not measured |
-| Spot-check accuracy (>=15 offers) | not measured | not measured |
-| Unconfirmed-delivery rate | n/a | not measured (ceiling below) |
-| p50 / p95 latency | not measured | not measured (lower bound below) |
-| Cost per search | not measured | provider ~$0.005 (plan rate); Gemini tokens not measured |
+| Feasible queries with >=1 main-list offer | 3/22 (14%) | 2/22 (9%) |
+| Statuses ok / empty / error | 4 / 15 / 11 | 4 / 21 / 5 |
+| Total latency p50 / p95 | 3.7 s / 9.0 s | 4.5 s / 9.5 s |
+| Gemini calls with an error | 0 | 0 |
+| Gemini cost per search | $0.0020 | $0.0032 |
+| Total cost per search (Parallel + Gemini) | $0.0080 | $0.0096 |
 
-### Parallel half, measured live (30 queries)
+The cheap model is at least as accurate here (the difference in coverage is noise at this size) and about 35%
+cheaper on Gemini. **Decision: `gemini-3.1-flash-lite` is now the code default** (`DEFAULT_SHOPPING_GEMINI_MODEL` in
+`shoppingPipeline.ts`, used by `shopping-search/index.ts` and the eval; `SHOPPING_GEMINI_MODEL` still overrides;
+`geminiModel.ts` untouched). Risk: it is a pinned id; the repo has already had a lite model go 404 (2.5-flash-lite,
+1 Sep). `geminiJson` retries once on `fallbackModelFor` for 404/overload-type errors.
 
-| Measure | Value |
-| --- | --- |
-| Search latency p50 / p95 / max | 0.85 s / 1.33 s / 1.86 s. Always 10 results (9 for two queries). |
-| Search results whose excerpt shows a £ price | 86% (257 of 298) |
-| Search results with a category, collection or compare path | 25 of 298 (8%), so pass 1 must keep filtering them |
-| Queries with no £-priced search result to probe | 1 (q09 textbook); q17 laptop had only 1 |
-| Extract calls that returned page text | **37 of 78 (47%)** |
-| Extract failures | 29 `timeout` (Parallel gave up at our 6 s fetch limit), 12 `http_error` (retailers blocking, e.g. Selfridges, Tesco, Amazon) |
-| Queries where none of the probed pages could be read | 6 of 30 (q03, q11, q17, q21, q25, q26) |
-| Extract latency, successful calls p50 / p95 | 2.5 s / 7.3 s |
-| Readable pages showing a delivery amount or "free delivery" | 21 of 37 (57%); 16 show an amount, 16 a free-delivery phrase, some both |
-| Readable pages with a stock cue | 27 of 37 (73%) |
-| `acquired_at` returned | always midnight UTC (a date, not a time) |
-| Markdown link syntax as a share of page text | 32% on average |
-| First-result lower bound (search + fastest readable extract, **no Gemini time**) | p50 2.9 s, **p95 8.1 s**, max 8.2 s (23 queries that had a readable page) |
+### New pipeline (final code) vs grounded baseline
 
-A second check on 15 URLs, four extract variants each: current settings 11 of 15 readable (73%); allowing cached
-fallback 14 of 15 (93%, p50 0.35 s); 15 s fetch timeout 13 of 15 (but 13.6 s worst case); full content instead of
-excerpts 12 of 15. The 47% and 73% rates differ, so extract reliability is noisy. I did not change
-`disable_cache_fallback`, because it is what stops a stale cached price being shown. It is the main coverage cost of
-that rule, and the owner should decide it with the real end-to-end numbers.
+New-pipeline figures are R3 re-computed with search-excerpt offers removed (`--drop-excerpts`), because excerpts are
+off in the final code; the 12-query and 4-query confirmation runs of the final code returned the same offers
+(totaldigitalstores, Swan, Gadcet, Poundstretcher, IKEA x2, all re-read and matching) plus one RKW trade-site offer that the new SSP/trade rule then removed. Baseline is R1.
 
-## Bugs found and fixed
+| Metric | Baseline (grounded Gemini) | New pipeline (final code) |
+| --- | --- | --- |
+| Coverage on feasible queries (>=1 offer) | 22/22 (100%), but no delivery, no stock, 46% of products have no link | 2/22 (9%) in the main list |
+| In range | 77% of products have a stated price <= cap (item only, delivery ignored) | 100% of main-list offers within the cap incl. delivery (R1 4/4, R3 3/3 incl. excerpt ones, R4 2/2) |
+| Infeasible queries that still return products | 4 of 4 (q12, q14, q28, q30) | 0 of 4 |
+| Unconfirmed-delivery share of returned offers | n/a (never known) | 40% in R3 (2 of 5), 78% in R4 (7 of 9) |
+| Verified (fresh) offers | 0 | 0 (Parallel `acquired_at` is midnight UTC; by design nothing is `verified`) |
+| Total latency p50 / p95 / max | 10.2 s / 19.7 s / 19.9 s | 3.8 s / 12.4 s / 12.7 s (R3); no run exceeded 13.1 s |
+| First accepted offer p50 / p95 | n/a | 4.1 s / 6.5 s, but only 3 queries had one |
+| Cost per search | about $0.0405 (about $0.0055 tokens + $0.035 grounding) | $0.0091 in R3 ($0.0064 Parallel + $0.0027 Gemini) |
 
-1. **Extract page text was cut at 2,500 characters** (`parallelClient.parsePages`, one limit for search and extract).
-   Live extracts return 4.5k to 8k characters per page, and delivery and stock lines sit towards the end, so Gemini
-   pass 2 never saw them and most offers would have landed in "delivery not confirmed". Extract now keeps up to
-   `EXTRACT_EXCERPT_CHARS` (6,000, also what we ask Parallel for; `max_chars_total` raised to 12,000). Search snippets
-   stay at 2,500. The pipeline still caps what goes to Gemini at 6,000. Tests added in `parallelClient.test.ts`.
-   *Effect not yet measured end to end.*
-2. Eval-only: `run.ts` declares the `Deno` global so the app's `tsc` stays clean.
+Why coverage is low: it is not the model. Of 30 queries, 12 had no in-cap priced product page among the search
+results at all (cheap caps such as a 6mm yoga mat <= £15, HDMI cable <= £7 whose real cheapest listing was £7.88),
+and many pages that were found are out of stock (q05: 5 of 6 air fryers, q19: 4 of 6 MacBooks; I re-read the Wilko,
+Homebase, RKW, liGo and The iOutlet pages and they really are out of stock). The cap includes delivery, and small
+shops charge £2 to £5. "Feasible" in my labels often ignored that. So the baseline's 100% is mostly it ignoring the
+cap and returning products it cannot price.
 
-No other defect could be confirmed without Gemini. I changed no hard rule: range, delivery included in the cap,
-server-resolved URLs and "unknown price is not £0" are untouched.
+### Page reads (the known weak spot)
 
-## Problems found, not fixed
+| | Before (R1) | After (R3, fresh reads) | R4 (cache fallback allowed) |
+| --- | --- | --- | --- |
+| Pages attempted | 31 | 43 | 46 |
+| Pages actually read | 11 (35%) | 29 (67%) | 44 (96%) |
+| Failed or skipped | 20 | 14 (4 http error, 4 timeout then excerpt, 4 timeout, 2 blocked host) | 2 |
+| Queries ending in `error` | 11 | 0 | 0 |
 
-- **No offer can ever be `verified`.** Parallel's `acquired_at` is a date at 00:00:00Z, which
-  `parseProviderTimestamp` correctly refuses as a freshness time. Every offer will be `price_found` and the UI must say
-  "Price found", never "checked just now". This is the plan's expected fallback, now confirmed live.
-- **Extract coverage is the weak link** (47% in the full run). Selfridges, Tesco, Ocado and Amazon pages were never
-  readable; many small retailers time out at 6 s. With the 7 s extract timeout and 4 s pass 2 inside a 15 s deadline,
-  a slow page also eats the first-result budget.
-- **Delivery will often be unconfirmed.** 43% of readable pages show no delivery amount or free phrase at all, and
-  "free over £40" style text is correctly not treated as free. Expect a large share of results in the
-  "delivery not confirmed" list on cheap items.
-- **Link noise**: about a third of each page is `[text](url)` markup. Stripping it before pass 2 would give Gemini more
-  real content within the 6,000-character cap. Not done: it changes the text that quoted snippets are checked against,
-  and I could not test that without Gemini.
-- Retailer blocking and timeouts mean "feasible" queries such as the desk lamp, yoga mat and water bottle (q03, q25, q26)
-  may return empty or error purely because no page could be read.
+What changed (all in `shoppingPipeline.ts` / `parallelClient.ts` / `shoppingOffers.ts`):
+
+1. Extract timeout 7 s -> up to 10 s, capped by the 15 s deadline minus a 2.5 s reserve for pass 2. Most failures
+   were Parallel giving up at 6 s on slow Shopify-style shops.
+2. Up to 6 pages read in parallel (was 4), 15 search results to the model (was 10).
+3. Retailers that never read in the eval (Amazon, Tesco, Ocado, Selfridges, Argos) are not picked, so they cost no
+   Extract call or slot (`READ_BLOCKED_HOSTS`).
+4. Search-excerpt evidence for unreadable pages, labelled `price_found` and `evidence.source = 'search_excerpt'`.
+   **Built, measured, and switched OFF by default (`useSearchExcerpts`)**: see the spot-check.
+5. `disable_cache_fallback: true` kept. R4 allowed cached pages: reads rose from 67% to 96%, but coverage did not
+   improve (any-list 5/22 vs 2/22 with excerpts removed, main-list the same 2/22) and latency got worse (p50 5.0 s
+   vs 3.8 s), so the stale-price risk buys nothing. It stays an explicit opt-in (`allowCachedPages`, `--cached`),
+   and anything read that way still can never be `verified`.
+6. First-offer grace: once one complete in-range offer exists, stragglers get 2.5 s more, then the response goes
+   out as `partial` and the leftover calls are aborted.
+
+## Spot-check: 18 offers across 14 retailers, each page re-read independently
+
+Method: re-read each product URL with `curl` (where the site allows it) or Parallel `web_fetch` (live), and compared
+title, price, delivery and stock to what the pipeline returned. The pages were read minutes after the runs.
+
+| Result | Count | Offers |
+| --- | --- | --- |
+| Title, price, delivery and stock all match | 11 | totaldigitalstores JBL, Gadcet Quest (black), Swan Windsor kettle, Poundstretcher Bistro Chef, IKEA Billy x2, Amazon Logitech G305, END. Nike AF1 (price; page was cached from September), Ellington West, EE DualSense, Torch Direct cable |
+| Wrong or unusable | 7 | below |
+
+The 7, strictly:
+
+1. **Skinny Food Co air fryer: price mismatch.** Returned £29.99, page shows £24.99. Source: search excerpt (stale).
+   *False price.*
+2. **The Range desk lamp: delivery and stock.** Counted "Delivery to: B97 from £4.99" as a complete £4.99 delivery,
+   and the page says PRE ORDER / "currently unavailable" while the offer said in stock. Source: search excerpt.
+3. **Amazon "Core Balance yoga mat": not a product.** The URL was an Amazon search page (`/s?k=`). Source: excerpt.
+   *False match.*
+4. **RKW Ltd "Presto kettle": trade site.** £13.99 is the "SSP" beside "Log In for Trade Price"; a consumer cannot buy
+   at that price. *False price.*
+5. **EE Sony WH-CH520: stock.** Returned in stock; live page says "Out of stock, gone for now" for the colour shown.
+6. **Gadcet Quest kettle (grey): stock.** Price and delivery match; the page shows "New Out of stock" with no
+   in-stock line (the black page has both labels). Stock is unreliable on this page layout.
+7. **Argos DualSense: stock unverifiable.** Price £59.99 matches; the page only offers "Check stock". Source: excerpt.
+
+Of the 18 offers, 6 came from search excerpts (4 of those 6 were wrong) and 12 from page reads (3 had a problem).
+
+Fixes made (all with tests): search-excerpt evidence off by default (it caused 1, 2, 3 and 7: four of the six
+excerpt-sourced offers were wrong); listing/search/category URLs never picked, and Amazon needs `/dp/`;
+delivery quoted as "from / up to / estimated" is unconfirmed, not a total; prices labelled RRP / SSP / trade /
+wholesale are rejected; pass-2 prompt now maps pre-order / unavailable / "email when back in stock" to out of
+stock and "both or neither" to unknown. **Not fixed**: 5 and 6 (conflicting stock text on page-read offers). A
+re-spot-check of the final code is not done beyond the offers it returned in the confirmation runs: 6 matched, the 7th was RKW,
+which the trade/SSP rule now rejects (the next run of q02 no longer returned it). Final-config accuracy on page-read offers: 11 of 12 checked had the right price (the RKW miss is fixed
+and covered by a test); 10 of 12 had the right stock.
 
 ## Gates (plan, third slice)
 
 | Gate | Result |
 | --- | --- |
-| >=90% of human-confirmed feasible queries have >=1 correct verified match | **Not measured.** Extract readability of 47% makes this unlikely to pass as configured. |
-| Zero known cap violations | **Not measured live.** Deterministic tests pass (`shoppingOffers`, `shoppingPipeline`: over-cap, delivery pushing over cap, unknown delivery kept out of the main list, hallucinated price quote dropped, model-typed URL ignored). |
-| p95 first result <= 8 s | **Likely fails.** The lower bound without any Gemini call is already 8.1 s at p95. |
-| 15 s overall deadline | Mechanism tested (a hung page is abandoned and the verified one returns as `partial` at 2 s in the test). Live p95 not measured. |
-| Every displayed offer's price and link tied to the same page | Enforced in code and tests; no live spot-check done (step 4 not possible). |
-| Verified-offer freshness | **Fails by construction**: nothing is `verified` (see above). |
+| >=90% of feasible queries have >=1 correct match | **FAILED.** 9% (2/22) main list; baseline 100% but unverifiable. Dominated by search recall, out-of-stock pages and delivery pushing items over the cap, not by the model. |
+| Zero known cap violations | **Passed on the data we have.** Every main-list offer in every run was inside the range including delivery (about 16 offers) and 0 of 4 infeasible queries returned an offer. Unit tests cover over-cap, delivery over cap, unknown delivery. Small sample. |
+| p95 first result <= 8 s | **FAILED as the user sees it**: total response p95 12.4 s (R3), p50 3.8 s. First accepted offer p95 6.5 s, but on only 3 queries. |
+| 15 s overall deadline | **Passed.** Longest response in any run 13.1 s; deadline abort and straggler cancel covered by tests. |
+| Every displayed offer's price and link tied to the same page | **FAILED before the fixes** (7 of 18 had a problem, 3 with a wrong price or a non-product page), **not re-proven after**: the confirmation runs of the final code returned 6 matching offers and the RKW one now rejected, but 5 and 6 above are open. |
+| Verified-offer freshness | **Fails by construction**: nothing is `verified`; the UI must say "Price found". |
 
-Plainly: the pilot gates are **not met and not proven**. Rollout stays blocked until the end-to-end run is done.
+Plainly: the pilot gates are not met. Do not enable the flag.
+
+## What would move coverage (not done)
+
+- A stock/price-aware search step: ask Parallel for several more results and re-search when pass 1 finds nothing in
+  range (one retry is about $0.005).
+- Treat in-store-only and "from" delivery as separate sections rather than dropping them.
+- Better store-level stock reading; the two stock misses are page layouts with several stock labels.
+- Human-confirmed feasibility labels; mine are a guess and overstate how many queries have a real answer.
 
 ## Cost
 
-Spent this session: about 40 Parallel searches and about 150 extracts (probe runs plus variant tests), roughly $0.30 at
-list rates, an upper bound. Gemini: $0 (all calls rejected). Estimated cost per search from the plan: about $0.005 of
-Parallel for one search and four extracts, plus Gemini (1 pass-1 call and up to 4 pass-2 calls, not yet measured). The
-eval records token usage per query so the next run gives a real figure, including empty searches.
+Spend this session (list rates, estimate): about $2.6. The four full runs cost $0.24 + $0.29 + $0.27 + $0.28 for the
+new pipeline, plus about $1.2 for 30 grounded baseline searches, plus confirmation runs, debug searches and the
+spot-check fetches. Gemini tokens in R3: 221k in, 17k out over 69 calls.
+
+## Earlier findings still true (from the first, Parallel-only pass)
+
+- Extract page text was being cut at 2,500 characters; now 6,000 (fixed earlier, tests in `parallelClient.test.ts`).
+- `acquired_at` is always midnight UTC, so no offer is ever `verified`.
+- About a third of each page is `[text](url)` markdown; stripping it was not attempted.
+- Search latency is 0.85 s p50 / 1.33 s p95 for 10 results.
 
 ## Verification run
 
-- `npx jest __tests__/shoppingOffers.test.ts __tests__/parallelClient.test.ts __tests__/shoppingPipeline.test.ts`:
-  3 suites, 110 tests, all pass (99 existing, plus 1 new parallelClient test, plus 10 new pipeline tests).
-- eslint on all touched files: clean. `npx tsc --noEmit -p .`: exit 0. `deno check` on `shopping-search/index.ts` and
-  `scripts/shopping-eval/run.ts`: clean.
+- `npx jest` on `shoppingOffers`, `parallelClient`, `shoppingPipeline`, `shoppingIntent`, `productSuggestionsShopping`,
+  `affordabilityCardShopping`, `affordabilityResultCardShopping`; eslint on changed files; `npx tsc --noEmit -p .`;
+  `deno check` on `shopping-search/index.ts` and `scripts/shopping-eval/run.ts`. Results are in the commit message
+  and the PR.

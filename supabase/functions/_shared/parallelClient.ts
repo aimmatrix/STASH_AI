@@ -65,7 +65,9 @@ import {
 import type { ConditionPreference, PriceBound } from './shoppingContract.ts';
 
 export const PARALLEL_BASE_URL = 'https://api.parallel.ai';
-export const MAX_SEARCH_RESULTS = 10;
+/** Live eval 2026-11-05: 10 results left too few priced, in-range product pages
+ *  for cheap caps; 20 helped most but costs prompt tokens, so 15. */
+export const MAX_SEARCH_RESULTS = 15;
 export const MAX_EXTRACT_URLS = 4;
 /** Documented minimum for fetch_policy.max_age_seconds is 600 (10 minutes). */
 export const EXTRACT_MAX_AGE_SECONDS = 600;
@@ -197,7 +199,7 @@ export interface ParallelExtractPayload {
     objective: string;
     max_chars_total: number;
     advanced_settings: {
-        fetch_policy: { max_age_seconds: number; disable_cache_fallback: true; timeout_seconds: number };
+        fetch_policy: { max_age_seconds: number; disable_cache_fallback: boolean; timeout_seconds: number };
         excerpt_settings: { max_chars_per_result: number };
     };
 }
@@ -206,6 +208,8 @@ export function buildExtractPayload(
     urls: readonly string[],
     input: ParallelQueryInput,
     timeoutSeconds: number,
+    /** Default false: never fall back to an older cached copy of a price. */
+    allowCacheFallback = false,
 ): ParallelExtractPayload {
     const i = cleanInput(input);
     const safe: string[] = [];
@@ -223,8 +227,10 @@ export function buildExtractPayload(
         advanced_settings: {
             fetch_policy: {
                 max_age_seconds: EXTRACT_MAX_AGE_SECONDS,
-                // Never silently fall back to an older cached copy of a price.
-                disable_cache_fallback: true,
+                // Never silently fall back to an older cached copy of a price,
+                // unless the caller explicitly opted in (then nothing read this
+                // way may be presented as fresh: the pipeline never verifies it).
+                disable_cache_fallback: !allowCacheFallback,
                 timeout_seconds: Math.max(1, Math.min(60, Math.round(timeoutSeconds))),
             },
             excerpt_settings: { max_chars_per_result: EXTRACT_EXCERPT_CHARS },
@@ -380,6 +386,11 @@ export async function parallelSearch(
     return parsePages(raw, MAX_SEARCH_EXCERPT_CHARS).slice(0, MAX_SEARCH_RESULTS);
 }
 
+export interface ExtractCallOptions extends CallOptions {
+    /** Allow Parallel to answer from its cache when the live fetch fails. Default false. */
+    allowCacheFallback?: boolean;
+}
+
 export interface ParallelExtractResult {
     pages: ParallelPage[];
     failures: ParallelExtractFailure[];
@@ -389,10 +400,12 @@ export async function parallelExtract(
     opts: ParallelClientOptions,
     urls: readonly string[],
     input: ParallelQueryInput,
-    call: CallOptions,
+    call: ExtractCallOptions,
 ): Promise<ParallelExtractResult> {
     // The live fetch can take up to the call budget; tell Parallel to give up first.
-    const payload = buildExtractPayload(urls, input, Math.max(1, Math.floor(call.timeoutMs / 1000) - 1));
+    const payload = buildExtractPayload(
+        urls, input, Math.max(1, Math.floor(call.timeoutMs / 1000) - 1), call.allowCacheFallback === true,
+    );
     if (payload.urls.length === 0) return { pages: [], failures: [] };
     const raw = await postJson(opts, '/v1/extract', payload, call);
     const body = asRecord(raw);

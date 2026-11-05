@@ -381,6 +381,8 @@ export interface RawOfferCandidate {
     conditionalPrice?: unknown;
     /** Provider-reported source age (full ISO timestamp), else null. NEVER our own clock. */
     sourceObservedAt?: unknown;
+    /** true = the facts were read from a search-result excerpt because the page itself could not be read. */
+    fromSearchExcerpt?: boolean;
 }
 
 export interface OfferDraft {
@@ -400,6 +402,14 @@ const FREE_DELIVERY_RE = /\b(?:free|no (?:delivery|shipping|postage) (?:charge|c
 
 /** "Free over £50", "free when you spend…": free only above a threshold is not free for this basket. */
 const CONDITIONAL_DELIVERY_RE = /\b(?:over|above|spend|orders? (?:of|over)|when you|if you|minimum|min\.?|from|members?|prime|subscribers?)\b/i;
+
+/** "Delivery from £4.99", "up to £9.99", "estimated": a lower/upper bound or a guess, not the cost for this basket.
+ *  Found by the live spot-check (The Range showed "Delivery to: B97 from £4.99"). */
+const VARIABLE_DELIVERY_RE = /\b(?:from|starting at|starts at|up to|estimated|est\.?|varies|depending)\b/i;
+
+/** A price labelled RRP / SSP / trade / wholesale is a list or trade figure, not what a shopper pays.
+ *  Found by the live spot-check (rkwltd.com showed "SSP: £13.99" beside "Log In for Trade Price"). */
+const NOT_SHOPPER_PRICE_RE = /\b(?:rrp|ssp|msrp|trade|wholesale|list price|suggested)\b/i;
 
 const OFFER_CONDITIONS: readonly OfferCondition[] = ['new', 'refurbished', 'used', 'unknown'];
 const AVAILABILITIES: readonly OfferAvailability[] = ['in_stock', 'out_of_stock', 'unknown'];
@@ -474,6 +484,7 @@ export function normalizeOfferCandidate(
     if (offerCurrency !== req.currency) return reject('currency_mismatch');
 
     const priceText = sanitizeFreeText(c.priceText, MAX_PRICE_TEXT_CHARS);
+    if (NOT_SHOPPER_PRICE_RE.test(priceText)) return reject('missing_price');
     const support = priceTextSupports(priceText, unitMinor, req.currency);
     if (support === 'currency') return reject('currency_mismatch');
     // The snippet must show the amount we are claiming, with a currency.
@@ -493,7 +504,9 @@ export function normalizeOfferCandidate(
             ? null
             : deliveryClaim === 0
                 ? (FREE_DELIVERY_RE.test(deliveryText) && !CONDITIONAL_DELIVERY_RE.test(deliveryText) ? 0 : null)
-                : priceTextSupports(deliveryText, deliveryClaim, req.currency) === 'ok' ? deliveryClaim : null;
+                : priceTextSupports(deliveryText, deliveryClaim, req.currency) === 'ok' && !VARIABLE_DELIVERY_RE.test(deliveryText)
+                    ? deliveryClaim
+                    : null;
 
     const feesRaw = c.feesPrice === undefined || c.feesPrice === null ? 0 : majorToMinorAllowZero(c.feesPrice, req.currency);
     // A fee figure we cannot trust makes the total incomplete, not zero.
@@ -549,8 +562,10 @@ export function normalizeOfferCandidate(
                     priceText,
                     sourceObservedAt,
                     retrievedAt: retrievedAtIso,
+                    ...(c.fromSearchExcerpt === true ? { source: 'search_excerpt' as const } : {}),
                 },
-                verification: verificationFor(sourceObservedAt, retrievedAtIso),
+                // A search excerpt has no trustworthy age, whatever the provider says.
+                verification: c.fromSearchExcerpt === true ? 'price_found' : verificationFor(sourceObservedAt, retrievedAtIso),
                 // Affiliate wrapping happens AFTER ranking and never feeds back into it.
                 affiliateUrl: null,
             },
@@ -660,6 +675,41 @@ export function selectOffers(
 
 // ── Choosing which pages to spend an Extract call on ─────────────────────────
 
+/**
+ * Retailers whose product pages Parallel could not read in the 2026-11-05 live
+ * eval (HTTP errors / bot walls, or timeouts on every attempt). An Extract call
+ * on them only burns the time budget, so they are never read: the pipeline uses
+ * their search-result excerpt instead (labelled `search_excerpt`). Matched on the
+ * registrable host and any subdomain.
+ */
+export const READ_BLOCKED_HOSTS: readonly string[] = [
+    'amazon.co.uk', 'amazon.com', 'tesco.com', 'ocado.com', 'selfridges.com', 'argos.co.uk',
+];
+
+/**
+ * Search, category, collection and listing URLs are never single product pages,
+ * whatever the model says. (Live: an Amazon `/s?k=` search page was accepted as
+ * a product with "free delivery".) Amazon products need a /dp/ or /gp/product/ path.
+ */
+export function looksLikeNonProductUrl(rawUrl: string): boolean {
+    let u: URL;
+    try { u = new URL(rawUrl); } catch { return true; }
+    const path = u.pathname.toLowerCase();
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (/(^|\.)amazon\.[a-z.]+$/.test(host)) return !/\/(?:dp|gp\/product|gp\/aw\/d)\//.test(path);
+    if (u.searchParams.has('q') || u.searchParams.has('k') || u.searchParams.has('s') || u.searchParams.has('search')) return true;
+    if (/\/(?:search|browse|categor(?:y|ies)|list|results)(?:\/|$)/.test(path)) return true;
+    if (/\/c\/[a-z0-9-]+\/?$/.test(path)) return true;
+    // Shopify collection pages; /collections/x/products/y IS a product.
+    if (/\/collections?\/[^/]+\/?$/.test(path)) return true;
+    return false;
+}
+
+export function isReadBlockedHost(url: string): boolean {
+    const h = hostOf(url).replace(/^www\./, '');
+    return READ_BLOCKED_HOSTS.some((b) => h === b || h.endsWith(`.${b}`));
+}
+
 /** What the first (search-excerpt) extraction pass proposes for one source. */
 export interface SearchStageCandidate {
     /** Numeric index into the sources list. The model never supplies a URL. */
@@ -684,6 +734,8 @@ export function pickPagesToVerify(
     sources: readonly { url: string; text: string }[],
     req: ShoppingRequestV1,
     max: number,
+    /** Hosts / URLs the caller will not read (e.g. isReadBlockedHost): never spend a slot on them. */
+    skip?: (url: string) => boolean,
 ): number[] {
     const eligible: number[] = [];
     for (const c of candidates) {
@@ -693,6 +745,8 @@ export function pickPagesToVerify(
         if (c.looksLikeProductPage !== true) continue;
         const src = sources[idx];
         if (!validateOfferUrl(src.url)) continue;
+        if (looksLikeNonProductUrl(src.url)) continue;
+        if (skip?.(src.url)) continue;
         const currency = typeof c.currency === 'string' ? c.currency.trim().toUpperCase() : '';
         if (currency !== req.currency) continue;
         const minor = majorToMinor(c.price, req.currency);

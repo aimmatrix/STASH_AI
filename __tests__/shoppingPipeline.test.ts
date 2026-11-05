@@ -27,6 +27,8 @@ interface World {
     pass1?: unknown;
     pass2?: (index: number) => unknown;
     geminiStatus?: number;
+    /** Pass-2 calls for these source indexes never answer (until aborted). */
+    hangPass2?: number[];
 }
 
 function json(body: unknown, status = 200): Response {
@@ -60,6 +62,11 @@ function fakeFetch(w: World) {
             const isPass1 = Boolean(body.generationConfig?.responseSchema?.properties?.candidates);
             const text = String(body.contents?.[0]?.parts?.[0]?.text ?? '');
             const idx = Number(/\[SOURCE (\d+)\]/.exec(text)?.[1] ?? 0);
+            if (!isPass1 && w.hangPass2?.includes(idx)) {
+                return new Promise<Response>((_, reject) => {
+                    init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+                });
+            }
             const payload = isPass1 ? w.pass1 : w.pass2?.(idx);
             return json({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] }, finishReason: 'STOP' }] });
         }
@@ -189,13 +196,173 @@ describe('runShoppingPipeline', () => {
         expect((await run({ ...baseWorld(), pass1: { candidates: [] } })).result.status).toBe('empty');
     });
 
-    it('every page unreadable is an error ("try again"), not "nothing exists"', async () => {
-        const { result } = await run({ ...baseWorld(), pages: { [KETTLE_URL]: 'fail' } });
+    it('an unreadable page falls back to its search excerpt: price_found, delivery unconfirmed, source labelled', async () => {
+        const w = baseWorld();
+        w.pages = { [KETTLE_URL]: 'fail' };
+        // The excerpt shows the price but no delivery; pass 2 claims a delivery quote that is NOT in the excerpt.
+        const { result, events } = await run(w, request(), { useSearchExcerpts: true });
+        expect(result.status).toBe('ok');
+        expect(result.offers).toHaveLength(0);
+        expect(result.unconfirmedDelivery).toHaveLength(1);
+        const o = result.unconfirmedDelivery[0];
+        expect(o.url).toBe(KETTLE_URL);
+        expect(o.itemPriceMinor).toBe(1499);
+        expect(o.deliveryMinor).toBeNull();
+        expect(o.totalMinor).toBeNull();
+        expect(o.verification).toBe('price_found');
+        expect(o.evidence.source).toBe('search_excerpt');
+        expect(result.counts.excerptFallbacks).toBe(1);
+        const page = events.find((e) => e.stage === 'page');
+        expect(page && 'source' in page ? page.source : '').toBe('search_excerpt');
+        expect(page && 'readFailure' in page ? page.readFailure : '').toMatch(/timeout/);
+    });
+
+    it('an excerpt-sourced offer is never verified, even if the provider reported a fresh time', async () => {
+        const w = baseWorld();
+        w.pages = { [KETTLE_URL]: 'fail' };
+        const f = fakeFetch(w);
+        const inner = f.impl;
+        const impl = (async (input: string, init: RequestInit) => {
+            const res = await inner(input, init);
+            if (String(input).endsWith('/v1/search')) {
+                const body = await res.json();
+                body.results.forEach((r: Record<string, unknown>) => { r.acquired_at = new Date().toISOString(); });
+                return { ok: true, status: 200, json: async () => body } as unknown as Response;
+            }
+            return res;
+        }) as unknown as typeof fetch;
+        const result = await runShoppingPipeline(request(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: impl, useSearchExcerpts: true });
+        expect(result.unconfirmedDelivery[0].verification).toBe('price_found');
+        expect(result.unconfirmedDelivery[0].evidence.sourceObservedAt).toBeNull();
+    });
+
+    it('the excerpt fallback keeps every hard rule: a price quote that is not in the excerpt is dropped', async () => {
+        const w = baseWorld();
+        w.pages = { [KETTLE_URL]: 'fail' };
+        const p2 = w.pass2!;
+        w.pass2 = (i) => {
+            const r = p2(i) as { offer: Record<string, unknown> };
+            return { offer: { ...r.offer, itemPrice: 9.99, priceText: '£9.99' } };
+        };
+        const { result } = await run(w, request(), { useSearchExcerpts: true });
+        expect(result.offers).toHaveLength(0);
+        expect(result.unconfirmedDelivery).toHaveLength(0);
+        expect(result.rejectedCounts.missing_price).toBe(1);
+    });
+
+    it('a delivery quote that IS in the excerpt can complete the total', async () => {
+        const w = baseWorld();
+        w.pages = { [KETTLE_URL]: 'fail' };
+        w.searchResults![0].excerpts = ['Quest 1.7 Litre Electric Kettle now £14.99 in stock. Standard delivery £3.99'];
+        const { result } = await run(w, request(), { useSearchExcerpts: true });
+        expect(result.offers).toHaveLength(1);
+        expect(result.offers[0].totalMinor).toBe(1898);
+        expect(result.offers[0].evidence.source).toBe('search_excerpt');
+        expect(result.offers[0].verification).toBe('price_found');
+    });
+
+    it('a page that was read has no excerpt label', async () => {
+        const { result } = await run(baseWorld());
+        expect(result.offers[0].evidence.source).toBeUndefined();
+        expect(result.counts.excerptFallbacks).toBe(0);
+    });
+
+    it('with search excerpts ON, known-blocked retailers are never requested and their excerpt is used', async () => {
+        const AMAZON = 'https://www.amazon.co.uk/Quest-Kettle/dp/B000000000';
+        const w = baseWorld();
+        w.searchResults = [{ url: AMAZON, excerpts: ['Quest 1.7 Litre Electric Kettle £14.99 In stock. FREE delivery'] }];
+        w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' }] };
+        w.pass2 = (index) => ({
+            offer: {
+                sourceIndex: index, isProductPage: true, title: 'Quest Kettle', merchant: 'Amazon', productKey: null, condition: 'new',
+                currency: 'GBP', itemPrice: 14.99, priceText: '£14.99', deliveryPrice: 0, deliveryText: 'FREE delivery',
+                feesPrice: null, feesIncomplete: false, availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null,
+                isAccessory: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
+            },
+        });
+        const { result, calls } = await run(w, request(), { useSearchExcerpts: true });
+        expect(calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(0);
+        expect(result.offers).toHaveLength(1);
+        expect(result.offers[0].evidence.source).toBe('search_excerpt');
+        expect(result.offers[0].verification).toBe('price_found');
+    });
+
+    it('by default (excerpts OFF) a known-blocked retailer is never picked or requested, and nothing is shown for it', async () => {
+        const AMAZON = 'https://www.amazon.co.uk/Quest-Kettle/dp/B000000000';
+        const w = baseWorld();
+        w.searchResults = [{ url: AMAZON, excerpts: ['Quest 1.7 Litre Electric Kettle £14.99 In stock. FREE delivery'] }];
+        w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' }] };
+        const { result, calls } = await run(w);
+        expect(calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(0);
+        expect(result.offers).toHaveLength(0);
+        expect(result.unconfirmedDelivery).toHaveLength(0);
+        expect(result.status).toBe('empty');
+    });
+
+    it('by default (excerpts OFF) an unreadable page is dropped, never replaced by search-result text', async () => {
+        const w = baseWorld();
+        w.pages = { [KETTLE_URL]: 'fail' };
+        const { result } = await run(w);
+        expect(result.offers).toHaveLength(0);
+        expect(result.unconfirmedDelivery).toHaveLength(0);
         expect(result.status).toBe('error');
+        expect(result.counts.excerptFallbacks).toBe(0);
         expect(result.counts.pagesFailed).toBe(1);
     });
 
-    it('deadline: a hung page is abandoned and the verified one still returns as partial', async () => {
+    it('a search/category URL is never read even if the model calls it a product page', async () => {
+        const SEARCH = 'https://www.amazon.co.uk/yoga-mat/s?k=yoga%20mat';
+        const w = baseWorld();
+        w.searchResults = [{ url: SEARCH, excerpts: ['Yoga mat £12.99'] }];
+        w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: 12.99, currency: 'GBP', priceText: '£12.99' }] };
+        const { result, calls } = await run(w, request(), { useSearchExcerpts: true });
+        expect(calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(0);
+        expect(result.status).toBe('empty');
+    });
+
+    it('a result with no excerpt text cannot be picked, so there is nothing to read or fall back on', async () => {
+        const w = baseWorld();
+        w.searchResults = [{ url: KETTLE_URL, excerpts: [] }];
+        w.pages = { [KETTLE_URL]: 'fail' };
+        const { result, calls } = await run(w);
+        expect(result.status).toBe('empty');
+        expect(calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(0);
+    });
+
+    it('reads up to six pages in parallel, one extract call each, never with cache fallback by default', async () => {
+        const hosts = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((h) => `https://www.${h}shop.co.uk/p/kettle`);
+        const w = baseWorld();
+        w.searchResults = hosts.map((url) => ({ url, excerpts: ['Kettle £14.99'] }));
+        w.pass1 = { candidates: hosts.map((_, i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' })) };
+        w.pages = Object.fromEntries(hosts.map((u) => [u, KETTLE_PAGE]));
+        const f = fakeFetch(w);
+        const bodies: Record<string, any>[] = [];
+        const impl = (async (input: string, init: RequestInit) => {
+            if (String(input).endsWith('/v1/extract')) bodies.push(JSON.parse(String(init.body)));
+            return f.impl(input, init);
+        }) as unknown as typeof fetch;
+        const result = await runShoppingPipeline(request(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: impl });
+        expect(result.counts.picked).toBe(6);
+        expect(bodies).toHaveLength(6);
+        expect(bodies.every((b) => b.advanced_settings.fetch_policy.disable_cache_fallback === true)).toBe(true);
+        expect(bodies.every((b) => b.advanced_settings.fetch_policy.timeout_seconds >= 8)).toBe(true);
+    });
+
+    it('allowCachedPages is passed through, and what it reads is still not verified', async () => {
+        const f = fakeFetch(baseWorld());
+        const bodies: Record<string, any>[] = [];
+        const impl = (async (input: string, init: RequestInit) => {
+            if (String(input).endsWith('/v1/extract')) bodies.push(JSON.parse(String(init.body)));
+            return f.impl(input, init);
+        }) as unknown as typeof fetch;
+        const result = await runShoppingPipeline(request(), {
+            parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: impl, allowCachedPages: true,
+        });
+        expect(bodies[0].advanced_settings.fetch_policy.disable_cache_fallback).toBe(false);
+        expect(result.offers[0].verification).toBe('price_found');
+    });
+
+    it('grace window: after the first complete offer stragglers get a short time, then it returns partial', async () => {
         const w = baseWorld();
         w.searchResults = [
             { url: KETTLE_URL, excerpts: ['Quest kettle £14.99'] },
@@ -209,7 +376,28 @@ describe('runShoppingPipeline', () => {
         };
         w.pages = { [KETTLE_URL]: KETTLE_PAGE, [OTHER_URL]: 'hang' };
         const t0 = Date.now();
-        const { result } = await run(w, request(), { deadlineMs: 2000 });
+        const { result } = await run(w, request(), { graceMs: 150 });
+        expect(Date.now() - t0).toBeLessThan(1500);
+        expect(result.status).toBe('partial');
+        expect(result.offers.map((o) => o.url)).toEqual([KETTLE_URL]);
+    });
+
+    it('deadline: a hung Gemini call is abandoned and the verified page still returns as partial', async () => {
+        const w = baseWorld();
+        w.searchResults = [
+            { url: KETTLE_URL, excerpts: ['Quest kettle £14.99. Standard delivery £3.99'] },
+            { url: OTHER_URL, excerpts: ['Swan kettle £19.99'] },
+        ];
+        w.pass1 = {
+            candidates: [
+                { sourceIndex: 0, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' },
+                { sourceIndex: 1, looksLikeProductPage: true, price: 19.99, currency: 'GBP', priceText: '£19.99' },
+            ],
+        };
+        w.pages = { [KETTLE_URL]: KETTLE_PAGE, [OTHER_URL]: KETTLE_PAGE };
+        w.hangPass2 = [1];
+        const t0 = Date.now();
+        const { result } = await run(w, request(), { deadlineMs: 1800, graceMs: 60_000, useSearchExcerpts: true });
         expect(Date.now() - t0).toBeLessThan(3500);
         expect(result.status).toBe('partial');
         expect(result.offers.map((o) => o.url)).toEqual([KETTLE_URL]);

@@ -42,11 +42,11 @@ function mockFetch(handler: (url: string, init: RequestInit, n: number) => Promi
 const bodyOf = (c: Call) => JSON.parse(String(c.init.body));
 
 describe('buildSearchPayload', () => {
-    it('uses fast mode, lower-case location, max_results <= 10 and the price range in the objective', () => {
+    it('uses fast mode, lower-case location, max_results <= 15 and the price range in the objective', () => {
         const p = buildSearchPayload(INPUT);
         expect(p.mode).toBe('fast');
         expect(p.advanced_settings.location).toBe('gb');
-        expect(p.advanced_settings.max_results).toBeLessThanOrEqual(10);
+        expect(p.advanced_settings.max_results).toBeLessThanOrEqual(15);
         expect(p.search_queries.length).toBeGreaterThan(0);
         expect(p.objective).toMatch(/under £50/);
         expect(p.objective).toMatch(/wireless headphones/);
@@ -272,6 +272,16 @@ describe('parallelExtract', () => {
         expect(body.urls).toEqual(['https://a.co.uk/p']);
         expect(out.pages[0].excerpts).toEqual(['£39.99 Free delivery']);
         expect(out.failures).toEqual([]);
+    });
+
+    it('lets Parallel answer from its cache ONLY when the caller opts in', async () => {
+        const ok = () => okResponse({ results: [{ url: 'https://a.co.uk/p', excerpts: ['£39.99'] }], errors: [] });
+        const off = mockFetch(async () => ok());
+        await parallelExtract({ apiKey: 'K', fetchImpl: off.impl }, ['https://a.co.uk/p'], INPUT, { timeoutMs: 7000 });
+        expect(bodyOf(off.calls[0]).advanced_settings.fetch_policy.disable_cache_fallback).toBe(true);
+        const on = mockFetch(async () => ok());
+        await parallelExtract({ apiKey: 'K', fetchImpl: on.impl }, ['https://a.co.uk/p'], INPUT, { timeoutMs: 7000, allowCacheFallback: true });
+        expect(bodyOf(on.calls[0]).advanced_settings.fetch_policy.disable_cache_fallback).toBe(false);
     });
 
     it('keeps extract page text up to what it asked Parallel for, but still caps search snippets', async () => {

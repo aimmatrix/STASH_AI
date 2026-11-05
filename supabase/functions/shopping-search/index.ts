@@ -17,8 +17,7 @@ import {
     authErrorResponse,
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
-import { modelFor } from '../_shared/geminiModel.ts';
-import { runShoppingPipeline } from '../_shared/shoppingPipeline.ts';
+import { DEFAULT_SHOPPING_GEMINI_MODEL, runShoppingPipeline } from '../_shared/shoppingPipeline.ts';
 import { isSupportedMarket, sanitizeShoppingRequest } from '../_shared/shoppingOffers.ts';
 import {
     SHOPPING_CONTRACT_VERSION,
@@ -90,8 +89,8 @@ function response(
 function shoppingModelId(): string {
     const override = Deno.env.get('SHOPPING_GEMINI_MODEL')?.trim().replace(/^models\//, '').toLowerCase();
     if (override && /^gemini-[a-z0-9][a-z0-9.-]*$/.test(override)) return override;
-    // 'hard' family = gemini-2.5-flash by default: fast and reliable JSON mode.
-    return modelFor('hard', Deno.env);
+    // Cheapest model that matched gemini-2.5-flash in the live eval (see the eval doc).
+    return DEFAULT_SHOPPING_GEMINI_MODEL;
 }
 
 // ── Handler ──────────────────────────────────────────────────────────────────

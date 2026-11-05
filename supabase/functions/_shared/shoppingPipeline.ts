@@ -24,9 +24,18 @@
 // ── Flow ─────────────────────────────────────────────────────────────────────
 //
 //   Parallel /v1/search → Gemini pass 1 over search excerpts (index + quoted
-//   price snippet) → pickPagesToVerify (≤4) → per page, IN PARALLEL: Parallel
-//   /v1/extract (fresh fetch, no cache fallback) → Gemini pass 2 over that
-//   page's excerpts → selectOffers.
+//   price snippet) → pickPagesToVerify (≤6) → per page, IN PARALLEL: Parallel
+//   /v1/extract (fresh fetch, no cache fallback unless opted in) → Gemini pass 2
+//   over that page's excerpts → selectOffers.
+//
+//   Hosts on READ_BLOCKED_HOSTS are never picked (their pages cannot be read).
+//   A page that times out or errors is dropped. OPTIONAL (deps.useSearchExcerpts,
+//   default OFF): pass 2 over the search excerpt instead, marked
+//   evidence.source = 'search_excerpt' and never 'verified'. Off because the live
+//   spot-check showed it produces wrong prices and stock (see the eval doc).
+//
+//   Once one complete in-range offer exists, stragglers get GRACE_AFTER_FIRST_MS
+//   more; then the response goes out as 'partial'.
 //
 // Per-page pipelines mean the overall deadline returns whatever has already
 // been verified as status 'partial', rather than all-or-nothing.
@@ -45,7 +54,6 @@
 import { GeminiRestClient, type FetchLike, type GeminiRestResponse } from './geminiRest.ts';
 import { fallbackModelFor, fallbackReasonFor, generationConfigFor } from './geminiModel.ts';
 import {
-    MAX_EXTRACT_URLS,
     ParallelError,
     parallelExtract,
     parallelSearch,
@@ -53,6 +61,7 @@ import {
     type ParallelQueryInput,
 } from './parallelClient.ts';
 import {
+    isReadBlockedHost,
     normalizeOfferCandidate,
     pickPagesToVerify,
     sanitizeFreeText,
@@ -72,12 +81,25 @@ import type {
 export const OVERALL_DEADLINE_MS = 15_000;
 export const SEARCH_TIMEOUT_MS = 5_000;
 export const PASS1_TIMEOUT_MS = 4_000;
-export const EXTRACT_TIMEOUT_MS = 7_000;
+/** Longest a single page read may take. 7 s timed out on slow shops (live eval:
+ *  most unreadable pages were Parallel giving up at 6 s); the real cap is the
+ *  overall deadline minus the pass-2 reserve below. */
+export const EXTRACT_TIMEOUT_MS = 10_000;
 export const PASS2_TIMEOUT_MS = 4_000;
+/** Time kept back after a read so Gemini pass 2 can still run. */
+export const PASS2_RESERVE_MS = 2_500;
 /** Below this much remaining time a new stage is not started. */
 export const MIN_STAGE_MS = 1_200;
+/** After the first complete in-range offer, how long stragglers may still land. */
+export const GRACE_AFTER_FIRST_MS = 2_500;
+/** Pages read (or excerpt-checked) per search. Each costs ~$0.001 of Parallel. */
+export const MAX_PAGES_TO_VERIFY = 6;
 
-const MAX_SOURCES_FOR_MODEL = 10;
+/** Cheapest model that matched the larger one's accuracy in the 2026-11-05 live
+ *  eval ($0.25 in / $1.50 out per 1M tokens). SHOPPING_GEMINI_MODEL overrides. */
+export const DEFAULT_SHOPPING_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+
+const MAX_SOURCES_FOR_MODEL = 15;
 const MAX_SOURCE_CHARS = 1_500;
 const MAX_PAGE_CHARS = 6_000;
 
@@ -98,6 +120,19 @@ export interface ShoppingPipelineDeps {
     deadlineMs?: number;
     /** Optional diagnostics sink. Receives coarse events only, never page text or the query. */
     trace?: (event: PipelineTraceEvent) => void;
+    /** Let Parallel answer from its cache when the live fetch fails. Default false:
+     *  a cached price could be days old. Anything read this way still is never 'verified'. */
+    allowCachedPages?: boolean;
+    /** Override the post-first-offer grace window (tests). */
+    graceMs?: number;
+    /**
+     * Use a result's SEARCH EXCERPT as evidence when its page cannot be read or
+     * is on the blocked list. Default false: the 2026-11-05 live spot-check found
+     * excerpt-sourced offers were the main source of wrong data (a stale price,
+     * a "from £4.99" delivery, pre-order shown as in stock, a search page taken
+     * for a product). Kept for the eval harness; off in production.
+     */
+    useSearchExcerpts?: boolean;
 }
 
 export type PipelineTraceEvent =
@@ -109,6 +144,10 @@ export type PipelineTraceEvent =
         host: string;
         outcome: 'offer' | 'not_product' | 'failed';
         reason?: string;
+        /** 'search_excerpt' = the page was not read; its search excerpt was used. */
+        source?: 'page' | 'search_excerpt';
+        /** Why the page read failed, when the excerpt was used instead. */
+        readFailure?: string;
         extractMs?: number;
         pass2Ms?: number;
         doneAtMs: number;
@@ -120,7 +159,11 @@ export interface ShoppingPipelineResult {
     unconfirmedDelivery: ShoppingOfferV1[];
     rejectedCounts: Partial<Record<RejectionReason, number>>;
     timings: Record<string, number>;
-    counts: { sources: number; picked: number; pagesRead: number; pagesFailed: number; candidates: number };
+    counts: {
+        sources: number; picked: number; pagesRead: number; pagesFailed: number; candidates: number;
+        /** Pages where the search excerpt stood in for an unreadable / blocked page. */
+        excerptFallbacks: number;
+    };
     /** Coarse, non-sensitive diagnostics for logs. */
     extra: Record<string, unknown>;
 }
@@ -204,14 +247,14 @@ export const PASS1_INSTRUCTION = [
     'for ONE specific product that could match the wanted item, return sourceIndex (the n shown), price,',
     'currency (ISO code of the symbol printed), priceText (verbatim quote that contains the price),',
     'and looksLikeProductPage (true only for a single retailer product/listing page; false for reviews,',
-    'news, comparison, category or search pages). Skip results with no printed price. Return at most 8.',
+    'news, comparison, category or search pages). Skip results with no printed price. Return at most 10.',
 ].join(' ');
 
 export const PASS2_INSTRUCTION = [
     COMMON_RULES,
     'Task: the data is the text of ONE retailer page ([SOURCE n]). Return its offer, or null if it is not a',
     'single product page. Echo sourceIndex n. itemPrice = the ordinary price a shopper pays now for ONE unit',
-    '(not a member-only, voucher, trade-in, "from", or per-month instalment price; set conditionalPrice or',
+    '(not a member-only, trade/wholesale, log-in-only, RRP/SSP, voucher, trade-in, "from", or per-month instalment price; set conditionalPrice or',
     'isInstallmentOnly true if that is all the page offers; isAuction true for a bid/auction). deliveryPrice =',
     'the standard delivery cost to the wanted country: 0 only when the page says delivery is free for this',
     'basket (not "free over £X"); null when not stated. deliveryText = the quote that shows it. feesPrice =',
@@ -219,6 +262,9 @@ export const PASS2_INSTRUCTION = [
     'mentioned but not priced. variantMatch compares the page\'s product with the wanted item: "match",',
     '"mismatch" (different model/size/colour variant, or an accessory/case/spare part) or "unknown".',
     'meetsMustHaves = true/false against the must-have list, null if the page does not say.',
+    'availability: "in_stock" only if the page plainly says this item is in stock or can be added to the basket now;',
+    '"out_of_stock" for out of stock, sold out, unavailable, pre-order, back-order or "email when back in stock";',
+    '"unknown" if the page says neither or gives both. deliveryPrice must be one fixed amount, not "from £X" or "up to £X".',
 ].join(' ');
 
 function wantedBlock(req: ShoppingRequestV1): string {
@@ -322,23 +368,44 @@ async function passOne(
     const out = asRecord(await geminiJson({
         apiKey: deps.geminiKey, model: deps.geminiModel, fetchImpl: deps.fetchImpl,
         system: PASS1_INSTRUCTION, prompt, schema: PASS1_SCHEMA,
-        timeoutMs, maxOutputTokens: 1200, signal,
+        timeoutMs, maxOutputTokens: 1500, signal,
     }));
     const list = Array.isArray(out?.candidates) ? (out!.candidates as unknown[]) : [];
-    return list.slice(0, 10).map((c) => asRecord(c) ?? {}) as SearchStageCandidate[];
+    return list.slice(0, 12).map((c) => asRecord(c) ?? {}) as SearchStageCandidate[];
 }
 
-interface PageTimings { extractMs?: number; pass2Ms?: number }
+interface PageTimings {
+    extractMs?: number;
+    pass2Ms?: number;
+    source?: 'page' | 'search_excerpt';
+    readFailure?: string;
+}
 
-/** One page: fresh extract, then Gemini over THAT page's excerpts.
- *  Resolves null when the page was read but is not a usable product page;
- *  throws when it could not be read at all (counted as a failure). */
+/** A page that Parallel answered for but returned no text (or reported as an error). */
+class UnreadablePage extends Error {
+    constructor(detail: string) {
+        super(`unreadable ${detail}`.trim());
+        this.name = 'UnreadablePage';
+    }
+}
+
+/** Short, non-sensitive reason a read failed: error kind / HTTP status, never a body. */
+function readFailureDetail(e: unknown): string {
+    if (e instanceof ParallelError) return `${e.kind}${e.status ? ` ${e.status}` : ''}`;
+    if (e instanceof Error) return e.message.slice(0, 60);
+    return 'unknown';
+}
+
+/** One page: fresh extract, then Gemini over THAT page's text. If the page cannot
+ *  be read (or its host is on the blocked list) the search excerpt stands in.
+ *  Resolves null when the text is not a usable product page; throws when there
+ *  was nothing to read at all (counted as a failure). */
 async function verifyPage(
     deps: ShoppingPipelineDeps,
     req: ShoppingRequestV1,
     input: ParallelQueryInput,
     sourceIndex: number,
-    url: string,
+    src: Source,
     nonce: string,
     deadlineAt: number,
     signal: AbortSignal,
@@ -347,21 +414,61 @@ async function verifyPage(
     const now = deps.now ?? Date.now;
     const parallel = { apiKey: deps.parallelKey, fetchImpl: deps.fetchImpl };
     const budget = (cap: number) => Math.min(cap, deadlineAt - now());
-    if (budget(EXTRACT_TIMEOUT_MS) < MIN_STAGE_MS) throw new Error('no_time');
-    let t = now();
-    const extracted = await parallelExtract(parallel, [url], input, { timeoutMs: budget(EXTRACT_TIMEOUT_MS), signal });
-    timings.extractMs = now() - t;
-    // Must be the page we asked for (Parallel may normalise the URL; ours was
-    // already normalised by the same validator on both sides).
-    const page = extracted.pages.find((p) => p.url === url) ?? extracted.pages[0];
-    if (!page || page.excerpts.length === 0) throw new Error('unreadable');
-    const pageText = page.excerpts.join('\n').slice(0, MAX_PAGE_CHARS);
+    const url = src.url;
+
+    let title = src.title;
+    let rawText = '';
+    let observedAt: string | null = null;
+    let fromExcerpt = false;
+
+    if (isReadBlockedHost(url)) {
+        if (deps.useSearchExcerpts !== true) throw new UnreadablePage('skipped_blocked_host');
+        fromExcerpt = true;
+        timings.readFailure = 'skipped_blocked_host';
+    } else {
+        try {
+            // Leave room for pass 2 after the read.
+            const extractBudget = Math.min(EXTRACT_TIMEOUT_MS, deadlineAt - now() - PASS2_RESERVE_MS);
+            if (extractBudget < MIN_STAGE_MS) throw new Error('no_time');
+            const t = now();
+            let extracted;
+            try {
+                extracted = await parallelExtract(parallel, [url], input, {
+                    timeoutMs: extractBudget, signal, allowCacheFallback: deps.allowCachedPages === true,
+                });
+            } finally {
+                timings.extractMs = now() - t;
+            }
+            // Must be the page we asked for (Parallel may normalise the URL; ours was
+            // already normalised by the same validator on both sides).
+            const page = extracted.pages.find((p) => p.url === url) ?? extracted.pages[0];
+            if (!page || page.excerpts.length === 0) {
+                const f = extracted.failures[0];
+                throw new UnreadablePage(f ? `${f.errorType}${f.httpStatus ? ` ${f.httpStatus}` : ''}` : 'empty');
+            }
+            rawText = page.excerpts.join('\n');
+            title = page.title ?? title;
+            observedAt = page.sourceObservedAt;
+        } catch (e) {
+            // The overall deadline ended the call: nothing left to fall back with.
+            if (signal.aborted || deps.useSearchExcerpts !== true) throw e;
+            fromExcerpt = true;
+            timings.readFailure = readFailureDetail(e);
+        }
+    }
+    if (fromExcerpt) {
+        rawText = src.text;
+        observedAt = null; // a search excerpt has no trustworthy age
+        if (!rawText.trim()) throw new UnreadablePage(timings.readFailure ?? 'no_excerpt');
+    }
+    timings.source = fromExcerpt ? 'search_excerpt' : 'page';
+    const pageText = rawText.slice(0, MAX_PAGE_CHARS);
 
     if (budget(PASS2_TIMEOUT_MS) < MIN_STAGE_MS) throw new Error('no_time');
     const prompt =
-        `${wantedBlock(req)}\n\n<data id="${nonce}">\n[SOURCE ${sourceIndex}] ${neutralize(page.title ?? '', 160)}\n` +
+        `${wantedBlock(req)}\n\n<data id="${nonce}">\n[SOURCE ${sourceIndex}] ${neutralize(title ?? '', 160)}\n` +
         `${neutralize(pageText, MAX_PAGE_CHARS)}\n</data>`;
-    t = now();
+    const t = now();
     const out = asRecord(await geminiJson({
         apiKey: deps.geminiKey, model: deps.geminiModel, fetchImpl: deps.fetchImpl,
         system: PASS2_INSTRUCTION, prompt, schema: PASS2_SCHEMA,
@@ -402,7 +509,8 @@ async function verifyPage(
         isAuction: o.isAuction,
         conditionalPrice: o.conditionalPrice,
         // Provider-reported only. Never our clock, never the model's guess.
-        sourceObservedAt: page.sourceObservedAt,
+        sourceObservedAt: observedAt,
+        fromSearchExcerpt: fromExcerpt,
     };
 }
 
@@ -426,7 +534,7 @@ export async function runShoppingPipeline(
     const budget = (cap: number) => Math.min(cap, deadlineAt - now());
     const trace = deps.trace ?? (() => {});
 
-    const counts = { sources: 0, picked: 0, pagesRead: 0, pagesFailed: 0, candidates: 0 };
+    const counts = { sources: 0, picked: 0, pagesRead: 0, pagesFailed: 0, candidates: 0, excerptFallbacks: 0 };
     const timings: Record<string, number> = {};
     const nonce = crypto.randomUUID().replace(/-/g, '');
     const queryInput: ParallelQueryInput = {
@@ -451,8 +559,9 @@ export async function runShoppingPipeline(
             offers: parts.offers ?? [],
             unconfirmedDelivery: parts.unconfirmedDelivery ?? [],
             rejectedCounts: parts.rejectedCounts ?? {},
-            timings,
-            counts,
+            // Copies: abandoned stragglers may still touch these after we return.
+            timings: { ...timings },
+            counts: { ...counts },
             extra,
         };
     };
@@ -494,7 +603,10 @@ export async function runShoppingPipeline(
         timings.pass1Ms = now() - t;
         counts.candidates = stageOne.length;
 
-        const picked = pickPagesToVerify(stageOne, sources, request, MAX_EXTRACT_URLS);
+        const picked = pickPagesToVerify(
+            stageOne, sources, request, MAX_PAGES_TO_VERIFY,
+            deps.useSearchExcerpts === true ? undefined : isReadBlockedHost,
+        );
         counts.picked = picked.length;
         trace({ stage: 'pass1', ok: true, ms: timings.pass1Ms, candidates: stageOne.length, picked: picked.length });
         if (picked.length === 0) return finish('empty');
@@ -503,34 +615,46 @@ export async function runShoppingPipeline(
         t = now();
         const verified: RawOfferCandidate[] = [];
         let finished = 0;
+        let onFirstComplete: () => void = () => {};
+        let graceTimer: ReturnType<typeof setTimeout> | undefined;
+        const graced = new Promise<void>((resolve) => {
+            onFirstComplete = () => {
+                if (!graceTimer) graceTimer = setTimeout(resolve, deps.graceMs ?? GRACE_AFTER_FIRST_MS);
+            };
+        });
         const work = picked.map(async (idx) => {
             const pt: PageTimings = {};
             const host = hostOfUrl(sources[idx].url);
+            const detail = () => ({
+                source: pt.source, readFailure: pt.readFailure, extractMs: pt.extractMs, pass2Ms: pt.pass2Ms,
+            });
             try {
                 const cand = await verifyPage(
-                    deps, request, queryInput, idx, sources[idx].url, nonce, deadlineAt, abort.signal, pt,
+                    deps, request, queryInput, idx, sources[idx], nonce, deadlineAt, abort.signal, pt,
                 );
                 // null = the page was read and is not a usable single-product page.
                 counts.pagesRead++;
+                if (pt.source === 'search_excerpt') counts.excerptFallbacks++;
                 if (cand) {
                     verified.push(cand);
                     const n = normalizeOfferCandidate(cand, request, new Date(now()).toISOString());
-                    if (n.kind === 'accepted' && timings.firstAcceptedMs === undefined) {
-                        timings.firstAcceptedMs = now() - startedAt;
+                    if (n.kind === 'accepted' && n.draft.offer.totalComplete) {
+                        if (timings.firstAcceptedMs === undefined) timings.firstAcceptedMs = now() - startedAt;
+                        onFirstComplete();
                     }
                     trace({
                         stage: 'page', index: idx, host, outcome: 'offer',
-                        reason: n.kind === 'rejected' ? n.reason : undefined, ...pt, doneAtMs: now() - startedAt,
+                        reason: n.kind === 'rejected' ? n.reason : undefined, ...detail(), doneAtMs: now() - startedAt,
                     });
                 } else {
-                    trace({ stage: 'page', index: idx, host, outcome: 'not_product', ...pt, doneAtMs: now() - startedAt });
+                    trace({ stage: 'page', index: idx, host, outcome: 'not_product', ...detail(), doneAtMs: now() - startedAt });
                 }
             } catch (e) {
                 counts.pagesFailed++;
                 trace({
                     stage: 'page', index: idx, host, outcome: 'failed',
                     reason: e instanceof Error ? `${e.name}: ${e.message.slice(0, 160)}` : 'unknown',
-                    ...pt, doneAtMs: now() - startedAt,
+                    ...detail(), doneAtMs: now() - startedAt,
                 });
             } finally {
                 finished++;
@@ -540,11 +664,18 @@ export async function runShoppingPipeline(
         let backstop: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
             Promise.allSettled(work),
+            graced,
             new Promise<void>((resolve) => { backstop = setTimeout(resolve, Math.max(0, deadlineAt - now()) + 400); }),
         ]);
         if (backstop) clearTimeout(backstop);
+        if (graceTimer) clearTimeout(graceTimer);
         timings.verifyMs = now() - t;
+        // A stage timeout and the deadline timer can fire in either order at the
+        // very end of the budget: treat "ran out of time" as one condition.
+        if (now() >= deadlineAt - 100) deadlineHit = true;
         const unfinished = finished < picked.length;
+        // Stragglers are abandoned, not left running in the background.
+        if (unfinished) abort.abort();
 
         // 4. Deterministic validation, dedupe and ranking.
         const retrievedAt = new Date(now()).toISOString();

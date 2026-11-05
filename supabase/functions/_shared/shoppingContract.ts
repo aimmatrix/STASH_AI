@@ -86,6 +86,10 @@ export interface ShoppingOfferV1 {
         sourceObservedAt: string | null;
         /** When we retrieved it (ISO). */
         retrievedAt: string;
+        /** Where the evidence came from. Absent = the product page itself was read.
+         *  'search_excerpt' = the page could not be read, so price/delivery/stock
+         *  come from the search result's text (never shown as 'verified'). */
+        source?: 'page' | 'search_excerpt';
     };
     verification: OfferVerification;
     /** Added after ranking; null when no active programme applies. */
