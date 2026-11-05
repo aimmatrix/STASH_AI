@@ -218,6 +218,9 @@ Deno.serve(async (req: Request) => {
                 geminiKey,
                 geminiModel: shoppingModelId(),
                 startedAt,
+                // Live reads time out too often to rely on: 37% worked under load. With Parallel's own copy
+                // to fall back on, 78% did, and 27 of 27 prices matched a slow live read (2026-11-05).
+                allowCachedPages: true,
             });
         } catch (e) {
             await refund();

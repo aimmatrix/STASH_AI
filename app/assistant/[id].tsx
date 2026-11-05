@@ -5300,9 +5300,13 @@ export default function Chat() {
                                 : undefined}
                             shopping={findShopping}
                             onOfferPress={handleOfferPress}
-                            onRefineSearch={findRequest ? () => handleRefineSearch(findRequest) : undefined}
+                            onRefineSearch={findRequest ? () => handleRefineSearch(findShopping?.request ?? findRequest) : undefined}
+                            // Same verdict, same limit, new words: no new chat turn.
+                            onRefineSubmit={findRequest
+                                ? (query) => { void runResultShoppingSearch(item.id, { ...(findShopping?.request ?? findRequest), query }, affordabilityResult, true); }
+                                : undefined}
                             onRetrySearch={findRequest
-                                ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult, true); }
+                                ? () => { void runResultShoppingSearch(item.id, findShopping?.request ?? findRequest, affordabilityResult, true); }
                                 : undefined}
                         />
                     );

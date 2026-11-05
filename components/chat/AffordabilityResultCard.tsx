@@ -37,6 +37,7 @@ import { getCachedCategory } from '../../lib/merchantCategoryCache';
 import { inferCategoryFromMerchant } from '../../lib/transactionEmoji';
 import { logProposedItems, noteAtlasLogResult, noteAtlasLogThrew, shortDate } from './ActionProposalCard';
 import { beginExpenseJourney, type JourneyHandle } from '../../lib/expenseJourney';
+import { RefineSearchRow } from '../shopping/RefineSearchRow';
 import { ShoppingResults } from '../shopping/ShoppingResults';
 import type { ShoppingCardOffer, ShoppingCardState } from '../../lib/shoppingCardState';
 
@@ -68,6 +69,8 @@ interface AffordabilityResultCardProps {
     shopping?: ShoppingCardState;
     onOfferPress?: (offer: ShoppingCardOffer) => void;
     onRefineSearch?: () => void;
+    /** Search again on this card with new words. Used over onRefineSearch while the figures are current. */
+    onRefineSubmit?: (query: string) => void;
     onRetrySearch?: () => void;
 }
 
@@ -82,8 +85,9 @@ async function categoryFor(item: string): Promise<string> {
 
 export function AffordabilityResultCard({
     result, userId, messageRef, canLog, onLogged,
-    moneyChanged, onFindOptions, shopping, onOfferPress, onRefineSearch, onRetrySearch,
+    moneyChanged, onFindOptions, shopping, onOfferPress, onRefineSearch, onRefineSubmit, onRetrySearch,
 }: AffordabilityResultCardProps) {
+    const [refining, setRefining] = useState(false);
     const [status, setStatus] = useState<Status>('idle');
     // Same same-frame double-tap latch as ActionProposalCard: React state has
     // not flipped to 'working' by the time a second tap in the same frame runs.
@@ -164,6 +168,13 @@ export function AffordabilityResultCard({
     // Logging from this card spends the money, before the screen's context has refreshed.
     const figuresOutOfDate = !!moneyChanged || status === 'done';
     const showFindOptions = !!onFindOptions && !shopping && !figuresOutOfDate;
+    // Out-of-date figures cannot be searched against: Refine then asks Atlas afresh, for a new verdict.
+    const refineInPlace = !!onRefineSubmit && !figuresOutOfDate;
+    const searchQuery = shopping?.request?.query ?? '';
+    // Nothing found: the next step is changing the words, so offer that without another tap.
+    const nothingFound = shopping?.status === 'empty'
+        && shopping.offers.length + shopping.unconfirmedDelivery.length === 0;
+    const showRefineRow = refineInPlace && !!searchQuery && shopping?.status !== 'loading' && (refining || nothingFound);
 
     return (
         <View style={styles.card} testID="affordability-result-card">
@@ -222,11 +233,23 @@ export function AffordabilityResultCard({
                 <ShoppingResults
                     shopping={shopping}
                     onOfferPress={onOfferPress ?? noop}
-                    onRefineSearch={onRefineSearch}
+                    onRefineSearch={showRefineRow ? undefined : refineInPlace ? () => setRefining(true) : onRefineSearch}
                     onRetrySearch={figuresOutOfDate ? undefined : onRetrySearch}
                     hideImpact={figuresOutOfDate}
                     explainUnavailable
                     quietRefine={canLog}
+                />
+            ) : null}
+
+            {onFindOptions && showRefineRow ? (
+                <RefineSearchRow
+                    key={searchQuery}
+                    query={searchQuery}
+                    autoFocus={refining}
+                    onSubmit={(query) => {
+                        setRefining(false);
+                        onRefineSubmit?.(query);
+                    }}
                 />
             ) : null}
         </View>

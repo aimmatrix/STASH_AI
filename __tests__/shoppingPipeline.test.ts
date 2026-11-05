@@ -150,7 +150,8 @@ describe('runShoppingPipeline', () => {
         expect(o.totalMinor).toBe(1898);
         expect(o.totalComplete).toBe(true);
         // No cache fallback and a single extract per page.
-        expect(calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(1);
+        // The product page, plus the result the model passed over, read for links in case it is a category page.
+        expect(calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(2);
         expect(result.timings.firstAcceptedMs).toBeGreaterThanOrEqual(0);
     });
 
@@ -438,11 +439,11 @@ describe('runShoppingPipeline', () => {
     describe('recall', () => {
         const page = (price: string, extra = 'In stock\nStandard delivery £3.99 to UK mainland\nAdd to basket') => `# Kettle\n${price}\n${extra}`;
 
-        it('searches the open web and both retailer lists at once, and merges without repeats', async () => {
+        it('searches the open web and every retailer list at once, and merges without repeats', async () => {
             const w = baseWorld();
             const f = fakeFetch(w);
             const result = await runShoppingPipeline(request(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: f.impl });
-            expect(f.calls.filter((c) => c.endsWith('/v1/search'))).toHaveLength(3);
+            expect(f.calls.filter((c) => c.endsWith('/v1/search'))).toHaveLength(4);
             expect(result.counts.sources).toBe(w.searchResults!.length);
         });
 
@@ -523,6 +524,126 @@ describe('runShoppingPipeline', () => {
                 parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: f.impl, deadlineMs: 4_000,
             });
             expect(f.calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(6);
+        });
+    });
+
+    describe('category pages', () => {
+        const LISTING = 'https://www.pavers.co.uk/collections/mens-shoes';
+        const PRODUCT = 'https://www.pavers.co.uk/products/leather-lace-up';
+        const DEAR = 'https://www.pavers.co.uk/products/hand-made-brogue';
+        const listingText = [
+            '# Mens Shoes',
+            `[Leather Lace Up](${PRODUCT})`,
+            '£39.99',
+            `[Hand Made Brogue](${DEAR})`,
+            '£120.00',
+        ].join('\n');
+        const productPage = '# Leather Lace Up\nIn stock\n£39.99\nStandard delivery £3.99\nAdd to basket';
+        const shoes = () => request({ query: 'shoes', priceMax: { minor: 6000, inclusive: true } });
+        const world = (over: Partial<World> = {}): World => ({
+            ...baseWorld(),
+            searchResults: [{ url: LISTING, title: 'Mens Shoes | Pavers', excerpts: ['Mens shoes from £20'] }],
+            pass1: { candidates: [] },
+            pages: { [LISTING]: 'Mens shoes', [PRODUCT]: productPage },
+            fullPages: { [LISTING]: listingText },
+            pass2: (index: number) => ({
+                offer: {
+                    sourceIndex: index, isProductPage: true, title: 'Leather Lace Up', merchant: 'Pavers', productKey: null,
+                    condition: 'new', currency: 'GBP', itemPrice: 39.99, priceText: '£39.99', deliveryPrice: 3.99,
+                    deliveryText: 'Standard delivery £3.99', feesPrice: null, feesText: null, feesIncomplete: false,
+                    availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false,
+                    isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
+                },
+            }),
+            ...over,
+        });
+
+        it('turns a search that only found a category page into a real offer from a product on it', async () => {
+            const { result } = await run(world(), shoes());
+            expect(result.status).toBe('ok');
+            expect(result.offers.map((o) => o.url)).toEqual([PRODUCT]);
+            expect(result.counts.listingsRead).toBe(1);
+            expect(result.counts.harvested).toBe(1);
+        });
+
+        it('never shows a price from the category page: an unreadable product stays out', async () => {
+            const { result } = await run(world({ pages: { [LISTING]: 'Mens shoes', [PRODUCT]: 'fail' } }), shoes());
+            expect(result.offers).toEqual([]);
+            expect(result.unconfirmedDelivery).toEqual([]);
+            expect(result.status).toBe('error');
+        });
+
+        it('the product page has the last word on price', async () => {
+            const w = world();
+            const pass2 = w.pass2!;
+            // Over the cap on its own page, whatever the category page printed.
+            w.pass2 = (i) => {
+                const reply = pass2(i) as { offer: Record<string, unknown> };
+                return { offer: { ...reply.offer, itemPrice: 79.99, priceText: '£79.99' } };
+            };
+            w.pages = { [LISTING]: 'Mens shoes', [PRODUCT]: productPage.replace('£39.99', '£79.99') };
+            const { result } = await run(w, shoes());
+            expect(result.offers).toEqual([]);
+            expect(result.rejectedCounts.over_max).toBe(1);
+        });
+
+        it('keeps going when pass 1 fails and a category page has given links', async () => {
+            const { result } = await run(world({ geminiStatus: 400 }), shoes());
+            // No model at all means nothing can be read, and that is an error, never "none exist".
+            expect(result.status).toBe('error');
+            expect(result.counts.harvested).toBe(1);
+        });
+
+        it('answers as soon as three delivery-unconfirmed options are in, without waiting for the slow reads', async () => {
+            const urls = ['a', 'b', 'c'].map((x) => `https://www.pavers.co.uk/products/${x}`);
+            const hung = 'https://www.pavers.co.uk/products/hung';
+            const text = [...urls, hung].map((u, i) => `[Shoe ${i}](${u})\n£3${i}.00`).join('\n');
+            const w = world({
+                searchResults: [
+                    { url: LISTING, title: 'Mens Shoes', excerpts: ['Shoes'] },
+                    { url: 'https://www.clarks.com/collections/shoes', title: 'Shoes', excerpts: ['Shoes'] },
+                ],
+                pages: {
+                    [LISTING]: 'x', 'https://www.clarks.com/collections/shoes': 'x', [hung]: 'hang',
+                    ...Object.fromEntries(urls.map((u) => [u, '# Shoe\nIn stock\n£39.99\nAdd to basket'])),
+                },
+                fullPages: {
+                    [LISTING]: text,
+                    'https://www.clarks.com/collections/shoes': `[Hung](${hung})\n£30.00`,
+                },
+            });
+            const pass2 = w.pass2!;
+            w.pass2 = (i) => {
+                const reply = pass2(i) as { offer: Record<string, unknown> };
+                return { offer: { ...reply.offer, title: `Shoe ${i}`, productKey: `s${i}`, deliveryPrice: null, deliveryText: null } };
+            };
+            const { result } = await run(w, shoes(), { slotReleaseMs: 30 });
+            expect(result.unconfirmedDelivery).toHaveLength(3);
+            expect(result.timings.verifyMs).toBeLessThan(5_000);
+        });
+
+        it('does not read a category page for a different item', async () => {
+            const w = world({ searchResults: [{ url: 'https://www.pavers.co.uk/collections/handbags', title: 'Handbags', excerpts: ['Bags'] }] });
+            const f = fakeFetch(w);
+            const result = await runShoppingPipeline(shoes(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: f.impl });
+            expect(result.status).toBe('empty');
+            expect(f.calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(0);
+        });
+
+        it('reads the listing with cached copies allowed, the product without', async () => {
+            const bodies: { url: string; fallback: boolean }[] = [];
+            const w = world();
+            const f = fakeFetch(w);
+            const spy = (async (input: string, init: RequestInit) => {
+                if (String(input).endsWith('/v1/extract')) {
+                    const b = JSON.parse(String(init.body));
+                    bodies.push({ url: b.urls[0], fallback: !b.advanced_settings.fetch_policy.disable_cache_fallback });
+                }
+                return (f.impl as unknown as (i: string, n: RequestInit) => Promise<Response>)(input, init);
+            }) as unknown as typeof fetch;
+            await runShoppingPipeline(shoes(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: spy });
+            expect(bodies.find((b) => b.url === LISTING)?.fallback).toBe(true);
+            expect(bodies.find((b) => b.url === PRODUCT)?.fallback).toBe(false);
         });
     });
 

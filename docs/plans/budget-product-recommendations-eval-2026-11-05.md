@@ -346,3 +346,19 @@ Independent spot-check of all 28 unique offers (an AI agent): 26 correct, 0 wron
 One wrong product (q03, an outdoor light) and one out-of-stock shown as unknown (q05 Dunelm again).
 
 Gates: coverage and p95 still fail. Zero cap violations and the 15 s deadline pass. Do not enable the flag.
+
+## 2026-11-05 evening: broad searches and cached reads
+
+Device test: "Can I afford £60 shoes" came back empty three times. Search mostly returned category pages (dropped by design), no retailer list covered clothes or shoes, and live page reads timed out.
+
+Changes: a `retail_fashion` scope (only shops Parallel could read); category pages read for product links, which then go through the normal read and checks (a category page is never evidence); reads start as soon as links arrive rather than after pass 1; a 3 s live attempt then Parallel's cached copy; the response leaves once three delivery-unconfirmed offers are in.
+
+| Run (30 queries, OpenAI failover) | Main list, feasible | Main or unconfirmed, feasible | Offers shown | Page reads OK | Latency p50 / p95 | First offer p50 |
+|---|---|---|---|---|---|---|
+| Before (16:28 / 16:29) | 9% / 14% | 41% / 50% | 15 / 19 | 68% / 74% | 9.6 / 11.6 s, 9.8 / 11.8 s | 9.6 / 9.3 s |
+| Harvest, live reads only (19:37) | 9% | 41% | 12 | 37% | 11.5 / 14.2 s | 8.1 s |
+| Harvest, cached fallback (19:41) | 9% | 55% | 27 | 78% | 9.9 / 13.6 s | 5.0 s |
+
+Price check on the 19:41 run: all 27 offers re-read live with a 25 s limit, 27 of 27 prices still on the page (the script's one mismatch was IKEA printing `£ 35`). One run, one evening: this does not prove cached prices cannot be stale, so `Price found` stays the most the card may claim.
+
+Still failing: delivery is unconfirmed on 89% of offers, so the main list is far below the plan's 90% gate. This eval leans on exact models and accessory traps; it has no broad one-word query, which is where this work helps most.
