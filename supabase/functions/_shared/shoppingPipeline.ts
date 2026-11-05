@@ -100,6 +100,9 @@ export const PASS1_TIMEOUT_MS = 4_000;
  *  another page could use. The real cap is the deadline minus the pass-2 reserve. */
 export const EXTRACT_TIMEOUT_MS = 9_000;
 export const PASS2_TIMEOUT_MS = 4_000;
+/** OpenAI failover is much slower than flash-lite; these replace the two caps above for that call only. */
+export const PASS1_FAILOVER_TIMEOUT_MS = 8_000;
+export const PASS2_FAILOVER_TIMEOUT_MS = 6_000;
 /** Time kept back after a read so Gemini pass 2 can still run. */
 export const PASS2_RESERVE_MS = 2_500;
 /** Below this much remaining time a new stage is not started. */
@@ -343,6 +346,8 @@ interface GeminiCallInput {
     prompt: string;
     schema: Record<string, unknown>;
     timeoutMs: number;
+    /** Time for the whole call when it fails over to OpenAI, from the same start. */
+    failoverTimeoutMs: number;
     maxOutputTokens: number;
     signal: AbortSignal;
 }
@@ -367,6 +372,7 @@ async function geminiJson(input: GeminiCallInput): Promise<unknown> {
 
     const started = Date.now();
     const timeLeft = () => input.timeoutMs - (Date.now() - started);
+    const failoverLeft = () => input.failoverTimeoutMs - (Date.now() - started);
     const primary = input.model;
     const viaGemini = async (): Promise<GeminiRestResponse> => {
         try {
@@ -384,7 +390,7 @@ async function geminiJson(input: GeminiCallInput): Promise<unknown> {
     } catch (e) {
         // Gemini out of credit or down: same call once on OpenAI, as gemini-proxy does.
         // Its output goes through exactly the same checks. Env-driven: no key, no failover.
-        const openai = isProviderFailure(e) && !input.signal.aborted && timeLeft() >= MIN_STAGE_MS
+        const openai = isProviderFailure(e) && !input.signal.aborted && failoverLeft() >= MIN_STAGE_MS
             ? getOpenAiFallbackClient(undefined, input.fetchImpl as FetchLike | undefined)
             : null;
         if (!openai) throw e;
@@ -397,7 +403,7 @@ async function geminiJson(input: GeminiCallInput): Promise<unknown> {
                 responseMimeType: 'application/json',
             },
         });
-        res = (await model.generateContent(input.prompt, { timeout: timeLeft(), signal: input.signal })).response;
+        res = (await model.generateContent(input.prompt, { timeout: failoverLeft(), signal: input.signal })).response;
     }
     return JSON.parse(res.text());
 }
@@ -429,6 +435,7 @@ async function passOne(
     sources: Source[],
     nonce: string,
     timeoutMs: number,
+    failoverTimeoutMs: number,
     signal: AbortSignal,
 ): Promise<SearchStageCandidate[]> {
     const listing = sources
@@ -438,7 +445,7 @@ async function passOne(
     const out = asRecord(await geminiJson({
         apiKey: deps.geminiKey, model: deps.geminiModel, fetchImpl: deps.fetchImpl,
         system: PASS1_INSTRUCTION, prompt, schema: PASS1_SCHEMA,
-        timeoutMs, maxOutputTokens: 2000, signal,
+        timeoutMs, failoverTimeoutMs, maxOutputTokens: 2000, signal,
     }));
     const list = Array.isArray(out?.candidates) ? (out!.candidates as unknown[]) : [];
     return list.slice(0, 16).map((c) => asRecord(c) ?? {}) as SearchStageCandidate[];
@@ -556,7 +563,7 @@ async function verifyPage(
     const out = asRecord(await geminiJson({
         apiKey: deps.geminiKey, model: deps.geminiModel, fetchImpl: deps.fetchImpl,
         system: PASS2_INSTRUCTION, prompt, schema: PASS2_SCHEMA,
-        timeoutMs: budget(PASS2_TIMEOUT_MS), maxOutputTokens: 900, signal,
+        timeoutMs: budget(PASS2_TIMEOUT_MS), failoverTimeoutMs: budget(PASS2_FAILOVER_TIMEOUT_MS), maxOutputTokens: 900, signal,
     }));
     timings.pass2Ms = now() - t;
     const o = asRecord(out?.offer);
@@ -695,7 +702,7 @@ export async function runShoppingPipeline(
         t = now();
         let stageOne: SearchStageCandidate[];
         try {
-            stageOne = await passOne(deps, request, sources, nonce, budget(PASS1_TIMEOUT_MS), abort.signal);
+            stageOne = await passOne(deps, request, sources, nonce, budget(PASS1_TIMEOUT_MS), budget(PASS1_FAILOVER_TIMEOUT_MS), abort.signal);
         } catch (e) {
             timings.pass1Ms = now() - t;
             trace({

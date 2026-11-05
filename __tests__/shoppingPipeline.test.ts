@@ -3,7 +3,7 @@
 // replaced by an injected fetch. Pins the behaviour moved out of
 // shopping-search/index.ts and the failure modes the live eval cares about.
 
-import { neutralize, runShoppingPipeline, type PipelineTraceEvent } from '../supabase/functions/_shared/shoppingPipeline';
+import { neutralize, PASS1_TIMEOUT_MS, runShoppingPipeline, type PipelineTraceEvent } from '../supabase/functions/_shared/shoppingPipeline';
 import { sanitizeShoppingRequest } from '../supabase/functions/_shared/shoppingOffers';
 import type { ShoppingRequestV1 } from '../supabase/functions/_shared/shoppingContract';
 import { __setOpenAiFallbackEnvForTests } from '../supabase/functions/_shared/openAiFallback';
@@ -675,6 +675,20 @@ describe('Gemini out of credit', () => {
         expect(result.status).toBe('ok');
         expect(result.offers).toHaveLength(1);
     });
+
+    it('gives OpenAI longer than the Gemini cap, which it needs in practice', async () => {
+        __setOpenAiFallbackEnvForTests((k) => (k === 'OPENAI_API_KEY' ? 'O' : undefined));
+        const w = { ...baseWorld(), geminiStatus: 402 };
+        const { impl } = withOpenAi(w);
+        const slow = (async (u: string, init: RequestInit) => {
+            if (String(u).includes('api.openai.com') && String(init.body).includes('search results')) {
+                await new Promise((r) => setTimeout(r, PASS1_TIMEOUT_MS + 300));
+            }
+            return (impl as unknown as (a: string, b: RequestInit) => Promise<Response>)(u, init);
+        }) as unknown as typeof fetch;
+        const { result } = await run(w, request(), { fetchImpl: slow });
+        expect(result.status).toBe('ok');
+    }, 15_000);
 
     it('is an error, not "nothing found", with no OpenAI key', async () => {
         __setOpenAiFallbackEnvForTests(() => undefined);
