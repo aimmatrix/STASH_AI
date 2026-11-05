@@ -472,7 +472,7 @@ export default function IncomeScreen() {
                 return;
             }
 
-            loadedHorizonDays.current = stretchHorizonDays;
+            loadedHorizonDays.current = clampStretchHorizonDays(stretchHorizonDays);
 
             // Keep the "what the profile holds" snapshot current so a second save
             // on this screen resolves against what was JUST written.
@@ -498,7 +498,7 @@ export default function IncomeScreen() {
                     translateUiString('Saved'),
                     rawAmount > 0
                         ? `${translateUiString('Saved as')} ${formatMoney(rawAmount, currencyCode as CurrencyCode)}${translateUiString('/month estimate')}\n${translateUiString('Log money in via Add Cash')}`
-                        : `${translateUiString('Saved — your wallet stretches across')} ${stretchHorizonDisplay(stretchHorizonDays, stretchHorizonUnit)} ${stretchHorizonUnit === 'weeks' ? 'weeks' : translateUiString('days')}\n${translateUiString('Log money in via Add Cash when it arrives')}`,
+                        : `${translateUiString('Saved — your wallet stretches across')} ${stretchHorizonDisplay(clampStretchHorizonDays(stretchHorizonDays), stretchHorizonUnit)} ${stretchHorizonUnit === 'weeks' ? 'weeks' : translateUiString('days')}\n${translateUiString('Log money in via Add Cash when it arrives')}`,
                 );
             } else if (incomePayType === 'hourly') {
                 cancelPaydayMidnightNotification().catch(() => {});

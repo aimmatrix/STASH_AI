@@ -6,11 +6,11 @@ export type StretchHorizonUnit = 'days' | 'weeks';
 /** profiles.stretch_horizon_days has a live CHECK BETWEEN 1 AND 365. */
 export const MAX_STRETCH_HORIZON_DAYS = 365;
 
-/** A horizon the column will accept: whole days, 1..365 (an empty field, 0, is read as 1). */
+/** A horizon the column will accept: whole days, 1..365 (an empty field, 0, falls back to the default). */
 export function clampStretchHorizonDays(days: number): number {
     const n = Math.round(Number(days));
-    if (!Number.isFinite(n)) return DEFAULT_STRETCH_HORIZON_DAYS;
-    return Math.min(MAX_STRETCH_HORIZON_DAYS, Math.max(1, n));
+    if (!Number.isFinite(n) || n <= 0) return DEFAULT_STRETCH_HORIZON_DAYS;
+    return Math.min(MAX_STRETCH_HORIZON_DAYS, n);
 }
 
 export function stretchHorizonDisplay(days: number, unit: StretchHorizonUnit): string {

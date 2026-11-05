@@ -136,7 +136,7 @@ export default function RunwayFinaleModal({ finale, onDismiss, onStartAnother, o
                     {unknown ? (
                         <>
                             <Text style={styles.title} testID="runway-finale-title">{t('runway_unknown_title')}</Text>
-                            <Text style={styles.body}>{t('runway_unknown_body')}</Text>
+                            {finale?.canCheckBalance ? <Text style={styles.body}>{t('runway_unknown_body')}</Text> : null}
                         </>
                     ) : madeIt ? (
                         <>
@@ -203,7 +203,7 @@ export default function RunwayFinaleModal({ finale, onDismiss, onStartAnother, o
                     >
                         <Text style={styles.primaryText}>{t('runway_start_another')}</Text>
                     </Pressable>
-                    {unknown ? (
+                    {unknown && finale?.canCheckBalance ? (
                         <Pressable
                             style={styles.outlined}
                             onPress={handleCheckBalance}

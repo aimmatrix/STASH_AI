@@ -294,7 +294,9 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
             now,
             currencyCode,
             cash: s.cash,
-            linkedSpendToday: s.linkedSpendToday ?? 0,
+            // The add-back matches what a Runway takes off its pot. A stretch user gets no Runway, and
+            // their hero adds back manual spend only, so adding this would put the sheet above the hero.
+            linkedSpendToday: d.isStretchMode ? 0 : s.linkedSpendToday ?? 0,
             dailyCeiling: s.budgetPerDay ?? null,
             goalHoldPerDay: s.goalHoldPerDay ?? 0,
             bills: s.bills,
@@ -524,7 +526,8 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
                 let reserve = freshModel.bills;
                 try {
                     const schedule = await withTimeout(fetchBillSchedule(userId), CALL_TIMEOUT_MS);
-                    reserve = reserveBills(schedule, currencyCode, freshModel.lastCoveredDay).reserved;
+                    // The same arguments useRunway passes, so a bill already paid today is not reserved twice.
+                    reserve = reserveBills(schedule, currencyCode, freshModel.lastCoveredDay, new Date(), extrasRef.current?.transactions ?? []).reserved;
                 } catch {
                     /* the sheet's own bills are the same engine's figure: use them */
                 }

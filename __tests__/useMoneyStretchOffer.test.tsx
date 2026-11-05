@@ -424,6 +424,26 @@ describe('the Runway pot: sized so its own per-day is the figure on the button',
         expect(lastCreate().amount).toBe(219.88);
     });
 
+    it('does not add linked spend back for a stretch user: their hero does not, so the two must agree', async () => {
+        const data = makeData({ isStretchMode: true, stretchEndDate: '2026-11-19' });
+        (data.moneyStretch as { linkedSpendToday: number }).linkedSpendToday = 20;
+        const { result } = mount(data);
+        await settle();
+        // £240 of cash, not the £260 a Runway-bound user starts from in the test above.
+        expect(result.current.sheet?.model).toMatchObject({ kind: 'plan', available: 240 });
+    });
+
+    it('sizes the pot with the same reserve arguments as useRunway, so a bill paid today counts', async () => {
+        const data = makeData();
+        const { result } = mount(data, { readLatest: jest.fn(async () => data) });
+        await settle();
+        await act(async () => { result.current.accept(); await jest.advanceTimersByTimeAsync(10); });
+        const { reserveBills } = jest.requireMock('../lib/billReserves') as { reserveBills: jest.Mock };
+        const call = reserveBills.mock.calls[reserveBills.mock.calls.length - 1];
+        expect(call[3]).toBeInstanceOf(Date);
+        expect(Array.isArray(call[4])).toBe(true);
+    });
+
     it('uses the runway\'s own bill reserve: capped, there is room, so its per-day still matches when it reserves more', async () => {
         mockTables.transactions = [coffeeToday];
         mockReserve.value = 75;

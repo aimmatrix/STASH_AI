@@ -11,6 +11,7 @@ jest.mock('expo-calendar', () => ({
 import fs from 'fs';
 import path from 'path';
 import {
+    DEFAULT_STRETCH_HORIZON_DAYS,
     MAX_STRETCH_HORIZON_DAYS,
     clampStretchHorizonDays,
     resolveStretchEnd,
@@ -26,8 +27,8 @@ describe('clampStretchHorizonDays', () => {
         expect(MAX_STRETCH_HORIZON_DAYS).toBe(365);
         expect(clampStretchHorizonDays(400)).toBe(365);
         expect(clampStretchHorizonDays(365)).toBe(365);
-        expect(clampStretchHorizonDays(0)).toBe(1);
-        expect(clampStretchHorizonDays(-5)).toBe(1);
+        expect(clampStretchHorizonDays(0)).toBe(DEFAULT_STRETCH_HORIZON_DAYS);
+        expect(clampStretchHorizonDays(-5)).toBe(DEFAULT_STRETCH_HORIZON_DAYS);
         expect(clampStretchHorizonDays(14.6)).toBe(15);
         expect(clampStretchHorizonDays(Number.NaN)).toBe(30);
     });
@@ -86,5 +87,13 @@ describe('the income screen', () => {
         expect(src).toContain('stretch_horizon_days: clampStretchHorizonDays(stretchHorizonDays)');
         expect(src).toContain('stretchSavePayload(payload, stretchDate)');
         expect(src).toContain('stretchHorizonToShow({');
+    });
+});
+
+describe('an irregular earner\'s date is an expectation, not pay landing', () => {
+    it('the audit payday banner reads pay_frequency before treating next_payday as today\'s pay', () => {
+        const src = fs.readFileSync(path.join(__dirname, '../app/(tabs)/audit.tsx'), 'utf8');
+        expect(src).toMatch(/PAYDAY_BANNER_COLUMNS = '[^']*pay_frequency/);
+        expect(src).toMatch(/pay_frequency !== 'irregular' && isSameDay\(profile\?\.next_payday\)/);
     });
 });

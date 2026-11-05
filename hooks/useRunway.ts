@@ -28,6 +28,7 @@ import {
     computeRunwayState,
     dayMoneyRanOut,
     findUnclaimedIncome,
+    canStillConfirmBalance,
     outcomeToStore,
     parseRunwayDate,
     transactionWindowStart,
@@ -66,6 +67,8 @@ export interface RunwayFinale {
      */
     outcome: RunwayEndResult;
     evidence: RunwayEvidence | null;
+    /** An unknown result can still be settled by checking the balance. False once the window has passed. */
+    canCheckBalance: boolean;
     state: RunwayState;
     /** For a ran_out finale: "Day 8 of 11". null when history does not establish it. */
     ranOutOnDay: number | null;
@@ -159,6 +162,7 @@ function buildFinale(
         runway,
         outcome,
         evidence: state.endEvidence,
+        canCheckBalance: outcome === 'unknown' && canStillConfirmBalance(runway, now),
         state,
         // A run-out day is shown only when the history establishes it.
         ranOutOnDay: ranOut ? dayMoneyRanOut(runway, txns) : null,
@@ -183,10 +187,6 @@ async function buildEndedFinale(userId: string, runway: RunwayRecord): Promise<R
     const checkIns = await collectCheckIns(userId, txns);
     const state = computeRunwayState({ runway, transactions: txns, now, noSpendDays: getDeclaredNoSpendDays(userId), balanceCheckIns: checkIns });
     const result = state.pendingOutcome ?? 'unknown';
-    // The server closes a runway without an outcome. With complete evidence the
-    // client can now say how it went, so record it (fills a NULL only).
-    const store = outcomeToStore(result);
-    if (store) void recordEndedOutcome(runway.id, store);
     return buildFinale(runway, result, state, txns, now);
 }
 
@@ -457,6 +457,10 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
         // "Summary seen" is its own fact (separate from "period ended"): remember
         // it on this device so the moment is not shown again.
         if (finale && userId) void markFinaleSeen(userId, finale.runway.id);
+        // The server closes a runway without an outcome. Record it only now: the lookup
+        // finds rows by their NULL outcome, so writing earlier could lose an unseen finale.
+        const store = finale ? outcomeToStore(finale.outcome) : null;
+        if (finale && store && finale.runway.status === 'completed') void recordEndedOutcome(finale.runway.id, store);
         setFinale(null);
     }, [finale, userId]);
 

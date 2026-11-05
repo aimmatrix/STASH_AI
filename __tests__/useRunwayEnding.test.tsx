@@ -147,6 +147,9 @@ describe('a runway the server closed while the user was away', () => {
         const { result } = renderHook(() => useRunway('u-1', 'GBP'));
         await waitFor(() => expect(result.current.finale).not.toBeNull());
         expect(result.current.finale?.outcome).toBe('made_it');
+        // Not before it is seen: the lookup finds rows by their NULL outcome, so an early write could lose the finale.
+        expect(mockRecordOutcome).not.toHaveBeenCalled();
+        act(() => result.current.dismissFinale());
         expect(mockRecordOutcome).toHaveBeenCalledWith('rw-server-full', 'made_it');
     });
 
@@ -223,11 +226,12 @@ describe('"Check my balance" does not mark the summary as seen', () => {
         emitCheckIn();
         await waitFor(() => expect(result.current.finale).not.toBeNull());
         expect(result.current.finale?.outcome).toBe('made_it');
-        expect(mockRecordOutcome).toHaveBeenCalledWith('rw-resolve', 'made_it');
+        expect(mockRecordOutcome).not.toHaveBeenCalled();
 
         // Shown once: dismissing records it as seen, and a second check-in event does nothing.
         act(() => result.current.dismissFinale());
         expect(mockMarkSeen).toHaveBeenCalledWith('u-1', 'rw-resolve');
+        expect(mockRecordOutcome).toHaveBeenCalledWith('rw-resolve', 'made_it');
         emitCheckIn();
         await act(async () => { await Promise.resolve(); });
         expect(result.current.finale).toBeNull();

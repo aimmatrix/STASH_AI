@@ -30,7 +30,7 @@
 import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
 import { localDayNumber } from '../utils/calendarDays';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
-import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
+import { AUTO_BILLED_MARKER, UNLOGGED_RUN_MIN_DAYS, unloggedDayNumbers } from './unloggedDays';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -425,21 +425,28 @@ export function findUnclaimedIncome(
     const today = startOfLocalDay(now);
     const until = addDays(today > end ? end : today, 1);
 
-    const claimed = normalizeTopups(runway.topups);
+    const dayOf = (t: RunwayTxn) => toRunwayDate(new Date(t.created_at as string));
+    const amountOf = (t: RunwayTxn) => roundMoney(Math.abs(num(t.amount)), runway.currency);
+    const twinKey = (t: RunwayTxn) =>
+        `${amountOf(t)}|${dayOf(t)}|${(t.merchant ?? t.description ?? '').trim().toLowerCase()}`;
+    // A top-up with no transaction behind it has no payee to compare, so amount and day decide.
+    const unlinkedTopups = normalizeTopups(runway.topups).filter(c => !c.transaction_id);
+    const handled = new Set<string>([...handledIds, ...claimedTopupIds(runway)]);
+    // Accepting or declining one row answers for its pending/posted twin too.
     const seen = new Set<string>();
+    for (const t of txns ?? []) if (t.id && handled.has(t.id)) seen.add(twinKey(t));
     return (txns ?? []).filter(t => {
-        if (!t.id || handledIds.has(t.id)) return false;
+        if (!t.id || handled.has(t.id)) return false;
         if (!isCountableIncome(t)) return false;
         if (isRefundOrTransferIncome(t)) return false;
         if (isForeignLinkedTxn(t, runway.currency)) return false;
         if (!inWindow(t, start, until)) return false;
         // The same money seen twice (a pending row and its posted twin, a double
-        // import): once per amount/day/payee, and never when a top-up of that
-        // amount already landed that day.
-        const day = toRunwayDate(new Date(t.created_at as string));
-        const amount = roundMoney(Math.abs(num(t.amount)), runway.currency);
-        if (claimed.some(c => c.date === day && roundMoney(c.amount, runway.currency) === amount)) return false;
-        const key = `${amount}|${day}|${(t.merchant ?? t.description ?? '').trim().toLowerCase()}`;
+        // import): once per amount/day/payee.
+        const day = dayOf(t);
+        const amount = amountOf(t);
+        if (unlinkedTopups.some(c => c.date === day && roundMoney(c.amount, runway.currency) === amount)) return false;
+        const key = twinKey(t);
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -806,12 +813,18 @@ export function unloggedDaysInPeriod(
     const loggedDays = new Set<number>();
     for (const [dayNum, amount] of byDay) if (amount >= eps) loggedDays.add(dayNum);
 
-    return unloggedDayNumbers({
+    const startDay = localDayNumber(start);
+    const unlogged = unloggedDayNumbers({
         loggedDays,
-        startDay: localDayNumber(start),
+        startDay,
         viewDay: localDayNumber(until),
         exemptDays: noSpendDays,
-    }).length;
+    });
+    // The daily engine assumes spend before the first log. The end result must not: a quiet
+    // start shorter than a quiet run is judged like any other short gap, as a day with no spend.
+    const firstLogged = loggedDays.size > 0 ? Math.min(...loggedDays) : null;
+    if (firstLogged == null || firstLogged - startDay >= UNLOGGED_RUN_MIN_DAYS) return unlogged.length;
+    return unlogged.filter(d => d >= firstLogged).length;
 }
 
 /** True when any check-in timestamp falls from the day before the end date through
@@ -831,6 +844,13 @@ export function hasBalanceConfirmationNearEnd(
         if (dayNum >= endNum - CHECK_IN_DAYS_BEFORE_END && dayNum <= endNum + CHECK_IN_DAYS_AFTER_END) return true;
     }
     return false;
+}
+
+/** Can a balance check-in made NOW still settle this stretch? Only inside the confirmation window. */
+export function canStillConfirmBalance(runway: RunwayRecord, now: Date = new Date()): boolean {
+    const end = parseRunwayDate(runway.end_date);
+    if (!end) return false;
+    return localDayNumber(now) <= localDayNumber(end) + CHECK_IN_DAYS_AFTER_END;
 }
 
 /**
@@ -1079,7 +1099,7 @@ export function formatRunwayDate(value: string | null | undefined, language?: st
     const d = parseRunwayDate(value);
     if (!d) return value ?? '';
     try {
-        return d.toLocaleDateString(language, { day: 'numeric', month: 'short' });
+        return d.toLocaleDateString(language === 'en' ? 'en-GB' : language, { day: 'numeric', month: 'short' });
     } catch {
         return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
     }

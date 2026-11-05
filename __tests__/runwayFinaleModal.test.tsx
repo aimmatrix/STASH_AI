@@ -58,6 +58,7 @@ function finaleFor(
     const state = computeRunwayState({ runway, transactions: txns, now: at(12), balanceCheckIns: checkIns });
     return {
         runway, outcome: state.pendingOutcome ?? 'unknown', evidence: state.endEvidence, state,
+        canCheckBalance: (state.pendingOutcome ?? 'unknown') === 'unknown',
         ranOutOnDay: null, leak: null, tighterPerDay: 0,
         leftOver: state.pendingOutcome === 'made_it' ? Math.max(0, state.remaining) : 0,
         ...over,
@@ -70,6 +71,16 @@ const onStartAnother = jest.fn();
 beforeEach(() => { jest.clearAllMocks(); __resetAnalyticsBusForTests(); });
 
 describe('unknown', () => {
+    it('offers no balance check once a check-in can no longer settle it', () => {
+        const finale = finaleFor(makeRunway(), [], [], { canCheckBalance: false });
+        const { queryByTestId, queryByText, getByTestId } = render(
+            <RunwayFinaleModal finale={finale} onDismiss={onDismiss} onStartAnother={onStartAnother} />,
+        );
+        expect(getByTestId('runway-finale-title')).toBeTruthy();
+        expect(queryByTestId('runway-finale-check-balance')).toBeNull();
+        expect(queryByText(/check your balance/i)).toBeNull();
+    });
+
     const finale = () => finaleFor(makeRunway(), [], []); // nothing logged, no check-in
 
     it('says the stretch ended and asks to check the balance, with no verdict', () => {

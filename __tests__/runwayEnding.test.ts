@@ -14,8 +14,10 @@ import { join } from 'path';
 import {
     CHECK_IN_ROW_MERCHANT,
     assessRunwayEvidence,
+    canStillConfirmBalance,
     computeRunwayState,
     findUnclaimedIncome,
+    formatRunwayDate,
     hasBalanceConfirmationNearEnd,
     isRefundOrTransferIncome,
     outcomeToStore,
@@ -319,8 +321,28 @@ describe('what is offered as a top-up', () => {
         const b = income(at(2026, 7, 7, 15), 40, { id: 'b', merchant: 'Student Loans Co' });
         expect(findUnclaimedIncome([a, b], runway, new Set(), now).map(t => t.id)).toEqual(['a']);
 
+        const earlier = income(at(2026, 7, 7, 8), 40, { id: 'earlier', merchant: 'Student Loans Co' });
         const withTopup = makeRunway({ topups: [{ amount: 40, date: '2026-07-07', transaction_id: 'earlier' }] });
-        expect(findUnclaimedIncome([a], withTopup, new Set(['earlier']), now)).toHaveLength(0);
+        expect(findUnclaimedIncome([earlier, a], withTopup, new Set(['earlier']), now)).toHaveLength(0);
+    });
+
+    it('still offers the same amount from a different payee on a day a top-up landed', () => {
+        const first = income(at(2026, 7, 7, 8), 50, { id: 'first', merchant: 'Client A' });
+        const second = income(at(2026, 7, 7, 15), 50, { id: 'second', merchant: 'Client B' });
+        const withTopup = makeRunway({ topups: [{ amount: 50, date: '2026-07-07', transaction_id: 'first' }] });
+        expect(findUnclaimedIncome([first, second], withTopup, new Set(['first']), now).map(t => t.id)).toEqual(['second']);
+    });
+
+    it('does not ask again about the posted twin of a row the person declined', () => {
+        const pending = income(at(2026, 7, 7, 8), 40, { id: 'pending', merchant: 'Student Loans Co' });
+        const posted = income(at(2026, 7, 7, 15), 40, { id: 'posted', merchant: 'Student Loans Co' });
+        expect(findUnclaimedIncome([pending, posted], runway, new Set(['pending']), now)).toHaveLength(0);
+    });
+
+    it('treats a top-up with no transaction behind it as covering that amount and day', () => {
+        const row = income(at(2026, 7, 7, 15), 40, { id: 'row', merchant: 'Student Loans Co' });
+        const manual = makeRunway({ topups: [{ amount: 40, date: '2026-07-07' }] });
+        expect(findUnclaimedIncome([row], manual, new Set(), now)).toHaveLength(0);
     });
 
     it('keeps a bank transfer FROM a person (not own-account wording) as income', () => {
@@ -362,5 +384,32 @@ describe('a declared "nothing spent" day is a known day, not an unlogged one', (
     it('stays unknown while any quiet day is undeclared', () => {
         const now = at(2026, 7, 10);
         expect(computeRunwayState({ runway: makeRunway(), transactions: [], now, noSpendDays: allFive.slice(0, 4) }).pendingOutcome).toBe('unknown');
+    });
+});
+
+describe('a short quiet start does not hide the result', () => {
+    const logged = (...days: number[]) => days.map(d => spend(at(2026, 7, d), 10));
+
+    it('does not count one quiet first day against someone who logged the rest', () => {
+        expect(unloggedDaysInPeriod(makeRunway(), logged(6, 7, 8, 9))).toBe(0);
+        const state = computeRunwayState({ runway: makeRunway(), transactions: logged(6, 7, 8, 9), now: at(2026, 7, 10) });
+        expect(state.pendingOutcome).toBe('made_it');
+    });
+
+    it('still counts a quiet start of three days or more', () => {
+        expect(unloggedDaysInPeriod(makeRunway(), logged(8, 9))).toBe(3);
+    });
+});
+
+describe('when a balance check can still settle an ended stretch', () => {
+    it('is the end date through 3 days after it', () => {
+        expect(canStillConfirmBalance(makeRunway(), at(2026, 7, 12, 23))).toBe(true);
+        expect(canStillConfirmBalance(makeRunway(), at(2026, 7, 13, 0))).toBe(false);
+    });
+});
+
+describe('formatRunwayDate', () => {
+    it('reads day then month for English', () => {
+        expect(formatRunwayDate('2026-11-12', 'en')).toBe('12 Nov');
     });
 });
