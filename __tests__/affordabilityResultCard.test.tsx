@@ -14,6 +14,7 @@ const mockLogManual = jest.fn();
 const mockAfterExpenseLogged = jest.fn();
 const mockGetCachedCategory = jest.fn();
 
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 jest.mock('../lib/i18n/translationStore', () => ({
     getActiveTranslationLanguage: () => 'en',
     subscribeActiveLanguage: () => () => undefined,

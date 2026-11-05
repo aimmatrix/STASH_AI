@@ -8,10 +8,15 @@
  * an affiliate link, and every new string translated in all seven languages.
  */
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 /* eslint-disable import/first -- jest.mock must precede the component imports */
 
-jest.mock('react-native-reanimated', () => jest.requireActual('react-native-reanimated/mock'));
+jest.mock('react-native-reanimated', () => ({ ...jest.requireActual('react-native-reanimated/mock'), useReducedMotion: () => false }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
+jest.mock('expo-haptics', () => ({
+    impactAsync: jest.fn(() => Promise.resolve()),
+    ImpactFeedbackStyle: { Light: 'light' },
+}));
 jest.mock('../context/LanguageContext', () => ({ useTranslation: () => ({ tm: (k: string) => k }) }));
 
 import { AffordabilityCard } from '../components/AffordabilityCard';
@@ -103,12 +108,10 @@ describe('lead offer', () => {
     it('shows the full title, merchant, exact price, confirmed free delivery and an impact figure', () => {
         const ui = setup(state());
         expect(has(ui, 'Sony WH-CH520 Wireless Headphones, Black')).toBe(true);
-        expect(has(ui, 'Currys')).toBe(true);
+        expect(has(ui, 'Currys · Free delivery')).toBe(true);
         expect(has(ui, '£45.99')).toBe(true);
-        expect(has(ui, 'Free delivery')).toBe(true);
         expect(has(ui, 'Leaves £95.50 to spend until payday')).toBe(true);
-        expect(has(ui, 'Within your £50 limit')).toBe(true);
-        expect(has(ui, 'Price found today · In stock')).toBe(true);
+        expect(has(ui, 'Prices found today')).toBe(true);
     });
 
     it('the constraint line names what was searched', () => {
@@ -140,7 +143,8 @@ describe('lead offer', () => {
         const alts = [offer({ id: 'o2', title: 'Alt two' }), offer({ id: 'o3', title: 'Alt three' }), offer({ id: 'o4', title: 'Alt four' })];
         const ui = setup(state({ offers: [offer(), ...alts] }));
         expect(ui.getAllByRole('link')).toHaveLength(4);
-        expect(has(ui, 'Other options')).toBe(true);
+        // One filled button, on the lead. Every other row ends in a chevron instead.
+        expect(allText(ui).filter((t) => /^Buy at /.test(stripIsolates(t)))).toHaveLength(1);
         fireEvent.press(ui.getAllByRole('link')[2]);
         expect(ui.onOfferPress).toHaveBeenCalledWith(expect.objectContaining({ id: 'o3' }));
     });
@@ -149,27 +153,27 @@ describe('lead offer', () => {
 describe('delivery, fees and condition', () => {
     it('a paid delivery shows the exact cost and the confirmed total, never "free"', () => {
         const ui = setup(state({ offers: [offer({ deliveryMinor: 399, totalMinor: 4998 })] }));
-        expect(has(ui, '£45.99')).toBe(true);
-        expect(hasMatch(ui, /\+£3\.99 delivery/)).toBe(true);
-        expect(hasMatch(ui, /Total £49\.98/)).toBe(true);
-        expect(has(ui, 'Free delivery')).toBe(false);
+        expect(has(ui, '£49.98')).toBe(true);
+        expect(has(ui, 'Currys · with £3.99 delivery')).toBe(true);
+        expect(hasMatch(ui, /Free delivery/)).toBe(false);
     });
 
     it('unconfirmed delivery is never called free', () => {
         const ui = setup(state({ offers: [], status: 'empty', unconfirmedDelivery: [offer({ id: 'u1', deliveryMinor: null, totalMinor: null, totalComplete: false })] }));
-        expect(has(ui, 'Free delivery')).toBe(false);
-        expect(has(ui, 'Delivery not confirmed')).toBe(true);
+        expect(hasMatch(ui, /Free delivery/)).toBe(false);
+        expect(hasMatch(ui, /Delivery not confirmed/)).toBe(true);
     });
 
     it('known mandatory fees are shown', () => {
         const ui = setup(state({ offers: [offer({ feesMinor: 250, totalMinor: 4849 })] }));
-        expect(hasMatch(ui, /\+£2\.50 fees/)).toBe(true);
+        expect(hasMatch(ui, /with £2\.50 fees/)).toBe(true);
+        expect(has(ui, '£48.49')).toBe(true);
     });
 
     it('shows used and refurbished, hides the label for new and unknown', () => {
-        expect(has(setup(state({ offers: [offer({ condition: 'refurbished' })] })), 'Currys · Refurbished item')).toBe(true);
-        expect(has(setup(state({ offers: [offer({ condition: 'used' })] })), 'Currys · Used item')).toBe(true);
-        expect(has(setup(state({ offers: [offer({ condition: 'unknown' })] })), 'Currys')).toBe(true);
+        expect(has(setup(state({ offers: [offer({ condition: 'refurbished' })] })), 'Currys · Refurbished item · Free delivery')).toBe(true);
+        expect(has(setup(state({ offers: [offer({ condition: 'used' })] })), 'Currys · Used item · Free delivery')).toBe(true);
+        expect(has(setup(state({ offers: [offer({ condition: 'unknown' })] })), 'Currys · Free delivery')).toBe(true);
     });
 
     it('prices in the offer currency, not the card symbol', () => {
@@ -229,7 +233,7 @@ describe('financial impact is never a claim without a figure', () => {
     it('both link labels resolve in every language and keep the shop name', () => {
         for (const lang of SUPPORTED_LANGUAGE_CODES.filter((code) => code !== 'en')) {
             setActiveTranslationLanguage(lang);
-            for (const impact of [{ kind: 'safe', text: 'x' } as const, null]) {
+            for (const impact of [{ kind: 'safe', text: 'x', short: 'x' } as const, null]) {
                 const text = stripIsolates(offerLinkText(offer(), impact));
                 expect(text).toContain('Currys');
                 expect(text).not.toMatch(/^(Buy|View) at /);
@@ -261,7 +265,7 @@ describe('limit badge and freshness', () => {
     it('a price is only ever "found": no offer, verified or not, says verified, checked or just now', () => {
         for (const verification of ['price_found', 'verified'] as const) {
             const ui = setup(state({ offers: [offer({ verification })] }));
-            expect(has(ui, 'Price found today · In stock')).toBe(true);
+            expect(has(ui, 'Prices found today')).toBe(true);
             expect(sectionText(ui).some((t) => /\b(verified|checked|just now|live|guaranteed?)\b/i.test(t))).toBe(false);
         }
     });
@@ -269,14 +273,14 @@ describe('limit badge and freshness', () => {
     it('a price found on an earlier day says "earlier", not "today"', () => {
         const old = offer({ evidence: { priceText: '£45.99', sourceObservedAt: null, retrievedAt: '2026-01-02T10:00:00Z' } });
         const ui = setup(state({ offers: [old] }));
-        expect(has(ui, 'Price found earlier · In stock')).toBe(true);
+        expect(has(ui, 'Price found earlier')).toBe(true);
         expect(hasMatch(ui, /today/)).toBe(false);
     });
 
     it('stock: only in_stock says "In stock"; anything else sends the shopper to the site', () => {
         for (const availability of ['unknown', 'out_of_stock'] as const) {
             const ui = setup(state({ offers: [offer({ availability })] }));
-            expect(has(ui, 'Price found today · Check stock on site')).toBe(true);
+            expect(has(ui, 'Check stock on site')).toBe(true);
             expect(hasMatch(ui, /In stock/)).toBe(false);
         }
     });
@@ -291,7 +295,6 @@ describe('delivery cost not confirmed', () => {
     it('sits under the confirmed options as its own section with no limit badge and no impact claim', () => {
         const ui = setup(state({ unconfirmedDelivery: [unconfirmed()] }));
         expect(has(ui, 'Delivery cost not confirmed')).toBe(true);
-        expect(allText(ui).filter((t) => t === 'Within your £50 limit')).toHaveLength(1); // the lead only
         expect(allText(ui).filter((t) => /^Leaves/.test(t))).toHaveLength(1); // the lead only
         expect(ui.getAllByRole('link')).toHaveLength(2);
     });
@@ -331,7 +334,8 @@ describe('delivery cost not confirmed', () => {
         const truncated = row.findAll((n: { props: Record<string, unknown> }) => n.props.numberOfLines !== undefined);
         expect(truncated).toHaveLength(0);
         expect(has(ui, long)).toBe(true);
-        expect(hasMatch(ui, /\+£3\.99 delivery · Total £49\.98/)).toBe(true);
+        expect(hasMatch(ui, /with £3\.99 delivery/)).toBe(true);
+        expect(has(ui, '£49.98')).toBe(true);
     });
 });
 
@@ -339,7 +343,8 @@ describe('loading', () => {
     it('keeps the financial answer, shows quiet progress, and no products or prices', () => {
         const ui = setup(state({ status: 'loading', offers: [], request: null }));
         expect(hasMatch(ui, /afford_yes_headline/)).toBe(true);
-        expect(has(ui, 'Finding real options…')).toBe(true);
+        expect(has(ui, 'Searching shops')).toBe(true);
+        expect(has(ui, 'Options we found')).toBe(false); // nothing is found yet
         expect(ui.queryAllByRole('link')).toHaveLength(0);
         expect(hasMatch(ui, /£\s?0/)).toBe(false);
     });
@@ -456,8 +461,8 @@ describe('i18n', () => {
         setActiveTranslationLanguage('de');
         const ui = setup(state({ offers: [offer({ deliveryMinor: 399, totalMinor: 4998, impact: { kind: 'tight', remainingAfter: 12 } })] }));
         expect(hasMatch(ui, /^Knapp — es bleiben dir £12\.00$|^Knapp — es bleiben dir .*12/)).toBe(true);
-        expect(hasMatch(ui, /\+£3\.99 Lieferung/)).toBe(true);
-        expect(has(ui, 'Preis heute gefunden · Auf Lager')).toBe(true);
+        expect(hasMatch(ui, /mit £3\.99 Lieferung/)).toBe(true);
+        expect(has(ui, 'Preise heute gefunden')).toBe(true);
         expect(hasMatch(ui, /Within your|Leaves|delivery/)).toBe(false);
     });
 
@@ -466,7 +471,6 @@ describe('i18n', () => {
         const ui = setup(state());
         const raw = JSON.stringify(ui.toJSON());
         expect(raw).toContain('\u2066'); // LRI around each amount
-        expect(hasMatch(ui, /ضمن حدّك البالغ/)).toBe(true);
     });
 });
 
@@ -479,7 +483,7 @@ describe('a known delivery price on an incomplete total (a fee is unconfirmed)',
 
     it('shows no impact line and no limit chip, and says the total is not confirmed', () => {
         const ui = setup(state({ offers: [], unconfirmedDelivery: [partial()] }));
-        expect(has(ui, '+£3.99 delivery · Total not confirmed')).toBe(true);
+        expect(hasMatch(ui, /\+£3\.99 delivery · Total not confirmed/)).toBe(true);
         expect(hasMatch(ui, /Leaves|Tight|Save up first|Within your/)).toBe(false);
         expect(hasMatch(ui, /^Total £/)).toBe(false);
     });
@@ -530,5 +534,44 @@ describe('impact wording follows the verdict window, not payday', () => {
         const ui = setup(state({ offers: [offer({ impact: { kind: 'safe', remainingAfter: 20, scope: 'weekend' } })] }));
         expect(hasMatch(ui, /^Es bleiben dir .*20.* für das Wochenende$/)).toBe(true);
         expect(hasMatch(ui, /Leaves/)).toBe(false);
+    });
+});
+
+describe('the search in progress', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('moves through its stages, forward only, and says when it is slow', () => {
+        const ui = setup(state({ status: 'loading', offers: [] }));
+        expect(has(ui, 'Searching shops')).toBe(true);
+        act(() => { jest.advanceTimersByTime(2000); });
+        expect(has(ui, 'Reading prices and delivery')).toBe(true);
+        act(() => { jest.advanceTimersByTime(2200); });
+        expect(has(ui, 'Working out what each one leaves you')).toBe(true);
+        act(() => { jest.advanceTimersByTime(7800); });
+        expect(has(ui, 'Still looking. Some shops are slow.')).toBe(true);
+        expect(has(ui, 'Searching shops')).toBe(false);
+    });
+
+    it('names what it is looking for while it searches', () => {
+        const ui = setup(state({ status: 'loading', offers: [] }));
+        expect(has(ui, 'Wireless headphones · under £50 · New only')).toBe(true);
+    });
+
+    it('holds a very fast reply back so the search never flashes past', () => {
+        const props = { onOfferPress: jest.fn() };
+        const ui = render(<ShoppingResults {...props} shopping={state({ status: 'loading', offers: [] })} />);
+        ui.rerender(<ShoppingResults {...props} shopping={state()} />);
+        expect(ui.queryByTestId('shopping-searching')).toBeTruthy();
+        expect(ui.queryAllByRole('link')).toHaveLength(0);
+        act(() => { jest.advanceTimersByTime(900); });
+        expect(ui.queryByTestId('shopping-searching')).toBeNull();
+        expect(ui.getAllByRole('link')).toHaveLength(1);
+    });
+
+    it('a card opened after the search shows its results at once', () => {
+        const ui = render(<ShoppingResults onOfferPress={jest.fn()} shopping={state()} />);
+        expect(ui.queryByTestId('shopping-searching')).toBeNull();
+        expect(ui.getAllByRole('link')).toHaveLength(1);
     });
 });
