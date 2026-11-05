@@ -43,6 +43,7 @@ import { useVaultUnlocked } from './BiometricVault';
 import { accent, border, surface, text } from '../constants/designTokens';
 import { usePlanWeek } from '../hooks/usePlanWeek';
 import { Analytics } from '../lib/analytics';
+import { catchUpEnabled, recordExpenseSavedCheckIn, undoExpenseSavedCheckIn } from '../lib/catchUp';
 import { noteBusySurface } from '../lib/analyticsBus';
 import { requestComebackSheet } from '../lib/comebackSheetEvents';
 import { EXPENSE_LOGGED_EVENT, type ExpenseLoggedEvent } from '../lib/expenseLoggedEvents';
@@ -113,6 +114,9 @@ export function ExpenseLoggedToast() {
         const sub = DeviceEventEmitter.addListener(EXPENSE_LOGGED_EVENT, (event: ExpenseLoggedEvent) => {
             seq.current += 1;
             undoClaimed.current = false;
+            // Logging habit pilot (flag off = no-op): the durable save earns today's check-in credit, keyed by the
+            // transaction id. Fire-and-forget: a failed check-in write never touches the saved expense.
+            void recordExpenseSavedCheckIn(event.userId, event.id).catch(() => {});
             setLogged({ ...event, key: seq.current });
             setUndoing(false);
             opacity.setValue(0);
@@ -123,7 +127,7 @@ export function ExpenseLoggedToast() {
                 const amount = formatMoney(event.amount, event.currencySymbol);
                 AccessibilityInfo.announceForAccessibility(
                     event.allowanceRemaining === undefined
-                        ? tf('{amount} logged', { '{amount}': amount })
+                        ? (catchUpEnabled() ? t('Expense saved') : tf('{amount} logged', { '{amount}': amount }))
                         : allowanceToastTitle(amount, event.allowanceRemaining),
                 );
             } catch { /* best-effort */ }
@@ -195,6 +199,8 @@ export function ExpenseLoggedToast() {
             return;
         }
         undoExpenseLoggedForReview(userId);
+        // The credit the save earned goes with it (flag off = no-op; never affects the undo).
+        void undoExpenseSavedCheckIn(userId, id).catch(() => {});
         try { Analytics.transactionLogUndone({ entry }, { journey_id: journeyId }); } catch { /* best-effort */ }
         emitDashboardInvalidate('quick-expense-undo');
         // Taking back a free expense of the week (D26) within the server's refund window gives the slot back: read the
@@ -256,7 +262,8 @@ export function ExpenseLoggedToast() {
                         {/* A free expense of the week (D26) says how many are left; the longer line may take two. */}
                         <Text style={styles.title} translate={false} numberOfLines={logged.allowanceRemaining === undefined ? 1 : 2} testID="expense-logged-title">
                             {logged.allowanceRemaining === undefined
-                                ? tf('{amount} logged', { '{amount}': amountText })
+                                // Catch-up pilot: factual, no figure to misread as an allowance (the ring on Home carries the number).
+                                ? (catchUpEnabled() ? t('Expense saved') : tf('{amount} logged', { '{amount}': amountText }))
                                 : allowanceToastTitle(amountText, logged.allowanceRemaining)}
                         </Text>
                     </View>

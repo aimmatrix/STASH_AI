@@ -106,6 +106,12 @@ interface FeatureFlags {
      *  turns it on; ship it only with the free-Pro pilot on, or a new account
      *  meets a bot it can't open. */
     botOnboarding: boolean;
+    /** Logging habit pilot (docs/strategy/logging-habit-plan-2026-11-03.md): the
+     *  daily catch-up sheet, its Home row, "Nothing today" check-ins and the
+     *  spending-catch-up reminder copy. Off by default and not forced on in
+     *  __DEV__; a bundle built with STASH_LOGGING_CATCHUP=1 turns it on. Off =
+     *  every existing logging path behaves exactly as before. */
+    loggingCatchUp: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -123,6 +129,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     billsLine: false,
     billsLineFrom: null,
     botOnboarding: false,
+    loggingCatchUp: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -153,6 +160,7 @@ function resolve(): FeatureFlags {
         billsLine: typeof raw.billsLine === 'boolean' ? raw.billsLine : DEFAULT_FLAGS.billsLine,
         billsLineFrom: typeof raw.billsLineFrom === 'string' ? raw.billsLineFrom : DEFAULT_FLAGS.billsLineFrom,
         botOnboarding: typeof raw.botOnboarding === 'boolean' ? raw.botOnboarding : DEFAULT_FLAGS.botOnboarding,
+        loggingCatchUp: typeof raw.loggingCatchUp === 'boolean' ? raw.loggingCatchUp : DEFAULT_FLAGS.loggingCatchUp,
     };
 }
 
@@ -194,6 +202,11 @@ export function isSaltEdgeEnabled(): boolean {
 // The Open Banking master switch wins over the dev force-on.
 export function isPlaidEnabled(): boolean {
     return FLAGS.openBanking && (FLAGS.plaid || __DEV__);
+}
+
+/** Logging habit pilot surfaces (catch-up sheet, Home row, reminder copy). */
+export function isLoggingCatchUpEnabled(): boolean {
+    return FLAGS.loggingCatchUp;
 }
 
 export function getAllFlags(): Readonly<FeatureFlags> {

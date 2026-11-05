@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
-import { DeviceEventEmitter, TextInput as RNTextInput } from 'react-native';
+import { Alert, DeviceEventEmitter, TextInput as RNTextInput } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
@@ -1398,5 +1398,170 @@ describe('Quick Expense: the expense journey (analytics)', () => {
         await waitFor(() => expect(names()).toContain('expense_journey_ended'));
         expect(last('expense_journey_ended')).toMatchObject({ prefill_kind: 'whisper', category_choice: 'user' });
         expect(last('expense_journey_ended')!.corrected_fields).toBeUndefined();
+    });
+});
+
+/**
+ * Logging-habit gate (4 Nov 2026): a "Yesterday" purchase dated BEFORE the last balance check-in is already in the balance that
+ * check-in set, so it is filed as history (source statement_import, no wallet RPC) instead of taking the wallet down a second time.
+ * On the check-in's own day the person is asked once. Today's entries are always after the check-in and never ask.
+ */
+describe('QuickExpenseModal: old history vs the last balance check-in (logging-habit gate)', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    // An earlier describe in this file spies on AsyncStorage.getItem and leaves it returning undefined, so this block
+    // serves the one key it needs itself.
+    let storedCheckIn: string | null = null;
+    let getItemSpy: jest.SpyInstance;
+    beforeEach(() => {
+        storedCheckIn = null;
+        getItemSpy = jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async (key: string) =>
+            key === '@stashai:balance_checkin_last:u1' ? storedCheckIn : null);
+    });
+    afterEach(() => getItemSpy.mockRestore());
+    const checkInAgo = async (ms: number) => { storedCheckIn = new Date(Date.now() - ms).toISOString(); };
+    const mockSuccess = () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        const rpc = jest.fn(async () => ({ error: null }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = rpc;
+        return { insert, rpc };
+    };
+    const cleanupSupabase = () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        delete supabase.from;
+        delete supabase.rpc;
+    };
+    const pressSave = async () => {
+        await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+        await act(async () => { jest.advanceTimersByTime(5000); });
+    };
+    const fillYesterday = async () => {
+        await open();
+        fireEvent.changeText(amountInput(), '6');
+        fireEvent.changeText(nameInput(), 'Late toast');
+        fireEvent.press(screen.getByLabelText('Change day'));
+        fireEvent.press(screen.getByTestId('expense-day-yesterday'));
+    };
+    const walletCalls = (rpc: jest.Mock) => rpc.mock.calls.filter((c) => c[0] === 'adjust_wallet_balance');
+
+    it('Yesterday, check-in made TODAY (a day later): history, no wallet move', async () => {
+        const { insert, rpc } = mockSuccess();
+        try {
+            await checkInAgo(60_000);
+            await fillYesterday();
+            await pressSave();
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            expect(insert).toHaveBeenCalledWith(expect.objectContaining({ amount: -6, source: 'statement_import' }));
+            expect(walletCalls(rpc)).toHaveLength(0);
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('Yesterday, check-in two days ago: the purchase is after it, so the wallet moves as before and the row has no history source', async () => {
+        const { insert, rpc } = mockSuccess();
+        try {
+            await checkInAgo(2 * DAY);
+            await fillYesterday();
+            await pressSave();
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            const row = (insert.mock.calls as unknown as [Record<string, unknown>][])[0][0];
+            expect(row).not.toHaveProperty('source');
+            expect(walletCalls(rpc)).toEqual([['adjust_wallet_balance', { p_user_id: 'u1', p_delta: -6 }]]);
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('Yesterday, no check-in on record: unchanged (wallet moves)', async () => {
+        const { insert, rpc } = mockSuccess();
+        try {
+            await fillYesterday();
+            await pressSave();
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            expect(walletCalls(rpc)).toHaveLength(1);
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('Today\'s entry after a check-in made earlier today never asks and moves the wallet', async () => {
+        const { insert, rpc } = mockSuccess();
+        const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+        try {
+            await checkInAgo(60_000);
+            await open();
+            fireEvent.changeText(amountInput(), '4');
+            fireEvent.changeText(nameInput(), 'Coffee');
+            await pressSave();
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            expect(alert).not.toHaveBeenCalled();
+            expect(walletCalls(rpc)).toHaveLength(1);
+        } finally {
+            alert.mockRestore();
+            cleanupSupabase();
+        }
+    });
+
+    describe('on the check-in\'s own day (check-in made yesterday, purchase dated yesterday)', () => {
+        const run = async (button: 'Before' | 'After') => {
+            const { insert, rpc } = mockSuccess();
+            const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+            try {
+                await checkInAgo(DAY);
+                await fillYesterday();
+                await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+                await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+                // nothing is written until it is answered
+                expect(insert).not.toHaveBeenCalled();
+                expect(alert.mock.calls[0][0]).toBe('Was this before or after you updated your balance?');
+                const buttons = alert.mock.calls[0][2] as { text: string; onPress: () => void }[];
+                expect(buttons.map((b) => b.text)).toEqual(['Before', 'After']);
+                await act(async () => { buttons.find((b) => b.text === button)!.onPress(); });
+                await act(async () => { jest.advanceTimersByTime(5000); });
+                await waitFor(() => expect(insert).toHaveBeenCalled());
+                return { insert, rpc };
+            } finally {
+                alert.mockRestore();
+            }
+        };
+
+        it('"Before": filed as history, no wallet move', async () => {
+            try {
+                const { insert, rpc } = await run('Before');
+                expect(insert).toHaveBeenCalledWith(expect.objectContaining({ source: 'statement_import' }));
+                expect(walletCalls(rpc)).toHaveLength(0);
+            } finally {
+                cleanupSupabase();
+            }
+        });
+
+        it('"After": a normal expense, the wallet moves', async () => {
+            try {
+                const { insert, rpc } = await run('After');
+                expect((insert.mock.calls as unknown as [Record<string, unknown>][])[0][0]).not.toHaveProperty('source');
+                expect(walletCalls(rpc)).toHaveLength(1);
+            } finally {
+                cleanupSupabase();
+            }
+        });
+    });
+
+    it('offline: the decision is stamped on the queued row (source + skipWalletAdjust), so the replay cannot debit', async () => {
+        await checkInAgo(60_000);
+        await open();
+        mockIsOnline = false;
+        fireEvent.changeText(amountInput(), '7');
+        fireEvent.changeText(nameInput(), 'Market');
+        fireEvent.press(screen.getByLabelText('Change day'));
+        fireEvent.press(screen.getByTestId('expense-day-yesterday'));
+        await act(async () => {
+            fireEvent.press(screen.getByRole('button', { name: 'Save expense offline' }));
+            await Promise.resolve();
+            jest.advanceTimersByTime(2000);
+        });
+        await waitFor(() => expect(enqueue).toHaveBeenCalled());
+        expect((enqueue as jest.Mock).mock.calls[0][0]).toMatchObject({ source: 'statement_import', skipWalletAdjust: true });
     });
 });

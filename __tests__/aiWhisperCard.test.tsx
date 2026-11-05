@@ -84,10 +84,11 @@ const V2_REPLY = JSON.stringify({
     action: { kind: 'log_expense', label: 'Log Tesco', prefill: { amount: 12.5, description: 'Tesco', category: 'Food' } },
 });
 
-function renderCard(ref?: React.Ref<AIWhisperRef>) {
+function renderCard(ref?: React.Ref<AIWhisperRef>, extra: { quietLogNudge?: boolean } = {}) {
     return render(
         <AIWhisper
             ref={ref}
+            {...extra}
             safeToSpend={20}
             totalLocked={0}
             recentTransactions={[{ description: 'Tesco', amount: -12 }, { description: 'Bus', amount: -3 }]}
@@ -172,6 +173,20 @@ describe('whisper.v2 reply', () => {
         fireEvent.press(button);
         expect(requestQuickExpenseOpen).toHaveBeenCalledTimes(1);
         expect(takeQuickExpensePrefill()).toEqual({ amount: 12.5, description: 'Tesco', category: 'Food' });
+    });
+
+    it('after today\'s catch-up is done, a "log a spend" tip stays out of the way', async () => {
+        adviceMock.mockResolvedValue(V2_REPLY);
+        const quiet = renderCard(undefined, { quietLogNudge: true });
+        await waitFor(() => expect(adviceMock).toHaveBeenCalled());
+        await waitFor(() => expect(quiet.queryByText('Log Tesco')).toBeNull());
+        expect(quiet.queryByText(INSIGHT)).toBeNull();
+    });
+
+    it('after today\'s catch-up is done, a tip with no log button still shows', async () => {
+        adviceMock.mockResolvedValue(INSIGHT);
+        const plain = renderCard(undefined, { quietLogNudge: true });
+        expect(await plain.findByText(INSIGHT)).toBeTruthy();
     });
 
     it('shows a plain-text reply with no button', async () => {

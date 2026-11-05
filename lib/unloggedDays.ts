@@ -14,6 +14,20 @@
 // genuinely frugal day keeps its rollover. Runs are measured inside the window
 // [startDay, viewDay) only — nothing before the window is looked at.
 //
+// Owner decision 2026-11-04 (logging-habit plan, sections 11 and 12C): a day the
+// person explicitly declared "Nothing today" (no spending) is KNOWN, so no
+// spending is assumed for it. This is a correction, not a reward, and it is
+// confined to the exact declared date:
+//   - the baseline unlogged set is computed first with the rules above, from
+//     REAL spending only. A declaration is not a logged day, does not split a
+//     quiet run and is not a first-spend anchor;
+//   - THEN the declared dates are removed from that set (`declaredNoSpendDays`).
+//   Real logged spend on a declared date simply makes it a logged day (it was
+//   never in the set). Only dates inside [startDay, viewDay) matter: today and
+//   future declarations change nothing for today's view. Absent / empty input =
+//   exactly the behaviour before this decision. The result is a pure function of
+//   the input set, so undoing a declaration restores the baseline.
+//
 // Days are LOCAL calendar day numbers (utils/calendarDays.localDayNumber), so
 // the maths is immune to DST and to the reader's UTC offset.
 
@@ -41,6 +55,12 @@ export function unloggedDayNumbers(opts: {
     startDay: number;
     viewDay: number;
     forcedUnlogged?: Iterable<number> | null;
+    /**
+     * Local day numbers (utils/calendarDays.dayNumberFromKey of a 'YYYY-MM-DD'
+     * key) the person declared as no-spend days. Removed from the result AFTER
+     * the baseline (and `forcedUnlogged`) are applied. See the 2026-11-04 note.
+     */
+    declaredNoSpendDays?: ReadonlySet<number> | null;
 }): number[] {
     const { loggedDays, startDay, viewDay } = opts;
     if (!(viewDay > startDay)) return [];
@@ -73,6 +93,10 @@ export function unloggedDayNumbers(opts: {
         for (const d of opts.forcedUnlogged) {
             if (d >= startDay && d < viewDay && !loggedDays.has(d)) out.add(d);
         }
+    }
+    const declared = opts.declaredNoSpendDays;
+    if (declared && declared.size > 0) {
+        for (const d of declared) out.delete(d);
     }
     return [...out].sort((a, b) => a - b);
 }

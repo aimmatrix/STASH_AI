@@ -54,6 +54,8 @@ interface BudgetInsightCardProps {
     focused?: boolean;
     /** Hides the "Upgrade to Pro" line (the Pro banner is already showing). */
     hideUpgrade?: boolean;
+    /** Today's catch-up is done: a "log a spend" nudge would contradict it, so the card stays out of the way. */
+    quietLogNudge?: boolean;
 }
 
 /** The static line a brand-new user (no transactions) is shown. Also the text the
@@ -171,6 +173,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     onOpenBudgets,
     focused = false,
     hideUpgrade = false,
+    quietLogNudge = false,
 }, ref) {
     const [insight, setInsight] = useState<string | null>(null);
     // The one button a v2 reply can carry. Always cleared with the text it
@@ -719,6 +722,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             ) : null}
         </>
     );
+
+    // After "Nothing today" or a saved spend, "Nothing logged yet today… log it" says the opposite.
+    if (quietLogNudge && !loading && whisperAction?.kind === 'log_expense') return null;
 
     return (
         <View style={styles.container}>

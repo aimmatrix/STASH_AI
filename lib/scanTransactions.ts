@@ -472,7 +472,7 @@ export async function applyScannedTransactions(
     let alreadyCounted = 0;
     let lastError: string | null = null;
     const savedRows: SavedScanRow[] = [];
-    const advancedRows: { merchant: string; dateISO: string }[] = [];
+    const advancedRows: { merchant: string; dateISO: string; amount: number }[] = [];
     // Expense rows that persisted — fed to the round-up sweep below.
     const sweptExpenses: { amount: number; category: string }[] = [];
     // The statement is the user's own money: tag it with the wallet currency.
@@ -654,7 +654,8 @@ export async function applyScannedTransactions(
         noteProgress('inserted');
         handledIds?.add(row.id);
         savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
-        advancedRows.push({ merchant: row.merchant, dateISO: row.dateISO });
+        // An expense may pay a tracked bill (merchant + amount); a refund or income row never does.
+        if (isExpense) advancedRows.push({ merchant: row.merchant, dateISO: row.dateISO, amount: row.amount });
         if (isExpense && !history) sweptExpenses.push({ amount: row.amount, category: row.category });
         // Durable on the server now (the balance effect is reported apart, by
         // the journey's balance_update_failed); still before the wallet move.
@@ -701,9 +702,9 @@ export async function applyScannedTransactions(
         // Nudge next_billing_date forward for any merchant that matches a
         // tracked subscription — fire-and-forget. Skip merchants already handled
         // by the post-scan reconcile flow (they were set to the right cycle).
-        for (const { merchant, dateISO } of advancedRows) {
+        for (const { merchant, dateISO, amount } of advancedRows) {
             if (skipAdvanceMerchants?.has(merchant.trim().toLowerCase())) continue;
-            advanceSubscriptionIfMatch(userId, merchant, dateISO).catch(() => {});
+            advanceSubscriptionIfMatch(userId, merchant, dateISO, amount).catch(() => {});
         }
     }
 

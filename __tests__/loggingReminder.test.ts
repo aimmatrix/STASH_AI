@@ -35,6 +35,9 @@ jest.mock('../lib/notificationPermission', () => ({
     ...jest.requireActual('../lib/notificationPermission'),
     syncNotificationStateToProfile: jest.fn(async () => undefined),
 }));
+// The logging habit pilot is off here: this file pins the pre-pilot behaviour
+// (balance-check-in copy, data.v 3, always daily). __tests__/loggingReminderCatchUp.test.ts covers it on.
+jest.mock('../lib/featureFlags', () => ({ isLoggingCatchUpEnabled: jest.fn(() => false) }));
 // The newest balance check-in (server row or this device's record).
 const mockLastCheckIn = { value: null as string | null };
 jest.mock('../lib/balanceCheckIn', () => ({

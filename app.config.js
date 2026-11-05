@@ -129,6 +129,7 @@ module.exports = {
       // and sleeps on Today once Pro ends. OFF unless a build sets
       // STASH_BOT_ONBOARDING=1; pair it with the free-Pro pilot (accessPilot).
       botOnboarding: process.env['STASH_BOT_ONBOARDING'] === '1',
+      loggingCatchUp: process.env['STASH_LOGGING_CATCHUP'] === '1',
     },
   },
 };

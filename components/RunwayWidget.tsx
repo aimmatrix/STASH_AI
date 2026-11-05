@@ -27,12 +27,15 @@ import RunwayFinaleModal from './RunwayFinaleModal';
 import { useCurrency } from '../context/CurrencyContext';
 import { useTranslation } from '../context/LanguageContext';
 import { useIncomeMode } from '../hooks/useIncomeMode';
+import { useBalanceFreshness } from '../hooks/useBalanceFreshness';
 import { useRunway } from '../hooks/useRunway';
 import { Analytics } from '../lib/analytics';
+import { requestCatchUpOpen } from '../lib/catchUpEvents';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { fillTemplate, totalRunwayDays, type RunwayState } from '../lib/runway';
 import { accent, control, radius } from '../constants/designTokens';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { formatDayMonth } from '../lib/plan/planMath';
 
 // Same surface and row vocabulary as the dashboard wallet card
 // (components/BalanceHeader.tsx): #1F2937, r16, label-left / figure-right rows.
@@ -59,6 +62,9 @@ interface Props {
     focused?: boolean;
     /** Empty state only: shows an X in focused mode that calls this. */
     onDismiss?: () => void;
+    /** Home only (it hosts the catch-up sheet): one quiet "Balance checked {date}" line under an active card
+     *  when the balance is a week old or more (flag loggingCatchUp; plan 12D). Tapping opens the catch-up. */
+    freshnessLine?: boolean;
 }
 
 /** Bar colour tracks pace, not progress — green while the plan is holding. */
@@ -76,8 +82,9 @@ export default function RunwayWidget({
     refreshing = false,
     focused = false,
     onDismiss,
+    freshnessLine = false,
 }: Props) {
-    const { t } = useTranslation();
+    const { t, language } = useTranslation();
     const router = useRouter();
     const { currencyCode, conversionVersion } = useCurrency();
     const { incomeMode } = useIncomeMode();
@@ -85,6 +92,7 @@ export default function RunwayWidget({
     const [setupOpen, setSetupOpen] = useState(false);
 
     const { state, loading, pendingTopup, finale } = runway;
+    const balanceCheckedOn = useBalanceFreshness(userId, freshnessLine && !!state, refreshToken);
 
     useEffect(() => { onStateChange?.({ userId, state, error: runway.error, loading }); }, [onStateChange, userId, state, runway.error, loading]);
 
@@ -291,11 +299,16 @@ export default function RunwayWidget({
             tomorrow: money(state.tomorrowAllowance),
         });
         statusTone = 'warn';
-    } else if (!state.hasLoggedToday && state.spentToday === 0) {
+    } else if (!state.hasLoggedToday && state.spentToday === 0 && !state.declaredNoSpendToday) {
+        // A declared "Nothing today" is knowledge, not an unlogged day: it falls through to the normal day status.
         statusLine = t('runway_pace_unlogged');
     } else {
         statusLine = fillTemplate(t('runway_day_of'), { day: state.dayIndex, total: state.totalDays });
     }
+
+    const freshnessText = freshnessLine && balanceCheckedOn
+        ? fillTokens(translateUiString('Balance checked {date}'), { '{date}': formatDayMonth(toLocalDateKey(balanceCheckedOn), language) })
+        : null;
 
     return (
         <>
@@ -405,6 +418,21 @@ export default function RunwayWidget({
                 ) : null}
             </Pressable>
 
+            {/* Outside the card's own press target (a Pressable inside a Pressable races for the touch). */}
+            {freshnessText ? (
+                <Pressable
+                    ph-label="runway.balance-freshness"
+                    style={styles.freshness}
+                    onPress={() => requestCatchUpOpen({ entry: 'freshness_line' })}
+                    accessibilityRole="button"
+                    accessibilityHint={translateUiString('Opens a quick catch-up where you can update your balance')}
+                    testID="runway-balance-freshness"
+                >
+                    <Text style={styles.freshnessText} translate={false}>{freshnessText}</Text>
+                    <ChevronRight size={14} color={COLORS.textMuted} strokeWidth={2} />
+                </Pressable>
+            ) : null}
+
             <RunwaySetupSheet
                 visible={setupOpen}
                 onClose={() => setSetupOpen(false)}
@@ -415,7 +443,29 @@ export default function RunwayWidget({
     );
 }
 
+/** 'YYYY-MM-DD' from a Date's LOCAL parts (toISOString is UTC and wrong around midnight). */
+function toLocalDateKey(d: Date): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 const styles = StyleSheet.create({
+    // Pulled up into the card's 20px bottom margin so the line reads as part of the card, not a new block.
+    freshness: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        minHeight: 44,
+        marginTop: -14,
+        marginBottom: 12,
+        paddingHorizontal: 4,
+    },
+    freshnessText: {
+        flexShrink: 1,
+        color: COLORS.textMuted,
+        fontSize: 13,
+        lineHeight: 18,
+        fontFamily: 'Inter_400Regular',
+    },
     // No side margin: the dashboard's scroll content already pads by 20, and
     // the wallet card and goal card above/below run edge to edge inside it.
     card: {

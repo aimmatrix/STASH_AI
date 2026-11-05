@@ -13,7 +13,7 @@ import type { LoggingReminderSource } from './loggingReminder';
 import type { CheckInSource } from './balanceCheckIn';
 import type { MERCHANT_NUDGE_INTENT_ID } from './insightActions';
 import { noteAnalyticsEvent } from './analyticsBus';
-import { LEGACY_EVENTS, isCanonicalEvent, validateCanonical, type CanonicalEventName } from './analyticsCatalogue';
+import { LEGACY_EVENTS, isCanonicalEvent, validateCanonical, type CanonicalEventName, type CATCH_UP_ENTRIES, type CATCH_UP_KINDS, type CATCH_UP_METHODS } from './analyticsCatalogue';
 import type { IdentityResetCause } from './analyticsContext';
 import { featureForScreen, featureProps, screenFeatureProps } from './analyticsFeatures';
 import {
@@ -1273,6 +1273,14 @@ export const Analytics = {
     }),
   balanceCheckInLabelled: (props: { category: string }) =>
     track('balance_checkin_labelled', props),
+  // Logging habit pilot (loggingCatchUp flag): the daily catch-up sheet. Enums only, never an amount, merchant or date.
+  catchUpShown: (props: { entry: (typeof CATCH_UP_ENTRIES)[number] }) =>
+    track('catch_up_shown', { opened_from: props.entry }),
+  catchUpMethodSelected: (props: { method: (typeof CATCH_UP_METHODS)[number] }) =>
+    track('catch_up_method_selected', { action: props.method }),
+  catchUpCompleted: (props: { kind: (typeof CATCH_UP_KINDS)[number]; sync: 'local' | 'synced' }) =>
+    track('catch_up_completed', props),
+  catchUpUndone: (props: { kind: 'no_spend' | 'up_to_date' }) => track('catch_up_undone', props),
   // Friend requests (2026-09-28). The Home card is on trial: `source` says
   // where a request was answered, so we can see whether the card earns its
   // place (scripts/metrics/friend_request_home_card.sql has the decision rule).

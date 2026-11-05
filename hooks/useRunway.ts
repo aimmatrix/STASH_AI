@@ -1,5 +1,6 @@
 import { fetchBillSchedule } from '../lib/billScheduleStore';
 import { reserveBills, type BillSchedule } from '../lib/billReserves';
+import { catchUpEnabled, dayKeyOf, loadDeclaredNoSpendDayNumbers, subscribeCheckInChanges } from '../lib/catchUp';
 // hooks/useRunway.ts
 //
 // Binds the pure runway math (lib/runway.ts) to the user's data. One hook, used
@@ -100,6 +101,8 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [schedule, setSchedule] = useState<BillSchedule | null>(null);
+    // Days declared "Nothing today" (flag loggingCatchUp; undefined = none, and always undefined with the flag off).
+    const [declaredDays, setDeclaredDays] = useState<ReadonlySet<number> | undefined>(undefined);
 
     // Guards a slow load from applying over a newer one (userId change, refresh).
     const genRef = useRef(0);
@@ -157,7 +160,9 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
             if (gen !== genRef.current) return;
 
             const now = new Date();
-            const computed = computeRunwayState({ runway: active, transactions: txns, now, billReserve: reserveBills(bills, active.currency, parseRunwayDate(active.end_date)!, now, txns) });
+            const declared = await loadDeclaredNoSpendDayNumbers(userId, dayKeyOf(start), now);
+            if (gen !== genRef.current) return;
+            const computed = computeRunwayState({ runway: active, transactions: txns, now, declaredNoSpendDays: declared, billReserve: reserveBills(bills, active.currency, parseRunwayDate(active.end_date)!, now, txns) });
 
             // Lazy end-of-runway resolution — the end date may have passed while
             // the app was closed, so this is the only place it can happen.
@@ -192,6 +197,7 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
             }
 
             setSchedule(bills);
+            setDeclaredDays(declared);
             setError(null);
             setRunway(active);
             setTransactions(txns);
@@ -205,15 +211,29 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     }, [userId]);
 
     useEffect(() => {
-        setRunway(null); setTransactions(EMPTY_TXNS); setSchedule(null); setError(null); setLoading(true);
+        setRunway(null); setTransactions(EMPTY_TXNS); setSchedule(null); setDeclaredDays(undefined); setError(null); setLoading(true);
         void load();
     }, [load]);
 
     const state = useMemo(
-        () => (runway && schedule && !error ? computeRunwayState({ runway, transactions,
+        () => (runway && schedule && !error ? computeRunwayState({ runway, transactions, declaredNoSpendDays: declaredDays,
             billReserve: reserveBills(schedule, runway.currency, parseRunwayDate(runway.end_date)!, new Date(), transactions) }) : null),
-        [runway, transactions, schedule, error],
+        [runway, transactions, schedule, error, declaredDays],
     );
+
+    // A "Nothing today" (or its Undo) changes the declared days without touching the runway rows:
+    // re-read just those, so the card updates at once. Flag off: never subscribes.
+    useEffect(() => {
+        if (!catchUpEnabled() || !userId || !runway) return;
+        let alive = true;
+        const reread = async () => {
+            const startDay = dayKeyOf(transactionWindowStart(runway) ?? new Date());
+            const next = await loadDeclaredNoSpendDayNumbers(userId, startDay);
+            if (alive) setDeclaredDays(next);
+        };
+        const off = subscribeCheckInChanges(userId, () => { void reread(); });
+        return () => { alive = false; off(); };
+    }, [userId, runway]);
 
     const pendingTopup = useMemo(() => {
         if (!runway || runway.status !== 'active') return null;

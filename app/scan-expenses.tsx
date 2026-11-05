@@ -324,19 +324,21 @@ export default function ScanExpensesScreen() {
     // Opened from the statement screen's "Just adding transactions?" link: its
     // own "Analyse statement" link goes back there instead of stacking another.
     const fromStatement = from === 'statement';
-    // The vNext first-use task (Home's first-use card or pill): rows already in
-    // the balance the plan started from are saved as history, never taken off
-    // twice (lib/plan/firstUseScan.ts). Every other entry saves as it always has.
+    // The vNext first-use task (Home's first-use card or pill) keeps its own wording and
+    // first-action record. The balance anchor itself applies to EVERY scan (4 Nov 2026,
+    // logging-habit gate): rows already in the balance the person last stated (plan balance
+    // or a balance check-in) are saved as history, never taken off twice
+    // (lib/plan/firstUseScan.ts). With no anchor at all a scan saves as it always has.
     const firstUse = from === 'first_use';
     const [anchor, setAnchor] = useState<BalanceAnchor | null>(null);
     /** Until the anchor is known, nothing saves: a row could be taken off twice. Bounded (ANCHOR_READ_DEADLINE_MS). */
-    const [anchorLoading, setAnchorLoading] = useState(firstUse);
+    const [anchorLoading, setAnchorLoading] = useState(true);
     /** Bumped by "Scan more": a balance match in between re-anchors the next batch. */
     const [anchorToken, setAnchorToken] = useState(0);
     /** The anchor-day question: were those rows already in the balance? null = unanswered. */
     const [sameDayIncluded, setSameDayIncluded] = useState<boolean | null>(null);
     useEffect(() => {
-        if (!firstUse || !user?.id) { setAnchorLoading(false); return; }
+        if (!user?.id) { setAnchorLoading(false); return; }
         let alive = true;
         setAnchorLoading(true);
         void loadBalanceAnchor(user.id).then((found) => {
@@ -345,7 +347,7 @@ export default function ScanExpensesScreen() {
             setAnchorLoading(false);
         });
         return () => { alive = false; };
-    }, [firstUse, user?.id, anchorToken]);
+    }, [user?.id, anchorToken]);
     const leavingRef = useRef(false);
     // The count shown is the SERVER's (access.freeLeft): a scan response carries
     // `free_scan` and the hook takes it as is, so a refund, a charged failure or
@@ -778,11 +780,15 @@ export default function ScanExpensesScreen() {
     }, []);
 
     const includedRows = useMemo(() => rows.filter((r) => r.included), [rows]);
-    // First-use mode: where each included row sits against the balance anchor.
-    const anchorSplit = useMemo(() => (firstUse && anchor ? splitByAnchor(includedRows, anchor.day) : null), [firstUse, anchor, includedRows]);
+    // Where each included row sits against the balance anchor. A row paid from a card or account is
+    // not the wallet the anchor describes, so outside first use only wallet rows are placed by it.
+    const anchorSplit = useMemo(
+        () => (anchor ? splitByAnchor(firstUse ? includedRows : includedRows.filter((r) => !r.bankAccountId), anchor.day) : null),
+        [firstUse, anchor, includedRows],
+    );
     const countedIds = anchorSplit ? alreadyCountedIds(anchorSplit, sameDayIncluded) : null;
     /** The anchor-day question is open (or the anchor is still loading): nothing may be saved yet. */
-    const anchorQuestionOpen = (firstUse && anchorLoading) || (!!anchorSplit && anchorSplit.sameDay.length > 0 && sameDayIncluded === null);
+    const anchorQuestionOpen = anchorLoading || (!!anchorSplit && anchorSplit.sameDay.length > 0 && sameDayIncluded === null);
     const countedIdsRef = useRef<Set<string> | null>(null);
     countedIdsRef.current = countedIds;
 
@@ -843,6 +849,20 @@ export default function ScanExpensesScreen() {
                 },
             );
             setResult(applied);
+            // Catch-up pilot: a reviewed scan is a check-in fact. Fire-and-forget; whatever happens
+            // here must never touch the rows that were just saved.
+            if (applied.inserted + applied.queued > 0) {
+                try {
+                    // Required lazily: featureFlags reads expo-constants, which the scanner's other suites run without.
+                    /* eslint-disable @typescript-eslint/no-require-imports */
+                    const { isLoggingCatchUpEnabled } = require('../lib/featureFlags') as typeof import('../lib/featureFlags');
+                    if (isLoggingCatchUpEnabled()) {
+                        const { recordCheckIn } = require('../lib/checkIns') as typeof import('../lib/checkIns');
+                        void recordCheckIn({ userId: user.id, kind: 'scan_reviewed' }).catch(() => {});
+                    }
+                    /* eslint-enable @typescript-eslint/no-require-imports */
+                } catch { /* best effort: never affects the saved rows */ }
+            }
             // First value and a meaningful return for the free-Pro pilot (EXPERIMENT.md): rows really saved.
             if (applied.inserted + applied.queued > 0) noteSavedWork(user.id, { path: 'scan', action: 'scan_saved' });
             if (firstUse && applied.inserted + applied.queued > 0) {
@@ -1019,12 +1039,10 @@ export default function ScanExpensesScreen() {
         setMatchError(null);
         setHandledMerchants([]);
         setInsertedIds(new Set());
-        // First use: the next batch is placed against a fresh anchor (a balance
+        // The next batch is placed against a fresh anchor (a balance
         // match just now re-anchors it) and gets its own anchor-day question.
-        if (firstUse) {
-            setSameDayIncluded(null);
-            setAnchorToken((n) => n + 1);
-        }
+        setSameDayIncluded(null);
+        setAnchorToken((n) => n + 1);
         setStep('pick');
         // Analytics: "Scan more" is a new task (the last journey ended at the done step).
         journeyRef.current?.end();
@@ -1032,7 +1050,7 @@ export default function ScanExpensesScreen() {
         originalsRef.current = new Map();
         noteExpenseEntryPoint('scan_again');
         journeyRef.current = startScannerJourney();
-    }, [startScannerJourney, firstUse]);
+    }, [startScannerJourney]);
 
     // One tap sets Stash's balance to the bank's, through the same check-in as
     // the Home balance sheet. Throws nothing: a failure leaves the card up with
@@ -1108,7 +1126,9 @@ export default function ScanExpensesScreen() {
     const matchOfferVisible = balanceMatch.kind === 'offer' && !matchDismissed && !matchDone;
     const money = (n: number) => `${n < 0 ? '−' : ''}${currencySymbol}${Math.abs(n).toFixed(2)}`;
     // First-use mode: what this save did to the balance (only when it saved anything).
-    const firstUseDone = firstUse && result && !result.walletUpdateFailed ? firstUseOutcome(result) : null;
+    // Outside first use the line only appears when history was involved (a plain save reads as it always did).
+    const savedOutcome = result && !result.walletUpdateFailed ? firstUseOutcome(result) : null;
+    const firstUseDone = savedOutcome && (firstUse || savedOutcome.kind !== 'new_only') ? savedOutcome : null;
     const balanceAfterLabel = result?.walletBalanceAfter !== null && result?.walletBalanceAfter !== undefined
         ? money(result.walletBalanceAfter) : translateUiString('unchanged');
 
@@ -1557,7 +1577,7 @@ export default function ScanExpensesScreen() {
 
                         {/* Sticky footer CTA */}
                         <View style={styles.footer}>
-                            {firstUse && anchorLoading ? (
+                            {anchorLoading ? (
                                 <Text style={styles.footerHint}>Checking which of these are already in your balance…</Text>
                             ) : anchorQuestionOpen ? (
                                 <Text style={styles.footerHint}>Answer the question above to save.</Text>

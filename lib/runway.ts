@@ -420,6 +420,14 @@ export interface RunwayStateInput {
     /** Any transaction set covering at least [start_date, now]. Filtered here. */
     transactions?: RunwayTxn[] | null;
     billReserve?: { reserved: number; paidToday: number };
+    /**
+     * Local day numbers (utils/calendarDays.dayNumberFromKey of 'YYYY-MM-DD') the
+     * person declared "Nothing today" for. No spending is assumed for those PAST
+     * days (owner decision 2026-11-04, lib/unloggedDays.ts); omitted/empty =
+     * identical output. Today's declaration only sets `declaredNoSpendToday`
+     * and stops tomorrow's projection assuming today.
+     */
+    declaredNoSpendDays?: ReadonlySet<number> | null;
     /** Pass explicitly in tests for determinism. */
     now?: Date;
 }
@@ -479,6 +487,12 @@ export interface RunwayState {
      * "log what you spent" instead of congratulating them for being ahead.
      */
     hasLoggedToday: boolean;
+    /**
+     * true when today is in `declaredNoSpendDays` AND no spend is logged today.
+     * Separate from `hasLoggedToday` (whose meaning is unchanged: spending
+     * logged) so the UI can tell "declared nothing" from "not logged yet".
+     */
+    declaredNoSpendToday: boolean;
 }
 
 /**
@@ -500,6 +514,10 @@ export interface RunwayState {
  * (pool − steady × elapsed) ÷ daysLeft = pool ÷ totalDays — flat every day. Top-ups
  * are part of `available`, so a mid-stretch top-up spreads over the WHOLE stretch
  * rather than only the days left (conservative; the start amount stays immutable).
+ * Declared no-spend days (2026-11-04) are exempt, and ONLY that date: quiet runs are
+ * detected and priced from real spending exactly as before (below, `assumed`), then
+ * each exempt day's own price is taken off its run. The other days of the run keep
+ * the price they would have had, so a declaration never reprices its neighbours.
  * Returns the assumption for today's view and for tomorrow's (today becomes a past
  * day). Both 0 once the runway has ended.
  */
@@ -514,6 +532,7 @@ function runwayUnloggedAssumption(o: {
     spentToday: number;
     reservedForBills: number;
     paidToday: number;
+    declaredNoSpendDays?: ReadonlySet<number> | null;
 }): { assumedToday: number; assumedTomorrow: number } {
     const none = { assumedToday: 0, assumedTomorrow: 0 };
     const start = transactionWindowStart(o.runway);
@@ -543,8 +562,16 @@ function runwayUnloggedAssumption(o: {
         if (amount >= eps) loggedDays.add(dayNum);
     }
 
+    // Baseline from real spending only (declarations are neither logged days nor
+    // anchors); the exempt days are the declared ones inside that baseline, which is
+    // exactly what unloggedDayNumbers' `declaredNoSpendDays` removes.
+    const declared = o.declaredNoSpendDays;
     const unloggedNow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum });
     const unloggedTomorrow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum + 1 });
+    const exemptIn = (baseline: number[]): Set<number> =>
+        new Set(declared && declared.size > 0 ? baseline.filter(d => declared.has(d)) : []);
+    const exemptNow = exemptIn(unloggedNow);
+    const exemptTomorrow = exemptIn(unloggedTomorrow);
 
     const spentBefore = Math.max(0, o.spent - o.spentToday);
     const billsPostedNow = Math.max(0, spentBefore - userLoggedPast) + Math.max(0, o.paidToday);
@@ -560,7 +587,11 @@ function runwayUnloggedAssumption(o: {
     // days) is priced at min(steady, spendable at the run's start ÷ days left
     // from it), with earlier runs' assumed spend already taken off. A pot that is
     // on or behind pace keeps the steady figure, so nothing else moves.
-    const assumed = (billsPosted: number, unloggedDays: number[]): number => {
+    // `exempt` (declared no-spend days, a subset of unloggedDays) are still part of
+    // the BASELINE runs here, so every run is priced and chained exactly as it was
+    // before the declaration; the exempt day's share is only subtracted from what is
+    // returned. (Splitting the run at the exempt day would reprice the days after it.)
+    const assumed = (billsPosted: number, unloggedDays: number[], exempt: ReadonlySet<number>): number => {
         if (unloggedDays.length === 0) return 0;
         const pace = steady(billsPosted);
         const pool = Math.max(0, o.available - o.reservedForBills - billsPosted);
@@ -574,6 +605,7 @@ function runwayUnloggedAssumption(o: {
             return sum;
         };
         let total = 0;
+        let exemptTotal = 0;
         let i = 0;
         while (i < unloggedDays.length) {
             let j = i;
@@ -582,15 +614,17 @@ function runwayUnloggedAssumption(o: {
             const runLength = j - i + 1;
             const daysLeftAtStart = Math.max(1, o.totalDays - (runStart - startNum));
             const leftAtStart = Math.max(0, pool - loggedBefore(runStart) - total);
-            total += Math.min(pace, leftAtStart / daysLeftAtStart) * runLength;
+            const rate = Math.min(pace, leftAtStart / daysLeftAtStart);
+            total += rate * runLength;
+            for (let k = i; k <= j; k++) if (exempt.has(unloggedDays[k])) exemptTotal += rate;
             i = j + 1;
         }
-        return total;
+        return total - exemptTotal;
     };
 
     return {
-        assumedToday: assumed(billsPostedNow, unloggedNow),
-        assumedTomorrow: assumed(billsPostedTomorrow, unloggedTomorrow),
+        assumedToday: assumed(billsPostedNow, unloggedNow, exemptNow),
+        assumedTomorrow: assumed(billsPostedTomorrow, unloggedTomorrow, exemptTomorrow),
     };
 }
 
@@ -622,6 +656,7 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
     const unlogged = runwayUnloggedAssumption({
         runway, txns, now, currency, totalDays, available, spent, spentToday,
         reservedForBills, paidToday: input.billReserve?.paidToday ?? 0,
+        declaredNoSpendDays: input.declaredNoSpendDays,
     });
     const dailyAllowance = dailySafeToSpend(startOfDayRemaining - unlogged.assumedToday, daysLeft, currency);
     const todaySafeToSpend = Math.max(0, roundMoney(dailyAllowance - everydaySpentToday, currency));
@@ -640,6 +675,7 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
 
     const isExpired = isRunwayExpired(runway, now);
     const isBust = remaining <= 0;
+    const hasLoggedToday = hasSpendLoggedToday(txns, runway, now);
 
     return {
         runway,
@@ -663,7 +699,9 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
         isBust,
         isExpired,
         pendingOutcome: isExpired ? resolveOutcome(remaining) : null,
-        hasLoggedToday: hasSpendLoggedToday(txns, runway, now),
+        hasLoggedToday,
+        declaredNoSpendToday: !hasLoggedToday
+            && !!input.declaredNoSpendDays?.has(localDayNumber(startOfLocalDay(now))),
     };
 }
 

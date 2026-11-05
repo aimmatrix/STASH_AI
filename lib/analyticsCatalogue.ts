@@ -314,6 +314,13 @@ export const LOG_SHEET_ENTRIES = [
 /** lib/balanceCheckIn.ts `CheckInSource`: `balance_checkin_*`'s own meaning of `source`. */
 export const CHECK_IN_SOURCES = ['plan_card', 'reminder', 'link', 'home_balance', 'accounts', 'scan'] as const;
 
+/** Where the daily catch-up sheet was opened from (lib/catchUpEvents.ts CatchUpEntry). */
+export const CATCH_UP_ENTRIES = ['home_row', 'reminder', 'freshness_line', 'deep_link'] as const;
+/** What the person chose inside the catch-up sheet (closed words only; never an amount, merchant or date). */
+export const CATCH_UP_METHODS = ['scan', 'type', 'nothing_today', 'all_added', 'balance'] as const;
+/** lib/checkIns.ts CheckInKind minus balance_checked (a balance observation is not a catch-up). */
+export const CATCH_UP_KINDS = ['no_spend', 'expense_saved', 'scan_reviewed', 'import_reviewed', 'up_to_date'] as const;
+
 export const FEEDBACK_JOURNEYS = ['expense_log', 'account'] as const;
 export type FeedbackJourney = (typeof FEEDBACK_JOURNEYS)[number];
 export const FEEDBACK_QUESTIONS = ['intent', 'discovery'] as const;
@@ -673,6 +680,54 @@ export const CANONICAL_EVENTS = {
     props: {
       source: { t: 'enum', values: CHECK_IN_SOURCES, req: true },
       error_code: { t: 'enum', values: ERROR_CODES, req: true },
+    },
+  },
+  // ── Logging habit pilot (docs/strategy/logging-habit-plan-2026-11-03.md; flag loggingCatchUp) ──
+  catch_up_shown: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q2', 'Q3'],
+    decision: 'Which entry (Home row, reminder, freshness line, link) brings people to the catch-up',
+    fires_on: 'The daily catch-up sheet was shown (loggingCatchUp flag on only).',
+    props: {
+      opened_from: { t: 'enum', values: CATCH_UP_ENTRIES, req: true },
+    },
+  },
+  catch_up_method_selected: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q2', 'Q4'],
+    decision: 'Whether scanning leads, and how often people reach for typing, Nothing today or the balance instead',
+    fires_on: 'An action in the catch-up sheet was tapped (scan, type a spend, Nothing today, All spending added, Update balance).',
+    props: {
+      action: { t: 'enum', values: CATCH_UP_METHODS, req: true },
+    },
+  },
+  catch_up_completed: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q3', 'Q5'],
+    decision: 'Useful returns by kind; whether declared no-spend days are used and reach the server',
+    fires_on:
+      'A qualifying check-in was recorded from the catch-up sheet (Nothing today or All spending added). ' +
+      'sync is local until the server insert landed.',
+    props: {
+      kind: { t: 'enum', values: CATCH_UP_KINDS, req: true },
+      sync: { t: 'enum', values: ['local', 'synced'], req: true },
+    },
+  },
+  catch_up_undone: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4'],
+    decision: 'Whether Nothing today is tapped by mistake (Undo rate)',
+    fires_on: 'Undo was tapped on a completed catch-up.',
+    props: {
+      kind: { t: 'enum', values: ['no_spend', 'up_to_date'], req: true },
     },
   },
   identity_reset: {

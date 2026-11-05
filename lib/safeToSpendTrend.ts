@@ -53,6 +53,13 @@
 // not assumed any of it — an arrow that says "down" purely because a threshold
 // was crossed. Yesterday is therefore derived with TODAY's unlogged days forced
 // in (forceUnloggedDays), so both sides assume the same days.
+//
+// Declared no-spend days (2026-11-04): `inputs.declaredNoSpendDays` rides along
+// in the spread below, so yesterday's derivation uses the SAME declared set as
+// today's. unloggedDayNumbers removes declared dates after forcing, so a forced
+// day can never bring an exempt date back, and today's own list (the source of
+// the forced days) already excludes them. Both sides stay like-for-like and the
+// exemption is never shown as a change of its own.
 
 import { localDayNumber } from '../utils/calendarDays';
 import { lastWeekResult, weekWindow, type LastWeekResult } from './weeklySafeToSpend';

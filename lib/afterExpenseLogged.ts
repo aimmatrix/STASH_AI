@@ -1,4 +1,5 @@
 import { Analytics, markActivatedOnce, type ExpenseLegacyExtras } from './analytics';
+import { recordExpenseSavedCheckIn } from './catchUp';
 import { safeEmit } from './analyticsPolicy';
 import { bumpLoggingStreak } from './loggingStreak';
 import { cacheCategory } from './merchantCategoryCache';
@@ -86,6 +87,8 @@ export function afterExpenseLogged(
     quietly(() => claimReferrerRewardOnce());
     quietly(() => evaluateTransactionForSolon(expense.id));
     quietly(() => cancelDailyCheckInReminder());
+    // Logging habit pilot (flag off = no-op): the durable save earns today's check-in credit, keyed by the transaction id.
+    quietly(() => recordExpenseSavedCheckIn(userId, expense.id));
     // 10th logged expense = a happy moment worth a review ask (delayed past the Undo toast).
     quietly(() => noteExpenseLoggedForReview(userId));
 }

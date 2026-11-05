@@ -224,7 +224,8 @@ import {
 import { shouldUseStretchMode } from '../utils/paydayLogic';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
-import { billingDateMatches, merchantsMatchReconcile } from './subscriptionReconcile';
+import { absorbTolerance, billingDateMatches, merchantsMatchReconcile, pickSettlingCharge } from './subscriptionReconcile';
+import { seedSpentCharges } from './billSettlements';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { calendarDaysBetween, dayNumberFromKey, localDayNumber } from '../utils/calendarDays';
 import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
@@ -412,6 +413,14 @@ export interface SafeToSpendInputs {
      * compares like-for-like (a 3rd quiet day must not move it by itself).
      */
     forceUnloggedDays?: number[] | null;
+    /**
+     * Local day numbers (utils/calendarDays.dayNumberFromKey) the person declared
+     * "Nothing today" for. No spending is assumed for these PAST days (owner
+     * decision 2026-11-04, lib/unloggedDays.ts): a correction on that exact date,
+     * not a reward. Omitted / empty = identical output. Today's own declaration
+     * changes nothing today; it only stops tomorrow's view assuming today.
+     */
+    declaredNoSpendDays?: ReadonlySet<number> | null;
     /**
      * Days the user planned to spend MORE (or less) than usual — home-currency,
      * ACTIVE big days only (the loaders filter; lib/spendPlans.ts plannedDaysFromRows).
@@ -620,13 +629,6 @@ export function halfMinorUnit(homeCurrency?: string | null): number {
     return 0.5 / (homeCurrency ? currencyMinorUnitFactor(homeCurrency) : 100);
 }
 
-/** A charge above its subscription's tracked amount by no more than this is
- *  still that subscription's charge (a £10.00 debit against a tracked £9.99, a
- *  price rise, FX rounding): max(1 currency unit, 10% of the subscription). */
-function absorbTolerance(subAmount: number): number {
-    return Math.max(1, 0.1 * subAmount);
-}
-
 const KNOWN_CYCLES: ReadonlySet<string> = new Set(['weekly', 'biweekly', 'monthly', 'yearly']);
 
 /**
@@ -668,10 +670,27 @@ function listUpcomingBills(
     settledToday?: ReadonlySet<SafeToSpendSubscription>,
     /** Pot per subscriptionCommitmentId (CommitmentInventory.subscriptionFunding). */
     potLinks?: Readonly<Record<string, string>>,
+    /**
+     * Posted spend (home currency, up to today). An occurrence a posted charge
+     * already PAID is not reserved again, whichever day the charge was dated: same
+     * merchant, the bill's amount, on or after half a cycle before the due date
+     * (lib/subscriptionReconcile.ts chargeSettlesOccurrence). Without it a bill paid
+     * three or more days early, or on an earlier day than today, was both spend and
+     * still held back (logging-habit gate, 4 Nov 2026). One charge pays one occurrence.
+     */
+    postedCharges?: readonly SafeToSpendTxn[],
+    /**
+     * The subset of settledToday whose matched charge is our own biller's row. The biller always advances the date, so
+     * that charge pays the occurrence it was billed for, never one still ahead (a catch-up charge stamped on a late
+     * open day must not release the next bill): it only releases an occurrence that is due today or already past.
+     */
+    billerSettled?: ReadonlySet<SafeToSpendSubscription>,
 ): FundableBill[] {
     if (!subscriptions?.length || untilExclusive <= from) return [];
 
     const items: FundableBill[] = [];
+    // Charges an earlier advance already used to settle an occurrence (lib/billSettlements.ts) never settle another.
+    const usedCharges = postedCharges?.length ? seedSpentCharges(postedCharges, settleView) : new Set<SafeToSpendTxn>();
     for (let index = 0; index < subscriptions.length; index++) {
         const sub = subscriptions[index];
         if (sub.is_active === false || sub.is_sample === true) continue;
@@ -702,10 +721,24 @@ function listUpcomingBills(
         // next_billing_date far in the past (weekly sub untouched for a year).
         let counted = 0;
         let settledSkipAvailable = settledToday?.has(sub) === true;
+        // BNPL plans keep their own installment bookkeeping; a by-hand payment is not matched to one here.
+        const settleBill = postedCharges?.length && sub.is_bnpl !== true
+            ? { merchant: String(sub.merchant ?? ''), amount, cycle, billing_day: billingDay }
+            : null;
         for (let guard = 0; due < untilExclusive && counted < installmentsLeft && guard < 120; guard++) {
+            // Every occurrence is looked at in order, overdue ones too, so one charge
+            // is spent on the EARLIEST occurrence it can pay and never on the next.
+            const paidBy = settleBill && sub.merchant
+                ? pickSettlingCharge(settleBill, due, postedCharges as readonly SafeToSpendTxn[], usedCharges, settleView)
+                : null;
+            if (paidBy) usedCharges.add(paidBy);
             if (due >= from) {
-                if (settledSkipAvailable && calendarDaysBetween(from, due) <= SETTLED_TODAY_TOLERANCE_DAYS) {
+                if (settledSkipAvailable && calendarDaysBetween(from, due) <= SETTLED_TODAY_TOLERANCE_DAYS
+                    && (!billerSettled?.has(sub) || due.getTime() <= from.getTime())) {
                     // Paid today, row not advanced yet: this occurrence is already spend.
+                    counted++;
+                } else if (paidBy) {
+                    // Paid earlier by a posted charge, row not advanced: already spend, not a bill to come.
                     counted++;
                 } else {
                     items.push({ name: String(sub.merchant ?? '').trim(), amount, funded: 0, due: localDateISO(due), potId });
@@ -717,6 +750,16 @@ function listUpcomingBills(
         }
     }
     return items;
+}
+
+/** A posted spend row as the bill-settle rule reads it; null when it is not a usable expense. */
+function settleView(t: SafeToSpendTxn): { merchant: string; amount: number; at: Date } | null {
+    const amount = Number(t.amount);
+    if (!t.merchant || !Number.isFinite(amount) || amount >= 0) return null;
+    // The biller's own rows are matched by their marker (settledToday) and always advance the date themselves.
+    if (AUTO_BILLED_MARKER.test(t.description ?? '')) return null;
+    const at = t.created_at instanceof Date ? t.created_at : new Date(t.created_at);
+    return Number.isNaN(at.getTime()) ? null : { merchant: t.merchant, amount: -amount, at };
 }
 
 /** A bill occurrence before its pot is applied (lib/commitmentInventory.ts allocatePotFunding). */
@@ -734,10 +777,12 @@ function listWindowBills(
     from: Date,
     untilExclusive: Date,
     settledToday: ReadonlySet<SafeToSpendSubscription>,
+    postedCharges: readonly SafeToSpendTxn[],
+    billerSettled: ReadonlySet<SafeToSpendSubscription>,
 ): UpcomingBillItem[] {
     const inventory = inputs.commitments;
     const subscriptionBills = listUpcomingBills(
-        inputs.subscriptions, from, untilExclusive, inputs.homeCurrency, settledToday, inventory?.subscriptionFunding);
+        inputs.subscriptions, from, untilExclusive, inputs.homeCurrency, settledToday, inventory?.subscriptionFunding, postedCharges, billerSettled);
     const commitmentBills: FundableBill[] = inventory?.commitments.length
         ? rawCommitmentOccurrences(inventory.commitments, from, untilExclusive)
             .map(o => ({ name: o.name, amount: o.amount, funded: 0, due: o.due, potId: o.potId }))
@@ -1180,6 +1225,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     // Bills whose charge posted TODAY (not a future-dated row) and matched them:
     // sumUpcomingBills must not reserve that occurrence a second time.
     const settledToday = new Set(todaySubCharges.matchedSubs);
+    const billerSettled = new Set(todaySubCharges.matchedSubs.filter((_, i) => AUTO_BILLED_MARKER.test(todaySubCharges.matched[i]?.description ?? '')));
 
     const isStretchMode = shouldUseStretchMode({
         pay_frequency: profile?.pay_frequency ?? null,
@@ -1248,7 +1294,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
         horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
-        upcomingBills = listWindowBills(inputs, todayStart, horizonEnd, settledToday);
+        upcomingBills = listWindowBills(inputs, todayStart, horizonEnd, settledToday, realSpend, billerSettled);
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         // The wallet is already NET of pot/goal money (transfer_to_pot removes
@@ -1331,7 +1377,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             projectedBase = Math.max(0, projectedBase - projectedReserve.appliedPerDay);
         }
     } else {
-        upcomingBills = listWindowBills(inputs, todayStart, payCycle.nextPayday, settledToday);
+        upcomingBills = listWindowBills(inputs, todayStart, payCycle.nextPayday, settledToday, realSpend, billerSettled);
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         const cashKnown = inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash));
@@ -1358,10 +1404,12 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         }
         const unloggedToday = unloggedDayNumbers({
             loggedDays, startDay: startNum, viewDay: todayNum, forcedUnlogged: inputs.forceUnloggedDays,
+            declaredNoSpendDays: inputs.declaredNoSpendDays,
         });
         // Tomorrow's view: today becomes a past day (logged or not, as it stands).
         const unloggedTomorrowCount = unloggedDayNumbers({
             loggedDays, startDay: startNum, viewDay: todayNum + 1, forcedUnlogged: inputs.forceUnloggedDays,
+            declaredNoSpendDays: inputs.declaredNoSpendDays,
         }).length;
         unloggedOut = unloggedToday;
 

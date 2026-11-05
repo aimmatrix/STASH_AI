@@ -1,6 +1,9 @@
 import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { ShoppingListsCard } from '../../components/ShoppingListsCard';
 import { requestBalanceCheckInOpen } from '../../lib/balanceCheckInEvents';
+import { CatchUpRow } from '../../components/CatchUpRow';
+import { CatchUpSheet } from '../../components/CatchUpSheet';
+import { useCatchUp } from '../../hooks/useCatchUp';
 import { enableReminderFromPrompt, syncLoggingReminderOnHome } from '../../lib/loggingReminder';
 import { isGoalPastDue } from '../../lib/goalDeadlines';
 import type { RunwayState } from '../../lib/runway';
@@ -543,6 +546,8 @@ export default function DashboardScreen() {
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
   const { user, hasCompletedOnboarding } = useAuth();
+  // Logging habit pilot (flag loggingCatchUp): the "Catch up today" row and its sheet. Flag off = inert.
+  const catchUp = useCatchUp({ userId: user?.id, transactions: data?.recentTransactions ?? null });
   // The plan reloads when the dashboard data OR the income mode changes: a student
   // who later adds a salary flips income_mode off 'irregular' without `data` moving.
   // Memoised, because the hook treats the token as an effect dependency.
@@ -2271,6 +2276,14 @@ export default function DashboardScreen() {
     safeEmit(() => noteExpenseEntryPoint('first_use'));
     router.push('/scan-expenses?from=first_use' as Href);
   }, [router]);
+  /** The catch-up sheet's scan: the same scanner the Scan transactions pill opens (first-use aware). */
+  const handleCatchUpScan = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    safeEmit(() => noteExpenseEntryPoint(firstUseActive ? 'first_use' : 'home_daily_scan'));
+    router.push((firstUseActive ? '/scan-expenses?from=first_use' : '/scan-expenses') as Href);
+  }, [router, firstUseActive]);
+  const handleCatchUpType = useCallback(() => openLogSheet('home'), [openLogSheet]);
+  const handleCatchUpBalance = useCallback(() => requestBalanceCheckInOpen('home_balance'), []);
   const handleTourLogSpend = useCallback(() => openLogSheet('home', 'feature_tour'), [openLogSheet]);
   const handleWhatsNewLogSpend = useCallback(() => openLogSheet('home', 'whats_new'), [openLogSheet]);
 
@@ -3187,6 +3200,7 @@ export default function DashboardScreen() {
               onOpenBudgets={handleOpenBudgetModal}
               focused={focusedHome}
               hideUpgrade={focusedHome && proBannerShown}
+              quietLogNudge={catchUp.enabled && catchUp.rowState === 'done'}
             />
           </View>
         );
@@ -3214,7 +3228,7 @@ export default function DashboardScreen() {
         // Renders its own empty state (the setup entry point), so it always
         // mounts — the widget itself decides between "start one" and the live
         // daily number.
-        return user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null;
+        return user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact freshnessLine /> : null;
 
       case 'getMoney':
         // Self-hides for salaried/'unset' users and once dismissed — always
@@ -3724,6 +3738,7 @@ export default function DashboardScreen() {
                   refreshing={refreshing}
                   compact
                   focused
+                  freshnessLine
                   onDismiss={slotWinner === 'runway_setup' && slotMount.runway_setup ? dismissRunwaySetup : undefined}
                 />
               </View>
@@ -3741,7 +3756,7 @@ export default function DashboardScreen() {
                 which is what keeps it out of the order/hidden sets and drops it
                 from already-saved layouts.) The widget self-gates its own body:
                 no runway yet => the empty-state card that starts one. */}
-            {!focusedHome && user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null}
+            {!focusedHome && user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact freshnessLine /> : null}
 
             {/* Retention: the same number, on the Home Screen. Dismissable,
                 iOS 17+ only (the widget extension's floor), self-gating. */}
@@ -3824,6 +3839,15 @@ export default function DashboardScreen() {
                     ) : null}
                 </>
               </View>
+            ) : null}
+
+            {/* Logging habit pilot: one neutral row, outside the next-step slot's arbitration so it never
+                displaces the Pro banner or a first-use card; hidden while a first-use scan card owns this spot. */}
+            {catchUp.enabled && catchUp.ready && user && !editMode && !unavailableOnly && slotWinner !== 'first_money_action' && slotWinner !== 'scan_first' ? (
+              <CatchUpRow
+                state={catchUp.rowState}
+                onPress={() => catchUp.open('home_row', { addMore: catchUp.rowState === 'done' })}
+              />
             ) : null}
 
             {/* Compact shortcuts keep the dashboard's money overview in view. */}
@@ -4301,6 +4325,24 @@ export default function DashboardScreen() {
               </StashPressable>
             </View>
           )}
+          {/* Daily catch-up sheet (flag loggingCatchUp): an in-tree overlay, hosted at the screen root. */}
+          {catchUp.enabled && user ? (
+            <CatchUpSheet
+              visible={catchUp.visible}
+              userId={user.id}
+              day={catchUp.day}
+              entry={catchUp.entry}
+              hasSpending={catchUp.hasSpending}
+              spendingKnown={catchUp.spendingKnown}
+              isOnline={isOnline}
+              initialCompletion={catchUp.initialCompletion}
+              declared={catchUp.declared}
+              onClose={catchUp.close}
+              onScan={handleCatchUpScan}
+              onTypeSpend={handleCatchUpType}
+              onUpdateBalance={handleCatchUpBalance}
+            />
+          ) : null}
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal

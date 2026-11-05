@@ -41,6 +41,7 @@ import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from './lastCreditedPayday';
 import { fetchKeptAside } from './keptAside';
 import { AUTO_BILLED_MARKER } from './unloggedDays';
+import { dayKeyOf, loadDeclaredNoSpendDayNumbers } from './catchUp';
 import {
     deriveLiquidCash,
     deriveSafeToSpend,
@@ -203,6 +204,8 @@ export function buildSafeToSpendInputs(rows: {
     /** loadCommitmentInventory(): obligations, standalone recurring payments and planned
      *  expenses, reconciled against `subscriptions`. Omitted = subscriptions only. */
     commitments?: CommitmentInventory | null;
+    /** loadDeclaredNoSpendDayNumbers(): days declared "Nothing today" (flag loggingCatchUp). Omitted = none. */
+    declaredNoSpendDays?: ReadonlySet<number> | null;
     /** The instant "yesterday" is read at for `yesterdayBigDay`. Default: now. */
     now?: Date;
 }): LoadedSafeToSpendInputs {
@@ -236,6 +239,8 @@ export function buildSafeToSpendInputs(rows: {
         reserveForTargets: rows.reserveForTargets,
         // Money kept in the account until payday (lib/keptAside.ts): off the cash side.
         keptAside: rows.keptAside ?? 0,
+        // Days the person declared "Nothing today" (owner decision 2026-11-04): no spending assumed for them.
+        ...(rows.declaredNoSpendDays && rows.declaredNoSpendDays.size > 0 ? { declaredNoSpendDays: rows.declaredNoSpendDays } : {}),
         // Live bank cash vs the manual wallet alone: decides whether the unlogged
         // days are also taken off the cash (lib/safeToSpend.ts, CASH note).
         hasLinkedCashAccount: hasLiveLinkedCash(visibleBanks, homeCurrency),
@@ -493,8 +498,11 @@ export async function loadSafeToSpendInputs(
         walletBalance: manualWalletFromProfile(profile),
         transactions,
     });
+    // Flag loggingCatchUp: undefined (no read) with the flag off, so every other consumer is unchanged.
+    const declaredNoSpendDays = await loadDeclaredNoSpendDayNumbers(userId, dayKeyOf(since), now);
 
     return buildSafeToSpendInputs({
+        declaredNoSpendDays,
         profile,
         transactions,
         subscriptions,

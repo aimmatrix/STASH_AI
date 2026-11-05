@@ -38,6 +38,7 @@ import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { fetchPlanHistoryTransactions, loadLastWeekResult, resolveWalletKnown } from '../lib/safeToSpendInputs';
 import { fetchKeptAside } from '../lib/keptAside';
+import { dayKeyOf, loadDeclaredNoSpendDayNumbers } from '../lib/catchUp';
 import { CommitmentSourcesReadError, fetchCommitmentSources, isUnresolvedCommitmentError, loadCommitmentInventory } from '../lib/commitmentInventory';
 import { clearBillsUnresolved, getBillsUnresolvedAt, recordBillsUnresolved, snapshotPredatesBillsUnresolved } from '../lib/billsUnresolvedMarker';
 import { loadActiveSpendPlans } from '../lib/spendPlansLoader';
@@ -1030,7 +1031,11 @@ export function useDashboardData() {
                 getRate: getExchangeRate,
                 sources: commitmentSourcesPromise,
             });
+            // Days declared "Nothing today" (flag loggingCatchUp; undefined with the flag off or a failed read,
+            // which keeps the existing assumption). Real spending on a date wins inside the calculation.
+            const declaredNoSpendDays = await loadDeclaredNoSpendDayNumbers(user.id, dayKeyOf(new Date(transactionStart)), now);
             const stsInputs: SafeToSpendInputs = {
+                ...(declaredNoSpendDays ? { declaredNoSpendDays } : {}),
                 profile,
                 transactions: allTransactions,
                 totalLocked,

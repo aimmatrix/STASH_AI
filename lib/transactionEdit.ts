@@ -584,5 +584,13 @@ export async function deleteTransaction(opts: {
         return finish({ error: deleteErr });
     }
     emitDashboardInvalidate('transaction-delete');
+    // The spend is gone, so the catch-up credit it earned goes with it (the credit's id is the transaction id).
+    // Flag off, no such credit, or any failure: nothing to do, and never a failed delete.
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        void (require('./catchUp') as typeof import('./catchUp')).undoExpenseSavedCheckIn(opts.userId, opts.id).catch(() => {});
+    } catch {
+        // best effort
+    }
     return finish({});
 }

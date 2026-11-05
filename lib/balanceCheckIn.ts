@@ -135,6 +135,40 @@ export async function rememberCheckIn(userId: string, at: Date = new Date()): Pr
     }
 }
 
+/**
+ * This phone's own record of the last check-in (rememberCheckIn), with no network
+ * read: for the offline queue, which decides at enqueue time. Null when none or the
+ * read fails. A check-in made on another device is not seen here (fetchLastCheckInAt
+ * reads the server row as well, and is what the online paths use). Never throws.
+ */
+export async function readLocalCheckInAt(userId: string): Promise<string | null> {
+    try {
+        return await AsyncStorage.getItem(localKey(userId));
+    } catch {
+        return null;
+    }
+}
+
+/** Where an entry sits against the last balance check-in, by LOCAL calendar day. */
+export type CheckInPlacement = 'before' | 'same_day' | 'after' | 'unknown';
+
+/**
+ * Pure: an entry dated on a local day BEFORE the last check-in's day is already in
+ * the balance that check-in set ('before'); on the same day it cannot be told from
+ * the date alone ('same_day': ask, never guess); later is new spending ('after').
+ * 'unknown' when there is no check-in or either time is unreadable: treat as 'after'
+ * (the wallet moves, exactly as it always did).
+ */
+export function placeAgainstCheckIn(entryAt: string | Date, checkInAt: string | null | undefined): CheckInPlacement {
+    if (!checkInAt) return 'unknown';
+    const entry = entryAt instanceof Date ? entryAt : new Date(entryAt);
+    const check = new Date(checkInAt);
+    if (Number.isNaN(entry.getTime()) || Number.isNaN(check.getTime())) return 'unknown';
+    const a = localDay(entry);
+    const b = localDay(check);
+    return a < b ? 'before' : a === b ? 'same_day' : 'after';
+}
+
 /** Later of two ISO timestamps; either may be missing. */
 function latest(a: string | null, b: string | null): string | null {
     if (!a) return b;

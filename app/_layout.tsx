@@ -897,6 +897,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     getUserId: () => tapReadyUserId,
     isAuthPending: () => tapAuthPending,
     openLog: openLogEntry,
+    // A logging-reminder tap lands on Home, where the catch-up request is taken (lib/notificationTap openHome).
+    openHome: () => { router.navigate('/(tabs)' as Href); },
     openQuickAdd: () => {
       if (quickExpenseVisibleRef.current) return;
       noteQuickExpenseOpen({ entry: 'push' });
