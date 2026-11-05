@@ -446,6 +446,9 @@ export interface RawOfferCandidate {
     isAuction?: unknown;
     /** Member-only / voucher / trade-in price rather than the ordinary payable price. */
     conditionalPrice?: unknown;
+    /** The model's answer: is this the kind of thing asked for? Unanswered counts as no. */
+    isWantedItem?: unknown;
+    isAdultProduct?: unknown;
     /** Provider-reported source age (full ISO timestamp), else null. NEVER our own clock. */
     sourceObservedAt?: unknown;
     /** true = the facts were read from a search-result excerpt because the page itself could not be read. */
@@ -455,7 +458,8 @@ export interface RawOfferCandidate {
 export interface OfferDraft {
     offer: ShoppingOfferV1;
     /** Higher = fits the request better (exact variant, must-haves met). */
-    suitability: number;
+    /** How good an offer this is, out of 100. See OFFER_SCORE_POINTS. */
+    score: number;
     /** Dedupe identity. */
     key: string;
 }
@@ -564,6 +568,60 @@ function claimedPriceIsQualified(priceText: string, claimedMinor: number, curren
     return incVat.length > 0 && !incVat.some((t) => t.minor === claimedMinor);
 }
 
+// ── What makes a good offer ──────────────────────────────────────────────────
+//
+// Two steps, in this order. Rules first: an offer that fails one is out, however
+// good the rest of it looks (normalizeOfferCandidate). Then points: everything
+// still in is ranked by the total below. To change what the card favours, change
+// these numbers. They add up to 100.
+
+export const OFFER_SCORE_POINTS = {
+    /** The page says it is in stock, in words. */
+    inStock: 30,
+    /** The page's product matches the wanted model, size or colour. */
+    rightVariant: 20,
+    /** The words asked for are in the product's name, in proportion. */
+    titleWords: 20,
+    /** The delivery cost is known, so the total is real. */
+    deliveryKnown: 15,
+    /** How far under the limit it is, in proportion. */
+    underLimit: 10,
+    /** The page confirms what the user said it must have. */
+    meetsMustHaves: 5,
+} as const;
+
+export interface OfferScoreInput {
+    inStock: boolean;
+    variantMatch: boolean;
+    meetsMustHaves: boolean;
+    deliveryKnown: boolean;
+    /** 0 to 1. */
+    titleShare: number;
+    /** 0 to 1. */
+    underLimitShare: number;
+}
+
+export function offerScore(o: OfferScoreInput): number {
+    const p = OFFER_SCORE_POINTS;
+    return (o.inStock ? p.inStock : 0) +
+        (o.variantMatch ? p.rightVariant : 0) +
+        (o.deliveryKnown ? p.deliveryKnown : 0) +
+        (o.meetsMustHaves ? p.meetsMustHaves : 0) +
+        p.titleWords * o.titleShare +
+        p.underLimit * o.underLimitShare;
+}
+
+/** Share of the query's words found in the title, ignoring plurals. */
+function queryWordsIn(title: string, query: string): number {
+    const stems = queryStems(query);
+    if (stems.length === 0) return 0;
+    const lower = title.toLowerCase();
+    return stems.filter((w) => lower.includes(w)).length / stems.length;
+}
+
+/** Never shown, whatever the model says. Page text is not checked: lingerie sites' footers are not the product. */
+const ADULT_PRODUCT_RE = /\b(?:blow[- ]?up[- ]?dolls?|sex[- ]?(?:dolls?|toys?)|adult[- ](?:toys?|novelt\w+)|vibrators?|dildos?|fleshlights?|bondage|fetish|butt[- ]?plugs?|cock[- ]?rings?|strap[- ]?ons?)\b/i;
+
 const OFFER_CONDITIONS: readonly OfferCondition[] = ['new', 'refurbished', 'used', 'unknown'];
 const AVAILABILITIES: readonly OfferAvailability[] = ['in_stock', 'out_of_stock', 'unknown'];
 
@@ -613,6 +671,8 @@ export function normalizeOfferCandidate(
 
     if (c.isProductPage !== true) return reject('not_product_page');
 
+    if (ADULT_PRODUCT_RE.test(`${String(c.title ?? '')} ${url}`)) return reject('unsuitable');
+
     if (c.variantMatch === 'mismatch' || c.isAccessory === true || c.meetsMustHaves === false) {
         return reject('wrong_variant');
     }
@@ -630,6 +690,10 @@ export function normalizeOfferCandidate(
     // Each must be stated false. The OpenAI failover's JSON mode does not enforce `required`,
     // so an omitted flag is an unanswered question, not a clean page. Checked after stock:
     // a page rejected before the model read it has no flags and still counts as out of stock.
+    if (c.isAdultProduct !== false) return reject('unsuitable');
+    // Is this the thing they asked for? The wanted word in its name is not enough:
+    // a "Girlfriend Collective" bra is not what "girlfriend" meant.
+    if (c.isWantedItem !== true) return reject('wrong_item');
     if (c.isAccessory !== false) return reject('wrong_variant');
     if (c.isInstallmentOnly !== false || c.isAuction !== false) return reject('installment_or_bid');
 
@@ -697,12 +761,19 @@ export function normalizeOfferCandidate(
     const productKey = typeof c.productKey === 'string' ? normalizeKey(c.productKey) : '';
     const key = `${productKey || normalizeKey(title)}|${condition}|${req.quantity}`;
 
-    const suitability = (c.variantMatch === 'match' ? 2 : 0) + (c.meetsMustHaves === true ? 1 : 0);
+    const score = offerScore({
+        variantMatch: c.variantMatch === 'match',
+        meetsMustHaves: c.meetsMustHaves === true,
+        inStock: availability === 'in_stock',
+        deliveryKnown: deliveryMinor !== null,
+        titleShare: queryWordsIn(title, req.query),
+        underLimitShare: req.priceMax ? Math.max(0, 1 - knownCost / req.priceMax.minor) : 0,
+    });
 
     return {
         kind: 'accepted',
         draft: {
-            suitability,
+            score,
             key,
             offer: {
                 id: '',
@@ -1014,10 +1085,7 @@ export function rankOffers(offers: readonly ShoppingOfferV1[]): ShoppingOfferV1[
 function compareDrafts(a: OfferDraft, b: OfferDraft): number {
     // A complete total always beats an incomplete one as the representative of a variant.
     if (a.offer.totalComplete !== b.offer.totalComplete) return a.offer.totalComplete ? -1 : 1;
-    // Unknown stock ("check stock on site") ranks after in stock, even if it fits a little better.
-    const stock = Number(b.offer.availability === 'in_stock') - Number(a.offer.availability === 'in_stock');
-    if (stock !== 0) return stock;
-    if (a.suitability !== b.suitability) return b.suitability - a.suitability;
+    if (a.score !== b.score) return b.score - a.score;
     return compareOffers(a.offer, b.offer);
 }
 
@@ -1068,7 +1136,12 @@ export function selectOffers(
         const res = normalizeOfferCandidate(cand, req, retrievedAtIso);
         if (res.kind === 'rejected') { bump(res.reason); continue; }
         const d = res.draft;
-        const clashes = kept.filter((k) => k.key === d.key || k.offer.url === d.offer.url);
+        // Same name and price at the same shop is one choice, even on two pages (colours, sizes).
+        const sameListing = (k: OfferDraft) =>
+            hostOf(k.offer.url) === hostOf(d.offer.url) &&
+            normalizeKey(k.offer.title) === normalizeKey(d.offer.title) &&
+            k.offer.itemPriceMinor === d.offer.itemPriceMinor;
+        const clashes = kept.filter((k) => k.key === d.key || k.offer.url === d.offer.url || sameListing(k));
         if (clashes.length === 0) { kept.push(d); continue; }
         const winner = [...clashes, d].sort(compareDrafts)[0];
         for (let i = 0; i < clashes.length; i++) bump('duplicate');

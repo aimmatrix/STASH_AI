@@ -1,3 +1,4 @@
+import { isSearchableQuery } from '../supabase/functions/_shared/shoppingContract';
 import { evaluateAffordability } from '../lib/affordability';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
@@ -566,5 +567,19 @@ describe('verdictMoneyChanged', () => {
         const seen: Record<string, string> = {};
         expect(verdictMoneyChanged(seen, 'm1', moneyStampOf(null))).toBe(false);
         expect(verdictMoneyChanged(seen, 'm1', moneyStampOf(ctx))).toBe(false);
+    });
+});
+
+describe('a request with no product in it', () => {
+    it('is not searchable when it only names a person or a vague word', () => {
+        for (const q of ['Girlfriend', 'my girlfriend', 'gift', 'a present for her', 'something nice', 'mum']) {
+            expect(isSearchableQuery(q)).toBe(false);
+        }
+    });
+
+    it('is searchable once a product is named, even beside a person', () => {
+        for (const q of ['bag', 'kids shoes', "women's bag", 'baby monitor', 'gift box', 'Girlfriend Collective leggings']) {
+            expect(isSearchableQuery(q)).toBe(true);
+        }
     });
 });

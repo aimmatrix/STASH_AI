@@ -6,8 +6,10 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import {
+    OFFER_SCORE_POINTS,
     harvestListingProducts,
     listingMatchesQuery,
+    offerScore,
     pickListingsToRead,
     urlIsNamedAfterQuery,
 } from '../supabase/functions/_shared/shoppingOffers';
@@ -79,7 +81,7 @@ function cand(over: Partial<RawOfferCandidate> = {}): RawOfferCandidate {
         isProductPage: true,
         variantMatch: 'match',
         meetsMustHaves: true,
-        isAccessory: false,
+        isAccessory: false, isWantedItem: true, isAdultProduct: false,
         isInstallmentOnly: false,
         isAuction: false,
         conditionalPrice: false,
@@ -1317,8 +1319,52 @@ describe('a list that is a choice', () => {
         expect(r.offers.map((o) => o.title)).toEqual(['a 1', 'a 2', 'b 1', 'c 1']);
     });
 
+    it('counts the same name and price at one shop once, even on two pages', () => {
+        const twin = { ...at('a', 2, 10), title: 'a 1' };
+        expect(selectOffers([at('a', 1, 10), twin, at('b', 1, 10)], req(), NOW).offers).toHaveLength(2);
+    });
+
     it('drops nothing when only one shop answered', () => {
         const r = selectOffers([at('a', 1, 10), at('a', 2, 11), at('a', 3, 12)], req(), NOW);
         expect(r.offers).toHaveLength(3);
+    });
+});
+
+describe('is this the thing they asked for', () => {
+    it('rejects a product the model does not say is the wanted item, and an unanswered question', () => {
+        expect(reject(cand({ isWantedItem: false }))).toBe('wrong_item');
+        expect(reject(cand({ isWantedItem: undefined }))).toBe('wrong_item');
+    });
+
+    it('never shows an adult product, whatever the model says', () => {
+        expect(reject(cand({ title: 'Perfect Girlfriend Blow Up Doll' }))).toBe('unsuitable');
+        expect(reject(cand({ url: 'https://www.shop.co.uk/p/sex-toy-1' }))).toBe('unsuitable');
+        expect(reject(cand({ isAdultProduct: true }))).toBe('unsuitable');
+        expect(reject(cand({ isAdultProduct: undefined }))).toBe('unsuitable');
+    });
+
+    it('does not reject ordinary products with similar words', () => {
+        expect(normalizeOfferCandidate(cand({ title: 'Strapless bra' }), req(), NOW).kind).toBe('accepted');
+    });
+});
+
+describe('offer points', () => {
+    const none = { inStock: false, variantMatch: false, meetsMustHaves: false, deliveryKnown: false, titleShare: 0, underLimitShare: 0 };
+
+    it('add up to 100 for a perfect offer', () => {
+        expect(offerScore({ inStock: true, variantMatch: true, meetsMustHaves: true, deliveryKnown: true, titleShare: 1, underLimitShare: 1 })).toBe(100);
+        expect(Object.values(OFFER_SCORE_POINTS).reduce((a, b) => a + b, 0)).toBe(100);
+    });
+
+    it('score each signal on its own, and partial signals in proportion', () => {
+        expect(offerScore({ ...none, inStock: true })).toBe(OFFER_SCORE_POINTS.inStock);
+        expect(offerScore({ ...none, titleShare: 0.5 })).toBe(OFFER_SCORE_POINTS.titleWords / 2);
+    });
+
+    it('rank a product named for what was asked above one that is not', () => {
+        const named = cand({ url: 'https://a.co.uk/p/1', title: 'Leather Tote Bag', productKey: 'a', itemPrice: 40, priceText: '£40.00' });
+        const unnamed = cand({ url: 'https://b.co.uk/p/1', title: 'Leather Tote', productKey: 'b', itemPrice: 40, priceText: '£40.00' });
+        const r = selectOffers([unnamed, named], req({ query: 'bag', priceMax: { minor: 6000, inclusive: true } }), NOW);
+        expect(r.offers.map((o) => o.title)).toEqual(['Leather Tote Bag', 'Leather Tote']);
     });
 });

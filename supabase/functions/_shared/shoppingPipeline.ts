@@ -301,13 +301,15 @@ export const PASS2_SCHEMA = {
                 variantMatch: { type: 'STRING', enum: ['match', 'mismatch', 'unknown'] },
                 meetsMustHaves: nullable({ type: 'BOOLEAN' }),
                 isAccessory: { type: 'BOOLEAN' },
+                isWantedItem: { type: 'BOOLEAN' },
+                isAdultProduct: { type: 'BOOLEAN' },
                 isInstallmentOnly: { type: 'BOOLEAN' },
                 isAuction: { type: 'BOOLEAN' },
                 conditionalPrice: { type: 'BOOLEAN' },
             },
             required: [
                 'sourceIndex', 'isProductPage', 'title', 'condition', 'currency', 'feesIncomplete',
-                'availability', 'variantMatch', 'isAccessory', 'isInstallmentOnly', 'isAuction', 'conditionalPrice',
+                'availability', 'variantMatch', 'isAccessory', 'isWantedItem', 'isAdultProduct', 'isInstallmentOnly', 'isAuction', 'conditionalPrice',
             ],
         }),
     },
@@ -330,7 +332,8 @@ export const PASS1_INSTRUCTION = [
     'single retailer product/listing page; false for reviews, news, comparison, category or search pages).',
     'If that product\'s item price is printed, also return price, currency (ISO code of the symbol printed) and',
     'priceText (verbatim quote that contains the price); if no price is printed, use null for all three.',
-    'Skip results for a different kind of product. Return at most 14, best matches first.',
+    'Skip results for a different kind of product, or where only a brand name contains the wanted word, and skip',
+    'adult novelty goods. Return at most 14, best matches first.',
 ].join(' ');
 
 export const PASS2_INSTRUCTION = [
@@ -350,6 +353,12 @@ export const PASS2_INSTRUCTION = [
     '"out_of_stock" for out of stock, sold out, unavailable, pre-order, back-order or "email when back in stock";',
     '"unknown" if the page says neither or gives both. deliveryPrice must be one fixed amount, not "from £X" or "up to £X".',
     'If the page shows prices with and without VAT, itemPrice is the price including VAT.',
+    'A full price shown beside an optional pay-later or instalment plan (Klarna, Clearpay, "3 instalments of") is a',
+    'normal price: isInstallmentOnly and conditionalPrice stay false. So is a sale price beside an RRP or "was" price.',
+    'Only set them when no ordinary full price can be paid at all.',
+    'isWantedItem = true only if this product IS the kind of thing wanted: trainers are shoes, a tote is a bag;',
+    'a shoe rack is not shoes, a phone case is not a phone, and a brand or product name that merely contains the',
+    'wanted word does not count. isAdultProduct = true for sex toys, sex dolls and other adult novelty goods.',
 ].join(' ');
 
 function wantedBlock(req: ShoppingRequestV1): string {
@@ -679,6 +688,8 @@ async function verifyPage(
         variantMatch: o.variantMatch,
         meetsMustHaves: o.meetsMustHaves,
         isAccessory: o.isAccessory,
+        isWantedItem: o.isWantedItem,
+        isAdultProduct: o.isAdultProduct,
         isInstallmentOnly: o.isInstallmentOnly,
         isAuction: o.isAuction,
         conditionalPrice: o.conditionalPrice,

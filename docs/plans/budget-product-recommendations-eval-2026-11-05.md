@@ -381,3 +381,24 @@ Price check on all 36: 31 matched, 3 could not be re-read, 2 differed.
 - Skinny Food air fryer: shown at £24.99, re-read £31.24, but that read landed on the shop's `/en-us/` page, so this is the re-read's fault, not a wrong offer.
 
 Across both runs: 1 stale price in 60 that could be re-read, and it is the harmful kind, passing a limit it should have failed. Parallel returns a date with no time for every read, so a cached read cannot be told from a live one.
+
+## 2026-11-05 22:30: the right thing, not just a thing
+
+Device test: "I want to buy my girlfriend a new bag" searched for "Girlfriend" and showed a Girlfriend Collective bra and a blow-up doll. Two faults: `extractItem` took the recipient as the item, and no rule asked whether an offer was what was wanted.
+
+Now: rules first, then points. An offer is out if the model does not say it is the wanted kind of item (`isWantedItem`), if it is an adult product (model flag and a code list), or on the existing price, stock and page rules. Survivors are ranked by `OFFER_SCORE_POINTS` (100 in all). A query naming only a person or "gift" is not searched.
+
+`scripts/shopping-eval/relevance.ts` runs real messages end to end and scores the words searched and every option shown.
+
+| Relevance test (11 messages) | Result |
+|---|---|
+| Item read correctly | 9 of 9 |
+| No search when no product named | 2 of 2 |
+| Options of the right kind | 31 of 33 by word list; the 2 misses are trainers with "Lace" in the name and walking pumps, both shoes |
+| Product messages with an option | 9 of 9 |
+| 3+ options from 2+ shops | 8 of 9 |
+| Latency p50 / max | 8.7 / 13.0 s |
+
+30-query eval, 22:39: feasible with an option 68% (was 64%), with a full total 18% (was 9%), p50 9.7 s.
+
+These ran with `extractPurchase` from this branch. The item fix only reaches the app through `gemini-proxy`.

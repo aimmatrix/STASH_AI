@@ -114,6 +114,10 @@ export type RejectionReason =
     | 'out_of_stock'
     | 'wrong_variant'
     | 'not_product_page'
+    /** A real product, but not the kind of thing asked for. */
+    | 'wrong_item'
+    /** Never shown in a money app, whatever was asked: adult products. */
+    | 'unsuitable'
     | 'condition_mismatch'
     | 'bad_url'
     | 'duplicate';
@@ -130,6 +134,28 @@ export interface ShoppingResponseV1 {
     unconfirmedDelivery: ShoppingOfferV1[];
     rejectedCounts: Partial<Record<RejectionReason, number>>;
     elapsedMs: number;
+}
+
+/** People a purchase can be for. "Buy my girlfriend a bag": the bag is the item, she is not. */
+export const RECIPIENT_WORDS: ReadonlySet<string> = new Set([
+    'girlfriend', 'boyfriend', 'gf', 'bf', 'wife', 'husband', 'partner', 'fiance', 'fiancee', 'fiancé', 'fiancée',
+    'mum', 'mom', 'mam', 'mother', 'dad', 'father', 'sister', 'brother', 'sis', 'bro', 'son', 'daughter', 'kid', 'kids',
+    'child', 'children', 'baby', 'friend', 'friends', 'mate', 'mates', 'bestie', 'nan', 'nana', 'gran', 'granny',
+    'grandma', 'grandad', 'granddad', 'grandpa', 'auntie', 'aunty', 'aunt', 'uncle', 'cousin', 'niece', 'nephew',
+    'boss', 'colleague', 'flatmate', 'housemate', 'roommate', 'teacher', 'her', 'him', 'them', 'us', 'me', 'myself',
+    'someone', 'somebody', 'everyone',
+]);
+
+/** Words that name no product at all, alone or with each other. */
+const NOT_A_PRODUCT_WORDS: ReadonlySet<string> = new Set([
+    'gift', 'gifts', 'present', 'presents', 'something', 'anything', 'thing', 'things', 'stuff', 'it', 'this', 'that',
+    'one', 'ones', 'new', 'nice', 'good', 'my', 'a', 'an', 'the', 'for', 'some', 'her', 'his', 'their', 'our',
+]);
+
+/** False when the words name a person or nothing, so a shop search could only return nonsense. */
+export function isSearchableQuery(query: string): boolean {
+    const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return words.some((w) => !RECIPIENT_WORDS.has(w) && !NOT_A_PRODUCT_WORDS.has(w));
 }
 
 /** True when `totalMinor` satisfies both bounds. Pure; used on BOTH sides. */

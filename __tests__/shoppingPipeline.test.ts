@@ -106,7 +106,7 @@ const baseWorld = (): World => ({
             sourceIndex: index, isProductPage: true, title: 'Quest 1.7 Litre Electric Kettle', merchant: 'Kettle Shop',
             productKey: null, condition: 'new', currency: 'GBP', itemPrice: 14.99, priceText: '£14.99',
             deliveryPrice: 3.99, deliveryText: 'Standard delivery £3.99', feesPrice: null, feesIncomplete: false,
-            availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false,
+            availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false, isWantedItem: true, isAdultProduct: false,
             isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
         },
     }),
@@ -201,7 +201,7 @@ describe('runShoppingPipeline', () => {
                 sourceIndex: i, isProductPage: true, title: 'Swan kettle', merchant: 'Homeware', productKey: null, condition: 'new',
                 currency: 'GBP', itemPrice: 19.99, priceText: '£19.99', deliveryPrice: 3.99, deliveryText: 'Delivery £3.99',
                 feesPrice: null, feesIncomplete: false, availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null,
-                isAccessory: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
+                isAccessory: false, isWantedItem: true, isAdultProduct: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
                 url: 'https://evil.example/p',
             },
         });
@@ -310,7 +310,7 @@ describe('runShoppingPipeline', () => {
                 sourceIndex: index, isProductPage: true, title: 'Quest Kettle', merchant: 'Amazon', productKey: null, condition: 'new',
                 currency: 'GBP', itemPrice: 14.99, priceText: '£14.99', deliveryPrice: 0, deliveryText: 'FREE delivery',
                 feesPrice: null, feesIncomplete: false, availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null,
-                isAccessory: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
+                isAccessory: false, isWantedItem: true, isAdultProduct: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
             },
         });
         const { result, calls } = await run(w, request(), { useSearchExcerpts: true });
@@ -551,7 +551,7 @@ describe('runShoppingPipeline', () => {
                     sourceIndex: index, isProductPage: true, title: 'Leather Lace Up', merchant: 'Pavers', productKey: null,
                     condition: 'new', currency: 'GBP', itemPrice: 39.99, priceText: '£39.99', deliveryPrice: 3.99,
                     deliveryText: 'Standard delivery £3.99', feesPrice: null, feesText: null, feesIncomplete: false,
-                    availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false,
+                    availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false, isWantedItem: true, isAdultProduct: false,
                     isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
                 },
             }),
