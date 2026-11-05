@@ -93,6 +93,11 @@ import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
 import { BillsSheet } from '../../components/BillsSheet';
 import { KeptAsideSheet } from '../../components/KeptAsideSheet';
+import { MoneyDateSheet } from '../../components/moneyStretch/MoneyDateSheet';
+import { MakeItLastSheet } from '../../components/moneyStretch/MakeItLastSheet';
+import { MoneyStretchRow } from '../../components/moneyStretch/MoneyStretchRow';
+import { useMoneyStretchOffer } from '../../hooks/useMoneyStretchOffer';
+import { offerStillLoading } from '../../lib/moneyStretch/evaluate';
 import { saveKeptAside } from '../../lib/keptAsideSave';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
@@ -2605,6 +2610,51 @@ export default function DashboardScreen() {
     setWhySheetOpen(true);
   }, []);
 
+  // "When does your next money come in?": the stretch hero's date line opens it (not behind the offer
+  // flag: it fixes the fixed-date figure), and the offer opens it when a date has lapsed.
+  const [moneyDateOpen, setMoneyDateOpen] = useState(false);
+  const handleChooseStretchDate = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setMoneyDateOpen(true);
+  }, []);
+
+  // Money Stretch "Make it last" (behind isMoneyStretchOfferEnabled). The sheet is automatic and rare;
+  // the quiet row sits under the hero. Neither opens over another surface of Home's, and every
+  // ScreenOverlay (the root-mounted comeback and plan sheets too) registers on the analytics bus,
+  // which the hook also checks. There is no central overlay queue in the app.
+  const moneyStretchLocalSheetOpen = billsSheetOpen || keptAsideOpen || whySheetOpen || budgetModalVisible
+    || planDateOpen || moneyDateOpen || paywallVisible || bankNameSheetVisible || firstUseReminderOpen
+    || !!solonMethodPayload || weeklyRecapVisible || roastPromptVisible || coachPromptVisible
+    || scanGiftVisible || softUpdateVisible || termsNoticeVisible || notifPromptVisible || pmfVisible
+    || addCashVisible || customizeVisible || activityModalVisible || subModalVisible || billedModalVisible
+    || importModalVisible || solonImpulseVisible || widgetHowToOpen || editMode;
+  // The offer must not be decided before the active Runway and the weekly plan are known: until they settle an
+  // account that already has one could be offered a second. The Runway read latches once settled (it flickers
+  // back to loading on a refresh), like runwaySettledOnceRef further down.
+  const moneyStretchRunwayKnownFor = useRef<string | null>(null);
+  if (runwaySettled && user?.id) moneyStretchRunwayKnownFor.current = user.id;
+  const moneyStretchLoading = offerStillLoading({
+    dashboardLoading: loading,
+    runwayKnown: !!user?.id && moneyStretchRunwayKnownFor.current === user.id,
+    planStatus: plan.status,
+  });
+  const moneyStretchOffer = useMoneyStretchOffer({
+    userId: user?.id,
+    data: data ?? null,
+    currencyCode,
+    isOnline,
+    dashboardLoading: moneyStretchLoading,
+    allowanceUnavailable,
+    activeStretch: !!activeRunwayState || planFigure,
+    localSheetOpen: moneyStretchLocalSheetOpen,
+    screenFocused: isFocused,
+    refetch,
+    onOpenBills: handleOpenBills,
+    onOpenKeptAside: handleOpenKeptAside,
+    onOpenBudget: handleEditBudgetCategory,
+    onChooseDate: handleChooseStretchDate,
+  });
+
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
   // days, else the paywall). Routes to /solon-call (the VOICE call) — NOT the
@@ -2904,7 +2954,6 @@ export default function DashboardScreen() {
       return translateUiString('Includes {amount} windfall', memoLanguage).replace('{amount}', formatMoney(data.todayWindfall, currencyCode));
     }
     if (data.incomeCadenceLabel) return translateUiString(data.incomeCadenceLabel, memoLanguage);
-    if (data.isStretchMode) return translateUiString('Log income via Add Cash when received', memoLanguage);
     return null;
   }, [focusedHome, data, planFigure, allowanceUnavailable, currencyCode, memoLanguage]);
   const focusedUpcomingBill = useMemo(() => {
@@ -3541,6 +3590,9 @@ export default function DashboardScreen() {
         onPlanLinePress={handlePlanLinePress}
         isStretchMode={!planFigure && data.isStretchMode}
         stretchHorizonDays={data.stretchHorizonDays}
+        stretchEndDate={data.stretchEndDate}
+        stretchNeedsDate={data.stretchNeedsDate}
+        onChooseStretchDate={handleChooseStretchDate}
         safeToSpendPages={safeToSpendPages}
         loggingStreak={loggingStreak}
         projectedTomorrowAllowance={heroFigure.projectedTomorrowAllowance}
@@ -3622,10 +3674,10 @@ export default function DashboardScreen() {
         </Text>
       ) : data.incomeCadenceLabel ? (
         <Text style={styles.heroSubtext}>{data.incomeCadenceLabel}</Text>
-      ) : data.isStretchMode ? (
-        <Text style={styles.heroSubtext}>
-          Log income via Add Cash when received
-        </Text>
+      ) : null}
+      {/* Money Stretch: one quiet, neutral line (never a filled button) directly under the hero and its hints. */}
+      {moneyStretchOffer.row && !editMode && !allowanceUnavailable ? (
+        <MoneyStretchRow row={moneyStretchOffer.row} currencyCode={currencyCode} onPress={moneyStretchOffer.pressRow} />
       ) : null}
       {refreshing && (
         <View style={styles.updatingContainer}>
@@ -4654,6 +4706,27 @@ export default function DashboardScreen() {
             currencyCode={currencyCode}
             preview={planKeptAside ? planPreviewKeptAside : previewKeptAside}
             onSave={handleSaveKeptAside}
+          /> : null}
+
+          {/* Mounted only while open, so each open starts with nothing chosen. */}
+          {moneyDateOpen ? <MoneyDateSheet
+            visible
+            onClose={() => setMoneyDateOpen(false)}
+            userId={user?.id}
+            onSaved={() => { refetch(); }}
+          /> : null}
+
+          {/* Money Stretch "Make it last": automatic and rare; mounted only while an offer is held. */}
+          {moneyStretchOffer.sheet ? <MakeItLastSheet
+            model={moneyStretchOffer.sheet.model}
+            currencyCode={currencyCode}
+            isOnline={isOnline}
+            accepting={moneyStretchOffer.sheet.accepting}
+            notice={moneyStretchOffer.sheet.notice}
+            onAccept={moneyStretchOffer.accept}
+            onNotNow={moneyStretchOffer.notNow}
+            onReviewBills={moneyStretchOffer.reviewBills}
+            onReviewKeptAside={moneyStretchOffer.reviewKeptAside}
           /> : null}
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}

@@ -17,6 +17,7 @@ import { reserveBills, type BillSchedule } from '../lib/billReserves';
 // a `finale` to render once.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DeviceEventEmitter } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { withDeadline } from '../lib/withDeadline';
 import { getDeclaredNoSpendDays, useDeclaredNoSpendDays } from '../lib/catchUpNoSpendDays';
@@ -27,11 +28,13 @@ import {
     computeRunwayState,
     dayMoneyRanOut,
     findUnclaimedIncome,
+    outcomeToStore,
     parseRunwayDate,
     transactionWindowStart,
     tighterPerDaySuggestion,
     toRunwayDate,
-    type RunwayOutcome,
+    type RunwayEndResult,
+    type RunwayEvidence,
     type RunwayRecord,
     type RunwayState,
     type RunwayTxn,
@@ -41,22 +44,32 @@ import {
     closeRunway,
     createRunway,
     fetchActiveRunway,
+    fetchUnseenEndedRunway,
     getDeclinedTopupIds,
+    markFinaleSeen,
     markTopupDeclined,
+    recordEndedOutcome,
     resolveExpiredRunway,
     updateRunwayEndDate,
     type CreateRunwayInput,
 } from '../lib/runwayStore';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { CHECK_IN_MERCHANT, fetchLastCheckInAt } from '../lib/balanceCheckIn';
+import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 
 /** The one-time end-of-runway moment, surfaced once then acknowledged. */
 export interface RunwayFinale {
     runway: RunwayRecord;
-    outcome: RunwayOutcome;
+    /**
+     * made_it / ran_out only with complete evidence (lib/runway.ts
+     * assessRunwayEvidence); 'unknown' otherwise. Never inferred from inactivity.
+     */
+    outcome: RunwayEndResult;
+    evidence: RunwayEvidence | null;
     state: RunwayState;
-    /** For a ran_out finale: "Day 8 of 11". null when it never ran dry. */
+    /** For a ran_out finale: "Day 8 of 11". null when history does not establish it. */
     ranOutOnDay: number | null;
-    /** "Biggest leak: £31 takeaway." */
+    /** "Biggest category: £31 Eating out." (ran_out only; null otherwise.) */
     leak: { category: string; amount: number } | null;
     /** "Next time: £2/day tighter." 0 when they made it. */
     tighterPerDay: number;
@@ -88,10 +101,94 @@ export interface UseRunway {
     declineTopup: (txn: RunwayTxn) => Promise<void>;
     setEndDate: (endDate: Date) => Promise<boolean>;
     abandon: () => Promise<boolean>;
+    /** Closes the moment AND records "summary seen" on this device. */
     dismissFinale: () => void;
+    /**
+     * "Check my balance": closes the moment WITHOUT marking it seen. After the
+     * person's next balance check-in the runway is re-evaluated; if that settles
+     * how it went, the resolved finale is shown once.
+     */
+    deferFinale: () => void;
 }
 
 const EMPTY_TXNS: RunwayTxn[] = [];
+
+/** Runways whose "your stretch ended" summary a mounted hook already took. */
+const claimedEndedSummaries = new Set<string>();
+
+/** Users whose "ended while away" lookup has run this app session. The lookup is a
+ *  network read for every user with no active runway, so it runs once per session
+ *  (and again after a balance check-in), never on every load. */
+const endedLookupDone = new Set<string>();
+
+/** userId -> runway id whose finale was deferred by "Check my balance". */
+const deferredForCheckIn = new Map<string, string>();
+
+/** Test hook: forget the per-session state above. */
+export function __resetRunwayEndedSessionForTests(): void {
+    claimedEndedSummaries.clear();
+    endedLookupDone.clear();
+    deferredForCheckIn.clear();
+}
+
+/** Check-in timestamps: rows already in the window, plus this device's own record
+ *  (a no-change check-in writes no row). Never throws. */
+async function collectCheckIns(userId: string, txns: RunwayTxn[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const t of txns) {
+        if (t.merchant === CHECK_IN_MERCHANT && t.created_at) out.push(new Date(t.created_at).toISOString());
+    }
+    try {
+        const last = await fetchLastCheckInAt(userId);
+        if (last) out.push(last);
+    } catch {
+        /* rows alone are enough; a missing marker can only make the result 'unknown' */
+    }
+    return out;
+}
+
+function buildFinale(
+    runway: RunwayRecord,
+    outcome: RunwayEndResult,
+    state: RunwayState,
+    txns: RunwayTxn[],
+    now: Date,
+): RunwayFinale {
+    const ranOut = outcome === 'ran_out';
+    return {
+        runway,
+        outcome,
+        evidence: state.endEvidence,
+        state,
+        // A run-out day is shown only when the history establishes it.
+        ranOutOnDay: ranOut ? dayMoneyRanOut(runway, txns) : null,
+        leak: ranOut ? biggestLeak(runway, txns, now) : null,
+        tighterPerDay: ranOut ? tighterPerDaySuggestion(state) : 0,
+        leftOver: outcome === 'made_it' ? Math.max(0, state.endRemaining ?? state.remaining) : 0,
+    };
+}
+
+/** The finale for a runway that was closed while the user was away. */
+async function buildEndedFinale(userId: string, runway: RunwayRecord): Promise<RunwayFinale | null> {
+    const start = transactionWindowStart(runway) ?? new Date();
+    const { data, error } = await supabase
+        .from('transactions')
+        .select('id, amount, category, type, created_at, currency_code, bank_account_id, merchant, description, exclude_from_budget')
+        .eq('user_id', userId)
+        .gte('created_at', start.toISOString())
+        .order('created_at', { ascending: false });
+    if (error) return null;
+    const txns = (data ?? []) as RunwayTxn[];
+    const now = new Date();
+    const checkIns = await collectCheckIns(userId, txns);
+    const state = computeRunwayState({ runway, transactions: txns, now, noSpendDays: getDeclaredNoSpendDays(userId), balanceCheckIns: checkIns });
+    const result = state.pendingOutcome ?? 'unknown';
+    // The server closes a runway without an outcome. With complete evidence the
+    // client can now say how it went, so record it (fills a NULL only).
+    const store = outcomeToStore(result);
+    if (store) void recordEndedOutcome(runway.id, store);
+    return buildFinale(runway, result, state, txns, now);
+}
 
 export function useRunway(userId: string | null | undefined, currencyCode: string): UseRunway {
     const [runway, setRunway] = useState<RunwayRecord | null>(null);
@@ -108,6 +205,70 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     const genRef = useRef(0);
     // The finale is a once-per-runway moment; this stops a refresh re-showing it.
     const finaleShownRef = useRef<string | null>(null);
+
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => { mountedRef.current = false; };
+    }, []);
+    const userRef = useRef(userId);
+    userRef.current = userId;
+
+    // Show the "your stretch ended" moment for a runway that was closed while the
+    // person was away. Best-effort: a failure here must never touch the card
+    // (no error state, no loading).
+    const lookUpEndedSummary = useCallback(async (uid: string) => {
+        try {
+            const ended = await withDeadline(fetchUnseenEndedRunway(uid));
+            if (!ended || !mountedRef.current || userRef.current !== uid) return;
+            // Several screens mount this hook at once (dashboard card, /runway);
+            // the first to claim a runway's summary shows it, so it never opens
+            // twice on top of itself.
+            if (finaleShownRef.current === ended.id || claimedEndedSummaries.has(ended.id)) return;
+            claimedEndedSummaries.add(ended.id);
+            const f = await withDeadline(buildEndedFinale(uid, ended));
+            if (!f || !mountedRef.current || userRef.current !== uid) {
+                claimedEndedSummaries.delete(ended.id);
+                return;
+            }
+            finaleShownRef.current = ended.id;
+            setFinale(f);
+        } catch (endedErr) {
+            console.warn('[runway] ended-summary lookup failed:', endedErr);
+        }
+    }, []);
+
+    // After "Check my balance" and a saved check-in: re-evaluate the deferred
+    // runway. Resolved (made_it / ran_out) -> show that finale once. Still unknown
+    // -> the person has had their chance; mark it seen and say nothing more.
+    const reevaluateDeferred = useCallback(async (uid: string) => {
+        const runwayId = deferredForCheckIn.get(uid);
+        if (!runwayId) return;
+        deferredForCheckIn.delete(uid); // claim synchronously: other mounted hooks skip it
+        try {
+            const ended = await withDeadline(fetchUnseenEndedRunway(uid));
+            if (!ended || ended.id !== runwayId) return;
+            const f = await withDeadline(buildEndedFinale(uid, ended));
+            if (!f) return;
+            if (f.outcome === 'unknown') {
+                void markFinaleSeen(uid, ended.id);
+                return;
+            }
+            if (!mountedRef.current || userRef.current !== uid) return;
+            finaleShownRef.current = ended.id;
+            setFinale(f);
+        } catch (err) {
+            console.warn('[runway] post-check-in re-evaluation failed:', err);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (!userId) return;
+        const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, (payload?: { reason?: string }) => {
+            if (payload?.reason === 'balance-checkin') void reevaluateDeferred(userId);
+        });
+        return () => sub.remove();
+    }, [userId, reevaluateDeferred]);
 
     // `loading` is raised only for a user's FIRST load (initial state, and the
     // reset effect below on a user switch) — never by a refresh. Every surface
@@ -135,6 +296,15 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
                 setSchedule(null);
                 setRunway(null);
                 setTransactions(EMPTY_TXNS);
+                // A runway that ended while the user was away may have been closed
+                // for them (notify-runway-daily marks it completed with no outcome).
+                // They still get the moment, once. NOT awaited: it is a network read
+                // that must never hold up `loading` (Home waits on it), and it runs
+                // once per session per user, not on every load.
+                if (!endedLookupDone.has(userId)) {
+                    endedLookupDone.add(userId);
+                    void lookUpEndedSummary(userId);
+                }
                 return;
             }
 
@@ -145,7 +315,7 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
                 .from('transactions')
                 // currency_code + bank_account_id let the shared filter drop
                 // foreign-currency LINKED rows, exactly as safe-to-spend does.
-                .select('id, amount, category, created_at, currency_code, bank_account_id, merchant, description, exclude_from_budget')
+                .select('id, amount, category, type, created_at, currency_code, bank_account_id, merchant, description, exclude_from_budget')
                 .eq('user_id', userId)
                 .gte('created_at', start.toISOString())
                 .order('created_at', { ascending: false }));
@@ -160,29 +330,32 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
             if (gen !== genRef.current) return;
 
             const now = new Date();
-            const computed = computeRunwayState({ runway: active, transactions: txns, now, noSpendDays: getDeclaredNoSpendDays(userId), billReserve: reserveBills(bills, active.currency, parseRunwayDate(active.end_date)!, now, txns) });
+            const noSpendDays = getDeclaredNoSpendDays(userId);
+            const billReserve = reserveBills(bills, active.currency, parseRunwayDate(active.end_date)!, now, txns);
+            const expiredNow = computeRunwayState({ runway: active, transactions: txns, now, noSpendDays, billReserve }).isExpired;
+            // Balance check-ins only matter once the period is over (they are the
+            // "was the finish confirmed?" half of the evidence), so the extra read
+            // is skipped for every running stretch.
+            const checkIns = expiredNow ? await collectCheckIns(userId, txns) : [];
+            if (gen !== genRef.current) return;
+            const computed = computeRunwayState({ runway: active, transactions: txns, now, noSpendDays, billReserve, balanceCheckIns: checkIns });
 
             // Lazy end-of-runway resolution — the end date may have passed while
-            // the app was closed, so this is the only place it can happen.
+            // the app was closed, so this is the only place the CLIENT can do it.
+            // The result is three-valued: without complete evidence it is
+            // 'unknown' and is stored as outcome NULL, never guessed.
             if (computed.isExpired && computed.pendingOutcome) {
-                const outcome = await resolveExpiredRunway(active, computed.remaining);
+                const result = await resolveExpiredRunway(active, computed.pendingOutcome);
                 if (gen !== genRef.current) return;
-                if (outcome) {
+                if (result) {
                     if (finaleShownRef.current !== active.id) {
                         finaleShownRef.current = active.id;
-                        setFinale({
-                            runway: active,
-                            outcome,
-                            state: computed,
-                            ranOutOnDay: outcome === 'ran_out' ? dayMoneyRanOut(active, txns) : null,
-                            leak: biggestLeak(active, txns, now),
-                            tighterPerDay: tighterPerDaySuggestion(computed),
-                            leftOver: Math.max(0, computed.remaining),
-                        });
+                        claimedEndedSummaries.add(active.id);
+                        setFinale(buildFinale(active, result, computed, txns, now));
                         Analytics.runwayCompleted({
-                            outcome,
+                            outcome: result,
                             days: computed.totalDays,
-                            pct_left: computed.available > 0
+                            pct_left: result !== 'unknown' && computed.available > 0
                                 ? Math.round((computed.remaining / computed.available) * 100)
                                 : 0,
                         });
@@ -205,7 +378,7 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
         } finally {
             if (gen === genRef.current) setLoading(false);
         }
-    }, [userId]);
+    }, [userId, lookUpEndedSummary]);
 
     useEffect(() => {
         setRunway(null); setTransactions(EMPTY_TXNS); setSchedule(null); setError(null); setLoading(true);
@@ -280,7 +453,19 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
         return true;
     }, [runway, state]);
 
-    const dismissFinale = useCallback(() => setFinale(null), []);
+    const dismissFinale = useCallback(() => {
+        // "Summary seen" is its own fact (separate from "period ended"): remember
+        // it on this device so the moment is not shown again.
+        if (finale && userId) void markFinaleSeen(userId, finale.runway.id);
+        setFinale(null);
+    }, [finale, userId]);
+
+    const deferFinale = useCallback(() => {
+        // Not "seen": the person is about to check their balance, and the result
+        // is re-evaluated when that check-in lands.
+        if (finale && userId) deferredForCheckIn.set(userId, finale.runway.id);
+        setFinale(null);
+    }, [finale, userId]);
 
     return {
         runway,
@@ -297,5 +482,6 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
         setEndDate,
         abandon,
         dismissFinale,
+        deferFinale,
     };
 }

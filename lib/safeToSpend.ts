@@ -222,6 +222,7 @@ import {
     type PaydayProfile,
 } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
+import { resolveStretchEnd, stretchDateKey } from './stretchHorizon';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
 import { billingDateMatches, merchantsMatchReconcile } from './subscriptionReconcile';
@@ -470,7 +471,15 @@ export interface SafeToSpendResult {
      *  rather than drained from today's headline). */
     todaySubscriptionCharges: number;
     isStretchMode: boolean;
+    /** Stretch mode: the days the cash must cover from today — the countdown to
+     *  `stretchEndDate` when there is one, else the legacy rolling horizon. */
     stretchHorizonDays: number;
+    /** Stretch mode: the day the next money arrives ('YYYY-MM-DD', local) the
+     *  allowance counts down to; null on the legacy rolling horizon. */
+    stretchEndDate: string | null;
+    /** Stretch mode with no usable future `next_payday`: the figure is the legacy
+     *  rolling estimate and the UI should ask when money next arrives. */
+    stretchNeedsDate: boolean;
     monthlyBudget: number;
     /** The budget actually spread across this pay cycle. Equals monthlyBudget
      *  for monthly cadences; weekly/biweekly cycles get the monthly figure
@@ -1143,8 +1152,11 @@ export function spreadPlannedPool(
  * the LOWER of budget pace and cash-after-commitments (audit F3).
  *
  * Stretch users (irregular income WITHOUT a monthly estimate): bypass cycle
- * math — the day's allowance is (start-of-day wallet − bills due within the
- * horizon) ÷ stretch_horizon_days, and the headline drains by today's
+ * math — the day's allowance is (start-of-day cash − bills due before the end
+ * date − kept aside) ÷ days left, counting DOWN to profile.next_payday (the day
+ * the money arrives; see resolveStretchEnd in lib/stretchHorizon.ts). With no
+ * usable future date it falls back to the legacy rolling stretch_horizon_days
+ * and reports stretchNeedsDate. The headline drains by today's
  * spending exactly like budget mode. The wallet is rebuilt to its
  * start-of-day value by adding back today's MANUAL spend (the balance trigger
  * already deducted it), so the allowance stays stable through the day instead
@@ -1191,7 +1203,14 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         pay_frequency: profile?.pay_frequency ?? null,
         monthly_income: profile?.monthly_income == null ? null : Number(profile.monthly_income),
     });
-    const stretchHorizonDays = Number(profile?.stretch_horizon_days) || 30;
+    // Stretch counts DOWN to a fixed date (next_payday) instead of dividing by a
+    // horizon measured from today every day. No usable date = legacy rolling.
+    const stretchEnd = resolveStretchEnd(profile, now);
+    const stretchHorizonDays = isStretchMode
+        ? stretchEnd.daysLeft
+        : (Number(profile?.stretch_horizon_days) || 30);
+    const stretchEndDate = isStretchMode && stretchEnd.endDate ? stretchDateKey(stretchEnd.endDate) : null;
+    const stretchNeedsDate = isStretchMode && stretchEnd.needsDate;
     const monthlyBudget = Number(profile?.monthly_budget) || 0;
 
     // A weekly/bi-weekly cycle spreads one week's (fortnight's) share of the
@@ -1252,8 +1271,10 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     let cycleDaysTotalOut = Math.max(1,
         localDayNumber(payCycle.nextPayday) - localDayNumber(payCycle.cycleStart));
     if (isStretchMode) {
-        const horizonEnd = new Date(todayStart);
-        horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
+        // Bills in [today, end): the money arrives ON the end date, so a bill due
+        // that day is paid out of the new money, not this stretch.
+        const horizonEnd = stretchEnd.endDate ?? new Date(todayStart);
+        if (!stretchEnd.endDate) horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
         upcomingBills = listWindowBills(inputs, todayStart, horizonEnd, settledToday);
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
@@ -1296,10 +1317,19 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         safeToSpend = Math.max(0, dailyAllowance - todaySpending);
 
         // Tomorrow: the cash basis (already net of today's manual spend — no
-        // add-back) spread over the SAME rolling horizon, under the same ceiling.
-        projectedBase = Math.max(0,
-            (stretchCashBasis - upcomingBillsReserve - keptAside) / Math.max(1, stretchHorizonDays));
-        if (budgetPacePerDay != null) projectedBase = Math.min(projectedBase, budgetPacePerDay);
+        // add-back) spread over the days that remain after today. With a fixed end
+        // date that is daysLeft − 1 (the bill reserve is reused exactly: a bill due
+        // today leaves the cash as it leaves the reserve). On the day before the
+        // money arrives there is no tomorrow to project, so it is unknown (null).
+        // The legacy rolling horizon keeps its old same-length projection.
+        if (stretchEnd.endDate && stretchHorizonDays <= 1) {
+            projectedBase = null;
+        } else {
+            const daysAfterToday = stretchEnd.endDate ? stretchHorizonDays - 1 : stretchHorizonDays;
+            projectedBase = Math.max(0,
+                (stretchCashBasis - upcomingBillsReserve - keptAside) / Math.max(1, daysAfterToday));
+            if (budgetPacePerDay != null) projectedBase = Math.min(projectedBase, budgetPacePerDay);
+        }
 
         // Legacy per-day haircut (no cycle exists to hold from). Applied LAST,
         // to the allowance already produced, so it composes with the bill reserve
@@ -1594,7 +1624,23 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     // allowance is fixed once it starts: lib/weeklySafeToSpend.ts rewinds today's pool
     // to the week's first day, so what the user spent since then (and what the engine
     // assumed for days they did not log) is added back before the week is sized.
-    const weekWin = weekWindow(now, isStretchMode ? null : payCycle);
+    const baseWeekWin = weekWindow(now, isStretchMode ? null : payCycle);
+    // A stretch with a fixed end date is a real period: the week is cut at the day
+    // the money arrives (never seven days beyond it) and the days after it are the
+    // period's remainder, exactly like a pay cycle. The legacy rolling horizon has
+    // no end, so its week stays a plain Monday-Sunday.
+    const fixedStretch = isStretchMode && stretchEnd.endDate != null;
+    const weekWin = fixedStretch
+        ? (() => {
+            const daysLeft = Math.max(1, Math.min(baseWeekWin.daysLeft, stretchHorizonDays));
+            return {
+                ...baseWeekWin,
+                daysLeft,
+                endsAtPayday: stretchHorizonDays <= baseWeekWin.daysLeft,
+                cycleDaysAfter: Math.max(0, stretchHorizonDays - daysLeft),
+            };
+        })()
+        : baseWeekWin;
     const weekStartNum = localDayNumber(weekWin.weekStart);
     const todayDayNum = localDayNumber(todayStart);
     // Spent earlier this week = what the user actually LOGGED (tracked subscription and
@@ -1632,7 +1678,9 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     const weekly = buildWeeklyFigure({
         poolNow: allowanceWithoutPlans * weekSpreadDays,
         spreadDays: weekSpreadDays,
-        rolling: isStretchMode,
+        rolling: isStretchMode && !fixedStretch,
+        // A fixed-date stretch's cash is net of the week's earlier spending: forward-looking only.
+        forward: fixedStretch,
         elapsed: weekDaysElapsed(weekWin.weekStart, now),
         todaySpending,
         spentBeforeToday: weekSpentBeforeToday,
@@ -1651,6 +1699,8 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         todaySubscriptionCharges: todaySubCharges.total,
         isStretchMode,
         stretchHorizonDays,
+        stretchEndDate,
+        stretchNeedsDate,
         monthlyBudget,
         cycleBudget,
         payCycle,

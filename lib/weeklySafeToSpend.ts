@@ -138,6 +138,17 @@ export function buildWeeklyFigure(opts: {
     spreadDays: number;
     /** Stretch mode: the horizon rolls instead of shrinking as the week passes. */
     rolling?: boolean;
+    /**
+     * A stretch counting down to a fixed date. It has no start date and its cash is already NET of
+     * everything spent earlier in the week, so the week is forward-looking only: the rate is the pool
+     * over the days to the end date, the week's allowance is that rate over the days left in the week
+     * (plus what was already spent this week, so `total` is what the week has held in all), and `left`
+     * is exactly daily x days left less today's spend. Rewinding the pool to Monday would add days the
+     * stretch never had to fund (a £10 day read £61.25 for a Wednesday's five days instead of £50).
+     * `elapsed` still describes the calendar week (weekDays, the Monday line's gate); it just does not
+     * size the allowance.
+     */
+    forward?: boolean;
     elapsed: number;
     todaySpending: number;
     /** Logged discretionary spend earlier this week. */
@@ -161,9 +172,12 @@ export function buildWeeklyFigure(opts: {
     const assumed = opts.rolling ? 0 : Math.max(0, Number(opts.assumedBeforeToday) || 0);
     const noAllowance = pool < PENNY;
 
-    const rate = opts.rolling
-        ? (pool + logged) / days
-        : (pool + logged + assumed) / (days + elapsed);
+    const forward = !!opts.forward && !opts.rolling;
+    const rate = forward
+        ? pool / days
+        : opts.rolling
+            ? (pool + logged) / days
+            : (pool + logged + assumed) / (days + elapsed);
     const pastPlanned = opts.rolling ? [] : (opts.pastPlanned ?? []).filter(a => Number.isFinite(a) && a >= 0);
     // A plan funds its day evenly from every other day of the cycle (spreadPlannedPool),
     // and the rewound rate already counts the planned spend as ordinary. So the week only
@@ -175,7 +189,8 @@ export function buildWeeklyFigure(opts: {
     const otherDays = Math.max(1, days + elapsed - pastPlanned.length);
     const fundedFromLater = Math.min(1, daysAfter / otherDays);
     const pastPlanDelta = pastPlanned.reduce((sum, a) => sum + (a - rate), 0) * fundedFromLater;
-    const allowed = rate * (elapsed + win.daysLeft) + (Number(opts.planDelta) || 0) + pastPlanDelta;
+    const allowed = (forward ? rate * win.daysLeft + logged : rate * (elapsed + win.daysLeft))
+        + (Number(opts.planDelta) || 0) + pastPlanDelta;
     const spent = logged + assumed + today;
     const poolLeft = Math.max(0, pool - today);
 

@@ -1,4 +1,5 @@
 import { promptSafeName, resolvePreferredName } from '../../lib/preferredName';
+import { resolveStretchEnd } from '../../lib/stretchHorizon';
 import { stopVoicePlayback } from '../../lib/voice/tts';
 import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
@@ -1573,7 +1574,7 @@ export default function Chat() {
                     const income = profile?.monthly_income ?? 0;
                     const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
                     const hasEstimate = hasIncomeEstimate(profile);
-                    const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+                    const stretchHorizonDays = resolveStretchEnd(profile as any, new Date()).daysLeft;
                     // How money actually reaches this user, so Atlas stops assuming a salary.
                     const rawIncomeMode = (profile as any)?.income_mode as IncomeMode | null | undefined;
                     const incomeMode = effectiveIncomeMode(rawIncomeMode);

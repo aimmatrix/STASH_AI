@@ -131,6 +131,11 @@ jest.mock('../lib/widgetSnapshot', () => ({
     setWidgetBillsUnresolved: jest.fn(),
 }));
 
+// Money Stretch (5 Nov 2026): with the offer flag ON the generic 80% push is replaced by the pace check.
+// Off by default here, so every test above keeps judging the legacy rule.
+const mockMoneyStretch = { on: false };
+jest.mock('../lib/featureFlags', () => ({ isMoneyStretchOfferEnabled: () => mockMoneyStretch.on }));
+
 import { renderHook, waitFor } from '@testing-library/react-native';
 import { scheduleBudgetWarning } from '../lib/notificationService';
 import { useDashboardData } from '../hooks/useDashboardData';
@@ -151,6 +156,7 @@ beforeEach(() => {
     mockDb.marker = null;
     mockDb.markerError = null;
     mockGetSession.mockResolvedValue(SESSION);
+    mockMoneyStretch.on = false;
     for (const k of Object.keys(mockTableRows)) delete mockTableRows[k];
     mockTableRows.category_budgets = [
         { category_name: 'Housing', monthly_limit: 600 },
@@ -187,5 +193,31 @@ describe('budget warnings for once-a-month bills', () => {
         const food = jest.mocked(scheduleBudgetWarning).mock.calls.find((c) => c[0] === 'Food');
         // £260/month is £60/week, so £60 spent this week is 100%.
         expect(food?.[1]).toBeGreaterThanOrEqual(80);
+    });
+});
+
+describe('budget warnings with the Money Stretch offer on: only a category running ahead of pace warns', () => {
+    it('warns for an everyday category well ahead of the week (£55 of £60 by Wednesday)', async () => {
+        mockMoneyStretch.on = true;
+        mockTableRows.transactions = [txn('shop', -55, 'Food', 3)];
+        await load();
+        const food = jest.mocked(scheduleBudgetWarning).mock.calls.find((c) => c[0] === 'Food');
+        expect(food?.[1]).toBeGreaterThanOrEqual(90);
+    });
+
+    it('never warns for rent or bills, even past 100% of the month', async () => {
+        mockMoneyStretch.on = true;
+        mockTableRows.transactions = [txn('rent', -600, 'Housing', 2)];
+        await load();
+        const calls = jest.mocked(scheduleBudgetWarning).mock.calls.map((c) => c[0]);
+        expect(calls).not.toContain('Housing');
+    });
+
+    it('does not warn for an everyday category that is on pace for the week', async () => {
+        mockMoneyStretch.on = true;
+        // £260/month is £60/week; £30 by Wednesday is 50% used against 3/7 of the week gone: not ahead of pace.
+        mockTableRows.transactions = [txn('shop', -30, 'Food', 3)];
+        await load();
+        expect(jest.mocked(scheduleBudgetWarning).mock.calls.map((c) => c[0])).not.toContain('Food');
     });
 });

@@ -31,6 +31,9 @@ jest.mock('../lib/runwayStore', () => ({
     getDeclinedTopupIds: jest.fn(),
     markTopupDeclined: jest.fn(),
     resolveExpiredRunway: jest.fn(),
+    fetchUnseenEndedRunway: jest.fn(() => Promise.resolve(null)),
+    markFinaleSeen: jest.fn(),
+    recordEndedOutcome: jest.fn(),
     updateRunwayEndDate: jest.fn(),
 }));
 jest.mock('../lib/billScheduleStore', () => ({ fetchBillSchedule: jest.fn() }));

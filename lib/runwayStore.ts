@@ -27,8 +27,11 @@ import {
     normalizeTopups,
     parseRunwayDate,
     transactionWindowStart,
-    resolveOutcome,
+    outcomeToStore,
     toRunwayDate,
+    addDays,
+    startOfLocalDay,
+    type RunwayEndResult,
     type RunwayOutcome,
     type RunwayRecord,
     type RunwayState,
@@ -38,6 +41,10 @@ import {
 
 const TABLE = 'runways';
 const DECLINED_KEY_PREFIX = '@stashai:runway_declined_topups_v1';
+const SEEN_FINALE_KEY_PREFIX = '@stashai:runway_finale_seen_v1';
+/** How long after its end date a runway that finished while the app was closed
+ *  still gets its "Your stretch ended" moment. Older than this, it is history. */
+export const ENDED_SUMMARY_WINDOW_DAYS = 30;
 
 const SELECT_COLS =
     'id, user_id, starting_amount, currency, start_date, end_date, reason, status, outcome, topups, created_at';
@@ -317,14 +324,73 @@ export async function closeRunway(
  * The lazy end-of-runway resolution: the end date may well have passed while
  * the app was closed, so nothing can be driven off a timer. Called on every
  * load; a no-op unless the runway is genuinely over.
+ *
+ * `result` is the HONEST result from lib/runway.ts resolveEndResult. 'unknown'
+ * is stored as outcome NULL with status 'completed' (the column's CHECK only
+ * allows made_it / ran_out — an 'unknown' value would be a silent 23514).
+ * Returns the result on success, null when the close did not go through.
  */
 export async function resolveExpiredRunway(
     runway: RunwayRecord,
-    remaining: number,
-): Promise<RunwayOutcome | null> {
-    const outcome = resolveOutcome(remaining);
-    const ok = await closeRunway(runway.id, 'completed', outcome);
-    return ok ? outcome : null;
+    result: RunwayEndResult,
+): Promise<RunwayEndResult | null> {
+    const ok = await closeRunway(runway.id, 'completed', outcomeToStore(result));
+    return ok ? result : null;
+}
+
+/**
+ * A runway that ended while the user was away and was closed without an outcome
+ * (by notify-runway-daily, or by an earlier open that could not establish one)
+ * and whose summary this device has not shown yet. Newest first, within
+ * ENDED_SUMMARY_WINDOW_DAYS of its end date. Never throws.
+ */
+export async function fetchUnseenEndedRunway(userId: string, now: Date = new Date()): Promise<RunwayRecord | null> {
+    if (!userId) return null;
+    try {
+        const earliest = toRunwayDate(addDays(startOfLocalDay(now), -ENDED_SUMMARY_WINDOW_DAYS));
+        const { data, error } = await supabase
+            .from(TABLE)
+            .select(SELECT_COLS)
+            .eq('user_id', userId)
+            .eq('status', 'completed')
+            .is('outcome', null)
+            .gte('end_date', earliest)
+            .order('end_date', { ascending: false })
+            .limit(5);
+        if (error) {
+            if (!isMissingTableError(error)) console.warn('[runway] fetchUnseenEndedRunway failed:', error.message);
+            return null;
+        }
+        const seen = await getSeenFinaleIds(userId);
+        const row = (data ?? []).find(r => !seen.has(String((r as { id: unknown }).id)));
+        return row ? hydrate(row as Record<string, unknown>) : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Record an outcome on a runway that was closed without one, once the client has
+ * COMPLETE evidence for it. Only ever fills a NULL on a completed row, so it can
+ * never overwrite a result.
+ */
+export async function recordEndedOutcome(runwayId: string, outcome: RunwayOutcome): Promise<boolean> {
+    if (!runwayId) return false;
+    try {
+        const { error } = await supabase
+            .from(TABLE)
+            .update({ outcome })
+            .eq('id', runwayId)
+            .eq('status', 'completed')
+            .is('outcome', null);
+        if (error) {
+            console.warn('[runway] recordEndedOutcome failed:', error.message);
+            return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 // ─── Shared read for the AI surfaces ─────────────────────────────────────────
@@ -350,7 +416,7 @@ export async function loadActiveRunwayState(userId: string, strict = false): Pro
         const start = transactionWindowStart(active);
         const { data: txns, error } = await supabase
             .from('transactions')
-            .select('id, amount, category, created_at, currency_code, bank_account_id, merchant, description, exclude_from_budget')
+            .select('id, amount, category, type, created_at, currency_code, bank_account_id, merchant, description, exclude_from_budget')
             .eq('user_id', userId)
             .gte('created_at', (start ?? new Date()).toISOString());
 
@@ -390,6 +456,38 @@ export async function markTopupDeclined(userId: string, runwayId: string, txnId:
         const existing = await getDeclinedTopupIds(userId, runwayId);
         existing.add(txnId);
         await AsyncStorage.setItem(declinedKey(userId, runwayId), JSON.stringify([...existing]));
+    } catch {
+        // best-effort
+    }
+}
+
+// ─── Summary seen (device-local) ──────────────────────────────────────────────
+//
+// "Period ended", "outcome known" and "summary seen" are three separate facts
+// (docs/plans/money-stretch-plan-2026-11-05.md section 3). The first two live on
+// the row; the third is a per-device UI fact, so it lives here.
+
+function seenKey(userId: string): string {
+    return `${SEEN_FINALE_KEY_PREFIX}:${userId}`;
+}
+
+export async function getSeenFinaleIds(userId: string): Promise<Set<string>> {
+    if (!userId) return new Set();
+    try {
+        const raw = await AsyncStorage.getItem(seenKey(userId));
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
+    } catch {
+        return new Set(); // fail open: at worst the summary shows once more
+    }
+}
+
+export async function markFinaleSeen(userId: string, runwayId: string): Promise<void> {
+    if (!userId || !runwayId) return;
+    try {
+        const existing = await getSeenFinaleIds(userId);
+        existing.add(runwayId);
+        await AsyncStorage.setItem(seenKey(userId), JSON.stringify([...existing].slice(-50)));
     } catch {
         // best-effort
     }

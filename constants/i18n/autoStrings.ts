@@ -121,6 +121,7 @@ import { PROFILE_CARD_TRANSLATIONS } from './profileCardStrings';
 import { SCAN_FIRST_HOME_TRANSLATIONS } from './scanFirstHomeStrings';
 import { CATCHUP_TRANSLATIONS } from './catchUpStrings';
 import { EXPENSE_DRAFT_TRANSLATIONS } from './expenseDraftStrings';
+import { MONEY_STRETCH_TRANSLATIONS } from './moneyStretchStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -454,6 +455,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, CATCHUP_TRANSLATIONS[code]);
     // The expense form's kept draft line (2026-11-02, stream F). Only new sources.
     Object.assign(table, EXPENSE_DRAFT_TRANSLATIONS[code]);
+    // Money Stretch (2026-11-05): the hero's "Lasts until" line and its ask for a date. Only new sources.
+    Object.assign(table, MONEY_STRETCH_TRANSLATIONS[code]);
     return table;
 }
 

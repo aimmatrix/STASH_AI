@@ -465,6 +465,7 @@ export default function RunwayScreen() {
             <RunwayFinaleModal
                 finale={finale}
                 onDismiss={runway.dismissFinale}
+                onCheckBalance={runway.deferFinale}
                 onStartAnother={() => setSetupOpen(true)}
             />
         </SafeAreaView>

@@ -19,6 +19,7 @@ import { isCountableIncome, isCountableSpend } from '../lib/transactionFilters';
 import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
+import { resolveStretchEnd } from '../lib/stretchHorizon';
 import { resolveDisplayName } from '../lib/userDisplay';
 import { computeSafeToSpend, loadSafeToSpendInputs } from '../lib/safeToSpendInputs';
 import { loadHeroFigure } from '../lib/heroFigureLoader';
@@ -155,7 +156,7 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
             // (audit F12 — this modal previously summed per-account
             // balance÷days figures, credit included, over the canonical one).
             const isStretch = shouldUseStretchMode(profile);
-            const horizon = Math.max(1, Number((profile as any)?.stretch_horizon_days) || 30);
+            const horizon = Math.max(1, resolveStretchEnd(profile as any, now).daysLeft);
             const daysDiv = isStretch ? horizon : Math.max(1, payCycle.daysRemaining);
 
             const walletBalance = manualWalletFromProfile(profile);

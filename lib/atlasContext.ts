@@ -43,6 +43,7 @@ import { loadActiveRunwayState } from './runwayStore';
 import type { CashflowSummary } from '../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../hooks/useNetWorth';
 import { manualWalletFromProfile } from './wallet';
+import { resolveStretchEnd } from './stretchHorizon';
 import { promptSafeName, resolvePreferredName } from './preferredName';
 
 /** The name sent to the AI: preferred name, prompt-safe, '' when none. */
@@ -477,7 +478,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const income = profile?.monthly_income ?? 0;
         const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
         const hasEstimate = hasIncomeEstimate(profile);
-        const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+        const stretchHorizonDays = resolveStretchEnd(profile as any, now).daysLeft;
 
         // THE single source of truth for daily safe-to-spend
         // (lib/safeToSpend.ts) — the same call the dashboard
