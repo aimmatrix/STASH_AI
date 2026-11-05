@@ -17,6 +17,13 @@ jest.mock('@react-native-community/netinfo', () => ({
 }));
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
 jest.mock('../lib/analytics', () => ({ track: jest.fn() }));
+// The queue lazily loads these after a save (no-move stamp, bill advance); stub them so a
+// fire-and-forget require can't load expo's native runtime after the test environment is torn down.
+jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn(async () => undefined) }));
+jest.mock('../lib/balanceCheckIn', () => ({
+    readLocalCheckInAt: jest.fn(async () => null),
+    placeAgainstCheckIn: jest.fn(() => 'unknown'),
+}));
 
 const USER = 'user-1';
 const OTHER = 'user-2';

@@ -16,6 +16,13 @@
  * the reminder lands silently in Notification Centre without the app ever
  * showing a pop-up.
  *
+ * Logging habit pilot (loggingCatchUp flag, docs/strategy/logging-habit-plan-2026-11-03.md):
+ * with the flag ON the reminder asks about spending ("Anything to add from
+ * today?", tap opens the catch-up sheet), a day with ANY check-in fact gets no
+ * reminder, and the person can choose daily, weekly (one weekday) or off. With
+ * the flag OFF every line of this file behaves as it did before the pilot:
+ * same words, same `data.v`, always daily.
+ *
  * Must NOT import lib/notificationService.ts (the service lazy-imports this
  * module), so the one-off check-in's identifier is a literal below.
  */
@@ -23,6 +30,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Analytics } from './analytics';
 import { fetchLastCheckInAt, isToday } from './balanceCheckIn';
+import { hasCheckedInOn, loadCheckInFacts } from './checkIns';
+import { isLoggingCatchUpEnabled } from './featureFlags';
 import { localDayKey } from './firstDaysGate';
 import { translateUiString } from './i18n/translationStore';
 import {
@@ -45,12 +54,40 @@ export type LoggingReminderSource = 'default' | 'settings' | 'access_notice_defa
 
 const REMINDER_SOURCES: readonly LoggingReminderSource[] = ['default', 'settings', 'access_notice_default'];
 
+/**
+ * How often the reminder asks. Off is not a cadence: it is `enabled: false`,
+ * so every reader of `enabled` keeps working. Honoured only with the
+ * loggingCatchUp flag on; a missing cadence is 'daily'.
+ */
+export type ReminderCadence = 'daily' | 'weekly';
+const REMINDER_CADENCES: readonly ReminderCadence[] = ['daily', 'weekly'];
+/** Weekly reminders default to Sunday. 0 = Sunday ... 6 = Saturday (Date.getDay). */
+export const DEFAULT_WEEKLY_WEEKDAY = 0;
+
 export interface LoggingReminder {
     enabled: boolean;
     hour: number;
     minute: number;
     /** Who set it (see LoggingReminderSource). */
     source?: LoggingReminderSource;
+    /** Missing = 'daily'. Written only by the flag-on reminder screen. */
+    cadence?: ReminderCadence;
+    /** 0-6 (Sunday = 0), used when cadence is 'weekly'. Missing = Sunday. */
+    weekday?: number;
+}
+
+export interface ReminderSchedule {
+    cadence: ReminderCadence;
+    weekday: number;
+}
+
+/** The schedule a stored reminder actually runs: always daily with the flag off. */
+export function reminderScheduleOf(value: Pick<LoggingReminder, 'cadence' | 'weekday'> | null | undefined): ReminderSchedule {
+    const weekday = Number.isInteger(value?.weekday) && (value?.weekday as number) >= 0 && (value?.weekday as number) <= 6
+        ? (value?.weekday as number)
+        : DEFAULT_WEEKLY_WEEKDAY;
+    if (!isLoggingCatchUpEnabled()) return { cadence: 'daily', weekday };
+    return { cadence: value?.cadence === 'weekly' ? 'weekly' : 'daily', weekday };
 }
 
 /**
@@ -59,6 +96,16 @@ export interface LoggingReminder {
  * the new copy without touching their settings.
  */
 export const REMINDER_CONTENT_VERSION = 3;
+/**
+ * The spending catch-up payload's version (flag on). Different from
+ * REMINDER_CONTENT_VERSION on purpose: switching the flag either way makes the
+ * next restore reschedule the window with the right copy, at the same time.
+ */
+export const CATCH_UP_REMINDER_CONTENT_VERSION = 4;
+/** The `data.v` a reminder scheduled right now carries. */
+export function reminderContentVersion(): number {
+    return isLoggingCatchUpEnabled() ? CATCH_UP_REMINDER_CONTENT_VERSION : REMINDER_CONTENT_VERSION;
+}
 export const DEFAULT_REMINDER = { hour: 20, minute: 30 } as const;
 
 /** lib/notificationService.ts ID.DAILY_CHECKIN, the one-off 8:30pm check-in. */
@@ -95,16 +142,20 @@ function isUsersReminder(identifier: string, userId: string): boolean {
 /**
  * Pure: the window's days and times, today first. Today is left out when the
  * user has already checked in or its time has passed. Built from local
- * calendar parts, so a clock change or a month end keeps the chosen time.
+ * calendar parts, so a clock change or a month end keeps the chosen time. A
+ * weekly schedule keeps only the chosen weekday (still one-off notifications
+ * inside the same rolling window); no schedule = every day.
  */
 export function reminderSlots(
     time: { hour: number; minute: number },
     now: Date,
     checkedInToday: boolean,
+    schedule?: ReminderSchedule,
 ): { dayKey: string; date: Date }[] {
     const slots: { dayKey: string; date: Date }[] = [];
     for (let day = 0; day < REMINDER_WINDOW_DAYS; day += 1) {
         const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + day, time.hour, time.minute, 0, 0);
+        if (schedule?.cadence === 'weekly' && date.getDay() !== schedule.weekday) continue;
         if (day === 0 && (checkedInToday || date.getTime() <= now.getTime())) continue;
         slots.push({ dayKey: localDayKey(date), date });
     }
@@ -135,21 +186,26 @@ async function cancelUsersReminders(userId: string): Promise<void> {
  * The one reschedule every path uses: cancel what this user has scheduled,
  * then schedule the window from now. Throws when the OS refuses a schedule.
  */
-function reconcileWindow(userId: string, time: { hour: number; minute: number }): Promise<void> {
+function reconcileWindow(userId: string, value: LoggingReminder): Promise<void> {
     return serial(async () => {
         const now = new Date();
         // Never throws; a failed read just means today is not skipped.
-        const checkedInToday = isToday(await fetchLastCheckInAt(userId), now);
+        const checkedInToday = await checkedInOnDay(userId, now);
         await cancelUsersReminders(userId);
         const { sound, channelId } = await reminderSound('logExpense');
+        const schedule = reminderScheduleOf(value);
         const content = {
-            ...reminderWords(),
+            ...reminderWords(schedule.cadence),
             sound,
-            // Routed at tap time (the balance check-in), so the action stays
-            // the same across content versions.
-            data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION },
+            // Routed at tap time. Flag off: the balance check-in. Flag on:
+            // lib/notificationTap opens the catch-up for the slot's own date
+            // (an older bundle ignores `mode` and opens the balance check-in),
+            // so the action stays the same across content versions.
+            data: isLoggingCatchUpEnabled()
+                ? { action: 'scan_expenses', mode: 'catch_up', v: reminderContentVersion() }
+                : { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION },
         };
-        for (const slot of reminderSlots(time, now, checkedInToday)) {
+        for (const slot of reminderSlots(value, now, checkedInToday, schedule)) {
             await Notifications.scheduleNotificationAsync({
                 identifier: reminderSlotId(userId, slot.dayKey),
                 content,
@@ -160,8 +216,30 @@ function reconcileWindow(userId: string, time: { hour: number; minute: number })
 }
 
 /**
- * A balance check-in was saved: today has nothing left to ask. Cancels only
- * today's slot; the rest of the window stays. Never throws.
+ * Has this person already checked in on `now`'s local day? Always: a balance
+ * check-in today. Flag on: ALSO any non-undone check-in fact credited today
+ * (no_spend, expense_saved, scan_reviewed, import_reviewed, up_to_date,
+ * balance_checked). Never throws; a failed read means "not yet", so a reminder
+ * is never lost to a network error.
+ */
+async function checkedInOnDay(userId: string, now: Date): Promise<boolean> {
+    const balance = isToday(await fetchLastCheckInAt(userId), now);
+    if (balance || !isLoggingCatchUpEnabled()) return balance;
+    try {
+        const dayKey = localDayKey(now);
+        return hasCheckedInOn(await loadCheckInFacts(userId, { fromDay: dayKey, toDay: dayKey }), dayKey);
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * A check-in (balance, or with the flag on any catch-up kind) was saved: today
+ * has nothing left to ask. Cancels only today's slot; the rest of the window
+ * stays. Never throws. Home calls this after every check-in; same signature as
+ * before the pilot. An undo needs no call: the next restoreLoggingReminder
+ * (Home focus) re-reads the check-ins and, while today's time is still ahead,
+ * puts today's slot back. A time that has passed is never rescheduled.
  */
 export async function cancelTodaysLoggingReminder(userId: string, now: Date = new Date()): Promise<void> {
     try {
@@ -181,6 +259,8 @@ export async function loadLoggingReminder(userId: string): Promise<LoggingRemind
             || !Number.isInteger(value.minute) || value.minute < 0 || value.minute > 59) return null;
         const reminder: LoggingReminder = { enabled: value.enabled, hour: value.hour, minute: value.minute };
         if (REMINDER_SOURCES.includes(value.source)) reminder.source = value.source;
+        if (REMINDER_CADENCES.includes(value.cadence)) reminder.cadence = value.cadence;
+        if (Number.isInteger(value.weekday) && value.weekday >= 0 && value.weekday <= 6) reminder.weekday = value.weekday;
         return reminder;
     } catch { return null; }
 }
@@ -188,8 +268,16 @@ export async function loadLoggingReminder(userId: string): Promise<LoggingRemind
 /**
  * The reminder's words in the current app language. A scheduled notification
  * keeps the words it was scheduled with, so restore compares against this.
+ * Flag on: the spending catch-up (no amounts on the lock screen); weekly names
+ * the week. Flag off: the balance question, whatever the cadence.
  */
-export function reminderWords(): { title: string; body: string } {
+export function reminderWords(cadence: ReminderCadence = 'daily'): { title: string; body: string } {
+    if (isLoggingCatchUpEnabled()) {
+        return {
+            title: translateUiString(cadence === 'weekly' ? 'Anything to add from this week?' : 'Anything to add from today?'),
+            body: translateUiString('A quick catch-up keeps your number right.'),
+        };
+    }
     return {
         // v3 (2026-09-27): the tap opens the balance check-in, so the words
         // ask for the balance, not a list of purchases.
@@ -266,16 +354,18 @@ export async function enableReminderFromPrompt(
     }
     let hour: number = DEFAULT_REMINDER.hour;
     let minute: number = DEFAULT_REMINDER.minute;
-    if (time) ({ hour, minute } = time);
-    else {
-        try {
-            const stored = await loadLoggingReminder(userId);
-            if (stored) ({ hour, minute } = stored);
-        } catch {
-            // an unreadable stored time falls back to the default
-        }
+    let stored: LoggingReminder | null = null;
+    try {
+        stored = await loadLoggingReminder(userId);
+    } catch {
+        // an unreadable stored time falls back to the default
     }
+    if (time) ({ hour, minute } = time);
+    else if (stored) ({ hour, minute } = stored);
     const value: LoggingReminder = { enabled: true, hour, minute, source: opts?.source ?? 'settings' };
+    // Turning the reminder back on keeps the cadence the person had chosen.
+    if (stored?.cadence) value.cadence = stored.cadence;
+    if (stored?.weekday !== undefined) value.weekday = stored.weekday;
     // Store the preference FIRST (the key and format restoreLoggingReminder
     // reads). Scheduling awaits a server read with no deadline and can throw, and
     // the pre-prompt never shows again once permission is granted, so an app
@@ -322,8 +412,11 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
     const value = await loadLoggingReminder(userId);
     if (!value?.enabled || !canDeliver(await getNotificationPermissionState())) return;
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    const today = localDayKey();
-    const words = reminderWords();
+    const now = new Date();
+    const today = localDayKey(now);
+    const schedule = reminderScheduleOf(value);
+    const words = reminderWords(schedule.cadence);
+    const version = reminderContentVersion();
     // Updating to the first build with the Stash sound reschedules once.
     const { sound } = await reminderSound('logExpense');
     let legacy = false;
@@ -336,15 +429,28 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
         if (day >= today) days.push(day);
         const content = entry.content as { title?: unknown; body?: unknown; sound?: unknown; data?: unknown } | null | undefined;
         const data = content?.data as { v?: unknown } | null | undefined;
-        if (data?.v !== REMINDER_CONTENT_VERSION
+        if (data?.v !== version
             || (typeof content?.title === 'string' && content.title !== words.title)
             || (typeof content?.body === 'string' && content.body !== words.body)
             || !scheduledSoundMatches(content?.sound, sound)) stale = true;
     }
-    if (legacy || stale || days.length < REMINDER_TOP_UP_BELOW) {
+    // Daily (and everything with the flag off): fewer than a week of days left.
+    // Weekly keeps only a couple of slots, so it tops up when fewer future
+    // weekdays than the window can hold are scheduled.
+    const topUp = schedule.cadence === 'weekly'
+        ? days.filter(day => day > today).length < reminderSlots(value, now, true, schedule).length
+        : days.length < REMINDER_TOP_UP_BELOW;
+    if (legacy || stale || topUp) {
         await persistReminder(userId, value, { prompt: false, track: false });
-    } else if (days.includes(today) && isToday(await fetchLastCheckInAt(userId))) {
-        await cancelTodaysLoggingReminder(userId);
+    } else if (days.includes(today)) {
+        if (await checkedInOnDay(userId, now)) await cancelTodaysLoggingReminder(userId);
+    } else if (isLoggingCatchUpEnabled()
+        && reminderSlots(value, now, false, schedule)[0]?.dayKey === today
+        && !(await checkedInOnDay(userId, now))) {
+        // Today's slot is still ahead but gone: a check-in cancelled it and has
+        // since been undone. Put it back. (A slot whose time has passed is not
+        // "ahead", so nothing is sent after the fact.)
+        await persistReminder(userId, value, { prompt: false, track: false });
     }
 }
 

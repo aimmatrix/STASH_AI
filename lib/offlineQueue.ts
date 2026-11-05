@@ -382,9 +382,10 @@ export async function getQueue(): Promise<OfflineTransaction[]> {
  * banner (the caller emits the event itself if the row ends up staying).
  */
 export async function enqueue(
-    txn: OfflineTransaction,
+    incoming: OfflineTransaction,
     opts?: { silent?: boolean },
 ): Promise<void> {
+    const txn = await withNoMoveDecision(incoming);
     await withQueueLock(async () => {
         const queue = await getQueue();
         const currency = normalizeCurrencyCode(txn.currency_code) ?? knownWalletCurrency(txn.user_id);
@@ -392,6 +393,60 @@ export async function enqueue(
         await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
     });
     if (!opts?.silent) emitOfflineQueueChanged();
+}
+
+/**
+ * Decide at ENQUEUE time (the replay has no UI to ask) whether a wallet expense is
+ * history the balance already holds: dated on a local day BEFORE this phone's last
+ * balance check-in. Such a row is stamped `source: 'statement_import'` +
+ * `skipWalletAdjust`, the same "history, no balance move" pair a scanned row uses, so
+ * the flush inserts it and never debits the wallet a second time (logging-habit
+ * gate, 4 Nov 2026). A row that already carries a decision (skipWalletAdjust set, an
+ * explicit source), is not a wallet expense, or is on the check-in's own day is left
+ * exactly as it was: only a strictly earlier day is unambiguous. Reads only this
+ * phone's own check-in record (no network at enqueue); fails open, never throws.
+ */
+async function withNoMoveDecision(txn: OfflineTransaction): Promise<OfflineTransaction> {
+    if (txn.skipWalletAdjust !== undefined || txn.bank_account_id) return txn;
+    if (txn.source !== undefined && txn.source !== 'manual') return txn;
+    if (txn.type === 'income' || txn.type === 'transfer' || !(Number(txn.amount) < 0)) return txn;
+    // Today's own entry (the common case) can never be older than a check-in: no read on the hot path.
+    const entryAt = new Date(txn.created_at);
+    const now = new Date();
+    if (entryAt.getFullYear() === now.getFullYear() && entryAt.getMonth() === now.getMonth() && entryAt.getDate() === now.getDate()) return txn;
+    try {
+        // Lazy: balanceCheckIn reaches Supabase, which the queue itself never imports.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { readLocalCheckInAt, placeAgainstCheckIn } = require('./balanceCheckIn') as typeof import('./balanceCheckIn');
+        const checkInAt = await readLocalCheckInAt(txn.user_id);
+        if (placeAgainstCheckIn(txn.created_at, checkInAt) !== 'before') return txn;
+        return { ...txn, source: 'statement_import', skipWalletAdjust: true };
+    } catch {
+        return txn;
+    }
+}
+
+/**
+ * A synced expense may pay a tracked bill: move that bill's date on, exactly as a live
+ * save does (advanceSubscriptionIfMatch is idempotent per charge, so a row the live save
+ * already handled is a no-op). Without this a bill saved offline, or retried by the
+ * flush, never advanced and the auto-biller charged it again on its due date. Fire and
+ * forget: a failure here never touches the synced row.
+ */
+function advanceBillAfterSync(txn: OfflineTransaction, derivedType: 'income' | 'expense' | 'transfer'): void {
+    if (derivedType !== 'expense' || !(Number(txn.amount) < 0)) return;
+    // Wallet audit rows (pot transfers) are not payments; history rows (statement_import) are.
+    if (txn.skipWalletAdjust && txn.source !== 'statement_import') return;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { advanceSubscriptionIfMatch } = require('./subscriptionBilling') as typeof import('./subscriptionBilling');
+        const at = new Date(txn.created_at);
+        const day = Number.isNaN(at.getTime()) ? undefined
+            : `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+        void Promise.resolve(advanceSubscriptionIfMatch(txn.user_id, txn.merchant, day, Math.abs(Number(txn.amount)))).catch(() => {});
+    } catch {
+        // best effort
+    }
 }
 
 /** Remove a single item from the queue by localId.
@@ -973,6 +1028,7 @@ export async function flushQueue(
                 // otherwise park a row that in fact synced.
                 await dequeue(txn.localId, { silent: true, guard: owns });
                 synced++;
+                advanceBillAfterSync(txn, derivedType);
                 if (txn.allowance_save) allowanceAlreadyThere++;
                 noteResolved(txn, 'already_on_server', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
             } else if (error) {
@@ -1005,6 +1061,7 @@ export async function flushQueue(
                 }
                 await dequeue(txn.localId, { silent: true, guard: owns });
                 synced++;
+                advanceBillAfterSync(txn, derivedType);
                 if (txn.allowance_save) allowanceInserted++;
                 noteResolved(txn, 'synced', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
             }

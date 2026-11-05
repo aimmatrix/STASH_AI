@@ -1,3 +1,5 @@
+// Pilot flag off: pins the pre-pilot routing. __tests__/notificationTapCatchUp.test.ts covers it on.
+jest.mock('../lib/featureFlags', () => ({ isLoggingCatchUpEnabled: jest.fn(() => false) }));
 import {
     HELD_TAP_TTL_MS,
     createResponseHandler,

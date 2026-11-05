@@ -64,6 +64,10 @@ jest.mock('../lib/supabase', () => {
 const mockTrack = jest.fn();
 jest.mock('../lib/analytics', () => ({ track: (...args: unknown[]) => mockTrack(...args) }));
 
+// Logging habit: a deleted expense takes back the catch-up credit it earned (credit id = transaction id).
+const mockUndoCredit = jest.fn((..._args: unknown[]) => Promise.resolve());
+jest.mock('../lib/catchUp', () => ({ undoExpenseSavedCheckIn: (...args: unknown[]) => mockUndoCredit(...args) }));
+
 import { deleteTransaction, editTransactionAmount } from '../lib/transactionEdit';
 import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { getPolicyViolations, resetPolicyViolations } from '../lib/analyticsPolicy';
@@ -236,6 +240,26 @@ describe('expense_record_changed (analytics)', () => {
         });
         // The product read is unchanged: no column is read for analytics.
         expect(mockSelects[0]).toBe('transactions: amount, bank_account_id, source');
+    });
+
+    it('a delete that lands takes back the catch-up credit of that transaction', async () => {
+        mockUndoCredit.mockClear();
+        const result = await deleteTransaction({ userId: 'u1', id: 't1', analytics: { surface: 'activity_sheet' } });
+        expect(result).toEqual({});
+        expect(mockUndoCredit).toHaveBeenCalledWith('u1', 't1');
+    });
+
+    it('a failed delete leaves the credit alone, and a failing credit never fails the delete', async () => {
+        mockUndoCredit.mockClear();
+        mockRow = { ...ORIGINAL, bank_account_id: 'acct-1' };
+        mockAccountRead = { data: null, error: { message: 'network' } };
+        await deleteTransaction({ userId: 'u1', id: 't1' });
+        expect(mockUndoCredit).not.toHaveBeenCalled();
+
+        mockRow = { ...ORIGINAL };
+        mockAccountRead = { data: { is_manual: true }, error: null };
+        mockUndoCredit.mockRejectedValueOnce(new Error('store down'));
+        await expect(deleteTransaction({ userId: 'u1', id: 't1' })).resolves.toEqual({});
     });
 
     it('a deleted positive row is income, even when the row also says otherwise', async () => {

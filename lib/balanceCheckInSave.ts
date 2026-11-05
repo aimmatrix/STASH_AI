@@ -9,6 +9,7 @@ import { supabase } from './supabase';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { Analytics, markActivatedOnce } from './analytics';
 import { amountBand, currencyIso, safeEmit } from './analyticsPolicy';
+import { recordCatchUp } from './catchUp';
 import { bumpLoggingStreak } from './loggingStreak';
 import { cancelTodaysLoggingReminder } from './loggingReminder';
 import { cancelDailyCheckInReminder } from './notificationService';
@@ -111,6 +112,8 @@ export async function saveBalanceCheckIn(
     // Everything below is best-effort: the balance is already saved. The
     // device record goes first so the dashboard refetch below already sees it.
     await rememberCheckIn(userId);
+    // Logging habit pilot (flag off = no-op): a balance observation, recorded apart from any spending catch-up.
+    void recordCatchUp({ userId, kind: 'balance_checked' });
     emitDashboardInvalidate('balance-checkin');
     // A check-in is the daily habit, so it keeps the logging streak alive and
     // stands down tonight's reminders: the one-off "nothing logged" one and

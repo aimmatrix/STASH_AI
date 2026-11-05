@@ -70,6 +70,7 @@ import { cancelTodaysLoggingReminder } from '../lib/loggingReminder';
 import { previewTypedExpense } from '../lib/siriExpense';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
+import { fetchLastCheckInAt, placeAgainstCheckIn, readLocalCheckInAt } from '../lib/balanceCheckIn';
 import { unnamedSpendMerchant } from '../lib/unnamedSpend';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
@@ -158,6 +159,11 @@ interface OnlineExpense {
     queued: boolean;
     named: boolean;
     backdated: boolean;
+    /**
+     * History the balance already holds (dated before the last balance check-in): saved as
+     * source 'statement_import' with no wallet move, the same pair a scanned history row uses.
+     */
+    noBalanceMove: boolean;
     entry: LogSheetEntry;
     /** "Split this with others" was on: open the split once the expense is safe. */
     splitAfterSave: boolean;
@@ -209,6 +215,45 @@ function queueAnalytics(
 // Where an expense goes until its name says otherwise.
 const DEFAULT_CATEGORY = 'Food';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The pair that says "already in the balance": inserted as history, the wallet never moves (same as a scanned history row). */
+const NO_BALANCE_MOVE_FIELDS = { source: 'statement_import', skipWalletAdjust: true } as const;
+
+/** The server read for the last check-in is bounded: past this the phone's own record stands in. */
+const CHECK_IN_READ_MS = 3000;
+
+/** When the balance was last stated: this phone's record when offline or the server is slow. Never throws. */
+async function lastCheckInAt(userId: string, online: boolean): Promise<string | null> {
+    if (!online) return readLocalCheckInAt(userId);
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => { void readLocalCheckInAt(userId).then(resolve); }, CHECK_IN_READ_MS);
+        fetchLastCheckInAt(userId).then(
+            (at) => { clearTimeout(timer); resolve(at); },
+            () => { clearTimeout(timer); void readLocalCheckInAt(userId).then(resolve); },
+        );
+    });
+}
+
+/** A timestamp's LOCAL calendar day, 'YYYY-MM-DD': the day a typed expense belongs to. */
+function localDayOf(iso: string): string {
+    const d = new Date(iso);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** The one question: an entry on the day the balance was last stated cannot be placed by its date alone. */
+function askBeforeOrAfterBalanceUpdate(): Promise<'before' | 'after'> {
+    return new Promise((resolve) => {
+        Alert.alert(
+            translateUiString('Was this before or after you updated your balance?'),
+            translateUiString('You updated your balance that day. Anything bought before the update is already in it.'),
+            [
+                { text: translateUiString('Before'), onPress: () => resolve('before') },
+                { text: translateUiString('After'), onPress: () => resolve('after') },
+            ],
+            { cancelable: false },
+        );
+    });
+}
 
 /** The category the name points to (recents → learned → keyword rules), else the default. */
 function suggestedCategory(name: string, recents: RecentMerchant[]): Promise<string> {
@@ -723,6 +768,15 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         const backdated = day === 'yesterday';
         const saveFields = saveFieldsFor({ name, amountValue, category: saveCategory, backdated, named });
         const loggedAtIso = new Date(Date.now() - (backdated ? DAY_MS : 0)).toISOString();
+        // A purchase from before the last balance check-in is already in the balance that check-in
+        // set: file it as history and do not take it off again. Same day as the check-in: ask once.
+        // Today's entries are always after it, and a card/account entry is not the wallet.
+        let noBalanceMove = false;
+        if (backdated && !selectedBankAccountId) {
+            const placement = placeAgainstCheckIn(loggedAtIso, await lastCheckInAt(user.id, isOnline));
+            if (placement === 'before') noBalanceMove = true;
+            else if (placement === 'same_day') noBalanceMove = (await askBeforeOrAfterBalanceUpdate()) === 'before';
+        }
         const entry = entryRef.current;
         // A split is a Pro feature: with the allowance on there is no switch to turn on, and none is honoured.
         const splitAfterSave = splitWithOthers && isOnline && !allowanceOn;
@@ -762,6 +816,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     type: 'expense',
                     created_at: loggedAtIso,
                     queued_at: new Date().toISOString(),
+                    ...(noBalanceMove ? NO_BALANCE_MOVE_FIELDS : {}),
                     ...(accessAdmissionId ? { access_admission_id: accessAdmissionId } : {}),
                     // A free expense of the week (D26): tagged in the queue itself, so the free count (server's number minus
                     // the tagged rows waiting) already agrees for the next Save, and still does after a restart offline.
@@ -826,6 +881,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 type: 'expense',
                 created_at: loggedAtIso,
                 queued_at: new Date().toISOString(),
+                ...(noBalanceMove ? NO_BALANCE_MOVE_FIELDS : {}),
                 ...(selectedBankAccountId ? { bank_account_id: selectedBankAccountId, account_currency: bankAccountCurrency } : {}),
                 ...(accessAdmissionId ? { access_admission_id: accessAdmissionId } : {}),
                 // Tagged even while its own save runs: if the app dies before the tail, the orphan still counts (D26).
@@ -850,6 +906,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             queued,
             named,
             backdated,
+            noBalanceMove,
             entry,
             splitAfterSave,
             allowanceSave,
@@ -1020,6 +1077,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         type: 'expense',
                         created_at: expenseSnapshot.createdAt,
                         queued_at: new Date().toISOString(),
+                        ...(expenseSnapshot.noBalanceMove ? NO_BALANCE_MOVE_FIELDS : {}),
                         ...(expenseSnapshot.allowanceSave ? { allowance_save: true } : {}),
                         ...queueAnalytics('qe_net_fallback', journey, expenseSnapshot.inputMethod),
                     };
@@ -1055,6 +1113,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 category: expenseSnapshot.category,
                 created_at: expenseSnapshot.createdAt,
                 external_id: externalId,
+                // History the balance already holds: the one source every balance path leaves alone.
+                ...(expenseSnapshot.noBalanceMove ? { source: NO_BALANCE_MOVE_FIELDS.source } : {}),
                 ...currencyCodeField(walletCurrency),
                 ...(expenseSnapshot.bankAccountId ? { bank_account_id: expenseSnapshot.bankAccountId } : {}),
             }).select('id').single();
@@ -1143,7 +1203,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     failedSave({ error_code: 'rpc_account_failed' });
                     return;
                 }
-            } else {
+            } else if (!expenseSnapshot.noBalanceMove) {
                 // Wallet-funded: debit the manual wallet balance (atomic delta —
                 // the insert alone never moves it). Without this the expense shows
                 // in the feed but the wallet number never drops, unlike the Add
@@ -1226,7 +1286,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             // one filed under Subscriptions becomes a tracked subscription.
             // Neither may undo or delay a saved expense.
             const billingUpdate = expenseSnapshot.named
-                ? advanceSubscriptionIfMatch(user.id, expenseSnapshot.merchant).catch((error) => {
+                ? advanceSubscriptionIfMatch(user.id, expenseSnapshot.merchant, localDayOf(expenseSnapshot.createdAt), amountValue).catch((error) => {
                     if (__DEV__) console.warn('[QuickExpense] subscription date update failed', error);
                 })
                 : Promise.resolve();

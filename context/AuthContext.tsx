@@ -41,6 +41,7 @@ import { decideAuthRoute, isAlreadyAt, isReturningAccount, type AnonLanding } fr
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
 import { clearPlanDraft, readPlanDraft } from '../lib/plan/planDraft';
 import { flushPendingPreferredName } from '../lib/preferredNameSync';
+import { catchUpEnabled, clearCatchUpCheckIns, flushCatchUpCheckIns } from '../lib/catchUp';
 import { clearPlanHome } from '../lib/plan/planHome';
 import { clearGeminiParseCaches } from '../lib/api/geminiWrapper';
 import { clearAtlasDiag } from '../lib/atlasDiag';
@@ -607,6 +608,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     if (!lastSessionAnonymousRef.current) {
                         resetAnalyticsIdentity();
                     }
+                    // Logging habit pilot (flag loggingCatchUp): this account's local check-in facts leave with it.
+                    const leavingUserId = prevSessionUserIdRef.current;
+                    if (leavingUserId) void clearCatchUpCheckIns(leavingUserId);
                     prevSessionUserIdRef.current = null;
                     try {
                         resetProSyncState();
@@ -687,6 +691,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (subscription) subscription.unsubscribe();
         };
     }, [fetchProfileStatus, retryTick]);
+
+    // Logging habit pilot (flag loggingCatchUp): replay this account's queued check-ins (and undos) on
+    // sign-in and whenever the app comes back to the foreground. Idempotent server-side; never throws.
+    const checkInUserId = user && user.is_anonymous !== true ? user.id : null;
+    useEffect(() => {
+        if (!checkInUserId || !catchUpEnabled()) return;
+        const flush = () => { void flushCatchUpCheckIns(checkInUserId); };
+        flush();
+        const sub = AppState.addEventListener('change', (status) => { if (status === 'active') flush(); });
+        return () => sub.remove();
+    }, [checkInUserId]);
 
     // Where a session-less launch lands — resolved once from durable device
     // history. Unknown devices default to onboarding (the questionnaire is

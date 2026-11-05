@@ -33,6 +33,33 @@ export function getNextCycleDate(from: Date, cycle: SubscriptionCycle, billingDa
 }
 
 /**
+ * The occurrence one cycle BEFORE `from` (the inverse of getNextCycleDate).
+ * A missing or non-positive billing day falls back to `from`'s own day, so a
+ * bad row can never produce a day-0 date.
+ */
+export function getPreviousCycleDate(from: Date, cycle: SubscriptionCycle, billingDay: number): Date {
+    const prev = new Date(from);
+    const day = Number.isFinite(billingDay) && billingDay >= 1 ? Math.floor(billingDay) : from.getDate();
+
+    if (cycle === 'weekly') {
+        prev.setDate(prev.getDate() - 7);
+    } else if (cycle === 'biweekly') {
+        prev.setDate(prev.getDate() - 14);
+    } else if (cycle === 'yearly') {
+        const year = prev.getFullYear() - 1;
+        const month = prev.getMonth();
+        prev.setFullYear(year, month, Math.min(day, new Date(year, month + 1, 0).getDate()));
+    } else {
+        const prevMonth = prev.getMonth() - 1;
+        const year = prevMonth < 0 ? prev.getFullYear() - 1 : prev.getFullYear();
+        const month = (prevMonth + 12) % 12;
+        prev.setFullYear(year, month, Math.min(day, new Date(year, month + 1, 0).getDate()));
+    }
+
+    return prev;
+}
+
+/**
  * Advance next_billing_date until it is strictly after end-of-today.
  * Guards against stale scanned charges feeding processSubscriptionBilling.
  */

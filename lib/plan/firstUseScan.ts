@@ -67,9 +67,10 @@ function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<
 }
 
 /**
- * Where this account's balance was last stated, or null when there is no plan
- * to anchor on (the scanner then behaves exactly as it always has). Never
- * throws, and settles within about two read deadlines.
+ * Where this account's balance was last stated: the later of the plan's
+ * balance and the last balance check-in, the check-in alone when there is no
+ * plan marker, or null when neither exists (the scanner then behaves exactly as
+ * it always has). Never throws, and settles within about two read deadlines.
  */
 export async function loadBalanceAnchor(userId: string): Promise<BalanceAnchor | null> {
     try {
@@ -89,7 +90,9 @@ export async function loadBalanceAnchor(userId: string): Promise<BalanceAnchor |
             withDeadline(fetchLastCheckInAt(userId), ANCHOR_READ_DEADLINE_MS, null),
         ]);
         const marker = remote ?? own;
-        if (!marker || marker.userId !== userId || !marker.savedAt) return null;
+        // No plan marker (a returning user who never set up a plan, or an unreadable one): the last
+        // balance check-in alone still says when the balance was stated (pickAnchor(null, ...)).
+        if (!marker || marker.userId !== userId || !marker.savedAt) return pickAnchor(null, checkInAt);
         const stated = marker.openingBalanceAt ?? marker.savedAt;
         return pickAnchor({ at: stated, amount: marker.openingBalance ?? null }, checkInAt);
     } catch {

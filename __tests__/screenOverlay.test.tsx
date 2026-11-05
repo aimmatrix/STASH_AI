@@ -89,6 +89,8 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/RoastMeModal.tsx',
         // Added 2026-10-07: the one-time free-scan gift, auto-presented from Home.
         'components/ScanGiftPopup.tsx',
+        // Added 2026-11-04: the daily catch-up sheet, opened by a reminder tap or a link as well as the Home row.
+        'components/CatchUpSheet.tsx',
         // Added 2026-10-10: the once-per-release "new version is ready" prompt, auto-presented from Home.
         'components/SoftUpdatePrompt.tsx',
         // Added 2026-10-28: the one-time "We've updated our Terms" notice, auto-presented from Home.

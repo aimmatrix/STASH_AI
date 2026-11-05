@@ -103,6 +103,10 @@ jest.mock('../lib/plan/firstUseScan', () => ({
     loadBalanceAnchor: (userId: string) => mockLoadAnchor(userId),
 }));
 jest.mock('../lib/plan/firstUse', () => ({ updateFirstUse: jest.fn(async () => undefined) }));
+let mockCatchUp = false;
+const mockRecordCheckIn = jest.fn<Promise<unknown>, [{ userId: string; kind: string }]>();
+jest.mock('../lib/featureFlags', () => ({ isLoggingCatchUpEnabled: () => mockCatchUp }));
+jest.mock('../lib/checkIns', () => ({ recordCheckIn: (input: { userId: string; kind: string }) => mockRecordCheckIn(input) }));
 // eslint-disable-next-line import/first -- after the jest.mock calls, like the sibling scanner tests
 import ScanExpensesScreen from '../app/scan-expenses';
 
@@ -131,6 +135,8 @@ beforeEach(() => {
     mockScan.mockResolvedValue([OLD, NEW]);
     mockApply.mockResolvedValue(APPLIED);
     mockLoadAnchor.mockResolvedValue(ANCHOR);
+    mockCatchUp = false;
+    mockRecordCheckIn.mockReset().mockResolvedValue({});
     alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
 
@@ -178,4 +184,120 @@ it('"Scan more" reads the anchor again, so a balance match in between moves it',
     await act(async () => { fireEvent.press(saveButton()); });
     await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(2));
     expect([...(optionsOf(mockApply.mock.calls[1]).alreadyCountedIds ?? [])].sort()).toEqual(['new', 'old']);
+});
+
+// ─── 4 Nov 2026 (logging-habit gate): the anchor applies to EVERY scan, not only ?from=first_use ────────────────────────────
+
+describe('returning user (no ?from=first_use): the last balance check-in anchors the scan', () => {
+    const CHECK_IN_ANCHOR: BalanceAnchor = { day: '2026-10-23', at: '2026-10-23T09:00:00.000Z', amount: null, source: 'check_in' };
+    beforeEach(() => {
+        mockParams = {};
+        mockLoadAnchor.mockResolvedValue(CHECK_IN_ANCHOR);
+    });
+
+    it('reads the anchor, and saves rows dated before the check-in as history (no balance move) and later rows as new spending', async () => {
+        await reachReview();
+        expect(mockLoadAnchor).toHaveBeenCalledWith('u1');
+        expect(screen.getByTestId('scan-anchor-card')).toBeTruthy();
+        await act(async () => { fireEvent.press(saveButton()); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+        expect([...(optionsOf(mockApply.mock.calls[0]).alreadyCountedIds ?? [])]).toEqual(['old']);
+    });
+
+    it('holds the save until the anchor is known, exactly as first use does', async () => {
+        let resolveAnchor: (value: BalanceAnchor | null) => void = () => {};
+        mockLoadAnchor.mockImplementationOnce(() => new Promise((resolve) => { resolveAnchor = resolve; }));
+        await reachReview();
+        expect(saveButton().props.accessibilityState.disabled).toBe(true);
+        await act(async () => { resolveAnchor(CHECK_IN_ANCHOR); });
+        expect(saveButton().props.accessibilityState.disabled).toBe(false);
+    });
+
+    it('asks about rows dated on the check-in\'s own day and saves nothing until answered', async () => {
+        mockScan.mockResolvedValue([row('same', '2026-10-23'), NEW]);
+        await reachReview();
+        expect(saveButton().props.accessibilityState.disabled).toBe(true);
+        await act(async () => { fireEvent.press(screen.getByTestId('scan-anchor-included')); });
+        expect(saveButton().props.accessibilityState.disabled).toBe(false);
+        await act(async () => { fireEvent.press(saveButton()); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+        expect([...(optionsOf(mockApply.mock.calls[0]).alreadyCountedIds ?? [])]).toEqual(['same']);
+    });
+
+    it('no anchor at all (never checked in, no plan): no card, no history set, the scan saves exactly as it always did', async () => {
+        mockLoadAnchor.mockResolvedValue(null);
+        await reachReview();
+        expect(screen.queryByTestId('scan-anchor-card')).toBeNull();
+        await act(async () => { fireEvent.press(saveButton()); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+        expect(optionsOf(mockApply.mock.calls[0]).alreadyCountedIds).toBeUndefined();
+    });
+
+    it('the first-use wording is not shown to a returning user', async () => {
+        render(<ScanExpensesScreen />);
+        await act(async () => {});
+        expect(screen.queryByTestId('scan-first-use-anchor')).toBeNull();
+    });
+
+    it('a plain save (nothing was history) keeps the done step as it always was: no balance line', async () => {
+        mockLoadAnchor.mockResolvedValue({ ...CHECK_IN_ANCHOR, day: '2026-10-01' });
+        mockApply.mockResolvedValue({ ...APPLIED, alreadyCounted: 0 });
+        await reachReview();
+        await act(async () => { fireEvent.press(saveButton()); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+        await screen.findByText('Scan more screenshots');
+        expect(screen.queryByTestId('scan-first-use-outcome')).toBeNull();
+    });
+
+    it('a history-only save says the balance stayed (and never "balances updated")', async () => {
+        mockScan.mockResolvedValue([OLD]);
+        mockApply.mockResolvedValue({ ...APPLIED, inserted: 1, alreadyCounted: 1, walletBalanceAfter: 200, savedRows: [APPLIED.savedRows as never] });
+        render(<ScanExpensesScreen />);
+        await act(async () => {});
+        await act(async () => { fireEvent.press(screen.getByLabelText('Choose screenshots')); });
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
+        await waitFor(() => expect(screen.getByTestId('scan-first-use-outcome')).toBeTruthy());
+    });
+});
+
+describe('catch-up pilot: a saved scan batch records a scan_reviewed check-in (flag on only)', () => {
+    it('flag ON: records one scan_reviewed fact after the batch saves', async () => {
+        mockParams = {};
+        mockCatchUp = true;
+        await reachReview();
+        await act(async () => { fireEvent.press(saveButton()); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(mockRecordCheckIn).toHaveBeenCalledTimes(1));
+        expect(mockRecordCheckIn).toHaveBeenCalledWith({ userId: 'u1', kind: 'scan_reviewed' });
+    });
+
+    it('flag ON: a recordCheckIn that fails (rejects) never touches the saved rows or the done step', async () => {
+        mockParams = {};
+        mockCatchUp = true;
+        mockRecordCheckIn.mockRejectedValue(new Error('storage full'));
+        await reachReview();
+        await act(async () => { fireEvent.press(saveButton()); });
+        await waitFor(() => expect(mockRecordCheckIn).toHaveBeenCalled());
+        expect(await screen.findByText('Scan more screenshots')).toBeTruthy();
+        expect(alertSpy).not.toHaveBeenCalled();
+    });
+
+    it('flag ON: a batch that saved nothing records nothing', async () => {
+        mockParams = {};
+        mockCatchUp = true;
+        mockApply.mockResolvedValue({ ...APPLIED, inserted: 0, queued: 0, alreadyCounted: 0, savedRows: [] });
+        await reachReview();
+        await act(async () => { fireEvent.press(saveButton()); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+        expect(mockRecordCheckIn).not.toHaveBeenCalled();
+    });
+
+    it('flag OFF: nothing is recorded', async () => {
+        mockParams = {};
+        await reachReview();
+        await act(async () => { fireEvent.press(saveButton()); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+        expect(mockRecordCheckIn).not.toHaveBeenCalled();
+    });
 });

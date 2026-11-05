@@ -664,6 +664,105 @@
       "since": 2,
       "status": "canonical"
     },
+    "catch_up_completed": {
+      "decision": "Useful returns by kind; whether declared no-spend days are used and reach the server",
+      "evidence": "observed",
+      "fires_on": "A qualifying check-in was recorded from the catch-up sheet (Nothing today or All spending added). sync is local until the server insert landed.",
+      "props": {
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "no_spend",
+            "expense_saved",
+            "scan_reviewed",
+            "import_reviewed",
+            "up_to_date"
+          ]
+        },
+        "sync": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "local",
+            "synced"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catch_up_method_selected": {
+      "decision": "Whether scanning leads, and how often people reach for typing, Nothing today or the balance instead",
+      "evidence": "observed",
+      "fires_on": "An action in the catch-up sheet was tapped (scan, type a spend, Nothing today, All spending added, Update balance).",
+      "props": {
+        "action": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "scan",
+            "type",
+            "nothing_today",
+            "all_added",
+            "balance"
+          ]
+        }
+      },
+      "questions": [
+        "Q2",
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catch_up_shown": {
+      "decision": "Which entry (Home row, reminder, freshness line, link) brings people to the catch-up",
+      "evidence": "observed",
+      "fires_on": "The daily catch-up sheet was shown (loggingCatchUp flag on only).",
+      "props": {
+        "opened_from": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "home_row",
+            "reminder",
+            "freshness_line",
+            "deep_link"
+          ]
+        }
+      },
+      "questions": [
+        "Q2",
+        "Q3"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catch_up_undone": {
+      "decision": "Whether Nothing today is tapped by mistake (Undo rate)",
+      "evidence": "observed",
+      "fires_on": "Undo was tapped on a completed catch-up.",
+      "props": {
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "no_spend",
+            "up_to_date"
+          ]
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "expense_capture_result": {
       "decision": "Client timeout, empty-vs-unparseable copy, permission copy",
       "evidence": "observed",
@@ -3745,6 +3844,47 @@
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "balance_checkin_failed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "opened_from"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catch_up_shown",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "action"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catch_up_method_selected",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "kind",
+        "sync"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catch_up_completed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "kind"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catch_up_undone",
       "kind": "added",
       "removed_props": [],
       "schema": 2

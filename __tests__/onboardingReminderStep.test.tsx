@@ -60,6 +60,8 @@ jest.mock('../lib/analytics', () => ({
     Analytics: { onboardingReminderStep: jest.fn(), loggingReminderSet: jest.fn() },
     setPersonProps: jest.fn(),
 }));
+// Logging habit pilot off: the pre-pilot screen is what this file pins.
+jest.mock('../lib/featureFlags', () => ({ isLoggingCatchUpEnabled: jest.fn(() => false) }));
 // The real module (the settings screen saves through it); the step's two
 // entry points are stubbed so each test picks the permission outcome.
 jest.mock('../lib/loggingReminder', () => ({

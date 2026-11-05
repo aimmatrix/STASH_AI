@@ -18,6 +18,7 @@
 
 import { fetchBillSchedule } from './billScheduleStore';
 import { reserveBills } from './billReserves';
+import { dayKeyOf, loadDeclaredNoSpendDayNumbers } from './catchUp';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import { roundMoney } from '../constants/Currencies';
@@ -357,7 +358,9 @@ export async function loadActiveRunwayState(userId: string, strict = false): Pro
         const transactions = (txns ?? []) as RunwayTxn[];
         const schedule = await fetchBillSchedule(userId);
         const now = new Date();
-        return computeRunwayState({ runway: active, transactions, now,
+        // Declared "Nothing today" days (flag loggingCatchUp; undefined = none / flag off), so Atlas and Solon quote the dashboard's figure.
+        const declaredNoSpendDays = await loadDeclaredNoSpendDayNumbers(userId, dayKeyOf(start ?? now), now);
+        return computeRunwayState({ runway: active, transactions, now, declaredNoSpendDays,
             billReserve: reserveBills(schedule, active.currency, parseRunwayDate(active.end_date)!, now, transactions) });
     } catch (error) {
         if (strict) throw error;

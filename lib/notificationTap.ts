@@ -29,9 +29,15 @@
  *     no account data and opens for whoever signs in.
  * - "Log today" taps go to the log-entry target (the balance check-in), never
  *   a paywall.
+ * - Logging habit pilot (loggingCatchUp flag): a `daily-log:*` reminder tap asks
+ *   Home for the catch-up instead (lib/catchUpEvents), for the day in the
+ *   reminder's own identifier, so a tap that comes days late still names its
+ *   own date. Flag off: unchanged. Same owner check and once-gate as ever.
  */
 
+import { requestCatchUpOpen } from './catchUpEvents';
 import { cleanAttributionKey } from './deepLinkAttribution';
+import { isLoggingCatchUpEnabled } from './featureFlags';
 
 export type NotificationRoute =
     | { kind: 'log' }
@@ -54,6 +60,13 @@ export interface TapDeps {
     /** Opens the log-entry target and resolves to where it went. */
     openLog(): Promise<string>;
     openQuickAdd(): void;
+    /**
+     * Brings Home to the front (the catch-up sheet opens there). Optional so
+     * existing callers keep working; the catch-up request itself is made by this
+     * module and waits for Home to mount, so a missing dep only means the app
+     * stays on whatever screen it opened on.
+     */
+    openHome?(): void;
     markWeeklyRecap(): void;
     openReview(): void;
     hourlyPrompt(): void;
@@ -190,6 +203,22 @@ function reminderOwner(identifier: string): string | null {
     return owner.length > 0 ? owner : null;
 }
 
+/**
+ * The local day a logging reminder is about: the date at the end of
+ * `daily-log:<uid>:<YYYY-MM-DD>`. Null for the legacy repeating reminder (no
+ * date) and for anything that is not a real calendar date.
+ */
+function reminderDay(identifier: string): string | null {
+    if (!identifier.startsWith(REMINDER_PREFIX)) return null;
+    const match = /:(\d{4})-(\d{2})-(\d{2})$/.exec(identifier);
+    if (!match) return null;
+    const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+        ? `${match[1]}-${match[2]}-${match[3]}`
+        : null;
+}
+
 /** A server push (`data.type`): carries the ids of the account it was sent to. */
 function isServerPush(parsed: ParsedResponse): boolean {
     return decideNotificationRoute(parsed.data).kind === 'typed';
@@ -281,6 +310,15 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
             const where = nonEmptyString(destination) ?? 'none';
             attempt(() => deps.track({ ...base, destination: clip(where) }));
         };
+
+        // Flag on: a logging reminder opens the spending catch-up on Home.
+        if (owner !== null && isLoggingCatchUpEnabled()) {
+            const day = reminderDay(parsed.identifier);
+            attempt(() => requestCatchUpOpen(day ? { entry: 'reminder', day } : { entry: 'reminder' }));
+            attempt(() => deps.openHome?.());
+            trackOpened('catch_up');
+            return;
+        }
 
         const route = decideNotificationRoute(data);
         switch (route.kind) {
@@ -385,6 +423,7 @@ export function forwardTapDeps(ref: { readonly current: TapDeps }): TapDeps {
         isAuthPending: () => ref.current.isAuthPending(),
         openLog: () => ref.current.openLog(),
         openQuickAdd: () => ref.current.openQuickAdd(),
+        openHome: () => ref.current.openHome?.(),
         markWeeklyRecap: () => ref.current.markWeeklyRecap(),
         openReview: () => ref.current.openReview(),
         hourlyPrompt: () => ref.current.hourlyPrompt(),
