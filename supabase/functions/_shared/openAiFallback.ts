@@ -39,9 +39,14 @@ import { fallbackReasonFor, httpStatusOf } from './geminiModel.ts';
 import { TimeoutError } from './withTimeout.ts';
 
 export const OPENAI_API_BASE = 'https://api.openai.com/v1';
+/** Groq speaks the same chat/completions shape, so the same client serves it. */
+export const GROQ_API_BASE = 'https://api.groq.com/openai/v1';
 
 /** gpt-4o-mini is the model this repo already runs in production (stash-bot-mind); override with OPENAI_FALLBACK_MODEL. */
 export const DEFAULT_OPENAI_FALLBACK_MODEL = 'gpt-4o-mini';
+
+/** Used only by shopping search today; override with GROQ_FALLBACK_MODEL. */
+export const DEFAULT_GROQ_FALLBACK_MODEL = 'qwen/qwen3.8-27b';
 
 /** gpt-4o-mini's completion cap; Gemini 3.x configs reserve headroom for thoughts that can exceed it. */
 const MAX_COMPLETION_TOKENS = 16_000;
@@ -367,4 +372,16 @@ export function getOpenAiFallbackClient(env: EnvSource = envOverride ?? denoEnv(
     if (!key) return null;
     if (/^(off|0|false|no)$/i.test(env('AI_FALLBACK_OPENAI')?.trim() ?? '')) return null;
     return new OpenAiGeminiClient(key, fetchImpl ? { fetch: fetchImpl } : {});
+}
+
+export function groqFallbackModelId(env: EnvSource = envOverride ?? denoEnv()): string {
+    return env('GROQ_FALLBACK_MODEL')?.trim() || DEFAULT_GROQ_FALLBACK_MODEL;
+}
+
+/** Same rules as OpenAI: on once GROQ_API_KEY exists, `AI_FALLBACK_GROQ=off` turns it off. */
+export function getGroqFallbackClient(env: EnvSource = envOverride ?? denoEnv(), fetchImpl?: FetchLike): OpenAiGeminiClient | null {
+    const key = env('GROQ_API_KEY')?.trim();
+    if (!key) return null;
+    if (/^(off|0|false|no)$/i.test(env('AI_FALLBACK_GROQ')?.trim() ?? '')) return null;
+    return new OpenAiGeminiClient(key, { baseUrl: GROQ_API_BASE, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
 }

@@ -21,6 +21,7 @@ import { overdraftMonthlyCostMinor } from './overdraftCost';
 import { coerceGoalPriority, compareGoalsForDisplay } from './goalPriority';
 import { computeEventPace } from './goalDeadlines';
 import { isDatedGoal } from './goalEvents';
+import { parseAffordabilityData, type AtlasAffordabilityData } from './shoppingIntent';
 import { reserveLineForGoal } from './goalReserve';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
@@ -1131,12 +1132,11 @@ export interface AtlasResponse {
      * price: numeric price if the user stated one, else null (open-ended / browse).
      * item_query: short product search query (e.g. 'watch'), or null.
      * item_label: human label (e.g. 'a watch'), or null.
+     * Optional, nullable shopping fields (price_min, price_max,
+     * price_max_inclusive, intent, must_haves, condition) may be absent on
+     * replies from a server that predates them — see lib/shoppingIntent.ts.
      */
-    affordability_data?: {
-        price: number | null;
-        item_query: string | null;
-        item_label: string | null;
-    } | null;
+    affordability_data?: AtlasAffordabilityData | null;
     /**
      * Present when type === 'complaint'.
      * issue_type: one of the ComplaintIssueType values.
@@ -2342,18 +2342,8 @@ export const getAtlasResponse = async (
                     is_sustainable: Boolean(parsed.cascade_data.is_sustainable ?? true),
                 }
                 : null,
-            affordability_data: responseType === 'affordability' && parsed.affordability_data
-                ? {
-                    price: parsed.affordability_data.price != null
-                        ? Number(parsed.affordability_data.price)
-                        : null,
-                    item_query: parsed.affordability_data.item_query != null
-                        ? String(parsed.affordability_data.item_query)
-                        : null,
-                    item_label: parsed.affordability_data.item_label != null
-                        ? String(parsed.affordability_data.item_label)
-                        : null,
-                }
+            affordability_data: responseType === 'affordability'
+                ? parseAffordabilityData(parsed.affordability_data)
                 : null,
             complaint_data: responseType === 'complaint' && parsed.complaint_data
                 ? {

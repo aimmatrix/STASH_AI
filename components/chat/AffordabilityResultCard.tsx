@@ -13,6 +13,12 @@
  * which logs the expense through the same path as an Atlas proposal
  * (log_manual_transaction, keyed on the message id so a second tap or a lost
  * response can never log twice) and then runs afterExpenseLogged.
+ *
+ * Shopping (UK pilot, FEATURE_FLAGS.shoppingSearchV1): when the screen passes
+ * onFindOptions, one quiet text link, "Find options" ("Find cheaper options"
+ * when the answer is not a plain yes), sits under everything else. Tapping it
+ * is the ONLY thing that starts a search; the screen then passes `shopping`
+ * and the link is replaced by <ShoppingResults>. It never competes with Log.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,6 +37,8 @@ import { getCachedCategory } from '../../lib/merchantCategoryCache';
 import { inferCategoryFromMerchant } from '../../lib/transactionEmoji';
 import { logProposedItems, noteAtlasLogResult, noteAtlasLogThrew, shortDate } from './ActionProposalCard';
 import { beginExpenseJourney, type JourneyHandle } from '../../lib/expenseJourney';
+import { ShoppingResults } from '../shopping/ShoppingResults';
+import type { ShoppingCardOffer, ShoppingCardState } from '../../lib/shoppingCardState';
 
 interface AffordabilityResultCardProps {
     result: AffordabilityResultV1;
@@ -46,6 +54,21 @@ interface AffordabilityResultCardProps {
     canLog: boolean;
     /** Called after the expense is logged, so the screen can refresh balances. */
     onLogged?: () => void;
+    /**
+     * Start the shopping search. Pass it ONLY when shopping is available for this
+     * answer (flag on, a valid request); without it no shopping UI renders at all.
+     */
+    onFindOptions?: () => void;
+    /**
+     * The user's money has moved since this verdict. Its ceiling and "leaves £X" figures
+     * are frozen, so no new search starts from them and offers drop their impact lines.
+     */
+    moneyChanged?: boolean;
+    /** The search state once "Find options" was tapped; undefined = not started. */
+    shopping?: ShoppingCardState;
+    onOfferPress?: (offer: ShoppingCardOffer) => void;
+    onRefineSearch?: () => void;
+    onRetrySearch?: () => void;
 }
 
 type Status = 'idle' | 'working' | 'done' | 'error';
@@ -57,7 +80,10 @@ async function categoryFor(item: string): Promise<string> {
     return asProposalCategory(guess ?? inferCategoryFromMerchant(item) ?? 'Other');
 }
 
-export function AffordabilityResultCard({ result, userId, messageRef, canLog, onLogged }: AffordabilityResultCardProps) {
+export function AffordabilityResultCard({
+    result, userId, messageRef, canLog, onLogged,
+    moneyChanged, onFindOptions, shopping, onOfferPress, onRefineSearch, onRetrySearch,
+}: AffordabilityResultCardProps) {
     const [status, setStatus] = useState<Status>('idle');
     // Same same-frame double-tap latch as ActionProposalCard: React state has
     // not flipped to 'working' by the time a second tap in the same frame runs.
@@ -131,6 +157,14 @@ export function AffordabilityResultCard({ result, userId, messageRef, canLog, on
         ? fillTokens(translateUiString('Log {amount}'), { '{amount}': money(logAmount) })
         : '';
 
+    // Quiet by design: a text link, not a second button. Gone once a search has started.
+    const findLabel = translateUiString(
+        result.verdict === 'not_yet' || result.verdict === 'yes_if' ? 'Find cheaper options' : 'Find options',
+    );
+    // Logging from this card spends the money, before the screen's context has refreshed.
+    const figuresOutOfDate = !!moneyChanged || status === 'done';
+    const showFindOptions = !!onFindOptions && !shopping && !figuresOutOfDate;
+
     return (
         <View style={styles.card} testID="affordability-result-card">
             <Text style={[styles.headline, { color: tone }]} translate={false}>{headline}</Text>
@@ -171,9 +205,35 @@ export function AffordabilityResultCard({ result, userId, messageRef, canLog, on
                     </Pressable>
                 </>
             ))}
+
+            {showFindOptions && (
+                <Pressable
+                    style={styles.findLink}
+                    onPress={onFindOptions}
+                    accessibilityRole="button"
+                    accessibilityLabel={findLabel}
+                    testID="affordability-find-options"
+                >
+                    <Text style={styles.findLinkText} translate={false}>{findLabel}</Text>
+                </Pressable>
+            )}
+
+            {onFindOptions && shopping ? (
+                <ShoppingResults
+                    shopping={shopping}
+                    onOfferPress={onOfferPress ?? noop}
+                    onRefineSearch={onRefineSearch}
+                    onRetrySearch={figuresOutOfDate ? undefined : onRetrySearch}
+                    hideImpact={figuresOutOfDate}
+                    explainUnavailable
+                    quietRefine={canLog}
+                />
+            ) : null}
         </View>
     );
 }
+
+const noop = () => undefined;
 
 const styles = StyleSheet.create({
     card: {
@@ -201,6 +261,8 @@ const styles = StyleSheet.create({
         paddingHorizontal: 14,
     },
     buttonText: { color: '#0B1220', fontSize: 13, fontWeight: '700' },
+    findLink: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 2 },
+    findLinkText: { color: C.muted, fontSize: 13, fontWeight: '600', textDecorationLine: 'underline' },
     doneRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
     doneText: { color: C.mint, fontSize: 13, fontWeight: '600' },
     errorText: { color: C.danger, fontSize: 12, marginTop: 4 },

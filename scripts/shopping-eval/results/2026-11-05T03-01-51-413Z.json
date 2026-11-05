@@ -1,0 +1,380 @@
+{
+ "runStartedAt": "2026-11-05T03:01:51.413Z",
+ "runEndedAt": "2026-11-05T03:01:59.000Z",
+ "mode": "new",
+ "concurrency": 3,
+ "newModel": "gemini-3.1-flash-lite",
+ "allowCachedPages": false,
+ "useSearchExcerpts": false,
+ "baselineModel": "gemini-2.5-flash",
+ "country": "GB",
+ "currency": "GBP",
+ "results": [
+  {
+   "id": "q02",
+   "tag": "student",
+   "query": "electric kettle 1.7 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 7585,
+    "offers": [
+     {
+      "url": "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-black",
+      "merchant": "Gadcet",
+      "title": "Quest 1.7 Litre Electric Kettle – Black",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": 199,
+      "totalMinor": 1698,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "unconfirmed": [
+     {
+      "url": "https://poundstretcher.co.uk/collections/new-in-store/products/bistro-chef-electric-kettle-1-7-litre",
+      "merchant": "Poundstretcher",
+      "title": "Bistro Chef Electric Kettle 1.7 Litre",
+      "condition": "new",
+      "itemPriceMinor": 1199,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£11.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "out_of_stock": 3
+    },
+    "timings": {
+     "searchMs": 1140,
+     "pass1Ms": 1986,
+     "firstAcceptedMs": 5077,
+     "verifyMs": 4452
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 6,
+     "pagesRead": 5,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1140,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1986,
+      "candidates": 10,
+      "picked": 6
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 332,
+      "pass2Ms": 1198,
+      "doneAtMs": 4662
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "shop.swan-brand.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 331,
+      "pass2Ms": 1200,
+      "doneAtMs": 4662
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "poundstretcher.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 506,
+      "pass2Ms": 1030,
+      "doneAtMs": 4667
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "rkwltd.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 324,
+      "pass2Ms": 1363,
+      "doneAtMs": 4816
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 629,
+      "pass2Ms": 1314,
+      "doneAtMs": 5077
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 6,
+     "parallelExtractUrls": 6,
+     "extractedUrls": [
+      "https://rkwltd.com/kettles/presto-17l-electric-kettle",
+      "https://www.buysbest.co.uk/product/russell-hobbs-inspire-electric-kettle-3000-w-1-7-litre-black-with-chrome-accents",
+      "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-black",
+      "https://poundstretcher.co.uk/collections/new-in-store/products/bistro-chef-electric-kettle-1-7-litre",
+      "https://shop.swan-brand.co.uk/kettles/17-litre-textured-windsor-kettle-73",
+      "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-grey"
+     ],
+     "geminiCalls": 6,
+     "geminiPromptTokens": 15796,
+     "geminiOutputTokens": 1737,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q07",
+   "tag": "exact_model",
+   "query": "Casio fx-85GTX scientific calculator",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 3879,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 1136,
+     "pass1Ms": 1108,
+     "verifyMs": 1632
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 2,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1136,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1108,
+      "candidates": 2,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.enrgtech.co.uk",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "source": "page",
+      "extractMs": 363,
+      "pass2Ms": 1267,
+      "doneAtMs": 3878
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.enrgtech.co.uk/product/calculators/ET18216074/FX-85GTX"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6829,
+     "geminiOutputTokens": 301,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q09",
+   "tag": "student",
+   "query": "Campbell Biology 12th edition textbook",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 9000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "new textbook, price uncertain",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2286,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1138,
+     "pass1Ms": 1148
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 0,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1138,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1148,
+      "candidates": 0,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4761,
+     "geminiOutputTokens": 4,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q10",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 case",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants a CASE; phone pages would be wrong",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 4232,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 834,
+     "pass1Ms": 1731,
+     "verifyMs": 1667
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 834,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1731,
+      "candidates": 7,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "case-face.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 696,
+      "pass2Ms": 971,
+      "doneAtMs": 4232
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://case-face.co.uk/product/clear-iphone-15-case"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6708,
+     "geminiOutputTokens": 527,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  }
+ ]
+}

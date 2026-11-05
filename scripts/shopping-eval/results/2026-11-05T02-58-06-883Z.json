@@ -1,0 +1,2571 @@
+{
+ "runStartedAt": "2026-11-05T02:58:06.883Z",
+ "runEndedAt": "2026-11-05T02:59:11.646Z",
+ "mode": "new",
+ "concurrency": 3,
+ "newModel": "gemini-3.1-flash-lite",
+ "allowCachedPages": true,
+ "baselineModel": "gemini-2.5-flash",
+ "country": "GB",
+ "currency": "GBP",
+ "results": [
+  {
+   "id": "q01",
+   "tag": "cap",
+   "query": "wireless over-ear headphones",
+   "mustHaves": [
+    "bluetooth"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 11851,
+    "offers": [
+     {
+      "url": "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+      "merchant": "Total Digital Stores",
+      "title": "JBL Tune 730BT Wireless Bluetooth Over-Ear Headphones with Bluetooth 6.0",
+      "condition": "new",
+      "itemPriceMinor": 3999,
+      "deliveryMinor": 0,
+      "totalMinor": 3999,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£39.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "unconfirmed": [
+     {
+      "url": "https://ee.co.uk/products/sony-wh-ch-520-noise-cancelling-headphones",
+      "merchant": "EE",
+      "title": "Sony WH-CH520 Wireless Bluetooth Headphones",
+      "condition": "new",
+      "itemPriceMinor": 2999,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£29.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://ellingtonwest.co.uk/product/foldable-wireless-bluetooth-headphones-over-ear",
+      "merchant": "Ellington West",
+      "title": "Foldable Wireless Bluetooth Headphones Over Ear",
+      "condition": "new",
+      "itemPriceMinor": 4828,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 48.28",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 1102,
+     "pass1Ms": 1300,
+     "firstAcceptedMs": 11851,
+     "verifyMs": 9445
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 4,
+     "pagesRead": 4,
+     "pagesFailed": 0,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1102,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1300,
+      "candidates": 7,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 9,
+      "host": "ee.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 2564,
+      "pass2Ms": 1547,
+      "doneAtMs": 6518
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "ellingtonwest.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 4858,
+      "pass2Ms": 1212,
+      "doneAtMs": 8476
+     },
+     {
+      "stage": "page",
+      "index": 11,
+      "host": "ee.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 6637,
+      "pass2Ms": 1008,
+      "doneAtMs": 10051
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.totaldigitalstores.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 8493,
+      "pass2Ms": 951,
+      "doneAtMs": 11851
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+      "https://ellingtonwest.co.uk/product/foldable-wireless-bluetooth-headphones-over-ear",
+      "https://ee.co.uk/products/sony-wh-ch520-wireless-bluetooth-headphone",
+      "https://ee.co.uk/products/sony-wh-ch-520-noise-cancelling-headphones"
+     ],
+     "geminiCalls": 5,
+     "geminiPromptTokens": 12019,
+     "geminiOutputTokens": 1188,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q02",
+   "tag": "student",
+   "query": "electric kettle 1.7 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 6096,
+    "offers": [
+     {
+      "url": "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-black",
+      "merchant": "Gadcet",
+      "title": "Quest 1.7 Litre Electric Kettle – Black",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": 199,
+      "totalMinor": 1698,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "unconfirmed": [
+     {
+      "url": "https://poundstretcher.co.uk/collections/kitchen-dining/products/bistro-chef-electric-kettle-1-7-litre",
+      "merchant": "Poundstretcher",
+      "title": "Bistro Chef Electric Kettle 1.7 Litre",
+      "condition": "new",
+      "itemPriceMinor": 1199,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£11.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "duplicate": 2,
+     "out_of_stock": 2
+    },
+    "timings": {
+     "searchMs": 935,
+     "pass1Ms": 1906,
+     "firstAcceptedMs": 4979,
+     "verifyMs": 3254
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 6,
+     "pagesRead": 6,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 935,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1906,
+      "candidates": 8,
+      "picked": 6
+     },
+     {
+      "stage": "page",
+      "index": 14,
+      "host": "poundstretcher.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 255,
+      "pass2Ms": 1073,
+      "doneAtMs": 4173
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "poundstretcher.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 235,
+      "pass2Ms": 1197,
+      "doneAtMs": 4277
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 374,
+      "pass2Ms": 1762,
+      "doneAtMs": 4980
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 1068,
+      "pass2Ms": 1112,
+      "doneAtMs": 5024
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "poundstretcher.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 1124,
+      "pass2Ms": 1183,
+      "doneAtMs": 5150
+     },
+     {
+      "stage": "page",
+      "index": 9,
+      "host": "shop.swan-brand.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 2095,
+      "pass2Ms": 1157,
+      "doneAtMs": 6096
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 6,
+     "parallelExtractUrls": 6,
+     "extractedUrls": [
+      "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-black",
+      "https://poundstretcher.co.uk/collections/new-in-store/products/bistro-chef-electric-kettle-1-7-litre",
+      "https://shop.swan-brand.co.uk/kettles/17-litre-textured-windsor-kettle-73",
+      "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-grey",
+      "https://poundstretcher.co.uk/collections/kitchen-dining/products/bistro-chef-electric-kettle-1-7-litre",
+      "https://poundstretcher.co.uk/collections/kitchen-appliances/products/bistro-chef-electric-kettle-1-7-litre"
+     ],
+     "geminiCalls": 7,
+     "geminiPromptTokens": 16626,
+     "geminiOutputTokens": 1830,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q03",
+   "tag": "student",
+   "query": "LED desk lamp",
+   "mustHaves": [
+    "USB"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 5045,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.therange.co.uk/lighting/table-lamps/ice-white-led-desk-usb-lamp",
+      "merchant": "The Range",
+      "title": "Ice White LED Desk USB Lamp",
+      "condition": "new",
+      "itemPriceMinor": 699,
+      "deliveryMinor": 499,
+      "totalMinor": 1198,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£6.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 871,
+     "pass1Ms": 1993,
+     "verifyMs": 2180
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 871,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1993,
+      "candidates": 7,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.therange.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 1055,
+      "pass2Ms": 1124,
+      "doneAtMs": 5045
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.therange.co.uk/lighting/table-lamps/ice-white-led-desk-usb-lamp"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6430,
+     "geminiOutputTokens": 647,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q04",
+   "tag": "student",
+   "query": "laptop backpack 15.6 inch",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 3000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11772,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 802,
+     "pass1Ms": 820,
+     "verifyMs": 10149
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 2,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 802,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 820,
+      "candidates": 2,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "ee.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 8088,
+      "pass2Ms": 2061,
+      "doneAtMs": 11771
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://ee.co.uk/products/hp-15-6-inch-laptop-backpack"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6453,
+     "geminiOutputTokens": 300,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q05",
+   "tag": "student",
+   "query": "air fryer 4 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 12655,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://theskinnyfoodco.com/products/skinny-food-co-single-air-fryer-4-litre-including-free-air-fryer-recipes-book-ninja-alternative",
+      "merchant": "theskinnyfoodco",
+      "title": "Skinny Food Co Black Air Fryer 4 Litre 1450w (Including Free Air Fryer Recipes Book) - Ninja Alternative",
+      "condition": "new",
+      "itemPriceMinor": 2499,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£24.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "out_of_stock": 4
+    },
+    "timings": {
+     "searchMs": 1040,
+     "pass1Ms": 1557,
+     "verifyMs": 10056
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 5,
+     "pagesRead": 5,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1040,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1557,
+      "candidates": 8,
+      "picked": 5
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "rkwltd.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 256,
+      "pass2Ms": 1097,
+      "doneAtMs": 3953
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "ligo.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 258,
+      "pass2Ms": 1223,
+      "doneAtMs": 4081
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "ligo.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 314,
+      "pass2Ms": 1904,
+      "doneAtMs": 4816
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "ligo.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 8198,
+      "pass2Ms": 1353,
+      "doneAtMs": 12152
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "theskinnyfoodco.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 8298,
+      "pass2Ms": 1756,
+      "doneAtMs": 12654
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 5,
+     "parallelExtractUrls": 5,
+     "extractedUrls": [
+      "https://ligo.co.uk/products/swan-4-litre-air-fryer",
+      "https://theskinnyfoodco.com/products/skinny-food-co-single-air-fryer-4-litre-including-free-air-fryer-recipes-book-ninja-alternative",
+      "https://rkwltd.com/air-fryers/4-litre-digital-air-fryer",
+      "https://ligo.co.uk/products/tower-vortx-4-litre-manual-air-fryer",
+      "https://ligo.co.uk/products/tower-4-litre-digital-air-fryer"
+     ],
+     "geminiCalls": 6,
+     "geminiPromptTokens": 16247,
+     "geminiOutputTokens": 1394,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q06",
+   "tag": "student",
+   "query": "men's waterproof winter coat",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2316,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1128,
+     "pass1Ms": 1187
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1128,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1187,
+      "candidates": 5,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4670,
+     "geminiOutputTokens": 181,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q07",
+   "tag": "exact_model",
+   "query": "Casio fx-85GTX scientific calculator",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11844,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 733,
+     "pass1Ms": 1145,
+     "verifyMs": 9965
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 2,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 733,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1145,
+      "candidates": 2,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.enrgtech.co.uk",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "source": "page",
+      "extractMs": 8898,
+      "pass2Ms": 1067,
+      "doneAtMs": 11843
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.enrgtech.co.uk/product/calculators/ET18216074/FX-85GTX"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6854,
+     "geminiOutputTokens": 282,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q08",
+   "tag": "exact_model",
+   "query": "Nike Air Force 1 07 white trainers",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 10000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 5313,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.endclothing.com/gb/nike-air-force-1-07-cw2288-111.html",
+      "merchant": "END. Clothing",
+      "title": "Nike Air Force 1 07 - White",
+      "condition": "new",
+      "itemPriceMinor": 8500,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£85",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "condition_mismatch": 1
+    },
+    "timings": {
+     "searchMs": 701,
+     "pass1Ms": 1175,
+     "verifyMs": 3436
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 4,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 701,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1175,
+      "candidates": 4,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "offcutsshoes.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "extractMs": 227,
+      "pass2Ms": 1116,
+      "doneAtMs": 3221
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.endclothing.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 2256,
+      "pass2Ms": 1179,
+      "doneAtMs": 5312
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "extractedUrls": [
+      "https://www.endclothing.com/gb/nike-air-force-1-07-cw2288-111.html",
+      "https://offcutsshoes.co.uk/products/womens-nike-air-force-1-07-2-white"
+     ],
+     "geminiCalls": 3,
+     "geminiPromptTokens": 10487,
+     "geminiOutputTokens": 691,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q09",
+   "tag": "student",
+   "query": "Campbell Biology 12th edition textbook",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 9000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "new textbook, price uncertain",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1699,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 677,
+     "pass1Ms": 1022
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 0,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 677,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1022,
+      "candidates": 0,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4844,
+     "geminiOutputTokens": 5,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q10",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 case",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants a CASE; phone pages would be wrong",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 13077,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "not_product_page": 2,
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 936,
+     "pass1Ms": 1517,
+     "verifyMs": 10623
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 3,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 936,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1517,
+      "candidates": 5,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.casemonkey.co.uk",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 1277,
+      "pass2Ms": 850,
+      "doneAtMs": 4581
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "case-face.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 759,
+      "pass2Ms": 1408,
+      "doneAtMs": 4621
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "www.casemonkey.co.uk",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 9298,
+      "pass2Ms": 1323,
+      "doneAtMs": 13077
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "extractedUrls": [
+      "https://case-face.co.uk/product/clear-iphone-15-case",
+      "https://www.casemonkey.co.uk/collections/iphone-15-cases",
+      "https://www.casemonkey.co.uk/collections/iphone-15-pro-max-cases"
+     ],
+     "geminiCalls": 4,
+     "geminiPromptTokens": 11446,
+     "geminiOutputTokens": 705,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q11",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 128GB smartphone",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 60000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants the PHONE; cases/chargers would be wrong",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2055,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 911,
+     "pass1Ms": 1144
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 0,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 911,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1144,
+      "candidates": 0,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5717,
+     "geminiOutputTokens": 9,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q12",
+   "tag": "infeasible",
+   "query": "iPhone 15 128GB smartphone",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "no new iPhone 15 under £200",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1722,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 843,
+     "pass1Ms": 879
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 1,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 843,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 879,
+      "candidates": 1,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5791,
+     "geminiOutputTokens": 48,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q13",
+   "tag": "cap",
+   "query": "PS5 DualSense wireless controller",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 5245,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 2
+    },
+    "timings": {
+     "searchMs": 866,
+     "pass1Ms": 1784,
+     "verifyMs": 2594
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 7,
+     "excerptFallbacks": 1
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 866,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1784,
+      "candidates": 7,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "www.argos.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "search_excerpt",
+      "readFailure": "skipped_blocked_host",
+      "pass2Ms": 2066,
+      "doneAtMs": 4718
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.johnlewis.com",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 1403,
+      "pass2Ms": 1190,
+      "doneAtMs": 5245
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.johnlewis.com/playstation-5-dualsense-wireless-controller-hyperpop-collection-remix-green/p114890555"
+     ],
+     "geminiCalls": 3,
+     "geminiPromptTokens": 7264,
+     "geminiOutputTokens": 724,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q14",
+   "tag": "infeasible",
+   "query": "Sony WH-1000XM5 headphones",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 15000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "new XM5 well above £150",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2808,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 795,
+     "pass1Ms": 2012
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 795,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2012,
+      "candidates": 10,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5297,
+     "geminiOutputTokens": 449,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q15",
+   "tag": "new_vs_refurb",
+   "query": "Sony WH-1000XM5 headphones",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11773,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "over_max": 1,
+     "out_of_stock": 1,
+     "condition_mismatch": 1
+    },
+    "timings": {
+     "searchMs": 861,
+     "pass1Ms": 2005,
+     "verifyMs": 8906
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 3,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 861,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2005,
+      "candidates": 10,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "www.johnlewis.com",
+      "outcome": "offer",
+      "reason": "over_max",
+      "source": "page",
+      "extractMs": 519,
+      "pass2Ms": 1174,
+      "doneAtMs": 4561
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 7341,
+      "pass2Ms": 1108,
+      "doneAtMs": 11318
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "extractMs": 7341,
+      "pass2Ms": 1563,
+      "doneAtMs": 11772
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "extractedUrls": [
+      "https://www.cashconverters.co.uk/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cordless/050500155873",
+      "https://www.johnlewis.com/sony-wh-1000xm5-noise-cancelling-wireless-bluetooth-high-resolution-audio-over-ear-headphones-with-mic-remote/black/p6229813",
+      "https://www.cashconverters.co.uk/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cordless/050500156281"
+     ],
+     "geminiCalls": 4,
+     "geminiPromptTokens": 12055,
+     "geminiOutputTokens": 1306,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q16",
+   "tag": "range",
+   "query": "Apple AirPods Pro 2",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 15000,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2634,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1051,
+     "pass1Ms": 1583
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 2,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1051,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1583,
+      "candidates": 2,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4797,
+     "geminiOutputTokens": 138,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q17",
+   "tag": "range",
+   "query": "14 inch laptop",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 40000,
+   "priceMaxPence": 50000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "min+max range",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11778,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "not_product_page": 1
+    },
+    "timings": {
+     "searchMs": 931,
+     "pass1Ms": 1472,
+     "verifyMs": 9375
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 931,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1472,
+      "candidates": 7,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.sportsdirect.com",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 8362,
+      "pass2Ms": 1013,
+      "doneAtMs": 11778
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.sportsdirect.com/egl-14-inch-laptop-727170"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6366,
+     "geminiOutputTokens": 560,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q18",
+   "tag": "new_vs_refurb",
+   "query": "Nintendo Switch OLED console",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 12774,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "condition_mismatch": 2
+    },
+    "timings": {
+     "searchMs": 1192,
+     "pass1Ms": 1741,
+     "verifyMs": 9840
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1192,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1741,
+      "candidates": 10,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "extractMs": 283,
+      "pass2Ms": 1038,
+      "doneAtMs": 4256
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "cashgenerator.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "extractMs": 8273,
+      "pass2Ms": 1566,
+      "doneAtMs": 12774
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "extractedUrls": [
+      "https://cashgenerator.co.uk/products/nintendo-switch-console-oled",
+      "https://www.cashconverters.co.uk/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/035000160290"
+     ],
+     "geminiCalls": 3,
+     "geminiPromptTokens": 9416,
+     "geminiOutputTokens": 892,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q19",
+   "tag": "new_vs_refurb",
+   "query": "MacBook Air M1 13 inch",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 55000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 13146,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 3,
+     "not_product_page": 2
+    },
+    "timings": {
+     "searchMs": 839,
+     "pass1Ms": 1606,
+     "verifyMs": 10701
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 6,
+     "pagesRead": 6,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 839,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1606,
+      "candidates": 10,
+      "picked": 6
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "cheshiremacs.com",
+      "outcome": "not_product",
+      "source": "page",
+      "extractMs": 228,
+      "pass2Ms": 861,
+      "doneAtMs": 3534
+     },
+     {
+      "stage": "page",
+      "index": 13,
+      "host": "techpros.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 422,
+      "pass2Ms": 1071,
+      "doneAtMs": 3941
+     },
+     {
+      "stage": "page",
+      "index": 12,
+      "host": "www.idealo.co.uk",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 402,
+      "pass2Ms": 1508,
+      "doneAtMs": 4357
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.theioutlet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 904,
+      "pass2Ms": 1194,
+      "doneAtMs": 4546
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "www.theioutlet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 911,
+      "pass2Ms": 1699,
+      "doneAtMs": 5058
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.macstoreuk.com",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 8969,
+      "pass2Ms": 1731,
+      "doneAtMs": 13146
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 6,
+     "parallelExtractUrls": 6,
+     "extractedUrls": [
+      "https://cheshiremacs.com/collections/macbook-air",
+      "https://www.macstoreuk.com/collections/macbook-air-13-m1",
+      "https://www.theioutlet.com/product/macbook-air-13-2020-apple-m1-8gb-ram-256gb-ssd-grade-a-space-grey",
+      "https://www.idealo.co.uk/compare/200840784/apple-macbook-air-13-2020-m1.html",
+      "https://techpros.co.uk/products/macbook-air-13-inch-2020-apple-m1-8-core-cpu-with-7-core-gpu-8gb-ram-ssd-256gb-qwerty-english",
+      "https://www.theioutlet.com/product/macbook-air-2020-13-inch-m1-16gb-ram-256gb-ssd-grade-b-silver"
+     ],
+     "geminiCalls": 7,
+     "geminiPromptTokens": 20822,
+     "geminiOutputTokens": 1479,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q20",
+   "tag": "cheap_shipping",
+   "query": "USB-C to USB-C charging cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 600,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 4778,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 923,
+     "pass1Ms": 1506,
+     "verifyMs": 2349
+    },
+    "counts": {
+     "sources": 14,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 4,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 923,
+      "results": 14
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1506,
+      "candidates": 4,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.torchdirect.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 1241,
+      "pass2Ms": 1107,
+      "doneAtMs": 4778
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.torchdirect.co.uk/uniross-usb-c-to-usb-c-sync-charging-cable-2-m.html"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 7137,
+     "geminiOutputTokens": 461,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q21",
+   "tag": "cheap_shipping",
+   "query": "AA batteries 20 pack",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 800,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2174,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 843,
+     "pass1Ms": 1331
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 843,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1331,
+      "candidates": 5,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4899,
+     "geminiOutputTokens": 303,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q22",
+   "tag": "cheap_shipping",
+   "query": "HDMI cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 700,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 4964,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "not_product_page": 1
+    },
+    "timings": {
+     "searchMs": 766,
+     "pass1Ms": 1770,
+     "verifyMs": 2428
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 766,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1770,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.kenable.co.uk",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 683,
+      "pass2Ms": 794,
+      "doneAtMs": 4013
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.lindy.co.uk",
+      "outcome": "not_product",
+      "source": "page",
+      "extractMs": 1620,
+      "pass2Ms": 807,
+      "doneAtMs": 4964
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "extractedUrls": [
+      "https://www.kenable.co.uk/hdmi-cables",
+      "https://www.lindy.co.uk/cables-adapters-c1/audio-video-cables-c107/hdmi-c109"
+     ],
+     "geminiCalls": 3,
+     "geminiPromptTokens": 11205,
+     "geminiOutputTokens": 403,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q23",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 screen protector",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 800,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "cheap + accessory",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 12905,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 3
+    },
+    "timings": {
+     "searchMs": 1301,
+     "pass1Ms": 1785,
+     "verifyMs": 9818
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 3,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1301,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1785,
+      "candidates": 10,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "techgear.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 1045,
+      "pass2Ms": 1050,
+      "doneAtMs": 5183
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "repairoutlet.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 7547,
+      "pass2Ms": 863,
+      "doneAtMs": 11498
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.isoul.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 8220,
+      "pass2Ms": 1596,
+      "doneAtMs": 12905
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "extractedUrls": [
+      "https://techgear.co.uk/products/iphone-15-clear-film-screen-protectors",
+      "https://repairoutlet.co.uk/products/ceva-pro-fit-iphone-15-screen-protector",
+      "https://www.isoul.co.uk/products/iphone-15-screen-protector"
+     ],
+     "geminiCalls": 4,
+     "geminiPromptTokens": 9662,
+     "geminiOutputTokens": 1246,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q24",
+   "tag": "student",
+   "query": "IKEA Billy bookcase white",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "large item, delivery charges likely",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 5895,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.ikea.com/gb/en/p/billy-bookcase-white-30263844",
+      "merchant": "IKEA",
+      "title": "BILLY Bookcase, white, 80x28x106 cm",
+      "condition": "new",
+      "itemPriceMinor": 3500,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 35",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 814,
+     "pass1Ms": 1553,
+     "verifyMs": 3527
+    },
+    "counts": {
+     "sources": 14,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 814,
+      "results": 14
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1553,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.ikea.com",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "source": "page",
+      "extractMs": 2054,
+      "pass2Ms": 1077,
+      "doneAtMs": 5499
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.ikea.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 2108,
+      "pass2Ms": 1418,
+      "doneAtMs": 5895
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "extractedUrls": [
+      "https://www.ikea.com/gb/en/p/billy-bookcase-white-30263844",
+      "https://www.ikea.com/gb/en/p/billy-bookcase-white-50263838"
+     ],
+     "geminiCalls": 3,
+     "geminiPromptTokens": 8806,
+     "geminiOutputTokens": 933,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q25",
+   "tag": "student",
+   "query": "stainless steel water bottle 1 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2057,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 670,
+     "pass1Ms": 1387
+    },
+    "counts": {
+     "sources": 14,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 3,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 670,
+      "results": 14
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1387,
+      "candidates": 3,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4227,
+     "geminiOutputTokens": 133,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q26",
+   "tag": "student",
+   "query": "yoga mat 6mm",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 3733,
+    "offers": [
+     {
+      "url": "https://www.amazon.co.uk/yoga-mat-printed-marble/s?k=yoga%20mat%20printed%20marble",
+      "merchant": "Amazon.co.uk",
+      "title": "Core Balance PVC Yoga Mat, 6mm",
+      "condition": "new",
+      "itemPriceMinor": 1299,
+      "deliveryMinor": 0,
+      "totalMinor": 1299,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£12.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": true
+     }
+    ],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 918,
+     "pass1Ms": 1563,
+     "firstAcceptedMs": 3732,
+     "verifyMs": 1252
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 9,
+     "excerptFallbacks": 1
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 918,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1563,
+      "candidates": 9,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.amazon.co.uk",
+      "outcome": "offer",
+      "source": "search_excerpt",
+      "readFailure": "skipped_blocked_host",
+      "pass2Ms": 1251,
+      "doneAtMs": 3733
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 5303,
+     "geminiOutputTokens": 775,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q27",
+   "tag": "range",
+   "query": "Oral-B electric toothbrush",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 3000,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2412,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1130,
+     "pass1Ms": 1282
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1130,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1282,
+      "candidates": 10,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4764,
+     "geminiOutputTokens": 328,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q28",
+   "tag": "infeasible",
+   "query": "Instant Pot Duo 7-in-1 6 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "typically ~£100",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2264,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 821,
+     "pass1Ms": 1442
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 821,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1442,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4897,
+     "geminiOutputTokens": 364,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q29",
+   "tag": "range",
+   "query": "wireless gaming mouse",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 2000,
+   "priceMaxPence": 4000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2899,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1392,
+     "pass1Ms": 1506
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1392,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1506,
+      "candidates": 7,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4532,
+     "geminiOutputTokens": 342,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q30",
+   "tag": "infeasible",
+   "query": "Dyson V15 Detect cordless vacuum",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 15000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2243,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 834,
+     "pass1Ms": 1409
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 834,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1409,
+      "candidates": 10,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4755,
+     "geminiOutputTokens": 449,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  }
+ ]
+}

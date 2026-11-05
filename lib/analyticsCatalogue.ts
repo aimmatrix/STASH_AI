@@ -480,6 +480,21 @@ export type CatchUpReminderOutcome = (typeof CATCHUP_REMINDER_OUTCOMES)[number];
 export const CATCHUP_REMINDER_RESPONSES = ['tapped', 'dismissed', 'received_foreground'] as const;
 export type CatchUpReminderResponse = (typeof CATCHUP_REMINDER_RESPONSES)[number];
 
+// ─── Budget product search (docs/plans/budget-product-recommendations-2026-11-05.md) ─
+// One tap-started shop search from the purchase-verdict card: how it ended, how long it took, how
+// many options came back. The product, the price cap, the balance and the chat text never leave.
+export const SHOPPING_SEARCH_STATUSES = [
+  'ok',
+  'partial',
+  'empty',
+  'error',
+  'rate_limited',
+  'unsupported_market',
+  'disabled',
+  'offline',
+] as const;
+export type ShoppingSearchStatus = (typeof SHOPPING_SEARCH_STATUSES)[number];
+
 export const CANONICAL_EVENTS = {
   expense_journey_started: {
     status: 'canonical',
@@ -1329,6 +1344,24 @@ export const CANONICAL_EVENTS = {
     props: {
       cadence: { t: 'enum', values: CATCHUP_CADENCES, req: true },
       response: { t: 'enum', values: CATCHUP_REMINDER_RESPONSES, req: true },
+    },
+  },
+  shopping_search_result: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q5', 'Q7'],
+    decision: 'Whether the shop search returns useful options, how often it fails or is cut off, and how long people wait',
+    fires_on:
+      'A tap-started shop search from the purchase-verdict card settled: options found, partial, nothing confirmed, ' +
+      'error, daily limit, market or switch-off, or not sent because the phone was offline. Once per settle ' +
+      '(retry:true when the person tapped Try again). No query, price, balance or chat text is sent.',
+    props: {
+      status: { t: 'enum', values: SHOPPING_SEARCH_STATUSES, req: true },
+      elapsed_ms: { t: 'int', min: 0, max: MAX_MS, req: true },
+      offers: { t: 'int', min: 0, max: 4, req: true },
+      unconfirmed: { t: 'int', min: 0, max: 2, req: true },
+      retry: { t: 'bool' },
     },
   },
 } as const satisfies { readonly [name: string]: CanonicalSpec };
@@ -2242,6 +2275,15 @@ export const PROPERTY_DICTIONARY: readonly PropertyDefinition[] = [
   },
   { name: 'catchup_method', type: 'enum', values: CATCHUP_METHODS, meaning: 'How the person chose to catch up.' },
   { name: 'cadence', type: 'enum', values: CATCHUP_CADENCES, meaning: "The person's chosen reminder cadence; unset = never chosen." },
+  {
+    name: 'status',
+    type: 'enum',
+    values: SHOPPING_SEARCH_STATUSES,
+    meaning: 'How a shop search ended (shopping_search_result): the server status, or offline when it was never sent.',
+  },
+  { name: 'offers', type: 'int', meaning: 'Options with a confirmed total returned by a shop search, 0-4.' },
+  { name: 'unconfirmed', type: 'int', meaning: 'Options returned with the delivery cost not confirmed, 0-2.' },
+  { name: 'retry', type: 'bool', meaning: 'The person tapped Try again rather than the first search button.' },
   { name: 'first_use', type: 'bool', meaning: 'No completed catch-up existed before this one was offered (caller-supplied; the queries recompute it).' },
   { name: 'first_completion', type: 'bool', meaning: 'This completion is the signed-in account\'s first deliberate catch-up (caller-supplied; the queries recompute it).' },
   {

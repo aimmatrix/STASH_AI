@@ -1,0 +1,2264 @@
+{
+ "runStartedAt": "2026-11-05T02:51:03.481Z",
+ "runEndedAt": "2026-11-05T02:51:57.577Z",
+ "mode": "new",
+ "concurrency": 3,
+ "newModel": "gemini-2.5-flash",
+ "baselineModel": "gemini-2.5-flash",
+ "country": "GB",
+ "currency": "GBP",
+ "results": [
+  {
+   "id": "q01",
+   "tag": "cap",
+   "query": "wireless over-ear headphones",
+   "mustHaves": [
+    "bluetooth"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 9512,
+    "offers": [
+     {
+      "url": "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+      "merchant": "Total Digital Stores",
+      "title": "JBL Tune 730BT Wireless Bluetooth Over-Ear Headphones with Bluetooth 6.0",
+      "condition": "new",
+      "itemPriceMinor": 3999,
+      "deliveryMinor": 0,
+      "totalMinor": 3999,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£39.99",
+      "sourceObservedAt": null
+     }
+    ],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 773,
+     "pass1Ms": 2394,
+     "firstAcceptedMs": 4715,
+     "verifyMs": 6341
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 4,
+     "pagesRead": 1,
+     "pagesFailed": 3,
+     "candidates": 8
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 773,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2394,
+      "candidates": 8,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.selfridges.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 755,
+      "doneAtMs": 3926
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.coopersofstortford.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 1104,
+      "doneAtMs": 4276
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.totaldigitalstores.co.uk",
+      "outcome": "offer",
+      "extractMs": 273,
+      "pass2Ms": 1270,
+      "doneAtMs": 4715
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "ellingtonwest.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6340,
+      "doneAtMs": 9511
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6515,
+     "geminiOutputTokens": 666,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q02",
+   "tag": "student",
+   "query": "electric kettle 1.7 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 8794,
+    "offers": [
+     {
+      "url": "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-grey",
+      "merchant": "Gadcet",
+      "title": "Quest 1.7 Litre Electric Kettle – Grey",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": 199,
+      "totalMinor": 1698,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null
+     },
+     {
+      "url": "https://shop.swan-brand.co.uk/kettles/17-litre-textured-windsor-kettle-73",
+      "merchant": "Swan Brand",
+      "title": "Swan 1.7 Litre Textured Windsor Kettle",
+      "condition": "new",
+      "itemPriceMinor": 1999,
+      "deliveryMinor": 499,
+      "totalMinor": 2498,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£19.99",
+      "sourceObservedAt": null
+     }
+    ],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 829,
+     "pass1Ms": 1803,
+     "firstAcceptedMs": 4318,
+     "verifyMs": 6160
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 4,
+     "pagesRead": 3,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 829,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1803,
+      "candidates": 8,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "rkwltd.com",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "extractMs": 323,
+      "pass2Ms": 1136,
+      "doneAtMs": 4094
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "extractMs": 403,
+      "pass2Ms": 1278,
+      "doneAtMs": 4318
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "shop.swan-brand.co.uk",
+      "outcome": "offer",
+      "extractMs": 322,
+      "pass2Ms": 1391,
+      "doneAtMs": 4348
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.buysbest.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6158,
+      "doneAtMs": 8793
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "geminiCalls": 4,
+     "geminiPromptTokens": 11228,
+     "geminiOutputTokens": 972,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q03",
+   "tag": "student",
+   "query": "LED desk lamp",
+   "mustHaves": [
+    "USB"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 4028,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1039,
+     "pass1Ms": 1918,
+     "verifyMs": 1070
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1039,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1918,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.therange.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 1070,
+      "doneAtMs": 4027
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4349,
+     "geminiOutputTokens": 346,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q04",
+   "tag": "student",
+   "query": "laptop backpack 15.6 inch",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 3000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 5004,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 878,
+     "pass1Ms": 1780,
+     "verifyMs": 2345
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 878,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1780,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "ee.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 2344,
+      "doneAtMs": 5004
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5237,
+     "geminiOutputTokens": 363,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q05",
+   "tag": "student",
+   "query": "air fryer 4 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 9547,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1,
+     "out_of_stock": 1
+    },
+    "timings": {
+     "searchMs": 961,
+     "pass1Ms": 2374,
+     "verifyMs": 6210
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 4,
+     "pagesRead": 2,
+     "pagesFailed": 2,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 961,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2374,
+      "candidates": 8,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.wilko.com",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "extractMs": 235,
+      "pass2Ms": 1324,
+      "doneAtMs": 4896
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "rkwltd.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "extractMs": 1877,
+      "pass2Ms": 1189,
+      "doneAtMs": 6402
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "ligo.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6210,
+      "doneAtMs": 9546
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "theskinnyfoodco.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6210,
+      "doneAtMs": 9546
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "geminiCalls": 3,
+     "geminiPromptTokens": 8480,
+     "geminiOutputTokens": 906,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q06",
+   "tag": "student",
+   "query": "men's waterproof winter coat",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2312,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 686,
+     "pass1Ms": 1626
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 686,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1626,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4527,
+     "geminiOutputTokens": 350,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q07",
+   "tag": "exact_model",
+   "query": "Casio fx-85GTX scientific calculator",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 8560,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "missing_price": 1,
+     "out_of_stock": 1
+    },
+    "timings": {
+     "searchMs": 582,
+     "pass1Ms": 1801,
+     "verifyMs": 6176
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 4,
+     "pagesRead": 2,
+     "pagesFailed": 2,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 582,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1801,
+      "candidates": 8,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.enrgtech.co.uk",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "extractMs": 320,
+      "pass2Ms": 1070,
+      "doneAtMs": 3775
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "extractMs": 348,
+      "pass2Ms": 1172,
+      "doneAtMs": 3905
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "shop.cliftoncollege.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6161,
+      "doneAtMs": 8544
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.asda.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6176,
+      "doneAtMs": 8559
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "geminiCalls": 3,
+     "geminiPromptTokens": 8816,
+     "geminiOutputTokens": 717,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q08",
+   "tag": "exact_model",
+   "query": "Nike Air Force 1 07 white trainers",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 10000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 8566,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 751,
+     "pass1Ms": 1627,
+     "verifyMs": 6188
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 4,
+     "pagesRead": 0,
+     "pagesFailed": 4,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 751,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1627,
+      "candidates": 8,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.endclothing.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 3416,
+      "doneAtMs": 5794
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.office.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6188,
+      "doneAtMs": 8566
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "offcutsshoes.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6188,
+      "doneAtMs": 8566
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.asos.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6188,
+      "doneAtMs": 8566
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5263,
+     "geminiOutputTokens": 325,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q09",
+   "tag": "student",
+   "query": "Campbell Biology 12th edition textbook",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 9000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "new textbook, price uncertain",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 5162,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 828,
+     "pass1Ms": 1542,
+     "verifyMs": 2791
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 6
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 828,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1542,
+      "candidates": 6,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.abebooks.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "extractMs": 1300,
+      "pass2Ms": 1491,
+      "doneAtMs": 5161
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 7458,
+     "geminiOutputTokens": 501,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q10",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 case",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants a CASE; phone pages would be wrong",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 4006,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 713,
+     "pass1Ms": 1776,
+     "verifyMs": 1517
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 713,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1776,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "case-face.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "extractMs": 515,
+      "pass2Ms": 1001,
+      "doneAtMs": 4006
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6865,
+     "geminiOutputTokens": 504,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q11",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 128GB smartphone",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 60000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants the PHONE; cases/chargers would be wrong",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2891,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1047,
+     "pass1Ms": 1844
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1047,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1844,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5867,
+     "geminiOutputTokens": 364,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q12",
+   "tag": "infeasible",
+   "query": "iPhone 15 128GB smartphone",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "no new iPhone 15 under £200",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2989,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 786,
+     "pass1Ms": 2202
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 786,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2202,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5734,
+     "geminiOutputTokens": 364,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q13",
+   "tag": "cap",
+   "query": "PS5 DualSense wireless controller",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 6022,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "over_max": 1
+    },
+    "timings": {
+     "searchMs": 815,
+     "pass1Ms": 2078,
+     "verifyMs": 3127
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 3,
+     "pagesRead": 1,
+     "pagesFailed": 2,
+     "candidates": 10
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 815,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2078,
+      "candidates": 10,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 9,
+      "host": "www.argos.co.uk",
+      "outcome": "offer",
+      "reason": "over_max",
+      "extractMs": 503,
+      "pass2Ms": 1367,
+      "doneAtMs": 4767
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "ee.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 2767,
+      "doneAtMs": 5662
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "ee.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 3125,
+      "doneAtMs": 6022
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6331,
+     "geminiOutputTokens": 665,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q14",
+   "tag": "infeasible",
+   "query": "Sony WH-1000XM5 headphones",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 15000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "new XM5 well above £150",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2765,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 878,
+     "pass1Ms": 1886
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 878,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1886,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5157,
+     "geminiOutputTokens": 355,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q15",
+   "tag": "new_vs_refurb",
+   "query": "Sony WH-1000XM5 headphones",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 8754,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 1,
+     "condition_mismatch": 1
+    },
+    "timings": {
+     "searchMs": 778,
+     "pass1Ms": 1826,
+     "verifyMs": 6150
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 3,
+     "pagesRead": 2,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 778,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1826,
+      "candidates": 8,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "extractMs": 363,
+      "pass2Ms": 1242,
+      "doneAtMs": 4209
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "extractMs": 427,
+      "pass2Ms": 1508,
+      "doneAtMs": 4539
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.johnlewis.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6150,
+      "doneAtMs": 8754
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 3,
+     "geminiPromptTokens": 9938,
+     "geminiOutputTokens": 781,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q16",
+   "tag": "range",
+   "query": "Apple AirPods Pro 2",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 15000,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 8596,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 735,
+     "pass1Ms": 1674,
+     "verifyMs": 6187
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 2,
+     "pagesRead": 0,
+     "pagesFailed": 2,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 735,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1674,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "ms-mobiles.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6186,
+      "doneAtMs": 8595
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "ee.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6186,
+      "doneAtMs": 8596
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4765,
+     "geminiOutputTokens": 363,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q17",
+   "tag": "range",
+   "query": "14 inch laptop",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 40000,
+   "priceMaxPence": 50000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "min+max range",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 3030,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1061,
+     "pass1Ms": 1969
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1061,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1969,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5827,
+     "geminiOutputTokens": 406,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q18",
+   "tag": "new_vs_refurb",
+   "query": "Nintendo Switch OLED console",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 9294,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "condition_mismatch": 1
+    },
+    "timings": {
+     "searchMs": 1281,
+     "pass1Ms": 1857,
+     "verifyMs": 6155
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 2,
+     "pagesRead": 1,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1281,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1857,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "cashgenerator.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "extractMs": 284,
+      "pass2Ms": 1138,
+      "doneAtMs": 4562
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6154,
+      "doneAtMs": 9294
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 7221,
+     "geminiOutputTokens": 527,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q19",
+   "tag": "new_vs_refurb",
+   "query": "MacBook Air M1 13 inch",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 55000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 9309,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 901,
+     "pass1Ms": 2224,
+     "verifyMs": 6183
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 901,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2224,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "cheshiremacs.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6183,
+      "doneAtMs": 9309
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5657,
+     "geminiOutputTokens": 490,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q20",
+   "tag": "cheap_shipping",
+   "query": "USB-C to USB-C charging cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 600,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 4526,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.torchdirect.co.uk/uniross-usb-c-to-usb-c-sync-charging-cable-2-m.html",
+      "merchant": "Torch Direct",
+      "title": "Uniross USB-C to USB-C Sync & Charging Cable (2m)",
+      "condition": "new",
+      "itemPriceMinor": 350,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£3.50",
+      "sourceObservedAt": null
+     }
+    ],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 711,
+     "pass1Ms": 1985,
+     "firstAcceptedMs": 4526,
+     "verifyMs": 1830
+    },
+    "counts": {
+     "sources": 9,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 7
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 711,
+      "results": 9
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1985,
+      "candidates": 7,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.torchdirect.co.uk",
+      "outcome": "offer",
+      "extractMs": 579,
+      "pass2Ms": 1251,
+      "doneAtMs": 4526
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6351,
+     "geminiOutputTokens": 634,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q21",
+   "tag": "cheap_shipping",
+   "query": "AA batteries 20 pack",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 800,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2697,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 894,
+     "pass1Ms": 1803
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 894,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1803,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4845,
+     "geminiOutputTokens": 342,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q22",
+   "tag": "cheap_shipping",
+   "query": "HDMI cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 700,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2909,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 782,
+     "pass1Ms": 2126
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 782,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2126,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5083,
+     "geminiOutputTokens": 475,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q23",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 screen protector",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 800,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "cheap + accessory",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 4539,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 3
+    },
+    "timings": {
+     "searchMs": 1165,
+     "pass1Ms": 1597,
+     "verifyMs": 1776
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 3,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 7
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1165,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1597,
+      "candidates": 7,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "techgear.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "extractMs": 227,
+      "pass2Ms": 1221,
+      "doneAtMs": 4213
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.isoul.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "extractMs": 296,
+      "pass2Ms": 1151,
+      "doneAtMs": 4213
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "repairoutlet.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "extractMs": 499,
+      "pass2Ms": 1276,
+      "doneAtMs": 4539
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 4,
+     "geminiPromptTokens": 11039,
+     "geminiOutputTokens": 930,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q24",
+   "tag": "student",
+   "query": "IKEA Billy bookcase white",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "large item, delivery charges likely",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 5597,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.ikea.com/gb/en/p/billy-bookcase-white-30263844",
+      "merchant": "IKEA UK",
+      "title": "BILLY Bookcase, white, 80x28x106 cm",
+      "condition": "new",
+      "itemPriceMinor": 3500,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£ 35 Price £ 35",
+      "sourceObservedAt": null
+     }
+    ],
+    "rejectedCounts": {
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 722,
+     "pass1Ms": 1757,
+     "firstAcceptedMs": 5597,
+     "verifyMs": 3117
+    },
+    "counts": {
+     "sources": 9,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 722,
+      "results": 9
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1757,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.ikea.com",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "extractMs": 1720,
+      "pass2Ms": 1315,
+      "doneAtMs": 5515
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.ikea.com",
+      "outcome": "offer",
+      "extractMs": 1820,
+      "pass2Ms": 1296,
+      "doneAtMs": 5597
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 3,
+     "geminiPromptTokens": 8635,
+     "geminiOutputTokens": 795,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q25",
+   "tag": "student",
+   "query": "stainless steel water bottle 1 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2887,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1416,
+     "pass1Ms": 1470
+    },
+    "counts": {
+     "sources": 9,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 6
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1416,
+      "results": 9
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1470,
+      "candidates": 6,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 3968,
+     "geminiOutputTokens": 284,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q26",
+   "tag": "student",
+   "query": "yoga mat 6mm",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2395,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 659,
+     "pass1Ms": 1735
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 659,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1735,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4446,
+     "geminiOutputTokens": 358,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q27",
+   "tag": "range",
+   "query": "Oral-B electric toothbrush",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 3000,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2479,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 844,
+     "pass1Ms": 1635
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 844,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1635,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4929,
+     "geminiOutputTokens": 331,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q28",
+   "tag": "infeasible",
+   "query": "Instant Pot Duo 7-in-1 6 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "typically ~£100",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2621,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 806,
+     "pass1Ms": 1815
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 806,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1815,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5028,
+     "geminiOutputTokens": 363,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q29",
+   "tag": "range",
+   "query": "wireless gaming mouse",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 2000,
+   "priceMaxPence": 4000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 5093,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "over_max": 1
+    },
+    "timings": {
+     "searchMs": 627,
+     "pass1Ms": 1748,
+     "verifyMs": 2718
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 627,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1748,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.logitechg.com",
+      "outcome": "offer",
+      "reason": "over_max",
+      "extractMs": 1637,
+      "pass2Ms": 1081,
+      "doneAtMs": 5093
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6651,
+     "geminiOutputTokens": 541,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q30",
+   "tag": "infeasible",
+   "query": "Dyson V15 Detect cordless vacuum",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 15000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2682,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 732,
+     "pass1Ms": 1950
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 7
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 732,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1950,
+      "candidates": 7,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4593,
+     "geminiOutputTokens": 426,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  }
+ ]
+}

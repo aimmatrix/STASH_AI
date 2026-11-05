@@ -312,6 +312,7 @@
     "affiliate_link_click": "get_money",
     "product_discovery_view": "get_money",
     "product_card_tap": "get_money",
+    "shopping_search_result": "get_money",
     "merchant_nudge_shown": "get_money",
     "merchant_nudge_clicked": "get_money",
     "merchant_nudge_dismissed": "get_money",
