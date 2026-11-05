@@ -134,7 +134,7 @@ export const AffordabilityCard = ({
   }
 
   return (
-    <Animated.View entering={FadeInDown.duration(380)} style={[styles.card, { borderColor: accentColor }]}>
+    <Animated.View entering={FadeInDown.duration(380)} style={[styles.card, !!shopping && styles.cardWide, { borderColor: accentColor }]}>
       {/* Header: verdict pill */}
       <View style={styles.pillRow}>
         <View style={[styles.verdictPill, { backgroundColor: accentColor }]}>
@@ -258,6 +258,8 @@ const styles = StyleSheet.create({
     width: '85%',
     alignSelf: 'flex-start',
   },
+  // Offers need the full chat column: at 85% their prices and "leaves" lines start to wrap.
+  cardWide: { width: '100%' },
   pillRow: {
     flexDirection: 'row',
     alignItems: 'center',

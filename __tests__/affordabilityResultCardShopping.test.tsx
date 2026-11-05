@@ -26,6 +26,7 @@ jest.mock('../lib/offlineEvents', () => ({ emitDashboardInvalidate: jest.fn() })
 jest.mock('../lib/subscription', () => ({ canCreateGoal: jest.fn(), canCreatePot: jest.fn() }));
 jest.mock('../lib/goals', () => ({ emitGoalsChanged: jest.fn() }));
 jest.mock('../hooks/useGoalWithdrawals', () => ({ useGoalWithdrawals: () => ({ saveToGoal: jest.fn() }) }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 jest.mock('expo-haptics', () => ({
     notificationAsync: jest.fn().mockResolvedValue(undefined),
     NotificationFeedbackType: { Success: 'success' },
@@ -115,14 +116,6 @@ describe('out-of-date figures', () => {
     });
 });
 
-describe('limit badge', () => {
-    it('shows for a limit the user stated, not for a cap from the spending ceiling', () => {
-        const suggested = setup(result(), { onFindOptions: jest.fn(), shopping: state() });
-        expect(suggested.queryByText(/Within your/)).toBeNull();
-        const stated = setup(result(), { onFindOptions: jest.fn(), shopping: state({ request: { ...REQUEST, budgetSource: 'stated' } }) });
-        expect(stated.queryByText(/Within your/)).toBeTruthy();
-    });
-});
 
 describe('"Find options" button', () => {
     it('is hidden when onFindOptions is not passed (flag off or not eligible), nothing shopping renders', () => {
@@ -181,9 +174,9 @@ describe('"Find options" button', () => {
         const logAt = order.findIndex((x: unknown) => typeof x === 'string' && x.startsWith('Log '));
         expect(logAt).toBeGreaterThanOrEqual(0);
         expect(logAt).toBeLessThan(order.indexOf('affordability-find-options'));
-        // The find action is a text link: no pill/filled background.
+        // The find action is outlined on a faint wash: Log stays the only filled button.
         const flat = Object.assign({}, ...[find.props.style].flat(Infinity).filter(Boolean));
-        expect(flat.backgroundColor).toBeUndefined();
+        expect(flat.backgroundColor).toBe('rgba(16,185,129,0.07)');
     });
 
     it('is offered on a reloaded answer too (no Log there)', () => {
@@ -197,7 +190,7 @@ describe('after the search starts', () => {
     it('loading replaces the button with the progress row', () => {
         const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'loading', offers: [] }) });
         expect(ui.queryByTestId('affordability-find-options')).toBeNull();
-        expect(ui.getByText('Finding real options…')).toBeTruthy();
+        expect(ui.getByText('Searching shops')).toBeTruthy();
     });
 
     it('shows the offers in place of the button and opens one on tap', () => {

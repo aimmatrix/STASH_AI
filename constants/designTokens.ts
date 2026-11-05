@@ -62,6 +62,16 @@ export const accent = {
     onAccent: '#04140e',
 } as const;
 
+/** The line that passes over rows while Atlas searches shops (components/shopping/SearchScan.tsx). */
+export const scan = {
+    /** The line itself. */
+    line: 'rgba(110,231,183,0.85)',
+    /** Soft green trail just behind the line. */
+    trail: 'rgba(52,211,153,0.13)',
+    /** The trail's far end: the same green, fully clear, so the fade never greys. */
+    trailClear: 'rgba(52,211,153,0)',
+} as const;
+
 /**
  * Solon's voice orb — the sphere on the call screen.
  *

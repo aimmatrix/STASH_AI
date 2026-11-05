@@ -55,7 +55,12 @@ export function totalNotConfirmedText(offer: ShoppingCardOffer): string | null {
     return offer.deliveryMinor !== null && !offer.totalComplete ? translateUiString('Total not confirmed') : null;
 }
 
-export interface ImpactLine { kind: Exclude<OfferImpactKind, 'unknown'>; text: string }
+export interface ImpactLine {
+    kind: Exclude<OfferImpactKind, 'unknown'>;
+    text: string;
+    /** The same claim sized for a compact row, which has no room for "until payday". */
+    short: string;
+}
 
 /**
  * The money-impact line. `unknown` (or a missing figure) makes NO claim: returns null, so
@@ -66,26 +71,51 @@ export function impactLine(offer: ShoppingCardOffer): ImpactLine | null {
     if (!offer.totalComplete) return null;
     const { kind, remainingAfter, scope } = offer.impact;
     if (kind === 'unknown') return null;
-    if (kind === 'save_first') return { kind, text: translateUiString('Save up first') };
+    if (kind === 'save_first') {
+        const text = translateUiString('Save up first');
+        return { kind, text, short: text };
+    }
     if (remainingAfter === null || !Number.isFinite(remainingAfter)) return null;
     // A "safe"/"tight" label with nothing left after the purchase is not safe: say save first.
     if (remainingAfter < 0 || (kind === 'safe' && remainingAfter === 0)) {
-        return { kind: 'save_first', text: translateUiString('Save up first') };
+        const text = translateUiString('Save up first');
+        return { kind: 'save_first', text, short: text };
     }
     const amount = formatIsolatedAmount('', formatMoneyAnyCurrency(remainingAfter, offer.currency));
-    if (kind === 'tight') return { kind, text: tpl('Tight — leaves {amount}', { '{amount}': amount }) };
+    if (kind === 'tight') {
+        const text = tpl('Tight — leaves {amount}', { '{amount}': amount });
+        return { kind, text, short: text };
+    }
     // The figure is what is left OF the verdict's window: never "until payday" for a weekend or date.
     const source = scope === 'weekend'
         ? 'Leaves {amount} for the weekend'
         : scope === 'budget'
             ? 'Leaves {amount} of this budget'
             : 'Leaves {amount} to spend until payday';
-    return { kind, text: tpl(source, { '{amount}': amount }) };
+    return { kind, text: tpl(source, { '{amount}': amount }), short: tpl('Leaves {amount}', { '{amount}': amount }) };
 }
 
-/** "Within your £50 limit": a limit fact only, never an affordability claim. */
-export function limitText(priceMaxMinor: number, currency: string): string {
-    return tpl('Within your {amount} limit', { '{amount}': formatLimit(priceMaxMinor, currency) });
+/**
+ * The number a row leads with: what the shopper would pay in all, once every part of it is
+ * confirmed. Until then it is the item price, and the detail line says what is missing.
+ */
+export function rowPriceMinor(offer: ShoppingCardOffer): number {
+    const complete = offer.totalComplete && offer.deliveryMinor !== null && offer.totalMinor !== null;
+    return complete ? offer.totalMinor as number : offer.itemPriceMinor;
+}
+
+/** What the row's price includes, or what is still unknown about it. */
+export function rowCostParts(offer: ShoppingCardOffer): string[] {
+    if (!offer.totalComplete || offer.deliveryMinor === null) {
+        return [deliveryText(offer), feesText(offer), totalNotConfirmedText(offer)].filter((s): s is string => !!s);
+    }
+    const delivery = offer.deliveryMinor === 0
+        ? translateUiString('Free delivery')
+        : tpl('with {amount} delivery', { '{amount}': formatMinor(offer.deliveryMinor, offer.currency) });
+    const fees = offer.feesMinor > 0
+        ? tpl('with {amount} fees', { '{amount}': formatMinor(offer.feesMinor, offer.currency) })
+        : null;
+    return fees ? [delivery, fees] : [delivery];
 }
 
 /**
@@ -101,11 +131,6 @@ export function freshnessText(offer: ShoppingCardOffer, now: Date = new Date()):
 /** Stock is only ever claimed when the page said so; anything else points to the shop. */
 export function availabilityText(offer: ShoppingCardOffer): string {
     return translateUiString(offer.availability === 'in_stock' ? 'In stock' : 'Check stock on site');
-}
-
-/** "Price found today · In stock": the one quiet line under the price. */
-export function statusLineText(offer: ShoppingCardOffer, now: Date = new Date()): string {
-    return `${freshnessText(offer, now)} · ${availabilityText(offer)}`;
 }
 
 export function conditionText(offer: ShoppingCardOffer): string | null {
@@ -143,6 +168,11 @@ export function emptyText(request: ShoppingRequestV1 | null): string {
     );
 }
 
+/** A shown, computed impact that is not save-first. Everything else only offers a look. */
+export function offerCanBuy(impact: ImpactLine | null): boolean {
+    return !!impact && impact.kind !== 'save_first';
+}
+
 /**
  * The visible link on a row. Tapping opens the retailer's product page, where the shopper buys.
  * "Buy" needs a shown, computed impact that is not save-first; anything else (save first, unknown,
@@ -150,8 +180,23 @@ export function emptyText(request: ShoppingRequestV1 | null): string {
  * offer.impact, so the wording can never claim more than the row does.
  */
 export function offerLinkText(offer: ShoppingCardOffer, impact: ImpactLine | null): string {
-    const canBuy = !!impact && impact.kind !== 'save_first';
-    return tpl(canBuy ? 'Buy at {merchant}' : 'View at {merchant}', { '{merchant}': isolateName(offer.merchant) });
+    return tpl(offerCanBuy(impact) ? 'Buy at {merchant}' : 'View at {merchant}', { '{merchant}': isolateName(offer.merchant) });
+}
+
+/** Only what is unusual about one row: an older price, or stock the page did not confirm. */
+export function rowNoteText(offer: ShoppingCardOffer, now: Date = new Date()): string | null {
+    const fresh = freshnessText(offer, now);
+    const notes = [
+        fresh === translateUiString('Price found earlier') ? fresh : null,
+        offer.availability === 'in_stock' ? null : availabilityText(offer),
+    ].filter((s): s is string => !!s);
+    return notes.length ? notes.join(' · ') : null;
+}
+
+/** Said once for the list, so no row has to repeat it. Null when no price on show is from today. */
+export function listFreshnessText(offers: ShoppingCardOffer[], now: Date = new Date()): string | null {
+    const today = translateUiString('Price found today');
+    return offers.some((o) => freshnessText(o, now) === today) ? translateUiString('Prices found today') : null;
 }
 
 /** Screen-reader label: title, price, delivery, stock, impact, then the link or merchant - everything the row shows. */

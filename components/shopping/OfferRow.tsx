@@ -5,52 +5,51 @@ import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import type { ShoppingCardOffer } from '../../lib/shoppingCardState';
+import { accent, mark, moneyFont, radius, surface, text as textTok } from '../../constants/designTokens';
 import {
     conditionText,
-    deliveryText,
-    feesText,
     formatMinor,
     impactLine,
-    limitText,
     offerA11yLabel,
+    offerCanBuy,
     offerLinkText,
-    statusLineText,
-    totalNotConfirmedText,
-    totalText,
+    rowCostParts,
+    rowNoteText,
+    rowPriceMinor,
 } from './offerText';
 
-const IMPACT_COLOR = { safe: '#2FD98F', tight: '#F59E0B', save_first: '#F87171' } as const;
+const IMPACT_COLOR = { safe: accent.light, tight: mark.subscription, save_first: '#F87171' } as const;
 
 interface OfferRowProps {
     offer: ShoppingCardOffer;
-    /** The one lead match: a touch more presence than the alternatives. */
+    /** The one lead match: it carries the card's only filled button. */
     lead?: boolean;
-    /** Request price cap in minor units; the limit badge needs this AND a complete total. */
-    limitMinor?: number | null;
     /** The money behind the impact line has moved: leave it out. */
     hideImpact?: boolean;
-    /** Show the "Buy at {merchant}" link. Only for checked shop-search offers, not legacy AI picks. */
+    /** Show the "Buy at {merchant}" button. Only for checked shop-search offers, not legacy AI picks. */
     showLink?: boolean;
     onPress: (offer: ShoppingCardOffer) => void;
 }
 
 /**
- * One product offer. The whole row is the tap target (ends in a chevron) and opens the retailer's
- * product page. The quiet "Buy at {merchant}" link names the shop that tap goes to.
+ * One product offer. The whole row is one tap target that opens the retailer's product page:
+ * the lead says where that goes on its button, every other row ends in a chevron.
  * Nothing is truncated: title, delivery and cost qualifiers wrap for large text and translations.
  *
- * A row whose total is not fully confirmed (delivery or a fee missing) is a real, full-strength
- * result: it says what is missing beside the price and makes NO claim that depends on the missing
- * cost (no total, no limit badge, no leaves-you-X or save-first line).
+ * The price is what the shopper pays in all once every part is confirmed. A row whose total is
+ * not fully confirmed is still a real, full-strength result: it shows the item price, says what is
+ * missing, and makes NO claim that depends on the missing cost (no leaves-you-X or save-first line).
  */
-export const OfferRow = ({ offer, lead, limitMinor, hideImpact, showLink, onPress }: OfferRowProps) => {
+export const OfferRow = ({ offer, lead, hideImpact, showLink, onPress }: OfferRowProps) => {
     // Every money claim waits for a complete total; a known delivery price alone is not enough.
     const complete = offer.totalComplete && offer.deliveryMinor !== null;
     const impact = complete && !hideImpact ? impactLine(offer) : null;
-    const showLimit = complete && !!limitMinor;
     const linkText = showLink ? offerLinkText(offer, impact) : null;
     const condition = conditionText(offer);
-    const extras = [deliveryText(offer), feesText(offer), totalText(offer), totalNotConfirmedText(offer)].filter((s): s is string => !!s);
+    const detail = [offer.merchant, condition, ...rowCostParts(offer)].filter((s): s is string => !!s).join(' · ');
+    const note = rowNoteText(offer);
+    const button = lead && linkText ? linkText : null;
+    const canBuy = offerCanBuy(impact);
 
     return (
         <Pressable
@@ -61,31 +60,34 @@ export const OfferRow = ({ offer, lead, limitMinor, hideImpact, showLink, onPres
             accessibilityHint={fillTokens(translateUiString('Opens the product at {merchant}'), { '{merchant}': offer.merchant })}
         >
             <View style={styles.body}>
-                <Text style={[styles.title, lead && styles.titleLead]} translate={false}>{offer.title}</Text>
-                <Text style={styles.merchant} translate={false}>
-                    {condition ? `${offer.merchant} · ${condition}` : offer.merchant}
-                </Text>
-                <View style={styles.priceLine}>
-                    <Text style={styles.price}>{formatMinor(offer.itemPriceMinor, offer.currency)}</Text>
-                    <Text style={styles.extras}>{extras.join(' · ')}</Text>
+                <View style={styles.line}>
+                    <Text style={[styles.title, lead && styles.titleLead]} translate={false}>{offer.title}</Text>
+                    <Text style={[styles.price, lead && styles.priceLead]}>{formatMinor(rowPriceMinor(offer), offer.currency)}</Text>
                 </View>
-                {impact ? (
+                <View style={styles.line}>
+                    <Text style={styles.detail} translate={false}>{detail}</Text>
+                    {impact && !lead ? (
+                        <Text style={[styles.impactShort, { color: IMPACT_COLOR[impact.kind] }]}>{impact.short}</Text>
+                    ) : null}
+                </View>
+                {impact && lead ? (
                     <Text style={[styles.impact, { color: IMPACT_COLOR[impact.kind] }]}>{impact.text}</Text>
                 ) : null}
-                {showLimit ? (
-                    <View style={styles.limitChip}>
-                        <Text style={styles.limitChipText}>{limitText(limitMinor as number, offer.currency)}</Text>
+                {note ? <Text style={styles.note} translate={false}>{note}</Text> : null}
+                {button ? (
+                    <View style={[styles.button, !canBuy && styles.buttonQuiet]}>
+                        <Text style={[styles.buttonText, !canBuy && styles.buttonTextQuiet]} translate={false}>{button}</Text>
                     </View>
                 ) : null}
-                <Text style={styles.fresh} translate={false}>{statusLineText(offer)}</Text>
-                {linkText ? <Text style={styles.link} translate={false}>{linkText}</Text> : null}
             </View>
-            <ChevronRight
-                color="#8B95A5"
-                size={18}
-                strokeWidth={2.2}
-                style={I18nManager.isRTL ? styles.chevronRtl : undefined}
-            />
+            {button ? null : (
+                <ChevronRight
+                    color={textTok.secondary}
+                    size={18}
+                    strokeWidth={2.2}
+                    style={I18nManager.isRTL ? styles.chevronRtl : undefined}
+                />
+            )}
         </Pressable>
     );
 };
@@ -94,33 +96,36 @@ const styles = StyleSheet.create({
     row: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-        backgroundColor: '#1A2230',
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#1A2230',
-        padding: 12,
-        marginBottom: 8,
+        gap: 6,
+        minHeight: 72,
+        backgroundColor: surface.subtle,
+        borderRadius: radius.control,
+        paddingVertical: 12,
+        paddingStart: 12,
+        paddingEnd: 8,
     },
-    rowLead: { borderColor: '#3A4658' },
-    body: { flex: 1, gap: 3 },
-    title: { color: '#FFF', fontSize: 13, lineHeight: 19, fontWeight: '600' },
-    titleLead: { fontSize: 14, lineHeight: 20 },
-    merchant: { color: '#8B95A5', fontSize: 12, lineHeight: 18 },
-    priceLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 },
-    price: { color: '#FFF', fontSize: 16, lineHeight: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
-    extras: { color: '#C7CFDB', fontSize: 12, lineHeight: 18, flexShrink: 1 },
-    impact: { fontSize: 12, lineHeight: 18, fontWeight: '600' },
-    limitChip: {
-        alignSelf: 'flex-start',
-        backgroundColor: '#243044',
-        borderRadius: 10,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        marginTop: 2,
+    rowLead: { paddingEnd: 12 },
+    body: { flex: 1, gap: 2 },
+    line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 },
+    title: { flex: 1, color: textTok.primary, fontSize: 14, lineHeight: 20, fontWeight: '600' },
+    titleLead: { fontSize: 15 },
+    price: { color: textTok.primary, fontSize: 14, lineHeight: 20, fontFamily: moneyFont, fontVariant: ['tabular-nums'] },
+    priceLead: { fontSize: 15 },
+    detail: { flex: 1, color: textTok.secondary, fontSize: 13, lineHeight: 18 },
+    impactShort: { flexShrink: 1, fontSize: 12, lineHeight: 18, fontWeight: '600', textAlign: 'right' },
+    impact: { fontSize: 13, lineHeight: 18, fontWeight: '600', marginTop: 2 },
+    note: { color: textTok.secondary, fontSize: 12, lineHeight: 16, marginTop: 2 },
+    button: {
+        minHeight: 44,
+        marginTop: 10,
+        borderRadius: radius.control,
+        backgroundColor: accent.base,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 14,
     },
-    limitChipText: { color: '#C7CFDB', fontSize: 11, lineHeight: 16, fontWeight: '600' },
-    fresh: { color: '#8B95A5', fontSize: 11, lineHeight: 16 },
-    link: { color: '#C7CFDB', fontSize: 13, lineHeight: 19, textDecorationLine: 'underline', marginTop: 4 },
+    buttonQuiet: { backgroundColor: 'transparent', borderWidth: 1, borderColor: 'rgba(148,163,184,0.22)' },
+    buttonText: { color: accent.onAccent, fontSize: 15, fontWeight: '700' },
+    buttonTextQuiet: { color: textTok.primary, fontWeight: '600' },
     chevronRtl: { transform: [{ scaleX: -1 }] },
 });

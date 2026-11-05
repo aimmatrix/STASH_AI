@@ -15,19 +15,21 @@
  * response can never log twice) and then runs afterExpenseLogged.
  *
  * Shopping (UK pilot, FEATURE_FLAGS.shoppingSearchV1): when the screen passes
- * onFindOptions, one quiet text link, "Find options" ("Find cheaper options"
+ * onFindOptions, one quiet outlined button, "Find options" ("Find cheaper options"
  * when the answer is not a plain yes), sits under everything else. Tapping it
  * is the ONLY thing that starts a search; the screen then passes `shopping`
- * and the link is replaced by <ShoppingResults>. It never competes with Log.
+ * and the card opens into <ShoppingResults>. It never competes with Log, which
+ * stays the only filled button.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { Check } from 'lucide-react-native';
+import { Check, Search } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { C, RADIUS, MONO } from './chatTokens';
+import { accent, border, radius, surface } from '../../constants/designTokens';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { formatMoneyAnyCurrency } from '../../constants/Currencies';
@@ -157,7 +159,7 @@ export function AffordabilityResultCard({
         ? fillTokens(translateUiString('Log {amount}'), { '{amount}': money(logAmount) })
         : '';
 
-    // Quiet by design: a text link, not a second button. Gone once a search has started.
+    // Quiet by design: outlined, never a second filled button. Gone once a search has started.
     const findLabel = translateUiString(
         result.verdict === 'not_yet' || result.verdict === 'yes_if' ? 'Find cheaper options' : 'Find options',
     );
@@ -166,7 +168,7 @@ export function AffordabilityResultCard({
     const showFindOptions = !!onFindOptions && !shopping && !figuresOutOfDate;
 
     return (
-        <View style={styles.card} testID="affordability-result-card">
+        <View style={[styles.card, onFindOptions && styles.cardSearch]} testID="affordability-result-card">
             <Text style={[styles.headline, { color: tone }]} translate={false}>{headline}</Text>
 
             {copy.amount != null && (
@@ -214,6 +216,7 @@ export function AffordabilityResultCard({
                     accessibilityLabel={findLabel}
                     testID="affordability-find-options"
                 >
+                    <Search size={16} color={accent.light} strokeWidth={2.4} />
                     <Text style={styles.findLinkText} translate={false}>{findLabel}</Text>
                 </Pressable>
             )}
@@ -247,6 +250,8 @@ const styles = StyleSheet.create({
         borderColor: C.hairline,
         gap: 6,
     },
+    // Only where a search can run: results need the full chat column, and rows sit on the app's ramp.
+    cardSearch: { maxWidth: 420, padding: 16, borderRadius: radius.panel, backgroundColor: surface.card, borderColor: border.hairline },
     headline: { fontSize: 15, fontWeight: '700' },
     amount: { color: C.onSurface, fontSize: 22, fontFamily: MONO },
     caption: { color: C.muted, fontSize: 12 },
@@ -261,8 +266,19 @@ const styles = StyleSheet.create({
         paddingHorizontal: 14,
     },
     buttonText: { color: '#0B1220', fontSize: 13, fontWeight: '700' },
-    findLink: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 2 },
-    findLinkText: { color: C.muted, fontSize: 13, fontWeight: '600', textDecorationLine: 'underline' },
+    findLink: {
+        flexDirection: 'row',
+        minHeight: 44,
+        marginTop: 8,
+        gap: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: radius.control,
+        borderWidth: 1,
+        borderColor: border.accentStrong,
+        backgroundColor: accent.wash,
+    },
+    findLinkText: { color: accent.light, fontSize: 14, fontWeight: '600' },
     doneRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
     doneText: { color: C.mint, fontSize: 13, fontWeight: '600' },
     errorText: { color: C.danger, fontSize: 12, marginTop: 4 },
