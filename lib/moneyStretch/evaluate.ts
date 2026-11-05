@@ -189,7 +189,7 @@ export function evaluateMoneyStretch(input: MoneyStretchEvaluationInput): MoneyS
     // No plan to offer (never a £0.00 plan) and no shortfall to report. Protected money stays protected.
     const goalsHoldAll = goalPerDay > 0 && (preview?.kind === 'shortfall'
         ? preview.goalHold > 0
-        : preview?.kind === 'plan' && ceilingAfterGoals != null && toMinor(ceilingAfterGoals, factor) < 1);
+        : preview?.kind === 'plan' && ceilingAfterGoals != null && Math.floor(ceilingAfterGoals * factor + 1e-9) < 1);
     const cashRisk: CashRisk = goalsHoldAll
         ? { kind: 'unknown', reason: 'goals_hold_all' }
         : assessCashRisk({

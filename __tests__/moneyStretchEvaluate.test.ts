@@ -356,6 +356,11 @@ describe('the sheet agrees with the hero when goals hold money back', () => {
         expect(all.cashRisk).toEqual({ kind: 'unknown', reason: 'goals_hold_all' });
     });
 
+    it('treats a ceiling under a penny the way the preview does: as nothing left', () => {
+        const all = evaluateMoneyStretch({ ...base, cash: 2000, dailyCeiling: 10, goalHoldPerDay: 9.994 });
+        expect(all.cashRisk).toEqual({ kind: 'unknown', reason: 'goals_hold_all' });
+    });
+
     it('still reports a real bills shortfall when there is a goal too', () => {
         const short = evaluateMoneyStretch({ ...base, cash: 30, keptAside: 0, goalHoldPerDay: 10 });
         expect(short.cashRisk).toMatchObject({ kind: 'shortfall', gap: 30 });

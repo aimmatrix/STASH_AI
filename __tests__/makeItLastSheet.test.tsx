@@ -6,7 +6,7 @@
 process.env.TZ = 'Europe/London';
 
 import React from 'react';
-import { Linking, ScrollView, StyleSheet } from 'react-native';
+import { AccessibilityInfo, Linking, ScrollView, StyleSheet } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { MakeItLastSheet, MONEYHELPER_URL } from '../components/moneyStretch/MakeItLastSheet';
 import { MoneyStretchRow, moneyStretchRowText } from '../components/moneyStretch/MoneyStretchRow';
@@ -308,6 +308,20 @@ describe('accessibility text sizes', () => {
         const scroll = within(sheet(planModel, { outcome: 'plan_on' }).ui.UNSAFE_getByType(ScrollView));
         expect(scroll.getByTestId('make-it-last-result-body')).toBeTruthy();
         expect(scroll.getByTestId('make-it-last-got-it')).toBeTruthy();
+    });
+
+    it('moves screen-reader focus onto the result title when Start settles', () => {
+        const focus = jest.spyOn(AccessibilityInfo, 'setAccessibilityFocus').mockImplementation(() => {});
+        const node = jest.spyOn(jest.requireActual('react-native'), 'findNodeHandle').mockReturnValue(42);
+        const props = { model: planModel, currencyCode: 'GBP', isOnline: true, accepting: false, notice: null, ...handlers() };
+        const ui = render(<MakeItLastSheet {...props} />);
+        act(() => { jest.advanceTimersByTime(200); });
+        const before = focus.mock.calls.length;
+        ui.rerender(<MakeItLastSheet {...props} outcome="plan_on" />);
+        act(() => { jest.advanceTimersByTime(200); });
+        expect(focus.mock.calls.length).toBe(before + 1);
+        focus.mockRestore();
+        node.mockRestore();
     });
 
     it('lets a row wrap so a label never breaks mid-word', () => {

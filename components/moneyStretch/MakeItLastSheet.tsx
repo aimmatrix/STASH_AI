@@ -65,7 +65,7 @@ export function MakeItLastSheet({
     const insets = useScreenOverlaySafeInsets();
     const { fontScale } = useWindowDimensions();
     const pinFooter = fontScale < LARGE_TEXT_SCALE;
-    const titleRef = useFocusOnMount();
+    const titleRef = useFocusOnMount(outcome);
     const cc = currencyCode as CurrencyCode;
     const language = getActiveTranslationLanguage();
 

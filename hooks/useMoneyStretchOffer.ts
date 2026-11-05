@@ -478,7 +478,7 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
     }, [record, close]);
 
     /** Re-read the dashboard and rebuild the sheet's numbers from the fresh snapshot. */
-    const readFresh = useCallback(async (): Promise<{ model: OfferSheetModel | null; data: DashboardData; onTrack: boolean } | 'error'> => {
+    const readFresh = useCallback(async (): Promise<{ model: OfferSheetModel | null; data: DashboardData; onTrack: boolean; periodKey: string | null } | 'error'> => {
         const cur = latest.current;
         try {
             let fresh: DashboardData | null;
@@ -499,7 +499,7 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
             }
             if (!fresh?.moneyStretch) return 'error';
             const ev = evaluate(fresh, extrasRef.current);
-            return { model: ev ? buildOfferSheetModel(ev) : null, data: fresh, onTrack: ev?.cashRisk.kind === 'ok' };
+            return { model: ev ? buildOfferSheetModel(ev) : null, data: fresh, onTrack: ev?.cashRisk.kind === 'ok', periodKey: ev?.periodKey ?? null };
         } catch {
             return 'error';
         }
@@ -523,6 +523,8 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
                 return;
             }
             const freshModel = fresh.model;
+            // A moved date is a new period: what the user does next belongs to it, not the old one.
+            const periodKey = fresh.periodKey ?? h.periodKey;
             if (fresh.data.isStretchMode && fresh.data.stretchNeedsDate) {
                 // The date lapsed: ask for it.
                 close();
@@ -531,7 +533,7 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
             }
             if (freshModel?.kind === 'shortfall') {
                 // Worse, not better: the bills are no longer covered, so show that instead of a plan.
-                setHeld((cur) => (cur ? { ...cur, model: freshModel, notice: 'changed' } : cur));
+                setHeld((cur) => (cur ? { ...cur, reason: 'cash_shortfall', model: freshModel, periodKey, notice: 'changed' } : cur));
                 return;
             }
             if (!freshModel) {
@@ -540,7 +542,7 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
                 return;
             }
             if (!sameOfferNumbers(h.model, freshModel)) {
-                setHeld((cur) => (cur ? { ...cur, model: freshModel, notice: 'changed' } : cur));
+                setHeld((cur) => (cur ? { ...cur, model: freshModel, periodKey, notice: 'changed' } : cur));
                 return;
             }
 

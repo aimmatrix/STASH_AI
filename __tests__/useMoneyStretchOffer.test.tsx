@@ -555,6 +555,11 @@ describe('accept: the numbers moved before Start', () => {
         expect(result.current.sheet?.notice).toBe('changed');
         expect(result.current.sheet?.planDate).toBe('2026-11-20');
         expect(mockCreateRunway).not.toHaveBeenCalled();
+
+        // Turning down the revised plan rests the NEW period, not the one that moved away.
+        await act(async () => { result.current.notNow(); await jest.advanceTimersByTimeAsync(10); });
+        const dismissed = (await loadOfferHistory('u1'))?.find((r) => r.type === 'dismissed');
+        expect(dismissed?.periodKey).toBe('cash:2026-11-21');
     });
 
     it('names a salaried plan by the Runway\'s last day, so the sheet and the hero agree', async () => {
