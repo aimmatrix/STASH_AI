@@ -6,8 +6,8 @@
 process.env.TZ = 'Europe/London';
 
 import React from 'react';
-import { Linking } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { Linking, ScrollView, StyleSheet } from 'react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { MakeItLastSheet, MONEYHELPER_URL } from '../components/moneyStretch/MakeItLastSheet';
 import { MoneyStretchRow, moneyStretchRowText } from '../components/moneyStretch/MoneyStretchRow';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
@@ -21,7 +21,12 @@ jest.mock('react-native-safe-area-context', () => ({
     ...jest.requireActual('react-native-safe-area-context'),
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-beforeEach(() => jest.useFakeTimers());
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+    __esModule: true,
+    default: () => ({ width: 390, height: 844, scale: 3, fontScale: mockFontScale }),
+}));
+beforeEach(() => { mockFontScale = 1; jest.useFakeTimers(); });
 afterEach(() => {
     act(() => { jest.runOnlyPendingTimers(); });
     jest.useRealTimers();
@@ -55,6 +60,41 @@ function sheet(model: OfferSheetModel, over: Partial<React.ComponentProps<typeof
     return { ui, ...h };
 }
 const text = (ui: ReturnType<typeof render>, id: string) => stripIsolates(String(ui.getByTestId(id).props.children));
+
+describe('after Start', () => {
+    it('plan_on: says the plan is on and leaves one button', () => {
+        const { ui, onNotNow } = sheet(planModel, { outcome: 'plan_on' });
+        expect(text(ui, 'make-it-last-result-title')).toBe('Your plan is on');
+        expect(text(ui, 'make-it-last-result-body')).toBe('£10.00 a day until your money comes in on 19 November.');
+        expect(ui.queryByTestId('make-it-last-primary')).toBeNull();
+        expect(ui.queryByTestId('make-it-last-not-now')).toBeNull();
+        fireEvent.press(ui.getByTestId('make-it-last-got-it'));
+        expect(onNotNow).toHaveBeenCalledTimes(1);
+    });
+
+    it('on_track: says no plan is needed', () => {
+        const { ui } = sheet(planModel, { outcome: 'on_track' });
+        expect(text(ui, 'make-it-last-result-title')).toBe('You’re on track');
+        expect(text(ui, 'make-it-last-result-body')).toBe('Your money should last until it comes in, so you don’t need a plan.');
+    });
+});
+
+describe('dates', () => {
+    it('titles the plan with the date Home will show', () => {
+        const { ui } = sheet(planModel, { planDate: '2026-11-18' });
+        expect(text(ui, 'make-it-last-title')).toBe('Make your money last to 18 November');
+    });
+
+    it('a shortfall always names the day the money lands', () => {
+        const { ui } = sheet(shortfallModel, { planDate: '2026-11-18' });
+        expect(text(ui, 'make-it-last-title')).toBe('Your money won’t cover your bills before 19 November');
+    });
+
+    it('a changed shortfall does not tell the user to start', () => {
+        const { ui } = sheet(shortfallModel, { notice: 'changed' });
+        expect(text(ui, 'make-it-last-notice')).toBe('Your numbers changed.');
+    });
+});
 
 describe('plan variant: £240 / £60 / £40 is £10 a day for 14 days', () => {
     it('prints the title, the daily figure, the spendable total and the three numbers behind it', () => {
@@ -241,5 +281,47 @@ describe('MoneyStretchRow variants', () => {
         const flat = JSON.stringify(ui.getByTestId('money-stretch-row').props.style);
         expect(flat).not.toContain('#10b981');
         expect(flat).not.toContain('#10B981');
+    });
+});
+
+describe('accessibility text sizes', () => {
+    it('keeps the footer pinned at ordinary sizes', () => {
+        const { ui } = sheet(planModel);
+        expect(within(ui.UNSAFE_getByType(ScrollView)).queryByTestId('make-it-last-primary')).toBeNull();
+        expect(ui.getByTestId('make-it-last-primary')).toBeTruthy();
+    });
+
+    it('scrolls the footer with the figures so they are not squeezed out of view', () => {
+        mockFontScale = 3.5;
+        const { ui } = sheet(planModel);
+        const scroll = within(ui.UNSAFE_getByType(ScrollView));
+        expect(scroll.getByTestId('make-it-last-hero')).toBeTruthy();
+        expect(scroll.getByTestId('make-it-last-primary')).toBeTruthy();
+        expect(scroll.getByTestId('make-it-last-not-now')).toBeTruthy();
+    });
+
+    it('scrolls Got it with the message too, so the button never covers it', () => {
+        const pinned = sheet(planModel, { outcome: 'plan_on' }).ui;
+        expect(within(pinned.UNSAFE_getByType(ScrollView)).queryByTestId('make-it-last-got-it')).toBeNull();
+        expect(pinned.getByTestId('make-it-last-got-it')).toBeTruthy();
+        mockFontScale = 3.5;
+        const scroll = within(sheet(planModel, { outcome: 'plan_on' }).ui.UNSAFE_getByType(ScrollView));
+        expect(scroll.getByTestId('make-it-last-result-body')).toBeTruthy();
+        expect(scroll.getByTestId('make-it-last-got-it')).toBeTruthy();
+    });
+
+    it('lets a row wrap so a label never breaks mid-word', () => {
+        const flat = (ui: ReturnType<typeof render>) => StyleSheet.flatten(ui.getByTestId('make-it-last-row-available').props.style);
+        expect(flat(sheet(planModel).ui).flexWrap).toBeUndefined();
+        mockFontScale = 3.5;
+        expect(flat(sheet(planModel).ui).flexWrap).toBe('wrap');
+    });
+
+    it('opens the result at the top, not at the offer\'s scroll position', () => {
+        const props = { model: planModel, currencyCode: 'GBP', isOnline: true, accepting: false, notice: null, ...handlers() };
+        const ui = render(<MakeItLastSheet {...props} />);
+        const offerScroll = ui.UNSAFE_getByType(ScrollView).instance;
+        ui.rerender(<MakeItLastSheet {...props} outcome="plan_on" />);
+        expect(ui.UNSAFE_getByType(ScrollView).instance).not.toBe(offerScroll);
     });
 });

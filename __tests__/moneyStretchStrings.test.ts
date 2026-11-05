@@ -14,7 +14,7 @@ const REUSED = [
     'When does your next money come in?', '1 week', '2 weeks', 'End of month', 'Pick a date', 'Save date',
     "I'm not sure", 'Not now', 'Close', 'Try again', 'Review bills', 'Kept aside', 'Available', 'Bills',
     'You’re offline. Connect to the internet to save.',
-    'Food', 'Entertainment', 'Shopping',
+    'Food', 'Entertainment', 'Shopping', 'Got it',
 ];
 
 describe('Money Stretch strings', () => {

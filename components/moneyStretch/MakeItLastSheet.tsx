@@ -12,13 +12,14 @@
 //
 // Everything is spoken the way it is shown: each line carries an accessibilityLabel with
 // plain currency (no bidi marks), the title takes screen-reader focus on open, the content
-// scrolls above a pinned footer (large text), and rows mirror in Arabic. Risk is stated in
+// scrolls above a pinned footer (at accessibility text sizes the footer scrolls with it, so the
+// figures stay readable), and rows mirror in Arabic. Risk is stated in
 // words, never by colour alone. The tone never blames.
 //
 // Mounted by Home only while an offer is up (ScreenOverlay: never a transparent Modal).
 
-import { useCallback } from 'react';
-import { ActivityIndicator, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Linking, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from '../ScreenOverlay';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
@@ -28,7 +29,7 @@ import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { formatOfferDate } from '../../lib/moneyStretch/dates';
 import type { AdjustmentSuggestion, OfferSheetModel } from '../../lib/moneyStretch';
-import type { OfferNotice } from '../../hooks/useMoneyStretchOffer';
+import type { OfferNotice, OfferOutcome } from '../../hooks/useMoneyStretchOffer';
 import { useFocusOnMount } from './useSheetFocus';
 
 export const MONEYHELPER_URL = 'https://www.moneyhelper.org.uk/en/everyday-money/budgeting/budget-planner';
@@ -39,11 +40,18 @@ interface Props {
     isOnline: boolean;
     accepting: boolean;
     notice: OfferNotice;
+    /** Set once Start has settled the offer: the sheet shows the result and one button. */
+    outcome?: OfferOutcome;
+    /** The plan's date as Home will show it ('YYYY-MM-DD'). Defaults to the day the money lands. */
+    planDate?: string;
     onAccept: () => void;
     onNotNow: () => void;
     onReviewBills: () => void;
     onReviewKeptAside: () => void;
 }
+
+/** iOS's accessibility text sizes start above this. A pinned footer there fills the sheet and hides the figures. */
+const LARGE_TEXT_SCALE = 1.5;
 
 const ITEM_SOURCE: Record<AdjustmentSuggestion['group'], string> = {
     eating_out: 'meal out',
@@ -52,9 +60,11 @@ const ITEM_SOURCE: Record<AdjustmentSuggestion['group'], string> = {
 };
 
 export function MakeItLastSheet({
-    model, currencyCode, isOnline, accepting, notice, onAccept, onNotNow, onReviewBills, onReviewKeptAside,
+    model, currencyCode, isOnline, accepting, notice, outcome = null, planDate, onAccept, onNotNow, onReviewBills, onReviewKeptAside,
 }: Props) {
     const insets = useScreenOverlaySafeInsets();
+    const { fontScale } = useWindowDimensions();
+    const pinFooter = fontScale < LARGE_TEXT_SCALE;
     const titleRef = useFocusOnMount();
     const cc = currencyCode as CurrencyCode;
     const language = getActiveTranslationLanguage();
@@ -71,10 +81,24 @@ export function MakeItLastSheet({
     const shortfall = model.kind === 'shortfall' ? model : null;
     const plan = model.kind === 'plan' ? model : null;
 
-    const titleVars = { '{date}': dateText };
     const title = isPlan
-        ? say('Make your money last to {date}', titleVars)
-        : say('Your money won’t cover your bills before {date}', titleVars);
+        ? say('Make your money last to {date}', { '{date}': formatOfferDate(planDate ?? model.moneyArrives, language) })
+        : say('Your money won’t cover your bills before {date}', { '{date}': dateText });
+
+    // Start settled it: one line saying what happened, then back to Home.
+    const resultTitle = outcome === 'plan_on' ? translateUiString('Your plan is on')
+        : outcome === 'on_track' ? translateUiString('You’re on track')
+        : null;
+    const resultSource = '{perDay} a day until your money comes in on {date}.';
+    const resultShown = outcome === 'on_track'
+        ? translateUiString('Your money should last until it comes in, so you don’t need a plan.')
+        : plan ? say(resultSource, { '{perDay}': shown(plan.perDay), '{date}': dateText }) : '';
+    const resultSpoken = outcome === 'on_track' || !plan
+        ? resultShown
+        : say(resultSource, { '{perDay}': spoken(plan.perDay), '{date}': dateText });
+    useEffect(() => {
+        if (resultTitle) AccessibilityInfo.announceForAccessibility(`${resultTitle}. ${resultSpoken}`);
+    }, [resultTitle, resultSpoken]);
 
     // Hero line.
     let heroShown = '';
@@ -131,7 +155,8 @@ export function MakeItLastSheet({
         adjSpoken = say(source, { '{typical}': spoken(adj.typicalAmount), '{item}': item, '{covered}': spoken(adj.coveredAmount) });
     }
 
-    const noticeText = notice === 'changed' ? translateUiString('Your numbers changed. Check them, then start.')
+    const noticeText = notice === 'changed'
+        ? translateUiString(isPlan ? 'Your numbers changed. Check them, then start.' : 'Your numbers changed.')
         : notice === 'failed' ? translateUiString('Couldn’t start your plan. Nothing was changed.')
         : notice === 'unverified' ? translateUiString('Couldn’t check your latest numbers. Try again.')
         : isPlan && !isOnline ? translateUiString('You’re offline. Connect to the internet to start your plan.')
@@ -156,6 +181,83 @@ export function MakeItLastSheet({
     const restingBottom = Math.max(insets.bottom, Platform.OS === 'ios' ? 34 : 20);
     const showHelp = !!shortfall && currencyCode.toUpperCase() === 'GBP';
 
+    if (resultTitle) {
+        const gotIt = (
+            <View style={[styles.footer, { paddingBottom: restingBottom }]}>
+                <Pressable
+                    style={({ pressed }) => [styles.primary, pressed && styles.primaryPressed]}
+                    onPress={onNotNow}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Got it')}
+                    testID="make-it-last-got-it"
+                >
+                    <Text style={styles.primaryText} translate={false}>{translateUiString('Got it')}</Text>
+                </Pressable>
+            </View>
+        );
+        return (
+            <ScreenOverlay visible animationType="slide" onRequestClose={onNotNow} testID="make-it-last-overlay">
+                <Pressable
+                    style={() => styles.backdrop}
+                    onPress={onNotNow}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Close')}
+                    testID="make-it-last-backdrop"
+                />
+                <View style={styles.sheet}>
+                    <View style={styles.handle} />
+                    {/* Its own key: reusing the offer's ScrollView would open this part-way down, title cut off. */}
+                    <ScrollView key="result" style={styles.scroll}>
+                        <View style={styles.content}>
+                            <Text ref={titleRef} style={styles.title} translate={false} accessibilityRole="header" testID="make-it-last-result-title">{resultTitle}</Text>
+                            <Text style={styles.body} translate={false} accessibilityLabel={resultSpoken} testID="make-it-last-result-body">{resultShown}</Text>
+                        </View>
+                        {pinFooter ? null : gotIt}
+                    </ScrollView>
+                    {pinFooter ? gotIt : null}
+                </View>
+            </ScreenOverlay>
+        );
+    }
+
+    const footer = (
+        <View style={[styles.footer, { paddingBottom: restingBottom }]}>
+            {noticeText ? (
+                <Text
+                    style={[styles.notice, noticeIsError ? styles.noticeError : styles.noticeAmber]}
+                    translate={false}
+                    accessibilityRole="alert"
+                    accessibilityLiveRegion="polite"
+                    testID="make-it-last-notice"
+                >
+                    {noticeText}
+                </Text>
+            ) : null}
+            <Pressable
+                style={({ pressed }) => [styles.primary, pressed && styles.primaryPressed, primaryDisabled && styles.primaryDisabled]}
+                onPress={primaryAction}
+                disabled={primaryDisabled}
+                accessibilityRole="button"
+                accessibilityLabel={primarySpoken}
+                accessibilityState={{ disabled: primaryDisabled, busy: accepting }}
+                testID="make-it-last-primary"
+            >
+                {accepting
+                    ? <ActivityIndicator color={accent.onAccent} />
+                    : <Text style={styles.primaryText} translate={false} testID="make-it-last-primary-label">{primaryLabel}</Text>}
+            </Pressable>
+            {/* Stays usable while starting: if the re-read hangs, "Not now" is the way out. */}
+            <Pressable style={styles.quiet} onPress={onNotNow} accessibilityRole="button" testID="make-it-last-not-now">
+                <Text style={styles.quietText}>Not now</Text>
+            </Pressable>
+            {showHelp && !accepting ? (
+                <Pressable style={styles.quiet} onPress={openHelp} accessibilityRole="link" testID="make-it-last-help">
+                    <Text style={styles.helpText}>Free budgeting help from MoneyHelper</Text>
+                </Pressable>
+            ) : null}
+        </View>
+    );
+
     return (
         <ScreenOverlay visible animationType="slide" onRequestClose={onNotNow} testID="make-it-last-overlay">
             <Pressable
@@ -167,7 +269,8 @@ export function MakeItLastSheet({
             />
             <View style={styles.sheet}>
                 <View style={styles.handle} />
-                <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+                <ScrollView style={styles.scroll}>
+                  <View style={styles.content}>
                     <Text ref={titleRef} style={styles.title} translate={false} accessibilityRole="header" testID="make-it-last-title">{title}</Text>
 
                     <Text style={styles.hero} translate={false} accessibilityLabel={heroSpoken} testID="make-it-last-hero">{heroShown}</Text>
@@ -182,7 +285,7 @@ export function MakeItLastSheet({
                         {rows.map((r, i) => (
                             <View
                                 key={r.key}
-                                style={[styles.row, i > 0 && styles.rowDivider]}
+                                style={[styles.row, i > 0 && styles.rowDivider, !pinFooter && styles.rowWrap]}
                                 accessible
                                 accessibilityLabel={`${translateUiString(r.label)}, ${spoken(r.amount)}`}
                                 testID={`make-it-last-row-${r.key}`}
@@ -199,43 +302,11 @@ export function MakeItLastSheet({
                     {adjShown ? (
                         <Text style={styles.body} translate={false} accessibilityLabel={adjSpoken ?? undefined} testID="make-it-last-adjustment">{adjShown}</Text>
                     ) : null}
+                  </View>
+                  {pinFooter ? null : footer}
                 </ScrollView>
 
-                <View style={[styles.footer, { paddingBottom: restingBottom }]}>
-                    {noticeText ? (
-                        <Text
-                            style={[styles.notice, noticeIsError ? styles.noticeError : styles.noticeAmber]}
-                            translate={false}
-                            accessibilityRole="alert"
-                            accessibilityLiveRegion="polite"
-                            testID="make-it-last-notice"
-                        >
-                            {noticeText}
-                        </Text>
-                    ) : null}
-                    <Pressable
-                        style={({ pressed }) => [styles.primary, pressed && styles.primaryPressed, primaryDisabled && styles.primaryDisabled]}
-                        onPress={primaryAction}
-                        disabled={primaryDisabled}
-                        accessibilityRole="button"
-                        accessibilityLabel={primarySpoken}
-                        accessibilityState={{ disabled: primaryDisabled, busy: accepting }}
-                        testID="make-it-last-primary"
-                    >
-                        {accepting
-                            ? <ActivityIndicator color={accent.onAccent} />
-                            : <Text style={styles.primaryText} translate={false} testID="make-it-last-primary-label">{primaryLabel}</Text>}
-                    </Pressable>
-                    {/* Stays usable while starting: if the re-read hangs, "Not now" is the way out. */}
-                    <Pressable style={styles.quiet} onPress={onNotNow} accessibilityRole="button" testID="make-it-last-not-now">
-                        <Text style={styles.quietText}>Not now</Text>
-                    </Pressable>
-                    {showHelp && !accepting ? (
-                        <Pressable style={styles.quiet} onPress={openHelp} accessibilityRole="link" testID="make-it-last-help">
-                            <Text style={styles.helpText}>Free budgeting help from MoneyHelper</Text>
-                        </Pressable>
-                    ) : null}
-                </View>
+                {pinFooter ? footer : null}
             </View>
         </ScreenOverlay>
     );
@@ -267,6 +338,8 @@ const styles = StyleSheet.create({
         borderWidth: 1, borderColor: border.hairline, paddingHorizontal: 14,
     },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 44, paddingVertical: 8 },
+    // At accessibility sizes the amount drops to its own line, or the label breaks mid-word.
+    rowWrap: { flexWrap: 'wrap' },
     rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: border.divider },
     rowLabel: { ...typeToken.body, color: text.secondary, flexShrink: 1 },
     rowAmount: { fontFamily: moneyFont, fontSize: 16, color: text.bright },
