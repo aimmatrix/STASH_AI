@@ -117,7 +117,7 @@ export interface MoneyStretchEvaluationInput {
     linkedSpendToday?: number;
     /** Monthly budget x 12 / 365 when the user has a budget (the hero's own ceiling); null = none. */
     dailyCeiling?: number | null;
-    /** A stretch user's hero loses this much a day to goals; the sheet must match it. 0 otherwise. */
+    /** What the hero loses to goals each day; the sheet must match it, and a Runway leaves it out of its pot. */
     goalHoldPerDay?: number;
     bills: readonly EvaluationBill[];
     keptAside: number;
@@ -170,10 +170,11 @@ export function evaluateMoneyStretch(input: MoneyStretchEvaluationInput): MoneyS
     const coveredDays = moneyArrives
         ? Math.max(0, calendarDaysBetween(now, parseRunwayDate(moneyArrives) ?? now))
         : 0;
+    const ceilingAfterGoals = input.dailyCeiling == null ? null : Math.max(0, input.dailyCeiling - goalPerDay);
     const preview = input.cash != null && moneyArrives
         ? buildStretchPreview({
             cash: fromMinor(toMinor(input.cash, factor) + toMinor(linkedBack, factor), factor),
-            dailyCeiling: input.dailyCeiling == null ? null : Math.max(0, input.dailyCeiling - goalPerDay),
+            dailyCeiling: ceilingAfterGoals,
             goalHold: goalPerDay * coveredDays,
             billsBeforeEnd,
             keptAside: Math.max(0, input.keptAside || 0),
@@ -184,14 +185,21 @@ export function evaluateMoneyStretch(input: MoneyStretchEvaluationInput): MoneyS
         : null;
 
     const pace = observedDailyPace(input.transactions, now, { currencyCode });
-    const cashRisk = assessCashRisk({
-        preview,
-        pace,
-        cashFresh: input.cashFresh,
-        today: now,
-        moneyArrives,
-        bills: datedBills,
-    });
+    // Goals take all the spare money: Home already says so, and it is the user's choice, not a gap.
+    // No plan to offer (never a £0.00 plan) and no shortfall to report. Protected money stays protected.
+    const goalsHoldAll = goalPerDay > 0 && (preview?.kind === 'shortfall'
+        ? preview.goalHold > 0
+        : preview?.kind === 'plan' && ceilingAfterGoals != null && Math.floor(ceilingAfterGoals * factor + 1e-9) < 1);
+    const cashRisk: CashRisk = goalsHoldAll
+        ? { kind: 'unknown', reason: 'goals_hold_all' }
+        : assessCashRisk({
+            preview,
+            pace,
+            cashFresh: input.cashFresh,
+            today: now,
+            moneyArrives,
+            bills: datedBills,
+        });
 
     const paceInputs: CategoryBudgetInput[] = input.categoryBudgets.map((b) => ({
         category: b.category,

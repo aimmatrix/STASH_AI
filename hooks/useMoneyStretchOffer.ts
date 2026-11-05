@@ -128,6 +128,13 @@ export async function loadOfferExtras(
 
 export type OfferNotice = 'changed' | 'failed' | 'unverified' | null;
 
+/**
+ * Start ended without Home visibly changing, so the sheet says what happened and stays until read:
+ * plan_on   nothing to create (a stretch account already counts down to this date)
+ * on_track  the fresh numbers no longer need a plan
+ */
+export type OfferOutcome = 'plan_on' | 'on_track' | null;
+
 export interface MoneyStretchRowModel {
     kind: 'budget' | 'over' | 'plan' | 'shortfall';
     /** budget / over */
@@ -141,9 +148,15 @@ export interface MoneyStretchRowModel {
 export interface OfferSheetState {
     model: OfferSheetModel;
     notice: OfferNotice;
+    outcome: OfferOutcome;
     accepting: boolean;
     /** Opened from the row (manual) rather than automatically. */
     manual: boolean;
+    /**
+     * The date the plan is named by, 'YYYY-MM-DD', matching what Home shows once it runs: a stretch
+     * hero counts to the day the money lands, a Runway to its last covered day (the day before).
+     */
+    planDate: string;
 }
 
 export interface UseMoneyStretchOfferArgs {
@@ -189,6 +202,7 @@ interface Held {
     periodKey: string;
     manual: boolean;
     notice: OfferNotice;
+    outcome: OfferOutcome;
 }
 
 const SETTLE_MS = 1500;
@@ -412,6 +426,7 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
                     periodKey: live.periodKey,
                     manual: false,
                     notice: null,
+                    outcome: null,
                 });
                 record('shown', live.periodKey, 'sheet');
                 track('stretch_offer_shown', { ...offerAnalyticsProps({ trigger: live.reason, surface: 'sheet', model }) });
@@ -435,6 +450,8 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
     const notNow = useCallback(() => {
         const h = heldRef.current;
         if (!h || committingRef.current) return;
+        // The offer is settled and this is only "Got it": nothing was turned down.
+        if (h.outcome) { close(); return; }
         // Usable even while a re-read hangs: it calls the pending accept off.
         acceptRun.current += 1;
         record('dismissed', h.periodKey, surfaceOf(h));
@@ -461,26 +478,28 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
     }, [record, close]);
 
     /** Re-read the dashboard and rebuild the sheet's numbers from the fresh snapshot. */
-    const readFresh = useCallback(async (): Promise<{ model: OfferSheetModel | null; data: DashboardData } | 'error'> => {
+    const readFresh = useCallback(async (): Promise<{ model: OfferSheetModel | null; data: DashboardData; onTrack: boolean; periodKey: string | null } | 'error'> => {
         const cur = latest.current;
         try {
             let fresh: DashboardData | null;
             if (cur.args.readLatest) {
                 fresh = await withTimeout(cur.args.readLatest(), CALL_TIMEOUT_MS);
             } else {
-                const before = cur.data?.computedAt ?? 0;
+                // computedAt is stamped as a pass STARTS. A pass already running at the tap read the
+                // database before it and refetch joins that pass, so only a later start counts as fresh.
+                const requestedAt = Date.now();
                 await withTimeout(cur.args.refetch(), CALL_TIMEOUT_MS);
                 const deadline = Date.now() + READ_TIMEOUT_MS;
                 fresh = latest.current.data;
-                while ((fresh?.computedAt ?? 0) <= before && Date.now() < deadline) {
+                while ((fresh?.computedAt ?? 0) < requestedAt && Date.now() < deadline) {
                     await sleep(READ_POLL_MS);
                     fresh = latest.current.data;
                 }
-                if ((fresh?.computedAt ?? 0) <= before) return 'error';
+                if ((fresh?.computedAt ?? 0) < requestedAt) return 'error';
             }
             if (!fresh?.moneyStretch) return 'error';
             const ev = evaluate(fresh, extrasRef.current);
-            return { model: ev ? buildOfferSheetModel(ev) : null, data: fresh };
+            return { model: ev ? buildOfferSheetModel(ev) : null, data: fresh, onTrack: ev?.cashRisk.kind === 'ok', periodKey: ev?.periodKey ?? null };
         } catch {
             return 'error';
         }
@@ -504,14 +523,26 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
                 return;
             }
             const freshModel = fresh.model;
-            if (!freshModel || freshModel.kind !== 'plan') {
-                // The premise went away: a date lapsed (ask for it), or the figure no longer needs a plan.
+            // A moved date is a new period: what the user does next belongs to it, not the old one.
+            const periodKey = fresh.periodKey ?? h.periodKey;
+            if (fresh.data.isStretchMode && fresh.data.stretchNeedsDate) {
+                // The date lapsed: ask for it.
                 close();
-                if (fresh.data.isStretchMode && fresh.data.stretchNeedsDate) latest.current.args.onChooseDate();
+                latest.current.args.onChooseDate();
+                return;
+            }
+            if (freshModel?.kind === 'shortfall') {
+                // Worse, not better: the bills are no longer covered, so show that instead of a plan.
+                setHeld((cur) => (cur ? { ...cur, reason: 'cash_shortfall', model: freshModel, periodKey, notice: 'changed' } : cur));
+                return;
+            }
+            if (!freshModel) {
+                // The figure no longer needs a plan: say so. Anything else means the numbers can't be trusted.
+                setHeld((cur) => (cur ? (fresh.onTrack ? { ...cur, outcome: 'on_track' } : { ...cur, notice: 'unverified' }) : cur));
                 return;
             }
             if (!sameOfferNumbers(h.model, freshModel)) {
-                setHeld((cur) => (cur ? { ...cur, model: freshModel, notice: 'changed' } : cur));
+                setHeld((cur) => (cur ? { ...cur, model: freshModel, periodKey, notice: 'changed' } : cur));
                 return;
             }
 
@@ -557,8 +588,13 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
             track('stretch_offer_accepted', { ...props });
             if (source !== 'none') track('stretch_period_started', { ...props, source });
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-            close();
-            if (source === 'runway') void latest.current.args.refetch();
+            if (source === 'runway') {
+                close();
+                void latest.current.args.refetch();
+            } else {
+                // Home looks the same as before, so the sheet has to be what confirms it.
+                setHeld((cur) => (cur ? { ...cur, model: freshModel, notice: null, outcome: 'plan_on' } : cur));
+            }
         } catch {
             if (!stale()) setHeld((cur) => (cur ? { ...cur, notice: 'failed' } : cur));
         } finally {
@@ -631,12 +667,20 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
             periodKey: evaluation.periodKey,
             manual: true,
             notice: null,
+            outcome: null,
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [row, candidate, evaluation, record, args.onOpenBudget]);
 
     const sheet: OfferSheetState | null = enabled && held
-        ? { model: held.model, notice: held.notice, accepting, manual: held.manual }
+        ? {
+            model: held.model,
+            notice: held.notice,
+            outcome: held.outcome,
+            accepting,
+            manual: held.manual,
+            planDate: stretchMode ? held.model.moneyArrives : held.model.lastCoveredDayKey,
+        }
         : null;
 
     return { enabled, sheet, row, accept: () => { void accept(); }, notNow, reviewBills, reviewKeptAside, pressRow };

@@ -85,6 +85,7 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
                 <View style={styles.sheet}>
                     {/* Scrolls only when large text makes the sheet taller than the screen. */}
                     <ScrollView
+                        testID="notif-prompt-scroll"
                         style={styles.scroll}
                         contentContainerStyle={[styles.sheetContent, { paddingBottom: 34 + insets.bottom }]}
                         bounces={false}
@@ -138,7 +139,6 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
                                 style={styles.secondaryBtn}
                                 onPress={onDismiss}
                                 accessibilityRole="button"
-                                accessibilityLabel="Skip for now"
                             >
                                 <Text style={styles.secondaryBtnText}>Not now</Text>
                             </Pressable>
@@ -164,8 +164,10 @@ const styles = StyleSheet.create({
         borderTopRightRadius: 28,
         maxHeight: '100%',
     },
+    // flexShrink lets the ScrollView give way to the sheet's maxHeight (RN's default is 0, so the content overflowed off-screen).
     scroll: {
         flexGrow: 0,
+        flexShrink: 1,
     },
     sheetContent: {
         paddingHorizontal: 24,
