@@ -452,6 +452,17 @@ export const FIRST_VALUE_PATHS = ['plan', 'scan', 'manual', 'statement'] as cons
 export const RETURN_ACTIONS = ['expense_saved', 'scan_saved', 'bill_reviewed', 'recap_decision', 'plan_updated', 'action_approved'] as const;
 export const FINDING_STATES = ['shown', 'dismissed', 'acted', 'stale', 'none_found', 'failed'] as const;
 
+// ─── Goal saving journey (docs/plans/goals-saving-plan-2026-11-05.md) ───────
+// The funnel steps and guardrails the existing goal events don't cover. Enums and
+// booleans only: no goal name, amount or free text.
+export const GOAL_PLAN_PROPOSAL_OUTCOMES = ['shown', 'later'] as const;
+export const GOAL_REMINDER_OPEN_OUTCOMES = ['review', 'no_goal', 'complete', 'nothing_due'] as const;
+export const GOAL_SAVING_NOT_RECORDED_STATUSES = ['refused', 'uncertain'] as const;
+export const GOAL_SAVING_NOT_RECORDED_CAUSES = [
+  'access', 'insufficient_balance', 'goal_complete', 'goal_archived', 'goal_not_found', 'shared_goal', 'invalid_amount',
+  'rate_unavailable', 'currency_changed', 'stale_total', 'not_signed_in', 'unavailable', 'no_answer',
+] as const;
+
 // ─── Catch-up engagement (docs/metrics/catch-up/EVENTS.md) ──────────────────
 // One catch-up = one deliberate "bring my spending up to date" task, from the
 // moment it is offered to a completion. It is correlated with the expense
@@ -811,6 +822,49 @@ export const CANONICAL_EVENTS = {
     props: {
       source: { t: 'enum', values: ACQUISITION_SOURCES, req: true },
       placement: { t: 'enum', values: ACQUISITION_PLACEMENTS },
+    },
+  },
+  // ── Goal saving journey ──
+  goal_plan_proposal: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q7'],
+    decision: 'Does offering a plan at the moment of creating a goal get plans accepted, or get skipped',
+    fires_on: 'The plan offer opened on a goal with no plan, or was declined (Set up later, or dismissed).',
+    props: { outcome: { t: 'enum', values: GOAL_PLAN_PROPOSAL_OUTCOMES, req: true } },
+  },
+  goal_reminder_toggled: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q7'],
+    decision: 'Reminder opt-out guardrail: are default-on reminders being turned off',
+    fires_on: 'A plan was saved with a changed phone reminder switch (a new plan left on is not a choice, so it is not counted).',
+    props: { on: { t: 'bool', req: true }, is_new_plan: { t: 'bool', req: true } },
+  },
+  goal_reminder_opened: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q3', 'Q7'],
+    decision: 'Do reminders lead to a review, and how often is the tap stale by the time it opens',
+    fires_on: 'A tapped saving reminder reached the goal screen and the goal and plan were re-read.',
+    props: {
+      outcome: { t: 'enum', values: GOAL_REMINDER_OPEN_OUTCOMES, req: true },
+      is_shared: { t: 'bool', req: true },
+    },
+  },
+  goal_saving_not_recorded: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q6'],
+    decision: 'Which refusals and lost answers stop a saving being recorded',
+    fires_on: 'A personal goal saving was refused, or its answer was lost.',
+    props: {
+      status: { t: 'enum', values: GOAL_SAVING_NOT_RECORDED_STATUSES, req: true },
+      cause: { t: 'enum', values: GOAL_SAVING_NOT_RECORDED_CAUSES, req: true },
     },
   },
   // ── Purchase funnel (lib/purchaseFunnel.ts): paywall and the pilot's subscribe screen ──

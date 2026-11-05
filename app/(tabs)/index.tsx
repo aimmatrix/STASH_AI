@@ -4485,6 +4485,7 @@ export default function DashboardScreen() {
               return ok;
             }}
             walletBalance={data.walletBalance ?? undefined}
+            onRecorded={() => refetchFeed()}
           />
 
           {/* Add Cash Modal — surfaced from the "Your money" header and transaction sheet */}

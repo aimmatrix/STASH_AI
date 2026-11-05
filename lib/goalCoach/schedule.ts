@@ -132,6 +132,26 @@ export function contributionDatesInWindow(
 }
 
 /** The next scheduled date on or after `todayKey`, or null for 'when_paid'. */
+/**
+ * The first scheduled date strictly after today. This is the next date a phone
+ * reminder can arrive: a plan accepted today is never reminded today, and the
+ * sender only runs in the morning.
+ */
+export function nextDueAfter(
+    firstDueKey: string | null,
+    cadence: PlanCadence,
+    todayKey: string,
+): string | null {
+    if (!firstDueKey || !isScheduledCadence(cadence)) return null;
+    const today = dayNumberFromKey(todayKey);
+    if (today === null) return null;
+    for (let k = 0; k < 2000; k++) {
+        const key = nthContributionDate(firstDueKey, cadence, k);
+        if ((dayNumberFromKey(key) as number) > today) return key;
+    }
+    return null;
+}
+
 export function nextDueOnOrAfter(
     firstDueKey: string | null,
     cadence: PlanCadence,

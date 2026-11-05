@@ -220,5 +220,9 @@ describe('helpers', () => {
     it('summarises a plan in one row for the list card', () => {
         expect(planSummaryLine(plan(), goal(), '2026-10-09', fmtDay)).toBe('Plan: £20.00 a week · next 2026-10-15');
         expect(planSummaryLine(null, goal(), TODAY, fmtDay)).toBeNull();
+        // A due day that already has its saving moves on; any other day is unchanged.
+        expect(planSummaryLine(plan(), goal(), '2026-10-15', fmtDay)).toBe('Plan: £20.00 a week · next 2026-10-15');
+        expect(planSummaryLine(plan(), goal(), '2026-10-15', fmtDay, true)).toBe('Plan: £20.00 a week · next 2026-10-22');
+        expect(planSummaryLine(plan(), goal(), '2026-10-09', fmtDay, true)).toBe('Plan: £20.00 a week · next 2026-10-15');
     });
 });

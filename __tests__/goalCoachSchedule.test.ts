@@ -4,6 +4,7 @@
 import {
     contributionDates,
     contributionDatesInWindow,
+    nextDueAfter,
     nextDueOnOrAfter,
     projectFinish,
     requiredPace,
@@ -93,5 +94,9 @@ describe('dates', () => {
         expect(nextDueOnOrAfter('2026-10-01', 'weekly', '2026-10-08')).toBe('2026-10-08');
         expect(nextDueOnOrAfter('2026-10-01', 'weekly', '2026-10-09')).toBe('2026-10-15');
         expect(nextDueOnOrAfter(null, 'weekly', '2026-10-09')).toBeNull();
+        // The next date a phone reminder can arrive is never today.
+        expect(nextDueAfter('2026-10-08', 'weekly', '2026-10-08')).toBe('2026-10-15');
+        expect(nextDueAfter('2026-10-20', 'weekly', '2026-10-08')).toBe('2026-10-20');
+        expect(nextDueAfter(null, 'weekly', '2026-10-08')).toBeNull();
     });
 });

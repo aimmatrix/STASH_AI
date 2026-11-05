@@ -2468,6 +2468,115 @@
       "since": 2,
       "status": "canonical"
     },
+    "goal_plan_proposal": {
+      "decision": "Does offering a plan at the moment of creating a goal get plans accepted, or get skipped",
+      "evidence": "observed",
+      "fires_on": "The plan offer opened on a goal with no plan, or was declined (Set up later, or dismissed).",
+      "props": {
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "shown",
+            "later"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "goal_reminder_opened": {
+      "decision": "Do reminders lead to a review, and how often is the tap stale by the time it opens",
+      "evidence": "observed",
+      "fires_on": "A tapped saving reminder reached the goal screen and the goal and plan were re-read.",
+      "props": {
+        "is_shared": {
+          "req": true,
+          "t": "bool"
+        },
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "review",
+            "no_goal",
+            "complete",
+            "nothing_due"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "goal_reminder_toggled": {
+      "decision": "Reminder opt-out guardrail: are default-on reminders being turned off",
+      "evidence": "observed",
+      "fires_on": "A plan was saved with a changed phone reminder switch (a new plan left on is not a choice, so it is not counted).",
+      "props": {
+        "is_new_plan": {
+          "req": true,
+          "t": "bool"
+        },
+        "on": {
+          "req": true,
+          "t": "bool"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "goal_saving_not_recorded": {
+      "decision": "Which refusals and lost answers stop a saving being recorded",
+      "evidence": "observed",
+      "fires_on": "A personal goal saving was refused, or its answer was lost.",
+      "props": {
+        "cause": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "access",
+            "insufficient_balance",
+            "goal_complete",
+            "goal_archived",
+            "goal_not_found",
+            "shared_goal",
+            "invalid_amount",
+            "rate_unavailable",
+            "currency_changed",
+            "stale_total",
+            "not_signed_in",
+            "unavailable",
+            "no_answer"
+          ]
+        },
+        "status": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "refused",
+            "uncertain"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "identity_reset": {
       "decision": "Forced sign-outs are friction (fix session refresh); person boundaries",
       "evidence": "system",
@@ -4257,6 +4366,49 @@
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "acquisition_source_answered",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "outcome"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "goal_plan_proposal",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "on",
+        "is_new_plan"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "goal_reminder_toggled",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "outcome",
+        "is_shared"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "goal_reminder_opened",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "status",
+        "cause"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "goal_saving_not_recorded",
       "kind": "added",
       "removed_props": [],
       "schema": 2

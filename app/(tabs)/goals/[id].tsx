@@ -4,7 +4,7 @@ import { BottomSheetTextInput } from '../../../components/BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
-import { ArrowDownToLine, ChevronLeft, ChevronRight, Coins, Crown, History, LogOut, MessageSquare, NotebookPen, Pencil, UserMinus, Users } from 'lucide-react-native';
+import { ArrowDownToLine, ChevronLeft, Crown, LogOut, MessageSquare, NotebookPen, Pencil, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, DeviceEventEmitter, Image, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
@@ -21,12 +21,13 @@ import { VerifiedBadge } from '../../../components/VerifiedBadge';
 import { SubGoalList } from '../../../components/SubGoalList';
 import { SubGoalBottomSheet, SubGoalBottomSheetRef } from '../../../components/SubGoalBottomSheet';
 import { SubGoalPicker } from '../../../components/SubGoalPicker';
+import { AddSavingsBottomSheet, type AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
+import { loadSavingContext, subscribeGoalSaved, type SavingRecorded } from '../../../lib/goalSaving';
 import { useSubGoals } from '../../../hooks/useSubGoals';
 import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney, roundMoney } from '../../../constants/Currencies';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
 import { useGoalWithdrawals } from '../../../hooks/useGoalWithdrawals';
-import { accessBlocks, openAccessFor } from '../../../lib/access/accessGateRegistry';
 import { convertAmount, getExchangeRate } from '../../../lib/exchangeRates';
 import { invokeAuthedFunction } from '../../../lib/functionAuth';
 import {
@@ -60,6 +61,11 @@ import { useGoalCoach } from '../../../hooks/useGoalCoach';
 import { useGoalCoachNote } from '../../../hooks/useGoalCoachNote';
 import { GoalCoachSection } from '../../../components/goalCoach/GoalCoachSection';
 import { GoalPlanSheet, type GoalPlanSheetRef, type PlanSheetMode } from '../../../components/goalCoach/GoalPlanSheet';
+import { GoalMoreOptions } from '../../../components/goalCoach/GoalMoreOptions';
+import { GoalActivityList } from '../../../components/goalCoach/GoalActivityList';
+import { useReminderRecord } from '../../../hooks/useReminderRecord';
+import { mergeGoalActivity, reminderRecordDecision, sharedReminderRecordDecision, type ReminderRecordDecision } from '../../../lib/goalDetailModel';
+import { checkpointSummaryLine } from '../../../lib/goalCoach/detailActions';
 import { coachActivityFrom, type CoachActionId, type CoachGoal } from '../../../lib/goalCoach/coach';
 import { claimCoachExposure } from '../../../lib/goalCoach/store';
 import { localDayKey, toMajor } from '../../../lib/goalCoach/schedule';
@@ -309,7 +315,10 @@ export default function GoalDetailDispatcher() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const router = useRouter();
     const { user } = useAuth();
-    const [variant, setVariant] = useState<'loading' | 'personal' | 'shared'>('loading');
+    // Kept with the id it answers for. This screen is reused when a link or a reminder goes
+    // straight to another goal, and the answer for the previous goal must not carry over.
+    const [resolved, setResolved] = useState<{ id: string; variant: 'personal' | 'shared' } | null>(null);
+    const variant = resolved && resolved.id === id ? resolved.variant : 'loading';
 
     useEffect(() => {
         let cancelled = false;
@@ -327,12 +336,12 @@ export default function GoalDetailDispatcher() {
             if (error || !data) {
                 // RLS may hide the row. Fall through to the shared flow,
                 // which has its own "not a member" alert + back-nav path.
-                setVariant('shared');
+                setResolved({ id, variant: 'shared' });
                 return;
             }
 
             const isPersonal = !data.is_shared && data.user_id === user?.id;
-            setVariant(isPersonal ? 'personal' : 'shared');
+            setResolved({ id, variant: isPersonal ? 'personal' : 'shared' });
         })();
 
         return () => { cancelled = true; };
@@ -343,16 +352,20 @@ export default function GoalDetailDispatcher() {
     }
 
     if (variant === 'personal') {
-        return <PersonalGoalDetailScreen goalId={id!} onBack={() => router.replace('/(tabs)/goals')} />;
+        return <PersonalGoalDetailScreen key={id} goalId={id!} onBack={() => router.replace('/(tabs)/goals')} />;
     }
 
-    return <SharedGoalDetailScreen />;
+    // Keyed so another goal starts clean: its plan, sheets and drafts never show the last goal's.
+    return <SharedGoalDetailScreen key={id} />;
 }
 
 
 function SharedGoalDetailScreen() {
     const memoLanguage = useUiLanguage();
-    const { id, withdraw: withdrawParam, plan: planParam } = useLocalSearchParams<{ id: string; withdraw?: string; plan?: string }>();
+    const { id, withdraw: withdrawParam, plan: planParam, record: recordParam } = useLocalSearchParams<{ id: string; withdraw?: string; plan?: string; record?: string }>();
+    // Read when a load finishes, so a reminder tap on an already open goal is seen too.
+    const recordParamRef = useRef(recordParam);
+    recordParamRef.current = recordParam;
     const router = useRouter();
     const { user, username: myUsername, nickname: myNickname } = useAuth();
     const { currencyCode: viewerCurrency } = useCurrency();
@@ -518,6 +531,12 @@ function SharedGoalDetailScreen() {
 
             if (error || !data || data.error) {
                 if (silent) return;
+                // A reminder for a goal that has gone, or that this person has left, is not
+                // an error: they simply land on their goals.
+                if (recordParamRef.current === '1' && !error && data?.error) {
+                    router.replace('/(tabs)/goals');
+                    return;
+                }
                 if (data?.error === 'not_a_member') {
                     Alert.alert('Access Denied', 'You are not a member of this goal.');
                     router.replace('/(tabs)/goals');
@@ -1165,6 +1184,30 @@ function SharedGoalDetailScreen() {
         else openAddSheet(null);
     }, [openAddSheet, planView.prefillAmount]);
 
+    // A tapped saving reminder (?record=1), same rules as the personal screen: wait for the
+    // real screen, open the review with what is due, or show the normal screen. Never records.
+    const decideReminderRecord = useCallback(
+        async () => sharedReminderRecordDecision(planView),
+        [planView],
+    );
+    const [reminderPrefill, setReminderPrefill] = useState<number | null>(null);
+    useReminderRecord({
+        param: recordParam,
+        goalId: loading || sharedPlan.availability === 'loading' ? null : goal?.id ?? null,
+        decide: decideReminderRecord,
+        open: setReminderPrefill,
+        clearParam: () => router.setParams({ record: undefined } as never),
+        isShared: true,
+    });
+    useEffect(() => {
+        if (reminderPrefill == null) return undefined;
+        const timer = setTimeout(() => {
+            openAddSheet(reminderPrefill);
+            setReminderPrefill(null);
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [reminderPrefill, openAddSheet]);
+
     // ── Loading state ──────────────────────────────────────────────────────
 
     if (loading) {
@@ -1810,13 +1853,16 @@ function SharedGoalDetailScreen() {
 /**
  * Personal goal detail screen — owner-only, non-shared goals.
  *
- * Implements spec section 2.3: reuses the goal header/progress card, adds an
- * "Add Savings" + "Withdraw" button row, and renders a "Saved entries" list
- * beneath the progress card with per-row undo.
+ * Top to bottom: the header, the progress card (saved, target, what is left, the
+ * plan's next checkpoint), the coach card with the ONE filled action for the
+ * goal's state (lib/goalCoach/detailActions), "More goal options" (folded:
+ * priority, auto-archive, edit target, sub-goals, journal, make shared,
+ * withdraw, delete) and one merged Activity list with per-row undo.
  *
- * Saves go through `add_personal_goal_savings` RPC (reversible). Withdrawals
- * go through `withdraw_personal_goal` RPC with either free-amount or
- * single-row mode.
+ * Savings are recorded by the shared review sheet (components/AddSavingsBottomSheet
+ * -> lib/goalSaving, reversible). Withdrawals go through `withdraw_personal_goal`
+ * with either free-amount or single-row mode. A tapped saving reminder opens this
+ * screen with `?record=1` (hooks/useReminderRecord).
  */
 interface PersonalGoalRow {
     id: string;
@@ -1837,23 +1883,30 @@ interface PersonalGoalRow {
     priority: GoalPriority;
 }
 
+const PRIORITY_LABEL_KEY = {
+    high: 'goal_priority_high',
+    medium: 'goal_priority_medium',
+    low: 'goal_priority_low',
+} as const;
+
 function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: () => void }) {
     const { user, username: myUsername, nickname: myNickname } = useAuth();
     const { t } = useTranslation();
     const router = useRouter();
     const { currencyCode: viewerCurrency } = useCurrency();
     const viewerCurrencyMeta = SUPPORTED_CURRENCIES[viewerCurrency];
-    const { withdraw: withdrawParam } = useLocalSearchParams<{ withdraw?: string }>();
+    const { withdraw: withdrawParam, record: recordParam } = useLocalSearchParams<{ withdraw?: string; record?: string }>();
+    // Read when a load finishes, so a reminder tap on an already open goal is seen too.
+    const recordParamRef = useRef(recordParam);
+    recordParamRef.current = recordParam;
 
     const [goalRow, setGoalRow] = useState<PersonalGoalRow | null>(null);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
-    // Save sheet state
-    const addSheetRef = useRef<BottomSheet>(null);
+    // The one shared savings review (components/AddSavingsBottomSheet); lib/goalSaving records.
+    const addSheetRef = useRef<AddSavingsBottomSheetRef>(null);
     const subGoalSheetRef = useRef<SubGoalBottomSheetRef>(null);
-    const [saveAmount, setSaveAmount] = useState('');
-    const [submitting, setSubmitting] = useState(false);
 
     // Withdraw modal
     const withdrawModalRef = useRef<GoalWithdrawModalRef>(null);
@@ -1867,22 +1920,14 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         withdrawals,
         contributionsError,
         refetch: refetchContributions,
-        saveToGoal,
         withdrawFree,
         undoContribution,
     } = useGoalWithdrawals(goalId);
 
     // ── Goal coach (lib/goalCoach) ──────────────────────────────────────────
     const planSheetRef = useRef<GoalPlanSheetRef>(null);
-    // One request id per opening of the Add Savings review: a retry of the same
-    // tap (lost response, double tap) can never record the money twice.
-    const saveRequestIdRef = useRef<string | null>(null);
     // Which coach state opened the review, for analytics; null = manual.
     const saveOpenedFromRef = useRef<string | null>(null);
-    // The saved total the review showed, so a change before confirming is surfaced.
-    const reviewedTotalRef = useRef<number | null>(null);
-    const [saveNotice, setSaveNotice] = useState<string | null>(null);
-    const [fxPreview, setFxPreview] = useState<{ goalAmount: number } | 'failed' | null>(null);
 
     // Sub-goal earmark (Phase 02 D-18) — applies to personal goals too if they
     // have sub-goals. The hook returns an empty array if there are none.
@@ -1896,6 +1941,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     const [targetSheetOpen, setTargetSheetOpen] = useState(false);
     // Name of the goal that JUST hit its target → drives the B6 celebration overlay (personal screen).
     const [goalReachedName, setGoalReachedName] = useState<string | null>(null);
+    // "Review plan and date": the new-date sheet for a goal whose date has passed.
+    const [newDateOpen, setNewDateOpen] = useState(false);
 
     // Auto-open the withdraw modal when the goals list deep-links with ?withdraw=1
     useEffect(() => {
@@ -1956,6 +2003,11 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
             if (error || !data) {
                 if (silent) return;
+                // A reminder for a goal that has gone is not an error: back to their goals.
+                if (recordParamRef.current === '1' && !error) {
+                    onBack();
+                    return;
+                }
                 console.error('[goal-withdraw-failed] load personal goal', error);
                 Alert.alert('Error', 'Could not load this goal.');
                 onBack();
@@ -2039,114 +2091,6 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         await loadGoal(true);
     }, [goalRow?.id, loadGoal]);
 
-    const handleAddSavings = async () => {
-        if (!goalRow || submitting) return;
-        // The typed amount is in the WALLET currency (saveToGoal converts it).
-        const value = parseMoneyInput(saveAmount, viewerCurrency);
-        if (isNaN(value) || value <= 0) {
-            Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
-            return;
-        }
-
-        Keyboard.dismiss();
-        setSubmitting(true);
-        try {
-            // Revalidate before confirming: if the saved total changed since the
-            // review opened (another device, an undo), show the new figure first.
-            const fresh = await supabase
-                .from('goals')
-                .select('current_amount')
-                .eq('id', goalRow.id)
-                .eq('user_id', user?.id ?? '')
-                .maybeSingle();
-            const freshTotal = fresh.data ? Number(fresh.data.current_amount) || 0 : null;
-            if (freshTotal != null && reviewedTotalRef.current != null
-                && Math.abs(freshTotal - reviewedTotalRef.current) > 0.0005) {
-                reviewedTotalRef.current = freshTotal;
-                setGoalRow((row) => (row ? { ...row, current_amount: freshTotal } : row));
-                setSaveNotice(fillTokens(translateUiString('This goal now has {amount} saved. Check the amount and tap again.'), {
-                    '{amount}': fmt(freshTotal),
-                }));
-                return;
-            }
-
-            const previousTotal = freshTotal ?? goalRow.current_amount;
-            const requestId = saveRequestIdRef.current ?? (saveRequestIdRef.current = coach.newRequestId());
-            const res = await saveToGoal(goalRow.id, value, { name: goalRow.name, emoji: goalRow.emoji }, { requestId });
-            if (!res.success) {
-                // Keep the request id: retrying this same review cannot double-record.
-                Alert.alert('Could not save', res.message || 'Please try again.');
-                return;
-            }
-            saveRequestIdRef.current = null;
-            // The goal-currency amount that actually landed (the legacy path
-            // reports only the new total).
-            const recorded = res.recorded_amount
-                ?? (res.new_total != null ? roundMoney(res.new_total - previousTotal, personalGoalCurrency) : value);
-            coach.markRecorded({ amount: recorded, previousTotal, contributionId: res.contribution_id });
-            if (saveOpenedFromRef.current) {
-                const plan = coach.plan;
-                Analytics.goalCoachContributionConfirmed({
-                    state: saveOpenedFromRef.current,
-                    matched_plan: !!plan && Math.abs(recorded - plan.amount) < 0.005,
-                    occasion: contributions.length > 0 ? 'repeat' : 'first',
-                    amount_bucket: amountBucket(value),
-                });
-            }
-
-            // Earmark follow-up (Phase 02 D-18). The add_personal_goal_savings
-            // RPC returns contribution_id; we update sub_goal_id directly,
-            // guarded by trg_goal_contributions_sub_goal_followup
-            // (60s window + contributor-only + same-parent check).
-            if (selectedSubGoalId && res.contribution_id) {
-                const { error: followupErr } = await supabase
-                    .from('goal_contributions')
-                    .update({ sub_goal_id: selectedSubGoalId })
-                    .eq('id', res.contribution_id);
-                if (followupErr) {
-                    console.warn('Earmark follow-up failed (personal):', followupErr.message);
-                }
-            }
-
-            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-            const newTotal = res.new_total ?? goalRow.current_amount + value;
-            const justReached =
-                goalRow.target_amount > 0
-                && goalRow.current_amount < goalRow.target_amount
-                && newTotal >= goalRow.target_amount;
-
-            setSaveAmount('');
-            setSelectedSubGoalId(null);
-            addSheetRef.current?.close();
-
-            if (justReached) {
-                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                setGoalReachedName(goalRow.name);
-                setTimeout(() => { maybeRequestReview('goal_completed').catch(() => {}); }, 2000);
-                // Peak-emotion referral ask (growth plan #6) — offset past the
-                // review prompt; only when the user has a shareable username.
-                if (myUsername) {
-                    setTimeout(() => {
-                        Alert.alert(
-                            translateUiString('Goal smashed! 🎉'),
-                            translateUiString("Save towards a goal together."),
-                            [
-                                { text: translateUiString('Not now'), style: 'cancel' },
-                                { text: translateUiString('Invite a friend'), onPress: () => { void shareInvite(myUsername, myNickname, 'goal_completed'); } },
-                            ],
-                        );
-                    }, 2800);
-                }
-            }
-
-            emitGoalsChanged({ reason: 'updated', goalId: goalRow.id });
-            await loadGoal(true);
-        } finally {
-            setSubmitting(false);
-        }
-    };
-
     const handleWithdrawFree = async (amount: number): Promise<boolean> => {
         if (!goalRow) return false;
         const res = await withdrawFree(goalRow.id, amount, { name: goalRow.name });
@@ -2216,12 +2160,6 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         );
     };
 
-    // Active (un-withdrawn) contributions shown inline in the saved-entries list.
-    const activeContributions = useMemo(
-        () => contributions.filter((c) => (c.amount || 0) - (c.withdrawn_amount || 0) > 0),
-        [contributions],
-    );
-
     const coachGoal = useMemo<CoachGoal | null>(() => (goalRow ? {
         id: goalRow.id,
         target_amount: goalRow.target_amount,
@@ -2239,6 +2177,68 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     const coach = useGoalCoach(user?.id, coachGoal, coachActivity);
     const coachNote = useGoalCoachNote(user?.id, goalRow?.id, coach.view, coach.plan, false);
 
+    // The shared review (lib/goalSaving) has already recorded the saving, debited the
+    // tracked balance, refreshed goals and the wallet, scheduled the reached
+    // notification and told the coach. What is left is this screen's own follow-up.
+    const handleSavingRecorded = useCallback(async (event: SavingRecorded) => {
+        if (!goalRow) return;
+        if (saveOpenedFromRef.current) {
+            const plan = coach.plan;
+            Analytics.goalCoachContributionConfirmed({
+                state: saveOpenedFromRef.current,
+                matched_plan: !!plan && Math.abs(event.recordedAmount - plan.amount) < 0.005,
+                occasion: contributions.length > 0 ? 'repeat' : 'first',
+                amount_bucket: amountBucket(event.sourceAmount),
+            });
+        }
+
+        // Earmark follow-up (Phase 02 D-18). record_personal_goal_saving returns
+        // contribution_id; we update sub_goal_id directly, guarded by
+        // trg_goal_contributions_sub_goal_followup (60s window + contributor-only
+        // + same-parent check).
+        if (selectedSubGoalId && event.contributionId) {
+            const { error: followupErr } = await supabase
+                .from('goal_contributions')
+                .update({ sub_goal_id: selectedSubGoalId })
+                .eq('id', event.contributionId);
+            if (followupErr) {
+                console.warn('Earmark follow-up failed (personal):', followupErr.message);
+            }
+        }
+        setSelectedSubGoalId(null);
+
+        if (event.goalReached) {
+            await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+            setGoalReachedName(goalRow.name);
+            setTimeout(() => { maybeRequestReview('goal_completed').catch(() => {}); }, 2000);
+            // Peak-emotion referral ask (growth plan #6) — offset past the
+            // review prompt; only when the user has a shareable username.
+            if (myUsername) {
+                setTimeout(() => {
+                    Alert.alert(
+                        translateUiString('Goal smashed! 🎉'),
+                        translateUiString("Save towards a goal together."),
+                        [
+                            { text: translateUiString('Not now'), style: 'cancel' },
+                            { text: translateUiString('Invite a friend'), onPress: () => { void shareInvite(myUsername, myNickname, 'goal_completed'); } },
+                        ],
+                    );
+                }, 2800);
+            }
+        }
+
+        await loadGoal(true);
+        void refetchContributions();
+    }, [goalRow, coach, contributions.length, selectedSubGoalId, myUsername, myNickname, loadGoal, refetchContributions]);
+
+    // Whichever sheet recorded a saving for this goal, the coach acknowledges it in place.
+    const coachRef = useRef(coach);
+    coachRef.current = coach;
+    useEffect(() => subscribeGoalSaved((event) => {
+        if (event.goalId !== goalId) return;
+        coachRef.current.markRecorded({ amount: event.recordedAmount, previousTotal: event.previousTotal, contributionId: event.contributionId });
+    }), [goalId]);
+
     // Eligible exposure, once per goal per session (no names or amounts).
     useEffect(() => {
         if (!user?.id || !goalRow?.id || !coach.view) return;
@@ -2253,35 +2253,27 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     const openAddSavings = useCallback((prefill: number | null, openedFrom: string | null) => {
         if (!goalRow) return;
-        // Free Pro (the 14-day pilot): a contribution is new work, so once the free days are
-        // over (or before they start) the one right screen opens instead of the save panel.
-        if (accessBlocks('coreWrite')) {
-            openAccessFor('goal_contribution');
-            return;
-        }
-        saveRequestIdRef.current = coach.newRequestId();
         saveOpenedFromRef.current = openedFrom;
-        reviewedTotalRef.current = goalRow.current_amount;
-        setSaveNotice(null);
-        setFxPreview(null);
-        // A plan amount is in the GOAL's currency; the field takes the wallet
-        // currency. Only prefill when they are the same, never relabel.
-        setSaveAmount(prefill && prefill > 0 && (goalRow.currency_code || viewerCurrency) === viewerCurrency
-            ? String(prefill)
-            : '');
         setSelectedSubGoalId(null);
-        addSheetRef.current?.expand();
-    }, [goalRow, viewerCurrency, coach]);
+        // The sheet asks for access first (free Pro pilot), mints one request id per
+        // review and works out the prefill from the plan; `prefill` (the coach's due
+        // amount, in the goal's currency) wins when the coach opened it.
+        addSheetRef.current?.open(goalRow, { prefillAmount: prefill && prefill > 0 ? prefill : null });
+    }, [goalRow]);
 
     const handleCoachAction = useCallback((id: CoachActionId) => {
         const state = coach.view?.state ?? 'unknown';
         const openSheet = (mode: PlanSheetMode) => planSheetRef.current?.open(mode);
         switch (id) {
-            case 'review_plan': return openSheet('review');
-            case 'set_amount': return openSheet('set');
-            case 'review_goal': return openSheet('revise');
+            // No plan yet: the proposal (with its quiet "Set up later"). An existing goal is
+            // offered this by the primary button, never opened for the person on a visit.
+            case 'review_plan': return openSheet(coach.plan ? 'review' : 'proposal');
+            case 'set_amount': return openSheet(coach.plan ? 'set' : 'proposal');
+            // Date passed: moving the date is what clears that state (the plan sheet can't).
+            case 'review_goal': setNewDateOpen(true); return;
             case 'adjust_plan':
-                return openSheet(state === 'plan_due' || state === 'plan_not_recorded' || state === 'plan_tight' ? 'tight' : 'adjust');
+                // Only the states that are about a smaller step open with a smaller amount.
+                return openSheet(state === 'plan_not_recorded' || state === 'plan_tight' ? 'tight' : 'adjust');
             case 'update_money': return router.push('/profile/income' as never);
             case 'snooze':
                 void coach.snooze().then((ok) => {
@@ -2299,46 +2291,43 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         }
     }, [coach, openAddSavings, router]);
 
-    // Converted-amount preview when the wallet and goal currencies differ.
+    // A tapped saving reminder (?record=1): re-read the goal and plan, open the review
+    // prefilled with what is due, or show the normal screen. It never records by itself.
+    const decideReminderRecord = useCallback(async (): Promise<ReminderRecordDecision> => {
+        if (!goalRow || !user?.id) return { open: false, reason: 'no_goal' };
+        const context = await loadSavingContext(user.id, goalRow, goalRow.currency_code || viewerCurrency);
+        return reminderRecordDecision({ goal: goalRow, context });
+    }, [goalRow, user?.id, viewerCurrency]);
+    // The goal row arrives while the skeleton is still up, and the sheet is only mounted
+    // after it, so wait for the real screen. The short delay is the same one ?withdraw=1
+    // uses: a freshly mounted sheet drops an immediate expand().
+    const [reminderPrefill, setReminderPrefill] = useState<number | null>(null);
+    useReminderRecord({
+        param: recordParam,
+        goalId: loading ? null : goalRow?.id ?? null,
+        decide: decideReminderRecord,
+        open: setReminderPrefill,
+        clearParam: () => router.setParams({ record: undefined } as never),
+    });
     useEffect(() => {
-        if (!goalRow) return;
-        const goalCur = goalRow.currency_code || viewerCurrency;
-        const typed = parseMoneyInput(saveAmount, viewerCurrency);
-        if (goalCur === viewerCurrency || !(typed > 0)) {
-            setFxPreview(null);
-            return;
-        }
-        let cancelled = false;
-        const timer = setTimeout(async () => {
-            const conv = await convertAmount(typed, viewerCurrency, goalCur);
-            if (!cancelled) setFxPreview(conv ? { goalAmount: conv.converted } : 'failed');
-        }, 300);
-        return () => { cancelled = true; clearTimeout(timer); };
-    }, [saveAmount, goalRow, viewerCurrency]);
+        if (reminderPrefill == null) return undefined;
+        const timer = setTimeout(() => {
+            openAddSavings(reminderPrefill, 'reminder');
+            setReminderPrefill(null);
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [reminderPrefill, openAddSavings]);
 
-    const personalActivity = useMemo(() => {
-        const deposits = contributions.map(c => ({
-            id: `deposit-${c.id}`,
-            type: 'deposit' as const,
-            amount: c.amount,
-            created_at: c.created_at,
-        }));
-        const refunds = withdrawals.map(w => ({
-            id: `withdraw-${w.id}`,
-            type: 'withdrawal' as const,
-            amount: w.amount,
-            created_at: w.created_at,
-        }));
-        return [...deposits, ...refunds]
-            .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    }, [contributions, withdrawals]);
+    // One list for what used to be two (Activity, and the reversible saves).
+    const personalActivity = useMemo(() => mergeGoalActivity(contributions, withdrawals), [contributions, withdrawals]);
 
     if (loading || !goalRow) {
         return <GoalDetailSkeleton />;
     }
     const personalGoalCurrency = goalRow.currency_code || viewerCurrency;
-    const sameCurrency = personalGoalCurrency === viewerCurrency;
     const personalGoalCurrencyMeta = SUPPORTED_CURRENCIES[personalGoalCurrency] || viewerCurrencyMeta;
+
+    const checkpointLine = checkpointSummaryLine(coach.view, coach.plan, goalRow.current_amount, personalGoalCurrency);
 
     return (
         <SafeAreaView style={styles.container} edges={[]}>
@@ -2416,14 +2405,16 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             </View>
                         </View>
 
-                        {/* Change the target in place: labelled and outlined, so the
-                            coach below keeps the one filled action. */}
-                        <EditTargetButton
-                            goalName={goalRow.name}
-                            onPress={() => setTargetSheetOpen(true)}
-                        />
+                        {/* Saved, target, what is left and the plan's checkpoint stay together
+                            here; the plan itself is the coach card straight below. */}
+                        {goalRow.target_amount > goalRow.current_amount ? (
+                            <Text style={personalStyles.summaryLine}>
+                                {fillTokens(translateUiString('{amount} to go'), { '{amount}': fmt(goalRow.target_amount - goalRow.current_amount) })}
+                            </Text>
+                        ) : null}
+                        {checkpointLine ? <Text style={personalStyles.summaryLine}>{checkpointLine}</Text> : null}
 
-                        {percentage >= 100 && (
+                        {percentage >= 100 && coach.view?.state !== 'completed' && (
                             <View style={styles.completedBanner}>
                                 <Text style={styles.completedBannerText}>🎉 Goal Reached!</Text>
                             </View>
@@ -2436,6 +2427,9 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         </View>
                     </View>
 
+                    {/* The next step: ONE filled action chosen by the coach's state
+                        (lib/goalCoach/detailActions), with Record savings kept as a
+                        quiet link while setup or adjusting is primary. */}
                     <GoalCoachSection
                         view={coach.view}
                         note={coachNote}
@@ -2445,85 +2439,21 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         onAction={handleCoachAction}
                     />
 
-                    <SubGoalList parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} onAddPress={() => subGoalSheetRef.current?.open()} />
-
-                    {/* Goal journal entry point — also reachable from the header
-                        icon, but a labelled row makes the feature discoverable. */}
-                    <Pressable
-                        style={personalStyles.journalRow}
-                        onPress={() => router.push(`/goal-journal/${goalId}` as never)}
-                        accessibilityRole="button"
-                        accessibilityLabel="Open goal journal"
-                    >
-                        <View style={personalStyles.journalIconChip}>
-                            <NotebookPen color="#10B981" size={18} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={personalStyles.journalTitle}>Goal journal</Text>
-                            <Text style={personalStyles.journalHint}>
-                                Save notes, tickets, bookings and documents for this goal.
-                            </Text>
-                        </View>
-                        <ChevronRight color="#6B7280" size={18} />
-                    </Pressable>
-
-                    {/* Priority — editable any time, not just at creation. */}
-                    <View style={personalStyles.prioritySection}>
-                        <GoalPrioritySelector
-                            value={goalRow.priority}
-                            onChange={handlePriorityChange}
-                        />
-                    </View>
-
-                    {/* Subtle retention row. Owner is implicit for personal goals. */}
-                    <RetentionInlineRow
-                        currentValue={
-                            goalRow.retention_after_completion_days === undefined
-                                ? 30
-                                : goalRow.retention_after_completion_days
-                        }
-                        onPress={() => setRetentionPickerOpen(true)}
-                        ownerOnly
-                    />
-
-                    {/* Add savings + Withdraw. The coach section above owns the one
-                        filled action; these stay outlined so nothing competes with
-                        it. Add savings hides when the coach's action already is it. */}
-                    <View style={personalStyles.actionRow}>
-                        {coach.view?.primary?.id !== 'add_savings' && coach.view?.primary?.id !== 'review_contribution' ? (
-                            <Pressable
-                                ph-label="goal.add-savings"
-                                style={[personalStyles.primaryActionBtn, personalStyles.withdrawBtn]}
-                                onPress={() => openAddSavings(null, null)}
-                                accessibilityRole="button"
-                                accessibilityLabel="Add savings to this goal"
-                            >
-                                <Text style={personalStyles.withdrawBtnText}>Add savings</Text>
-                            </Pressable>
-                        ) : null}
-                        <Pressable
-                            ph-label="goal.withdraw"
-                            style={[
-                                personalStyles.primaryActionBtn,
-                                personalStyles.withdrawBtn,
-                                goalRow.current_amount <= 0 && personalStyles.actionBtnDisabled,
-                            ]}
-                            onPress={() => withdrawModalRef.current?.open()}
-                            disabled={goalRow.current_amount <= 0}
-                            accessibilityRole="button"
-                            accessibilityLabel="Withdraw from this goal"
-                        >
-                            <ArrowDownToLine color="#10B981" size={16} />
-                            <Text style={personalStyles.withdrawBtnText}>Withdraw</Text>
-                        </Pressable>
-                    </View>
-
-                    {/* Turning this into a shared goal lives here rather than on
-                        every row of the goals list, which used to carry it as a
-                        permanent footer. */}
-                    <Pressable
-                        style={personalStyles.makeSharedBtn}
-                        onPress={() => {
+                    {/* Everything that is not the next saving step. Nothing removed. */}
+                    <GoalMoreOptions
+                        goalName={goalRow.name}
+                        priority={goalRow.priority}
+                        priorityLabel={t(PRIORITY_LABEL_KEY[goalRow.priority])}
+                        onPriorityChange={handlePriorityChange}
+                        retentionDays={goalRow.retention_after_completion_days}
+                        completed={!!goalRow.completed_at}
+                        onRetentionPress={() => setRetentionPickerOpen(true)}
+                        onEditTarget={() => setTargetSheetOpen(true)}
+                        subGoals={(
+                            <SubGoalList parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} onAddPress={() => subGoalSheetRef.current?.open()} />
+                        )}
+                        onOpenJournal={() => router.push(`/goal-journal/${goalId}` as never)}
+                        onMakeShared={() => {
                             if (!user?.id) return;
                             promptConvertToShared({
                                 goal: { id: goalRow.id, name: goalRow.name },
@@ -2535,240 +2465,38 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                                 onConverted: onBack,
                             });
                         }}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${translateUiString('Convert')} ${goalRow.name} ${translateUiString('to a shared goal')}`}
-                    >
-                        <Users color="#8DA0AE" size={15} strokeWidth={1.9} />
-                        <Text style={personalStyles.makeSharedText}>Make shared</Text>
-                    </Pressable>
+                        canWithdraw={goalRow.current_amount > 0}
+                        onWithdraw={() => withdrawModalRef.current?.open()}
+                        onDelete={handleDeleteGoal}
+                    />
 
-                    <View style={styles.section}>
-                        <View style={styles.sectionHeader}>
-                            <View style={styles.sectionTitleRow}>
-                                <History color="#10B981" size={16} />
-                                <Text style={styles.sectionTitle}>Activity</Text>
-                            </View>
-                        </View>
-
-                        {personalActivity.length === 0 ? (
-                            <View style={styles.emptyHistory}>
-                                <Text style={styles.emptyHistoryText}>
-                                    No activity yet.{'\n'}Add savings to start tracking this goal.
-                                </Text>
-                            </View>
-                        ) : (
-                            <View style={styles.historyList}>
-                                {personalActivity.map((item) => {
-                                    const isWithdrawal = item.type === 'withdrawal';
-                                    return (
-                                        <View key={item.id} style={styles.historyRow}>
-                                            <View style={styles.historyDetails}>
-                                                <View style={styles.historyTopRow}>
-                                                    <Text style={styles.historyName}>
-                                                        {isWithdrawal ? 'Withdrawn' : 'Deposited'}
-                                                    </Text>
-                                                    <Text style={[styles.historyAmount, isWithdrawal && styles.historyAmountNegative]}>
-                                                        {isWithdrawal ? '−' : '+'}{fmt(item.amount)}
-                                                    </Text>
-                                                </View>
-                                                <Text style={styles.historyTime}>{timeAgo(item.created_at)}</Text>
-                                            </View>
-                                        </View>
-                                    );
-                                })}
-                            </View>
-                        )}
-                    </View>
-
-                    {/* Saved entries list (spec 2.3) */}
-                    <View style={styles.section}>
-                        <View style={styles.sectionHeader}>
-                            <View style={styles.sectionTitleRow}>
-                                <Coins color="#10B981" size={16} />
-                                <Text style={styles.sectionTitle}>Saved entries</Text>
-                            </View>
-                        </View>
-
-                        {activeContributions.length === 0 ? (
-                            <View style={styles.emptyHistory}>
-                                <Text style={styles.emptyHistoryText}>
-                                    No reversible saves yet.{'\n'}Add savings to start.
-                                </Text>
-                            </View>
-                        ) : (
-                            <View style={styles.historyList}>
-                                {activeContributions.map((c) => {
-                                    const remaining = (c.amount || 0) - (c.withdrawn_amount || 0);
-                                    const isPartial = (c.withdrawn_amount || 0) > 0;
-                                    return (
-                                        <View key={c.id} style={styles.historyRow}>
-                                            <View style={styles.historyDetails}>
-                                                <View style={styles.historyTopRow}>
-                                                    <Text style={styles.historyName}>
-                                                        {isPartial ? `${fmt(remaining)} left` : fmt(c.amount)}
-                                                    </Text>
-                                                    <Pressable
-                                                        onPress={() => {
-                                                            Alert.alert(
-                                                                'Undo this save?',
-                                                                `Refund ${fmt(remaining)} to your spending balance?`,
-                                                                [
-                                                                    { text: 'Cancel', style: 'cancel' },
-                                                                    {
-                                                                        text: 'Undo',
-                                                                        style: 'destructive',
-                                                                        onPress: () => { void handleUndoRow(c.id); },
-                                                                    },
-                                                                ],
-                                                            );
-                                                        }}
-                                                        style={personalStyles.rowUndoBtn}
-                                                        hitSlop={8}
-                                                        accessibilityRole="button"
-                                                        accessibilityLabel={`${translateUiString('Undo this save of')} ${fmt(c.amount)}`}
-                                                    >
-                                                        <Text style={personalStyles.rowUndoText}>Undo</Text>
-                                                    </Pressable>
-                                                </View>
-                                                {isPartial && (
-                                                    <Text style={personalStyles.partialBadge}>
-                                                        Partially refunded · originally {fmt(c.amount)}
-                                                    </Text>
-                                                )}
-                                                <Text style={styles.historyTime}>{timeAgo(c.created_at)}</Text>
-                                            </View>
-                                        </View>
-                                    );
-                                })}
-                            </View>
-                        )}
-                    </View>
-
-                    {/* Danger zone — owner-only delete (personal goals are single-owner). */}
-                    <View style={styles.dangerZone}>
-                        <DeleteButton
-                            onPress={handleDeleteGoal}
-                            label="Delete goal"
-                            accessibilityLabel={`${translateUiString('Delete')} ${goalRow.name}`}
-                        />
-                    </View>
+                    <GoalActivityList
+                        rows={personalActivity}
+                        fmt={fmt}
+                        timeAgo={timeAgo}
+                        onUndo={(contributionId) => { void handleUndoRow(contributionId); }}
+                    />
 
                     <View style={{ height: 40 }} />
                 </ScrollView>
 
-                {/* ── Add Savings sheet ── */}
-                <BottomSheet
+                {/* ── Add Savings review: the one shared sheet (lib/goalSaving records) ── */}
+                <AddSavingsBottomSheet
                     ref={addSheetRef}
-                    index={-1}
-                    snapPoints={['42%']}
-                    enablePanDownToClose
-                    backgroundStyle={styles.sheetBg}
-                    handleIndicatorStyle={styles.sheetHandle}
-                    keyboardBehavior="interactive"
-                    keyboardBlurBehavior="restore"
-                    android_keyboardInputMode="adjustResize"
-                >
-                    <BottomSheetScrollView
-                        contentContainerStyle={styles.sheetContent}
-                        keyboardShouldPersistTaps="handled"
-                    >
-                        <View style={styles.sheetHeader}>
-                            <Text style={styles.sheetTitle}>Add Savings</Text>
-                            <Pressable
-                                onPress={() => { Keyboard.dismiss(); addSheetRef.current?.close(); }}
-                                style={styles.sheetCancelBtn}
-                            >
-                                <Text style={styles.sheetCancelText}>Cancel</Text>
-                            </Pressable>
-                        </View>
-
-                        <Text style={styles.sheetGoalName}>{goalRow.emoji} {goalRow.name}</Text>
-
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.inputLabel}>Amount</Text>
-                            <View style={styles.inputWithPrefix}>
-                                {/* The amount comes out of the wallet, in the wallet's currency. */}
-                                <Text style={styles.inputPrefix}>
-                                    {viewerCurrencyMeta.symbol}
-                                </Text>
-                                <BottomSheetTextInput
-                                    style={[styles.input, styles.inputPrefixed]}
-                                    placeholder={translateUiString("0.00")}
-                                    placeholderTextColor="#666666"
-                                    value={saveAmount}
-                                    onChangeText={setSaveAmount}
-                                    keyboardType="decimal-pad"
-                                    returnKeyType="done"
-                                    onSubmitEditing={() => Keyboard.dismiss()}
-                                />
-                            </View>
-                        </View>
-
-                        {(() => {
-                            // Consequences before confirming: what lands in the goal,
-                            // the new saved total, and that no bank money moves.
-                            const typed = parseMoneyInput(saveAmount, viewerCurrency);
-                            if (!(typed > 0)) return null;
-                            const goalAdd = sameCurrency
-                                ? typed
-                                : fxPreview && fxPreview !== 'failed' ? fxPreview.goalAmount : null;
-                            return (
-                                <View style={personalStyles.reviewBox} accessible>
-                                    {!sameCurrency ? (
-                                        <Text style={personalStyles.reviewLine} translate={false}>
-                                            {fxPreview === 'failed'
-                                                ? translateUiString('Couldn’t get today’s exchange rate. Try again in a moment.')
-                                                : goalAdd != null
-                                                    ? fillTokens(translateUiString('{typed} from your wallet adds about {goal} to this goal.'), {
-                                                        '{typed}': formatMoney(typed, viewerCurrency),
-                                                        '{goal}': fmt(goalAdd),
-                                                    })
-                                                    : translateUiString('Checking the exchange rate…')}
-                                        </Text>
-                                    ) : null}
-                                    {goalAdd != null ? (
-                                        <Text style={personalStyles.reviewStrong} translate={false}>
-                                            {fillTokens(translateUiString('New saved total: {total} of {target}'), {
-                                                '{total}': fmt(roundMoney(goalRow.current_amount + goalAdd, personalGoalCurrency)),
-                                                '{target}': fmt(goalRow.target_amount),
-                                            })}
-                                        </Text>
-                                    ) : null}
-                                </View>
-                            );
-                        })()}
-
-                        <View style={styles.sheetTrackingNotice}>
-                            <Text style={styles.sheetTrackingText}>
-                                📊 Tracking only — no bank transfer. This lowers your wallet balance in the app and shows in your spending activity. You can undo it later from the Withdraw screen.
-                            </Text>
-                        </View>
-
-                        {saveNotice ? (
-                            <Text style={personalStyles.reviewNotice} accessibilityLiveRegion="polite">{saveNotice}</Text>
-                        ) : null}
-
-                        {/* Sub-goal earmark picker (Phase 02 D-18) — only renders when sub-goals exist. */}
+                    currencySymbol={viewerCurrencyMeta.symbol}
+                    currencyCode={viewerCurrency}
+                    analyticsSource="custom"
+                    suppressCelebration
+                    onRecorded={handleSavingRecorded}
+                    extra={(
+                        // Sub-goal earmark picker (Phase 02 D-18): only renders when sub-goals exist.
                         <SubGoalPicker
                             subGoals={personalSubGoals}
                             value={selectedSubGoalId}
                             onChange={setSelectedSubGoalId}
                         />
-
-                        <Pressable
-                            ph-label="goal.add-savings-confirm"
-                            style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
-                            onPress={handleAddSavings}
-                            disabled={submitting}
-                        >
-                            {submitting ? (
-                                <ActivityIndicator color="#000000" />
-                            ) : (
-                                <Text style={styles.submitBtnText}>Add Savings</Text>
-                            )}
-                        </Pressable>
-                    </BottomSheetScrollView>
-                </BottomSheet>
+                    )}
+                />
 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
                 <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} currencyCode={personalGoalCurrency} />
@@ -2822,6 +2550,12 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     newRequestId={coach.newRequestId}
                 />
 
+                {/* Date passed: "Review plan and date" opens this (owner only; personal goals always are). */}
+                <GoalNewDateSheet
+                    goal={newDateOpen ? ({ id: goalRow.id, name: goalRow.name, emoji: goalRow.emoji } as unknown as Goal) : null}
+                    onClose={() => { setNewDateOpen(false); void loadGoal(true, true); void coach.refresh(); }}
+                />
+
                 {/* Shared goals are Pro — "Make shared" above opens this. */}
                 <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} trigger="shared_goal" />
 
@@ -2871,114 +2605,11 @@ function coachNextPaydayKey(inputs: ReturnType<typeof useGoalCoach>['moneyInputs
 }
 
 const personalStyles = StyleSheet.create({
-    reviewBox: {
-        backgroundColor: '#111827',
-        borderRadius: 10,
-        padding: 12,
-        gap: 4,
-    },
-    reviewLine: { fontSize: 13, color: '#9CA3AF', fontFamily: 'Inter_400Regular', lineHeight: 18 },
-    reviewStrong: { fontSize: 14, color: '#FFFFFF', fontFamily: 'Inter_600SemiBold' },
-    reviewNotice: { fontSize: 14, color: '#FCD34D', fontFamily: 'Inter_500Medium', lineHeight: 20 },
-    actionRow: {
-        flexDirection: 'row',
-        gap: 12,
-    },
-    makeSharedBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        height: 44,
-        marginTop: 10,
-    },
-    makeSharedText: {
+    summaryLine: {
+        marginTop: 8,
         fontSize: 13,
-        color: '#94A3B8',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    prioritySection: {
-        backgroundColor: '#1F2937',
-        borderRadius: 16,
-        padding: 16,
-        borderWidth: 1,
-        borderColor: '#374151',
-        marginTop: 16,
-    },
-    journalRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        backgroundColor: '#1F2937',
-        borderRadius: 16,
-        padding: 16,
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    journalIconChip: {
-        backgroundColor: '#10B98115',
-        padding: 8,
-        borderRadius: 10,
-    },
-    journalTitle: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    journalHint: {
-        fontSize: 12,
         color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 2,
-    },
-    primaryActionBtn: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        paddingVertical: 14,
-        borderRadius: 12,
-    },
-    addBtn: {
-        backgroundColor: '#10B981',
-    },
-    withdrawBtn: {
-        borderWidth: 1.5,
-        borderColor: '#10B981',
-        backgroundColor: 'transparent',
-    },
-    actionBtnDisabled: {
-        opacity: 0.45,
-    },
-    primaryActionBtnText: {
-        fontSize: 15,
-        color: '#000000',
-        fontFamily: 'Inter_700Bold',
-    },
-    withdrawBtnText: {
-        fontSize: 15,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    rowUndoBtn: {
-        paddingVertical: 4,
-        paddingHorizontal: 10,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: '#10B981',
-    },
-    rowUndoText: {
-        fontSize: 12,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    partialBadge: {
-        fontSize: 11,
-        color: '#F59E0B',
         fontFamily: 'Inter_500Medium',
-        marginTop: 2,
     },
 });
 
@@ -3380,6 +3011,7 @@ const styles = StyleSheet.create({
         backgroundColor: '#10B981',
         borderRadius: 12,
         paddingVertical: 16,
+        paddingHorizontal: 12,
         alignItems: 'center',
     },
     footerHalfBtn: {
@@ -3409,6 +3041,7 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontFamily: 'Inter_700Bold',
         color: '#000000',
+        textAlign: 'center',
     },
     // Add contribution bottom sheet
     sheetBg: {

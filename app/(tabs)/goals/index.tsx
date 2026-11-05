@@ -35,7 +35,7 @@ import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
 import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
 import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../../hooks/useWideLayout';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
-import { fetchGoalPlans } from '../../../lib/goalPlans';
+import { fetchGoalPlans, fetchGoalsRecordedToday } from '../../../lib/goalPlans';
 import { GOALS_CHANGED_EVENT } from '../../../lib/goals';
 import { resolvePreferredName } from '../../../lib/preferredName';
 import type { GoalPlan } from '../../../lib/goalCoach/types';
@@ -49,6 +49,7 @@ type GoalRowProps = {
     onSetTopGoal: (goal: Goal) => void;
     onNewDate: (goal: Goal) => void;
     plan: GoalPlan | null;
+    recordedToday: boolean;
 };
 
 // Memoized goal card. Extracted so the goals FlatList virtualizes off-screen
@@ -67,11 +68,13 @@ const GoalRow = memo(function GoalRow({
     onSetTopGoal,
     onNewDate,
     plan,
+    recordedToday,
 }: GoalRowProps) {
     return (
         <GoalProgressCard
             goal={goal}
             plan={plan}
+            recordedToday={recordedToday}
             currencyCode={currencyCode}
             isOwner={isOwner}
             onPress={() => onPress(goal)}
@@ -121,6 +124,19 @@ export default function GoalsScreen() {
         return () => sub.remove();
     }, [user?.id, goalIdsKey]);
     const plannedGoalIds = useMemo(() => new Set(goalPlans.keys()), [goalPlans]);
+    // Goals with a saving recorded today: their plan line moves on to the next date.
+    const [recordedToday, setRecordedToday] = useState<ReadonlySet<string>>(() => new Set());
+    const plannedIdsKey = Array.from(goalPlans.keys()).sort().join(',');
+    useEffect(() => {
+        let cancelled = false;
+        const read = () => {
+            if (!user?.id || !plannedIdsKey) { setRecordedToday(new Set()); return; }
+            void fetchGoalsRecordedToday(user.id, plannedIdsKey.split(',')).then((ids) => { if (!cancelled) setRecordedToday(ids); });
+        };
+        read();
+        const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, read);
+        return () => { cancelled = true; sub.remove(); };
+    }, [user?.id, plannedIdsKey]);
     const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
     const joinGoalSheetRef = useRef<JoinGoalSheetRef>(null);
     /** When the goals list was last refreshed from focus — see the gate below. */
@@ -360,9 +376,10 @@ export default function GoalsScreen() {
                 onSetTopGoal={handleSetTopGoal}
                 onNewDate={handleNewDate}
                 plan={goalPlans.get(goal.id) ?? null}
+                recordedToday={recordedToday.has(goal.id)}
             />
         )
-    ), [currentTab, reachedLastIndex, currencyCode, user?.id, handleGoalPress, handleAdd, handleSetTopGoal, handleNewDate, goalPlans]);
+    ), [currentTab, reachedLastIndex, currencyCode, user?.id, handleGoalPress, handleAdd, handleSetTopGoal, handleNewDate, goalPlans, recordedToday]);
 
     if (loading) {
         return <GoalsListSkeleton />;
@@ -429,6 +446,7 @@ export default function GoalsScreen() {
                                 <GoalHeroPane
                                     goal={heroGoal}
                                     plan={goalPlans.get(heroGoal.id) ?? null}
+                                    recordedToday={recordedToday.has(heroGoal.id)}
                                     currencyCode={currencyCode}
                                     isOwner={heroGoal.user_id === user?.id}
                                     onPress={() => handleGoalPress(heroGoal)}
@@ -508,15 +526,18 @@ export default function GoalsScreen() {
                                 </View>
 
                                 {/* An event whose day has passed — recap,
+                                    (not on Date passed, whose one ask is a new date)
                                     archive, and route whatever is left to the
                                     top-priority goal. Renders nothing when no
                                     event is waiting. */}
-                                <EventRecapCard
-                                    goals={goals}
-                                    currencyCode={currencyCode}
-                                    viewerUserId={user?.id}
-                                    onArchived={refetch}
-                                />
+                                {currentTab !== 'passed' && (
+                                    <EventRecapCard
+                                        goals={goals}
+                                        currencyCode={currencyCode}
+                                        viewerUserId={user?.id}
+                                        onArchived={refetch}
+                                    />
+                                )}
 
                                 <GoalListTabs
                                     selected={currentTab}

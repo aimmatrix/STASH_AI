@@ -100,6 +100,10 @@ import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
 import { ATLAS_STARTER_TRANSLATIONS } from './atlasStarterStrings';
 import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
+import { GOAL_SAVING_TRANSLATIONS } from './goalSavingStrings';
+import { GOAL_PLAN_REMINDER_TRANSLATIONS } from './goalPlanReminderStrings';
+import { GOAL_RECOVERY_TRANSLATIONS } from './goalRecoveryStrings';
+import { GOAL_DETAIL_TRANSLATIONS } from './goalDetailStrings';
 import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
 import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
 import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
@@ -366,6 +370,13 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // New goal form "More goal options" row and its Personal Goal summary word
     // (2026-09-30). "Shared Goal" is already a generic source.
     Object.assign(table, GOAL_OPTIONS_TRANSLATIONS[code]);
+    Object.assign(table, GOAL_SAVING_TRANSLATIONS[code]);
+    // Goal plan sheet phone reminders (2026-11-05): the on/off control, notifications-off line, Set up later, Skip this reminder.
+    Object.assign(table, GOAL_PLAN_REMINDER_TRANSLATIONS[code]);
+    // Overdue-goal recovery: suggested new date + its basis line (2026-11-05).
+    Object.assign(table, GOAL_RECOVERY_TRANSLATIONS[code]);
+    // Personal goal detail (2026-11-05): one primary per state, the More goal options summary, merged Activity.
+    Object.assign(table, GOAL_DETAIL_TRANSLATIONS[code]);
     // Website money check -> app handoff (2026-09-30): the "From your money
     // check on stashai.co.uk" line, the save screen's code helper, and the
     // /web-audit/<code> landing route's states.
