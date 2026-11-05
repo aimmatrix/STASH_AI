@@ -359,6 +359,25 @@ Changes: a `retail_fashion` scope (only shops Parallel could read); category pag
 | Harvest, live reads only (19:37) | 9% | 41% | 12 | 37% | 11.5 / 14.2 s | 8.1 s |
 | Harvest, cached fallback (19:41) | 9% | 55% | 27 | 78% | 9.9 / 13.6 s | 5.0 s |
 
-Price check on the 19:41 run: all 27 offers re-read live with a 25 s limit, 27 of 27 prices still on the page (the script's one mismatch was IKEA printing `£ 35`). One run, one evening: this does not prove cached prices cannot be stale, so `Price found` stays the most the card may claim.
+Price check on the 19:41 run: all 27 offers re-read live with a 25 s limit, 27 of 27 prices still on the page (the script's one mismatch was IKEA printing `£ 35`). The 20:56 run below found one that was not, so `Price found` stays the most the card may claim.
 
 Still failing: delivery is unconfirmed on 89% of offers, so the main list is far below the plan's 90% gate. This eval leans on exact models and accessory traps; it has no broad one-word query, which is where this work helps most.
+
+## 2026-11-05 20:56: more than one option
+
+Device test on build 156: one option. The search stopped at the 10 s limit with 1 of 11 pages finished; pass 1 took 5.8 s, so its picks could not finish in time.
+
+Changes: the response waits for three offers from two shops, up to 13 s; each shop's first link is read before any shop's second; a shop's third offer sits behind every other shop's.
+
+| Run (30 queries, cached fallback, OpenAI failover) | Options | No option | 2+ options | 2+ shops | Feasible with an option | Latency p50 / p95 |
+|---|---|---|---|---|---|---|
+| 19:41 | 27 | 16 | 7 | 5 | 55% | 10.0 / 13.6 s |
+| 20:56 | 36 | 13 | 11 | 8 | 64% | 11.4 / 13.0 s |
+
+Five broad live searches gave 4-5 options from 2-3 shops in 7-13 s.
+
+Price check on all 36: 31 matched, 3 could not be re-read, 2 differed.
+- Sony WH-1000XM5 at John Lewis: shown at £199 under a £200 limit, live £229.99. A stale price most likely from a cached copy (the live re-read has since refreshed Parallel's copy, so this cannot be proved). It should not have passed the limit.
+- Skinny Food air fryer: shown at £24.99, re-read £31.24, but that read landed on the shop's `/en-us/` page, so this is the re-read's fault, not a wrong offer.
+
+Across both runs: 1 stale price in 60 that could be re-read, and it is the harmful kind, passing a limit it should have failed. Parallel returns a date with no time for every read, so a cached read cannot be told from a live one.

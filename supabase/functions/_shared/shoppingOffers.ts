@@ -1035,6 +1035,23 @@ export interface SelectionResult {
  * whose known cost is in range but whose total is not confirmable (≤2).
  * Nothing is added to fill either list.
  */
+/** Offers one shop may hold ahead of another shop's. */
+const MAX_LEADING_PER_SHOP = 2;
+
+/** Best first, but a shop's third offer waits behind every other shop's, so the list is a choice. Nothing is dropped. */
+function spreadAcrossShops(drafts: readonly OfferDraft[]): OfferDraft[] {
+    const seen = new Map<string, number>();
+    const leading: OfferDraft[] = [];
+    const rest: OfferDraft[] = [];
+    for (const d of drafts) {
+        const shop = hostOf(d.offer.url).replace(/^www\./, '');
+        const count = (seen.get(shop) ?? 0) + 1;
+        seen.set(shop, count);
+        (count <= MAX_LEADING_PER_SHOP ? leading : rest).push(d);
+    }
+    return [...leading, ...rest];
+}
+
 export function selectOffers(
     candidates: readonly RawOfferCandidate[],
     req: ShoppingRequestV1,
@@ -1064,8 +1081,8 @@ export function selectOffers(
     const complete = unique.filter((d) => d.offer.totalComplete);
     const incomplete = unique.filter((d) => !d.offer.totalComplete);
 
-    const offers = complete.slice(0, MAX_OFFERS);
-    const unconfirmed = incomplete.slice(0, MAX_UNCONFIRMED_DELIVERY);
+    const offers = spreadAcrossShops(complete).slice(0, MAX_OFFERS);
+    const unconfirmed = spreadAcrossShops(incomplete).slice(0, MAX_UNCONFIRMED_DELIVERY);
 
     let n = 0;
     const label = (d: OfferDraft): ShoppingOfferV1 => ({ ...d.offer, id: `o${++n}` });

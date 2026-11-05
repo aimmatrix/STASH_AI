@@ -46,10 +46,9 @@
 //   evidence.source = 'search_excerpt' and never 'verified'. Off because the live
 //   spot-check showed it produces wrong prices and stock (see the eval doc).
 //
-//   Once one complete in-range offer exists, stragglers get GRACE_AFTER_FIRST_MS
-//   more, but not past SOFT_RESPONSE_MS; then the response goes out as 'partial'.
-//   With only delivery-unconfirmed offers it goes out by UNCONFIRMED_RESPONSE_MS,
-//   or as soon as there are ENOUGH_UNCONFIRMED_OFFERS of them.
+//   The response waits for a real choice: TARGET_OPTIONS offers from at least
+//   TARGET_SHOPS shops. Short of that it goes out at OPTIONS_RESPONSE_MS with
+//   whatever is in hand, as 'partial'. One offer at 8 s is not a reason to stop.
 //
 // Per-page pipelines mean the overall deadline returns whatever has already
 // been verified as status 'partial', rather than all-or-nothing.
@@ -130,16 +129,17 @@ export const GROQ_CALL_CAP_MS = 3_000;
 export const PASS2_RESERVE_MS = 2_500;
 /** Below this much remaining time a new stage is not started. */
 export const MIN_STAGE_MS = 1_200;
-/** After the first complete in-range offer, how long stragglers may still land. */
-export const GRACE_AFTER_FIRST_MS = 2_500;
-/** With a complete offer in hand the response goes out by here. Soft: an offer
- *  landing later still gets MIN_GRACE_MS. */
-export const SOFT_RESPONSE_MS = 8_000;
+/** Offers, and different shops, that make a real choice. Reaching both ends the search early. */
+export const TARGET_OPTIONS = 3;
+export const TARGET_SHOPS = 2;
+/** Offers from one shop that are worth stopping for when no second shop has answered. */
+export const ENOUGH_FROM_ONE_SHOP = 5;
+/** With anything in hand but not yet a choice, stop waiting here. A read takes up to 4.5 s and its
+ *  model call about 3 s, so a page picked by pass 1 at 6 s needs until about 13 s (live, 2026-11-05:
+ *  a 10 s limit cut off every read but one, and the card showed a single option). */
+export const OPTIONS_RESPONSE_MS = 13_000;
+/** Once there is a choice, how long a read about to land may still arrive. */
 export const MIN_GRACE_MS = 300;
-/** With only delivery-unconfirmed offers in hand, stop waiting for better here. */
-export const UNCONFIRMED_RESPONSE_MS = 10_000;
-/** Delivery-unconfirmed offers that are enough to answer with now. */
-export const ENOUGH_UNCONFIRMED_OFFERS = 3;
 /** Pages being read at once. */
 export const MAX_PAGES_TO_VERIFY = 6;
 /** A read still going after this frees its slot and keeps running. Live, 70% of the
@@ -147,8 +147,6 @@ export const MAX_PAGES_TO_VERIFY = 6;
 export const SLOT_RELEASE_MS = 3_500;
 /** Pages read per search in all. Each costs $0.001 of Parallel plus about $0.001 of Gemini. */
 export const MAX_PAGES_TO_READ = 10;
-/** Complete offers that are enough: no further pages are started. */
-export const ENOUGH_COMPLETE_OFFERS = 2;
 /** A new read needs this long before the deadline to be worth its cost. */
 export const MIN_READ_START_MS = 5_000;
 /** Where each search looks. All run at once, so this adds cost ($0.001 each), not time. */
@@ -193,8 +191,10 @@ export interface ShoppingPipelineDeps {
     /** Let Parallel answer from its cache when the live fetch fails. Default false:
      *  a cached price could be days old. Anything read this way still is never 'verified'. */
     allowCachedPages?: boolean;
-    /** Override the post-first-offer grace window (tests). */
+    /** Override how long a read about to land may still arrive once there is a choice (tests). */
     graceMs?: number;
+    /** Override OPTIONS_RESPONSE_MS (tests). */
+    optionsResponseMs?: number;
     /** Override how long a slow read holds its slot (tests). */
     slotReleaseMs?: number;
     /**
@@ -811,15 +811,16 @@ export async function runShoppingPipeline(
                 if (!text) throw new UnreadablePage(extracted.failures[0]?.errorType ?? 'empty');
                 const links = harvestListingProducts(text, page.url, request, MAX_HARVEST_PER_LISTING)
                     .filter((link) => !sources.some((s) => s.url === link.url));
-                for (const link of links) {
+                links.forEach((link, position) => {
                     const idx = sources.push({
                         url: link.url,
                         title: link.title,
                         text: `${link.title} ${link.priceText}`,
                         page: { url: link.url, title: link.title, publishDate: null, excerpts: [], sourceObservedAt: null, fullContent: null },
                     }) - 1;
-                    enqueue(idx, harvestedReadPriority(link.url));
-                }
+                    // Each shop's first link goes ahead of any shop's second, so the choice is not all one shop.
+                    enqueue(idx, harvestedReadPriority(link.url) - position);
+                });
                 counts.listingsRead++;
                 counts.harvested += links.length;
                 trace({ stage: 'listing', host, ok: true, ms: now() - started, links: links.length, doneAtMs: now() - startedAt });
@@ -888,7 +889,6 @@ export async function runShoppingPipeline(
         const verified: RawOfferCandidate[] = [];
         let started = 0;
         let finished = 0;
-        let completeOffers = 0;
         let respondAt = Infinity;
         let respond: () => void = () => {};
         let responseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -900,27 +900,22 @@ export async function runShoppingPipeline(
             if (responseTimer) clearTimeout(responseTimer);
             responseTimer = setTimeout(respond, Math.max(0, at - now()));
         };
-        let unconfirmedOffers = 0;
-        const onAccepted = (complete: boolean) => {
-            if (!complete) {
-                unconfirmedOffers++;
-                respondBy(unconfirmedOffers >= ENOUGH_UNCONFIRMED_OFFERS
-                    ? now() + MIN_GRACE_MS
-                    : Math.max(now() + MIN_GRACE_MS, startedAt + UNCONFIRMED_RESPONSE_MS));
-                return;
-            }
-            completeOffers++;
+        let acceptedOffers = 0;
+        const shopsWithOffers = new Set<string>();
+        const haveChoice = () =>
+            (acceptedOffers >= TARGET_OPTIONS && shopsWithOffers.size >= TARGET_SHOPS) ||
+            acceptedOffers >= ENOUGH_FROM_ONE_SHOP;
+        const onAccepted = (shop: string) => {
+            acceptedOffers++;
+            shopsWithOffers.add(shop);
             if (timings.firstAcceptedMs === undefined) timings.firstAcceptedMs = now() - startedAt;
-            const grace = deps.graceMs ?? Math.max(
-                MIN_GRACE_MS,
-                Math.min(GRACE_AFTER_FIRST_MS, startedAt + SOFT_RESPONSE_MS - now()),
-            );
-            respondBy(now() + grace);
+            const grace = deps.graceMs ?? MIN_GRACE_MS;
+            respondBy(haveChoice() ? now() + grace : Math.max(now() + grace, startedAt + (deps.optionsResponseMs ?? OPTIONS_RESPONSE_MS)));
         };
         // The first batch always starts; the time check is for refills, which are
         // only worth paying for if they can still finish.
         const stopStarting = () =>
-            abort.signal.aborted || completeOffers >= ENOUGH_COMPLETE_OFFERS || started >= MAX_TOTAL_READS ||
+            abort.signal.aborted || haveChoice() || started >= MAX_TOTAL_READS ||
             (started >= MAX_PAGES_TO_VERIFY && deadlineAt - now() < MIN_READ_START_MS);
         const readPage = async (idx: number) => {
             const pt: PageTimings = {};
@@ -939,7 +934,7 @@ export async function runShoppingPipeline(
                 if (cand) {
                     verified.push(cand);
                     const n = normalizeOfferCandidate(cand, request, new Date(now()).toISOString());
-                    if (n.kind === 'accepted') onAccepted(n.draft.offer.totalComplete);
+                    if (n.kind === 'accepted') onAccepted(host);
                     trace({
                         stage: 'page', index: idx, host, outcome: 'offer',
                         reason: n.kind === 'rejected' ? n.reason : undefined, ...detail(), doneAtMs: now() - startedAt,

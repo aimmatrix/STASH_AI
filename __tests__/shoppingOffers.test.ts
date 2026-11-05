@@ -1302,3 +1302,23 @@ describe('category pages', () => {
         expect(pickListingsToRead(pages, 'shoes', 1)).toHaveLength(1);
     });
 });
+
+describe('a list that is a choice', () => {
+    const at = (host: string, n: number, price: number) => cand({
+        url: `https://www.${host}.co.uk/p/${n}`,
+        title: `${host} ${n}`,
+        productKey: `${host}-${n}`,
+        itemPrice: price,
+        priceText: `£${price.toFixed(2)}`,
+    });
+
+    it('one shop\'s third offer waits behind every other shop, even when it is cheaper', () => {
+        const r = selectOffers([at('a', 1, 10), at('a', 2, 11), at('a', 3, 12), at('a', 4, 13), at('b', 1, 30), at('c', 1, 31)], req(), NOW);
+        expect(r.offers.map((o) => o.title)).toEqual(['a 1', 'a 2', 'b 1', 'c 1']);
+    });
+
+    it('drops nothing when only one shop answered', () => {
+        const r = selectOffers([at('a', 1, 10), at('a', 2, 11), at('a', 3, 12)], req(), NOW);
+        expect(r.offers).toHaveLength(3);
+    });
+});
