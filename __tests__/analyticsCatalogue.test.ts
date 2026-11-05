@@ -333,6 +333,8 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     catchup_summary_viewed: { after_completion: 'R bool', catchup_id: 'O local_id', first_completion: 'O bool' },
     catchup_reminder_scheduled: { cadence: 'R enum', outcome: 'R enum', source: 'R enum', previous_cadence: 'O enum', first_offer: 'O bool' },
     catchup_reminder_response: { cadence: 'R enum', response: 'R enum' },
+    // Budget product search: status, duration and counts only; never the product, cap, balance or chat text.
+    shopping_search_result: { status: 'R enum', elapsed_ms: 'R int 0-1800000', offers: 'R int 0-4', unconfirmed: 'R int 0-2', retry: 'O bool' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -478,6 +480,7 @@ describe('(a) catalogue integrity', () => {
             'catchup_summary_viewed',
             'catchup_reminder_scheduled',
             'catchup_reminder_response',
+            'shopping_search_result',
         ]);
         expect(new Set(NAMES).size).toBe(NAMES.length);
     });

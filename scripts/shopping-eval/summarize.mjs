@@ -42,6 +42,9 @@ if (news.length) {
     console.log(' statuses:', JSON.stringify(news.reduce((m, r) => ((m[r.new.status] = (m[r.new.status] ?? 0) + 1), m), {})));
     console.log(' coverage, feasible, main list >=1 offer:', pct(feasible.filter(hasMain).length, feasible.length));
     console.log(' coverage, feasible, main or unconfirmed:', pct(feasible.filter(hasAny).length, feasible.length));
+    console.log(' coverage, all queries, main list >=1 offer:', pct(rows.filter((r) => r.new && !r.new.crashed && hasMain(r)).length, rows.length));
+    console.log(' coverage, all queries, main or unconfirmed:', pct(rows.filter((r) => r.new && !r.new.crashed && hasAny(r)).length, rows.length));
+    console.log(' infeasible queries returning an unconfirmed offer:', infeasible.filter((r) => r.new.unconfirmed.length > 0).map((r) => r.id).join(',') || 'none');
     console.log(' infeasible queries returning a main-list offer (should be 0):', infeasible.filter(hasMain).map((r) => r.id).join(',') || 'none');
     const all = news.flatMap((r) => r.new.offers.map((o) => ({ ...o, _r: r })));
     const inRange = all.filter((o) => {
@@ -52,6 +55,10 @@ if (news.length) {
     const unc = news.reduce((n, r) => n + r.new.unconfirmed.length, 0);
     console.log(' unconfirmed-delivery share of all returned offers:', pct(unc, unc + all.length));
     console.log(' verified offers:', all.filter((o) => o.verification === 'verified').length);
+    const shown = news.flatMap((r) => [...r.new.offers, ...r.new.unconfirmed]);
+    console.log(` offers shown: ${all.length} main + ${unc} unconfirmed; stock:`, JSON.stringify(shown.reduce((m, o) => ((m[o.availability] = (m[o.availability] ?? 0) + 1), m), {})));
+    const uncOut = news.flatMap((r) => r.new.unconfirmed.filter((o) => r.priceMaxPence != null && o.itemPriceMinor > r.priceMaxPence));
+    console.log(' unconfirmed offers whose item price is over the cap (should be 0):', uncOut.length);
 
     const el = news.map((r) => r.new.elapsedMs);
     const first = news.map((r) => r.new.timings?.firstAcceptedMs).filter((x) => typeof x === 'number');
@@ -61,7 +68,23 @@ if (news.length) {
     const pageEv = news.flatMap((r) => r.new.trace.filter((e) => e.stage === 'page'));
     const failed = pageEv.filter((e) => e.outcome === 'failed');
     const viaExcerpt = pageEv.filter((e) => e.source === 'search_excerpt');
-    console.log(` page reads: ${pageEv.length} attempted, ${pageEv.length - failed.length} produced a result, ${failed.length} failed; ${viaExcerpt.length} used the search excerpt (extract failed)`);
+    console.log(` page reads: ${pageEv.length} attempted (${(pageEv.length / news.length).toFixed(1)} per search), ${pageEv.length - failed.length} read (${pct(pageEv.length - failed.length, pageEv.length)}), ${failed.length} failed; ${viaExcerpt.length} used the search excerpt (extract failed)`);
+    const changes = {};
+    for (const e of pageEv) if (e.stockChange) changes[e.stockChange] = (changes[e.stockChange] ?? 0) + 1;
+    console.log(' stock claims overruled by the page check:', JSON.stringify(changes));
+    const rejected = news.reduce((m, r) => { for (const [k, v] of Object.entries(r.new.rejectedCounts ?? {})) m[k] = (m[k] ?? 0) + v; return m; }, {});
+    console.log(' rejected:', JSON.stringify(rejected));
+    const byHost = {};
+    for (const e of pageEv) {
+        const h = (byHost[e.host.replace(/^www\./, '')] ??= { tried: 0, read: 0, offers: 0 });
+        h.tried++;
+        if (e.outcome !== 'failed') h.read++;
+    }
+    for (const r of news) for (const o of [...r.new.offers, ...r.new.unconfirmed]) {
+        const h = new URL(o.url).hostname.replace(/^www\./, '');
+        if (byHost[h]) byHost[h].offers++;
+    }
+    console.log(' retailers (tried/read/offers):', Object.entries(byHost).sort((a, b) => b[1].tried - a[1].tried).map(([h, v]) => `${h} ${v.tried}/${v.read}/${v.offers}`).join(', '));
     console.log(' main+unconfirmed offers from excerpt fallback:',
         news.reduce((n, r) => n + [...r.new.offers, ...r.new.unconfirmed].filter((o) => o.fromExcerpt).length, 0));
     const reasons = {};
@@ -70,12 +93,14 @@ if (news.length) {
 
     const m = news.reduce((a, r) => {
         const x = r.new.meter;
-        a.s += x.parallelSearch; a.e += x.parallelExtractUrls; a.gi += x.geminiPromptTokens;
+        a.s += x.parallelSearch; a.sc += (x.parallelSearchResults ?? []).reduce((n, c) => n + 0.001 + 0.001 * Math.max(0, c - 10), 0);
+        a.e += x.parallelExtractUrls; a.gi += x.geminiPromptTokens;
         a.go += x.geminiOutputTokens + x.geminiThoughtTokens; a.gc += x.geminiCalls; a.err += x.geminiErrors.length;
         return a;
-    }, { s: 0, e: 0, gi: 0, go: 0, gc: 0, err: 0 });
-    // Parallel list rates (plan): ~$0.005 per search, ~$0.001 per extracted URL.
-    const par = m.s * 0.005 + m.e * 0.001;
+    }, { s: 0, sc: 0, e: 0, gi: 0, go: 0, gc: 0, err: 0 });
+    // Parallel list rates (docs, 2026-11-05): `fast` search $0.001 + $0.001 per result past 10;
+    // Extract $0.001 per URL. Runs before the per-call meter are charged the old flat $0.005.
+    const par = (m.sc || m.s * 0.005) + m.e * 0.001;
     const gem = (m.gi * rateIn + m.go * rateOut) / 1e6;
     console.log(` calls: ${m.s} searches, ${m.e} extract URLs, ${m.gc} gemini calls (${m.err} errors), tokens in/out ${m.gi}/${m.go}`);
     console.log(` cost per search: parallel ~$${(par / news.length).toFixed(4)} + gemini $${(gem / news.length).toFixed(4)} = $${((par + gem) / news.length).toFixed(4)}  (run total $${(par + gem).toFixed(2)})`);

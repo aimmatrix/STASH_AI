@@ -392,6 +392,22 @@ const PILOT_COUNTRY = 'GB';
 /** Under this share of the window's budget left after buying, an offer is "tight", not "safe". */
 const TIGHT_SHARE = 0.1;
 
+/**
+ * The user's country for the pilot gate. The profile's chosen country (profiles.region, the
+ * picker value such as 'United Kingdom') is the signal: a GBP wallet with the country set to
+ * Nigeria is NOT a UK shopper. Only when no country was ever chosen (null, blank, or the
+ * context's 'Unknown' placeholder) does the wallet currency's home country stand in. A country
+ * we cannot place (a legacy value) is null, which hides the feature rather than guessing.
+ */
+export function pilotCountryFor(
+    region: string | null | undefined,
+    currency: string | null | undefined,
+): string | null {
+    const chosen = typeof region === 'string' ? region.trim() : '';
+    if (!chosen || chosen.toLowerCase() === 'unknown') return regionCodeForCurrency(String(currency ?? '').trim().toUpperCase());
+    return countryByValue(chosen)?.code ?? null;
+}
+
 export interface ShoppingFromResultContext {
     /** ISO 3166-1 alpha-2 of the user's region (e.g. 'GB'); null/undefined = unknown. */
     country: string | null | undefined;

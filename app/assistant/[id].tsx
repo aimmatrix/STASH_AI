@@ -118,7 +118,7 @@ import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halal
 import { useFreeTries } from '../../lib/freeTries';
 import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
-import { countryByValue, currencyMinorUnitFactor, formatMoneyAnyCurrency, regionCodeForCurrency } from '../../constants/Currencies';
+import { currencyMinorUnitFactor, formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { FEATURE_FLAGS } from '../../constants/featureFlags';
 import {
     fetchCheckin,
@@ -141,8 +141,8 @@ import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { evaluateAffordability, resolveAffordabilityDaily } from '../../lib/affordability';
 import type { AffordabilityInput, AffordabilityResult } from '../../lib/affordability';
-import { emptyShoppingState, getShoppingSuggestions } from '../../lib/productSuggestions';
-import { buildShoppingRequest, impactFromResult, parseAffordabilityData, refineTemplateFor, shoppingRequestFromResult } from '../../lib/shoppingIntent';
+import { emptyShoppingState, getShoppingSuggestions, offerTargetUrl } from '../../lib/productSuggestions';
+import { buildShoppingRequest, impactFromResult, parseAffordabilityData, pilotCountryFor, refineTemplateFor, shoppingRequestFromResult } from '../../lib/shoppingIntent';
 import type { ShoppingCardOffer, ShoppingCardState } from '../../lib/shoppingCardState';
 import type { ShoppingRequestV1 } from '../../supabase/functions/_shared/shoppingContract';
 import { useTranslation } from '../../context/LanguageContext';
@@ -1173,6 +1173,12 @@ export default function Chat() {
     const [resultShoppingById, setResultShoppingById] = useState<Record<string, ShoppingCardState>>({});
     // Same-frame double-tap latch: ids whose search is in flight.
     const resultShoppingInFlightRef = useRef<Set<string>>(new Set());
+    // The server's kill switch answered 'disabled': stop offering "Find options" on the other
+    // cards for the rest of this session (the card that was tapped keeps a plain line instead).
+    const [shoppingSwitchedOff, setShoppingSwitchedOff] = useState(false);
+    // Latest connectivity for the callbacks below, which are created once.
+    const isOnlineRef = useRef(isOnline);
+    isOnlineRef.current = isOnline;
 
     // Start (or retry) the search for one verdict card. Same stale-reply guard as
     // runShoppingSearch: only the latest revision for the message, on a mounted
@@ -1182,6 +1188,7 @@ export default function Chat() {
         messageId: string,
         request: ShoppingRequestV1,
         result: AffordabilityResultV1,
+        isRetry = false,
     ) => {
         if (resultShoppingInFlightRef.current.has(messageId)) return;
         resultShoppingInFlightRef.current.add(messageId);
@@ -1189,15 +1196,36 @@ export default function Chat() {
         shoppingRevisionRef.current[messageId] = revision;
         const requestKey = `${messageId}:${revision}`;
         const accountId = contextRequestRef.current?.accountId ?? null;
+        const startedAt = Date.now();
         const publish = (state: ShoppingCardState | undefined) =>
             setResultShoppingById(prev => {
                 if (state) return { ...prev, [messageId]: state };
                 const { [messageId]: _dropped, ...rest } = prev;
                 return rest;
             });
+        // Status, duration and counts only: never the query, the cap, a balance or chat text.
+        const report = (state: ShoppingCardState) => {
+            try {
+                Analytics.shoppingSearchResult({
+                    status: state.status === 'loading' ? 'error' : state.status,
+                    elapsed_ms: Date.now() - startedAt,
+                    offers: state.offers.length,
+                    unconfirmed: state.unconfirmedDelivery.length,
+                    retry: isRetry,
+                });
+            } catch { /* best-effort */ }
+        };
 
-        publish(emptyShoppingState('loading', request, 'shopping_search'));
         try {
+            // No connection: say so and spend nothing. The verdict above stays usable.
+            if (!isOnlineRef.current) {
+                const offline = emptyShoppingState('offline', request, 'shopping_search');
+                publish(offline);
+                report(offline);
+                return;
+            }
+
+            publish(emptyShoppingState('loading', request, 'shopping_search'));
             const { requestKey: echoed, state } = await getShoppingSuggestions({
                 request,
                 impactForTotal: (total) => impactFromResult(total, result),
@@ -1211,8 +1239,10 @@ export default function Chat() {
                 || (contextRequestRef.current?.accountId ?? null) !== accountId
             ) return;
 
-            // A switched-off feature shows the button again, not an error.
-            publish(state.status === 'disabled' ? undefined : state);
+            // Switched off server-side: a plain line on this card, and no button on the others.
+            if (state.status === 'disabled') setShoppingSwitchedOff(true);
+            publish(state);
+            report(state);
             if (state.offers.length + state.unconfirmedDelivery.length > 0) {
                 try {
                     Analytics.productDiscoveryView({
@@ -1368,17 +1398,21 @@ export default function Chat() {
     };
 
     // Opening an offer: retailer name + impact kind only (never the query or any
-    // amount), then the affiliate link when there is one, else the direct URL.
+    // amount), then the affiliate link when there is one, else the direct URL. Only a
+    // validated https address is ever opened, and a browser that fails to open it is
+    // swallowed: a tap must never crash the chat.
     const handleOfferPress = (offer: ShoppingCardOffer) => {
+        const target = offerTargetUrl(offer);
+        if (!target) return;
         try {
             Analytics.productCardTap({
                 retailer: offer.merchant,
                 fit_tag: offer.impact.kind,
                 sponsored: false,
             });
-            if (offer.affiliateUrl) Analytics.affiliateLinkClick({ retailer: offer.merchant });
+            if (target === offer.affiliateUrl) Analytics.affiliateLinkClick({ retailer: offer.merchant });
         } catch { /* best-effort */ }
-        void WebBrowser.openBrowserAsync(offer.affiliateUrl ?? offer.url);
+        void WebBrowser.openBrowserAsync(target).catch(() => undefined);
     };
 
     const handleCreateSavePlan = (result: AffordabilityResult, itemLabel: string | null) => {
@@ -5208,12 +5242,17 @@ export default function Chat() {
                     card. Log is offered only on replies from this session. */}
                 {persona === 'atlas' && affordabilityResult && (() => {
                     // "Find options": only with the flag on and a request the pilot rules allow
-                    // (named one-off, GBP + GB, a positive ceiling). The search starts on tap only.
+                    // (named one-off, GBP wallet + UK country, a positive ceiling). The country is
+                    // the profile's chosen one, so a GBP wallet set to Nigeria never sees it. The
+                    // search starts on tap only. After the server reports the feature switched off
+                    // the button goes away for the session (the tapped card keeps its plain line).
                     const findRequest = FEATURE_FLAGS.shoppingSearchV1
                         ? shoppingRequestFromResult(affordabilityResult, {
-                            country: countryByValue(context?.region)?.code ?? regionCodeForCurrency(affordabilityResult.currency),
+                            country: pilotCountryFor(context?.region, affordabilityResult.currency),
                         })
                         : null;
+                    const findShopping = findRequest ? resultShoppingById[item.id] : undefined;
+                    const canFind = !!findRequest && (!shoppingSwitchedOff || !!findShopping);
                     return (
                         <AffordabilityResultCard
                             result={affordabilityResult}
@@ -5221,14 +5260,14 @@ export default function Chat() {
                             messageRef={item.id}
                             canLog={item.structured != null}
                             onLogged={() => { void fetchContext(); }}
-                            onFindOptions={findRequest
+                            onFindOptions={canFind && findRequest
                                 ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult); }
                                 : undefined}
-                            shopping={findRequest ? resultShoppingById[item.id] : undefined}
+                            shopping={findShopping}
                             onOfferPress={handleOfferPress}
                             onRefineSearch={findRequest ? () => handleRefineSearch(findRequest) : undefined}
                             onRetrySearch={findRequest
-                                ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult); }
+                                ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult, true); }
                                 : undefined}
                         />
                     );

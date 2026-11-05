@@ -409,7 +409,7 @@ const VARIABLE_DELIVERY_RE = /\b(?:from|starting at|starts at|up to|estimated|es
 
 /** A price labelled RRP / SSP / trade / wholesale is a list or trade figure, not what a shopper pays.
  *  Found by the live spot-check (rkwltd.com showed "SSP: £13.99" beside "Log In for Trade Price"). */
-const NOT_SHOPPER_PRICE_RE = /\b(?:rrp|ssp|msrp|trade|wholesale|list price|suggested)\b/i;
+const NOT_SHOPPER_PRICE_RE = /\b(?:rrp|ssp|msrp|trade|wholesale|list price|suggested|ex\.? ?vat|excl(?:\.|uding)? ?vat)\b|\+ ?vat\b/i;
 
 const OFFER_CONDITIONS: readonly OfferCondition[] = ['new', 'refurbished', 'used', 'unknown'];
 const AVAILABILITIES: readonly OfferAvailability[] = ['in_stock', 'out_of_stock', 'unknown'];
@@ -573,6 +573,151 @@ export function normalizeOfferCandidate(
     };
 }
 
+// ── Stock: a deterministic check over the page text ──────────────────────────
+//
+// `in_stock` is a promise to the user, so a model's reading of the page is not
+// enough (live eval 2026-11-05: EE said "This is out of stock right now" and
+// Gemini reported in stock). This reads the page text itself. It only ever moves
+// a claim DOWN: nothing here can turn a page into in_stock on its own.
+//
+// Real pages are noisy, and every rule below comes from one seen live:
+//   - GAME prints "Add to bag" and "Out of stock" side by side on items it sells,
+//     so a bare label plus a button proves nothing either way;
+//   - EE puts its out-of-stock heading ABOVE the product title, and leaves the
+//     "Add to basket" text in the page;
+//   - Wilko's template carries "How pre-order works" and "Unavailable for Click &
+//     Collect" on in-stock items; Scan has "Notify Me" for price changes;
+//   - John Lewis lists options as "+ 8-9 years currently unavailable", so a list
+//     item speaks for one option at most, never for the product.
+
+export interface StockSignals {
+    /** The page says so in words: "this is out of stock", "gone for now". */
+    hardNegative: boolean;
+    /** A bare label: "Out of stock", "Sold out", "Notify me", "Pre-order". */
+    softNegative: boolean;
+    /** The page says so in words: "In stock", "Ready to dispatch", "Only 3 left". */
+    explicitPositive: boolean;
+    /** Only a buy button. Weak: templates leave these in the text. */
+    buttonPositive: boolean;
+}
+
+/** Headings that start something other than this product: other products, reviews, site furniture. */
+const OTHER_SECTION_RE = /\b(?:related (?:products?|items?|categor(?:y|ies))|you (?:may|might|could) (?:also )?(?:like|love|need)|customers? (?:also|who)|people (?:also|who)|also (?:bought|viewed|like)|recently viewed|frequently bought|bought together|recommended|recommendations|similar (?:products|items)|more from|complete the look|goes well with|reviews?|q ?& ?a|questions? (?:and|&) answers?|faqs?|cookies?|privacy|newsletter|popular searches|my wish ?list)\b/i;
+
+const HARD_NEGATIVE_RE = new RegExp([
+    "\\b(?:this|item|product|one|it(?:'|’)?s?|is|are)\\s+(?:is\\s+|are\\s+)?(?:currently\\s+|temporarily\\s+|now\\s+)?(?:out of stock|sold out|unavailable)\\b",
+    '\\b(?:currently|temporarily|sorry)[,\\s]+(?:[\\w’\']+\\s+){0,3}(?:out of stock|sold out|unavailable)\\b',
+    '\\bgone for now\\b',
+    '\\bno longer (?:available|stocked|sold)\\b',
+    '\\b(?:notify|email|e-mail|tell|alert|let)\\s+(?:me|you)\\s+(?:know\\s+)?(?:when|once|if)\\b.{0,30}\\b(?:back|available|in stock|restock)',
+    '\\b(?:email|notify)\\s+when\\s+(?:back|available|in stock)\\b',
+    '\\bback in stock soon\\b',
+    '\\bawaiting stock\\b',
+    '\\bpre-?order\\s+(?:now|today|yours)\\b',
+    '\\bavailable (?:to|for) pre-?order\\b',
+    '\\bback-?order(?:ed|s)?\\b',
+    '\\bdiscontinued\\b',
+].join('|'), 'i');
+
+const SOFT_NEGATIVE_RE = /\b(?:out[- ]of[- ]stock|sold[- ]out|unavailable|not available|notify me|pre-?order)\b|^coming soon$/i;
+
+/** Lines about something other than buying this item online now. */
+const NOT_ABOUT_THE_ITEM_RE = new RegExp([
+    'click\\s*(?:&|and|\\+)\\s*collect', '\\bcollection\\b', '\\bin[- ]store\\b', '\\bstores?\\b', '\\bnear(?:by| you)\\b',
+    // Filters and sort controls.
+    '\\b(?:hide|exclude|include|show|filter)\\b', '\\(\\d+\\)',
+    // Policy and explainer text.
+    '\\b(?:if|should|when|in the event)\\b.{0,60}\\b(?:out of stock|unavailable|sold out)\\b',
+    '\\b(?:how|guide to|about)\\s+pre-?order', '\\bsubstitut', '\\brefund\\b', '\\bsafe place\\b', '\\bdriver\\b',
+    '\\bprice changes?\\b', '\\bfinance\\b', '\\bklarna\\b', '\\binternational\\b',
+    // One size or option gone is not the product gone.
+    '\\bsizes?\\b', '\\buk\\s?\\d', '\\beu\\s?\\d',
+].join('|'), 'i');
+
+const EXPLICIT_POSITIVE_RE = /\b(?:in[- ]stock|ready to (?:dispatch|ship)|available (?:now|for (?:home )?delivery|to (?:order|buy))|only \d+ left|\d+ left in stock|low stock|running low|selling fast|dispatch(?:ed)? (?:today|tomorrow|within)|get it (?:today|tomorrow))\b/i;
+/** "Back in stock", "when in stock", "not in stock", "is it in stock?" are not statements that it is. */
+const NOT_A_POSITIVE_RE = /\b(?:back|when|once|until|not|no longer|if|check(?: if)?|is it|isn(?:'|’)t|out of)\s+(?:it(?:'|’)?s\s+)?in[- ]stock\b/i;
+const BUTTON_POSITIVE_RE = /\b(?:add to (?:basket|bag|cart|trolley)|buy (?:it )?now)\b/i;
+
+const MARKDOWN_LINK_RE = /!?\[([^\]]*)\]\([^)]*\)/g;
+/** Page text is untrusted: bounding the line bounds what a crafted page can cost these regexes.
+ *  Stock and delivery lines are short. */
+const MAX_LINE_CHARS = 1_000;
+
+/** Page text as lines, with link targets removed and other-product / review / site sections left out. */
+export function productPageLines(pageText: string): string[] {
+    const lines: string[] = [];
+    let skipping = false;
+    for (const raw of pageText.split('\n')) {
+        const line = raw.slice(0, MAX_LINE_CHARS).replace(MARKDOWN_LINK_RE, '$1').trim();
+        if (!line) continue;
+        if (/^#{1,6}\s/.test(line)) skipping = OTHER_SECTION_RE.test(line);
+        else if (line.length <= 60 && OTHER_SECTION_RE.test(line)) skipping = true;
+        if (!skipping) lines.push(line);
+    }
+    return lines;
+}
+
+/** Scan one page's text. Pass the whole page when there is one, not an excerpt. */
+export function stockSignals(pageText: string): StockSignals {
+    const s: StockSignals = { hardNegative: false, softNegative: false, explicitPositive: false, buttonPositive: false };
+    for (const line of productPageLines(pageText)) {
+        const elsewhere = NOT_ABOUT_THE_ITEM_RE.test(line);
+        if (!elsewhere) {
+            if (HARD_NEGATIVE_RE.test(line) && !/^[*+-]\s/.test(line)) s.hardNegative = true;
+            // A long line is prose (a description, a review), not a stock label.
+            else if (line.length <= 80 && SOFT_NEGATIVE_RE.test(line)) s.softNegative = true;
+            if (EXPLICIT_POSITIVE_RE.test(line) && !NOT_A_POSITIVE_RE.test(line) && !/\bout[- ]of[- ]stock\b/i.test(line)) {
+                s.explicitPositive = true;
+            }
+        }
+        if (BUTTON_POSITIVE_RE.test(line)) s.buttonPositive = true;
+    }
+    return s;
+}
+
+/**
+ * The availability that may reach the user, given the model's claim and what the
+ * page text says. `in_stock` survives only when the model claims it, the page
+ * positively says it, and nothing contradicts it.
+ *
+ *   worded negative, no worded positive   → out_of_stock (a leftover button is not a positive)
+ *   bare label, no positive at all        → out_of_stock
+ *   negative and a positive               → unknown
+ *   no positive on the page               → unknown
+ */
+export function reconcileAvailability(claim: unknown, s: StockSignals): OfferAvailability {
+    if (claim === 'out_of_stock') return 'out_of_stock';
+    const positive = s.explicitPositive || s.buttonPositive;
+    if (s.hardNegative && !s.explicitPositive) return 'out_of_stock';
+    if (s.softNegative && !positive) return 'out_of_stock';
+    if (s.hardNegative || s.softNegative) return 'unknown';
+    return claim === 'in_stock' && positive ? 'in_stock' : 'unknown';
+}
+
+const STOCK_OR_DELIVERY_LINE_RE = /\b(?:deliver(?:y|ed|ies)|postage|shipping|dispatch(?:ed)?|in[- ]stock|out[- ]of[- ]stock|sold[- ]out|unavailable|pre-?order)\b/i;
+
+/**
+ * Short verbatim lines about stock or delivery from the whole page that the
+ * excerpts left out. Excerpts follow the objective and can miss them, and an
+ * unconfirmed delivery keeps an offer out of the main list. They are page text
+ * like any other: quotes are still checked against what the model was given.
+ */
+export function stockAndDeliveryLines(fullPageText: string, alreadyShown: string, maxChars: number): string {
+    const shown = alreadyShown.toLowerCase();
+    const out: string[] = [];
+    let used = 0;
+    for (const line of productPageLines(fullPageText)) {
+        if (line.length > 200 || !STOCK_OR_DELIVERY_LINE_RE.test(line)) continue;
+        const key = line.toLowerCase();
+        if (shown.includes(key) || out.some((l) => l.toLowerCase() === key)) continue;
+        if (used + line.length + 1 > maxChars) break;
+        out.push(line);
+        used += line.length + 1;
+    }
+    return out.join('\n');
+}
+
 // ── Ranking ──────────────────────────────────────────────────────────────────
 
 function cost(o: ShoppingOfferV1): number {
@@ -584,16 +729,17 @@ function cmpStr(a: string, b: string): number {
 }
 
 /**
- * Deterministic order over finished offers: evidence strength (verified >
- * price found, delivery confirmed, stock confirmed), then freshness (provider
- * source time, newest first), then total cost, then stable tie-breakers.
+ * Deterministic order over finished offers: evidence strength (delivery
+ * confirmed, then stock confirmed, then verified over price found), then freshness
+ * (provider source time, newest first), then total cost, then stable tie-breakers.
+ * Unknown stock always ranks after in stock, whatever else is equal or better.
  * Deliberately reads NO affiliate field: commission must not change order.
  */
 export function compareOffers(a: ShoppingOfferV1, b: ShoppingOfferV1): number {
     const evidence = (o: ShoppingOfferV1) =>
-        (o.verification === 'verified' ? 4 : 0) +
-        (o.deliveryMinor !== null ? 2 : 0) +
-        (o.availability === 'in_stock' ? 1 : 0);
+        (o.deliveryMinor !== null ? 4 : 0) +
+        (o.availability === 'in_stock' ? 2 : 0) +
+        (o.verification === 'verified' ? 1 : 0);
     const e = evidence(b) - evidence(a);
     if (e !== 0) return e;
 
@@ -614,6 +760,9 @@ export function rankOffers(offers: readonly ShoppingOfferV1[]): ShoppingOfferV1[
 function compareDrafts(a: OfferDraft, b: OfferDraft): number {
     // A complete total always beats an incomplete one as the representative of a variant.
     if (a.offer.totalComplete !== b.offer.totalComplete) return a.offer.totalComplete ? -1 : 1;
+    // Unknown stock ("check stock on site") ranks after in stock, even if it fits a little better.
+    const stock = Number(b.offer.availability === 'in_stock') - Number(a.offer.availability === 'in_stock');
+    if (stock !== 0) return stock;
     if (a.suitability !== b.suitability) return b.suitability - a.suitability;
     return compareOffers(a.offer, b.offer);
 }
@@ -684,6 +833,49 @@ export function selectOffers(
  */
 export const READ_BLOCKED_HOSTS: readonly string[] = [
     'amazon.co.uk', 'amazon.com', 'tesco.com', 'ocado.com', 'selfridges.com', 'argos.co.uk',
+    // 403 or a timeout on every read, 2026-11-05 (eBay: 1 of 22).
+    'ryman.co.uk', 'waterstones.com', 'musicmagpie.co.uk', 'ebay.co.uk', 'hmv.com',
+    'blacks.co.uk', 'gooutdoors.co.uk', 'foyles.co.uk', 'chemistdirect.co.uk',
+];
+
+/** Mostly timed out or refused when read (2026-11-05), or worked and then stopped
+ *  (Currys 3 of 3, then 1 of 32). Not blocked: read last, so they do not hold a slot
+ *  while a retailer that answers waits. */
+export const SLOW_READ_HOSTS: readonly string[] = [
+    'very.co.uk', 'next.co.uk', 'backmarket.co.uk', 'smythstoys.com', 'jdsports.co.uk', 'screwfix.com',
+    'currys.co.uk', 'boots.com', 'superdrug.com', 'sportsdirect.com',
+];
+
+/** Answered nearly every read with a priced page (2026-11-05). Read first. */
+export const FAST_READ_HOSTS: readonly string[] = [
+    'box.co.uk', 'overclockers.co.uk', 'laptopsdirect.co.uk', 'appliancesdirect.co.uk', 'scan.co.uk',
+    'mobilephonesdirect.co.uk', 'robertdyas.co.uk', 'diy.com', 'wickes.co.uk', 'toolstation.com',
+    'bmstores.co.uk', 'wayfair.co.uk', 'decathlon.co.uk', 'groceries.morrisons.com',
+];
+
+function hostMatches(url: string, hosts: readonly string[]): boolean {
+    const h = hostOf(url);
+    return hosts.some((b) => h === b || h.endsWith(`.${b}`));
+}
+
+/**
+ * What a single product URL looks like on big retailers, whose search results are
+ * mostly category pages (Decathlon /vc/, John Lewis /browse/, Screwfix /c/). A URL
+ * on one of these hosts that does not fit is never read. Checked 2026-11-05.
+ */
+const PRODUCT_PATH_BY_HOST: readonly (readonly [string, RegExp])[] = [
+    ['johnlewis.com', /\/p\d+/],
+    ['currys.co.uk', /^\/products\//],
+    ['argos.co.uk', /^\/product\//],
+    ['diy.com', /\.prd$/],
+    ['very.co.uk', /\.prd$/],
+    ['decathlon.co.uk', /\/p\//],
+    ['screwfix.com', /^\/p\//],
+    ['mountainwarehouse.com', /^\/p\//],
+    ['ao.com', /^\/product\//],
+    ['scan.co.uk', /^\/products\//],
+    ['wilko.com', /\/p\/\d+/],
+    ['ebay.co.uk', /^\/itm\//],
 ];
 
 /**
@@ -697,6 +889,11 @@ export function looksLikeNonProductUrl(rawUrl: string): boolean {
     const path = u.pathname.toLowerCase();
     const host = u.hostname.toLowerCase().replace(/^www\./, '');
     if (/(^|\.)amazon\.[a-z.]+$/.test(host)) return !/\/(?:dp|gp\/product|gp\/aw\/d)\//.test(path);
+    // Business shops list prices before VAT, for accounts: not a shopper's price or page.
+    if (host.startsWith('business.')) return true;
+    for (const [site, product] of PRODUCT_PATH_BY_HOST) {
+        if (host === site || host.endsWith(`.${site}`)) return !product.test(path);
+    }
     if (u.searchParams.has('q') || u.searchParams.has('k') || u.searchParams.has('s') || u.searchParams.has('search')) return true;
     if (/\/(?:search|browse|categor(?:y|ies)|list|results)(?:\/|$)/.test(path)) return true;
     if (/\/c\/[a-z0-9-]+\/?$/.test(path)) return true;
@@ -722,12 +919,25 @@ export interface SearchStageCandidate {
     looksLikeProductPage?: unknown;
 }
 
+/** How much a source is worth reading first. Reads are the slow, limited part. */
+function readPriority(url: string, priced: boolean, excerpt: string): number {
+    const signals = stockSignals(excerpt);
+    return (priced ? 2 : 0) +
+        (hostMatches(url, FAST_READ_HOSTS) ? 1 : 0) -
+        (hostMatches(url, SLOW_READ_HOSTS) ? 3 : 0) -
+        (signals.hardNegative ? 2 : 0);
+}
+
 /**
- * Cheap screen before paying for page extraction: the index must be real, the
- * quoted snippet must actually be in that source's excerpt and show the claimed
- * price in the right currency, and that price must not already exceed the cap
- * (delivery only ever adds). Returns up to `max` source indices, one per
- * retailer host first so four slots are not spent on one shop.
+ * Cheap screen before paying for page extraction. The index must be real and the
+ * URL must look like a product. A result that DOES show a price must quote it
+ * from its excerpt, in the right currency, and not already exceed the cap
+ * (delivery only ever adds). A result whose excerpt shows no price may still be
+ * read: search excerpts are short and often miss it, and nothing is proven here
+ * anyway, because every shown price comes from the page read.
+ *
+ * Returns up to `max` source indices in reading order: most promising first, one
+ * per retailer before any second page from the same shop.
  */
 export function pickPagesToVerify(
     candidates: readonly SearchStageCandidate[],
@@ -737,39 +947,56 @@ export function pickPagesToVerify(
     /** Hosts / URLs the caller will not read (e.g. isReadBlockedHost): never spend a slot on them. */
     skip?: (url: string) => boolean,
 ): number[] {
-    const eligible: number[] = [];
+    const eligible: { idx: number; priority: number }[] = [];
     for (const c of candidates) {
         const idx = c.sourceIndex;
         if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0 || idx >= sources.length) continue;
-        if (eligible.includes(idx)) continue;
+        if (eligible.some((e) => e.idx === idx)) continue;
         if (c.looksLikeProductPage !== true) continue;
         const src = sources[idx];
+        if (!src.text.trim()) continue;
         if (!validateOfferUrl(src.url)) continue;
         if (looksLikeNonProductUrl(src.url)) continue;
         if (skip?.(src.url)) continue;
-        const currency = typeof c.currency === 'string' ? c.currency.trim().toUpperCase() : '';
-        if (currency !== req.currency) continue;
-        const minor = majorToMinor(c.price, req.currency);
-        if (minor === null) continue;
-        const text = sanitizeFreeText(c.priceText, MAX_PRICE_TEXT_CHARS);
-        if (!text || !snippetAppearsIn(text, src.text)) continue;
-        if (priceTextSupports(text, minor, req.currency) !== 'ok') continue;
-        const max$ = req.priceMax;
-        if (max$ && (max$.inclusive ? minor * req.quantity > max$.minor : minor * req.quantity >= max$.minor)) continue;
-        eligible.push(idx);
+        const priceClaimed = (c.price !== null && c.price !== undefined) || !!sanitizeFreeText(c.priceText, MAX_PRICE_TEXT_CHARS);
+        if (priceClaimed) {
+            const currency = typeof c.currency === 'string' ? c.currency.trim().toUpperCase() : '';
+            if (currency !== req.currency) continue;
+            const minor = majorToMinor(c.price, req.currency);
+            if (minor === null) continue;
+            const text = sanitizeFreeText(c.priceText, MAX_PRICE_TEXT_CHARS);
+            if (!text || !snippetAppearsIn(text, src.text)) continue;
+            if (priceTextSupports(text, minor, req.currency) !== 'ok') continue;
+            const max$ = req.priceMax;
+            if (max$ && (max$.inclusive ? minor * req.quantity > max$.minor : minor * req.quantity >= max$.minor)) continue;
+        }
+        eligible.push({ idx, priority: readPriority(src.url, priceClaimed, src.text) });
     }
+    // Array.prototype.sort is stable: equal priorities keep the search's order.
+    const ordered = eligible.sort((a, b) => b.priority - a.priority).map((e) => e.idx);
     const picked: number[] = [];
     const hosts = new Set<string>();
-    for (const idx of eligible) {
+    for (const idx of ordered) {
         const h = hostOf(sources[idx].url);
         if (hosts.has(h)) continue;
         hosts.add(h);
         picked.push(idx);
         if (picked.length >= max) return picked;
     }
-    for (const idx of eligible) {
+    for (const idx of ordered) {
         if (picked.length >= max) break;
         if (!picked.includes(idx)) picked.push(idx);
     }
     return picked;
+}
+
+// ── Quota ────────────────────────────────────────────────────────────────────
+
+/** Hard daily ceiling for Pro users, who consume_free_action does not meter. */
+export const PRO_DAILY_SEARCH_CEILING = 100;
+
+/** consume_free_action answers an unmetered (Pro) user with a huge cap and no spend. */
+export function isUnmeteredQuota(quota: unknown, freeCap: number): boolean {
+    const cap = (quota as { cap?: unknown } | null | undefined)?.cap;
+    return typeof cap === 'number' && cap > freeCap;
 }

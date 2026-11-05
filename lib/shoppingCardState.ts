@@ -30,7 +30,11 @@ export interface ShoppingCardOffer extends ShoppingOfferV1 {
     impact: OfferImpact;
 }
 
-export type ShoppingCardStatus = 'loading' | ShoppingStatus;
+/**
+ * 'loading' and 'offline' are client-only: the search is in flight, or was not
+ * sent because the device has no connection (nothing is spent, nothing is stale).
+ */
+export type ShoppingCardStatus = 'loading' | 'offline' | ShoppingStatus;
 
 export interface ShoppingCardState {
     status: ShoppingCardStatus;

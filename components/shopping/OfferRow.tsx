@@ -10,10 +10,10 @@ import {
     deliveryText,
     feesText,
     formatMinor,
-    freshnessText,
     impactLine,
     limitText,
     offerA11yLabel,
+    statusLineText,
     totalText,
 } from './offerText';
 
@@ -23,8 +23,6 @@ interface OfferRowProps {
     offer: ShoppingCardOffer;
     /** The one lead match: a touch more presence than the alternatives. */
     lead?: boolean;
-    /** Delivery-not-confirmed rows: quieter, and no limit badge or impact claim. */
-    muted?: boolean;
     /** Request price cap in minor units; the limit badge needs this AND a complete total. */
     limitMinor?: number | null;
     onPress: (offer: ShoppingCardOffer) => void;
@@ -33,24 +31,29 @@ interface OfferRowProps {
 /**
  * One product offer. The whole row is the tap target (ends in a chevron) and opens the offer.
  * Nothing is truncated: title, delivery and cost qualifiers wrap for large text and translations.
+ *
+ * A row whose delivery cost is not confirmed is a real, full-strength result: it says
+ * "Delivery not confirmed" beside the price and makes NO claim that depends on the missing cost
+ * (no total, no limit badge, no leaves-you-X or save-first line).
  */
-export const OfferRow = ({ offer, lead, muted, limitMinor, onPress }: OfferRowProps) => {
-    const impact = muted ? null : impactLine(offer);
-    const showLimit = !muted && !!limitMinor && offer.totalComplete;
+export const OfferRow = ({ offer, lead, limitMinor, onPress }: OfferRowProps) => {
+    const deliveryKnown = offer.deliveryMinor !== null;
+    const impact = deliveryKnown ? impactLine(offer) : null;
+    const showLimit = deliveryKnown && !!limitMinor && offer.totalComplete;
     const condition = conditionText(offer);
     const extras = [deliveryText(offer), feesText(offer), totalText(offer)].filter((s): s is string => !!s);
 
     return (
         <Pressable
-            style={[styles.row, lead && styles.rowLead, muted && styles.rowMuted]}
+            style={[styles.row, lead && styles.rowLead]}
             onPress={() => onPress(offer)}
             accessibilityRole="link"
             accessibilityLabel={offerA11yLabel(offer, impact)}
             accessibilityHint={fillTokens(translateUiString('Opens the product at {merchant}'), { '{merchant}': offer.merchant })}
         >
             <View style={styles.body}>
-                <Text style={[styles.title, lead && styles.titleLead]}>{offer.title}</Text>
-                <Text style={styles.merchant}>
+                <Text style={[styles.title, lead && styles.titleLead]} translate={false}>{offer.title}</Text>
+                <Text style={styles.merchant} translate={false}>
                     {condition ? `${offer.merchant} · ${condition}` : offer.merchant}
                 </Text>
                 <View style={styles.priceLine}>
@@ -65,7 +68,7 @@ export const OfferRow = ({ offer, lead, muted, limitMinor, onPress }: OfferRowPr
                         <Text style={styles.limitChipText}>{limitText(limitMinor as number, offer.currency)}</Text>
                     </View>
                 ) : null}
-                <Text style={styles.fresh}>{freshnessText(offer)}</Text>
+                <Text style={styles.fresh} translate={false}>{statusLineText(offer)}</Text>
             </View>
             <ChevronRight
                 color="#8B95A5"
@@ -90,7 +93,6 @@ const styles = StyleSheet.create({
         marginBottom: 8,
     },
     rowLead: { borderColor: '#3A4658' },
-    rowMuted: { backgroundColor: '#141B27', borderColor: '#141B27' },
     body: { flex: 1, gap: 3 },
     title: { color: '#FFF', fontSize: 13, lineHeight: 19, fontWeight: '600' },
     titleLead: { fontSize: 14, lineHeight: 20 },
@@ -108,6 +110,6 @@ const styles = StyleSheet.create({
         marginTop: 2,
     },
     limitChipText: { color: '#C7CFDB', fontSize: 11, lineHeight: 16, fontWeight: '600' },
-    fresh: { color: '#5A6475', fontSize: 11, lineHeight: 16 },
+    fresh: { color: '#8B95A5', fontSize: 11, lineHeight: 16 },
     chevronRtl: { transform: [{ scaleX: -1 }] },
 });

@@ -76,9 +76,24 @@ export function limitText(priceMaxMinor: number, currency: string): string {
     return tpl('Within your {amount} limit', { '{amount}': formatLimit(priceMaxMinor, currency) });
 }
 
-/** Freshness: never "just now"; a verified price is "checked recently", anything else "found". */
-export function freshnessText(offer: ShoppingCardOffer): string {
-    return translateUiString(offer.verification === 'verified' ? 'Price checked recently' : 'Price found');
+/**
+ * Freshness. Never "just now", never "verified" or "checked": the page was read once, at search
+ * time, and the price can change. A price found on an earlier day (a card left open) says so.
+ */
+export function freshnessText(offer: ShoppingCardOffer, now: Date = new Date()): string {
+    const found = new Date(offer.evidence?.retrievedAt ?? '');
+    const sameDay = !Number.isNaN(found.getTime()) && found.toDateString() === now.toDateString();
+    return translateUiString(sameDay ? 'Price found today' : 'Price found earlier');
+}
+
+/** Stock is only ever claimed when the page said so; anything else points to the shop. */
+export function availabilityText(offer: ShoppingCardOffer): string {
+    return translateUiString(offer.availability === 'in_stock' ? 'In stock' : 'Check stock on site');
+}
+
+/** "Price found today · In stock": the one quiet line under the price. */
+export function statusLineText(offer: ShoppingCardOffer, now: Date = new Date()): string {
+    return `${freshnessText(offer, now)} · ${availabilityText(offer)}`;
 }
 
 export function conditionText(offer: ShoppingCardOffer): string | null {
@@ -116,12 +131,15 @@ export function emptyText(request: ShoppingRequestV1 | null): string {
     );
 }
 
-/** Screen-reader label: title, price, delivery, impact, merchant - every figure the row shows. */
+/** Screen-reader label: title, price, delivery, stock, impact, merchant - every figure the row shows. */
 export function offerA11yLabel(offer: ShoppingCardOffer, impact: ImpactLine | null): string {
     return [
         offer.title,
         formatMinor(offer.itemPriceMinor, offer.currency),
         deliveryText(offer),
+        feesText(offer),
+        totalText(offer),
+        availabilityText(offer),
         impact?.text ?? null,
         offer.merchant,
     ].filter((s): s is string => !!s).join(', ');

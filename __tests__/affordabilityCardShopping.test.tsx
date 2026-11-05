@@ -15,6 +15,7 @@ jest.mock('react-native-reanimated', () => jest.requireActual('react-native-rean
 jest.mock('../context/LanguageContext', () => ({ useTranslation: () => ({ tm: (k: string) => k }) }));
 
 import { AffordabilityCard } from '../components/AffordabilityCard';
+import { ShoppingResults } from '../components/shopping/ShoppingResults';
 import { PRODUCT_OFFERS_TRANSLATIONS, PRODUCT_OFFERS_UI_STRINGS } from '../constants/i18n/productOffersStrings';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
@@ -41,7 +42,7 @@ function offer(over: Partial<ShoppingCardOffer> = {}): ShoppingCardOffer {
         title: 'Sony WH-CH520 Wireless Headphones, Black', condition: 'new', quantity: 1, currency: 'GBP',
         itemPriceMinor: 4599, deliveryMinor: 0, feesMinor: 0, totalMinor: 4599, totalComplete: true,
         availability: 'in_stock', whyItFits: '',
-        evidence: { priceText: '£45.99', sourceObservedAt: null, retrievedAt: '2026-11-05T10:00:00Z' },
+        evidence: { priceText: '£45.99', sourceObservedAt: null, retrievedAt: new Date().toISOString() },
         verification: 'verified', affiliateUrl: null,
         impact: { kind: 'safe', remainingAfter: 95.5 },
         ...over,
@@ -86,6 +87,12 @@ function allText(ui: ReturnType<typeof render>): string[] {
     walk(ui.toJSON() as Json | Json[] | null);
     return out;
 }
+/** Only what the shopping section renders (everything after its "Options we found" header). */
+const sectionText = (ui: ReturnType<typeof render>): string[] => {
+    const all = allText(ui);
+    const at = all.indexOf('Options we found');
+    return at < 0 ? [] : all.slice(at);
+};
 const has = (ui: ReturnType<typeof render>, text: string) => allText(ui).includes(text);
 const hasMatch = (ui: ReturnType<typeof render>, re: RegExp) => allText(ui).some((t) => re.test(t));
 
@@ -100,7 +107,7 @@ describe('lead offer', () => {
         expect(has(ui, 'Free delivery')).toBe(true);
         expect(has(ui, 'Leaves £95.50 to spend until payday')).toBe(true);
         expect(has(ui, 'Within your £50 limit')).toBe(true);
-        expect(has(ui, 'Price checked recently')).toBe(true);
+        expect(has(ui, 'Price found today · In stock')).toBe(true);
     });
 
     it('the constraint line names what was searched', () => {
@@ -112,7 +119,7 @@ describe('lead offer', () => {
         const ui = setup(state());
         const row = ui.getByRole('link');
         expect(stripIsolates(row.props.accessibilityLabel)).toBe(
-            'Sony WH-CH520 Wireless Headphones, Black, £45.99, Free delivery, Leaves £95.50 to spend until payday, Currys',
+            'Sony WH-CH520 Wireless Headphones, Black, £45.99, Free delivery, In stock, Leaves £95.50 to spend until payday, Currys',
         );
         fireEvent.press(row);
         expect(ui.onOfferPress).toHaveBeenCalledWith(expect.objectContaining({ id: 'o1' }));
@@ -202,21 +209,80 @@ describe('limit badge and freshness', () => {
         expect(hasMatch(ui, /limit/)).toBe(false);
     });
 
-    it('a price found without a freshness signal never says "checked" or "just now"', () => {
-        const ui = setup(state({ offers: [offer({ verification: 'price_found' })] }));
-        expect(has(ui, 'Price found')).toBe(true);
-        expect(hasMatch(ui, /checked|just now/i)).toBe(false);
+    it('a price is only ever "found": no offer, verified or not, says verified, checked or just now', () => {
+        for (const verification of ['price_found', 'verified'] as const) {
+            const ui = setup(state({ offers: [offer({ verification })] }));
+            expect(has(ui, 'Price found today · In stock')).toBe(true);
+            expect(sectionText(ui).some((t) => /\b(verified|checked|just now|live|guaranteed?)\b/i.test(t))).toBe(false);
+        }
+    });
+
+    it('a price found on an earlier day says "earlier", not "today"', () => {
+        const old = offer({ evidence: { priceText: '£45.99', sourceObservedAt: null, retrievedAt: '2026-01-02T10:00:00Z' } });
+        const ui = setup(state({ offers: [old] }));
+        expect(has(ui, 'Price found earlier · In stock')).toBe(true);
+        expect(hasMatch(ui, /today/)).toBe(false);
+    });
+
+    it('stock: only in_stock says "In stock"; anything else sends the shopper to the site', () => {
+        for (const availability of ['unknown', 'out_of_stock'] as const) {
+            const ui = setup(state({ offers: [offer({ availability })] }));
+            expect(has(ui, 'Price found today · Check stock on site')).toBe(true);
+            expect(hasMatch(ui, /In stock/)).toBe(false);
+        }
     });
 });
 
 describe('delivery cost not confirmed', () => {
-    it('is a separate section with no limit badge and no impact claim', () => {
-        const unconfirmed = offer({ id: 'u1', title: 'Pricey shipping', deliveryMinor: null, totalMinor: null, totalComplete: false, impact: { kind: 'safe', remainingAfter: 90 } });
-        const ui = setup(state({ unconfirmedDelivery: [unconfirmed] }));
+    const unconfirmed = (over: Partial<ShoppingCardOffer> = {}) => offer({
+        id: 'u1', title: 'Pricey shipping', deliveryMinor: null, totalMinor: null, totalComplete: false,
+        impact: { kind: 'safe', remainingAfter: 90 }, ...over,
+    });
+
+    it('sits under the confirmed options as its own section with no limit badge and no impact claim', () => {
+        const ui = setup(state({ unconfirmedDelivery: [unconfirmed()] }));
         expect(has(ui, 'Delivery cost not confirmed')).toBe(true);
         expect(allText(ui).filter((t) => t === 'Within your £50 limit')).toHaveLength(1); // the lead only
         expect(allText(ui).filter((t) => /^Leaves/.test(t))).toHaveLength(1); // the lead only
         expect(ui.getAllByRole('link')).toHaveLength(2);
+    });
+
+    it('when they are ALL there is, they are the results: full-strength rows, no "nothing found" line', () => {
+        for (const status of ['ok', 'partial', 'empty'] as const) {
+            const ui = setup(state({ status, offers: [], unconfirmedDelivery: [unconfirmed(), unconfirmed({ id: 'u2', title: 'Second' })] }));
+            expect(ui.getAllByRole('link')).toHaveLength(2);
+            expect(has(ui, 'Pricey shipping')).toBe(true);
+            expect(has(ui, '£45.99')).toBe(true);
+            expect(hasMatch(ui, /couldn't confirm/i)).toBe(false);
+            expect(hasMatch(ui, /Delivery not confirmed/)).toBe(true);
+            // Refine is a quiet link here, not the primary action of an empty state.
+            fireEvent.press(ui.getByRole('button', { name: 'Refine search' }));
+            expect(ui.onRefineSearch).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    it('never shows a total, a limit badge, an impact claim or "free" for an unknown delivery', () => {
+        const ui = setup(state({ offers: [], unconfirmedDelivery: [unconfirmed({ feesMinor: 0 })] }));
+        const text = sectionText(ui).join(' | ');
+        expect(text).not.toMatch(/Total|limit|Leaves|Tight|Save up|Free delivery|\bsafe\b|afford|Fits your budget/i);
+        expect(text).toMatch(/Delivery not confirmed/);
+    });
+
+    it('its row label states price, delivery state, stock and retailer', () => {
+        const ui = setup(state({ offers: [], unconfirmedDelivery: [unconfirmed()] }));
+        expect(stripIsolates(ui.getByRole('link').props.accessibilityLabel)).toBe(
+            'Pricey shipping, £45.99, Delivery not confirmed, In stock, Currys',
+        );
+    });
+
+    it('a long product and retailer name wrap: no line is truncated', () => {
+        const long = 'Sony WH-CH520 Wireless Bluetooth On-Ear Headphones with Microphone, up to 50 Hours Battery, Black';
+        const ui = setup(state({ offers: [offer({ title: long, merchant: 'The Very Long Retailer Name Ltd', deliveryMinor: 399, totalMinor: 4998 })] }));
+        const row = ui.getByRole('link');
+        const truncated = row.findAll((n: { props: Record<string, unknown> }) => n.props.numberOfLines !== undefined);
+        expect(truncated).toHaveLength(0);
+        expect(has(ui, long)).toBe(true);
+        expect(hasMatch(ui, /\+£3\.99 delivery · Total £49\.98/)).toBe(true);
     });
 });
 
@@ -264,6 +330,14 @@ describe('error and rate limit', () => {
         expect(has(ui, 'Refine search')).toBe(false);
     });
 
+    it('offline says so, spends nothing, and offers Try again', () => {
+        const ui = setup(state({ status: 'offline', offers: [] }));
+        expect(has(ui, "You're offline. Connect to search shops.")).toBe(true);
+        fireEvent.press(ui.getByRole('button', { name: 'Try again' }));
+        expect(ui.onRetrySearch).toHaveBeenCalledTimes(1);
+        expect(has(ui, 'Refine search')).toBe(false);
+    });
+
     it('rate limited says so and has no button', () => {
         const ui = setup(state({ status: 'rate_limited', offers: [] }));
         expect(has(ui, "You've used today's shop searches. Try again tomorrow.")).toBe(true);
@@ -276,6 +350,17 @@ describe('no section', () => {
         const ui = setup(state({ status, offers: [] }));
         expect(has(ui, 'Options we found')).toBe(false);
         expect(ui.queryAllByRole('link')).toHaveLength(0);
+    });
+
+    it.each([
+        ['unsupported_market', "Shop search isn't available in your country yet."],
+        ['disabled', "Shop search isn't available right now."],
+    ] as const)('%s is a plain line, no button, when the caller asks to explain it (the tapped verdict card)', (status, line) => {
+        const ui = render(<ShoppingResults shopping={state({ status, offers: [] })} onOfferPress={jest.fn()} onRefineSearch={jest.fn()} onRetrySearch={jest.fn()} explainUnavailable />);
+        expect(has(ui, line)).toBe(true);
+        expect(ui.queryAllByRole('button')).toHaveLength(0);
+        expect(ui.queryAllByRole('link')).toHaveLength(0);
+        expect(has(ui, 'Options we found')).toBe(false);
     });
 
     it('no shopping prop renders nothing for the section', () => {
@@ -323,7 +408,7 @@ describe('i18n', () => {
         const ui = setup(state({ offers: [offer({ deliveryMinor: 399, totalMinor: 4998, impact: { kind: 'tight', remainingAfter: 12 } })] }));
         expect(hasMatch(ui, /^Knapp — es bleiben dir £12\.00$|^Knapp — es bleiben dir .*12/)).toBe(true);
         expect(hasMatch(ui, /\+£3\.99 Lieferung/)).toBe(true);
-        expect(has(ui, 'Preis kürzlich geprüft')).toBe(true);
+        expect(has(ui, 'Preis heute gefunden · Auf Lager')).toBe(true);
         expect(hasMatch(ui, /Within your|Leaves|delivery/)).toBe(false);
     });
 

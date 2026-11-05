@@ -24,6 +24,10 @@ const KETTLE_PAGE = '# Quest 1.7 Litre Electric Kettle\nIn stock\n£14.99\nStand
 interface World {
     searchResults?: { url: string; title?: string; excerpts: string[] }[];
     pages?: Record<string, string | 'hang' | 'fail'>;
+    /** Whole-page text per URL (Extract full_content). Absent = none returned. */
+    fullPages?: Record<string, string>;
+    /** Search scopes that fail with this status, by whether include_domains was sent. */
+    failSearch?: { open?: number; retailers?: number };
     pass1?: unknown;
     pass2?: (index: number) => unknown;
     geminiStatus?: number;
@@ -42,6 +46,9 @@ function fakeFetch(w: World) {
         calls.push(url);
         const body = JSON.parse(String(init.body ?? '{}'));
         if (url.endsWith('/v1/search')) {
+            const retailers = Boolean(body.advanced_settings?.source_policy);
+            const status = retailers ? w.failSearch?.retailers : w.failSearch?.open;
+            if (status) return json({}, status);
             return json({ results: (w.searchResults ?? []).map((r) => ({ title: 'T', publish_date: null, ...r })) });
         }
         if (url.endsWith('/v1/extract')) {
@@ -55,7 +62,13 @@ function fakeFetch(w: World) {
             if (page === undefined || page === 'fail') {
                 return json({ results: [], errors: [{ url: target, error_type: 'timeout', http_status_code: null }] });
             }
-            return json({ results: [{ url: target, title: 'Page', excerpts: [page], acquired_at: '2026-11-05T00:00:00Z' }], errors: [] });
+            return json({
+                results: [{
+                    url: target, title: 'Page', excerpts: [page], acquired_at: '2026-11-05T00:00:00Z',
+                    full_content: w.fullPages?.[target],
+                }],
+                errors: [],
+            });
         }
         if (url.includes('generativelanguage.googleapis.com')) {
             if (w.geminiStatus) return json({ error: { message: 'credits depleted' } }, w.geminiStatus);
@@ -329,7 +342,7 @@ describe('runShoppingPipeline', () => {
         expect(calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(0);
     });
 
-    it('reads up to six pages in parallel, one extract call each, never with cache fallback by default', async () => {
+    it('reads six pages at once, one extract call each, never with cache fallback by default', async () => {
         const hosts = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((h) => `https://www.${h}shop.co.uk/p/kettle`);
         const w = baseWorld();
         w.searchResults = hosts.map((url) => ({ url, excerpts: ['Kettle £14.99'] }));
@@ -342,8 +355,8 @@ describe('runShoppingPipeline', () => {
             return f.impl(input, init);
         }) as unknown as typeof fetch;
         const result = await runShoppingPipeline(request(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: impl });
-        expect(result.counts.picked).toBe(6);
-        expect(bodies).toHaveLength(6);
+        expect(result.counts.picked).toBe(7);
+        expect(bodies).toHaveLength(6); // two complete offers are enough, so the seventh is not read
         expect(bodies.every((b) => b.advanced_settings.fetch_policy.disable_cache_fallback === true)).toBe(true);
         expect(bodies.every((b) => b.advanced_settings.fetch_policy.timeout_seconds >= 8)).toBe(true);
     });
@@ -401,5 +414,194 @@ describe('runShoppingPipeline', () => {
         expect(Date.now() - t0).toBeLessThan(3500);
         expect(result.status).toBe('partial');
         expect(result.offers.map((o) => o.url)).toEqual([KETTLE_URL]);
+    });
+
+    describe('recall', () => {
+        const page = (price: string, extra = 'In stock\nStandard delivery £3.99 to UK mainland\nAdd to basket') => `# Kettle\n${price}\n${extra}`;
+
+        it('searches the open web and both retailer lists at once, and merges without repeats', async () => {
+            const w = baseWorld();
+            const f = fakeFetch(w);
+            const result = await runShoppingPipeline(request(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: f.impl });
+            expect(f.calls.filter((c) => c.endsWith('/v1/search'))).toHaveLength(3);
+            expect(result.counts.sources).toBe(w.searchResults!.length);
+        });
+
+        it('one search failing costs recall, not the search; all of them failing is an error', async () => {
+            const w = baseWorld();
+            w.failSearch = { retailers: 500 };
+            const partial = await run(w);
+            expect(partial.result.offers.length).toBeGreaterThan(0);
+            w.failSearch = { retailers: 500, open: 500 };
+            expect((await run(w)).result.status).toBe('error');
+        });
+
+        it('never shows the model a category URL or a blocked host', async () => {
+            const w = baseWorld();
+            w.searchResults = [
+                { url: KETTLE_URL, excerpts: ['Kettle £14.99'] },
+                { url: 'https://www.decathlon.co.uk/vc/water-bottles', excerpts: ['Bottles from £5'] },
+                { url: 'https://www.ryman.co.uk/p/kettle', excerpts: ['Kettle £9'] },
+            ];
+            w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' }] };
+            w.pages = { [KETTLE_URL]: KETTLE_PAGE };
+            const { result } = await run(w);
+            expect(result.counts.sources).toBe(1);
+        });
+
+        it('reads a product result with no price in its excerpt; the page read proves the price', async () => {
+            const w = baseWorld();
+            w.searchResults = [{ url: KETTLE_URL, excerpts: ['Quest 1.7 Litre Electric Kettle, see our range'] }];
+            w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: null, currency: null, priceText: null }] };
+            w.pages = { [KETTLE_URL]: KETTLE_PAGE };
+            const { result } = await run(w);
+            expect(result.offers.map((o) => o.itemPriceMinor)).toEqual([1499]);
+        });
+
+        it('a no-price result whose page does not show the claimed price is still dropped', async () => {
+            const w = baseWorld();
+            w.searchResults = [{ url: KETTLE_URL, excerpts: ['Quest kettle, see our range'] }];
+            w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: null, currency: null, priceText: null }] };
+            w.pages = { [KETTLE_URL]: '# Kettle\nIn stock\nAdd to basket\nStandard delivery £3.99' };
+            const { result } = await run(w);
+            expect(result.offers).toEqual([]);
+            expect(result.unconfirmedDelivery).toEqual([]);
+        });
+
+        it('a page that yields nothing frees its slot: later candidates are read, up to the limit', async () => {
+            const hosts = Array.from({ length: 12 }, (_, i) => `https://www.shop${i}.co.uk/p/kettle`);
+            const w = baseWorld();
+            w.searchResults = hosts.map((url) => ({ url, excerpts: ['Kettle £14.99'] }));
+            w.pass1 = { candidates: hosts.map((_, i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' })) };
+            w.pages = Object.fromEntries(hosts.map((u, i) => [u, i < 8 ? 'fail' : page('£14.99')]));
+            const f = fakeFetch(w);
+            const result = await runShoppingPipeline(request(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: f.impl, graceMs: 50 });
+            expect(result.offers.length).toBeGreaterThan(0);
+            const extracts = f.calls.filter((c) => c.endsWith('/v1/extract')).length;
+            expect(extracts).toBeGreaterThan(6);
+            expect(extracts).toBeLessThanOrEqual(10);
+        });
+
+        it('a hung read frees its slot, so the next page is read while it still runs', async () => {
+            const hosts = Array.from({ length: 7 }, (_, i) => `https://www.shop${i}.co.uk/p/kettle`);
+            const w = baseWorld();
+            w.searchResults = hosts.map((url) => ({ url, excerpts: ['Kettle £14.99'] }));
+            w.pass1 = { candidates: hosts.map((_, i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' })) };
+            w.pages = Object.fromEntries(hosts.map((u, i) => [u, i < 6 ? 'hang' as const : page('£14.99')]));
+            const { result } = await run(w, request(), { slotReleaseMs: 30, graceMs: 30 });
+            expect(result.offers.map((o) => o.url)).toEqual([hosts[6]]);
+            expect(result.status).toBe('partial');
+        });
+
+        it('no new read starts when it could not finish before the deadline', async () => {
+            const hosts = Array.from({ length: 8 }, (_, i) => `https://www.shop${i}.co.uk/p/kettle`);
+            const w = baseWorld();
+            w.searchResults = hosts.map((url) => ({ url, excerpts: ['Kettle £14.99'] }));
+            w.pass1 = { candidates: hosts.map((_, i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' })) };
+            w.pages = Object.fromEntries(hosts.map((u) => [u, 'fail' as const]));
+            const f = fakeFetch(w);
+            await runShoppingPipeline(request(), {
+                parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: f.impl, deadlineMs: 4_000,
+            });
+            expect(f.calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(6);
+        });
+    });
+
+    describe('stock check against the page', () => {
+        const one = (pageText: string, fullPage?: string, availability = 'in_stock') => {
+            const w = baseWorld();
+            w.searchResults = [{ url: KETTLE_URL, excerpts: ['Quest kettle £14.99'] }];
+            w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' }] };
+            w.pages = { [KETTLE_URL]: pageText };
+            if (fullPage) w.fullPages = { [KETTLE_URL]: fullPage };
+            const base = w.pass2!;
+            w.pass2 = (i) => {
+                const out = base(i) as { offer: Record<string, unknown> };
+                return { offer: { ...out.offer, availability } };
+            };
+            return run(w);
+        };
+
+        it('EE live case: a model saying in stock does not survive "This is out of stock right now"', async () => {
+            const { result, events } = await one(
+                '# Kettle\n£14.99\nStandard delivery £3.99\nAdd to basket\nSorry, this one’s gone for now.\n## This is out of stock right now',
+            );
+            expect(result.offers).toEqual([]);
+            expect(result.rejectedCounts.out_of_stock).toBe(1);
+            expect(events.some((e) => e.stage === 'page' && e.stockChange === 'no_model>out_of_stock')).toBe(true);
+        });
+
+        it('a line only in the whole page, not the excerpts, still counts', async () => {
+            const { result } = await one(
+                '# Kettle\n£14.99\nStandard delivery £3.99',
+                '# Kettle\n£14.99\nStandard delivery £3.99\nThis item is currently out of stock',
+            );
+            expect(result.rejectedCounts.out_of_stock).toBe(1);
+        });
+
+        it('Gadcet live case: an out-of-stock label beside an in-stock line is unknown, never in stock', async () => {
+            const { result } = await one('# Kettle\n£14.99\nStandard delivery £3.99\n* New Out of stock\nIn Stock – Ready to Dispatch');
+            expect(result.offers.map((o) => o.availability)).toEqual(['unknown']);
+        });
+
+        it('a page that says nothing about stock is unknown even if the model says in stock', async () => {
+            const { result } = await one('# Kettle\n£14.99\nStandard delivery £3.99');
+            expect(result.offers.map((o) => o.availability)).toEqual(['unknown']);
+            expect(result.offers[0].whyItFits).not.toMatch(/in stock/i);
+        });
+
+        it('a page the code already rejects is not sent to the model', async () => {
+            const { calls } = await one('# Kettle\n£14.99\nThis item is currently out of stock');
+            expect(calls.filter((c) => c.includes('generativelanguage'))).toHaveLength(1); // pass 1 only
+        });
+
+        it('a clean in-stock page stays in stock', async () => {
+            const { result } = await one(KETTLE_PAGE);
+            expect(result.offers.map((o) => o.availability)).toEqual(['in_stock']);
+        });
+
+        it('delivery found only in the whole page can complete the total, with its quote checked', async () => {
+            const w = baseWorld();
+            w.searchResults = [{ url: KETTLE_URL, excerpts: ['Quest kettle £14.99'] }];
+            w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' }] };
+            w.pages = { [KETTLE_URL]: '# Kettle\n£14.99\nIn stock' };
+            w.fullPages = { [KETTLE_URL]: '# Kettle\n£14.99\nIn stock\nStandard delivery £3.99 to UK mainland\n## Reviews\nDelivery £1.00' };
+            const { result } = await run(w);
+            expect(result.offers.map((o) => o.totalMinor)).toEqual([1898]);
+        });
+    });
+
+    describe('when the response goes out', () => {
+        const world = (hung: string) => {
+            const w = baseWorld();
+            w.searchResults = [
+                { url: KETTLE_URL, excerpts: ['Quest kettle £14.99'] },
+                { url: OTHER_URL, excerpts: ['Swan kettle £19.99'] },
+            ];
+            w.pass1 = {
+                candidates: [
+                    { sourceIndex: 0, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' },
+                    { sourceIndex: 1, looksLikeProductPage: true, price: 19.99, currency: 'GBP', priceText: '£19.99' },
+                ],
+            };
+            w.pages = { [KETTLE_URL]: hung, [OTHER_URL]: 'hang' };
+            return w;
+        };
+
+        it('a complete offer near the 8 s mark does not wait out the full grace', async () => {
+            const t0 = Date.now();
+            const { result } = await run(world(KETTLE_PAGE), request(), { startedAt: t0 - 7_900 });
+            expect(Date.now() - t0).toBeLessThan(1_500);
+            expect(result.status).toBe('partial');
+            expect(result.offers).toHaveLength(1);
+        });
+
+        it('with only an unconfirmed-delivery offer it stops waiting at the unconfirmed mark', async () => {
+            const t0 = Date.now();
+            const { result } = await run(world('# Kettle\n£14.99\nIn stock\nAdd to basket'), request(), { startedAt: t0 - 10_900 });
+            expect(Date.now() - t0).toBeLessThan(1_500);
+            expect(result.status).toBe('partial');
+            expect(result.unconfirmedDelivery).toHaveLength(1);
+        });
     });
 });

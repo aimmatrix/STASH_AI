@@ -8,6 +8,7 @@ import {
     impactFromResult,
     majorToMinor,
     parseAffordabilityData,
+    pilotCountryFor,
     refineTemplateFor,
     sanitizeShoppingQuery,
     shoppingRequestFromResult,
@@ -451,5 +452,36 @@ describe('impactForShoppingOfferUsing — same offer rules, any scorer', () => {
 
     it('another currency is unknown', () => {
         expect(score({ itemPriceMinor: 3500, feesMinor: 0, totalMinor: 4000, currency: 'EUR' }).kind).toBe('unknown');
+    });
+});
+
+describe('pilotCountryFor — only UK shoppers get the button', () => {
+    const buttonFor = (region: string | null | undefined, currency = 'GBP') =>
+        shoppingRequestFromResult(verdict({ currency }), { country: pilotCountryFor(region, currency) }) !== null;
+
+    it('the chosen country wins over the wallet currency: a GBP wallet set to Nigeria gets no button', () => {
+        expect(buttonFor('United Kingdom')).toBe(true);
+        expect(buttonFor('Nigeria')).toBe(false);
+        expect(buttonFor('Ireland')).toBe(false);
+        expect(buttonFor('United States')).toBe(false);
+    });
+
+    it('a non-GBP wallet gets no button even in the UK', () => {
+        expect(buttonFor('United Kingdom', 'NGN')).toBe(false);
+        expect(buttonFor('United Kingdom', 'EUR')).toBe(false);
+        expect(buttonFor('Nigeria', 'NGN')).toBe(false);
+        expect(buttonFor('UAE', 'AED')).toBe(false);
+    });
+
+    it('with no country chosen (null, blank, the context placeholder) the GBP wallet stands in', () => {
+        for (const region of [null, undefined, '', '  ', 'Unknown']) expect(buttonFor(region)).toBe(true);
+        expect(buttonFor('Unknown', 'NGN')).toBe(false);
+        expect(buttonFor(null, 'EUR')).toBe(false);
+    });
+
+    it('a country value we cannot place hides the feature rather than guessing', () => {
+        expect(pilotCountryFor('Europe', 'GBP')).toBeNull();
+        expect(pilotCountryFor('Narnia', 'GBP')).toBeNull();
+        expect(buttonFor('Europe')).toBe(false);
     });
 });

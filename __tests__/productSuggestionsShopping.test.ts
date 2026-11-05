@@ -1,5 +1,6 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
-import { getShoppingSuggestions, isSafeRetailerUrl, mapShoppingResponse } from '../lib/productSuggestions';
+import { SHOPPING_CLIENT_TIMEOUT_MS, getShoppingSuggestions, isSafeRetailerUrl, mapShoppingResponse, offerTargetUrl } from '../lib/productSuggestions';
+import { OVERALL_DEADLINE_MS } from '../supabase/functions/_shared/shoppingPipeline';
 import type { AffordabilityInput } from '../lib/affordability';
 import type { ShoppingOfferV1, ShoppingRequestV1 } from '../supabase/functions/_shared/shoppingContract';
 
@@ -239,6 +240,53 @@ describe('getShoppingSuggestions — new path (shoppingSearchV1)', () => {
     });
 });
 
+describe('client timeout', () => {
+    it('is longer than the server deadline, with room for a 10 s session refresh', () => {
+        expect(OVERALL_DEADLINE_MS).toBe(15_000);
+        expect(SHOPPING_CLIENT_TIMEOUT_MS).toBeGreaterThan(OVERALL_DEADLINE_MS);
+        expect(SHOPPING_CLIENT_TIMEOUT_MS).toBeGreaterThanOrEqual(OVERALL_DEADLINE_MS + 10_000);
+    });
+
+    it('a hung call settles as an error (never forever) and aborts the request', async () => {
+        jest.useFakeTimers();
+        try {
+            let signal: AbortSignal | undefined;
+            mockInvokeAuthed.mockImplementationOnce((_name: string, opts: { signal: AbortSignal }) => {
+                signal = opts.signal;
+                return new Promise(() => undefined);
+            });
+            const pending = getShoppingSuggestions({ request: request(), affordabilityInput: null, requestKey: 'm:9' });
+            await jest.advanceTimersByTimeAsync(SHOPPING_CLIENT_TIMEOUT_MS - 1);
+            expect(signal?.aborted).toBe(false);
+            await jest.advanceTimersByTimeAsync(2);
+            const res = await pending;
+            expect(res.state.status).toBe('error');
+            expect(res.requestKey).toBe('m:9');
+            expect(signal?.aborted).toBe(true);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+});
+
+describe('offerTargetUrl — only https opens', () => {
+    it('prefers a valid affiliate link, else the retailer URL', () => {
+        expect(offerTargetUrl({ url: 'https://shop.example.com/p/1', affiliateUrl: 'https://go.example.com/?u=1' })).toBe('https://go.example.com/?u=1');
+        expect(offerTargetUrl({ url: 'https://shop.example.com/p/1', affiliateUrl: null })).toBe('https://shop.example.com/p/1');
+    });
+
+    it('falls back to the retailer URL when the affiliate link is not a safe https URL', () => {
+        expect(offerTargetUrl({ url: 'https://shop.example.com/p/1', affiliateUrl: 'http://go.example.com/x' })).toBe('https://shop.example.com/p/1');
+        expect(offerTargetUrl({ url: 'https://shop.example.com/p/1', affiliateUrl: 'javascript:alert(1)' })).toBe('https://shop.example.com/p/1');
+    });
+
+    it('opens nothing when no https URL is left', () => {
+        for (const url of ['http://shop.example.com', 'javascript:alert(1)', 'intent://x', 'file:///etc/passwd', 'https://user:pw@shop.example.com/', 'https://10.0.0.1/x', '', undefined, 42]) {
+            expect({ url, target: offerTargetUrl({ url, affiliateUrl: null }) }).toEqual({ url, target: null });
+        }
+    });
+});
+
 describe('getShoppingSuggestions — impact function (verdict card "Find options")', () => {
     const impactForTotal = jest.fn((total: number) =>
         total <= 40 ? { kind: 'safe' as const, remainingAfter: 100 - total } : { kind: 'save_first' as const, remainingAfter: null });
@@ -268,6 +316,24 @@ describe('getShoppingSuggestions — impact function (verdict card "Find options
         });
         const { state } = await getShoppingSuggestions({ request: request(), impactForTotal, shoppingSearchOnly: true });
         expect(state.unconfirmedDelivery[0].impact.kind).toBe('unknown');
+    });
+
+    it('flag on: the legacy product_discovery action is never called, with or without shoppingSearchOnly', async () => {
+        mockInvokeAuthed.mockResolvedValue({ data: response({ offers: [offer()] }), error: null });
+        for (const shoppingSearchOnly of [true, false]) {
+            const { state } = await getShoppingSuggestions({ request: request(), impactForTotal, shoppingSearchOnly });
+            expect(state.source).toBe('shopping_search');
+        }
+        expect(mockInvokeProxy).not.toHaveBeenCalled();
+        expect(mockInvokeAuthed).toHaveBeenCalledTimes(2);
+    });
+
+    it('a server "disabled" reaches the caller as disabled (no offers, no fall back to the legacy action)', async () => {
+        mockInvokeAuthed.mockResolvedValue({ data: response({ status: 'disabled' }), error: null });
+        const { state } = await getShoppingSuggestions({ request: request(), impactForTotal, shoppingSearchOnly: true });
+        expect(state.status).toBe('disabled');
+        expect(state.offers).toEqual([]);
+        expect(mockInvokeProxy).not.toHaveBeenCalled();
     });
 
     it('shoppingSearchOnly + flag off: disabled, the legacy product_discovery action is never called', async () => {

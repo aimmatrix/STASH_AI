@@ -23,7 +23,7 @@ This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and wh
 
 **How do we process your information?** We use your data to provide the app's features, generate AI-powered insights, send notifications, and keep your account secure.
 
-**Who do we share your data with?** We share data only with the essential service providers that power the app: Supabase (database and authentication), RevenueCat (subscription management), Apple (in-app purchases), Google Cloud AI / Gemini (AI insights), Groq and OpenAI (voice transcription), ElevenLabs and OpenAI (spoken replies), Sentry (crash reporting), and PostHog (analytics).
+**Who do we share your data with?** We share data only with the essential service providers that power the app: Supabase (database and authentication), RevenueCat (subscription management), Apple (in-app purchases), Google Cloud AI / Gemini (AI insights), Groq and OpenAI (voice transcription), ElevenLabs and OpenAI (spoken replies), Parallel (web search for product results), Sentry (crash reporting), and PostHog (analytics).
 
 **How do we keep your data safe?** We use bank-grade encryption, biometric authentication (Face ID / Touch ID), and secure cloud infrastructure via Supabase.
 
@@ -123,6 +123,7 @@ We do not sell your personal data. We share data only with the following essenti
 | RevenueCat | Subscription management and entitlement verification | https://www.revenuecat.com/privacy |
 | Apple | In-app purchase payment processing | https://www.apple.com/legal/privacy/ |
 | Google Cloud AI (Gemini) | Powers the Atlas AI assistant and spending insights | https://policies.google.com/privacy |
+| Parallel Web Systems Inc. | Web search for product results when you tap "Find options" on a purchase check (only the item, must-have words, price range, condition, country and currency are sent; no name, account identifier, balance or transaction) | https://parallel.ai/privacy-policy |
 | Groq (Whisper API) | Primary speech-to-text for the Atlas voice-input button and Solon voice calls (audio sent only when you speak, then discarded — never used for model training) | https://groq.com/privacy-policy/ |
 | OpenAI (Whisper API + Text-to-Speech API) | Fallback speech-to-text when Groq is unavailable, the text-to-speech voice for Atlas read-aloud, and the fallback voice for Solon calls when ElevenLabs is unavailable (the reply text Stash generates is sent to produce the audio) | https://openai.com/policies/privacy-policy |
 | ElevenLabs (Text-to-Speech API) | The voice for Solon voice calls and character voices (the reply text Stash generates is sent to produce the audio; no account identifier is sent) | https://elevenlabs.io/privacy-policy |
@@ -153,6 +154,8 @@ If you choose to use the **voice input** button in the Atlas chat, or speak to S
 
 If you speak to Solon on a voice call, or pick a character voice, the reply text that Stash has generated for you is sent to **ElevenLabs' text-to-speech API** to synthesise the spoken audio (or to **OpenAI's text-to-speech API** if ElevenLabs is unavailable). If you use **read-aloud** in the Atlas chat, the reply text is sent to **OpenAI's text-to-speech API**. That text can include your first name and figures drawn from your finances, because it is the same answer shown on screen. You can use Atlas entirely in text by typing your message and not using read-aloud — denying the microphone permission has no other effect on the app.
 
+If you tap **Find options** under a purchase check in the Atlas chat, we search the web for products through **Parallel Web Systems Inc.** (web search). Nothing is sent until you tap. The search request contains only the item you searched for, any must-have words, the price range, the condition (new, refurbished or used), and your country and currency. It does not contain your name, any account identifier, your balance or any transaction. Google Gemini then reads the text of retailer pages to pick out prices and delivery costs; that page text contains nothing about you.
+
 ---
 
 ## 6. HOW LONG DO WE KEEP YOUR INFORMATION?
@@ -171,7 +174,7 @@ We protect your data using:
 - Row-level security policies ensuring users can only access their own data
 - Automated crash monitoring via Sentry to quickly identify and resolve vulnerabilities
 
-**Where your data is stored.** Your account and financial data are stored on Supabase infrastructure in the **European Union — specifically the `eu-north-1` region (Stockholm, Sweden)**. Product analytics events are sent to PostHog's EU cloud (`eu.i.posthog.com`). TrueLayer processes Open Banking data in the UK / EU. A small number of subprocessors (Sentry crash reports, RevenueCat subscription metadata, Google Gemini, Groq, OpenAI, ElevenLabs) may process data in the United States; in each case the transfer is covered by the provider's Standard Contractual Clauses (SCCs) under UK GDPR Article 46. We minimise what is sent to those US providers: no stable Stash account/user identifier or device identifier is attached to requests to Gemini, Groq or OpenAI, and no user identifier is set in Sentry. Gemini does receive your first name and the merchant, account, card and institution **names** needed to answer questions about your own money — see "Does the app use AI?" above for the full list of what is and is not sent.
+**Where your data is stored.** Your account and financial data are stored on Supabase infrastructure in the **European Union — specifically the `eu-north-1` region (Stockholm, Sweden)**. Product analytics events are sent to PostHog's EU cloud (`eu.i.posthog.com`). TrueLayer processes Open Banking data in the UK / EU. A small number of subprocessors (Sentry crash reports, RevenueCat subscription metadata, Google Gemini, Groq, OpenAI, ElevenLabs) may process data in the United States; in each case the transfer is covered by the provider's Standard Contractual Clauses (SCCs) under UK GDPR Article 46. Parallel Web Systems Inc. is also a United States provider; in its privacy policy Parallel says it transfers personal data out of the UK and EU on the basis of adequacy decisions or appropriate safeguards such as Standard Contractual Clauses, and that it handles customer content under its Data Processing Addendum. We minimise what is sent to those US providers: no stable Stash account/user identifier or device identifier is attached to requests to Gemini, Groq or OpenAI, and no user identifier is set in Sentry. Gemini does receive your first name and the merchant, account, card and institution **names** needed to answer questions about your own money — see "Does the app use AI?" above for the full list of what is and is not sent.
 
 No system is 100% secure. While we take every reasonable precaution, we cannot guarantee absolute security against all threats.
 

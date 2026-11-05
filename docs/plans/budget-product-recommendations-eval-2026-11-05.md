@@ -1,5 +1,9 @@
 # Budget product recommendations: live eval, 5 Nov 2026
 
+**Update, 5 Nov (later): the server was reworked for stock, coverage and speed, but the two full live runs could not
+be done because Gemini credits ran out. See "Second pass" at the end. The gates below are still the last real
+measurement.**
+
 Status: **end-to-end eval run with Gemini credits. The pipeline does NOT pass the pilot gates.** Coverage on feasible
 queries is 9% (baseline 100%, but unverified), total latency p95 is 12 s, and the spot-check found wrong data
 (mostly from search-excerpt evidence, which is now off). Rollout stays blocked. What works: no cap violation in any
@@ -171,3 +175,124 @@ spot-check fetches. Gemini tokens in R3: 221k in, 17k out over 69 calls.
   `affordabilityCardShopping`, `affordabilityResultCardShopping`; eslint on changed files; `npx tsc --noEmit -p .`;
   `deno check` on `shopping-search/index.ts` and `scripts/shopping-eval/run.ts`. Results are in the commit message
   and the PR.
+
+## Second pass, 5 Nov 2026 (later): stock, coverage, speed
+
+**Read this first: there is no new end-to-end result.** Gemini returned `402 Your prepayment credits are depleted` on
+both `gemini-3.1-flash-lite` and `gemini-2.5-flash` from the first attempt, and was still 402 at the end of the work. So
+the required two full 30-query runs were NOT done, and no coverage, accuracy, Gemini cost or spot-check number below
+comes from the real pipeline. The gates table above still stands. Do not enable the flag.
+
+### What could be measured instead
+
+The real pipeline code ran against live Parallel with Gemini replaced by a crude stand-in (a scratch script, not in the
+repo; the raw files were left in `/tmp`, not in `results/`). It waits the measured Gemini delays (pass 1 1.7 to 1.9 s,
+pass 2 1.0 to 1.15 s), takes the first £ amount after the page title as the price, matches titles by shared words,
+reads delivery with one regex, and ALWAYS claims `in_stock`, so every stock decision shown comes from the code.
+
+This is good evidence for timing, retailer reach, read rate and the stock check. **It is not evidence of coverage or
+correctness.** The stand-in has no judgement about variants or delivery: its "offers" are unchecked and it let
+q14 and q30 (infeasible) through as unconfirmed, which real Gemini may or may not do. The offer counts below are only
+there to show the plumbing delivers offers.
+
+| Stand-in pass, 30 queries | A: first build | B: lists rebuilt, slots released | C: final code |
+| --- | --- | --- | --- |
+| Pages read / attempted | 91 / 201 (45%) | 163 / 218 (75%) | 131 / 211 (62%) |
+| Pages attempted per search | 6.7 | 7.3 | 7.0 |
+| Total latency p50 / p95 / max | 10.9 / 11.7 / 12.1 s | 7.5 / 11.3 / 11.5 s | 10.0 / 11.6 / 12.1 s |
+| First complete offer p50 / p95 | 7.2 / 11.1 s (3 queries) | 4.1 / 5.0 s (6 queries) | 5.1 / 8.7 s (4 queries) |
+| Parallel cost per search | $0.0097 | $0.0103 | $0.0101 |
+| Over-cap main-list offers | 0 of 3 | 0 of 9 | 0 of 5 |
+| Unconfirmed offers with item price over cap | 0 | 0 | 0 |
+| Plumbing only: any list, 22 feasible / all 30 | 13 / 17 | 15 / 21 | 13 / 19 |
+| Plumbing only: main list, 22 feasible / all 30 | 3 / 3 | 5 / 6 | 3 / 4 |
+
+B and C differ by little code (C skips the model on pages already known to be out of stock, and uses slightly longer
+stand-in delays), so the 75% against 62% read rate, and p50 7.5 s against 10.0 s, is mostly Parallel and the retailers
+varying from run to run. Read rate is not stable. Expect that range, not one number.
+
+The p50 of 10 s in C is the "only unconfirmed offers" wait, and the stand-in reads delivery badly, so far more queries
+sit in that wait than should. Queries with a complete offer finished at p50 7.6 s, worst 9.0 s in pass C. So "about 8 s"
+is close but was overshot by a second. Real timing needs a real run.
+
+### What changed
+
+**Stock (deterministic, `stockSignals` + `reconcileAvailability` in `shoppingOffers.ts`).** Extract now also returns the
+whole page (`full_content`, same price per URL), because excerpts are chosen by relevance and can drop the one line that
+matters. It is scanned by code and never sent to Gemini whole. `in_stock` needs the model to claim it, the page to
+positively say it, and nothing to contradict it. Worded negative with no worded positive is `out_of_stock`, even with a
+leftover button. Bare label with no positive at all is `out_of_stock`. Both is `unknown`. Nothing on the page is
+`unknown`. Unknown-stock offers stay, and always rank after in-stock ones.
+
+Every rule comes from a page seen live. GAME prints "Add to bag" and "Out of stock" together on items it sells. EE's
+"This is out of stock right now" sits ABOVE the product title. Wilko's template has "How pre-order works" and
+"Unavailable for Click & Collect" on in-stock items. Scan has "Notify Me" for price changes. John Lewis lists options as
+"+ 8-9 years currently unavailable". Other-product sections, reviews, filters, size lines and store stock are ignored.
+
+I reviewed the lines the check matched on the 91 pages of pass A and the out-of-stock calls of pass C. This was a read of
+the matched lines, not a re-check of each live page. The lines for EE, John Lewis ("No longer available online",
+"Currently out of stock online", "Email me when available" on a `?size=9` link), B&Q, Box, Cooksmill ("discontinued"),
+Superdrug, The iOutlet and Cash Converters all read as real. Three false hits were found and fixed (the John Lewis option
+line, a GAME "Coming Soon" banner, "Unavailable for international delivery"). The same review has not been repeated
+across a full run, so more false hits are likely.
+
+Spot-check failures 5 and 6: **EE is fixed and seen live** (rejected in pass C on the real page). **Gadcet grey is fixed
+on its real wording in a test only**: the live page also has "In Stock – Ready to Dispatch", so it comes out `unknown`, and
+the live read of that page timed out in pass C.
+
+A button alone ("Add to basket", no negative) still counts as positive. 53 of the 131 pages in pass C were in that
+position. It is the weakest part of `in_stock`, because a basket button can belong to another product on the page.
+
+**Coverage.** The open web's top 10 is mostly small shops, so three searches now run at once: the open web and two lists
+of major UK retailers (`RETAILER_DOMAINS`). Results that cannot be product pages or cannot be read are dropped before the
+model sees them. A product result with no price in its excerpt may now be read; every shown price must still be proven on
+the page. Reads run as a pool: 6 at once, up to 10 in all, stopping at 2 complete offers. A page that fails frees its slot,
+and a read still going after 3.5 s frees its slot and keeps running. Delivery and stock lines the excerpts missed are added
+to the page text for pass 2, and quotes are still checked against it. Unconfirmed delivery still holds up to 2 offers with
+the item price in range (test added). A price marked ex VAT is now rejected, and `business.` shops are never read.
+
+A retry search was NOT built: with three scopes pass 1 rarely came back empty in these passes, so it needs real data first.
+
+**Latency.** With a complete offer the response goes out by 8 s (an offer landing later still gets 0.3 s). With only
+unconfirmed offers, by 10 s. Reads are capped at 9 s (Parallel told 8 s). **The 15 s hard deadline is unchanged**; the
+client timeout is 25 s (`lib/productSuggestions.ts`), so it has room.
+
+**Pro ceiling.** `consume_free_action` returns early for Pro, so it cannot cap them. `rate_limit_hit` can, with no
+migration: the RPC already exists, takes a text key and a window, and other functions call it from a service client. Pro
+is now 100 searches per UTC day, failing closed like the free cap. Not exercised live; only the Pro detection has a test.
+
+### Retailers: what can really be read (Parallel only, 5 Nov)
+
+| Result | Retailers |
+| --- | --- |
+| Read nearly every time, usually under 6 s | B&Q (`diy.com`), Wickes, Toolstation, B&M, Wayfair, Robert Dyas, Box, Overclockers, Laptops Direct, Appliances Direct, Mobile Phones Direct, Decathlon (`/p/` pages), Morrisons |
+| Mixed | John Lewis (about 2 in 3), Scan, Wilko, Dunelm, Mountain Warehouse, Ebuyer, GAME, Halfords and Matalan (1 of 1 each, so unproven) |
+| Worked, then stopped | **Currys** (3 of 3 first, then 1 of 32: 403s and timeouts), **Superdrug** (3 of 3, then 0 of 4), Sports Direct (many 404s from old URLs) |
+| Read last (timed out) | Very, Next, Back Market, Smyths, JD Sports, Screwfix, Boots |
+| Never read (blocked list) | **eBay UK (1 of 22)**, Argos, Amazon, Tesco, Ocado, Selfridges, Ryman, Waterstones, musicMagpie, HMV, Blacks, Go Outdoors, Foyles, Chemist Direct |
+
+So several names on the wanted list are reached by search but cannot be read reliably: Currys, Very, Boots, Superdrug,
+Smyths, Screwfix, eBay. Parallel has no fix for these here; `disable_cache_fallback` stays on. eBay needs its own API.
+
+### Cost
+
+Parallel's pricing page says `fast` search is $0.001 plus $0.001 per result past 10, and Extract is $0.001 per URL. The
+old summary's flat $0.005 per search was wrong; a 15-result search was really $0.006. Three 10-result searches are $0.003,
+cheaper than the old single call. `summarize.mjs` now meters this per call.
+
+Parallel measured $0.010 per search. **Gemini is an estimate, not a measurement**: 4.8 model calls per search, at the
+R3 token rates and a bigger pass 1, is about $0.007, so about **$0.017 per search in total**. It could land near the $0.02
+target. Confirm from a real run. Spend this session: about $1.3 of Parallel, $0 of Gemini.
+
+### Still failing or unknown
+
+- **Every gate is unproven.** Needs Gemini credits, then two full runs and a new spot-check.
+- The pass-1 and pass-2 prompts and the pass-1 schema changed (nullable price) and have **never run against real Gemini**.
+- Main-list coverage depends on Gemini reading delivery, which is exactly what could not be tested.
+- Read rate swings between 62% and 75%, and top retailers come and go.
+- Button-only `in_stock`, as above.
+- When Gemini returns 402, a search returns `error`. The OpenAI failover from PR #218 is not used here.
+
+### To finish, once credits are back
+
+Run `scripts/shopping-eval/run.ts --mode new` twice a few minutes apart, then `summarize.mjs` on each, and re-spot-check.

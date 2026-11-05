@@ -45,8 +45,13 @@ import type {
 /** Contract limits (shoppingContract.ts): ≤4 ranked offers, ≤2 unconfirmed-delivery. */
 export const MAX_OFFERS = 4;
 export const MAX_UNCONFIRMED = 2;
-/** Overall client deadline. The server targets 15 s; the client gives it a little more. */
-const SHOPPING_CLIENT_TIMEOUT_MS = 25_000;
+/**
+ * Overall client deadline for one search, auth refresh included. The server's own
+ * whole-request deadline is 15 s (OVERALL_DEADLINE_MS in shoppingPipeline.ts, after
+ * which it answers 'partial'), and a session refresh can take up to 10 s before the call
+ * even leaves, so the client must wait longer than the server (pinned by a test).
+ */
+export const SHOPPING_CLIENT_TIMEOUT_MS = 25_000;
 
 export interface ShoppingSearchParams {
     /** From buildShoppingRequest(). Carries every constraint that is enforced. */
@@ -222,6 +227,17 @@ function withAffiliate(o: ShoppingOfferV1): ShoppingOfferV1 {
     } catch {
         return o;
     }
+}
+
+/**
+ * The one URL an offer tap may open: its affiliate link when it has a valid one, else the
+ * retailer URL, and only ever https to a public host. Null = nothing safe to open (the caller
+ * does nothing rather than hand the system browser an unvalidated address).
+ */
+export function offerTargetUrl(offer: { url?: unknown; affiliateUrl?: unknown }): string | null {
+    if (isSafeRetailerUrl(offer.affiliateUrl)) return offer.affiliateUrl;
+    if (isSafeRetailerUrl(offer.url)) return offer.url;
+    return null;
 }
 
 const IMPACT_RANK = { safe: 0, tight: 1, unknown: 2, save_first: 3 } as const;

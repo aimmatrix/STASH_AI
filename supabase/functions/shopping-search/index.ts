@@ -18,7 +18,12 @@ import {
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 import { DEFAULT_SHOPPING_GEMINI_MODEL, runShoppingPipeline } from '../_shared/shoppingPipeline.ts';
-import { isSupportedMarket, sanitizeShoppingRequest } from '../_shared/shoppingOffers.ts';
+import {
+    PRO_DAILY_SEARCH_CEILING,
+    isSupportedMarket,
+    isUnmeteredQuota,
+    sanitizeShoppingRequest,
+} from '../_shared/shoppingOffers.ts';
 import {
     SHOPPING_CONTRACT_VERSION,
     type RejectionReason,
@@ -37,10 +42,15 @@ const ALLOWED_ORIGINS = [
 
 /** consume_free_action is key-agnostic (free_action_usage.action is plain text,
  *  no CHECK constraint), so this new key needs no migration. Pro users bypass
- *  the meter inside that RPC, exactly as for every other free-metered action. */
+ *  the meter inside that RPC, as for every other free-metered action. */
 const QUOTA_ACTION = 'shopping_search';
-/** Per user per rolling 24h. One search costs ~$0.005 in Parallel plus Gemini. */
+/** Per user per rolling 24h. One search costs up to ~$0.02 in Parallel plus Gemini. */
 const DAILY_SEARCH_CAP = 15;
+/** consume_free_action skips Pro users entirely, so they get a separate ceiling
+ *  from rate_limit_hit (a text key and a window: no migration). The window is the
+ *  UTC day, not rolling. */
+const PRO_CEILING_BUCKET = 'shopping_search_pro';
+const PRO_CEILING_WINDOW_SECS = 86_400;
 
 const MAX_BODY_BYTES = 8_000;
 
@@ -141,6 +151,19 @@ Deno.serve(async (req: Request) => {
             }
             const quota = Array.isArray(data) ? data[0] : data;
             if (quota && quota.allowed === false) return reply('rate_limited');
+            if (isUnmeteredQuota(quota, DAILY_SEARCH_CAP)) {
+                const ceiling = await ctx.serviceClient.rpc('rate_limit_hit', {
+                    p_bucket: PRO_CEILING_BUCKET,
+                    p_ip: ctx.user.id,
+                    p_limit: PRO_DAILY_SEARCH_CEILING,
+                    p_window_secs: PRO_CEILING_WINDOW_SECS,
+                });
+                if (ceiling.error) {
+                    console.error('[shopping-search] ceiling RPC error (fail-closed)', { message: ceiling.error.message });
+                    return json({ error: 'quota_check_unavailable' }, 503, req);
+                }
+                if (ceiling.data === false) return reply('rate_limited');
+            }
         } catch (e) {
             console.error('[shopping-search] quota consume failed (fail-closed)', {
                 message: e instanceof Error ? e.message : String(e),

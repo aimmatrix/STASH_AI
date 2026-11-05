@@ -5,6 +5,7 @@
 import {
     compareOffers,
     isReadBlockedHost,
+    isUnmeteredQuota,
     looksLikeNonProductUrl,
     majorToMinor,
     normalizeOfferCandidate,
@@ -12,9 +13,12 @@ import {
     pickPagesToVerify,
     priceTextSupports,
     rankOffers,
+    reconcileAvailability,
     sanitizeShoppingRequest,
     selectOffers,
     snippetAppearsIn,
+    stockAndDeliveryLines,
+    stockSignals,
     validateOfferUrl,
     verificationFor,
     type RawOfferCandidate,
@@ -621,5 +625,207 @@ describe('delivery quoted as a range', () => {
 describe('list and trade prices are not shopper prices', () => {
     it.each(['SSP: £39.99', 'RRP £39.99', 'Trade price £39.99', 'Wholesale £39.99'])('"%s" is rejected', (priceText) => {
         expect(normalizeOfferCandidate(cand({ priceText }), req(), NOW)).toEqual({ kind: 'rejected', reason: 'missing_price' });
+    });
+});
+
+describe('stock check over page text', () => {
+    const verdict = (claim: unknown, text: string) => reconcileAvailability(claim, stockSignals(text));
+
+    it.each([
+        ['EE: worded out of stock, leftover button', '## This is out of stock right now\nHow about these instead?\nOut of stock\nSorry, this one’s gone for now.\nAdd to basket', 'out_of_stock'],
+        ['sold out, no positive', '# Kettle\n£14.99\nSold out', 'out_of_stock'],
+        ['currently unavailable', 'This item is currently unavailable', 'out_of_stock'],
+        ['email when back', 'Email me when back in stock', 'out_of_stock'],
+        ['notify when available', 'Notify me when available', 'out_of_stock'],
+        ['pre-order', 'Pre-order now', 'out_of_stock'],
+        ['back-order', 'This item is on back-order', 'out_of_stock'],
+        ['no longer available', 'Sorry, this product is no longer available', 'out_of_stock'],
+        ['Gadcet: label and an in-stock line', '* New Out of stock\nIn Stock – Ready to Dispatch', 'unknown'],
+        ['GAME: bare label and a button', 'Add to bag\nOut of stock', 'unknown'],
+        ['worded negative and worded positive', 'Currently out of stock\nIn stock', 'unknown'],
+        ['nothing on the page', '# Kettle\n£14.99', 'unknown'],
+        ['clean', '# Kettle\nIn stock\nAdd to basket', 'in_stock'],
+        ['button only', '# Kettle\n£14.99\nAdd to basket', 'in_stock'],
+        ['Wilko template', '  In stock for home delivery\n  Unavailable for Click & Collect\n  How pre-order works\n  Click & Collect Unavailable\n  Add to basket', 'in_stock'],
+        ['John Lewis: one option gone', '+ 8-9 years currently unavailable\n+ 9-10 years\nAdd to basket', 'unknown'],
+        ['GAME: a banner for another product', 'GTA VI - Coming Soon - Get ready to play\nAdd to bag', 'in_stock'],
+        ['John Lewis: withdrawn', 'No longer available online', 'out_of_stock'],
+        ['abroad only', 'Unavailable for international delivery\nIn stock', 'in_stock'],
+        ['Scan: notify is about price changes', 'Add To Basket\nGet it Tomorrow In stock\n**Email me** when the availability or price changes', 'in_stock'],
+    ])('%s', (_name, text, want) => {
+        expect(verdict('in_stock', text)).toBe(want);
+    });
+
+    it('a negative in another product\'s section does not count', () => {
+        const page = '# Kettle\nIn stock\nAdd to basket\n## You may also like\nToaster £20 Sold out\n### Related products\nOut of stock';
+        expect(verdict('in_stock', page)).toBe('in_stock');
+        expect(verdict('in_stock', '# Kettle\nAdd to basket\nYou May Also Like\nSold out')).toBe('in_stock');
+    });
+
+    it('sections after the other-products block count again', () => {
+        expect(verdict('in_stock', '# Kettle\n## Related products\nSold out\n## Availability\nCurrently out of stock')).toBe('out_of_stock');
+    });
+
+    it('a positive in another product\'s section does not count either', () => {
+        expect(verdict('in_stock', '# Kettle\n£14.99\n## Customers also bought\nIn stock\nAdd to basket')).toBe('unknown');
+    });
+
+    it('reviews, filters, sizes, store stock and policy text are not stock statements', () => {
+        const page = [
+            '# Kettle', 'In stock', 'Add to basket',
+            'Hide out of stock items', 'Availability: In stock (23) Out of stock (4)', 'Size 9 - Sold out',
+            'Out of stock at Reading store', 'If an item is out of stock we will refund you',
+            '## Customer Reviews', 'It was sold out everywhere else',
+        ].join('\n');
+        expect(verdict('in_stock', page)).toBe('in_stock');
+    });
+
+    it('a crafted page cannot make the scan slow', () => {
+        const t0 = Date.now();
+        stockSignals(`${'['.repeat(30_000)}\n${'x '.repeat(15_000)}`);
+        expect(Date.now() - t0).toBeLessThan(500);
+    });
+
+    it('a mention of stock returning is not a positive', () => {
+        const s = stockSignals('Back in stock soon');
+        expect(s.explicitPositive).toBe(false);
+        expect(s.hardNegative).toBe(true);
+        expect(stockSignals('Check if in stock').explicitPositive).toBe(false);
+    });
+
+    it('link text is read, link targets are not', () => {
+        expect(stockSignals('[View](https://x.co.uk/out-of-stock-items)').softNegative).toBe(false);
+        expect(stockSignals('[Sold out](https://x.co.uk/p/1)').softNegative).toBe(true);
+    });
+
+    it('only ever moves a claim down: the page cannot turn out_of_stock or unknown into in_stock', () => {
+        expect(verdict('out_of_stock', 'In stock\nAdd to basket')).toBe('out_of_stock');
+        expect(verdict('unknown', 'In stock\nAdd to basket')).toBe('unknown');
+        expect(verdict('garbage', 'In stock\nAdd to basket')).toBe('unknown');
+    });
+});
+
+describe('stockAndDeliveryLines', () => {
+    it('adds lines the excerpts missed, skips ones they have, reviews and over-long prose', () => {
+        const full = `# Kettle\nStandard delivery £3.99\nIn stock\n${'delivery '.repeat(40)}\n## Reviews\nDelivery was slow`;
+        expect(stockAndDeliveryLines(full, '# Kettle\nIn stock', 500)).toBe('Standard delivery £3.99');
+    });
+
+    it('respects the size limit', () => {
+        expect(stockAndDeliveryLines('Delivery one\nDelivery two', '', 14)).toBe('Delivery one');
+    });
+});
+
+describe('ranking with unknown stock', () => {
+    it('in stock ranks before unknown, even for a better fit at a lower price', () => {
+        const request = req();
+        const inStock = selectOffers([cand({ url: 'https://www.a.co.uk/p/1', title: 'A kettle', productKey: null, itemPrice: 20, priceText: '£20.00', availability: 'in_stock', variantMatch: 'unknown' })], request, NOW).offers[0];
+        const unknown = selectOffers([cand({ url: 'https://www.b.co.uk/p/1', title: 'B kettle', productKey: null, itemPrice: 10, priceText: '£10.00', availability: 'unknown', variantMatch: 'match', meetsMustHaves: true })], request, NOW).offers[0];
+        expect(rankOffers([unknown, inStock]).map((o) => o.title)).toEqual(['A kettle', 'B kettle']);
+        const picked = selectOffers([
+            cand({ url: 'https://www.b.co.uk/p/1', title: 'B kettle', productKey: null, itemPrice: 10, priceText: '£10.00', availability: 'unknown', variantMatch: 'match', meetsMustHaves: true }),
+            cand({ url: 'https://www.a.co.uk/p/1', title: 'A kettle', productKey: null, itemPrice: 20, priceText: '£20.00', availability: 'in_stock', variantMatch: 'unknown' }),
+        ], request, NOW);
+        expect(picked.offers.map((o) => o.title)).toEqual(['A kettle', 'B kettle']);
+    });
+
+    it('unconfirmed delivery keeps up to two offers, each with its item price in range', () => {
+        const request = req();
+        const noDelivery = { deliveryPrice: null, deliveryText: null };
+        const res = selectOffers([
+            cand({ ...noDelivery, url: 'https://www.a.co.uk/p/1', title: 'A kettle', productKey: null, itemPrice: 20, priceText: '£20.00' }),
+            cand({ ...noDelivery, url: 'https://www.b.co.uk/p/1', title: 'B kettle', productKey: null, itemPrice: 21, priceText: '£21.00' }),
+            cand({ ...noDelivery, url: 'https://www.c.co.uk/p/1', title: 'C kettle', productKey: null, itemPrice: 22, priceText: '£22.00' }),
+            cand({ ...noDelivery, url: 'https://www.d.co.uk/p/1', title: 'D kettle', productKey: null, itemPrice: 900, priceText: '£900.00' }),
+        ], request, NOW);
+        expect(res.unconfirmedDelivery).toHaveLength(2);
+        expect(res.unconfirmedDelivery.every((o) => o.deliveryMinor === null && o.totalMinor === null && !o.totalComplete)).toBe(true);
+        expect(res.unconfirmedDelivery.every((o) => withinBounds(o.itemPriceMinor, request.priceMin, request.priceMax))).toBe(true);
+        expect(res.offers).toEqual([]);
+        expect(res.rejectedCounts.over_max).toBe(1);
+    });
+});
+
+describe('pickPagesToVerify with no printed price', () => {
+    const sources = [
+        { url: 'https://www.small.co.uk/p/kettle', text: 'A kettle' },
+        { url: 'https://www.other.co.uk/p/kettle', text: 'Kettle now £14.99' },
+        { url: 'https://www.dear.co.uk/p/kettle', text: 'Kettle now £900.00' },
+    ];
+
+    it('keeps an unpriced product result, after priced ones', () => {
+        const picked = pickPagesToVerify([
+            { sourceIndex: 0, looksLikeProductPage: true, price: null, currency: null, priceText: null },
+            { sourceIndex: 1, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' },
+        ], sources, req(), 5);
+        expect(picked).toEqual([1, 0]);
+    });
+
+    it('still drops a printed price over the cap, a quote not in the excerpt, and non-product results', () => {
+        expect(pickPagesToVerify([
+            { sourceIndex: 2, looksLikeProductPage: true, price: 900, currency: 'GBP', priceText: '£900.00' },
+            { sourceIndex: 1, looksLikeProductPage: true, price: 9.99, currency: 'GBP', priceText: '£9.99' },
+            { sourceIndex: 0, looksLikeProductPage: false, price: null, currency: null, priceText: null },
+        ], sources, req(), 5)).toEqual([]);
+    });
+
+    it('reads retailers known to answer before unknown ones, and known-slow ones last', () => {
+        const list = [
+            { url: 'https://www.very.co.uk/kettle/1600000.prd', text: 'Kettle £14.99' },
+            { url: 'https://www.tiny.co.uk/p/kettle', text: 'Kettle £14.99' },
+            { url: 'https://www.diy.com/departments/kettle/1_BQ.prd', text: 'Kettle £14.99' },
+        ];
+        const cands = list.map((_, i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' }));
+        expect(pickPagesToVerify(cands, list, req(), 5)).toEqual([2, 1, 0]);
+    });
+
+    it('reads a result whose excerpt already says out of stock after the others', () => {
+        const list = [
+            { url: 'https://www.a.co.uk/p/kettle', text: 'Kettle £14.99. This item is currently out of stock' },
+            { url: 'https://www.b.co.uk/p/kettle', text: 'Kettle £14.99' },
+        ];
+        const cands = list.map((_, i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' }));
+        expect(pickPagesToVerify(cands, list, req(), 5)).toEqual([1, 0]);
+    });
+});
+
+describe('product URLs on big retailers', () => {
+    it.each([
+        ['https://www.decathlon.co.uk/vc/mens-waterproof-jackets', true],
+        ['https://www.decathlon.co.uk/men/winter-coats', true],
+        ['https://www.decathlon.co.uk/p/mp/leak-proof-1-litre-water-bottle/_/R-p-1234', false],
+        ['https://www.johnlewis.com/browse/electricals/kettles/_/N-a8f', true],
+        ['https://www.johnlewis.com/smeg-klf03-kettle/p3310302', false],
+        ['https://www.screwfix.com/c/electrical-lighting/batteries/cat830704', true],
+        ['https://www.screwfix.com/p/duracell-plus-aa-20-pack/888AG', false],
+        ['https://www.argos.co.uk/sd/hdmi-cable', true],
+        ['https://www.argos.co.uk/product/3422269', false],
+        ['https://www.diy.com/departments/judge-air-fryer-4l/5051896028789_BQ.prd', false],
+        ['https://www.ebay.co.uk/itm/123456', false],
+        ['https://www.ebay.co.uk/b/Kettles/20667/bn_1', true],
+        ['https://business.currys.co.uk/catalogue/domestic-appliances/kettle', true],
+    ])('%s', (url, nonProduct) => {
+        expect(looksLikeNonProductUrl(url)).toBe(nonProduct);
+    });
+});
+
+describe('prices before VAT', () => {
+    it.each(['£2.90 ex VAT', '£2.90 excl. VAT', '£2.90 + VAT', '£2.90 excluding VAT'])('%s is not a shopper price', (priceText) => {
+        const res = normalizeOfferCandidate(cand({ itemPrice: 2.9, priceText }), req(), NOW);
+        expect(res).toEqual({ kind: 'rejected', reason: 'missing_price' });
+    });
+
+    it('a price including VAT is fine', () => {
+        const res = normalizeOfferCandidate(cand({ itemPrice: 2.9, priceText: '£2.90 inc VAT' }), req(), NOW);
+        expect(res.kind).toBe('accepted');
+    });
+});
+
+describe('isUnmeteredQuota', () => {
+    it('spots the Pro answer from consume_free_action and nothing else', () => {
+        expect(isUnmeteredQuota({ allowed: true, used: 0, cap: 2147483647 }, 15)).toBe(true);
+        expect(isUnmeteredQuota({ allowed: true, used: 3, cap: 15 }, 15)).toBe(false);
+        expect(isUnmeteredQuota(null, 15)).toBe(false);
+        expect(isUnmeteredQuota({}, 15)).toBe(false);
     });
 });

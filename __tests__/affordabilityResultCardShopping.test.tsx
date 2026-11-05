@@ -186,6 +186,51 @@ describe('after the search starts', () => {
     });
 });
 
+describe('every status has a next step or says why there is none', () => {
+    const open = (status: ShoppingCardState['status'], props: Record<string, unknown> = {}) =>
+        setup(result(), {
+            onFindOptions: jest.fn(), onRefineSearch: jest.fn(), onRetrySearch: jest.fn(),
+            shopping: state({ status, offers: [] }), ...props,
+        });
+
+    it('disabled: a plain line and no button (nothing that does nothing)', () => {
+        const ui = open('disabled');
+        expect(ui.getByText("Shop search isn't available right now.")).toBeTruthy();
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+        expect(ui.queryByText('Refine search')).toBeNull();
+        expect(ui.queryByText('Try again')).toBeNull();
+    });
+
+    it('unsupported_market: a plain line and no button', () => {
+        const ui = open('unsupported_market');
+        expect(ui.getByText("Shop search isn't available in your country yet.")).toBeTruthy();
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+        expect(ui.queryByText('Refine search')).toBeNull();
+    });
+
+    it('offline: says so, offers Try again, and the verdict stays usable', () => {
+        const onRetrySearch = jest.fn();
+        const ui = open('offline', { onRetrySearch });
+        expect(ui.getByText("You're offline. Connect to search shops.")).toBeTruthy();
+        expect(ui.getByLabelText(/^Log /)).toBeTruthy();
+        fireEvent.press(ui.getByText('Try again'));
+        expect(onRetrySearch).toHaveBeenCalledTimes(1);
+    });
+
+    it('rate_limited: a plain line, no dead button', () => {
+        const ui = open('rate_limited');
+        expect(ui.getByText("You've used today's shop searches. Try again tomorrow.")).toBeTruthy();
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+        expect(ui.queryByText('Try again')).toBeNull();
+    });
+
+    it('with no onFindOptions (switched off for the session) a stale state still renders nothing', () => {
+        const ui = setup(result(), { shopping: state({ status: 'disabled', offers: [] }) });
+        expect(ui.queryByText("Shop search isn't available right now.")).toBeNull();
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+    });
+});
+
 describe('translations', () => {
     it('"Find options" and "Find cheaper options" are in the offers module and translated in all seven languages', () => {
         expect(PRODUCT_OFFERS_UI_STRINGS).toEqual(expect.arrayContaining(['Find options', 'Find cheaper options']));

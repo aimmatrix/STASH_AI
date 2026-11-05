@@ -65,12 +65,41 @@ import {
 import type { ConditionPreference, PriceBound } from './shoppingContract.ts';
 
 export const PARALLEL_BASE_URL = 'https://api.parallel.ai';
-/** Live eval 2026-11-05: 10 results left too few priced, in-range product pages
- *  for cheap caps; 20 helped most but costs prompt tokens, so 15. */
-export const MAX_SEARCH_RESULTS = 15;
+/** Results per search call. `fast` mode is $0.001 for the first 10 results and
+ *  $0.001 for EACH result after that, so three 10-result calls with different
+ *  scopes ($0.003) find more, and cost less, than one 15-result call ($0.006). */
+export const MAX_SEARCH_RESULTS = 10;
 export const MAX_EXTRACT_URLS = 4;
 /** Documented minimum for fetch_policy.max_age_seconds is 600 (10 minutes). */
 export const EXTRACT_MAX_AGE_SECONDS = 600;
+
+/** Whole-page text kept for the deterministic stock check. Excerpts are chosen by
+ *  relevance to the objective, so they can leave out the one line that says a
+ *  product is out of stock. Same price per URL; never sent to Gemini whole. */
+export const EXTRACT_FULL_CONTENT_CHARS = 30000;
+
+/**
+ * Where a search looks. 'open' is the whole web. The other two are restricted to
+ * major UK retailers: the open web's top 10 is mostly small shops (live eval
+ * 2026-11-05), and this is what brings Currys, B&Q, Decathlon and friends in.
+ * The split keeps one big catalogue from taking all ten results. Chosen by whether
+ * Extract can really read them (see the eval doc), so eBay, Argos and Amazon are
+ * not here. Public retailer names, not user data: nothing about the user is added.
+ */
+export type SearchScope = 'open' | 'retail_tech_home' | 'retail_general';
+
+export const RETAILER_DOMAINS: Readonly<Record<Exclude<SearchScope, 'open'>, readonly string[]>> = {
+    retail_tech_home: [
+        'box.co.uk', 'scan.co.uk', 'overclockers.co.uk', 'laptopsdirect.co.uk', 'appliancesdirect.co.uk',
+        'ebuyer.com', 'game.co.uk', 'mobilephonesdirect.co.uk', 'currys.co.uk', 'johnlewis.com', 'ao.com',
+        'robertdyas.co.uk',
+    ],
+    retail_general: [
+        'diy.com', 'wickes.co.uk', 'toolstation.com', 'bmstores.co.uk', 'wayfair.co.uk', 'dunelm.com',
+        'decathlon.co.uk', 'halfords.com', 'matalan.co.uk', 'mountainwarehouse.com', 'groceries.morrisons.com',
+        'superdrug.com', 'boots.com', 'wilko.com', 'sportsdirect.com',
+    ],
+};
 
 const MAX_EXCERPTS_PER_RESULT = 6;
 /** Search excerpts are short snippets (~1.3k chars live). */
@@ -159,10 +188,14 @@ export interface ParallelSearchPayload {
     objective: string;
     mode: 'fast';
     max_chars_total: number;
-    advanced_settings: { location?: string; max_results: number };
+    advanced_settings: {
+        location?: string;
+        max_results: number;
+        source_policy?: { include_domains: string[] };
+    };
 }
 
-export function buildSearchPayload(input: ParallelQueryInput): ParallelSearchPayload {
+export function buildSearchPayload(input: ParallelQueryInput, scope: SearchScope = 'open'): ParallelSearchPayload {
     const i = cleanInput(input);
     const must = i.mustHaves.join(' ');
     const base = `${i.query} ${must}`.trim();
@@ -184,6 +217,7 @@ export function buildSearchPayload(input: ParallelQueryInput): ParallelSearchPay
     // Documented: lowercase ISO 3166-1 alpha-2 ("gb", not "uk"). Geo-targeting
     // is a hint, not proof of local pricing; offers are validated independently.
     if (i.country) advanced.location = i.country.toLowerCase();
+    if (scope !== 'open') advanced.source_policy = { include_domains: [...RETAILER_DOMAINS[scope]] };
 
     return {
         search_queries: queries,
@@ -201,6 +235,7 @@ export interface ParallelExtractPayload {
     advanced_settings: {
         fetch_policy: { max_age_seconds: number; disable_cache_fallback: boolean; timeout_seconds: number };
         excerpt_settings: { max_chars_per_result: number };
+        full_content: { max_chars_per_result: number };
     };
 }
 
@@ -222,7 +257,9 @@ export function buildExtractPayload(
         urls: safe,
         objective:
             `Read this product page for "${i.query}". Report the exact product name and variant, the item price and currency, ` +
-            'the delivery cost and conditions, stock availability, whether it is new/refurbished/used, and any mandatory fees.',
+            'whether it is new/refurbished/used, and any mandatory fees. Quote the page\'s exact words for stock ' +
+            '(in stock, out of stock, sold out, unavailable, notify me, pre-order, add to basket) and for delivery ' +
+            '(the standard delivery charge, free delivery and any minimum spend).',
         max_chars_total: 12000,
         advanced_settings: {
             fetch_policy: {
@@ -234,6 +271,7 @@ export function buildExtractPayload(
                 timeout_seconds: Math.max(1, Math.min(60, Math.round(timeoutSeconds))),
             },
             excerpt_settings: { max_chars_per_result: EXTRACT_EXCERPT_CHARS },
+            full_content: { max_chars_per_result: EXTRACT_FULL_CONTENT_CHARS },
         },
     };
 }
@@ -337,6 +375,8 @@ export interface ParallelPage {
     excerpts: string[];
     /** Provider-reported full timestamp for when the content was read, if any. */
     sourceObservedAt: string | null;
+    /** Whole page as markdown when asked for (Extract only). Untrusted, like excerpts. */
+    fullContent: string | null;
 }
 
 export interface ParallelExtractFailure {
@@ -368,6 +408,9 @@ function parsePages(raw: unknown, maxExcerptChars: number): ParallelPage[] {
             publishDate: typeof r.publish_date === 'string' ? r.publish_date : null,
             excerpts,
             sourceObservedAt: parseProviderTimestamp(r.acquired_at),
+            fullContent: typeof r.full_content === 'string' && r.full_content
+                ? r.full_content.slice(0, EXTRACT_FULL_CONTENT_CHARS)
+                : null,
         });
     }
     return pages;
@@ -375,12 +418,17 @@ function parsePages(raw: unknown, maxExcerptChars: number): ParallelPage[] {
 
 // ── Public calls ─────────────────────────────────────────────────────────────
 
+export interface SearchCallOptions extends CallOptions {
+    /** Default 'open' (the whole web). */
+    scope?: SearchScope;
+}
+
 export async function parallelSearch(
     opts: ParallelClientOptions,
     input: ParallelQueryInput,
-    call: CallOptions,
+    call: SearchCallOptions,
 ): Promise<ParallelPage[]> {
-    const payload = buildSearchPayload(input);
+    const payload = buildSearchPayload(input, call.scope ?? 'open');
     if (!payload.search_queries.length || !sanitizeFreeText(input.query, MAX_QUERY_CHARS)) throw new ParallelError('bad_request');
     const raw = await postJson(opts, '/v1/search', payload, call);
     return parsePages(raw, MAX_SEARCH_EXCERPT_CHARS).slice(0, MAX_SEARCH_RESULTS);

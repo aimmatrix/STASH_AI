@@ -23,10 +23,17 @@
 //
 // ── Flow ─────────────────────────────────────────────────────────────────────
 //
-//   Parallel /v1/search → Gemini pass 1 over search excerpts (index + quoted
-//   price snippet) → pickPagesToVerify (≤6) → per page, IN PARALLEL: Parallel
-//   /v1/extract (fresh fetch, no cache fallback unless opted in) → Gemini pass 2
-//   over that page's excerpts → selectOffers.
+//   Parallel /v1/search ×3 at once (open web + two lists of major UK retailers;
+//   the open web alone is mostly small shops) → drop URLs that cannot be product
+//   pages or cannot be read → Gemini pass 1 over search excerpts (index + price
+//   snippet if one is printed) → pickPagesToVerify (reading order, ≤10) → a pool
+//   of up to 6 pages at a time: Parallel /v1/extract (fresh fetch, no cache
+//   fallback unless opted in) → Gemini pass 2 over that page → stock re-checked
+//   by code against the whole page → selectOffers.
+//
+//   A result with no price in its excerpt may be read, and a page that fails or
+//   is out of stock frees its slot for the next one. Neither weakens anything:
+//   the only price ever shown is one proven on the page that was read.
 //
 //   Hosts on READ_BLOCKED_HOSTS are never picked (their pages cannot be read).
 //   A page that times out or errors is dropped. OPTIONAL (deps.useSearchExcerpts,
@@ -35,7 +42,8 @@
 //   spot-check showed it produces wrong prices and stock (see the eval doc).
 //
 //   Once one complete in-range offer exists, stragglers get GRACE_AFTER_FIRST_MS
-//   more; then the response goes out as 'partial'.
+//   more, but not past SOFT_RESPONSE_MS; then the response goes out as 'partial'.
+//   With only delivery-unconfirmed offers it goes out by UNCONFIRMED_RESPONSE_MS.
 //
 // Per-page pipelines mean the overall deadline returns whatever has already
 // been verified as status 'partial', rather than all-or-nothing.
@@ -59,14 +67,19 @@ import {
     parallelSearch,
     type ParallelPage,
     type ParallelQueryInput,
+    type SearchScope,
 } from './parallelClient.ts';
 import {
     isReadBlockedHost,
+    looksLikeNonProductUrl,
     normalizeOfferCandidate,
     pickPagesToVerify,
+    reconcileAvailability,
     sanitizeFreeText,
     selectOffers,
     snippetAppearsIn,
+    stockAndDeliveryLines,
+    stockSignals,
     type RawOfferCandidate,
     type SearchStageCandidate,
 } from './shoppingOffers.ts';
@@ -81,10 +94,10 @@ import type {
 export const OVERALL_DEADLINE_MS = 15_000;
 export const SEARCH_TIMEOUT_MS = 5_000;
 export const PASS1_TIMEOUT_MS = 4_000;
-/** Longest a single page read may take. 7 s timed out on slow shops (live eval:
- *  most unreadable pages were Parallel giving up at 6 s); the real cap is the
- *  overall deadline minus the pass-2 reserve below. */
-export const EXTRACT_TIMEOUT_MS = 10_000;
+/** Longest a single page read may take. Reads that work almost all finish by 8 s, and Parallel is told one second less
+ *  (live, 2026-11-05: Dunelm 7 s, John Lewis 8 s), and a hung read holds a slot
+ *  another page could use. The real cap is the deadline minus the pass-2 reserve. */
+export const EXTRACT_TIMEOUT_MS = 9_000;
 export const PASS2_TIMEOUT_MS = 4_000;
 /** Time kept back after a read so Gemini pass 2 can still run. */
 export const PASS2_RESERVE_MS = 2_500;
@@ -92,16 +105,35 @@ export const PASS2_RESERVE_MS = 2_500;
 export const MIN_STAGE_MS = 1_200;
 /** After the first complete in-range offer, how long stragglers may still land. */
 export const GRACE_AFTER_FIRST_MS = 2_500;
-/** Pages read (or excerpt-checked) per search. Each costs ~$0.001 of Parallel. */
+/** With a complete offer in hand the response goes out by here. Soft: an offer
+ *  landing later still gets MIN_GRACE_MS. */
+export const SOFT_RESPONSE_MS = 8_000;
+export const MIN_GRACE_MS = 300;
+/** With only delivery-unconfirmed offers in hand, stop waiting for better here. */
+export const UNCONFIRMED_RESPONSE_MS = 10_000;
+/** Pages being read at once. */
 export const MAX_PAGES_TO_VERIFY = 6;
+/** A read still going after this frees its slot and keeps running. Live, 70% of the
+ *  reads that work are back in 3 s, and the ones that fail hang for the full limit. */
+export const SLOT_RELEASE_MS = 3_500;
+/** Pages read per search in all. Each costs $0.001 of Parallel plus about $0.001 of Gemini. */
+export const MAX_PAGES_TO_READ = 10;
+/** Complete offers that are enough: no further pages are started. */
+export const ENOUGH_COMPLETE_OFFERS = 2;
+/** A new read needs this long before the deadline to be worth its cost. */
+export const MIN_READ_START_MS = 5_000;
+/** Where each search looks. All run at once, so this adds cost ($0.001 each), not time. */
+export const SEARCH_SCOPES: readonly SearchScope[] = ['open', 'retail_tech_home', 'retail_general'];
 
 /** Cheapest model that matched the larger one's accuracy in the 2026-11-05 live
  *  eval ($0.25 in / $1.50 out per 1M tokens). SHOPPING_GEMINI_MODEL overrides. */
 export const DEFAULT_SHOPPING_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
-const MAX_SOURCES_FOR_MODEL = 15;
-const MAX_SOURCE_CHARS = 1_500;
+const MAX_SOURCES_FOR_MODEL = 24;
+const MAX_SOURCE_CHARS = 1_000;
 const MAX_PAGE_CHARS = 6_000;
+/** Stock and delivery lines from the whole page that the excerpts left out. */
+const MAX_EXTRA_LINES_CHARS = 1_500;
 
 // ── Dependencies and result ──────────────────────────────────────────────────
 
@@ -125,6 +157,8 @@ export interface ShoppingPipelineDeps {
     allowCachedPages?: boolean;
     /** Override the post-first-offer grace window (tests). */
     graceMs?: number;
+    /** Override how long a slow read holds its slot (tests). */
+    slotReleaseMs?: number;
     /**
      * Use a result's SEARCH EXCERPT as evidence when its page cannot be read or
      * is on the blocked list. Default false: the 2026-11-05 live spot-check found
@@ -136,7 +170,11 @@ export interface ShoppingPipelineDeps {
 }
 
 export type PipelineTraceEvent =
-    | { stage: 'search'; ok: boolean; ms: number; results?: number; errorKind?: string }
+    | {
+        stage: 'search'; ok: boolean; ms: number;
+        /** Sources kept for the model. `found` = before dropping unreadable / non-product URLs. */
+        results?: number; found?: number; failedScopes?: number; errorKind?: string;
+    }
     | { stage: 'pass1'; ok: boolean; ms: number; candidates?: number; picked?: number; error?: string }
     | {
         stage: 'page';
@@ -148,6 +186,8 @@ export type PipelineTraceEvent =
         source?: 'page' | 'search_excerpt';
         /** Why the page read failed, when the excerpt was used instead. */
         readFailure?: string;
+        /** Set when the code's stock check overruled the model, e.g. 'in_stock>unknown'. */
+        stockChange?: string;
         extractMs?: number;
         pass2Ms?: number;
         doneAtMs: number;
@@ -183,11 +223,11 @@ export const PASS1_SCHEMA = {
                 properties: {
                     sourceIndex: { type: 'INTEGER' },
                     looksLikeProductPage: { type: 'BOOLEAN' },
-                    price: { type: 'NUMBER' },
-                    currency: { type: 'STRING' },
-                    priceText: { type: 'STRING' },
+                    price: nullable({ type: 'NUMBER' }),
+                    currency: nullable({ type: 'STRING' }),
+                    priceText: nullable({ type: 'STRING' }),
                 },
-                required: ['sourceIndex', 'looksLikeProductPage', 'price', 'currency', 'priceText'],
+                required: ['sourceIndex', 'looksLikeProductPage'],
                 propertyOrdering: ['sourceIndex', 'looksLikeProductPage', 'price', 'currency', 'priceText'],
             },
         },
@@ -243,11 +283,12 @@ const COMMON_RULES = [
 
 export const PASS1_INSTRUCTION = [
     COMMON_RULES,
-    'Task: the data is a numbered list of search results ([SOURCE n]). For each result that shows an item price',
-    'for ONE specific product that could match the wanted item, return sourceIndex (the n shown), price,',
-    'currency (ISO code of the symbol printed), priceText (verbatim quote that contains the price),',
-    'and looksLikeProductPage (true only for a single retailer product/listing page; false for reviews,',
-    'news, comparison, category or search pages). Skip results with no printed price. Return at most 10.',
+    'Task: the data is a numbered list of search results ([SOURCE n]). For each result about ONE specific product',
+    'that could match the wanted item, return sourceIndex (the n shown) and looksLikeProductPage (true only for a',
+    'single retailer product/listing page; false for reviews, news, comparison, category or search pages).',
+    'If that product\'s item price is printed, also return price, currency (ISO code of the symbol printed) and',
+    'priceText (verbatim quote that contains the price); if no price is printed, use null for all three.',
+    'Skip results for a different kind of product. Return at most 14, best matches first.',
 ].join(' ');
 
 export const PASS2_INSTRUCTION = [
@@ -265,6 +306,7 @@ export const PASS2_INSTRUCTION = [
     'availability: "in_stock" only if the page plainly says this item is in stock or can be added to the basket now;',
     '"out_of_stock" for out of stock, sold out, unavailable, pre-order, back-order or "email when back in stock";',
     '"unknown" if the page says neither or gives both. deliveryPrice must be one fixed amount, not "from £X" or "up to £X".',
+    'If the page shows prices with and without VAT, itemPrice is the price including VAT.',
 ].join(' ');
 
 function wantedBlock(req: ShoppingRequestV1): string {
@@ -368,10 +410,10 @@ async function passOne(
     const out = asRecord(await geminiJson({
         apiKey: deps.geminiKey, model: deps.geminiModel, fetchImpl: deps.fetchImpl,
         system: PASS1_INSTRUCTION, prompt, schema: PASS1_SCHEMA,
-        timeoutMs, maxOutputTokens: 1500, signal,
+        timeoutMs, maxOutputTokens: 2000, signal,
     }));
     const list = Array.isArray(out?.candidates) ? (out!.candidates as unknown[]) : [];
-    return list.slice(0, 12).map((c) => asRecord(c) ?? {}) as SearchStageCandidate[];
+    return list.slice(0, 16).map((c) => asRecord(c) ?? {}) as SearchStageCandidate[];
 }
 
 interface PageTimings {
@@ -379,6 +421,7 @@ interface PageTimings {
     pass2Ms?: number;
     source?: 'page' | 'search_excerpt';
     readFailure?: string;
+    stockChange?: string;
 }
 
 /** A page that Parallel answered for but returned no text (or reported as an error). */
@@ -418,6 +461,7 @@ async function verifyPage(
 
     let title = src.title;
     let rawText = '';
+    let fullText = '';
     let observedAt: string | null = null;
     let fromExcerpt = false;
 
@@ -447,6 +491,7 @@ async function verifyPage(
                 throw new UnreadablePage(f ? `${f.errorType}${f.httpStatus ? ` ${f.httpStatus}` : ''}` : 'empty');
             }
             rawText = page.excerpts.join('\n');
+            fullText = page.fullContent ?? '';
             title = page.title ?? title;
             observedAt = page.sourceObservedAt;
         } catch (e) {
@@ -462,12 +507,23 @@ async function verifyPage(
         if (!rawText.trim()) throw new UnreadablePage(timings.readFailure ?? 'no_excerpt');
     }
     timings.source = fromExcerpt ? 'search_excerpt' : 'page';
-    const pageText = rawText.slice(0, MAX_PAGE_CHARS);
+    // Stock is checked against the WHOLE page: excerpts can leave out the one line
+    // that matters, and a model's "in stock" is not enough on its own.
+    const stock = stockSignals(fullText || rawText);
+    if (reconcileAvailability('in_stock', stock) === 'out_of_stock') {
+        // Rejected whatever the model says, so do not pay for it to read the page.
+        timings.stockChange = 'no_model>out_of_stock';
+        return { provider: 'parallel', url, title, condition: 'new', isProductPage: true, availability: 'out_of_stock' };
+    }
+
+    const excerptText = rawText.slice(0, MAX_PAGE_CHARS);
+    const extraLines = fullText ? stockAndDeliveryLines(fullText, excerptText, MAX_EXTRA_LINES_CHARS) : '';
+    const pageText = extraLines ? `${excerptText}\n${extraLines}` : excerptText;
 
     if (budget(PASS2_TIMEOUT_MS) < MIN_STAGE_MS) throw new Error('no_time');
     const prompt =
         `${wantedBlock(req)}\n\n<data id="${nonce}">\n[SOURCE ${sourceIndex}] ${neutralize(title ?? '', 160)}\n` +
-        `${neutralize(pageText, MAX_PAGE_CHARS)}\n</data>`;
+        `${neutralize(pageText, MAX_PAGE_CHARS + MAX_EXTRA_LINES_CHARS + 1)}\n</data>`;
     const t = now();
     const out = asRecord(await geminiJson({
         apiKey: deps.geminiKey, model: deps.geminiModel, fetchImpl: deps.fetchImpl,
@@ -486,6 +542,9 @@ async function verifyPage(
         return text && snippetAppearsIn(text, pageText) ? text : '';
     };
 
+    const availability = reconcileAvailability(o.availability, stock);
+    if (availability !== o.availability) timings.stockChange = `${String(o.availability)}>${availability}`;
+
     return {
         provider: 'parallel',
         url,
@@ -500,7 +559,7 @@ async function verifyPage(
         deliveryText: quoted(o.deliveryText),
         feesPrice: o.feesPrice,
         feesIncomplete: o.feesIncomplete,
-        availability: o.availability,
+        availability,
         isProductPage: o.isProductPage,
         variantMatch: o.variantMatch,
         meetsMustHaves: o.meetsMustHaves,
@@ -567,13 +626,15 @@ export async function runShoppingPipeline(
     };
 
     try {
-        // 1. Parallel search
+        // 1. Parallel search, every scope at once. One scope failing costs recall,
+        // not the search; all of them failing is an error.
         let t = now();
-        let pages: ParallelPage[];
-        try {
-            pages = await parallelSearch(parallel, queryInput, { timeoutMs: budget(SEARCH_TIMEOUT_MS), signal: abort.signal });
-        } catch (e) {
-            timings.searchMs = now() - t;
+        const settled = await Promise.allSettled(SEARCH_SCOPES.map((scope) =>
+            parallelSearch(parallel, queryInput, { timeoutMs: budget(SEARCH_TIMEOUT_MS), signal: abort.signal, scope })));
+        timings.searchMs = now() - t;
+        const answered = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+        if (answered.length === 0) {
+            const e = (settled[0] as PromiseRejectedResult).reason;
             trace({ stage: 'search', ok: false, ms: timings.searchMs, errorKind: e instanceof ParallelError ? e.kind : 'unknown' });
             return finish('error', undefined, {
                 stage: 'search',
@@ -581,10 +642,23 @@ export async function runShoppingPipeline(
                 status: e instanceof ParallelError ? e.status : null,
             });
         }
-        timings.searchMs = now() - t;
+        // Round-robin, so one scope cannot fill the model's list, then drop what can
+        // never become an offer before paying for the model to look at it.
+        const seen = new Set<string>();
+        const pages: ParallelPage[] = [];
+        for (let i = 0; answered.some((list) => i < list.length); i++) {
+            for (const list of answered) {
+                const page = list[i];
+                if (!page || seen.has(page.url)) continue;
+                seen.add(page.url);
+                if (looksLikeNonProductUrl(page.url)) continue;
+                if (deps.useSearchExcerpts !== true && isReadBlockedHost(page.url)) continue;
+                pages.push(page);
+            }
+        }
         const sources = pages.slice(0, MAX_SOURCES_FOR_MODEL).map(toSource);
         counts.sources = sources.length;
-        trace({ stage: 'search', ok: true, ms: timings.searchMs, results: sources.length });
+        trace({ stage: 'search', ok: true, ms: timings.searchMs, results: sources.length, found: seen.size, failedScopes: settled.length - answered.length });
         if (sources.length === 0) return finish('empty');
 
         // 2. Gemini pass 1: which results show a priced product page?
@@ -604,29 +678,56 @@ export async function runShoppingPipeline(
         counts.candidates = stageOne.length;
 
         const picked = pickPagesToVerify(
-            stageOne, sources, request, MAX_PAGES_TO_VERIFY,
+            stageOne, sources, request, MAX_PAGES_TO_READ,
             deps.useSearchExcerpts === true ? undefined : isReadBlockedHost,
         );
         counts.picked = picked.length;
         trace({ stage: 'pass1', ok: true, ms: timings.pass1Ms, candidates: stageOne.length, picked: picked.length });
         if (picked.length === 0) return finish('empty');
 
-        // 3. Per page, in parallel: fresh extract → Gemini pass 2.
+        // 3. A pool of readers: fresh extract → Gemini pass 2, per page. A page that
+        // fails or is out of stock frees its slot for the next candidate.
         t = now();
         const verified: RawOfferCandidate[] = [];
+        const queue = [...picked];
+        let started = 0;
         let finished = 0;
-        let onFirstComplete: () => void = () => {};
-        let graceTimer: ReturnType<typeof setTimeout> | undefined;
-        const graced = new Promise<void>((resolve) => {
-            onFirstComplete = () => {
-                if (!graceTimer) graceTimer = setTimeout(resolve, deps.graceMs ?? GRACE_AFTER_FIRST_MS);
-            };
-        });
-        const work = picked.map(async (idx) => {
+        let completeOffers = 0;
+        let respondAt = Infinity;
+        let respond: () => void = () => {};
+        let responseTimer: ReturnType<typeof setTimeout> | undefined;
+        const responded = new Promise<void>((resolve) => { respond = resolve; });
+        /** Bring the response forward to `at`, never back. */
+        const respondBy = (at: number) => {
+            if (at >= respondAt) return;
+            respondAt = at;
+            if (responseTimer) clearTimeout(responseTimer);
+            responseTimer = setTimeout(respond, Math.max(0, at - now()));
+        };
+        const onAccepted = (complete: boolean) => {
+            if (!complete) {
+                respondBy(Math.max(now() + MIN_GRACE_MS, startedAt + UNCONFIRMED_RESPONSE_MS));
+                return;
+            }
+            completeOffers++;
+            if (timings.firstAcceptedMs === undefined) timings.firstAcceptedMs = now() - startedAt;
+            const grace = deps.graceMs ?? Math.max(
+                MIN_GRACE_MS,
+                Math.min(GRACE_AFTER_FIRST_MS, startedAt + SOFT_RESPONSE_MS - now()),
+            );
+            respondBy(now() + grace);
+        };
+        // The first batch always starts; the time check is for refills, which are
+        // only worth paying for if they can still finish.
+        const stopStarting = () =>
+            abort.signal.aborted || completeOffers >= ENOUGH_COMPLETE_OFFERS ||
+            (started >= MAX_PAGES_TO_VERIFY && deadlineAt - now() < MIN_READ_START_MS);
+        const readPage = async (idx: number) => {
             const pt: PageTimings = {};
             const host = hostOfUrl(sources[idx].url);
             const detail = () => ({
-                source: pt.source, readFailure: pt.readFailure, extractMs: pt.extractMs, pass2Ms: pt.pass2Ms,
+                source: pt.source, readFailure: pt.readFailure, stockChange: pt.stockChange,
+                extractMs: pt.extractMs, pass2Ms: pt.pass2Ms,
             });
             try {
                 const cand = await verifyPage(
@@ -638,10 +739,7 @@ export async function runShoppingPipeline(
                 if (cand) {
                     verified.push(cand);
                     const n = normalizeOfferCandidate(cand, request, new Date(now()).toISOString());
-                    if (n.kind === 'accepted' && n.draft.offer.totalComplete) {
-                        if (timings.firstAcceptedMs === undefined) timings.firstAcceptedMs = now() - startedAt;
-                        onFirstComplete();
-                    }
+                    if (n.kind === 'accepted') onAccepted(n.draft.offer.totalComplete);
                     trace({
                         stage: 'page', index: idx, host, outcome: 'offer',
                         reason: n.kind === 'rejected' ? n.reason : undefined, ...detail(), doneAtMs: now() - startedAt,
@@ -659,21 +757,38 @@ export async function runShoppingPipeline(
             } finally {
                 finished++;
             }
-        });
+        };
+        const inFlight: Promise<void>[] = [];
+        const reader = async () => {
+            while (queue.length > 0 && !stopStarting()) {
+                const idx = queue.shift()!;
+                started++;
+                const read = readPage(idx);
+                inFlight.push(read);
+                let slotTimer: ReturnType<typeof setTimeout> | undefined;
+                await Promise.race([
+                    read,
+                    new Promise<void>((resolve) => { slotTimer = setTimeout(resolve, deps.slotReleaseMs ?? SLOT_RELEASE_MS); }),
+                ]);
+                clearTimeout(slotTimer);
+            }
+        };
+        const readers = Array.from({ length: Math.min(MAX_PAGES_TO_VERIFY, picked.length) }, reader);
+        const allRead = Promise.allSettled(readers).then(() => Promise.allSettled(inFlight));
         // Belt and braces: the abort signal ends the calls; this guarantees we return.
         let backstop: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
-            Promise.allSettled(work),
-            graced,
+            allRead,
+            responded,
             new Promise<void>((resolve) => { backstop = setTimeout(resolve, Math.max(0, deadlineAt - now()) + 400); }),
         ]);
         if (backstop) clearTimeout(backstop);
-        if (graceTimer) clearTimeout(graceTimer);
+        if (responseTimer) clearTimeout(responseTimer);
         timings.verifyMs = now() - t;
         // A stage timeout and the deadline timer can fire in either order at the
         // very end of the budget: treat "ran out of time" as one condition.
         if (now() >= deadlineAt - 100) deadlineHit = true;
-        const unfinished = finished < picked.length;
+        const unfinished = finished < started;
         // Stragglers are abandoned, not left running in the background.
         if (unfinished) abort.abort();
 

@@ -331,3 +331,54 @@ describe('parallelExtract', () => {
         }
     });
 });
+
+describe('search scopes', () => {
+    const input = {
+        query: 'kettle', mustHaves: [], condition: 'new' as const, priceMin: null,
+        priceMax: { minor: 2500, inclusive: true }, currency: 'GBP', country: 'GB',
+    };
+
+    it('the open scope has no domain limit; retailer scopes list public retailer domains only', () => {
+        expect(buildSearchPayload(input).advanced_settings.source_policy).toBeUndefined();
+        const tech = buildSearchPayload(input, 'retail_tech_home').advanced_settings.source_policy;
+        const general = buildSearchPayload(input, 'retail_general').advanced_settings.source_policy;
+        expect(tech?.include_domains).toContain('johnlewis.com');
+        expect(general?.include_domains).toContain('diy.com');
+        expect(tech?.include_domains.some((d) => general?.include_domains.includes(d))).toBe(false);
+    });
+
+    it('stays within the cheap tier: extra results cost $0.001 each past 10', () => {
+        expect(buildSearchPayload(input).advanced_settings.max_results).toBeLessThanOrEqual(10);
+        expect(buildSearchPayload(input).mode).toBe('fast');
+    });
+});
+
+describe('extract: the whole page, for the stock check', () => {
+    const input = {
+        query: 'kettle', mustHaves: [], condition: 'new' as const, priceMin: null,
+        priceMax: null, currency: 'GBP', country: 'GB',
+    };
+
+    it('asks for full content inside advanced_settings and for the stock and delivery wording', () => {
+        const p = buildExtractPayload(['https://www.a.co.uk/p/1'], input, 7);
+        expect(p.advanced_settings.full_content.max_chars_per_result).toBeGreaterThan(10_000);
+        expect(p).not.toHaveProperty('full_content');
+        expect(p.objective).toMatch(/out of stock/);
+        expect(p.objective).toMatch(/delivery/);
+        expect(p.advanced_settings.fetch_policy.disable_cache_fallback).toBe(true);
+    });
+
+    it('returns it on the page, or null when the provider sends none', async () => {
+        const fetchImpl = (async () => ({
+            ok: true, status: 200,
+            json: async () => ({
+                results: [
+                    { url: 'https://www.a.co.uk/p/1', excerpts: ['x'], full_content: 'whole page' },
+                    { url: 'https://www.a.co.uk/p/2', excerpts: ['y'], full_content: null },
+                ],
+            }),
+        })) as unknown as typeof fetch;
+        const r = await parallelExtract({ apiKey: 'k', fetchImpl }, ['https://www.a.co.uk/p/1'], input, { timeoutMs: 1000 });
+        expect(r.pages.map((p) => p.fullContent)).toEqual(['whole page', null]);
+    });
+});

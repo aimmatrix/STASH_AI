@@ -69,6 +69,8 @@ if (!parallelKey || (!geminiKey && arg('mode', 'both') !== 'parallel')) {
 
 interface Meter {
     parallelSearch: number;
+    /** Results returned per search call: `fast` search costs $0.001 plus $0.001 per result past 10. */
+    parallelSearchResults: number[];
     parallelExtract: number;
     parallelExtractUrls: number;
     /** Eval only: the product URLs sent to Extract, so the spot-check can re-read the same pages. */
@@ -82,7 +84,7 @@ interface Meter {
 
 function newMeter(): Meter {
     return {
-        parallelSearch: 0, parallelExtract: 0, parallelExtractUrls: 0, extractedUrls: [],
+        parallelSearch: 0, parallelSearchResults: [], parallelExtract: 0, parallelExtractUrls: 0, extractedUrls: [],
         geminiCalls: 0, geminiPromptTokens: 0, geminiOutputTokens: 0, geminiThoughtTokens: 0, geminiErrors: [],
     };
 }
@@ -100,6 +102,12 @@ function meteredFetch(meter: Meter): typeof fetch {
             } catch { /* ignore */ }
         }
         const res = await fetch(input, init);
+        if (url.includes('api.parallel.ai/v1/search') && res.ok) {
+            try {
+                const results = (await res.clone().json())?.results;
+                meter.parallelSearchResults.push(Array.isArray(results) ? results.length : 0);
+            } catch { /* ignore */ }
+        }
         if (url.includes('generativelanguage.googleapis.com')) {
             meter.geminiCalls++;
             if (!res.ok) {

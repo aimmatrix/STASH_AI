@@ -217,6 +217,7 @@ export function AffordabilityResultCard({
                     onOfferPress={onOfferPress ?? noop}
                     onRefineSearch={onRefineSearch}
                     onRetrySearch={onRetrySearch}
+                    explainUnavailable
                 />
             ) : null}
         </View>

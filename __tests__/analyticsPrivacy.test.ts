@@ -378,6 +378,15 @@ describe('schema 2 privacy fixes (final_design.md §A.5, §C)', () => {
         expect(lastCaptured()).toEqual(['product_discovery_view', { query_source: 'item_label', count: 4 }]);
     });
 
+    test('shoppingSearchResult sends status, duration and counts only, never the query, cap or balance', () => {
+        Analytics.shoppingSearchResult({ status: 'ok', elapsed_ms: 8123.6, offers: 3, unconfirmed: 1 });
+        expect(lastCaptured()).toEqual(['shopping_search_result', { status: 'ok', elapsed_ms: 8124, offers: 3, unconfirmed: 1 }]);
+        Analytics.shoppingSearchResult({ status: 'offline', elapsed_ms: 2, offers: 0, unconfirmed: 0, retry: true });
+        expect(lastCaptured()).toEqual(['shopping_search_result', { status: 'offline', elapsed_ms: 2, offers: 0, unconfirmed: 0, retry: true }]);
+        const [, props] = lastCaptured();
+        expect(Object.keys(props as object).sort()).toEqual(['elapsed_ms', 'offers', 'retry', 'status', 'unconfirmed']);
+    });
+
     test('exit surveys send has_detail, never the typed text (C4)', () => {
         Analytics.accountDeletionSurvey({ reason: 'other', has_detail: true, was_pro: false });
         expect(lastCaptured()).toEqual(['account_deletion_survey', { reason: 'other', has_detail: true, was_pro: false }]);
