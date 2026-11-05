@@ -50,14 +50,21 @@ export function totalText(offer: ShoppingCardOffer): string | null {
     return tpl('Total {amount}', { '{amount}': formatMinor(offer.totalMinor, offer.currency) });
 }
 
+/** Delivery is known but the total is not (a fee is unconfirmed): say so, instead of leaving the price looking final. */
+export function totalNotConfirmedText(offer: ShoppingCardOffer): string | null {
+    return offer.deliveryMinor !== null && !offer.totalComplete ? translateUiString('Total not confirmed') : null;
+}
+
 export interface ImpactLine { kind: Exclude<OfferImpactKind, 'unknown'>; text: string }
 
 /**
  * The money-impact line. `unknown` (or a missing figure) makes NO claim: returns null, so
- * nothing reassuring is ever shown without a computed number behind it.
+ * nothing reassuring is ever shown without a computed number behind it. An offer whose total
+ * is not fully confirmed (delivery or a fee missing) gets none either: no figure is "left".
  */
 export function impactLine(offer: ShoppingCardOffer): ImpactLine | null {
-    const { kind, remainingAfter } = offer.impact;
+    if (!offer.totalComplete) return null;
+    const { kind, remainingAfter, scope } = offer.impact;
     if (kind === 'unknown') return null;
     if (kind === 'save_first') return { kind, text: translateUiString('Save up first') };
     if (remainingAfter === null || !Number.isFinite(remainingAfter)) return null;
@@ -66,9 +73,14 @@ export function impactLine(offer: ShoppingCardOffer): ImpactLine | null {
         return { kind: 'save_first', text: translateUiString('Save up first') };
     }
     const amount = formatIsolatedAmount('', formatMoneyAnyCurrency(remainingAfter, offer.currency));
-    return kind === 'safe'
-        ? { kind, text: tpl('Leaves {amount} to spend until payday', { '{amount}': amount }) }
-        : { kind, text: tpl('Tight — leaves {amount}', { '{amount}': amount }) };
+    if (kind === 'tight') return { kind, text: tpl('Tight — leaves {amount}', { '{amount}': amount }) };
+    // The figure is what is left OF the verdict's window: never "until payday" for a weekend or date.
+    const source = scope === 'weekend'
+        ? 'Leaves {amount} for the weekend'
+        : scope === 'budget'
+            ? 'Leaves {amount} of this budget'
+            : 'Leaves {amount} to spend until payday';
+    return { kind, text: tpl(source, { '{amount}': amount }) };
 }
 
 /** "Within your £50 limit": a limit fact only, never an affordability claim. */
@@ -139,6 +151,7 @@ export function offerA11yLabel(offer: ShoppingCardOffer, impact: ImpactLine | nu
         deliveryText(offer),
         feesText(offer),
         totalText(offer),
+        totalNotConfirmedText(offer),
         availabilityText(offer),
         impact?.text ?? null,
         offer.merchant,

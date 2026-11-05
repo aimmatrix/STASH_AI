@@ -89,6 +89,30 @@ export interface ShoppingSearchResult {
     state: ShoppingCardState;
 }
 
+/**
+ * What to do with a finished search reply. A loading state must always end:
+ *   ignore - the screen is gone, or a newer search for this message owns the card;
+ *   fail   - the message is still on screen but the reply cannot be applied (the signed-in
+ *            account changed, or the reply is for another request): publish `error` so
+ *            "Try again" shows instead of a spinner that never ends;
+ *   apply  - publish the reply.
+ * `accountId` is the signed-in user id when the search started (a ref of user?.id, never the
+ * user object and never the chat context, which is null while it loads).
+ */
+export function classifyShoppingReply(p: {
+    mounted: boolean;
+    latestRevision: number | undefined;
+    revision: number;
+    echoedKey: string | undefined;
+    requestKey: string;
+    startedAccountId: string | null;
+    currentAccountId: string | null;
+}): 'apply' | 'fail' | 'ignore' {
+    if (!p.mounted || p.latestRevision !== p.revision) return 'ignore';
+    if (p.echoedKey !== p.requestKey || p.currentAccountId !== p.startedAccountId) return 'fail';
+    return 'apply';
+}
+
 /** A card state that carries no offers. */
 export function emptyShoppingState(
     status: ShoppingCardStatus,

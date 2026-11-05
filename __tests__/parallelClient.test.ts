@@ -91,6 +91,10 @@ describe('buildSearchPayload', () => {
 });
 
 describe('buildExtractPayload', () => {
+    it.each(['https://shop.test/p', 'https://127.0.0.1.nip.io/p', 'https://1-2-3-4.sslip.io/p'])('never fetches %s', (url) => {
+        expect(buildExtractPayload([url, 'https://a.co.uk/p'], INPUT, 6).urls).toEqual(['https://a.co.uk/p']);
+    });
+
     it('puts fetch_policy and excerpt_settings INSIDE advanced_settings, never top level', () => {
         const p = buildExtractPayload(['https://a.co.uk/p'], INPUT, 6);
         const wire = p as unknown as Record<string, unknown>;

@@ -32,7 +32,7 @@ import {
 import { evaluateAffordability } from './affordability';
 import type { AffordabilityInput, AffordabilityResult } from './affordability';
 import type { AffordabilityResultV1 } from './affordabilityResult';
-import type { OfferImpact } from './shoppingCardState';
+import type { OfferImpact, OfferImpactScope } from './shoppingCardState';
 import {
     SHOPPING_CONTRACT_VERSION,
 } from '../supabase/functions/_shared/shoppingContract';
@@ -350,28 +350,31 @@ export type ImpactForTotal = (totalMajor: number) => OfferImpact;
 /**
  * Impact for a whole offer in the contract's minor units, scored by `impactFor`.
  * `currency` is the currency `impactFor` works in; an offer in any other
- * currency is 'unknown'. When the delivery cost is unconfirmed the true total
- * is unknown: only a definite "save first" survives; a pass on the item price
- * alone is reported as unknown, never as safe.
+ * currency is 'unknown'. Only a COMPLETE total (every part confirmed) is scored.
+ * When delivery or a fee is unconfirmed the true total is unknown, even if a partial
+ * total exists: only a definite "save first" on what is known survives; a pass on the
+ * known part alone is reported as unknown, never as safe.
  */
 export function impactForShoppingOfferUsing(
-    offer: { currency: string; itemPriceMinor: number; feesMinor: number; totalMinor: number | null },
+    offer: { currency: string; itemPriceMinor: number; feesMinor: number; totalMinor: number | null; totalComplete: boolean },
     currency: string,
     impactFor: ImpactForTotal,
 ): OfferImpact {
     const cur = String(currency).toUpperCase();
     if (String(offer.currency).toUpperCase() !== cur) return UNKNOWN_IMPACT;
 
-    if (offer.totalMinor !== null) {
+    if (offer.totalComplete && offer.totalMinor !== null) {
         return impactFor(minorToMajor(offer.totalMinor, cur));
     }
-    const lowerBound = impactFor(minorToMajor(offer.itemPriceMinor + offer.feesMinor, cur));
+    // The known part is a lower bound on what the buyer pays.
+    const knownMinor = offer.totalMinor ?? offer.itemPriceMinor + offer.feesMinor;
+    const lowerBound = impactFor(minorToMajor(knownMinor, cur));
     return lowerBound.kind === 'save_first' ? lowerBound : UNKNOWN_IMPACT;
 }
 
 /** Same, scored with the legacy card's evaluateAffordability input (wallet currency). */
 export function impactForShoppingOffer(
-    offer: { currency: string; itemPriceMinor: number; feesMinor: number; totalMinor: number | null },
+    offer: { currency: string; itemPriceMinor: number; feesMinor: number; totalMinor: number | null; totalComplete: boolean },
     affordabilityInput: AffordabilityInput | null | undefined,
 ): OfferImpact {
     if (!financesKnown(affordabilityInput)) return UNKNOWN_IMPACT;
@@ -474,6 +477,20 @@ export function shoppingRequestFromResult(
 }
 
 /**
+ * What the ceiling (and so "leaves £X") is a figure FOR, so the row can word it honestly:
+ *   payday  - an until-next-money ceiling (see the note above);
+ *   weekend - the weekend's own budget;
+ *   budget  - any other window's own budget (a date, or today with no price): "of this budget".
+ */
+function impactScopeFor(result: AffordabilityResultV1): OfferImpactScope {
+    if (result.window === 'weekend') return 'weekend';
+    if (result.window === 'date') return 'budget';
+    if (result.window === 'until_next_money') return 'payday';
+    // today / unspecified: the until-next-money ceiling only when a price was judged.
+    return result.verdict !== 'no_price' && result.price != null ? 'payday' : 'budget';
+}
+
+/**
  * Money impact of buying ONE offer costing `totalMajor`, from the SERVER's
  * numbers on the card (never a model, never a second formula):
  *   no window budget on the result            → unknown (never "safe")
@@ -499,12 +516,13 @@ export function impactFromResult(totalMajor: number, result: AffordabilityResult
     );
     if (total > ceiling) return { kind: 'save_first', remainingAfter: null };
 
+    const scope = impactScopeFor(result);
     const remainingAfter = roundMoney(ceiling - total, currency);
     const leftInWindow = roundMoney(budget - total, currency);
     if (leftInWindow >= 0 && leftInWindow >= budget * TIGHT_SHARE && remainingAfter > 0) {
-        return { kind: 'safe', remainingAfter };
+        return { kind: 'safe', remainingAfter, scope };
     }
-    return { kind: 'tight', remainingAfter };
+    return { kind: 'tight', remainingAfter, scope };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

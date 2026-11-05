@@ -265,16 +265,22 @@ describe('impactForOffer — never falsely reassuring', () => {
 });
 
 describe('impactForShoppingOffer', () => {
-    const base = { currency: 'GBP', itemPriceMinor: 2000, feesMinor: 0 };
+    const base = { currency: 'GBP', itemPriceMinor: 2000, feesMinor: 0, totalComplete: true };
 
     it('scores the complete total', () => {
         expect(impactForShoppingOffer({ ...base, totalMinor: 2400 }, input()).kind).toBe('safe');
         expect(impactForShoppingOffer({ ...base, totalMinor: 9000 }, input()).kind).toBe('tight');
     });
 
+    it('a total that is known but not complete is never scored as safe or tight', () => {
+        const partial = { ...base, totalMinor: 2400, totalComplete: false };
+        expect(impactForShoppingOffer(partial, input()).kind).toBe('unknown');
+        expect(impactForShoppingOffer({ ...partial, totalMinor: 9000 }, input()).kind).toBe('unknown');
+    });
+
     it('unconfirmed delivery is never "safe" — only a definite save_first survives', () => {
-        expect(impactForShoppingOffer({ ...base, totalMinor: null }, input()).kind).toBe('unknown');
-        expect(impactForShoppingOffer({ ...base, itemPriceMinor: 20000, totalMinor: null }, input()).kind).toBe('save_first');
+        expect(impactForShoppingOffer({ ...base, totalMinor: null, totalComplete: false }, input()).kind).toBe('unknown');
+        expect(impactForShoppingOffer({ ...base, itemPriceMinor: 20000, totalMinor: null, totalComplete: false }, input()).kind).toBe('save_first');
     });
 
     it('a currency mismatch is unknown', () => {
@@ -396,12 +402,12 @@ describe('shoppingRequestFromResult — the cap', () => {
 
 describe('impactFromResult — from the server numbers, never falsely reassuring', () => {
     it('inside the window with room to spare → safe, with what is left', () => {
-        expect(impactFromResult(40, verdict())).toEqual({ kind: 'safe', remainingAfter: 60 });
+        expect(impactFromResult(40, verdict())).toEqual({ kind: 'safe', remainingAfter: 60, scope: 'payday' });
     });
 
     it('inside the window but under ~10% left → tight', () => {
-        expect(impactFromResult(95, verdict())).toEqual({ kind: 'tight', remainingAfter: 5 });
-        expect(impactFromResult(100, verdict())).toEqual({ kind: 'tight', remainingAfter: 0 });
+        expect(impactFromResult(95, verdict())).toEqual({ kind: 'tight', remainingAfter: 5, scope: 'payday' });
+        expect(impactFromResult(100, verdict())).toEqual({ kind: 'tight', remainingAfter: 0, scope: 'payday' });
     });
 
     it('exactly 10% left is safe', () => {
@@ -427,18 +433,18 @@ describe('impactFromResult — from the server numbers, never falsely reassuring
     it('borrowing from later days (ceiling above today\'s budget) is tight, not safe', () => {
         // Judged as today: window_budget = what is left today, ceiling = until next money.
         const r = verdict({ window: 'today', window_days: 1, window_budget: 8, ceiling: 120, price: 60 });
-        expect(impactFromResult(60, r)).toEqual({ kind: 'tight', remainingAfter: 60 });
+        expect(impactFromResult(60, r)).toEqual({ kind: 'tight', remainingAfter: 60, scope: 'payday' });
         expect(impactFromResult(130, r).kind).toBe('save_first');
     });
 
     it('a small purchase inside today\'s own room is safe and reports the room left to payday', () => {
         const r = verdict({ window: 'today', window_days: 1, window_budget: 8, ceiling: 120, price: 5 });
-        expect(impactFromResult(5, r)).toEqual({ kind: 'safe', remainingAfter: 115 });
+        expect(impactFromResult(5, r)).toEqual({ kind: 'safe', remainingAfter: 115, scope: 'payday' });
     });
 
     it('no ceiling on the result falls back to the window budget', () => {
         const r = { ...verdict(), ceiling: null } as AffordabilityResultV1;
-        expect(impactFromResult(60, r)).toEqual({ kind: 'safe', remainingAfter: 40 });
+        expect(impactFromResult(60, r)).toEqual({ kind: 'safe', remainingAfter: 40, scope: 'payday' });
         expect(impactFromResult(101, r).kind).toBe('save_first');
     });
 
@@ -448,10 +454,31 @@ describe('impactFromResult — from the server numbers, never falsely reassuring
     });
 });
 
+describe('impactFromResult scope — what "leaves £X" is left of', () => {
+    it('a weekend verdict is the weekend budget, a date or no-price verdict is "this budget"', () => {
+        const weekend = verdict({ window: 'weekend', window_budget: 60, ceiling: 60 });
+        expect(impactFromResult(40, weekend)).toEqual({ kind: 'safe', remainingAfter: 20, scope: 'weekend' });
+        const date = verdict({ window: 'date', window_budget: 60, ceiling: 60 });
+        expect(impactFromResult(40, date).scope).toBe('budget');
+        const noPrice = verdict({ window: 'today', verdict: 'no_price', price: null, window_budget: 60, ceiling: 60 });
+        expect(impactFromResult(40, noPrice).scope).toBe('budget');
+    });
+
+    it('an until-next-money or priced today verdict is payday', () => {
+        expect(impactFromResult(40, verdict({ window: 'until_next_money' })).scope).toBe('payday');
+        expect(impactFromResult(40, verdict({ window: 'today' })).scope).toBe('payday');
+        expect(impactFromResult(40, verdict({ window: 'unspecified' })).scope).toBe('payday');
+    });
+});
+
 describe('impactForShoppingOfferUsing — same offer rules, any scorer', () => {
     const r = verdict();
-    const score = (o: { itemPriceMinor: number; feesMinor: number; totalMinor: number | null; currency?: string }) =>
-        impactForShoppingOfferUsing({ currency: 'GBP', ...o }, 'GBP', (t) => impactFromResult(t, r));
+    const score = (o: { itemPriceMinor: number; feesMinor: number; totalMinor: number | null; currency?: string; totalComplete?: boolean }) =>
+        impactForShoppingOfferUsing(
+            { currency: 'GBP', totalComplete: o.totalMinor !== null, ...o },
+            'GBP',
+            (t) => impactFromResult(t, r),
+        );
 
     it('scores a complete total', () => {
         expect(score({ itemPriceMinor: 3500, feesMinor: 0, totalMinor: 4000 }).kind).toBe('safe');
@@ -461,6 +488,12 @@ describe('impactForShoppingOfferUsing — same offer rules, any scorer', () => {
     it('unconfirmed delivery: only a definite save_first survives, a pass is unknown', () => {
         expect(score({ itemPriceMinor: 3500, feesMinor: 0, totalMinor: null }).kind).toBe('unknown');
         expect(score({ itemPriceMinor: 10500, feesMinor: 0, totalMinor: null }).kind).toBe('save_first');
+    });
+
+    it('a £40 item with £3.99 delivery but an unconfirmed fee (total incomplete) gets no pass', () => {
+        expect(score({ itemPriceMinor: 4000, feesMinor: 0, totalMinor: 4399, totalComplete: false }).kind).toBe('unknown');
+        // ...but a definite overrun on the known part still stands.
+        expect(score({ itemPriceMinor: 10000, feesMinor: 0, totalMinor: 10399, totalComplete: false }).kind).toBe('save_first');
     });
 
     it('another currency is unknown', () => {

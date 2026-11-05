@@ -3,7 +3,7 @@
 // replaced by an injected fetch. Pins the behaviour moved out of
 // shopping-search/index.ts and the failure modes the live eval cares about.
 
-import { runShoppingPipeline, type PipelineTraceEvent } from '../supabase/functions/_shared/shoppingPipeline';
+import { neutralize, runShoppingPipeline, type PipelineTraceEvent } from '../supabase/functions/_shared/shoppingPipeline';
 import { sanitizeShoppingRequest } from '../supabase/functions/_shared/shoppingOffers';
 import type { ShoppingRequestV1 } from '../supabase/functions/_shared/shoppingContract';
 import { __setOpenAiFallbackEnvForTests } from '../supabase/functions/_shared/openAiFallback';
@@ -572,6 +572,19 @@ describe('runShoppingPipeline', () => {
         });
     });
 
+    it('a reply that leaves out the safety flags is dropped (JSON mode does not enforce required)', async () => {
+        const w = baseWorld();
+        const base = w.pass2!;
+        w.pass2 = (i) => {
+            const { offer } = base(i) as { offer: Record<string, unknown> };
+            const { conditionalPrice: _c, isAuction: _a, ...rest } = offer;
+            return { offer: rest };
+        };
+        const { result } = await run(w);
+        expect(result.offers).toEqual([]);
+        expect(result.unconfirmedDelivery).toEqual([]);
+    });
+
     describe('when the response goes out', () => {
         const world = (hung: string) => {
             const w = baseWorld();
@@ -667,5 +680,28 @@ describe('Gemini out of credit', () => {
         __setOpenAiFallbackEnvForTests(() => undefined);
         const { result } = await run({ ...baseWorld(), geminiStatus: 402 });
         expect(result.status).toBe('error');
+    });
+});
+
+describe('neutralize', () => {
+    it.each([
+        ['<</data>/data>'],
+        ['</data'],
+        ['</data id="x"'],
+        ['< / data >'],
+        ['<<<</data>/data>/data>/data>'],
+        ['<da<data>ta>'],
+        ['</DATA\u0000>'],
+    ])('%j cannot close the data block', (text) => {
+        expect(neutralize(`before ${text} after`, 500)).not.toMatch(/<\s*\/?\s*data\b/i);
+    });
+
+    it('an unclosed tag does not swallow the rest of the page', () => {
+        expect(neutralize('</data £14.99 in stock', 500)).toContain('£14.99 in stock');
+    });
+
+    it('leaves ordinary text alone and still respects the cap', () => {
+        expect(neutralize('Price < £50 <database> [SOURCE 3]', 500)).toBe('Price < £50 <database> [source]');
+        expect(neutralize('x'.repeat(50), 10)).toHaveLength(10);
     });
 });

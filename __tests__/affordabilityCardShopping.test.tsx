@@ -420,3 +420,66 @@ describe('i18n', () => {
         expect(hasMatch(ui, /ضمن حدّك البالغ/)).toBe(true);
     });
 });
+
+describe('a known delivery price on an incomplete total (a fee is unconfirmed)', () => {
+    // £40 item + £3.99 delivery, but a mandatory fee is unconfirmed: the total is not final.
+    const partial = (over: Partial<ShoppingCardOffer> = {}) => offer({
+        id: 'p1', title: 'Fee unknown', itemPriceMinor: 4000, deliveryMinor: 399, feesMinor: 0,
+        totalMinor: 4399, totalComplete: false, impact: { kind: 'safe', remainingAfter: 90 }, ...over,
+    });
+
+    it('shows no impact line and no limit chip, and says the total is not confirmed', () => {
+        const ui = setup(state({ offers: [], unconfirmedDelivery: [partial()] }));
+        expect(has(ui, '+£3.99 delivery · Total not confirmed')).toBe(true);
+        expect(hasMatch(ui, /Leaves|Tight|Save up first|Within your/)).toBe(false);
+        expect(hasMatch(ui, /^Total £/)).toBe(false);
+    });
+
+    it('is not grouped under "Delivery cost not confirmed" while it shows a delivery price', () => {
+        const ui = setup(state({ unconfirmedDelivery: [partial()] }));
+        expect(has(ui, 'Total cost not confirmed')).toBe(true);
+        expect(has(ui, 'Delivery cost not confirmed')).toBe(false);
+        expect(allText(ui).filter((t) => /^Leaves/.test(t))).toHaveLength(1); // the confirmed lead only
+    });
+
+    it('keeps the delivery heading when no delivery in the group is known', () => {
+        const ui = setup(state({ unconfirmedDelivery: [partial({ deliveryMinor: null, totalMinor: null })] }));
+        expect(has(ui, 'Delivery cost not confirmed')).toBe(true);
+        expect(has(ui, 'Total cost not confirmed')).toBe(false);
+    });
+
+    it('the screen-reader label does not read out a leaves-you figure either', () => {
+        const ui = setup(state({ offers: [], unconfirmedDelivery: [partial()] }));
+        const label = stripIsolates(ui.getByRole('link').props.accessibilityLabel);
+        expect(label).toContain('Total not confirmed');
+        expect(label).not.toMatch(/Leaves|Tight/);
+    });
+});
+
+describe('impact wording follows the verdict window, not payday', () => {
+    it('a weekend verdict says "for the weekend"', () => {
+        const ui = setup(state({ offers: [offer({ impact: { kind: 'safe', remainingAfter: 20, scope: 'weekend' } })] }));
+        expect(has(ui, 'Leaves £20.00 for the weekend')).toBe(true);
+        expect(hasMatch(ui, /payday/)).toBe(false);
+    });
+
+    it('a date or no-price verdict says "of this budget"', () => {
+        const ui = setup(state({ offers: [offer({ impact: { kind: 'safe', remainingAfter: 20, scope: 'budget' } })] }));
+        expect(has(ui, 'Leaves £20.00 of this budget')).toBe(true);
+        expect(hasMatch(ui, /payday/)).toBe(false);
+    });
+
+    it('payday (or no scope, the legacy card) keeps "until payday"', () => {
+        for (const scope of ['payday', undefined] as const) {
+            const ui = setup(state({ offers: [offer({ impact: { kind: 'safe', remainingAfter: 20, scope } })] }));
+            expect(has(ui, 'Leaves £20.00 to spend until payday')).toBe(true);
+        }
+    });
+
+    it('is translated (German weekend)', () => {
+        setActiveTranslationLanguage('de');
+        const ui = setup(state({ offers: [offer({ impact: { kind: 'safe', remainingAfter: 20, scope: 'weekend' } })] }));
+        expect(hasMatch(ui, /^Es bleiben dir .*20.* für das Wochenende$/)).toBe(true);
+        expect(hasMatch(ui, /Leaves/)).toBe(false);
+    });
+});

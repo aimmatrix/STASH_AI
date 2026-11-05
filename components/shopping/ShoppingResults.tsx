@@ -102,7 +102,13 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
                 ))}
                 {hasConfirmed && hasUnconfirmed ? (
                     <View style={styles.unconfirmed}>
-                        <Text style={styles.subHeader}>{translateUiString('Delivery cost not confirmed')}</Text>
+                        <Text style={styles.subHeader}>
+                            {translateUiString(
+                                unconfirmed.every((o) => o.deliveryMinor === null)
+                                    ? 'Delivery cost not confirmed'
+                                    : 'Total cost not confirmed',
+                            )}
+                        </Text>
                         {unconfirmed.map((o) => (
                             <OfferRow key={o.id} offer={o} onPress={onOfferPress} />
                         ))}

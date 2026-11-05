@@ -20,8 +20,15 @@ import type {
  */
 export type OfferImpactKind = 'safe' | 'tight' | 'save_first' | 'unknown';
 
+/**
+ * What `remainingAfter` is left OF. Absent = until payday (the legacy card's pool).
+ * weekend / budget come from a verdict whose window is the weekend, a date, or today with no price.
+ */
+export type OfferImpactScope = 'payday' | 'weekend' | 'budget';
+
 export interface OfferImpact {
     kind: OfferImpactKind;
+    scope?: OfferImpactScope;
     /** Spending money left until payday after buying, major units; null when unknown. */
     remainingAfter: number | null;
 }

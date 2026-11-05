@@ -141,7 +141,7 @@ import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { evaluateAffordability, resolveAffordabilityDaily } from '../../lib/affordability';
 import type { AffordabilityInput, AffordabilityResult } from '../../lib/affordability';
-import { emptyShoppingState, getShoppingSuggestions, offerTargetUrl } from '../../lib/productSuggestions';
+import { classifyShoppingReply, emptyShoppingState, getShoppingSuggestions, offerTargetUrl } from '../../lib/productSuggestions';
 import { buildShoppingRequest, impactFromResult, parseAffordabilityData, pilotCountryFor, refineTemplateFor, shoppingRequestFromResult } from '../../lib/shoppingIntent';
 import type { ShoppingCardOffer, ShoppingCardState } from '../../lib/shoppingCardState';
 import type { ShoppingRequestV1 } from '../../supabase/functions/_shared/shoppingContract';
@@ -794,6 +794,10 @@ export default function Chat() {
             activeRequestRef.current?.abort();
         };
     }, []);
+    // Signed-in identity for stale-reply checks. A ref of the id (never the user object, and
+    // not contextRequestRef, which is null while context loads and reset on language change).
+    const signedInUserIdRef = useRef<string | null>(user?.id ?? null);
+    signedInUserIdRef.current = user?.id ?? null;
     const contextRequestRef = useRef<LanguageRequest | null>(null);
     const refreshContextRef = useRef<(() => Promise<void>) | null>(null);
     useEffect(() => onLanguageChange(() => {
@@ -1134,7 +1138,7 @@ export default function Chat() {
         const revision = (shoppingRevisionRef.current[messageId] ?? 0) + 1;
         shoppingRevisionRef.current[messageId] = revision;
         const requestKey = `${messageId}:${revision}`;
-        const accountId = contextRequestRef.current?.accountId ?? null;
+        const accountId = signedInUserIdRef.current;
         const patch = (shopping: ShoppingCardState | undefined) =>
             setAffordabilityById(prev => {
                 const entry = prev[messageId];
@@ -1150,12 +1154,21 @@ export default function Chat() {
             region: p.region,
             requestKey,
         });
-        if (
-            !isMountedRef.current
-            || echoed !== requestKey
-            || shoppingRevisionRef.current[messageId] !== revision
-            || (contextRequestRef.current?.accountId ?? null) !== accountId
-        ) return;
+        const verdict = classifyShoppingReply({
+            mounted: isMountedRef.current,
+            latestRevision: shoppingRevisionRef.current[messageId],
+            revision,
+            echoedKey: echoed,
+            requestKey,
+            startedAccountId: accountId,
+            currentAccountId: signedInUserIdRef.current,
+        });
+        if (verdict === 'ignore') return;
+        if (verdict === 'fail') {
+            // Cannot be applied but the card is still on screen: never leave it loading.
+            patch(emptyShoppingState('error', p.request));
+            return;
+        }
 
         // A switched-off feature shows nothing, not an error.
         patch(state.status === 'disabled' ? undefined : state);
@@ -1197,7 +1210,7 @@ export default function Chat() {
         const revision = (shoppingRevisionRef.current[messageId] ?? 0) + 1;
         shoppingRevisionRef.current[messageId] = revision;
         const requestKey = `${messageId}:${revision}`;
-        const accountId = contextRequestRef.current?.accountId ?? null;
+        const accountId = signedInUserIdRef.current;
         const startedAt = Date.now();
         const publish = (state: ShoppingCardState | undefined) =>
             setResultShoppingById(prev => {
@@ -1234,12 +1247,24 @@ export default function Chat() {
                 shoppingSearchOnly: true,
                 requestKey,
             });
-            if (
-                !isMountedRef.current
-                || echoed !== requestKey
-                || shoppingRevisionRef.current[messageId] !== revision
-                || (contextRequestRef.current?.accountId ?? null) !== accountId
-            ) return;
+            const verdict = classifyShoppingReply({
+                mounted: isMountedRef.current,
+                latestRevision: shoppingRevisionRef.current[messageId],
+                revision,
+                echoedKey: echoed,
+                requestKey,
+                startedAccountId: accountId,
+                currentAccountId: signedInUserIdRef.current,
+            });
+            if (verdict === 'ignore') return;
+            if (verdict === 'fail') {
+                // The reply cannot be applied but this message is still on screen: end the
+                // spinner with a Try again state.
+                const failed = emptyShoppingState('error', request, 'shopping_search');
+                publish(failed);
+                report(failed);
+                return;
+            }
 
             // Switched off server-side: a plain line on this card, and no button on the others.
             if (state.status === 'disabled') setShoppingSwitchedOff(true);
@@ -5248,7 +5273,10 @@ export default function Chat() {
                     // the profile's chosen one, so a GBP wallet set to Nigeria never sees it. The
                     // search starts on tap only. After the server reports the feature switched off
                     // the button goes away for the session (the tapped card keeps its plain line).
-                    const findRequest = FEATURE_FLAGS.shoppingSearchV1
+                    // Same live condition as Log: a reloaded card keeps the money it was
+                    // built with (a ceiling from days ago), so it never offers a search.
+                    const isLiveVerdict = item.structured != null;
+                    const findRequest = FEATURE_FLAGS.shoppingSearchV1 && isLiveVerdict
                         ? shoppingRequestFromResult(affordabilityResult, {
                             country: pilotCountryFor(context?.region, affordabilityResult.currency),
                         })
@@ -5260,7 +5288,7 @@ export default function Chat() {
                             result={affordabilityResult}
                             userId={user?.id}
                             messageRef={item.id}
-                            canLog={item.structured != null}
+                            canLog={isLiveVerdict}
                             onLogged={() => { void fetchContext(); }}
                             onFindOptions={canFind && findRequest
                                 ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult); }

@@ -14,6 +14,7 @@ import {
     limitText,
     offerA11yLabel,
     statusLineText,
+    totalNotConfirmedText,
     totalText,
 } from './offerText';
 
@@ -32,16 +33,17 @@ interface OfferRowProps {
  * One product offer. The whole row is the tap target (ends in a chevron) and opens the offer.
  * Nothing is truncated: title, delivery and cost qualifiers wrap for large text and translations.
  *
- * A row whose delivery cost is not confirmed is a real, full-strength result: it says
- * "Delivery not confirmed" beside the price and makes NO claim that depends on the missing cost
- * (no total, no limit badge, no leaves-you-X or save-first line).
+ * A row whose total is not fully confirmed (delivery or a fee missing) is a real, full-strength
+ * result: it says what is missing beside the price and makes NO claim that depends on the missing
+ * cost (no total, no limit badge, no leaves-you-X or save-first line).
  */
 export const OfferRow = ({ offer, lead, limitMinor, onPress }: OfferRowProps) => {
-    const deliveryKnown = offer.deliveryMinor !== null;
-    const impact = deliveryKnown ? impactLine(offer) : null;
-    const showLimit = deliveryKnown && !!limitMinor && offer.totalComplete;
+    // Every money claim waits for a complete total; a known delivery price alone is not enough.
+    const complete = offer.totalComplete && offer.deliveryMinor !== null;
+    const impact = complete ? impactLine(offer) : null;
+    const showLimit = complete && !!limitMinor;
     const condition = conditionText(offer);
-    const extras = [deliveryText(offer), feesText(offer), totalText(offer)].filter((s): s is string => !!s);
+    const extras = [deliveryText(offer), feesText(offer), totalText(offer), totalNotConfirmedText(offer)].filter((s): s is string => !!s);
 
     return (
         <Pressable

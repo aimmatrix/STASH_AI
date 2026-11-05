@@ -19,9 +19,11 @@ import {
 } from '../_shared/auth.ts';
 import { DEFAULT_SHOPPING_GEMINI_MODEL, runShoppingPipeline } from '../_shared/shoppingPipeline.ts';
 import {
+    GLOBAL_DAILY_SEARCH_CEILING,
     PRO_DAILY_SEARCH_CEILING,
+    ceilingVerdict,
     isSupportedMarket,
-    isUnmeteredQuota,
+    quotaVerdict,
     sanitizeShoppingRequest,
 } from '../_shared/shoppingOffers.ts';
 import {
@@ -50,7 +52,11 @@ const DAILY_SEARCH_CAP = 15;
  *  from rate_limit_hit (a text key and a window: no migration). The window is the
  *  UTC day, not rolling. */
 const PRO_CEILING_BUCKET = 'shopping_search_pro';
-const PRO_CEILING_WINDOW_SECS = 86_400;
+const CEILING_WINDOW_SECS = 86_400;
+/** One counter for everyone, so the whole service has a daily spend limit whoever is
+ *  calling. rate_limit_hit's p_ip is any text key. */
+const GLOBAL_CEILING_BUCKET = 'shopping_search_global';
+const GLOBAL_CEILING_KEY = 'global';
 
 const MAX_BODY_BYTES = 8_000;
 
@@ -115,6 +121,8 @@ Deno.serve(async (req: Request) => {
 
     try {
         const ctx = await requireAuthenticatedUser(req);
+        // Anonymous sessions can be minted in bulk, each with a fresh daily cap.
+        if (ctx.user.is_anonymous === true) return json({ error: 'account_required' }, 403, req);
 
         let raw: unknown;
         try {
@@ -149,21 +157,37 @@ Deno.serve(async (req: Request) => {
                 console.error('[shopping-search] quota RPC error (fail-closed)', { message: error.message });
                 return json({ error: 'quota_check_unavailable' }, 503, req);
             }
-            const quota = Array.isArray(data) ? data[0] : data;
-            if (quota && quota.allowed === false) return reply('rate_limited');
-            if (isUnmeteredQuota(quota, DAILY_SEARCH_CAP)) {
-                const ceiling = await ctx.serviceClient.rpc('rate_limit_hit', {
+            const quota = quotaVerdict(data, DAILY_SEARCH_CAP);
+            if (quota === 'unavailable') {
+                console.error('[shopping-search] quota RPC gave no answer (fail-closed)');
+                return json({ error: 'quota_check_unavailable' }, 503, req);
+            }
+            if (quota === 'denied') return reply('rate_limited');
+            if (quota === 'unmetered') {
+                const ceiling = ceilingVerdict(await ctx.serviceClient.rpc('rate_limit_hit', {
                     p_bucket: PRO_CEILING_BUCKET,
                     p_ip: ctx.user.id,
                     p_limit: PRO_DAILY_SEARCH_CEILING,
-                    p_window_secs: PRO_CEILING_WINDOW_SECS,
-                });
-                if (ceiling.error) {
-                    console.error('[shopping-search] ceiling RPC error (fail-closed)', { message: ceiling.error.message });
+                    p_window_secs: CEILING_WINDOW_SECS,
+                }));
+                if (ceiling === 'unavailable') {
+                    console.error('[shopping-search] ceiling RPC failed (fail-closed)');
                     return json({ error: 'quota_check_unavailable' }, 503, req);
                 }
-                if (ceiling.data === false) return reply('rate_limited');
+                if (ceiling === 'denied') return reply('rate_limited');
             }
+            // After the per-user checks, so a user already over their own cap cannot use this up for everyone.
+            const global = ceilingVerdict(await ctx.serviceClient.rpc('rate_limit_hit', {
+                p_bucket: GLOBAL_CEILING_BUCKET,
+                p_ip: GLOBAL_CEILING_KEY,
+                p_limit: GLOBAL_DAILY_SEARCH_CEILING,
+                p_window_secs: CEILING_WINDOW_SECS,
+            }));
+            if (global === 'unavailable') {
+                console.error('[shopping-search] global ceiling RPC failed (fail-closed)');
+                return json({ error: 'quota_check_unavailable' }, 503, req);
+            }
+            if (global === 'denied') return reply('rate_limited');
         } catch (e) {
             console.error('[shopping-search] quota consume failed (fail-closed)', {
                 message: e instanceof Error ? e.message : String(e),

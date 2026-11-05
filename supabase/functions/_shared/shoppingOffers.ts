@@ -185,7 +185,11 @@ export function sanitizeShoppingRequest(raw: unknown): SanitizeResult {
 
 // ── URLs ─────────────────────────────────────────────────────────────────────
 
-const PRIVATE_SUFFIXES = ['.local', '.localhost', '.internal', '.localdomain', '.lan', '.home', '.home.arpa', '.corp', '.intranet'];
+const PRIVATE_SUFFIXES = [
+    '.local', '.localhost', '.internal', '.localdomain', '.lan', '.home', '.home.arpa', '.corp', '.intranet',
+    // Reserved names, and wildcard DNS that resolves to any IP written in the name.
+    '.test', '.invalid', '.example', '.nip.io', '.xip.io', '.sslip.io',
+];
 
 /**
  * A retailer product URL we are willing to fetch or link to. Returns the
@@ -209,7 +213,7 @@ export function validateOfferUrl(raw: unknown): string | null {
 
     const host = url.hostname.toLowerCase().replace(/\.$/, '');
     if (!host || host.startsWith('[')) return null; // IPv6 literal
-    if (host === 'localhost' || PRIVATE_SUFFIXES.some((s) => host.endsWith(s))) return null;
+    if (host === 'localhost' || PRIVATE_SUFFIXES.some((s) => host.endsWith(s) || host === s.slice(1))) return null;
     if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return null;
     // The last label must be a real TLD: letters (or punycode). This also
     // rejects dotted-quad IPv4 and numeric-integer IP forms ("2130706433").
@@ -226,6 +230,49 @@ function hostOf(url: string): string {
     } catch {
         return '';
     }
+}
+
+/** Second-level labels under a country code: the shop's own name sits one label further left. */
+const SECOND_LEVEL_LABELS: ReadonlySet<string> = new Set(['co', 'com', 'org', 'net', 'ac', 'gov', 'me', 'ltd', 'plc']);
+
+/** "www.shop.cheap-tech.co.uk" → "cheap-tech.co.uk". Subdomains are the site's to choose, so they prove nothing. */
+function registrableDomain(host: string): string {
+    const labels = host.split('.');
+    const n = labels.length;
+    const keep = n >= 3 && labels[n - 1].length === 2 && SECOND_LEVEL_LABELS.has(labels[n - 2]) ? 3 : 2;
+    return labels.slice(-keep).join('.');
+}
+
+/** Trading names no domain can show. Keyed on the registrable domain. */
+const MERCHANT_BY_DOMAIN: Readonly<Record<string, string>> = { 'diy.com': 'B&Q' };
+
+/** Does the name START with the shop's own domain name? ("Currys" / "Tesco Marketplace (sold by X)"). */
+function merchantNameFitsDomain(name: string, domain: string): boolean {
+    const brand = domain.split('.')[0].replace(/-/g, '');
+    const tokens = name.toLowerCase().replace(/['’]/g, '').replace(/&/g, ' and ').split(/[^a-z0-9]+/).filter(Boolean);
+    const startsWithBrand = (list: readonly string[]): boolean => {
+        let joined = '';
+        for (const token of list) {
+            joined += token;
+            if (joined === brand) return true;
+            if (joined.length >= brand.length) return false;
+        }
+        return false;
+    };
+    const lead = tokens[0] === 'the' || tokens[0] === 'www' ? tokens.slice(1) : tokens;
+    return [tokens, lead, tokens.filter((t) => t !== 'and')].some(startsWithBrand);
+}
+
+/**
+ * The merchant name a user may be shown. The model's text comes from an untrusted
+ * page, so it stands only when it names the host the link really goes to.
+ * Anything else ("Amazon" on cheap-tech.shop) shows that host instead.
+ */
+function merchantFor(claimed: unknown, url: string): string {
+    const domain = registrableDomain(hostOf(url));
+    const name = sanitizeFreeText(claimed, MAX_MERCHANT_CHARS);
+    if (MERCHANT_BY_DOMAIN[domain]) return MERCHANT_BY_DOMAIN[domain];
+    return name && merchantNameFitsDomain(name, domain) ? name : domain;
 }
 
 // ── Money ────────────────────────────────────────────────────────────────────
@@ -254,6 +301,9 @@ interface MoneyToken {
     minor: number;
     /** The marker written next to the amount: "£", "€", "$" or an ISO code; never null here. */
     marker: string;
+    /** Where the amount sits in the text, marker included. */
+    start: number;
+    end: number;
 }
 
 const MONEY_RE =
@@ -276,7 +326,9 @@ export function moneyTokens(text: string, currency: string): MoneyToken[] {
         if (fracDigits.length > decimals) continue;
         const frac = decimals === 0 ? 0 : Number((fracDigits + '0'.repeat(decimals)).slice(0, decimals) || '0');
         const minor = whole * factor + frac;
-        if (Number.isSafeInteger(minor) && minor > 0) out.push({ minor, marker });
+        if (Number.isSafeInteger(minor) && minor > 0) {
+            out.push({ minor, marker, start: m.index, end: m.index + m[0].length });
+        }
     }
     return out;
 }
@@ -397,19 +449,102 @@ export type NormalizeResult =
     | { kind: 'accepted'; draft: OfferDraft }
     | { kind: 'rejected'; reason: RejectionReason };
 
-/** "Free delivery", "free shipping", "delivery included", "£0.00 delivery". */
-const FREE_DELIVERY_RE = /\b(?:free|no (?:delivery|shipping|postage) (?:charge|cost|fee)|(?:delivery|shipping|postage) (?:is )?included)\b|[£€$]\s?0(?:\.00?)?(?!\d)/i;
+const DELIVERY_WORD = '(?:delivery|shipping|postage|p\\s?&\\s?p)';
+const DELIVERY_KIND = '(?:uk|gb|mainland|nationwide|standard|economy|home|tracked|courier|express|next[- ](?:working[- ])?day|same[- ]day)';
+const DELIVERY_COST_WORD = '(?:\\s+(?:charge|cost|fee|price))?';
+const ZERO_AMOUNT = '[£€$]\\s?0(?:\\.0{1,2})?(?![.,]?\\d)';
 
-/** "Free over £50", "free when you spend…": free only above a threshold is not free for this basket. */
-const CONDITIONAL_DELIVERY_RE = /\b(?:over|above|spend|orders? (?:of|over)|when you|if you|minimum|min\.?|from|members?|prime|subscribers?)\b/i;
+/** "Free delivery", "FREE standard delivery", "Delivery: Free", "£0.00 delivery". "Free" must sit next to a
+ *  delivery word ("Free returns" is about something else), and £0 must be the whole amount ("£0.99" is not). */
+const FREE_DELIVERY_RE = new RegExp([
+    `\\bfree\\s+(?:${DELIVERY_KIND}\\s+){0,3}${DELIVERY_WORD}\\b`,
+    `\\b${DELIVERY_WORD}${DELIVERY_COST_WORD}\\s*(?:is\\s+|[:|–—-]\\s*)?free\\b(?!\\s+(?:returns?|click|collect|exchanges?|gift))`,
+    `\\bno\\s+${DELIVERY_WORD}\\s+(?:charge|cost|fee)\\b`,
+    `\\b${DELIVERY_WORD}\\s+(?:is\\s+)?included\\b`,
+    `(?:^|\\s)${ZERO_AMOUNT}\\s+${DELIVERY_WORD}\\b`,
+    `\\b${DELIVERY_WORD}${DELIVERY_COST_WORD}\\s*[:|–—-]?\\s*${ZERO_AMOUNT}`,
+].join('|'), 'i');
 
-/** "Delivery from £4.99", "up to £9.99", "estimated": a lower/upper bound or a guess, not the cost for this basket.
- *  Found by the live spot-check (The Range showed "Delivery to: B97 from £4.99"). */
-const VARIABLE_DELIVERY_RE = /\b(?:from|starting at|starts at|up to|estimated|est\.?|varies|depending)\b/i;
+/** "Free over £50", "free when you spend…": true only above a threshold or for a programme, so not known for this basket. */
+const CONDITIONAL_DELIVERY_RE = /\b(?:over|above|spend|orders? (?:of|over|under|below)|when you|if you|minimum|min\.?|from|members?|prime|subscribers?)\b/i;
 
-/** A price labelled RRP / SSP / trade / wholesale is a list or trade figure, not what a shopper pays.
+/** What else makes a "free" claim conditional: "with Plus", "for new customers", "all orders", a footnote star, "50+",
+ *  or a denial ("no free delivery"). Delivery only: "£3.99 for standard delivery" is a plain cost. */
+const FREE_DELIVERY_CAVEAT_RE = new RegExp(
+    '\\b(?:with|for|orders?|plus|customers?|selected?|eligible|qualifying|loyalty|club|trial|code|voucher|coupon|' +
+    'not|unavailable|exclud(?:es?|ed|ing)|except|ineligible)\\b|\\*|\\d\\s*\\+|' +
+    `\\bno\\b(?!\\s+${DELIVERY_WORD}\\s+(?:charge|cost|fee)\\b)`,
+    'i',
+);
+
+/** "Delivery from £4.99", "up to £9.99", "estimated", "£3.99 or free", "£2 per item": a bound, a guess or a rate, not the
+ *  cost for this basket. Found by the live spot-check (The Range showed "Delivery to: B97 from £4.99"). */
+const VARIABLE_DELIVERY_RE = /\b(?:from|starting at|starts at|up to|estimated|est\.?|varies|depending|free|each|per (?:item|unit|product))\b/i;
+
+/** "£3.99 to 6.99", where the second amount has no marker. A day range ("£3.99 - 3-5 days") is not a price range. */
+const AMOUNT_RANGE_RE = /[£€$]\s?\d[\d.,]*\s*(?:-|–|—|to)\s*(?:[£€$]\s?\d|\d+\.\d{2}\b)/i;
+
+/** The quoted text proves delivery is free for this basket, with no condition. */
+function confirmsFreeDelivery(deliveryText: string, currency: string): boolean {
+    const text = deliveryText.replace(/\*\*|__/g, ''); // markdown emphasis is not a footnote star
+    return FREE_DELIVERY_RE.test(text) &&
+        !CONDITIONAL_DELIVERY_RE.test(text) &&
+        !FREE_DELIVERY_CAVEAT_RE.test(text) &&
+        moneyTokens(text, currency).length === 0; // a second amount is a threshold or another option
+}
+
+/** The quoted text proves this one amount: shown with its currency, no other amount, no bound or condition. */
+function confirmsDeliveryAmount(deliveryText: string, minor: number, currency: string): boolean {
+    return priceTextSupports(deliveryText, minor, currency) === 'ok' &&
+        !VARIABLE_DELIVERY_RE.test(deliveryText) &&
+        !CONDITIONAL_DELIVERY_RE.test(deliveryText) &&
+        !AMOUNT_RANGE_RE.test(deliveryText) &&
+        new Set(moneyTokens(deliveryText, currency).map((t) => t.minor)).size === 1;
+}
+
+/** A price labelled RRP / SSP / trade / wholesale is a list or trade figure, not what a shopper pays, and a page
+ *  quoting a before-VAT figure anywhere in the snippet is not safe to read a price from.
  *  Found by the live spot-check (rkwltd.com showed "SSP: £13.99" beside "Log In for Trade Price"). */
-const NOT_SHOPPER_PRICE_RE = /\b(?:rrp|ssp|msrp|trade|wholesale|list price|suggested|ex\.? ?vat|excl(?:\.|uding)? ?vat)\b|\+ ?vat\b/i;
+const NOT_SHOPPER_PRICE_RE = /\b(?:rrp|ssp|msrp|trade|wholesale|list price|suggested|(?:ex|exc|excl|excluding|exclusive(?: of)?|plus|before|without|net of)\.? ?vat|vat (?:excl?\b|excluded|excluding|not included))\b|\+ ?vat\b/i;
+
+/** Words that, right before an amount, make it something other than the price to pay now. */
+const QUALIFIER_BEFORE_AMOUNT_RE = new RegExp(
+    '(?:\\b(?:from|starting (?:at|from)|starts (?:at|from)|as low as|up to|was|previously|save|saving|you save|pay|deposit|' +
+    'down payment|members?(?:[\'’]?s)?(?: (?:only|price|offer|deal))*|club(?:card)? price|(?:payments?|instal?ments?) of|' +
+    '\\d+\\s*(?:for|x|×))|[£€$]\\s?\\d[\\d.,]*\\s*(?:-|–|—|to))[\\s:*_(]*$',
+    'i',
+);
+
+/** The same, right after an amount: "/mo", "per month", "deposit", "+", "off", "- £40". */
+const QUALIFIER_AFTER_AMOUNT_RE = new RegExp(
+    '^[\\s*_]*(?:\\+|\\/\\s*[a-z0-9]|(?:-|–|—|to)\\s*(?:[£€$]\\s?\\d|\\d+\\.\\d{2}\\b)|x\\s*\\d|' +
+    '(?:deposit|down payment|off|per|pcm|pm|p\\/m|monthly|weekly|(?:a|every|each)\\s+(?:month|week|year)|' +
+    'for\\s+\\d+\\s+(?:months?|weeks?|years?)|saving|saved|discount|cash\\s?back|voucher|credit|gift card|members?|' +
+    'for\\s+(?:\\w+\\s+)?members?|with\\s+(?:trade|code|voucher|card|membership|plus|prime|nectar|clubcard)|' +
+    'when you|if you|finance|on finance|trade[- ]in)\\b)',
+    'i',
+);
+
+const INC_VAT_AFTER_AMOUNT_RE = /^[\s*_)]*(?:inc|incl|including|inclusive(?: of)?)\.? ?vat\b/i;
+
+/**
+ * True when no appearance of the claimed amount in `priceText` is a plain price:
+ * each has a qualifier beside it ("From £30", "£30/mo"), or another amount in the
+ * snippet is the one marked inc VAT ("£41.66 (£49.99 inc VAT)" claiming 41.66).
+ * Qualifiers are read beside the amount because the snippet may hold several
+ * ("Was £30.00 now £40.00" is fine for 40 and not for 30).
+ */
+function claimedPriceIsQualified(priceText: string, claimedMinor: number, currency: string): boolean {
+    const after = (t: MoneyToken) => priceText.slice(t.end, t.end + 40);
+    const tokens = moneyTokens(priceText, currency).filter((t) => markerFitsCurrency(t.marker, currency));
+    const plain = tokens.filter((t) =>
+        t.minor === claimedMinor &&
+        !QUALIFIER_BEFORE_AMOUNT_RE.test(priceText.slice(Math.max(0, t.start - 40), t.start)) &&
+        !QUALIFIER_AFTER_AMOUNT_RE.test(after(t)));
+    if (plain.length === 0) return true;
+    const incVat = tokens.filter((t) => INC_VAT_AFTER_AMOUNT_RE.test(after(t)));
+    return incVat.length > 0 && !incVat.some((t) => t.minor === claimedMinor);
+}
 
 const OFFER_CONDITIONS: readonly OfferCondition[] = ['new', 'refurbished', 'used', 'unknown'];
 const AVAILABILITIES: readonly OfferAvailability[] = ['in_stock', 'out_of_stock', 'unknown'];
@@ -474,11 +609,15 @@ export function normalizeOfferCandidate(
         : 'unknown';
     if (availability === 'out_of_stock') return reject('out_of_stock');
 
-    if (c.isInstallmentOnly === true || c.isAuction === true) return reject('installment_or_bid');
+    // Each must be stated false. The OpenAI failover's JSON mode does not enforce `required`,
+    // so an omitted flag is an unanswered question, not a clean page. Checked after stock:
+    // a page rejected before the model read it has no flags and still counts as out of stock.
+    if (c.isAccessory !== false) return reject('wrong_variant');
+    if (c.isInstallmentOnly !== false || c.isAuction !== false) return reject('installment_or_bid');
 
     // ── Price ────────────────────────────────────────────────────────────────
     const unitMinor = majorToMinor(c.itemPrice, req.currency);
-    if (unitMinor === null || c.conditionalPrice === true) return reject('missing_price');
+    if (unitMinor === null || c.conditionalPrice !== false) return reject('missing_price');
 
     const offerCurrency = typeof c.currency === 'string' ? c.currency.trim().toUpperCase() : '';
     if (offerCurrency !== req.currency) return reject('currency_mismatch');
@@ -489,6 +628,7 @@ export function normalizeOfferCandidate(
     if (support === 'currency') return reject('currency_mismatch');
     // The snippet must show the amount we are claiming, with a currency.
     if (support === 'absent') return reject('missing_price');
+    if (claimedPriceIsQualified(priceText, unitMinor, req.currency)) return reject('missing_price');
 
     const itemPriceMinor = unitMinor * req.quantity;
 
@@ -503,15 +643,14 @@ export function normalizeOfferCandidate(
         deliveryClaim === null
             ? null
             : deliveryClaim === 0
-                ? (FREE_DELIVERY_RE.test(deliveryText) && !CONDITIONAL_DELIVERY_RE.test(deliveryText) ? 0 : null)
-                : priceTextSupports(deliveryText, deliveryClaim, req.currency) === 'ok' && !VARIABLE_DELIVERY_RE.test(deliveryText)
-                    ? deliveryClaim
-                    : null;
+                ? (confirmsFreeDelivery(deliveryText, req.currency) ? 0 : null)
+                : confirmsDeliveryAmount(deliveryText, deliveryClaim, req.currency) ? deliveryClaim : null;
 
     const feesRaw = c.feesPrice === undefined || c.feesPrice === null ? 0 : majorToMinorAllowZero(c.feesPrice, req.currency);
     // A fee figure we cannot trust makes the total incomplete, not zero.
     const feesMinor = feesRaw ?? 0;
-    const feesUnknown = feesRaw === null || c.feesIncomplete === true;
+    // Same as the flags above: no answer about fees is not "no fees".
+    const feesUnknown = feesRaw === null || c.feesIncomplete !== false;
 
     const totalComplete = deliveryMinor !== null && !feesUnknown;
     const totalMinor = deliveryMinor === null ? null : itemPriceMinor + deliveryMinor + feesMinor;
@@ -529,7 +668,7 @@ export function normalizeOfferCandidate(
 
     const title = sanitizeFreeText(c.title, MAX_TITLE_CHARS);
     if (!title) return reject('not_product_page');
-    const merchant = sanitizeFreeText(c.merchant, MAX_MERCHANT_CHARS) || hostOf(url);
+    const merchant = merchantFor(c.merchant, url);
 
     const sourceObservedAt = parseProviderTimestamp(c.sourceObservedAt);
     const productKey = typeof c.productKey === 'string' ? normalizeKey(c.productKey) : '';
@@ -601,42 +740,111 @@ export interface StockSignals {
     buttonPositive: boolean;
 }
 
-/** Headings that start something other than this product: other products, reviews, site furniture. */
-const OTHER_SECTION_RE = /\b(?:related (?:products?|items?|categor(?:y|ies))|you (?:may|might|could) (?:also )?(?:like|love|need)|customers? (?:also|who)|people (?:also|who)|also (?:bought|viewed|like)|recently viewed|frequently bought|bought together|recommended|recommendations|similar (?:products|items)|more from|complete the look|goes well with|reviews?|q ?& ?a|questions? (?:and|&) answers?|faqs?|cookies?|privacy|newsletter|popular searches|my wish ?list)\b/i;
+/** Section titles that start other products. */
+const OTHER_PRODUCTS_TITLE =
+    '(?:related (?:products?|items?|categor(?:y|ies))|you (?:may|might|could) (?:also )?(?:like|love|need)|customers? (?:also|who)|' +
+    'people (?:also|who)|also (?:bought|viewed|like)|recently viewed|frequently bought|bought together|similar (?:products|items)|' +
+    'more from|complete the look|goes well with|popular searches|my wish ?list|recommended (?:for you|products?|items?|accessories)|recommendations)';
+
+/** A plain line that IS such a title. Short and starting with it, so "Recommended by 98% of customers" does not qualify. */
+const OTHER_PRODUCTS_LINE_RE = new RegExp(`^(?:recommended|${OTHER_PRODUCTS_TITLE}\\b[^.!?£]{0,40})\\W*$`, 'i');
+/** Inside a sub-heading the title may have words round it ("Our recommended products"). */
+const OTHER_PRODUCTS_SUBHEADING_RE = new RegExp(`\\b${OTHER_PRODUCTS_TITLE}\\b`, 'i');
+/** Review and site-furniture headings, as the whole heading: a product can be called "Cookies and Cream". */
+const SITE_SECTION_HEADING_RE = /^(?:(?:customer|product|verified|user|our|latest|top|all|ratings? (?:and|&))\s+)*(?:reviews?|q ?& ?a|questions? (?:and|&) answers?|faqs?|cookies?(?: policy| settings)?|privacy(?: policy)?|newsletter)(?:\s*\(\d[\d,]*\))?\W*$/i;
 
 const HARD_NEGATIVE_RE = new RegExp([
     "\\b(?:this|item|product|one|it(?:'|’)?s?|is|are)\\s+(?:is\\s+|are\\s+)?(?:currently\\s+|temporarily\\s+|now\\s+)?(?:out of stock|sold out|unavailable)\\b",
     '\\b(?:currently|temporarily|sorry)[,\\s]+(?:[\\w’\']+\\s+){0,3}(?:out of stock|sold out|unavailable)\\b',
     '\\bgone for now\\b',
-    '\\bno longer (?:available|stocked|sold)\\b',
+    '\\bno longer (?:available|stocked|sold|in[- ]stock)\\b',
     '\\b(?:notify|email|e-mail|tell|alert|let)\\s+(?:me|you)\\s+(?:know\\s+)?(?:when|once|if)\\b.{0,30}\\b(?:back|available|in stock|restock)',
     '\\b(?:email|notify)\\s+when\\s+(?:back|available|in stock)\\b',
-    '\\bback in stock soon\\b',
+    '\\bback in stock (?:soon|on|by|from|in|early|mid|late|next|\\d)',
     '\\bawaiting stock\\b',
-    '\\bpre-?order\\s+(?:now|today|yours)\\b',
-    '\\bavailable (?:to|for) pre-?order\\b',
-    '\\bback-?order(?:ed|s)?\\b',
+    '\\bpre[- ]?order\\s+(?:now|today|yours)\\b',
+    '\\bavailable (?:to|for) pre[- ]?order\\b',
+    '\\bback[- ]?order(?:ed|s)?\\b',
     '\\bdiscontinued\\b',
+    // "Stock: 0 in stock", "None in stock", "Not currently in stock".
+    '\\bstock\\s*[:=-]\\s*0\\b(?!\\.)',
+    '\\b0\\s+(?:in[- ]stock|available|left|remaining)\\b',
+    '\\bnone\\s+(?:currently\\s+|left\\s+)?(?:in[- ]stock|available|left)\\b',
+    "\\b(?:not|isn(?:'|’)t|aren(?:'|’)t)\\s+(?:currently\\s+|presently\\s+|yet\\s+)?in[- ]stock\\b",
+    '\\bno stock\\b',
+    // "Due in stock 12 December": a future date is a statement that it is not here now.
+    '\\b(?:due|expected|arriving|estimated)\\s+(?:back\\s+)?in(?:to)?[- ]stock\\b',
+    '\\bregister\\s+(?:your\\s+)?interest\\b',
 ].join('|'), 'i');
 
-const SOFT_NEGATIVE_RE = /\b(?:out[- ]of[- ]stock|sold[- ]out|unavailable|not available|notify me|pre-?order)\b|^coming soon$/i;
+const SOFT_NEGATIVE_RE = /\b(?:out[- ]of[- ]stock|sold[- ]out|unavailable|not (?:currently |presently )?available|notify me|pre[- ]?order)\b|^coming soon$/i;
 
-/** Lines about something other than buying this item online now. */
+/** A negative phrase, for the filter below. */
+const NEGATIVE = "(?:out[- ]of[- ]stock|sold[- ]out|unavailable|not (?:currently |presently )?(?:available|in[- ]stock)|none in[- ]stock|0 in[- ]stock)";
+/** What may sit between a subject and its negative: "Click & Collect is currently unavailable". */
+const SAYS = '\\s*[:–—-]?\\s*(?:(?:is|are)\\s+)?(?:(?:currently|temporarily|now)\\s+)?';
+/** Things that can run out without the item running out. */
+const NOT_THE_ITEM =
+    '(?:click\\s*(?:&|and|\\+)\\s*collect|collection|(?:in[- ])?stores?|pick[- ]?up|' +
+    '(?:next|same|named)[- ]day(?: delivery)?|(?:express|saturday|sunday|weekend|evening) delivery|international(?: delivery| shipping)?|' +
+    'gift[- ]?(?:wrap(?:ping)?|box|message|receipt)|safe place|delivery driver|substitut\\w+|refunds?|returns?|exchanges?|' +
+    'finance|klarna|clearpay|paypal credit|installation|assembly|warranty|insurance|price match)';
+/** Words between "unavailable for" and the thing, but never the delivery channel itself or "all stores". */
+const FILLER = "(?:(?!delivery\\b|shipping\\b|online\\b|all\\b)[\\w'’&-]+\\s+){0,3}?";
+
+/**
+ * Text that uses negative words about something other than this item, cut out of a
+ * line before it is read. Each pattern holds the negative AND the words tied to it,
+ * so a product called a filter or driver, or an "all sizes" line, is still read, and
+ * a real negative elsewhere on the line survives. Applies to negatives only:
+ * positives keep the broader NOT_ABOUT_THE_ITEM_RE.
+ */
+const NOT_THIS_ITEM_RE = new RegExp([
+    // A fulfilment option or service: "Click & Collect unavailable", "Gift wrap is unavailable".
+    // Never "Delivery and collection unavailable": with delivery gone too, the item cannot be had.
+    `(?<!\\b(?:delivery|shipping)\\s(?:and|&|or|\\+)\\s)\\b${NOT_THE_ITEM}${SAYS}${NEGATIVE}`,
+    `\\b${NEGATIVE}\\s+(?:for|at|in|from|via|on|with|by)\\s+${FILLER}${NOT_THE_ITEM}\\b`,
+    `\\b${NEGATIVE}\\s+(?:near you|nearby)\\b`,
+    // Filters and sort controls.
+    `\\b(?:hide|exclude|include|show|remove)\\s+(?:all\\s+|the\\s+|only\\s+)?${NEGATIVE}`,
+    '\\bfilter by\\b.{0,60}',
+    `\\b${NEGATIVE}\\s+(?:items|products)\\b`,
+    `\\bin[- ]stock\\s*\\(\\s*\\d[\\d,]*\\s*\\)\\s*[,|/]?\\s*${NEGATIVE}\\s*\\(\\s*\\d[\\d,]*\\s*\\)`,
+    `\\b${NEGATIVE}\\s*\\(\\s*[1-9][\\d,]*\\s*\\)`,
+    // Policy and explainer text.
+    `\\b(?:if|should|when|in the event)\\b.{0,60}?\\b${NEGATIVE}`,
+    '\\b(?:how|guide to|about)\\s+pre[- ]?order\\w*',
+    '\\b(?:notify me|email me|alert me|tell me|let me know)\\b.{0,50}\\bprice (?:changes?|drops?)\\b',
+    // One size or option gone is not the product gone.
+    `\\bsize\\s+[a-z0-9][\\w./-]{0,5}${SAYS}${NEGATIVE}`,
+    `\\b(?:uk|eu|us)\\s?\\d[\\d.]*${SAYS}${NEGATIVE}`,
+    `\\b(?:some|certain|selected|other)\\s+(?:sizes|colou?rs|options)${SAYS}${NEGATIVE}`,
+    // Some other, older product.
+    '\\b(?:replaces?|replacing|replacement (?:for|of)|successor (?:to|of)|supersedes?|upgrade (?:from|on|to)|compared (?:to|with)|unlike)\\b.{0,40}\\bdiscontinued\\b',
+].join('|'), 'gi');
+
+/** Lines not trusted as a POSITIVE about buying this item online now. Deliberately broad: missing a positive
+ *  only ever leaves stock unknown, whereas "In stock at Reading store" or a facet count would overstate it. */
 const NOT_ABOUT_THE_ITEM_RE = new RegExp([
     'click\\s*(?:&|and|\\+)\\s*collect', '\\bcollection\\b', '\\bin[- ]store\\b', '\\bstores?\\b', '\\bnear(?:by| you)\\b',
     // Filters and sort controls.
     '\\b(?:hide|exclude|include|show|filter)\\b', '\\(\\d+\\)',
     // Policy and explainer text.
     '\\b(?:if|should|when|in the event)\\b.{0,60}\\b(?:out of stock|unavailable|sold out)\\b',
-    '\\b(?:how|guide to|about)\\s+pre-?order', '\\bsubstitut', '\\brefund\\b', '\\bsafe place\\b', '\\bdriver\\b',
+    '\\b(?:how|guide to|about)\\s+pre[- ]?order', '\\bsubstitut', '\\brefund\\b', '\\bsafe place\\b', '\\bdriver\\b',
     '\\bprice changes?\\b', '\\bfinance\\b', '\\bklarna\\b', '\\binternational\\b',
-    // One size or option gone is not the product gone.
+    // One size or option is not the product.
     '\\bsizes?\\b', '\\buk\\s?\\d', '\\beu\\s?\\d',
 ].join('|'), 'i');
 
-const EXPLICIT_POSITIVE_RE = /\b(?:in[- ]stock|ready to (?:dispatch|ship)|available (?:now|for (?:home )?delivery|to (?:order|buy))|only \d+ left|\d+ left in stock|low stock|running low|selling fast|dispatch(?:ed)? (?:today|tomorrow|within)|get it (?:today|tomorrow))\b/i;
-/** "Back in stock", "when in stock", "not in stock", "is it in stock?" are not statements that it is. */
-const NOT_A_POSITIVE_RE = /\b(?:back|when|once|until|not|no longer|if|check(?: if)?|is it|isn(?:'|’)t|out of)\s+(?:it(?:'|’)?s\s+)?in[- ]stock\b/i;
+const EXPLICIT_POSITIVE_RE = /\b(?:in[- ]stock|ready to (?:dispatch|ship)|available (?:now|for (?:home )?delivery|to (?:order|buy))|only [1-9]\d* left|[1-9]\d* left in stock|low stock|running low|selling fast|dispatch(?:ed)? (?:today|tomorrow|within)|get it (?:today|tomorrow))\b/i;
+/** "Back in stock", "when in stock", "not currently in stock", "due in stock", "0 in stock", "not available to order",
+ *  "is it in stock?" contain a positive's words and are not statements that it is. */
+const NOT_A_POSITIVE_RE = new RegExp([
+    "\\b(?:back|when|once|until|not|no|no longer|if|check(?: if)?|is it|isn(?:'|’)t|aren(?:'|’)t|out of|none|0|zero|due|expected|arriving|estimated)\\s+" +
+        "(?:(?:it(?:'|’)?s|currently|presently|yet|back|be|been|now)\\s+){0,2}in[- ]stock\\b",
+    "\\b(?:not|no longer|isn(?:'|’)t|never)\\s+(?:(?:currently|presently|yet|now)\\s+){0,2}(?:available|ready|dispatch)",
+].join('|'), 'i');
 const BUTTON_POSITIVE_RE = /\b(?:add to (?:basket|bag|cart|trolley)|buy (?:it )?now)\b/i;
 
 const MARKDOWN_LINK_RE = /!?\[([^\]]*)\]\([^)]*\)/g;
@@ -644,16 +852,38 @@ const MARKDOWN_LINK_RE = /!?\[([^\]]*)\]\([^)]*\)/g;
  *  Stock and delivery lines are short. */
 const MAX_LINE_CHARS = 1_000;
 
-/** Page text as lines, with link targets removed and other-product / review / site sections left out. */
+/** Does this heading start something other than this product? A level-1 heading is usually the product's own name. */
+function startsOtherSection(title: string, level: number): boolean {
+    return OTHER_PRODUCTS_LINE_RE.test(title) ||
+        SITE_SECTION_HEADING_RE.test(title) ||
+        (level >= 2 && OTHER_PRODUCTS_SUBHEADING_RE.test(title));
+}
+
+/** A plain-line title has no level to compare. Treated as a section heading, so a ### card inside it stays skipped. */
+const PLAIN_TITLE_LEVEL = 2;
+
+/**
+ * Page text as lines, with link targets removed and other-product / review / site
+ * sections left out. Only a real heading starts a section ("4.6 stars (120 reviews)"
+ * does not), and only a heading at the same level or above ends it, so the cards
+ * inside "You may also like" stay out.
+ */
 export function productPageLines(pageText: string): string[] {
     const lines: string[] = [];
-    let skipping = false;
+    let skippingLevel = 0; // 0 = not skipping
     for (const raw of pageText.split('\n')) {
         const line = raw.slice(0, MAX_LINE_CHARS).replace(MARKDOWN_LINK_RE, '$1').trim();
         if (!line) continue;
-        if (/^#{1,6}\s/.test(line)) skipping = OTHER_SECTION_RE.test(line);
-        else if (line.length <= 60 && OTHER_SECTION_RE.test(line)) skipping = true;
-        if (!skipping) lines.push(line);
+        const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+        if (heading) {
+            const level = heading[1].length;
+            if (!skippingLevel || level <= skippingLevel) {
+                skippingLevel = startsOtherSection(heading[2].replace(/[*_`]/g, '').trim(), level) ? level : 0;
+            }
+        } else if (!skippingLevel && OTHER_PRODUCTS_LINE_RE.test(line.replace(/[*_`]/g, '').trim())) {
+            skippingLevel = PLAIN_TITLE_LEVEL;
+        }
+        if (!skippingLevel) lines.push(line);
     }
     return lines;
 }
@@ -662,14 +892,15 @@ export function productPageLines(pageText: string): string[] {
 export function stockSignals(pageText: string): StockSignals {
     const s: StockSignals = { hardNegative: false, softNegative: false, explicitPositive: false, buttonPositive: false };
     for (const line of productPageLines(pageText)) {
-        const elsewhere = NOT_ABOUT_THE_ITEM_RE.test(line);
-        if (!elsewhere) {
-            if (HARD_NEGATIVE_RE.test(line) && !/^[*+-]\s/.test(line)) s.hardNegative = true;
-            // A long line is prose (a description, a review), not a stock label.
-            else if (line.length <= 80 && SOFT_NEGATIVE_RE.test(line)) s.softNegative = true;
-            if (EXPLICIT_POSITIVE_RE.test(line) && !NOT_A_POSITIVE_RE.test(line) && !/\bout[- ]of[- ]stock\b/i.test(line)) {
-                s.explicitPositive = true;
-            }
+        const aboutTheItem = line.replace(NOT_THIS_ITEM_RE, ' ');
+        if (HARD_NEGATIVE_RE.test(aboutTheItem) && !/^[*+-]\s/.test(line)) s.hardNegative = true;
+        // A long line is prose (a description, a review), not a stock label.
+        else if (line.length <= 80 && SOFT_NEGATIVE_RE.test(aboutTheItem)) s.softNegative = true;
+        if (
+            !NOT_ABOUT_THE_ITEM_RE.test(line) && EXPLICIT_POSITIVE_RE.test(line) &&
+            !NOT_A_POSITIVE_RE.test(line) && !/\bout[- ]of[- ]stock\b/i.test(line)
+        ) {
+            s.explicitPositive = true;
         }
         if (BUTTON_POSITIVE_RE.test(line)) s.buttonPositive = true;
     }
@@ -695,7 +926,7 @@ export function reconcileAvailability(claim: unknown, s: StockSignals): OfferAva
     return claim === 'in_stock' && positive ? 'in_stock' : 'unknown';
 }
 
-const STOCK_OR_DELIVERY_LINE_RE = /\b(?:deliver(?:y|ed|ies)|postage|shipping|dispatch(?:ed)?|in[- ]stock|out[- ]of[- ]stock|sold[- ]out|unavailable|pre-?order)\b/i;
+const STOCK_OR_DELIVERY_LINE_RE = /\b(?:deliver(?:y|ed|ies)|postage|shipping|dispatch(?:ed)?|in[- ]stock|out[- ]of[- ]stock|sold[- ]out|unavailable|pre[- ]?order|back[- ]?order)\b/i;
 
 /**
  * Short verbatim lines about stock or delivery from the whole page that the
@@ -995,8 +1226,30 @@ export function pickPagesToVerify(
 /** Hard daily ceiling for Pro users, who consume_free_action does not meter. */
 export const PRO_DAILY_SEARCH_CEILING = 100;
 
+/** Searches per UTC day across every user: the most a runaway or scripted client can spend. */
+export const GLOBAL_DAILY_SEARCH_CEILING = 2_000;
+
 /** consume_free_action answers an unmetered (Pro) user with a huge cap and no spend. */
 export function isUnmeteredQuota(quota: unknown, freeCap: number): boolean {
     const cap = (quota as { cap?: unknown } | null | undefined)?.cap;
     return typeof cap === 'number' && cap > freeCap;
+}
+
+export type QuotaVerdict = 'metered' | 'unmetered' | 'denied' | 'unavailable';
+
+/**
+ * What a consume_free_action result means. It returns one row, so no row (or a row
+ * without a boolean answer) is a failed check, never permission to spend.
+ */
+export function quotaVerdict(data: unknown, freeCap: number): QuotaVerdict {
+    const quota = (Array.isArray(data) ? data[0] : data) as { allowed?: unknown } | null | undefined;
+    if (quota?.allowed === false) return 'denied';
+    if (quota?.allowed !== true) return 'unavailable';
+    return isUnmeteredQuota(quota, freeCap) ? 'unmetered' : 'metered';
+}
+
+/** What a rate_limit_hit result means. Anything but a clean boolean is a failed check. */
+export function ceilingVerdict(result: { data: unknown; error: unknown }): 'allowed' | 'denied' | 'unavailable' {
+    if (result.error || typeof result.data !== 'boolean') return 'unavailable';
+    return result.data ? 'allowed' : 'denied';
 }

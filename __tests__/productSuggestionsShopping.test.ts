@@ -1,5 +1,5 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
-import { SHOPPING_CLIENT_TIMEOUT_MS, getShoppingSuggestions, isSafeRetailerUrl, mapShoppingResponse, offerTargetUrl } from '../lib/productSuggestions';
+import { SHOPPING_CLIENT_TIMEOUT_MS, classifyShoppingReply, getShoppingSuggestions, isSafeRetailerUrl, mapShoppingResponse, offerTargetUrl } from '../lib/productSuggestions';
 import { OVERALL_DEADLINE_MS } from '../supabase/functions/_shared/shoppingPipeline';
 import type { AffordabilityInput } from '../lib/affordability';
 import type { ShoppingOfferV1, ShoppingRequestV1 } from '../supabase/functions/_shared/shoppingContract';
@@ -100,6 +100,16 @@ describe('mapShoppingResponse — the range is enforced on the client too', () =
         expect(state.unconfirmedDelivery).toHaveLength(1);
         expect(state.unconfirmedDelivery[0].totalComplete).toBe(false);
         expect(state.unconfirmedDelivery[0].impact.kind).not.toBe('safe');
+    });
+
+    it('£40 + £3.99 delivery with an incomplete total (fee unconfirmed) carries no safe/tight impact', () => {
+        const state = mapShoppingResponse(response({
+            offers: [offer({ itemPriceMinor: 4000, deliveryMinor: 399, totalComplete: false })],
+        }), request(), finances());
+        expect(state.offers).toEqual([]);
+        expect(state.unconfirmedDelivery).toHaveLength(1);
+        expect(state.unconfirmedDelivery[0].totalComplete).toBe(false);
+        expect(state.unconfirmedDelivery[0].impact.kind).toBe('unknown');
     });
 
     it('enforces the lower bound and the currency', () => {
@@ -429,5 +439,34 @@ describe('gemini-proxy product_discovery (source guard)', () => {
     it('drops items without a valid positive price instead of emitting est_price 0', () => {
         expect(body).toMatch(/\.filter\(\(p: any\) => !!p\.name && p\.est_price != null && p\.est_price > 0\)/);
         expect(body).not.toMatch(/estPrice > 0 \? estPrice : 0/);
+    });
+});
+
+describe('classifyShoppingReply — a loading state always ends', () => {
+    const base = {
+        mounted: true, latestRevision: 2, revision: 2, echoedKey: 'm1:2', requestKey: 'm1:2',
+        startedAccountId: 'user-1', currentAccountId: 'user-1',
+    };
+
+    it('applies a reply for the latest revision, the same request and the same account', () => {
+        expect(classifyShoppingReply(base)).toBe('apply');
+    });
+
+    it('ignores a reply after the screen is gone, or when a newer search owns the card', () => {
+        expect(classifyShoppingReply({ ...base, mounted: false })).toBe('ignore');
+        expect(classifyShoppingReply({ ...base, latestRevision: 3 })).toBe('ignore');
+    });
+
+    it('fails (so Try again shows) when the signed-in account changed or the reply is for another request', () => {
+        expect(classifyShoppingReply({ ...base, currentAccountId: 'user-2' })).toBe('fail');
+        expect(classifyShoppingReply({ ...base, currentAccountId: null })).toBe('fail');
+        expect(classifyShoppingReply({ ...base, echoedKey: 'm9:1' })).toBe('fail');
+        expect(classifyShoppingReply({ ...base, echoedKey: undefined })).toBe('fail');
+    });
+
+    it('a search tapped while chat context is still loading is not an account change', () => {
+        // The old check compared contextRequestRef.accountId: null at tap, set once context landed.
+        // The signed-in id is known from the start, so both sides match.
+        expect(classifyShoppingReply({ ...base, startedAccountId: 'user-1', currentAccountId: 'user-1' })).toBe('apply');
     });
 });

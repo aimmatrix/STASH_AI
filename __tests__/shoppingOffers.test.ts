@@ -2,7 +2,11 @@
 // (supabase/functions/_shared/shoppingOffers.ts). Plan:
 // docs/plans/budget-product-recommendations-2026-11-05.md sections 2 and 4.
 
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
 import {
+    ceilingVerdict,
     compareOffers,
     isReadBlockedHost,
     isUnmeteredQuota,
@@ -12,6 +16,8 @@ import {
     parseProviderTimestamp,
     pickPagesToVerify,
     priceTextSupports,
+    productPageLines,
+    quotaVerdict,
     rankOffers,
     reconcileAvailability,
     sanitizeShoppingRequest,
@@ -65,6 +71,11 @@ function cand(over: Partial<RawOfferCandidate> = {}): RawOfferCandidate {
         isProductPage: true,
         variantMatch: 'match',
         meetsMustHaves: true,
+        isAccessory: false,
+        isInstallmentOnly: false,
+        isAuction: false,
+        conditionalPrice: false,
+        feesIncomplete: false,
         ...over,
     };
 }
@@ -372,7 +383,7 @@ describe('dedupe and caps', () => {
             cand({ url: 'https://b.co.uk/p', itemPrice: 40, priceText: '£40.00' }),
         ], req(), NOW);
         expect(r.offers).toHaveLength(1);
-        expect(r.offers[0].merchant).toBe('Shop');
+        expect(r.offers[0].merchant).toBe('b.co.uk');
         expect(r.offers[0].totalMinor).toBe(4000);
         expect(r.unconfirmedDelivery).toHaveLength(0);
     });
@@ -827,5 +838,328 @@ describe('isUnmeteredQuota', () => {
         expect(isUnmeteredQuota({ allowed: true, used: 3, cap: 15 }, 15)).toBe(false);
         expect(isUnmeteredQuota(null, 15)).toBe(false);
         expect(isUnmeteredQuota({}, 15)).toBe(false);
+    });
+});
+
+describe('free delivery has to be stated, unconditionally, about delivery', () => {
+    const deliveryOf = (deliveryText: string, deliveryPrice: number = 0) => {
+        const res = normalizeOfferCandidate(cand({ deliveryPrice, deliveryText }), req(), NOW);
+        if (res.kind !== 'accepted') throw new Error(`rejected: ${res.reason}`);
+        return res.draft.offer;
+    };
+
+    it.each([
+        'Free delivery on orders £50+',
+        'Free UK delivery on £50 orders',
+        'Free returns',
+        'Free Click & Collect',
+        'Free next day delivery with Plus',
+        'Free for Plus customers',
+        '£0.99 delivery',
+        '£0.00',
+        'Basket total £0.00',
+        'Free delivery*',
+        'Free delivery not available',
+        'Delivery Free returns',
+        'FREE delivery 5 - 6 November on your first order to UK or Ireland',
+        'FREE DELIVERY ON ORDERS OVER £20',
+        'Standard Delivery £3.95 or free when you spend £25 or more.',
+    ])('"%s" does not confirm £0', (text) => {
+        const offer = deliveryOf(text);
+        expect(offer.deliveryMinor).toBeNull();
+        expect(offer.totalComplete).toBe(false);
+    });
+
+    it.each([
+        'Free delivery',
+        'FREE standard delivery',
+        'Delivery: Free',
+        '£0.00 delivery',
+        'Delivery £0.00',
+        'Free shipping',
+        'No delivery charge',
+        '**Free delivery**',
+        'Free next-day delivery',
+        'Free UK Delivery: 2-3 Working Days',
+        'FREE standard delivery between Sat 7 Nov - Mon 9 Nov',
+        'FREE delivery Wednesday, 11 November',
+    ])('"%s" confirms £0', (text) => {
+        const offer = deliveryOf(text);
+        expect(offer.deliveryMinor).toBe(0);
+        expect(offer.totalComplete).toBe(true);
+    });
+
+    it.each([
+        ['Delivery £3.99 - £6.99', 3.99],
+        ['Delivery £3.99-£6.99', 6.99],
+        ['Delivery £3.99 to 6.99', 3.99],
+        ['Standard home delivery £3.99 on orders less than £75.', 3.99],
+        ['Delivery £3.99 or free', 3.99],
+        ['UK Standard Delivery | £2.95 | 3-5 working days | £50', 2.95],
+        ['£3.99 delivery per item', 3.99],
+    ])('"%s" does not confirm a single figure', (text, amount) => {
+        expect(deliveryOf(text, amount).deliveryMinor).toBeNull();
+    });
+
+    it.each([
+        ['£0.99 delivery', 0.99, 99],
+        ['Standard £3.99 - 3-5 working days', 3.99, 399],
+        ['We are offering a flat shipping rate of £2.40', 2.4, 240],
+    ])('"%s" still confirms its one amount', (text, amount, minor) => {
+        expect(deliveryOf(text, amount).deliveryMinor).toBe(minor);
+    });
+});
+
+describe('stock: forms a page really uses', () => {
+    const verdict = (text: string) => reconcileAvailability('in_stock', stockSignals(text));
+    const negative = (text: string) => {
+        const s = stockSignals(text);
+        return s.hardNegative || s.softNegative;
+    };
+
+    it.each([
+        'Stock: 0 in stock',
+        'None in stock',
+        'Not currently in stock',
+        'Due in stock 12 December',
+        'Expected in stock: 20/11/2026',
+        'Only 0 left',
+    ])('"%s" is out of stock, never in stock', (text) => {
+        expect(stockSignals(text).explicitPositive).toBe(false);
+        expect(verdict(`# Kettle\n£14.99\n${text}`)).toBe('out_of_stock');
+    });
+
+    it.each([
+        'This item is not in stock',
+        'Pre order now',
+        'On back order',
+        'Coming soon - register your interest',
+    ])('"%s" beats a leftover Add to basket', (text) => {
+        expect(verdict(`# Kettle\n${text}\nAdd to basket`)).toBe('out_of_stock');
+    });
+
+    it('"not available to order" is not a positive', () => {
+        expect(stockSignals('Not available to order').explicitPositive).toBe(false);
+    });
+
+    it.each([
+        'Brita Maxtra filter is out of stock',
+        'This impact driver is currently out of stock',
+        'All sizes sold out',
+        'Out of stock online, available in store',
+        'Out of stock for delivery and collection',
+        'Delivery and collection unavailable',
+        'Out of stock (0)',
+        'Brita filter out of stock',
+        'This product is out of stock in all stores',
+        'This colour is sold out',
+    ])('"%s" counts as a negative about the item', (text) => {
+        expect(negative(text)).toBe(true);
+        expect(verdict(`# Item\n£14.99\n${text}`)).toBe('out_of_stock');
+    });
+
+    it.each([
+        'Next day delivery is currently unavailable',
+        'Gift wrap is unavailable',
+        'Replaces the now discontinued XM4 model',
+        'Unavailable for Click & Collect',
+        'Click & Collect is currently unavailable',
+        'Out of stock at Reading store',
+        'Not available in store',
+        'Size 9 - Sold out',
+        'UK 9 out of stock',
+        'Hide out of stock items',
+        'In stock (23) Out of stock (0)',
+        'Notify me of price changes',
+        'Finance unavailable',
+    ])('"%s" says nothing about this item', (text) => {
+        expect(negative(text)).toBe(false);
+        expect(verdict(`# Item\nIn stock\nAdd to basket\n${text}`)).toBe('in_stock');
+    });
+
+    it('one filtered phrase does not hide a real negative on the same line', () => {
+        expect(negative('Click & Collect unavailable. This item is sold out.')).toBe(true);
+    });
+
+    it('a rating line does not hide the stock label under it', () => {
+        const page = '# Sony WH\n4.6 stars (120 reviews)\n£49.99\nOut of stock';
+        expect(verdict(`${page}\n## Description\nAdd to basket`)).not.toBe('in_stock');
+        expect(verdict(page)).toBe('out_of_stock');
+    });
+
+    it('a product name is not a section', () => {
+        expect(verdict('# Cookies and Cream Protein\n£14.99\nOut of stock')).toBe('out_of_stock');
+        expect(verdict('# Best Reviews of the Sony WH\nOut of stock')).toBe('out_of_stock');
+        expect(verdict('# Kettle\nRecommended by 98% of customers\nOut of stock')).toBe('out_of_stock');
+        expect(verdict('# Kettle\nReviews\n£14.99\nOut of stock')).toBe('out_of_stock');
+    });
+
+    it('a card heading inside "You may also like" stays skipped', () => {
+        expect(verdict('# Kettle\n£14.99\n## You may also like\n### Toaster\nIn stock\nAdd to basket')).toBe('unknown');
+        expect(verdict('# Kettle\n£14.99\nYou may also like\n### Toaster\nIn stock\nAdd to basket')).toBe('unknown');
+        expect(productPageLines('# Kettle\n## Related products\n### Toaster\nIn stock\n## Delivery\nFree delivery'))
+            .toEqual(['# Kettle', '## Delivery', 'Free delivery']);
+    });
+
+    it('stays quick on a crafted line of negatives', () => {
+        const t0 = Date.now();
+        stockSignals(Array.from({ length: 300 }, () => `${'if out of '.repeat(100)}`).join('\n'));
+        stockSignals(Array.from({ length: 300 }, () => `${'sold out at a '.repeat(70)}`).join('\n'));
+        expect(Date.now() - t0).toBeLessThan(500);
+    });
+});
+
+describe('a price with a qualifier beside it is not the item price', () => {
+    it.each([
+        ['£41.66 exc VAT', 41.66],
+        ['£41.66 exc. VAT', 41.66],
+        ['£41.66 plus VAT', 41.66],
+        ['£41.66 before VAT', 41.66],
+        ['£41.66 exclusive of VAT', 41.66],
+        ['£41.66 (£49.99 inc VAT)', 41.66],
+        ['From £30.00', 30],
+        ['£30/mo', 30],
+        ['£30.00 per month', 30],
+        ['Save £30.00', 30],
+        ['Was £30.00 now £40.00', 30],
+        ['£30.00 deposit', 30],
+        ['3 for £30', 30],
+        ['Members price £30.00', 30],
+        ['£30.00 - £40.00', 30],
+        ['£30.00 - £40.00', 40],
+        ['£3.00/kg', 3],
+    ])('"%s" with a claim of %s is rejected', (priceText, itemPrice) => {
+        expect(reject(cand({ priceText, itemPrice }))).toBe('missing_price');
+    });
+
+    it.each([
+        ['Now £40.00', 40],
+        ['Was £49.00 now £40.00', 40],
+        ['£49.99 inc VAT', 49.99],
+        ['£41.66 exc VAT'.replace('exc VAT', ''), 41.66],
+        ['£39.99', 39.99],
+        ['£ 35 Price £ 35', 35],
+        ['Price: £39.99 each', 39.99],
+        ['£39.99 Save £39.99', 39.99],
+        ['£299 - 256GB', 299],
+    ])('"%s" with a claim of %s passes', (priceText, itemPrice) => {
+        const r = req({ priceMax: { minor: 100_000, inclusive: false } });
+        expect(normalizeOfferCandidate(cand({ priceText, itemPrice }), r, NOW).kind).toBe('accepted');
+    });
+});
+
+describe('merchant shown to the user', () => {
+    const merchantOf = (merchant: unknown, url: string) => {
+        const res = normalizeOfferCandidate(cand({ merchant, url }), req(), NOW);
+        if (res.kind !== 'accepted') throw new Error(`rejected: ${res.reason}`);
+        return res.draft.offer.merchant;
+    };
+
+    it.each([
+        ['John Lewis', 'https://www.johnlewis.com/x/p123'],
+        ['Currys', 'https://www.currys.co.uk/products/x'],
+        ['EE', 'https://ee.co.uk/products/x'],
+        ['The Range', 'https://www.therange.co.uk/x'],
+        ['Marks & Spencer', 'https://www.marksandspencer.com/x'],
+        ['H&M', 'https://www2.hm.com/x'],
+        ['Sainsbury’s', 'https://www.sainsburys.co.uk/x'],
+        ['Groov-e', 'https://groov-e.co.uk/x'],
+        ['Amazon.co.uk', 'https://www.amazon.co.uk/dp/B0'],
+        ['Tesco Marketplace (sold and sent by Benross Marketing Ltd)', 'https://www.tesco.com/x'],
+        ['B&Q', 'https://www.diy.com/x.prd'],
+    ])('keeps %s on %s', (name, url) => {
+        expect(merchantOf(name, url)).toBe(name);
+    });
+
+    it.each([
+        ['Amazon', 'https://cheap-tech.shop/p/1', 'cheap-tech.shop'],
+        ['John Lewis', 'https://johnlewis.evil-shop.com/p/1', 'evil-shop.com'],
+        ['Amazon', 'https://amazon-deals.shop/p/1', 'amazon-deals.shop'],
+        ['Official Apple Store', 'https://www.cheap-tech.co.uk/p/1', 'cheap-tech.co.uk'],
+        ['John Lewis via cheap-tech', 'https://cheap-tech.shop/p/1', 'cheap-tech.shop'],
+        ['Аmazon', 'https://amazon.co.uk/dp/B0', 'amazon.co.uk'], // Cyrillic А
+        ['', 'https://www.cheap-tech.shop/p/1', 'cheap-tech.shop'],
+        [undefined, 'https://shop.example-store.co.uk/p/1', 'example-store.co.uk'],
+    ])('does not show %s on %s', (name, url, shown) => {
+        expect(merchantOf(name, url)).toBe(shown);
+    });
+});
+
+describe('safety flags must be stated, not merely absent', () => {
+    it.each([
+        ['isAccessory', 'wrong_variant'],
+        ['isInstallmentOnly', 'installment_or_bid'],
+        ['isAuction', 'installment_or_bid'],
+        ['conditionalPrice', 'missing_price'],
+    ])('%s missing or not false is rejected as %s', (flag, reason) => {
+        for (const value of [undefined, null, 'false', 0]) {
+            expect(reject(cand({ [flag]: value }))).toBe(reason);
+        }
+    });
+
+    it('a page rejected before the model read it still counts as out of stock', () => {
+        expect(reject({
+            provider: 'parallel', url: 'https://www.shop.co.uk/p/1', title: 'K', condition: 'new',
+            isProductPage: true, availability: 'out_of_stock',
+        })).toBe('out_of_stock');
+    });
+
+    it('fees the model did not report on leave the total incomplete', () => {
+        const r = selectOffers([cand({ feesIncomplete: undefined })], req(), NOW);
+        expect(r.offers).toHaveLength(0);
+        expect(r.unconfirmedDelivery).toHaveLength(1);
+    });
+});
+
+describe('hosts that are not real shops', () => {
+    it.each([
+        'https://shop.test/p', 'https://shop.invalid/p', 'https://shop.example/p', 'https://a.localhost/p',
+        'https://127.0.0.1.nip.io/p', 'https://10.0.0.1.xip.io/p', 'https://192-168-1-1.sslip.io/p',
+        'https://NIP.IO./p',
+    ])('rejects %s', (u) => {
+        expect(validateOfferUrl(u)).toBeNull();
+    });
+
+    it('does not catch a shop whose name merely ends the same way', () => {
+        expect(validateOfferUrl('https://mytest.co.uk/p')).toBe('https://mytest.co.uk/p');
+        expect(validateOfferUrl('https://snip.io/p')).toBe('https://snip.io/p');
+    });
+});
+
+describe('quota answers fail closed', () => {
+    it('reads consume_free_action', () => {
+        expect(quotaVerdict([{ allowed: true, used: 1, cap: 15 }], 15)).toBe('metered');
+        expect(quotaVerdict({ allowed: true, used: 1, cap: 15 }, 15)).toBe('metered');
+        expect(quotaVerdict([{ allowed: true, used: 0, cap: 2147483647 }], 15)).toBe('unmetered');
+        expect(quotaVerdict([{ allowed: false, used: 15, cap: 15 }], 15)).toBe('denied');
+    });
+
+    it.each([[[]], [null], [undefined], [[null]], [[{}]], [{ allowed: 'true' }]])('%j is unavailable', (data) => {
+        expect(quotaVerdict(data, 15)).toBe('unavailable');
+    });
+
+    it('reads rate_limit_hit', () => {
+        expect(ceilingVerdict({ data: true, error: null })).toBe('allowed');
+        expect(ceilingVerdict({ data: false, error: null })).toBe('denied');
+        expect(ceilingVerdict({ data: null, error: null })).toBe('unavailable');
+        expect(ceilingVerdict({ data: true, error: { message: 'x' } })).toBe('unavailable');
+    });
+});
+
+describe('shopping-search edge wiring', () => {
+    const src = readFileSync(join(__dirname, '../supabase/functions/shopping-search/index.ts'), 'utf8');
+
+    it('turns anonymous sessions away before reading the body or spending anything', () => {
+        const gate = src.indexOf('is_anonymous === true');
+        expect(gate).toBeGreaterThan(src.indexOf('requireAuthenticatedUser(req)'));
+        expect(gate).toBeLessThan(src.indexOf('await req.text()'));
+        expect(src.slice(gate, gate + 200)).toContain('403');
+    });
+
+    it('takes the global ceiling after the per-user cap and before the search', () => {
+        const perUser = src.indexOf("rpc('consume_free_action'");
+        const global = src.indexOf('p_bucket: GLOBAL_CEILING_BUCKET');
+        expect(global).toBeGreaterThan(perUser);
+        expect(global).toBeLessThan(src.indexOf('runShoppingPipeline(request'));
     });
 });

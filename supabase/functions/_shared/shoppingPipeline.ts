@@ -323,11 +323,16 @@ function wantedBlock(req: ShoppingRequestV1): string {
 
 /** Page text cannot close our data block: strip tag-like tokens and control chars. */
 export function neutralize(text: string, maxChars: number): string {
-    return text
-        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
-        .replace(/<\/?\s*data[^>]*>/gi, ' ')
-        .replace(/\[SOURCE\s*\d+\]/gi, '[source]')
-        .slice(0, maxChars);
+    let out = text.slice(0, maxChars).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
+    // Until stable: removing one tag can complete another ("<</data>/data>"). The tag
+    // is removed even unclosed, without taking the rest of the line with it.
+    for (let previous = ''; previous !== out;) {
+        previous = out;
+        out = out
+            .replace(/<\s*\/?\s*data\b(?:[^<>\n]{0,200}>)?/gi, ' ')
+            .replace(/\[SOURCE\s*\d+\]/gi, '[source]');
+    }
+    return out;
 }
 
 interface GeminiCallInput {
