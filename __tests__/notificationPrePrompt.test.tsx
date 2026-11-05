@@ -7,7 +7,8 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import React from 'react';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
 const mockLoad = jest.fn();
 
@@ -112,6 +113,56 @@ describe('NotificationPrePrompt at large text sizes', () => {
         expect(src).toMatch(/<ScrollView[\s\S]*?style=\{styles\.scroll\}/);
         expect(block('sheet')).toMatch(/maxHeight: '100%'/);
         expect(block('scroll')).toMatch(/flexGrow: 0/);
+        expect(block('scroll')).toMatch(/flexShrink: 1/);
+        expect(block('scroll')).not.toMatch(/flex: 1/);
         expect(src).toMatch(/styles\.backdrop, \{ paddingTop: insets\.top \}/);
+    });
+});
+
+describe('NotificationPrePrompt text size', () => {
+    const { Dimensions } = jest.requireActual('react-native') as typeof import('react-native');
+    const setFontScale = (fontScale: number) =>
+        jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ width: 390, height: 844, scale: 3, fontScale }));
+    afterEach(() => jest.restoreAllMocks());
+
+    it('at the default text size the sheet is not a scroll view', () => {
+        setFontScale(1);
+        const view = render(<NotificationPrePrompt visible onEnable={jest.fn()} onDismiss={jest.fn()} />);
+        expect(view.queryByTestId('notif-prompt-scroll')).toBeNull();
+        expect(view.getByText('One nudge each evening')).toBeTruthy();
+    });
+
+    it('just below the threshold it is still not a scroll view', () => {
+        setFontScale(1.49);
+        const view = render(<NotificationPrePrompt visible onEnable={jest.fn()} onDismiss={jest.fn()} />);
+        expect(view.queryByTestId('notif-prompt-scroll')).toBeNull();
+    });
+
+    it('at large text the content and both buttons sit inside the one bounded scroll view', () => {
+        setFontScale(3.1);
+        const onEnable = jest.fn();
+        const onDismiss = jest.fn();
+        const view = render(<NotificationPrePrompt visible onEnable={onEnable} onDismiss={onDismiss} />);
+        const scroll = view.getByTestId('notif-prompt-scroll');
+        const flat = StyleSheet.flatten(scroll.props.style);
+        expect(flat.flexShrink).toBe(1);
+        expect(flat.flex).toBeUndefined();
+        expect(StyleSheet.flatten(scroll.props.contentContainerStyle).flex).toBeUndefined();
+        const inside = within(scroll);
+        expect(inside.getByText('One nudge each evening')).toBeTruthy();
+        expect(inside.getByText('Not now')).toBeTruthy();
+        expect(inside.getByText(expectedLabel(20, 30))).toBeTruthy();
+    });
+
+    it('the skip button is found by its visible text, at both sizes', () => {
+        for (const scale of [1, 3.1]) {
+            setFontScale(scale);
+            const onDismiss = jest.fn();
+            const view = render(<NotificationPrePrompt visible onEnable={jest.fn()} onDismiss={onDismiss} />);
+            expect(view.queryByLabelText('Skip for now')).toBeNull();
+            fireEvent.press(view.getByRole('button', { name: 'Not now' }));
+            expect(onDismiss).toHaveBeenCalledTimes(1);
+            view.unmount();
+        }
     });
 });
