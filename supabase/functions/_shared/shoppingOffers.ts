@@ -1279,10 +1279,10 @@ export function ceilingVerdict(result: { data: unknown; error: unknown }): 'allo
 
 // ── Listing pages ────────────────────────────────────────────────────────────
 
-const PRODUCT_URL_MARKER = /\/(?:products?|p|dp|item|itm)\/|\.prd\b/i;
+const PRODUCT_URL_MARKER = /\/(?:products?|p|dp|item|itm)\/|\/p\d+(?:[/?]|$)|\.prd\b/i;
 const PAGED_URL = /\/page\/\d+\/?$|[?&]page=\d/i;
 const BUY_BUTTON = /add to (?:basket|bag|cart|trolley)/gi;
-const LISTING_CONTROL = /sort by|filter|showing \d|\d+ (?:results|products|items)\b/gi;
+const LISTING_CONTROL = /sort by|filter by|\bfilters\b|showing \d|\d+ (?:results|products|items)\b/gi;
 const PRICE_TEXT = /£\s?\d[\d,]*(?:\.\d\d)?/g;
 
 /**

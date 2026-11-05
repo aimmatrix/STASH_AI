@@ -1,6 +1,6 @@
 # PRIVACY POLICY
 
-Last updated August 29, 2026
+Last updated November 5, 2026
 
 This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and why we might access, collect, store, use, and/or share ('process') your personal information when you use our services ('Services'), including when you:
 
@@ -23,7 +23,7 @@ This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and wh
 
 **How do we process your information?** We use your data to provide the app's features, generate AI-powered insights, send notifications, and keep your account secure.
 
-**Who do we share your data with?** We share data only with the essential service providers that power the app: Supabase (database and authentication), RevenueCat (subscription management), Apple (in-app purchases), Google Cloud AI / Gemini (AI insights and reading shop pages), Groq and OpenAI (voice transcription), ElevenLabs and OpenAI (spoken replies, and reading shop pages if Gemini is unavailable), Parallel (web search for product results), Sentry (crash reporting), and PostHog (analytics).
+**Who do we share your data with?** We share data only with the essential service providers that power the app: Supabase (database and authentication), RevenueCat (subscription management), Apple (in-app purchases), Google Cloud AI / Gemini (AI insights and reading shop pages), Groq and OpenAI (voice transcription, and reading shop pages if Gemini is unavailable), ElevenLabs and OpenAI (spoken replies), Parallel (web search for product results), Sentry (crash reporting), and PostHog (analytics).
 
 **How do we keep your data safe?** We use bank-grade encryption, biometric authentication (Face ID / Touch ID), and secure cloud infrastructure via Supabase.
 

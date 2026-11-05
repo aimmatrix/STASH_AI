@@ -112,7 +112,7 @@ export const PASS2_TIMEOUT_MS = 4_000;
 /** OpenAI failover is much slower than flash-lite; these replace the two caps above for that call only. */
 export const PASS1_FAILOVER_TIMEOUT_MS = 8_000;
 export const PASS2_FAILOVER_TIMEOUT_MS = 6_000;
-/** Groq answers in about a second; past this, leave the rest of the budget to OpenAI. */
+/** Past this, leave the rest of the budget to OpenAI. */
 export const GROQ_CALL_CAP_MS = 3_000;
 /** Time kept back after a read so Gemini pass 2 can still run. */
 export const PASS2_RESERVE_MS = 2_500;
@@ -361,6 +361,8 @@ interface GeminiCallInput {
     timeoutMs: number;
     /** Time for the whole call when it fails over to OpenAI, from the same start. */
     failoverTimeoutMs: number;
+    /** The top-level key a usable reply must have; a backup reply without it goes to the next provider. */
+    requiredKey: string;
     maxOutputTokens: number;
     signal: AbortSignal;
 }
@@ -426,7 +428,10 @@ async function geminiJson(input: GeminiCallInput): Promise<unknown> {
             const { response } = await model.generateContent(input.prompt, {
                 timeout: Math.min(capMs, failoverLeft()), signal: input.signal,
             });
-            return unwrapSchemaEcho(JSON.parse(response.text()));
+            const parsed = asRecord(unwrapSchemaEcho(JSON.parse(response.text())));
+            if (!parsed || !(input.requiredKey in parsed)) throw new Error(`reply has no ${input.requiredKey}`);
+            if (input.requiredKey === 'candidates' && !Array.isArray(parsed.candidates)) throw new Error('reply has no candidate list');
+            return parsed;
         } catch (e) {
             // Any backup failure moves on: a 404 or 413 here says nothing about the next provider.
             if (input.signal.aborted) throw e;
@@ -485,7 +490,7 @@ async function passOne(
     const out = asRecord(await geminiJson({
         apiKey: deps.geminiKey, model: deps.geminiModel, fetchImpl: deps.fetchImpl,
         system: PASS1_INSTRUCTION, prompt, schema: PASS1_SCHEMA,
-        timeoutMs, failoverTimeoutMs, maxOutputTokens: 2000, signal,
+        timeoutMs, failoverTimeoutMs, requiredKey: 'candidates', maxOutputTokens: 2000, signal,
     }));
     const list = Array.isArray(out?.candidates) ? (out!.candidates as unknown[]) : [];
     return list.slice(0, 16).map((c) => asRecord(c) ?? {}) as SearchStageCandidate[];
@@ -610,7 +615,7 @@ async function verifyPage(
     const out = asRecord(await geminiJson({
         apiKey: deps.geminiKey, model: deps.geminiModel, fetchImpl: deps.fetchImpl,
         system: PASS2_INSTRUCTION, prompt, schema: PASS2_SCHEMA,
-        timeoutMs: budget(PASS2_TIMEOUT_MS), failoverTimeoutMs: budget(PASS2_FAILOVER_TIMEOUT_MS), maxOutputTokens: 900, signal,
+        timeoutMs: budget(PASS2_TIMEOUT_MS), failoverTimeoutMs: budget(PASS2_FAILOVER_TIMEOUT_MS), requiredKey: 'offer', maxOutputTokens: 900, signal,
     }));
     timings.pass2Ms = now() - t;
     const o = asRecord(out?.offer);

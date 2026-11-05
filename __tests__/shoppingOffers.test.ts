@@ -1195,7 +1195,7 @@ describe('looksLikeListingPage', () => {
         expect(looksLikeListingPage('https://www.overclockers.co.uk/merch', buttons(30))).toBe(true);
     });
     it('catches many prices with sort and filter controls', () => {
-        const text = `Sort by Filter Showing 1 of 40 ${prices(20)}`;
+        const text = `Sort by Filter by Showing 1 of 40 ${prices(20)}`;
         expect(looksLikeListingPage('https://www.kenable.co.uk/hdmi-cables', text)).toBe(true);
     });
     it('catches a paged URL whatever the text says', () => {
@@ -1204,6 +1204,14 @@ describe('looksLikeListingPage', () => {
     it('trusts a URL that names a product, despite related-item rails', () => {
         const text = `Sort by Filter Showing 1 ${prices(20)} ${buttons(8)}`;
         expect(looksLikeListingPage('https://www.gadcet.com/products/quest-kettle', text)).toBe(false);
+    });
+    it('trusts a John Lewis style product URL', () => {
+        const text = `Sort by Showing 1 of 8 filter by ${prices(16)}`;
+        expect(looksLikeListingPage('https://www.johnlewis.com/dyson-v8/p6229813', text)).toBe(false);
+    });
+    it('does not read a product feature as a page filter', () => {
+        const text = `HEPA filter, washable filter, carbon filter, Sort by ${prices(16)}`;
+        expect(looksLikeListingPage('https://shop.example.co.uk/vacuum-cleaner.html', text)).toBe(false);
     });
     it('leaves an ordinary product page alone', () => {
         expect(looksLikeListingPage('https://box.co.uk/lenovo-basic-backpack', `£19.99 ${buttons(2)}`)).toBe(false);

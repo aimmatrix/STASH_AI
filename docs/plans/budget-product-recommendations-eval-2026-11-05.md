@@ -322,3 +322,27 @@ prices, 0 wrong delivery. Six had problems: 4 links went to listing pages (q06, 
 main-list offers, so 2 of 6), 1 wrong product (q22 extension cable), 1 missed out-of-stock (q05 Dunelm, shown as unknown).
 
 Gates: coverage fails, p95 fails, and the "price and link tied to one product page" gate fails. Do not enable the flag.
+
+## Fourth pass: Groq then OpenAI failover (5 Nov, about 16:30 UTC)
+
+Gemini was still 402 at 16:31 UTC. Chain: Gemini, Groq (`qwen/qwen3.8-27b`, a free-tier key, not production's key), then
+`gpt-4o-mini`. Two runs on `4fdc6c38`, which also fixed a real bug: `gpt-4o-mini` often wrapped replies in the schema's
+`{"type":"OBJECT","properties":...}`, so products it found read as none found.
+
+| Metric | Run 1 `16-28-15` | Run 2 `16-29-46` |
+| --- | --- | --- |
+| Feasible queries, main list | 9% (2/22) | 14% (3/22) |
+| Feasible queries, main or unconfirmed | 41% (9/22) | 50% (11/22) |
+| Queries with status `error` | 3 | 6 |
+| Infeasible queries returning an offer | 0 | 0 |
+| Offers over the cap | 0 | 0 |
+| Total response p50 / p95 / max | 9.6 / 11.6 / 11.8 s | 9.8 / 11.8 / 12.7 s |
+| Groq calls ok / failed | 6 / 70 | 6 / 77 |
+
+Groq failed on most calls because this key allows about 7,000 input tokens a minute; the errors seen in isolation were 413
+and 429. So these runs are close to OpenAI only. OpenAI answered every call that reached it, apart from timeouts.
+
+Independent spot-check of all 28 unique offers (an AI agent): 26 correct, 0 wrong prices, 0 bad links, 0 wrong delivery.
+One wrong product (q03, an outdoor light) and one out-of-stock shown as unknown (q05 Dunelm again).
+
+Gates: coverage and p95 still fail. Zero cap violations and the 15 s deadline pass. Do not enable the flag.

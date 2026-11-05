@@ -708,7 +708,7 @@ describe('Gemini out of credit', () => {
         expect(result.status).toBe('ok');
     }, 15_000);
 
-    const groqOrOpenAi = (w: World, groq: 'ok' | '429' | '413' | '404' | 'bad_json') => {
+    const groqOrOpenAi = (w: World, groq: 'ok' | '429' | '413' | '404' | 'bad_json' | 'wrong_shape') => {
         const base = fakeFetch(w).impl;
         const calls: string[] = [];
         const impl = (async (u: string, init: RequestInit) => {
@@ -719,7 +719,9 @@ describe('Gemini out of credit', () => {
             const isPass1 = String(init.body).includes('search results');
             const content = host === 'groq' && groq === 'bad_json'
                 ? 'not json'
-                : JSON.stringify(isPass1 ? baseWorld().pass1 : baseWorld().pass2!(0));
+                : host === 'groq' && groq === 'wrong_shape'
+                    ? '{}'
+                    : JSON.stringify(isPass1 ? baseWorld().pass1 : baseWorld().pass2!(0));
             return json({ choices: [{ message: { content }, finish_reason: 'stop' }], usage: {} });
         }) as unknown as typeof fetch;
         return { impl, calls };
@@ -736,7 +738,7 @@ describe('Gemini out of credit', () => {
         expect(calls).not.toContain('openai');
     });
 
-    it.each(['429', '413', '404', 'bad_json'] as const)('moves on to OpenAI when Groq gives %s', async (groq) => {
+    it.each(['429', '413', '404', 'bad_json', 'wrong_shape'] as const)('moves on to OpenAI when Groq gives %s', async (groq) => {
         __setOpenAiFallbackEnvForTests(bothKeys);
         const w = { ...baseWorld(), geminiStatus: 402 };
         const { impl, calls } = groqOrOpenAi(w, groq);
