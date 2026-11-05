@@ -120,3 +120,19 @@ test('the plan end-date sheet blocks other automatic prompts', () => {
     expect(shouldDeferNotifPrePrompt(state)).toBe(true);
     expect(shouldDeferSecondaryPrompts(state)).toBe(true);
 });
+
+describe('Money Stretch offer sheet', () => {
+  it('is a blocking modal', () => {
+    expect(hasBlockingDashboardModal({ ...idle, moneyStretchSheetVisible: true })).toBe(true);
+  });
+
+  it('holds the notification pre-prompt and every secondary prompt while it is open', () => {
+    const open = { ...idle, notifPromptPending: true, moneyStretchSheetVisible: true };
+    expect(shouldDeferNotifPrePrompt(open)).toBe(true);
+    expect(shouldDeferSecondaryPrompts(open)).toBe(true);
+  });
+
+  it('absent flag keeps the pre-existing behaviour', () => {
+    expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true })).toBe(false);
+  });
+});

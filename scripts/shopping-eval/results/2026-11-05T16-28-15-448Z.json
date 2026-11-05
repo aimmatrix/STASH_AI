@@ -1,0 +1,3612 @@
+{
+ "runStartedAt": "2026-11-05T16:28:15.448Z",
+ "runEndedAt": "2026-11-05T16:29:46.067Z",
+ "mode": "new",
+ "concurrency": 3,
+ "newModel": "gemini-3.1-flash-lite",
+ "allowCachedPages": false,
+ "useSearchExcerpts": false,
+ "baselineModel": "gemini-2.5-flash",
+ "country": "GB",
+ "currency": "GBP",
+ "results": [
+  {
+   "id": "q01",
+   "tag": "cap",
+   "query": "wireless over-ear headphones",
+   "mustHaves": [
+    "bluetooth"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 10759,
+    "offers": [
+     {
+      "url": "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+      "merchant": "Total Digital Stores",
+      "title": "JBL Tune 730BT Wireless Bluetooth Over-Ear Headphones with Bluetooth 6.0",
+      "condition": "new",
+      "itemPriceMinor": 3999,
+      "deliveryMinor": 0,
+      "totalMinor": 3999,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£39.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "over_max": 1
+    },
+    "timings": {
+     "searchMs": 1022,
+     "pass1Ms": 5957,
+     "firstAcceptedMs": 10456,
+     "verifyMs": 3768
+    },
+    "counts": {
+     "sources": 23,
+     "picked": 4,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 9,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1022,
+      "results": 23,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 5957,
+      "candidates": 9,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "sportsdirect.com",
+      "outcome": "not_product",
+      "source": "page",
+      "extractMs": 2376,
+      "pass2Ms": 773,
+      "doneAtMs": 10139
+     },
+     {
+      "stage": "page",
+      "index": 12,
+      "host": "www.decathlon.co.uk",
+      "outcome": "offer",
+      "reason": "over_max",
+      "source": "page",
+      "extractMs": 322,
+      "pass2Ms": 3012,
+      "doneAtMs": 10325
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.totaldigitalstores.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 363,
+      "pass2Ms": 3103,
+      "doneAtMs": 10457
+     },
+     {
+      "stage": "page",
+      "index": 22,
+      "host": "www.diy.com",
+      "outcome": "failed",
+      "reason": "OpenAiRestError: Error fetching from https://api.openai.com/v1/chat/completions: The signal has been aborted",
+      "source": "page",
+      "extractMs": 734,
+      "doneAtMs": 10759
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://www.decathlon.co.uk/p/mp/jbl-tune-720bt-wireless-over-ear-headphones/f5badcac-6890-4c31-bec3-0054a8a84342/c1",
+      "https://www.diy.com/departments/panasonic-rb-hx220bdek-black-wireless-over-ear-headphones/5025232941728_BQ.prd",
+      "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+      "https://sportsdirect.com/otl-technologies-wireless-over-ear-headphones-703699"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 5
+      },
+      "openai": {
+       "ok": 4,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 5,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q02",
+   "tag": "student",
+   "query": "electric kettle 1.7 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 9918,
+    "offers": [
+     {
+      "url": "https://www.diy.com/departments/hamilton-beach-electric-kettle-essentials-1-7l-white/5060916370418_BQ.prd",
+      "merchant": "B&Q",
+      "title": "Hamilton Beach Electric Kettle Essentials 1.7L White",
+      "condition": "new",
+      "itemPriceMinor": 1899,
+      "deliveryMinor": 0,
+      "totalMinor": 1899,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£18.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-black",
+      "merchant": "Gadcet",
+      "title": "Quest 1.7 Litre Electric Kettle – Black",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": 199,
+      "totalMinor": 1698,
+      "totalComplete": true,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-grey",
+      "merchant": "Gadcet",
+      "title": "Quest 1.7 Litre Electric Kettle – Grey",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": 199,
+      "totalMinor": 1698,
+      "totalComplete": true,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "unconfirmed": [
+     {
+      "url": "https://www.diy.com/departments/pifco-white-kettle-1-7-litre-capacity-bpa-free-auto-shut-off-and-boil-dry-protection-anti-scale-filter-and-anti-slip-feet/5021961204622_BQ.prd",
+      "merchant": "B&Q",
+      "title": "PIFCO White Kettle - 1.7 Litre Capacity - BPA Free - Auto Shut-Off and Boil-Dry Protection - Anti-Scale Filter and Anti Slip Feet",
+      "condition": "new",
+      "itemPriceMinor": 1805,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£18.05",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 1901,
+     "pass1Ms": 4736,
+     "firstAcceptedMs": 9615,
+     "verifyMs": 3279
+    },
+    "counts": {
+     "sources": 21,
+     "picked": 6,
+     "pagesRead": 5,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1901,
+      "results": 21,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4736,
+      "candidates": 8,
+      "picked": 6
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "rkwltd.com",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "source": "page",
+      "extractMs": 258,
+      "pass2Ms": 2623,
+      "doneAtMs": 9521
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.diy.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 564,
+      "pass2Ms": 2412,
+      "doneAtMs": 9615
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "source": "page",
+      "stockChange": "in_stock>unknown",
+      "extractMs": 306,
+      "pass2Ms": 2682,
+      "doneAtMs": 9628
+     },
+     {
+      "stage": "page",
+      "index": 9,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "source": "page",
+      "stockChange": "in_stock>unknown",
+      "extractMs": 503,
+      "pass2Ms": 2622,
+      "doneAtMs": 9765
+     },
+     {
+      "stage": "page",
+      "index": 12,
+      "host": "www.diy.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 344,
+      "pass2Ms": 2792,
+      "doneAtMs": 9776
+     },
+     {
+      "stage": "page",
+      "index": 13,
+      "host": "poundstretcher.co.uk",
+      "outcome": "failed",
+      "reason": "ParallelError: parallel timeout",
+      "extractMs": 3281,
+      "doneAtMs": 9920
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 6,
+     "parallelExtractUrls": 6,
+     "extractedUrls": [
+      "https://www.diy.com/departments/hamilton-beach-electric-kettle-essentials-1-7l-white/5060916370418_BQ.prd",
+      "https://rkwltd.com/kettles/presto-17l-electric-kettle",
+      "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-grey",
+      "https://poundstretcher.co.uk/collections/new-in-store/products/bistro-chef-electric-kettle-1-7-litre",
+      "https://www.diy.com/departments/pifco-white-kettle-1-7-litre-capacity-bpa-free-auto-shut-off-and-boil-dry-protection-anti-scale-filter-and-anti-slip-feet/5021961204622_BQ.prd",
+      "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-black"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 6
+      },
+      "openai": {
+       "ok": 6,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 6,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q03",
+   "tag": "student",
+   "query": "LED desk lamp",
+   "mustHaves": [
+    "USB"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 10001,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.diy.com/departments/usb-desk-lamp-with-touch-dimming-and-pen-holder-adjustable-brightness-3-color-modes-eye-caring-light-/5060811846612_BQ.prd",
+      "merchant": "B&Q",
+      "title": "USB Desk Lamp with Touch Dimming and Pen Holder, Adjustable Brightness,3 Color Modes, Eye Caring Light.",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://www.wilko.com/en-uk/ice-white-usb-powered-led-desk-lamp/p/8163446",
+      "merchant": "Wilko",
+      "title": "Ice White USB Powered LED Desk Lamp",
+      "condition": "new",
+      "itemPriceMinor": 489,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£4.89",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 1010,
+     "pass1Ms": 2128,
+     "verifyMs": 6846
+    },
+    "counts": {
+     "sources": 16,
+     "picked": 5,
+     "pagesRead": 4,
+     "pagesFailed": 0,
+     "candidates": 9,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1010,
+      "results": 16,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2128,
+      "candidates": 9,
+      "picked": 5
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.diy.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 848,
+      "pass2Ms": 1055,
+      "doneAtMs": 5058
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.dunelm.com",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "stockChange": "in_stock>unknown",
+      "extractMs": 224,
+      "pass2Ms": 2385,
+      "doneAtMs": 5764
+     },
+     {
+      "stage": "page",
+      "index": 13,
+      "host": "www.diy.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 317,
+      "pass2Ms": 2668,
+      "doneAtMs": 6141
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.wilko.com",
+      "outcome": "offer",
+      "source": "page",
+      "stockChange": "in_stock>unknown",
+      "extractMs": 2486,
+      "pass2Ms": 2793,
+      "doneAtMs": 8435
+     },
+     {
+      "stage": "page",
+      "index": 11,
+      "host": "www.wilko.com",
+      "outcome": "failed",
+      "reason": "ParallelError: parallel timeout",
+      "extractMs": 6846,
+      "doneAtMs": 10001
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 5,
+     "parallelExtractUrls": 5,
+     "extractedUrls": [
+      "https://www.diy.com/departments/usb-desk-lamp-with-touch-dimming-and-pen-holder-adjustable-brightness-3-color-modes-eye-caring-light-/5060811846612_BQ.prd",
+      "https://www.wilko.com/en-uk/ice-white-usb-powered-led-desk-lamp/p/8163446",
+      "https://www.dunelm.com/product/lilou-integrated-led-dimmable-desk-lamp-1000196055",
+      "https://www.diy.com/departments/clip-on-reading-light-usb-led-desk-lamp-3-color-modes-light-eye-protection-book-clip-lamp-360-degree-flexible-gooseneck-clamp/5022321528891_BQ.prd",
+      "https://www.wilko.com/en-uk/lighting-collection-cone-sage-green-rechargeable-led-table-lamp/p/0791131"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 2,
+       "failed": 3
+      },
+      "openai": {
+       "ok": 3,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 5,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q04",
+   "tag": "student",
+   "query": "laptop backpack 15.6 inch",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 3000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 7428,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://box.co.uk/gp-bag11-02e-acer-nitro-gaming-urban-backpack-15-inch",
+      "merchant": "Box.co.uk",
+      "title": "Acer Nitro Urban Backpack 15.6\" Laptop Black GP.BAG11.02E",
+      "condition": "new",
+      "itemPriceMinor": 999,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£9.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://box.co.uk/lenovo-basic-backpack-15-6inch-laptop-4x41k79635",
+      "merchant": "Box",
+      "title": "4X41K79635 Lenovo ThinkPad Customized Laptop Backpack",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "out_of_stock": 1
+    },
+    "timings": {
+     "searchMs": 745,
+     "pass1Ms": 3687,
+     "verifyMs": 2995
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 3,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 745,
+      "results": 24,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 3687,
+      "candidates": 5,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "ee.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "stockChange": "no_model>out_of_stock",
+      "extractMs": 331,
+      "doneAtMs": 4765
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "box.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 715,
+      "pass2Ms": 2100,
+      "doneAtMs": 7249
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "box.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 381,
+      "pass2Ms": 2614,
+      "doneAtMs": 7428
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "extractedUrls": [
+      "https://box.co.uk/gp-bag11-02e-acer-nitro-gaming-urban-backpack-15-inch",
+      "https://ee.co.uk/products/hp-15-6-inch-laptop-backpack",
+      "https://box.co.uk/lenovo-basic-backpack-15-6inch-laptop-4x41k79635"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 3
+      },
+      "openai": {
+       "ok": 3,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 3,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q05",
+   "tag": "student",
+   "query": "air fryer 4 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 10002,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.diy.com/departments/judge-electricals-air-fryer-4l/5051896028789_BQ.prd",
+      "merchant": "B&Q",
+      "title": "Judge Electricals Air Fryer 4L",
+      "condition": "new",
+      "itemPriceMinor": 6000,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£60",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1151,
+     "pass1Ms": 4487,
+     "verifyMs": 4363
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 4,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1151,
+      "results": 24,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4487,
+      "candidates": 5,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 16,
+      "host": "www.diy.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 417,
+      "pass2Ms": 2620,
+      "doneAtMs": 8676
+     },
+     {
+      "stage": "page",
+      "index": 9,
+      "host": "theskinnyfoodco.com",
+      "outcome": "failed",
+      "reason": "ParallelError: parallel timeout",
+      "extractMs": 4364,
+      "doneAtMs": 10003
+     },
+     {
+      "stage": "page",
+      "index": 11,
+      "host": "www.dunelm.com",
+      "outcome": "failed",
+      "reason": "ParallelError: parallel timeout",
+      "extractMs": 4364,
+      "doneAtMs": 10003
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.wilko.com",
+      "outcome": "failed",
+      "reason": "OpenAiRestError: Error fetching from https://api.openai.com/v1/chat/completions: The signal has been aborted",
+      "source": "page",
+      "extractMs": 3414,
+      "doneAtMs": 10003
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://www.diy.com/departments/judge-electricals-air-fryer-4l/5051896028789_BQ.prd",
+      "https://www.wilko.com/en-uk/sanctuary-air-fryer-4l---cream/p/8412337",
+      "https://theskinnyfoodco.com/products/skinny-food-co-single-air-fryer-4-litre-including-free-air-fryer-recipes-book-ninja-alternative",
+      "https://www.dunelm.com/product/dunelm-4l-manual-air-fryer-1000218090?branchCode=0300&defaultSkuId=30828422"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 3
+      },
+      "openai": {
+       "ok": 2,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 3,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q06",
+   "tag": "student",
+   "query": "men's waterproof winter coat",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11082,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "not_product_page": 3
+    },
+    "timings": {
+     "searchMs": 798,
+     "pass1Ms": 4058,
+     "verifyMs": 6226
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 4,
+     "pagesRead": 3,
+     "pagesFailed": 1,
+     "candidates": 6,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 798,
+      "results": 15,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4058,
+      "candidates": 6,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.trespass.com",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 1155,
+      "doneAtMs": 6011
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.trespass.com",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 1508,
+      "doneAtMs": 6365
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.trespass.com",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 1815,
+      "doneAtMs": 6671
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.mountainwarehouse.com",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 6226,
+      "doneAtMs": 11082
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://www.trespass.com/men/jackets/waterproof-jackets/page/2",
+      "https://www.mountainwarehouse.com/p/061282/mw/heritage-mens-waterproof-jacket",
+      "https://www.trespass.com/men/jackets/waterproof-jackets",
+      "https://www.trespass.com/men/jackets/waterproof-jackets/page/3"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q07",
+   "tag": "exact_model",
+   "query": "Casio fx-85GTX scientific calculator",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 5873,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 1,
+     "not_product_page": 1,
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 806,
+     "pass1Ms": 2140,
+     "verifyMs": 2927
+    },
+    "counts": {
+     "sources": 12,
+     "picked": 3,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 3,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 806,
+      "results": 12,
+      "found": 18,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2140,
+      "candidates": 3,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "stockChange": "no_model>out_of_stock",
+      "extractMs": 674,
+      "doneAtMs": 3622
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.trolley.co.uk",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 210,
+      "pass2Ms": 1227,
+      "doneAtMs": 4383
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.enrgtech.co.uk",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "source": "page",
+      "extractMs": 271,
+      "pass2Ms": 2655,
+      "doneAtMs": 5873
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      5,
+      3
+     ],
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "extractedUrls": [
+      "https://www.trolley.co.uk/product/casio-fx-85gtx-calculator/GCX434",
+      "https://www.enrgtech.co.uk/product/calculators/ET18216074/FX-85GTX",
+      "https://www.gadcet.com/products/casio-fx-85gtx-scientific-calculator"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 1,
+       "failed": 2
+      },
+      "openai": {
+       "ok": 2,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 3,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q08",
+   "tag": "exact_model",
+   "query": "Nike Air Force 1 07 white trainers",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 10000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 10004,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.office.co.uk/view/product/office_catalog/6/2704619217?referer=carousel",
+      "merchant": "Office",
+      "title": "Nike Air Force 1 07 Trainers White White Patent",
+      "condition": "new",
+      "itemPriceMinor": 9500,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£95.00",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "out_of_stock": 1,
+     "condition_mismatch": 1,
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 820,
+     "pass1Ms": 4461,
+     "verifyMs": 4722
+    },
+    "counts": {
+     "sources": 18,
+     "picked": 6,
+     "pagesRead": 4,
+     "pagesFailed": 1,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 820,
+      "results": 18,
+      "found": 28,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4461,
+      "candidates": 7,
+      "picked": 6
+     },
+     {
+      "stage": "page",
+      "index": 16,
+      "host": "www.office.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "stockChange": "no_model>out_of_stock",
+      "extractMs": 384,
+      "doneAtMs": 5667
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "offcutsshoes.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "stockChange": "in_stock>unknown",
+      "extractMs": 382,
+      "pass2Ms": 2600,
+      "doneAtMs": 8265
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.office.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "stockChange": "in_stock>unknown",
+      "extractMs": 387,
+      "pass2Ms": 2630,
+      "doneAtMs": 8299
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.decathlon.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 1847,
+      "pass2Ms": 2456,
+      "doneAtMs": 9584
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.endclothing.com",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable http_error 404",
+      "extractMs": 4654,
+      "doneAtMs": 9936
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "www.office.co.uk",
+      "outcome": "failed",
+      "reason": "OpenAiRestError: Error fetching from https://api.openai.com/v1/chat/completions: The signal has been aborted",
+      "source": "page",
+      "extractMs": 2523,
+      "doneAtMs": 10005
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 6,
+     "parallelExtractUrls": 6,
+     "extractedUrls": [
+      "https://www.decathlon.co.uk/p/mp/nike-air-force-1-07-white-shoes/e63222df-1697-4907-8514-84f8718af432/c4",
+      "https://www.endclothing.com/gb/nike-air-force-1-07-cw2288-111.html",
+      "https://www.office.co.uk/view/product/office_catalog/6/2704619217?referer=carousel",
+      "https://offcutsshoes.co.uk/products/womens-nike-air-force-1-07-2-white",
+      "https://www.office.co.uk/view/product/office_catalog/2,20/2704619205",
+      "https://www.office.co.uk/view/product/office_catalog/5,22/4143218869"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 5
+      },
+      "openai": {
+       "ok": 4,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 5,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q09",
+   "tag": "student",
+   "query": "Campbell Biology 12th edition textbook",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 9000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "new textbook, price uncertain",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 3669,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 737,
+     "pass1Ms": 2932
+    },
+    "counts": {
+     "sources": 9,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 4,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 737,
+      "results": 9,
+      "found": 10,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2932,
+      "candidates": 4,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      0,
+      0,
+      10
+     ],
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q10",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 case",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants a CASE; phone pages would be wrong",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 4477,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 952,
+     "pass1Ms": 3523
+    },
+    "counts": {
+     "sources": 14,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 952,
+      "results": 14,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 3523,
+      "candidates": 5,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q11",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 128GB smartphone",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 60000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants the PHONE; cases/chargers would be wrong",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 8677,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 1057,
+     "pass1Ms": 4531,
+     "verifyMs": 3087
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1057,
+      "results": 24,
+      "found": 29,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4531,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 21,
+      "host": "www.appliancesdirect.co.uk",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "source": "page",
+      "extractMs": 276,
+      "pass2Ms": 2811,
+      "doneAtMs": 8677
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      9,
+      10,
+      10
+     ],
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.appliancesdirect.co.uk/p/mtp53zd/a/apple-mtp53zda-iphone-15-smartphone"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 2
+      },
+      "openai": {
+       "ok": 2,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 2,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q12",
+   "tag": "infeasible",
+   "query": "iPhone 15 128GB smartphone",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "no new iPhone 15 under £200",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 7535,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 942,
+     "pass1Ms": 6593
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 13,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 942,
+      "results": 24,
+      "found": 28,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 6593,
+      "candidates": 13,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      9,
+      10,
+      10
+     ],
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q13",
+   "tag": "cap",
+   "query": "PS5 DualSense wireless controller",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 10986,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 1,
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 1011,
+     "pass1Ms": 7813,
+     "verifyMs": 2161
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 4,
+     "pagesRead": 2,
+     "pagesFailed": 2,
+     "candidates": 14,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1011,
+      "results": 24,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 7813,
+      "candidates": 14,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "ee.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "stockChange": "no_model>out_of_stock",
+      "extractMs": 1133,
+      "doneAtMs": 9958
+     },
+     {
+      "stage": "page",
+      "index": 11,
+      "host": "ee.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 292,
+      "pass2Ms": 1048,
+      "doneAtMs": 10165
+     },
+     {
+      "stage": "page",
+      "index": 17,
+      "host": "monster-shop.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 2159,
+      "doneAtMs": 10984
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.thegamesanctum.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 2161,
+      "doneAtMs": 10986
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://ee.co.uk/products/ps5-dualsense-wireless-controller",
+      "https://monster-shop.co.uk/product/sony-playstation-5-dualsense-wireless-controller-comsic-red",
+      "https://www.thegamesanctum.co.uk/product/playstation-5-dualsense-wireless-controller",
+      "https://ee.co.uk/products/atp-playstation-5-dualsense-wireless-controller"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 1,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 2,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q14",
+   "tag": "infeasible",
+   "query": "Sony WH-1000XM5 headphones",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 15000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "new XM5 well above £150",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 4483,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 780,
+     "pass1Ms": 3702
+    },
+    "counts": {
+     "sources": 17,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 6,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 780,
+      "results": 17,
+      "found": 20,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 3702,
+      "candidates": 6,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      1,
+      10,
+      10
+     ],
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q15",
+   "tag": "new_vs_refurb",
+   "query": "Sony WH-1000XM5 headphones",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 8771,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 1,
+     "over_max": 1,
+     "condition_mismatch": 1
+    },
+    "timings": {
+     "searchMs": 747,
+     "pass1Ms": 5110,
+     "verifyMs": 2914
+    },
+    "counts": {
+     "sources": 17,
+     "picked": 3,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 9,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 747,
+      "results": 17,
+      "found": 21,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 5110,
+      "candidates": 9,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "stockChange": "no_model>out_of_stock",
+      "extractMs": 459,
+      "doneAtMs": 6317
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.johnlewis.com",
+      "outcome": "offer",
+      "reason": "over_max",
+      "source": "page",
+      "extractMs": 260,
+      "pass2Ms": 2609,
+      "doneAtMs": 8726
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "extractMs": 425,
+      "pass2Ms": 2488,
+      "doneAtMs": 8771
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      1,
+      10,
+      10
+     ],
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "extractedUrls": [
+      "https://www.cashconverters.co.uk/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cordless/050500156281",
+      "https://www.johnlewis.com/sony-wh-1000xm5-noise-cancelling-wireless-bluetooth-high-resolution-audio-over-ear-headphones-with-mic-remote/black/p6229813",
+      "https://www.cashconverters.co.uk/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cordless/050500155873"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 3
+      },
+      "openai": {
+       "ok": 3,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 3,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q16",
+   "tag": "range",
+   "query": "Apple AirPods Pro 2",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 15000,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 7309,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 2153,
+     "pass1Ms": 5156
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 9,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 2153,
+      "results": 24,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 5156,
+      "candidates": 9,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q17",
+   "tag": "range",
+   "query": "14 inch laptop",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 40000,
+   "priceMaxPence": 50000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "min+max range",
+   "new": {
+    "status": "error",
+    "elapsedMs": 10731,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1046,
+     "pass1Ms": 3502,
+     "verifyMs": 6182
+    },
+    "counts": {
+     "sources": 19,
+     "picked": 2,
+     "pagesRead": 0,
+     "pagesFailed": 2,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1046,
+      "results": 19,
+      "found": 29,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 3502,
+      "candidates": 5,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.wilko.com",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 6167,
+      "doneAtMs": 10716
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.sportsdirect.com",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 6181,
+      "doneAtMs": 10731
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "extractedUrls": [
+      "https://www.wilko.com/en-uk/lenovo-thinkpad-t14-14-inch-intel-i7-10510u-refurbished-laptop/p/0806943",
+      "https://www.sportsdirect.com/egl-14-inch-laptop-727170"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q18",
+   "tag": "new_vs_refurb",
+   "query": "Nintendo Switch OLED console",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11035,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "condition_mismatch": 2
+    },
+    "timings": {
+     "searchMs": 1009,
+     "pass1Ms": 5729,
+     "verifyMs": 4296
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 3,
+     "pagesRead": 2,
+     "pagesFailed": 1,
+     "candidates": 9,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1009,
+      "results": 24,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 5729,
+      "candidates": 9,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "extractMs": 337,
+      "pass2Ms": 2748,
+      "doneAtMs": 9826
+     },
+     {
+      "stage": "page",
+      "index": 17,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "extractMs": 441,
+      "pass2Ms": 2702,
+      "doneAtMs": 9884
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.currys.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 4296,
+      "doneAtMs": 11035
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "extractedUrls": [
+      "https://www.cashconverters.co.uk/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/018300281014",
+      "https://www.currys.co.uk/products/nintendo-switch-red-and-blue-the-legend-of-zelda-tears-of-the-kingdom-and-vs4793-nintendo-switch-starter-kit-bundle-10257004.html",
+      "https://www.cashconverters.co.uk/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/033400134173"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 3
+      },
+      "openai": {
+       "ok": 3,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 3,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q19",
+   "tag": "new_vs_refurb",
+   "query": "MacBook Air M1 13 inch",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 55000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11848,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 3,
+     "not_product_page": 1
+    },
+    "timings": {
+     "searchMs": 731,
+     "pass1Ms": 4729,
+     "verifyMs": 6387
+    },
+    "counts": {
+     "sources": 21,
+     "picked": 4,
+     "pagesRead": 4,
+     "pagesFailed": 0,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 731,
+      "results": 21,
+      "found": 26,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4729,
+      "candidates": 7,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "box.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "stockChange": "no_model>out_of_stock",
+      "extractMs": 1689,
+      "doneAtMs": 7152
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.theioutlet.com",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 2729,
+      "doneAtMs": 8191
+     },
+     {
+      "stage": "page",
+      "index": 10,
+      "host": "www.laptopsdirect.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "stockChange": "no_model>out_of_stock",
+      "extractMs": 5579,
+      "doneAtMs": 11042
+     },
+     {
+      "stage": "page",
+      "index": 18,
+      "host": "www.theioutlet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 3455,
+      "pass2Ms": 2930,
+      "doneAtMs": 11848
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      6
+     ],
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://www.theioutlet.com/product-category/refurbished-macs/macbook-air-m1",
+      "https://www.laptopsdirect.co.uk/macbook-air-13-inch-apple-m1-chip-8-core-cpu-7-core-gpu-8gb-256gb-ssd-spa-mgn63b-a/version.asp",
+      "https://box.co.uk/mgn63b-a-ag-apple-macbook-air-m1-chip-mac-os-laptop",
+      "https://www.theioutlet.com/product/macbook-air-13-2020-apple-m1-8gb-ram-256gb-ssd-grade-b-space-grey"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 2
+      },
+      "openai": {
+       "ok": 2,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 2,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q20",
+   "tag": "cheap_shipping",
+   "query": "USB-C to USB-C charging cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 600,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 10992,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 784,
+     "pass1Ms": 3992,
+     "verifyMs": 6215
+    },
+    "counts": {
+     "sources": 22,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 784,
+      "results": 22,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 3992,
+      "candidates": 7,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 20,
+      "host": "www.dunelm.com",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 6215,
+      "doneAtMs": 10992
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.dunelm.com/product/status-usb-c-to-usb-c-sync-and-charge-cable-1000280756"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q21",
+   "tag": "cheap_shipping",
+   "query": "AA batteries 20 pack",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 800,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 8726,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.bmstores.co.uk/products/philips-aa-alkaline-plus-batteries-20pk-432663",
+      "merchant": "bmstores.co.uk",
+      "title": "Philips AA Alkaline Plus Batteries 20pk",
+      "condition": "new",
+      "itemPriceMinor": 600,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 6.00",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://www.bmstores.co.uk/products/energizer-alkaline-power-aa-batteries-20pk-391069",
+      "merchant": "bmstores.co.uk",
+      "title": "Energizer Alkaline Power AA Batteries 20pk",
+      "condition": "new",
+      "itemPriceMinor": 800,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 8.00",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1001,
+     "pass1Ms": 4056,
+     "verifyMs": 3668
+    },
+    "counts": {
+     "sources": 17,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1001,
+      "results": 17,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4056,
+      "candidates": 7,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.bmstores.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 524,
+      "pass2Ms": 1578,
+      "doneAtMs": 7159
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.bmstores.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 835,
+      "pass2Ms": 2833,
+      "doneAtMs": 8725
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "extractedUrls": [
+      "https://www.bmstores.co.uk/products/philips-aa-alkaline-plus-batteries-20pk-432663",
+      "https://www.bmstores.co.uk/products/energizer-alkaline-power-aa-batteries-20pk-391069"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 1,
+       "failed": 2
+      },
+      "openai": {
+       "ok": 2,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 3,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q22",
+   "tag": "cheap_shipping",
+   "query": "HDMI cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 700,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 11618,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.bmstores.co.uk/products/philips-2-meter-4k-hdmi-cable-387473",
+      "merchant": "B&M Stores",
+      "title": "Philips 2 Meter 4K HDMI Cable",
+      "condition": "new",
+      "itemPriceMinor": 600,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 6.00",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 897,
+     "pass1Ms": 7049,
+     "verifyMs": 3672
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 6,
+     "pagesRead": 1,
+     "pagesFailed": 2,
+     "candidates": 13,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 897,
+      "results": 24,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 7049,
+      "candidates": 13,
+      "picked": 6
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.kenable.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 3165,
+      "doneAtMs": 11112
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.ballicom.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 3252,
+      "doneAtMs": 11199
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.bmstores.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 886,
+      "pass2Ms": 2485,
+      "doneAtMs": 11317
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "www.diy.com",
+      "outcome": "failed",
+      "reason": "OpenAiRestError: Error fetching from https://api.openai.com/v1/chat/completions: The signal has been aborted",
+      "source": "page",
+      "extractMs": 1211,
+      "doneAtMs": 11619
+     },
+     {
+      "stage": "page",
+      "index": 22,
+      "host": "www.overclockers.co.uk",
+      "outcome": "failed",
+      "reason": "OpenAiRestError: Error fetching from https://api.openai.com/v1/chat/completions: The signal has been aborted",
+      "source": "page",
+      "extractMs": 1329,
+      "doneAtMs": 11619
+     },
+     {
+      "stage": "page",
+      "index": 19,
+      "host": "www.overclockers.co.uk",
+      "outcome": "failed",
+      "reason": "OpenAiRestError: Error fetching from https://api.openai.com/v1/chat/completions: The signal has been aborted",
+      "source": "page",
+      "extractMs": 1413,
+      "doneAtMs": 11619
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 6,
+     "parallelExtractUrls": 6,
+     "extractedUrls": [
+      "https://www.bmstores.co.uk/products/philips-2-meter-4k-hdmi-cable-387473",
+      "https://www.overclockers.co.uk/ocuk-value-2m-hdmi-high-speed-with-ethernet-extension-cable-cdlhd-402/CB-160-OK.html",
+      "https://www.diy.com/departments/kenable-pro-braided-hdmi-2-0a-4k2k-ultra-uhd-tv-cable-metal-ends-2m/5055383482160_BQ.prd",
+      "https://www.kenable.co.uk/hdmi-cables",
+      "https://www.ballicom.co.uk/hdmi0018g-2m-belkin-high-speed-hdmi-cable.p908412.html",
+      "https://www.overclockers.co.uk/ocuk-value-2m-white-led-hdmi-v2.0-braided-cable-99hd4-02wt/CB-126-OK.html"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 5
+      },
+      "openai": {
+       "ok": 2,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 5,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q23",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 screen protector",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 800,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "cheap + accessory",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 10718,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1,
+     "out_of_stock": 1
+    },
+    "timings": {
+     "searchMs": 1119,
+     "pass1Ms": 4427,
+     "verifyMs": 5170
+    },
+    "counts": {
+     "sources": 19,
+     "picked": 4,
+     "pagesRead": 2,
+     "pagesFailed": 2,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1119,
+      "results": 19,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4427,
+      "candidates": 7,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "techgear.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 433,
+      "pass2Ms": 2503,
+      "doneAtMs": 8483
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "repairoutlet.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 502,
+      "pass2Ms": 2664,
+      "doneAtMs": 8714
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "techgear.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 5170,
+      "doneAtMs": 10717
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.isoul.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 5170,
+      "doneAtMs": 10717
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://techgear.co.uk/products/iphone-15-clear-film-screen-protectors",
+      "https://repairoutlet.co.uk/products/ceva-pro-fit-iphone-15-screen-protector",
+      "https://www.isoul.co.uk/products/iphone-15-screen-protector",
+      "https://techgear.co.uk/products/iphone-15-pro-tempered-glass-screen-protectors"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 3
+      },
+      "openai": {
+       "ok": 3,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 3,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q24",
+   "tag": "student",
+   "query": "IKEA Billy bookcase white",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "large item, delivery charges likely",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2713,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1571,
+     "pass1Ms": 1141
+    },
+    "counts": {
+     "sources": 16,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 1,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1571,
+      "results": 16,
+      "found": 27,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1141,
+      "candidates": 1,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      7,
+      10,
+      10
+     ],
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q25",
+   "tag": "student",
+   "query": "stainless steel water bottle 1 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 9226,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "over_max": 1
+    },
+    "timings": {
+     "searchMs": 793,
+     "pass1Ms": 3530,
+     "verifyMs": 4903
+    },
+    "counts": {
+     "sources": 12,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 6,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 793,
+      "results": 12,
+      "found": 28,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 3530,
+      "candidates": 6,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.mountainwarehouse.com",
+      "outcome": "offer",
+      "reason": "over_max",
+      "source": "page",
+      "extractMs": 2116,
+      "pass2Ms": 2787,
+      "doneAtMs": 9226
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.mountainwarehouse.com/p/058278/mw/mtl-water-bottle-1l/black"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 2
+      },
+      "openai": {
+       "ok": 2,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 2,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q26",
+   "tag": "student",
+   "query": "yoga mat 6mm",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 5875,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1226,
+     "pass1Ms": 4649
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1226,
+      "results": 15,
+      "found": 29,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 4649,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q27",
+   "tag": "range",
+   "query": "Oral-B electric toothbrush",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 3000,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 10003,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.boots.com/oral-b-vitality-pro-black-purple-electric-toothbrushes-designed-by-braun-10316060",
+      "merchant": "Boots",
+      "title": "Oral-B Vitality Pro Black & Purple Electric Toothbrushes Duo Pack",
+      "condition": "new",
+      "itemPriceMinor": 4000,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£40.00",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "under_min": 2
+    },
+    "timings": {
+     "searchMs": 984,
+     "pass1Ms": 5306,
+     "verifyMs": 3711
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 4,
+     "pagesRead": 3,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 984,
+      "results": 24,
+      "found": 29,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 5306,
+      "candidates": 10,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.boots.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 293,
+      "pass2Ms": 752,
+      "doneAtMs": 7336
+     },
+     {
+      "stage": "page",
+      "index": 11,
+      "host": "www.trolley.co.uk",
+      "outcome": "offer",
+      "reason": "under_min",
+      "source": "page",
+      "extractMs": 294,
+      "pass2Ms": 2362,
+      "doneAtMs": 8947
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "www.bmstores.co.uk",
+      "outcome": "offer",
+      "reason": "under_min",
+      "source": "page",
+      "extractMs": 450,
+      "pass2Ms": 2607,
+      "doneAtMs": 9350
+     },
+     {
+      "stage": "page",
+      "index": 12,
+      "host": "groceries.morrisons.com",
+      "outcome": "failed",
+      "reason": "OpenAiRestError: Error fetching from https://api.openai.com/v1/chat/completions: The signal has been aborted",
+      "source": "page",
+      "extractMs": 819,
+      "doneAtMs": 10003
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://groceries.morrisons.com/products/oral-b-vitality-pro-black-electric-rechargeable-toothbrush/112576371",
+      "https://www.bmstores.co.uk/products/oral-b-pro-vitality-deep-clean-electric-toothbrush-426922",
+      "https://www.trolley.co.uk/product/oral-b-pro-series-1-black-electric-toothbrush-designed-by-braun/QXU086",
+      "https://www.boots.com/oral-b-vitality-pro-black-purple-electric-toothbrushes-designed-by-braun-10316060"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 1,
+       "failed": 4
+      },
+      "openai": {
+       "ok": 3,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 5,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q28",
+   "tag": "infeasible",
+   "query": "Instant Pot Duo 7-in-1 6 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "typically ~£100",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 3888,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1166,
+     "pass1Ms": 2722
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 4,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1166,
+      "results": 24,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2722,
+      "candidates": 4,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q29",
+   "tag": "range",
+   "query": "wireless gaming mouse",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 2000,
+   "priceMaxPence": 4000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 9554,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 2,
+     "not_product_page": 1,
+     "over_max": 1,
+     "installment_or_bid": 1
+    },
+    "timings": {
+     "searchMs": 856,
+     "pass1Ms": 5689,
+     "verifyMs": 3009
+    },
+    "counts": {
+     "sources": 24,
+     "picked": 5,
+     "pagesRead": 5,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 856,
+      "results": 24,
+      "found": 30,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 5689,
+      "candidates": 10,
+      "picked": 5
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.johnlewis.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "stockChange": "no_model>out_of_stock",
+      "extractMs": 236,
+      "doneAtMs": 6782
+     },
+     {
+      "stage": "page",
+      "index": 11,
+      "host": "www.overclockers.co.uk",
+      "outcome": "offer",
+      "reason": "not_product_page",
+      "source": "page",
+      "extractMs": 2127,
+      "doneAtMs": 8673
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "box.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 706,
+      "pass2Ms": 2066,
+      "doneAtMs": 9318
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.logitechg.com",
+      "outcome": "offer",
+      "reason": "over_max",
+      "source": "page",
+      "extractMs": 264,
+      "pass2Ms": 2600,
+      "doneAtMs": 9411
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.sportsdirect.com",
+      "outcome": "offer",
+      "reason": "installment_or_bid",
+      "source": "page",
+      "stockChange": "in_stock>unknown",
+      "extractMs": 272,
+      "pass2Ms": 2736,
+      "doneAtMs": 9554
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 5,
+     "parallelExtractUrls": 5,
+     "extractedUrls": [
+      "https://box.co.uk/forge-gm340-w-navy-msi-gm340-12000-dpi-mouse",
+      "https://www.overclockers.co.uk/merch",
+      "https://www.johnlewis.com/logitech-g309-lightspeed-wireless-gaming-mouse-black/p112577615",
+      "https://www.logitechg.com/en-gb/shop/p/g305-lightspeed-wireless-gaming-mouse",
+      "https://www.sportsdirect.com/trust-gxt-122-mouse-402561"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 4
+      },
+      "openai": {
+       "ok": 4,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 4,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ",
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q30",
+   "tag": "infeasible",
+   "query": "Dyson V15 Detect cordless vacuum",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 15000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 11403,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1503,
+     "pass1Ms": 1717,
+     "verifyMs": 8183
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 3,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1503,
+      "results": 15,
+      "found": 29,
+      "failedScopes": 0
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1717,
+      "candidates": 3,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.thegoodguys.com.au",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 8183,
+      "doneAtMs": 11403
+     }
+    ],
+    "meter": {
+     "parallelSearch": 3,
+     "parallelSearchResults": [
+      10,
+      10,
+      10
+     ],
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.thegoodguys.com.au/dyson-v15-detect-absolute-cordless-vacuum-626408-01"
+     ],
+     "backupCalls": {
+      "groq": {
+       "ok": 0,
+       "failed": 1
+      },
+      "openai": {
+       "ok": 1,
+       "failed": 0
+      }
+     },
+     "geminiCalls": 1,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": [
+      "402 Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "
+     ]
+    }
+   },
+   "baseline": null
+  }
+ ]
+}

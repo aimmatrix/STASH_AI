@@ -13,7 +13,7 @@ import type { LoggingReminderSource } from './loggingReminder';
 import type { CheckInSource } from './balanceCheckIn';
 import type { MERCHANT_NUDGE_INTENT_ID } from './insightActions';
 import { noteAnalyticsEvent } from './analyticsBus';
-import { LEGACY_EVENTS, isCanonicalEvent, validateCanonical, type CanonicalEventName } from './analyticsCatalogue';
+import { LEGACY_EVENTS, isCanonicalEvent, validateCanonical, type CanonicalEventName, type ShoppingSearchStatus } from './analyticsCatalogue';
 import type { IdentityResetCause } from './analyticsContext';
 import { featureForScreen, featureProps, screenFeatureProps } from './analyticsFeatures';
 import {
@@ -1340,6 +1340,16 @@ export const Analytics = {
     track('product_discovery_view', { query_source: p.query_source, count: p.count }),
   productCardTap: (p: { retailer: string; fit_tag: string; sponsored: boolean }) =>
     track('product_card_tap', p),
+  // A tap-started shop search from the purchase-verdict card settled. Status, duration and
+  // counts only: never the product, the price cap, the balance or any chat text.
+  shoppingSearchResult: (p: { status: ShoppingSearchStatus; elapsed_ms: number; offers: number; unconfirmed: number; retry?: boolean }) =>
+    track('shopping_search_result', {
+      status: p.status,
+      elapsed_ms: Math.max(0, Math.round(p.elapsed_ms)),
+      offers: p.offers,
+      unconfirmed: p.unconfirmed,
+      ...(p.retry ? { retry: true } : {}),
+    }),
   affiliateLinkClick: (p: { retailer: string }) =>
     track('affiliate_link_click', p),
   savePlanCreated: (p: { amount: number; weeks: number }) =>

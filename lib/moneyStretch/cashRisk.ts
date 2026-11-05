@@ -49,7 +49,7 @@ export interface CashRiskInput {
     marginDays?: number;
 }
 
-export type CashRiskUnknownReason = 'no_date' | 'no_cash' | 'stale_cash' | 'pace_unknown';
+export type CashRiskUnknownReason = 'no_date' | 'no_cash' | 'stale_cash' | 'pace_unknown' | 'goals_hold_all';
 
 export type CashRisk =
     | {

@@ -3307,6 +3307,55 @@
       "since": 2,
       "status": "canonical"
     },
+    "shopping_search_result": {
+      "decision": "Whether the shop search returns useful options, how often it fails or is cut off, and how long people wait",
+      "evidence": "observed",
+      "fires_on": "A tap-started shop search from the purchase-verdict card settled: options found, partial, nothing confirmed, error, daily limit, market or switch-off, or not sent because the phone was offline. Once per settle (retry:true when the person tapped Try again). No query, price, balance or chat text is sent.",
+      "props": {
+        "elapsed_ms": {
+          "max": 1800000,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "offers": {
+          "max": 4,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "retry": {
+          "t": "bool"
+        },
+        "status": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "ok",
+            "partial",
+            "empty",
+            "error",
+            "rate_limited",
+            "unsupported_market",
+            "disabled",
+            "offline"
+          ]
+        },
+        "unconfirmed": {
+          "max": 2,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "stash_battery_state": {
       "decision": "How often people let the battery drain; whether nudges recover them",
       "evidence": "system",
@@ -4939,6 +4988,20 @@
       "kind": "added",
       "removed_props": [],
       "schema": 2
+    },
+    {
+      "added_props": [
+        "status",
+        "elapsed_ms",
+        "offers",
+        "unconfirmed",
+        "retry"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "shopping_search_result",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
     }
   ],
   "legacy_changed": [
@@ -5448,6 +5511,36 @@
         "off",
         "unset"
       ]
+    },
+    {
+      "meaning": "How a shop search ended (shopping_search_result): the server status, or offline when it was never sent.",
+      "name": "status",
+      "type": "enum",
+      "values": [
+        "ok",
+        "partial",
+        "empty",
+        "error",
+        "rate_limited",
+        "unsupported_market",
+        "disabled",
+        "offline"
+      ]
+    },
+    {
+      "meaning": "Options with a confirmed total returned by a shop search, 0-4.",
+      "name": "offers",
+      "type": "int"
+    },
+    {
+      "meaning": "Options returned with the delivery cost not confirmed, 0-2.",
+      "name": "unconfirmed",
+      "type": "int"
+    },
+    {
+      "meaning": "The person tapped Try again rather than the first search button.",
+      "name": "retry",
+      "type": "bool"
     },
     {
       "meaning": "No completed catch-up existed before this one was offered (caller-supplied; the queries recompute it).",

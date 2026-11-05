@@ -528,6 +528,9 @@ export default function DashboardScreen() {
   const termsNoticeVisibleRef = useRef(false);
   const scanAccess = useScanAccess();
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
+  // Mirrors "the Make it last sheet is open" (set after useMoneyStretchOffer below) so the sequencing helpers see it.
+  const [moneyStretchSheetVisible, setMoneyStretchSheetVisible] = useState(false);
+  const moneyStretchSheetVisibleRef = useRef(false);
   // Eligible-and-waiting: see `notifPromptPending` in dashboardModalSequence.ts.
   const [notifPromptPending, setNotifPromptPending] = useState(false);
   // The account whose notification ask was queued this mount (see the
@@ -1007,6 +1010,7 @@ export default function DashboardScreen() {
     scanGiftVisible,
     softUpdateVisible,
     termsNoticeVisible,
+    moneyStretchSheetVisible,
   }), [
     planDateOpen,
     paywallVisible,
@@ -1025,6 +1029,7 @@ export default function DashboardScreen() {
     scanGiftVisible,
     softUpdateVisible,
     termsNoticeVisible,
+    moneyStretchSheetVisible,
   ]);
 
   const getCurrentDashboardModalState = useCallback(
@@ -1041,6 +1046,7 @@ export default function DashboardScreen() {
       scanGiftVisible: scanGiftVisibleRef.current,
       softUpdateVisible: softUpdateVisibleRef.current,
       termsNoticeVisible: termsNoticeVisibleRef.current,
+      moneyStretchSheetVisible: moneyStretchSheetVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -2625,7 +2631,7 @@ export default function DashboardScreen() {
   const moneyStretchLocalSheetOpen = billsSheetOpen || keptAsideOpen || whySheetOpen || budgetModalVisible
     || planDateOpen || moneyDateOpen || paywallVisible || bankNameSheetVisible || firstUseReminderOpen
     || !!solonMethodPayload || weeklyRecapVisible || roastPromptVisible || coachPromptVisible
-    || scanGiftVisible || softUpdateVisible || termsNoticeVisible || notifPromptVisible || pmfVisible
+    || scanGiftVisible || softUpdateVisible || termsNoticeVisible || notifPromptVisible || notifPromptPending || pmfVisible
     || addCashVisible || customizeVisible || activityModalVisible || subModalVisible || billedModalVisible
     || importModalVisible || solonImpulseVisible || widgetHowToOpen || editMode;
   // The offer must not be decided before the active Runway and the weekly plan are known: until they settle an
@@ -2654,6 +2660,11 @@ export default function DashboardScreen() {
     onOpenBudget: handleEditBudgetCategory,
     onChooseDate: handleChooseStretchDate,
   });
+  // Tell the sequencing helpers (notification pre-prompt, secondary prompts) the offer sheet is up. The ref is
+  // written during render so a timer firing before the effect below still sees it.
+  const moneyStretchSheetOpen = !!moneyStretchOffer.sheet;
+  moneyStretchSheetVisibleRef.current = moneyStretchSheetOpen;
+  useEffect(() => { setMoneyStretchSheetVisible(moneyStretchSheetOpen); }, [moneyStretchSheetOpen]);
 
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
@@ -4724,6 +4735,8 @@ export default function DashboardScreen() {
             isOnline={isOnline}
             accepting={moneyStretchOffer.sheet.accepting}
             notice={moneyStretchOffer.sheet.notice}
+            outcome={moneyStretchOffer.sheet.outcome}
+            planDate={moneyStretchOffer.sheet.planDate}
             onAccept={moneyStretchOffer.accept}
             onNotNow={moneyStretchOffer.notNow}
             onReviewBills={moneyStretchOffer.reviewBills}

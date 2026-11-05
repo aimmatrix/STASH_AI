@@ -1,0 +1,3384 @@
+{
+ "runStartedAt": "2026-11-05T02:47:24.087Z",
+ "runEndedAt": "2026-11-05T02:49:27.707Z",
+ "mode": "both",
+ "concurrency": 3,
+ "newModel": "gemini-3.1-flash-lite",
+ "baselineModel": "gemini-2.5-flash",
+ "country": "GB",
+ "currency": "GBP",
+ "results": [
+  {
+   "id": "q01",
+   "tag": "cap",
+   "query": "wireless over-ear headphones",
+   "mustHaves": [
+    "bluetooth"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 8351,
+    "offers": [
+     {
+      "url": "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+      "merchant": "Total Digital Stores",
+      "title": "JBL Tune 730BT Wireless Bluetooth Over-Ear Headphones with Bluetooth 6.0",
+      "condition": "new",
+      "itemPriceMinor": 3999,
+      "deliveryMinor": 0,
+      "totalMinor": 3999,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£39.99",
+      "sourceObservedAt": null
+     }
+    ],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1009,
+     "pass1Ms": 1160,
+     "firstAcceptedMs": 3370,
+     "verifyMs": 6166
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 2,
+     "pagesRead": 1,
+     "pagesFailed": 1,
+     "candidates": 3
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1009,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1160,
+      "candidates": 3,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.totaldigitalstores.co.uk",
+      "outcome": "offer",
+      "extractMs": 279,
+      "pass2Ms": 906,
+      "doneAtMs": 3370
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "ellingtonwest.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6166,
+      "doneAtMs": 8350
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6577,
+     "geminiOutputTokens": 414,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 17621,
+    "products": [
+     {
+      "name": "GROOV-E Rhythm Wireless Over-Ear Headphones with Active Noise Cancelling",
+      "merchant": "Groov-e",
+      "domain": "groov-e.co.uk",
+      "estPrice": 29.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Soundcore Q21i Over-Ear Noise-Cancelling Wireless Headphones",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 29.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Soundcore Q20i Hybrid Active Noise Cancelling Headphones",
+      "merchant": "AnkerDirect UK",
+      "domain": "uk.soundcore.com",
+      "estPrice": 39.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 6,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 402,
+     "geminiOutputTokens": 483,
+     "geminiThoughtTokens": 2811,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q02",
+   "tag": "student",
+   "query": "electric kettle 1.7 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 8978,
+    "offers": [
+     {
+      "url": "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-grey",
+      "merchant": "Gadcet",
+      "title": "Quest 1.7 Litre Electric Kettle – Grey",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": 199,
+      "totalMinor": 1698,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null
+     },
+     {
+      "url": "https://shop.swan-brand.co.uk/kettles/17-litre-textured-windsor-kettle-73",
+      "merchant": "Swan",
+      "title": "Swan 1.7 Litre Textured Windsor Kettle",
+      "condition": "new",
+      "itemPriceMinor": 1999,
+      "deliveryMinor": 499,
+      "totalMinor": 2498,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£19.99",
+      "sourceObservedAt": null
+     }
+    ],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "missing_price": 1
+    },
+    "timings": {
+     "searchMs": 1249,
+     "pass1Ms": 1577,
+     "firstAcceptedMs": 4049,
+     "verifyMs": 6151
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 4,
+     "pagesRead": 3,
+     "pagesFailed": 1,
+     "candidates": 7
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1249,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1577,
+      "candidates": 7,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "extractMs": 258,
+      "pass2Ms": 965,
+      "doneAtMs": 4049
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "shop.swan-brand.co.uk",
+      "outcome": "offer",
+      "extractMs": 296,
+      "pass2Ms": 1119,
+      "doneAtMs": 4242
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "rkwltd.com",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "extractMs": 2094,
+      "pass2Ms": 1086,
+      "doneAtMs": 6006
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.buysbest.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6151,
+      "doneAtMs": 8977
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "geminiCalls": 4,
+     "geminiPromptTokens": 11216,
+     "geminiOutputTokens": 1091,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 7584,
+    "products": [
+     {
+      "name": "Presto 1.7 Litre Electric Kettle",
+      "merchant": "Tower Housewares",
+      "domain": "towerhousewares.co.uk",
+      "estPrice": 11.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "MY Plastic 1.7L Kettle - Black",
+      "merchant": "The Range",
+      "domain": "therange.co.uk",
+      "estPrice": 14.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Stainless Steel Kettle 1.7L - Silver",
+      "merchant": "The Range",
+      "domain": "therange.co.uk",
+      "estPrice": 17.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Igenix IG7105 Cordless Jug Kettle, 1.7 Litre, 3000 W, White",
+      "merchant": "OnBuy",
+      "domain": "onbuy.com",
+      "estPrice": 19.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 3,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 403,
+     "geminiOutputTokens": 328,
+     "geminiThoughtTokens": 1099,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q03",
+   "tag": "student",
+   "query": "LED desk lamp",
+   "mustHaves": [
+    "USB"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 4537,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1324,
+     "pass1Ms": 1246,
+     "verifyMs": 1967
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1324,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1246,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.therange.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 1966,
+      "doneAtMs": 4537
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4266,
+     "geminiOutputTokens": 339,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 10160,
+    "products": [
+     {
+      "name": "JANSJÖ LED USB lamp, black, 38 cm",
+      "merchant": "IKEA",
+      "domain": "ikea.com",
+      "estPrice": 5,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Lepro Desk Lamp Clamp, Eye Caring Desk Light, USB Powered",
+      "merchant": "Lepro UK",
+      "domain": "lepro.co.uk",
+      "estPrice": 13.27,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Lepro LED Desk Lamp, Desk Lamp with Power Adapter, USB Charging Port",
+      "merchant": "Lepro UK",
+      "domain": "lepro.co.uk",
+      "estPrice": 18.95,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Philips Clip LED Portable Touch Table and Desk Lamp - White",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 19.99,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 3,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 400,
+     "geminiOutputTokens": 309,
+     "geminiThoughtTokens": 1673,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q04",
+   "tag": "student",
+   "query": "laptop backpack 15.6 inch",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 3000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 8591,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 782,
+     "pass1Ms": 1520,
+     "verifyMs": 6288
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 782,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1520,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.argos.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6288,
+      "doneAtMs": 8591
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5250,
+     "geminiOutputTokens": 491,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 7054,
+    "products": [
+     {
+      "name": "GOJI Lipari 15.6\" Laptop Backpack - Black",
+      "merchant": "Currys",
+      "domain": "currys.co.uk",
+      "estPrice": 12.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "HP 15.6\" Laptop Backpack - Black & Grey",
+      "merchant": "Currys",
+      "domain": "currys.co.uk",
+      "estPrice": 14.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Targus Intellect Essentials 15.6 Inch Laptop Backpack - Black",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 24.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Port Designs Houston 15.6 Inch Laptop Backpack - Black",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 29.99,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 3,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 404,
+     "geminiOutputTokens": 361,
+     "geminiThoughtTokens": 945,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q05",
+   "tag": "student",
+   "query": "air fryer 4 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 8091,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 913,
+     "pass1Ms": 1015,
+     "verifyMs": 6162
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 3,
+     "pagesRead": 0,
+     "pagesFailed": 3,
+     "candidates": 4
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 913,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1015,
+      "candidates": 4,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "www.wilko.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6154,
+      "doneAtMs": 8084
+     },
+     {
+      "stage": "page",
+      "index": 9,
+      "host": "www.homebase.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6154,
+      "doneAtMs": 8084
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "theskinnyfoodco.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6162,
+      "doneAtMs": 8091
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4441,
+     "geminiOutputTokens": 178,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 9960,
+    "products": [
+     {
+      "name": "EMtronics 4.5 Litre Digital Air Fryer - Black",
+      "merchant": "Tesco Groceries",
+      "domain": "tesco.com",
+      "estPrice": 34.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Tower 4.2 Litre Vortx Digital Air Fryer",
+      "merchant": "Tower Housewares",
+      "domain": "towerhousewares.co.uk",
+      "estPrice": 49.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Daewoo Medium Compact 4L Air Fryer",
+      "merchant": "Tesco Groceries",
+      "domain": "tesco.com",
+      "estPrice": 60,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 401,
+     "geminiOutputTokens": 349,
+     "geminiThoughtTokens": 1680,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q06",
+   "tag": "student",
+   "query": "men's waterproof winter coat",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2733,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1833,
+     "pass1Ms": 900
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 3
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1833,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 900,
+      "candidates": 3,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4612,
+     "geminiOutputTokens": 137,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 7270,
+    "products": [
+     {
+      "name": "Regatta Men's Thorn Ridge Waterproof Insulated Jacket",
+      "merchant": "Sports Direct",
+      "domain": "sportsdirect.com",
+      "estPrice": 34.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Karrimor Men's Sierra Weathertight Waterproof Jacket",
+      "merchant": "Sports Direct",
+      "domain": "sportsdirect.com",
+      "estPrice": 44.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Peter Storm Men's Torrent 3 Waterproof Jacket",
+      "merchant": "GO Outdoors",
+      "domain": "gooutdoors.co.uk",
+      "estPrice": 50,
+      "groundedUrl": null
+     },
+     {
+      "name": "Primark Form | Zip-Up Hooded Performance Jacket",
+      "merchant": "Primark",
+      "domain": "primark.com",
+      "estPrice": 25,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 2,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 402,
+     "geminiOutputTokens": 413,
+     "geminiThoughtTokens": 927,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q07",
+   "tag": "exact_model",
+   "query": "Casio fx-85GTX scientific calculator",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 8041,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 677,
+     "pass1Ms": 1028,
+     "verifyMs": 6335
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 2,
+     "pagesRead": 0,
+     "pagesFailed": 2,
+     "candidates": 3
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 677,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1028,
+      "candidates": 3,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "www.enrgtech.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6280,
+      "doneAtMs": 7986
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.gadcet.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6334,
+      "doneAtMs": 8041
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4654,
+     "geminiOutputTokens": 133,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 19700,
+    "products": [
+     {
+      "name": "Casio FX-85GTX Scientific Calculator",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 12.66,
+      "groundedUrl": null
+     },
+     {
+      "name": "Casio FX-85GTX Calculator Black",
+      "merchant": "Ryman",
+      "domain": "ryman.co.uk",
+      "estPrice": 20.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 406,
+     "geminiOutputTokens": 352,
+     "geminiThoughtTokens": 3398,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q08",
+   "tag": "exact_model",
+   "query": "Nike Air Force 1 07 white trainers",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 10000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 3195,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 769,
+     "pass1Ms": 804,
+     "verifyMs": 1622
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 1
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 769,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 804,
+      "candidates": 1,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.endclothing.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 1622,
+      "doneAtMs": 3195
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5410,
+     "geminiOutputTokens": 65,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 6460,
+    "products": [
+     {
+      "name": "Nike Air Force 1 '07 Mens Trainers Triple White & Black Shoes Casual Shoes",
+      "merchant": "topsports24 (via Idealo)",
+      "domain": "idealo.co.uk",
+      "estPrice": 92.76,
+      "groundedUrl": null
+     },
+     {
+      "name": "Nike Air Force 1 '07 Men's Shoes",
+      "merchant": "Nike UK",
+      "domain": "nike.com",
+      "estPrice": 109.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Nike Air Force 1 '07 trainers in triple white",
+      "merchant": "ASOS",
+      "domain": "asos.com",
+      "estPrice": 110,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 408,
+     "geminiOutputTokens": 278,
+     "geminiThoughtTokens": 873,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q09",
+   "tag": "student",
+   "query": "Campbell Biology 12th edition textbook",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 9000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "new textbook, price uncertain",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1634,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 794,
+     "pass1Ms": 840
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 794,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 840,
+      "candidates": 0,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4654,
+     "geminiOutputTokens": 4,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 12947,
+    "products": [
+     {
+      "name": "Pearson Campbell Biology a Global Approach 12th Edition (Used Paperback)",
+      "merchant": "eBay UK",
+      "domain": "ebay.co.uk",
+      "estPrice": 15.6,
+      "groundedUrl": null
+     },
+     {
+      "name": "Biology: A Global Approach, Enhanced Global Edition 12th edition (180 Days eTextbook Access)",
+      "merchant": "VitalSource",
+      "domain": "vitalsource.com",
+      "estPrice": 29.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Campbell Biology, 12th edition (Print)",
+      "merchant": "Pearson",
+      "domain": "pearson.com",
+      "estPrice": 71.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Campbell Biology 12th edition (eTextbook)",
+      "merchant": "VitalSource",
+      "domain": "vitalsource.com",
+      "estPrice": 51.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 404,
+     "geminiOutputTokens": 496,
+     "geminiThoughtTokens": 1983,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q10",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 case",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants a CASE; phone pages would be wrong",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 3748,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 1160,
+     "pass1Ms": 858,
+     "verifyMs": 1730
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 3
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1160,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 858,
+      "candidates": 3,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "case-face.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "extractMs": 865,
+      "pass2Ms": 865,
+      "doneAtMs": 3748
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6860,
+     "geminiOutputTokens": 323,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 7252,
+    "products": [
+     {
+      "name": "Proporta iPhone 15 Phone Case - Clear",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 9.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Proporta iPhone 15 Phone Case - Matte Black",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 9.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Tech21 iPhone 13/14/15/16e/17e EvoLite Phone Case - Clear",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 14.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Custom Photo Phone Case for iPhone 15",
+      "merchant": "Fun Cases",
+      "domain": "funcases.co.uk",
+      "estPrice": 13.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 4,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 401,
+     "geminiOutputTokens": 460,
+     "geminiThoughtTokens": 836,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q11",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 128GB smartphone",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 60000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "user wants the PHONE; cases/chargers would be wrong",
+   "new": {
+    "status": "error",
+    "elapsedMs": 7467,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 605,
+     "pass1Ms": 706,
+     "verifyMs": 6153
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 1
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 605,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 706,
+      "candidates": 1,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.amazon.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6153,
+      "doneAtMs": 7467
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5924,
+     "geminiOutputTokens": 50,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 7807,
+    "products": [
+     {
+      "name": "iPhone 15 128GB (Excellent condition)",
+      "merchant": "Back Market",
+      "domain": "backmarket.co.uk",
+      "estPrice": 348,
+      "groundedUrl": null
+     },
+     {
+      "name": "Refurbished iPhone 15 128GB",
+      "merchant": "The iOutlet",
+      "domain": "theioutlet.com",
+      "estPrice": 349.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Apple iPhone 15 128GB (Unlocked)",
+      "merchant": "Mobile Direct",
+      "domain": "mobiledirect.co.uk",
+      "estPrice": 404.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Apple iPhone 15 128GB - Yellow Unlocked - Sealed",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 599.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 408,
+     "geminiOutputTokens": 326,
+     "geminiThoughtTokens": 1304,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q12",
+   "tag": "infeasible",
+   "query": "iPhone 15 128GB smartphone",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "no new iPhone 15 under £200",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1774,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 983,
+     "pass1Ms": 790
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 1
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 983,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 790,
+      "candidates": 1,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5787,
+     "geminiOutputTokens": 41,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 10227,
+    "products": [
+     {
+      "name": "Apple iPhone 15 - 128GB - Pink (Unlocked)",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 284.75,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Refurbished iPhone 15 128GB (Pink)",
+      "merchant": "Back Market",
+      "domain": "backmarket.co.uk",
+      "estPrice": 319,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Refurbished Apple iPhone 15 128GB (Good condition)",
+      "merchant": "The Big Phone Store",
+      "domain": "thebigphonestore.co.uk",
+      "estPrice": 329.99,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 3,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 408,
+     "geminiOutputTokens": 292,
+     "geminiThoughtTokens": 1785,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q13",
+   "tag": "cap",
+   "query": "PS5 DualSense wireless controller",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 8600,
+    "offers": [
+     {
+      "url": "https://ee.co.uk/products/ps5-dualsense-wireless-controller",
+      "merchant": "EE",
+      "title": "PlayStation DualSense Wireless Controller",
+      "condition": "new",
+      "itemPriceMinor": 5199,
+      "deliveryMinor": 0,
+      "totalMinor": 5199,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£51.99",
+      "sourceObservedAt": null
+     }
+    ],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 857,
+     "pass1Ms": 1455,
+     "firstAcceptedMs": 6083,
+     "verifyMs": 6286
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 2,
+     "pagesRead": 1,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 857,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1455,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "ee.co.uk",
+      "outcome": "offer",
+      "extractMs": 2897,
+      "pass2Ms": 871,
+      "doneAtMs": 6083
+     },
+     {
+      "stage": "page",
+      "index": 9,
+      "host": "www.argos.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6286,
+      "doneAtMs": 8600
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6103,
+     "geminiOutputTokens": 697,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 8910,
+    "products": [
+     {
+      "name": "DualSense Wireless Controller - Chroma Pearl - PlayStation 5",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 41.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Genuine Sony PS5 DualSense Wireless Controller - VARIOUS COLOURS! Pre-owned",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 43.95,
+      "groundedUrl": null
+     },
+     {
+      "name": "Sony PS5 DualSense Wireless Controller – Midnight Black",
+      "merchant": "A1 Tech Deals",
+      "domain": "a1techdeals.com",
+      "estPrice": 50.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Sony PS5 DualSense Wireless Controller, White",
+      "merchant": "Ask Direct",
+      "domain": "askdirect.co.uk",
+      "estPrice": 51.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 402,
+     "geminiOutputTokens": 447,
+     "geminiThoughtTokens": 1295,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q14",
+   "tag": "infeasible",
+   "query": "Sony WH-1000XM5 headphones",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 15000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "new XM5 well above £150",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1625,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 820,
+     "pass1Ms": 804
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 1
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 820,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 804,
+      "candidates": 1,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5157,
+     "geminiOutputTokens": 67,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 9149,
+    "products": [
+     {
+      "name": "Sony WH-1000XM5 Headphones (Refurbished with coupon)",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 135.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "Sony WH-1000XM5 Premium Wireless Noise Canceling Headphones (Opened – never used)",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 138,
+      "groundedUrl": null
+     },
+     {
+      "name": "Sony WH-1000XM5SA Special Edition Wireless Noise Cancelling Over-Ear Headphones",
+      "merchant": "drizzybusy",
+      "domain": "drizzybusy.com",
+      "estPrice": 173.49,
+      "groundedUrl": null
+     },
+     {
+      "name": "Sony WH-1000XM5 noise-Cancelling wireless Headphones (Good condition refurbished)",
+      "merchant": "Back Market",
+      "domain": "backmarket.co.uk",
+      "estPrice": 189,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 408,
+     "geminiOutputTokens": 462,
+     "geminiThoughtTokens": 1362,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q15",
+   "tag": "new_vs_refurb",
+   "query": "Sony WH-1000XM5 headphones",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 9072,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 685,
+     "pass1Ms": 2182,
+     "verifyMs": 6204
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 2,
+     "pagesRead": 0,
+     "pagesFailed": 2,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 685,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2182,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6204,
+      "doneAtMs": 9072
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.cashconverters.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6203,
+      "doneAtMs": 9072
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5333,
+     "geminiOutputTokens": 498,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 9441,
+    "products": [
+     {
+      "name": "Sony WH-1000XM5 Wireless Noise Cancelling Headphones (Refurbished - Very Good)",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 169.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Sony WH-1000XM5 noise-Cancelling wireless Headphones (Refurbished - Good)",
+      "merchant": "Back Market",
+      "domain": "backmarket.co.uk",
+      "estPrice": 189,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Sony WH-1000XM5 noise-Cancelling wireless Headphones (Refurbished - Excellent)",
+      "merchant": "Back Market",
+      "domain": "backmarket.co.uk",
+      "estPrice": 201,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 2,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 408,
+     "geminiOutputTokens": 279,
+     "geminiThoughtTokens": 1528,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q16",
+   "tag": "range",
+   "query": "Apple AirPods Pro 2",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 15000,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1636,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 891,
+     "pass1Ms": 745
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 1
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 891,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 745,
+      "candidates": 1,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4797,
+     "geminiOutputTokens": 49,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 8247,
+    "products": [
+     {
+      "name": "Apple AirPods Pro 2 (Refurbished - Good condition)",
+      "merchant": "Back Market",
+      "domain": "backmarket.co.uk",
+      "estPrice": 159,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Apple AirPods Pro (2nd Generation) with MagSafe Case (USB-C)",
+      "merchant": "PriceRunner (various retailers)",
+      "domain": "pricerunner.com",
+      "estPrice": 171.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Apple AirPods Pro (2nd Generation) 2023 with MagSafe Case USB-C",
+      "merchant": "Gadcet",
+      "domain": "gadcet.com",
+      "estPrice": 189.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 4,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 403,
+     "geminiOutputTokens": 354,
+     "geminiThoughtTokens": 1177,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q17",
+   "tag": "range",
+   "query": "14 inch laptop",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 40000,
+   "priceMaxPence": 50000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "min+max range",
+   "new": {
+    "status": "error",
+    "elapsedMs": 8655,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1089,
+     "pass1Ms": 1274,
+     "verifyMs": 6291
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 6
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1089,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1274,
+      "candidates": 6,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.sportsdirect.com",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6291,
+      "doneAtMs": 8655
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5822,
+     "geminiOutputTokens": 385,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 10243,
+    "products": [
+     {
+      "name": "ASUS Vivo Go 14 14in Celeron 8GB 128GB Laptop -Silver",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 349,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Lenovo IdeaPad Slim 3 14in i5 8GB 256GB Laptop Bundle",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 399,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Refurbished HP EliteBook 840 G8 Intel Core i5 11th gen 16GB RAM 256GB SSD 14 Inch Windows 11",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 314.88,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Acer Aspire Lite 14in i3 8GB 256GB Laptop",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 499,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 2,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 403,
+     "geminiOutputTokens": 381,
+     "geminiThoughtTokens": 1754,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q18",
+   "tag": "new_vs_refurb",
+   "query": "Nintendo Switch OLED console",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 20000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 8394,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 796,
+     "pass1Ms": 1441,
+     "verifyMs": 6156
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 796,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1441,
+      "candidates": 8,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "cashgenerator.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6155,
+      "doneAtMs": 8394
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4919,
+     "geminiOutputTokens": 500,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 11642,
+    "products": [
+     {
+      "name": "Refurbished Nintendo Switch OLED (Average)",
+      "merchant": "The iOutlet",
+      "domain": "theioutlet.com",
+      "estPrice": 169.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Refurbished Nintendo Switch OLED (Good)",
+      "merchant": "The iOutlet",
+      "domain": "theioutlet.com",
+      "estPrice": 189.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Refurbished Nintendo Switch OLED (Excellent)",
+      "merchant": "The iOutlet",
+      "domain": "theioutlet.com",
+      "estPrice": 219.99,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 1,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 402,
+     "geminiOutputTokens": 248,
+     "geminiThoughtTokens": 2109,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q19",
+   "tag": "new_vs_refurb",
+   "query": "MacBook Air M1 13 inch",
+   "mustHaves": [],
+   "condition": "refurbished_ok",
+   "priceMinPence": null,
+   "priceMaxPence": 55000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 6753,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 2
+    },
+    "timings": {
+     "searchMs": 1349,
+     "pass1Ms": 1497,
+     "verifyMs": 3906
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1349,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1497,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "www.theioutlet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "extractMs": 2246,
+      "pass2Ms": 1122,
+      "doneAtMs": 6216
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "www.theioutlet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "extractMs": 2290,
+      "pass2Ms": 1616,
+      "doneAtMs": 6753
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 3,
+     "geminiPromptTokens": 11176,
+     "geminiOutputTokens": 1025,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 13630,
+    "products": [
+     {
+      "name": "MacBook Air (2020) 13-inch - Apple M1 8-core and 7-core GPU - 8GB RAM - SSD 256GB (Fair)",
+      "merchant": "Back Market",
+      "domain": "backmarket.co.uk",
+      "estPrice": 425,
+      "groundedUrl": null
+     },
+     {
+      "name": "Apple MacBook Air 2020 | 13.3-inch | M1, 8GB RAM, 256GB SSD (Good)",
+      "merchant": "refurbed UK",
+      "domain": "refurbed.co.uk",
+      "estPrice": 491.76,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Apple MacBook Air M1 3.2 13\" (2020) 8GB 256GB Grey (Very Good)",
+      "merchant": "musicMagpie",
+      "domain": "musicmagpie.co.uk",
+      "estPrice": 509.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Apple MacBook Air 2020 | 13.3-inch | M1, 8GB RAM, 512GB SSD (Good)",
+      "merchant": "refurbed UK",
+      "domain": "refurbed.co.uk",
+      "estPrice": 567.99,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 4,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 406,
+     "geminiOutputTokens": 490,
+     "geminiThoughtTokens": 2051,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q20",
+   "tag": "cheap_shipping",
+   "query": "USB-C to USB-C charging cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 600,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 3910,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 702,
+     "pass1Ms": 1038,
+     "verifyMs": 2169
+    },
+    "counts": {
+     "sources": 9,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 3
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 702,
+      "results": 9
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1038,
+      "candidates": 3,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.torchdirect.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "extractMs": 1142,
+      "pass2Ms": 1027,
+      "doneAtMs": 3910
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6374,
+     "geminiOutputTokens": 401,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 12041,
+    "products": [
+     {
+      "name": "USB-C to USB-C 2.0 2m Charging Cable - Black",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 5.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "USB-C to USB-C 2.0 2m Charging Cable - White",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 5.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Type-C USB Cable - Black",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 6.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "2m USB 2.0 USB-C to C Cable, 480Mbps, 60W PD, Anthra Line",
+      "merchant": "Lindy",
+      "domain": "lindy.co.uk",
+      "estPrice": 8.22,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 3,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 406,
+     "geminiOutputTokens": 388,
+     "geminiThoughtTokens": 2091,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q21",
+   "tag": "cheap_shipping",
+   "query": "AA batteries 20 pack",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 800,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2272,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 689,
+     "pass1Ms": 1582
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 689,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1582,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4485,
+     "geminiOutputTokens": 480,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 10074,
+    "products": [
+     {
+      "name": "Energizer Max Alkaline AA Batteries - Pack of 20",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 9.9,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Energizer Alkaline Power AA Batteries, 20 Pack",
+      "merchant": "Ink Jungle Ltd",
+      "domain": "inkjungle.com",
+      "estPrice": 10.95,
+      "groundedUrl": null
+     },
+     {
+      "name": "Tesco Extra Long Life AA Batteries 20 Pack",
+      "merchant": "Tesco Groceries",
+      "domain": "tesco.com",
+      "estPrice": 12,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 4,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 400,
+     "geminiOutputTokens": 268,
+     "geminiThoughtTokens": 1821,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q22",
+   "tag": "cheap_shipping",
+   "query": "HDMI cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 700,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1826,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 780,
+     "pass1Ms": 1046
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 6
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 780,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1046,
+      "candidates": 6,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 5103,
+     "geminiOutputTokens": 268,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 13095,
+    "products": [
+     {
+      "name": "2m HDMI High Speed with Ethernet Cable",
+      "merchant": "TVCables",
+      "domain": "tvcables.co.uk",
+      "estPrice": 2.04,
+      "groundedUrl": null
+     },
+     {
+      "name": "HDMI Cable 2m High Speed with Ethernet",
+      "merchant": "TVCables",
+      "domain": "tvcables.co.uk",
+      "estPrice": 3.1,
+      "groundedUrl": null
+     },
+     {
+      "name": "2m High Speed HDMI Cable, Black Line",
+      "merchant": "Lindy",
+      "domain": "lindy.co.uk",
+      "estPrice": 5.77,
+      "groundedUrl": null
+     },
+     {
+      "name": "2m HDMI Cable - Black",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 7.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 399,
+     "geminiOutputTokens": 488,
+     "geminiThoughtTokens": 1996,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q23",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 screen protector",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 800,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "cheap + accessory",
+   "new": {
+    "status": "error",
+    "elapsedMs": 8621,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1049,
+     "pass1Ms": 1338,
+     "verifyMs": 6234
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 3,
+     "pagesRead": 0,
+     "pagesFailed": 3,
+     "candidates": 8
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1049,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1338,
+      "candidates": 8,
+      "picked": 3
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "techgear.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6154,
+      "doneAtMs": 8541
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.isoul.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6154,
+      "doneAtMs": 8541
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "repairoutlet.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 6234,
+      "doneAtMs": 8621
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4475,
+     "geminiOutputTokens": 494,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 19919,
+    "products": [
+     {
+      "name": "Tempered Glass Screen Protector (4-pack)",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 4.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Olixar Tempered Glass Screen Protector for iPhone 15",
+      "merchant": "Mobile Fun",
+      "domain": "mobilefun.co.uk",
+      "estPrice": 7.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Proporta iPhone 15 Glass Screen Protector",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 9.99,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 6,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 400,
+     "geminiOutputTokens": 358,
+     "geminiThoughtTokens": 3037,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q24",
+   "tag": "student",
+   "query": "IKEA Billy bookcase white",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "large item, delivery charges likely",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 5523,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.ikea.com/gb/en/p/billy-bookcase-white-30263844",
+      "merchant": "IKEA",
+      "title": "BILLY Bookcase, white, 80x28x106 cm",
+      "condition": "new",
+      "itemPriceMinor": 3500,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 35",
+      "sourceObservedAt": null
+     },
+     {
+      "url": "https://www.ikea.com/gb/en/p/billy-bookcase-white-50263838",
+      "merchant": "IKEA UK",
+      "title": "BILLY Bookcase, white, 40x28x202 cm",
+      "condition": "new",
+      "itemPriceMinor": 3500,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 35",
+      "sourceObservedAt": null
+     }
+    ],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1013,
+     "pass1Ms": 1245,
+     "firstAcceptedMs": 5425,
+     "verifyMs": 3263
+    },
+    "counts": {
+     "sources": 9,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1013,
+      "results": 9
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1245,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.ikea.com",
+      "outcome": "offer",
+      "extractMs": 2214,
+      "pass2Ms": 951,
+      "doneAtMs": 5425
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.ikea.com",
+      "outcome": "offer",
+      "extractMs": 2215,
+      "pass2Ms": 1047,
+      "doneAtMs": 5523
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 3,
+     "geminiPromptTokens": 8629,
+     "geminiOutputTokens": 741,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 16567,
+    "products": [
+     {
+      "name": "IKEA BILLY Bookcase White Shelf Unit Storage Adjustable Shelves Multi Sizes UK",
+      "merchant": "eBay UK",
+      "domain": "ebay.co.uk",
+      "estPrice": 39.19,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "BILLY bookcase, white, 40x39x202 cm",
+      "merchant": "IKEA UK",
+      "domain": "ikea.com",
+      "estPrice": 50,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "BILLY bookcase, white, 80x39x202 cm",
+      "merchant": "IKEA UK",
+      "domain": "ikea.com",
+      "estPrice": 80,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 3,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 400,
+     "geminiOutputTokens": 237,
+     "geminiThoughtTokens": 3216,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q25",
+   "tag": "student",
+   "query": "stainless steel water bottle 1 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 3357,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 743,
+     "pass1Ms": 1067,
+     "verifyMs": 1546
+    },
+    "counts": {
+     "sources": 9,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 5
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 743,
+      "results": 9
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1067,
+      "candidates": 5,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 7,
+      "host": "www.millets.co.uk",
+      "outcome": "failed",
+      "reason": "Error: unreadable",
+      "extractMs": 1545,
+      "doneAtMs": 3357
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 3984,
+     "geminiOutputTokens": 222,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 10413,
+    "products": [
+     {
+      "name": "Smash Navy Stainless Steel Sipper Water Bottle - 1 litre",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 7.5,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "1 Litre Silver Diamond Stainless Steel Water Bottle Single Wall",
+      "merchant": "eBay UK",
+      "domain": "ebay.co.uk",
+      "estPrice": 10.49,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Home Camping Stainless Steel Water Bottle - 1litre",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 12,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "1L Stainless Steel Water Flask Vacuum Insulated Lid Cup Tea Coffee thermos sport",
+      "merchant": "eBay UK",
+      "domain": "ebay.co.uk",
+      "estPrice": 12.69,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 4,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 403,
+     "geminiOutputTokens": 332,
+     "geminiThoughtTokens": 1711,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q26",
+   "tag": "student",
+   "query": "yoga mat 6mm",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2216,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 792,
+     "pass1Ms": 1424
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 792,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1424,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4449,
+     "geminiOutputTokens": 490,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 11095,
+    "products": [
+     {
+      "name": "Kayman Yoga Mat Extra Thick Foam Exercise Mat",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 8.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "DSL Premium TPE Pilates Mats 183x61x0.6cm Eco Friendly Non Slip Yoga Mat Gym Mat",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 8.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "ENFORME® 6MM Dual Layer TPE Yoga Mat With Carry Bag and Strap",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 13.99,
+      "groundedUrl": null
+     },
+     {
+      "name": "ROMIX 6mm Non-Slip Yoga Mat – TPE",
+      "merchant": "ROMIX UK",
+      "domain": "romixuk.com",
+      "estPrice": 19.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 1,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 401,
+     "geminiOutputTokens": 309,
+     "geminiThoughtTokens": 2010,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q27",
+   "tag": "range",
+   "query": "Oral-B electric toothbrush",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 3000,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2114,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 865,
+     "pass1Ms": 1249
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 865,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1249,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4967,
+     "geminiOutputTokens": 350,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 6621,
+    "products": [
+     {
+      "name": "Oral-B Vitality Pro Electric Toothbrush Black Onyx",
+      "merchant": "Pharmacy2u",
+      "domain": "pharmacy2u.co.uk",
+      "estPrice": 21,
+      "groundedUrl": null
+     },
+     {
+      "name": "Oral-B iO2 Electric Toothbrush - Night Black",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 45,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Oral-B iO Series 3 Electric Toothbrush",
+      "merchant": "eBay",
+      "domain": "ebay.co.uk",
+      "estPrice": 49.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 2,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 401,
+     "geminiOutputTokens": 267,
+     "geminiThoughtTokens": 937,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q28",
+   "tag": "infeasible",
+   "query": "Instant Pot Duo 7-in-1 6 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "typically ~£100",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1687,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 733,
+     "pass1Ms": 954
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 3
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 733,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 954,
+      "candidates": 3,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4824,
+     "geminiOutputTokens": 215,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 12413,
+    "products": [
+     {
+      "name": "Instant Pot Duo Multi-Cooker (5.7L)",
+      "merchant": "Gumtree (Private Seller)",
+      "domain": "gumtree.com",
+      "estPrice": 40,
+      "groundedUrl": null
+     },
+     {
+      "name": "Instant Pot Duo 60 Electric Pressure Cooker (5.7L)",
+      "merchant": "Gumtree (Private Seller)",
+      "domain": "gumtree.com",
+      "estPrice": 50,
+      "groundedUrl": null
+     },
+     {
+      "name": "Instant Pot Duo 7-in-1 Electric Multi-Cooker (5.7L)",
+      "merchant": "Gumtree (Private Seller)",
+      "domain": "gumtree.com",
+      "estPrice": 55,
+      "groundedUrl": null
+     },
+     {
+      "name": "Instant Pot Classic Multicooker - Black (5.7L)",
+      "merchant": "Currys",
+      "domain": "currys.co.uk",
+      "estPrice": 99.99,
+      "groundedUrl": null
+     }
+    ],
+    "groundingChunks": 0,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 408,
+     "geminiOutputTokens": 537,
+     "geminiThoughtTokens": 1712,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q29",
+   "tag": "range",
+   "query": "wireless gaming mouse",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 2000,
+   "priceMaxPence": 4000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2169,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1103,
+     "pass1Ms": 1065
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1103,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1065,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4754,
+     "geminiOutputTokens": 284,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 7773,
+    "products": [
+     {
+      "name": "Logitech G305 Lightspeed Wireless Gaming Mouse",
+      "merchant": "A1 Tech Deals",
+      "domain": "a1techdeals.co.uk",
+      "estPrice": 24.49,
+      "groundedUrl": null
+     },
+     {
+      "name": "Razer DeathAdder V2 X HyperSpeed Wireless Gaming Mouse",
+      "merchant": "Idealo",
+      "domain": "idealo.co.uk",
+      "estPrice": 34.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Corsair Harpoon RGB Wireless Gaming Mouse",
+      "merchant": "Corsair",
+      "domain": "corsair.com",
+      "estPrice": 54.99,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 7,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 399,
+     "geminiOutputTokens": 271,
+     "geminiThoughtTokens": 1100,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q30",
+   "tag": "infeasible",
+   "query": "Dyson V15 Detect cordless vacuum",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 15000,
+   "maxInclusive": true,
+   "expectFeasible": "infeasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2316,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 856,
+     "pass1Ms": 1459
+    },
+    "counts": {
+     "sources": 10,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 7
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 856,
+      "results": 10
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1459,
+      "candidates": 7,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4541,
+     "geminiOutputTokens": 436,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": {
+    "status": "ok",
+    "elapsedMs": 19491,
+    "products": [
+     {
+      "name": "Dyson V15 Detect Absolute Cordless Stick Vacuum Cleaner",
+      "merchant": "Argos",
+      "domain": "argos.co.uk",
+      "estPrice": 479.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Refurbished Dyson V10 Animal Cordless Stick Vacuum Cleaner",
+      "merchant": "Vacs R Us",
+      "domain": "vacsrus.co.uk",
+      "estPrice": 149.99,
+      "groundedUrl": "grounded-redirect"
+     },
+     {
+      "name": "Refurbished Dyson V8 Animal Cordless Stick Vacuum Cleaner",
+      "merchant": "Vacs R Us",
+      "domain": "vacsrus.co.uk",
+      "estPrice": 129.99,
+      "groundedUrl": "grounded-redirect"
+     }
+    ],
+    "groundingChunks": 3,
+    "meter": {
+     "parallelSearch": 0,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 1,
+     "geminiPromptTokens": 405,
+     "geminiOutputTokens": 346,
+     "geminiThoughtTokens": 3189,
+     "geminiErrors": []
+    }
+   }
+  }
+ ]
+}
