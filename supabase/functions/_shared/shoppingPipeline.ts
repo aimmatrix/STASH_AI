@@ -35,6 +35,11 @@
 //   is out of stock frees its slot for the next one. Neither weakens anything:
 //   the only price ever shown is one proven on the page that was read.
 //
+//   Category pages run alongside all of this. A broad request ("shoes") mostly
+//   finds them, so up to MAX_LISTINGS_TO_READ are read for their product links
+//   (harvestListingProducts), and those links join the same reading queue. A
+//   category page is only ever a list of links to check: nothing on it is shown.
+//
 //   Hosts on READ_BLOCKED_HOSTS are never picked (their pages cannot be read).
 //   A page that times out or errors is dropped. OPTIONAL (deps.useSearchExcerpts,
 //   default OFF): pass 2 over the search excerpt instead, marked
@@ -43,7 +48,8 @@
 //
 //   Once one complete in-range offer exists, stragglers get GRACE_AFTER_FIRST_MS
 //   more, but not past SOFT_RESPONSE_MS; then the response goes out as 'partial'.
-//   With only delivery-unconfirmed offers it goes out by UNCONFIRMED_RESPONSE_MS.
+//   With only delivery-unconfirmed offers it goes out by UNCONFIRMED_RESPONSE_MS,
+//   or as soon as there are ENOUGH_UNCONFIRMED_OFFERS of them.
 //
 // Per-page pipelines mean the overall deadline returns whatever has already
 // been verified as status 'partial', rather than all-or-nothing.
@@ -78,11 +84,14 @@ import {
     type SearchScope,
 } from './parallelClient.ts';
 import {
+    harvestListingProducts,
+    harvestedReadPriority,
     isSamePage,
     isReadBlockedHost,
     looksLikeListingPage,
     looksLikeNonProductUrl,
     normalizeOfferCandidate,
+    pickListingsToRead,
     pickPagesToVerify,
     reconcileAvailability,
     sanitizeFreeText,
@@ -90,6 +99,7 @@ import {
     snippetAppearsIn,
     stockAndDeliveryLines,
     stockSignals,
+    urlIsNamedAfterQuery,
     type RawOfferCandidate,
     type SearchStageCandidate,
 } from './shoppingOffers.ts';
@@ -104,6 +114,8 @@ import type {
 export const OVERALL_DEADLINE_MS = 15_000;
 export const SEARCH_TIMEOUT_MS = 5_000;
 export const PASS1_TIMEOUT_MS = 4_000;
+/** With a cached copy to fall back on there is no point waiting long for the live page: Parallel is told 3 s. */
+export const CACHED_READ_TIMEOUT_MS = 4_500;
 /** Longest a single page read may take. Reads that work almost all finish by 8 s, and Parallel is told one second less
  *  (live, 2026-11-05: Dunelm 7 s, John Lewis 8 s), and a hung read holds a slot
  *  another page could use. The real cap is the deadline minus the pass-2 reserve. */
@@ -126,6 +138,8 @@ export const SOFT_RESPONSE_MS = 8_000;
 export const MIN_GRACE_MS = 300;
 /** With only delivery-unconfirmed offers in hand, stop waiting for better here. */
 export const UNCONFIRMED_RESPONSE_MS = 10_000;
+/** Delivery-unconfirmed offers that are enough to answer with now. */
+export const ENOUGH_UNCONFIRMED_OFFERS = 3;
 /** Pages being read at once. */
 export const MAX_PAGES_TO_VERIFY = 6;
 /** A read still going after this frees its slot and keeps running. Live, 70% of the
@@ -138,7 +152,16 @@ export const ENOUGH_COMPLETE_OFFERS = 2;
 /** A new read needs this long before the deadline to be worth its cost. */
 export const MIN_READ_START_MS = 5_000;
 /** Where each search looks. All run at once, so this adds cost ($0.001 each), not time. */
-export const SEARCH_SCOPES: readonly SearchScope[] = ['open', 'retail_tech_home', 'retail_general'];
+export const SEARCH_SCOPES: readonly SearchScope[] = ['open', 'retail_tech_home', 'retail_general', 'retail_fashion'];
+/** Category pages read for product links. Live 2026-11-05, the shops that answer did so in 1.4 to 5.3 s. */
+export const MAX_LISTINGS_TO_READ = 4;
+export const LISTING_TIMEOUT_MS = 4_500;
+/** Links taken from one category page, so one shop cannot fill the card. */
+export const MAX_HARVEST_PER_LISTING = 3;
+/** With this many products from the search itself, pages it passed over are not worth a look. */
+export const MIN_PICKS_WITHOUT_LISTINGS = 3;
+/** Reads in all, once harvested links have joined the search's own candidates. */
+export const MAX_TOTAL_READS = 14;
 
 /** Cheapest model that matched the larger one's accuracy in the 2026-11-05 live
  *  eval ($0.25 in / $1.50 out per 1M tokens). SHOPPING_GEMINI_MODEL overrides. */
@@ -191,6 +214,7 @@ export type PipelineTraceEvent =
         results?: number; found?: number; failedScopes?: number; errorKind?: string;
     }
     | { stage: 'pass1'; ok: boolean; ms: number; candidates?: number; picked?: number; error?: string }
+    | { stage: 'listing'; host: string; ok: boolean; ms: number; links?: number; reason?: string; doneAtMs: number }
     | {
         stage: 'page';
         index: number;
@@ -218,6 +242,8 @@ export interface ShoppingPipelineResult {
         sources: number; picked: number; pagesRead: number; pagesFailed: number; candidates: number;
         /** Pages where the search excerpt stood in for an unreadable / blocked page. */
         excerptFallbacks: number;
+        /** Category pages read for links, and the product links they gave. */
+        listingsRead: number; harvested: number;
     };
     /** Coarse, non-sensitive diagnostics for logs. */
     extra: Record<string, unknown>;
@@ -552,7 +578,8 @@ async function verifyPage(
     } else {
         try {
             // Leave room for pass 2 after the read.
-            const extractBudget = Math.min(EXTRACT_TIMEOUT_MS, deadlineAt - now() - PASS2_RESERVE_MS);
+            const readCap = deps.allowCachedPages === true ? CACHED_READ_TIMEOUT_MS : EXTRACT_TIMEOUT_MS;
+            const extractBudget = Math.min(readCap, deadlineAt - now() - PASS2_RESERVE_MS);
             if (extractBudget < MIN_STAGE_MS) throw new Error('no_time');
             const t = now();
             let extracted;
@@ -681,7 +708,7 @@ export async function runShoppingPipeline(
     const budget = (cap: number) => Math.min(cap, deadlineAt - now());
     const trace = deps.trace ?? (() => {});
 
-    const counts = { sources: 0, picked: 0, pagesRead: 0, pagesFailed: 0, candidates: 0, excerptFallbacks: 0 };
+    const counts = { sources: 0, picked: 0, pagesRead: 0, pagesFailed: 0, candidates: 0, excerptFallbacks: 0, listingsRead: 0, harvested: 0 };
     const timings: Record<string, number> = {};
     const nonce = crypto.randomUUID().replace(/-/g, '');
     const queryInput: ParallelQueryInput = {
@@ -737,12 +764,16 @@ export async function runShoppingPipeline(
         // never become an offer before paying for the model to look at it.
         const seen = new Set<string>();
         const pages: ParallelPage[] = [];
+        const categoryPages: ParallelPage[] = [];
         for (let i = 0; answered.some((list) => i < list.length); i++) {
             for (const list of answered) {
                 const page = list[i];
                 if (!page || seen.has(page.url)) continue;
                 seen.add(page.url);
-                if (looksLikeNonProductUrl(page.url)) continue;
+                if (looksLikeNonProductUrl(page.url) || urlIsNamedAfterQuery(page.url, request.query)) {
+                    categoryPages.push(page);
+                    continue;
+                }
                 if (deps.useSearchExcerpts !== true && isReadBlockedHost(page.url)) continue;
                 pages.push(page);
             }
@@ -750,37 +781,111 @@ export async function runShoppingPipeline(
         const sources = pages.slice(0, MAX_SOURCES_FOR_MODEL).map(toSource);
         counts.sources = sources.length;
         trace({ stage: 'search', ok: true, ms: timings.searchMs, results: sources.length, found: seen.size, failedScopes: settled.length - answered.length });
-        if (sources.length === 0) return finish('empty');
+        if (sources.length === 0 && categoryPages.length === 0) return finish('empty');
 
-        // 2. Gemini pass 1: which results show a priced product page?
-        t = now();
-        let stageOne: SearchStageCandidate[];
-        try {
-            stageOne = await passOne(deps, request, sources, nonce, budget(PASS1_TIMEOUT_MS), budget(PASS1_FAILOVER_TIMEOUT_MS), abort.signal);
-        } catch (e) {
-            timings.pass1Ms = now() - t;
-            trace({
-                stage: 'pass1', ok: false, ms: timings.pass1Ms,
-                error: e instanceof Error ? `${e.name}: ${e.message.slice(0, 200)}` : 'unknown',
-            });
-            return finish('error', undefined, { stage: 'pass1', message: e instanceof Error ? e.name : 'unknown' });
-        }
-        timings.pass1Ms = now() - t;
-        counts.candidates = stageOne.length;
+        // Reads start as soon as there is anything to read: harvested links join this
+        // queue from the category pages below, whenever those finish.
+        const queue: number[] = [];
+        const priorityOf = new Map<number, number>();
+        const waiting: (() => void)[] = [];
+        const wakeReaders = () => { waiting.splice(0).forEach((wake) => wake()); };
+        const enqueue = (idx: number, priority: number) => {
+            priorityOf.set(idx, priority);
+            const at = queue.findIndex((q) => (priorityOf.get(q) ?? 0) < priority);
+            queue.splice(at < 0 ? queue.length : at, 0, idx);
+            wakeReaders();
+        };
 
-        const picked = pickPagesToVerify(
-            stageOne, sources, request, MAX_PAGES_TO_READ,
-            deps.useSearchExcerpts === true ? undefined : isReadBlockedHost,
-        );
-        counts.picked = picked.length;
-        trace({ stage: 'pass1', ok: true, ms: timings.pass1Ms, candidates: stageOne.length, picked: picked.length });
-        if (picked.length === 0) return finish('empty');
+        // Anything that may still add a page to read: category pages and pass 1.
+        let feedsPending = 0;
+        const hostsListed = new Set<string>();
+        const readListing = async (page: { url: string }) => {
+            const started = now();
+            const host = hostOfUrl(page.url);
+            try {
+                // Cached copies are fine here: this page only suggests links, it proves nothing.
+                const extracted = await parallelExtract(parallel, [page.url], queryInput, {
+                    timeoutMs: budget(LISTING_TIMEOUT_MS), signal: abort.signal, allowCacheFallback: true,
+                });
+                const text = extracted.pages[0]?.fullContent ?? '';
+                if (!text) throw new UnreadablePage(extracted.failures[0]?.errorType ?? 'empty');
+                const links = harvestListingProducts(text, page.url, request, MAX_HARVEST_PER_LISTING)
+                    .filter((link) => !sources.some((s) => s.url === link.url));
+                for (const link of links) {
+                    const idx = sources.push({
+                        url: link.url,
+                        title: link.title,
+                        text: `${link.title} ${link.priceText}`,
+                        page: { url: link.url, title: link.title, publishDate: null, excerpts: [], sourceObservedAt: null, fullContent: null },
+                    }) - 1;
+                    enqueue(idx, harvestedReadPriority(link.url));
+                }
+                counts.listingsRead++;
+                counts.harvested += links.length;
+                trace({ stage: 'listing', host, ok: true, ms: now() - started, links: links.length, doneAtMs: now() - startedAt });
+            } catch (e) {
+                trace({ stage: 'listing', host, ok: false, ms: now() - started, reason: readFailureDetail(e), doneAtMs: now() - startedAt });
+            } finally {
+                feedsPending--;
+                wakeReaders();
+            }
+        };
+        const startListings = (candidates: readonly { url: string; title: string | null }[]) => {
+            const room = MAX_LISTINGS_TO_READ - hostsListed.size;
+            if (room <= 0) return;
+            for (const page of pickListingsToRead(candidates, request.query, room, hostsListed)) {
+                hostsListed.add(hostOfUrl(page.url));
+                feedsPending++;
+                void readListing(page);
+            }
+        };
+        // The URL alone says these are category pages, so they do not wait for the model.
+        startListings(categoryPages);
+
+        // 2. Gemini pass 1: which results show a priced product page? Runs while the
+        // readers below are already working through harvested links.
+        const searched = sources.slice();
+        let pass1Failed: string | null = null;
+        const runPassOne = async () => {
+            const pass1Started = now();
+            try {
+                const stageOne = searched.length === 0 ? [] : await passOne(
+                    deps, request, searched, nonce, budget(PASS1_TIMEOUT_MS), budget(PASS1_FAILOVER_TIMEOUT_MS), abort.signal,
+                );
+                timings.pass1Ms = now() - pass1Started;
+                counts.candidates = stageOne.length;
+                const picked = pickPagesToVerify(
+                    stageOne, searched, request, MAX_PAGES_TO_READ,
+                    deps.useSearchExcerpts === true ? undefined : isReadBlockedHost,
+                );
+                counts.picked = picked.length;
+                trace({ stage: 'pass1', ok: true, ms: timings.pass1Ms, candidates: stageOne.length, picked: picked.length });
+                // Keep the model's order among its own picks.
+                picked.forEach((idx, order) => enqueue(idx, harvestedReadPriority(searched[idx].url) - 1 - order / 100));
+                // Few products found: what the model did not call a product page may be a category page its URL hid.
+                if (picked.length < MIN_PICKS_WITHOUT_LISTINGS) {
+                    const productPages = new Set(stageOne.filter((c) => c.looksLikeProductPage === true).map((c) => c.sourceIndex));
+                    startListings(searched.filter((_, i) => !productPages.has(i)));
+                }
+            } catch (e) {
+                timings.pass1Ms = now() - pass1Started;
+                pass1Failed = e instanceof Error ? e.name : 'unknown';
+                trace({
+                    stage: 'pass1', ok: false, ms: timings.pass1Ms,
+                    error: e instanceof Error ? `${e.name}: ${e.message.slice(0, 200)}` : 'unknown',
+                });
+            } finally {
+                feedsPending--;
+                wakeReaders();
+            }
+        };
+        feedsPending++;
+        const passOneDone = runPassOne();
 
         // 3. A pool of readers: fresh extract → Gemini pass 2, per page. A page that
         // fails or is out of stock frees its slot for the next candidate.
         t = now();
         const verified: RawOfferCandidate[] = [];
-        const queue = [...picked];
         let started = 0;
         let finished = 0;
         let completeOffers = 0;
@@ -795,9 +900,13 @@ export async function runShoppingPipeline(
             if (responseTimer) clearTimeout(responseTimer);
             responseTimer = setTimeout(respond, Math.max(0, at - now()));
         };
+        let unconfirmedOffers = 0;
         const onAccepted = (complete: boolean) => {
             if (!complete) {
-                respondBy(Math.max(now() + MIN_GRACE_MS, startedAt + UNCONFIRMED_RESPONSE_MS));
+                unconfirmedOffers++;
+                respondBy(unconfirmedOffers >= ENOUGH_UNCONFIRMED_OFFERS
+                    ? now() + MIN_GRACE_MS
+                    : Math.max(now() + MIN_GRACE_MS, startedAt + UNCONFIRMED_RESPONSE_MS));
                 return;
             }
             completeOffers++;
@@ -811,7 +920,7 @@ export async function runShoppingPipeline(
         // The first batch always starts; the time check is for refills, which are
         // only worth paying for if they can still finish.
         const stopStarting = () =>
-            abort.signal.aborted || completeOffers >= ENOUGH_COMPLETE_OFFERS ||
+            abort.signal.aborted || completeOffers >= ENOUGH_COMPLETE_OFFERS || started >= MAX_TOTAL_READS ||
             (started >= MAX_PAGES_TO_VERIFY && deadlineAt - now() < MIN_READ_START_MS);
         const readPage = async (idx: number) => {
             const pt: PageTimings = {};
@@ -850,9 +959,20 @@ export async function runShoppingPipeline(
             }
         };
         const inFlight: Promise<void>[] = [];
+        /** The next page to read, waiting for category pages if they may still add one. */
+        const nextPage = async (): Promise<number | null> => {
+            for (;;) {
+                if (stopStarting()) return null;
+                const idx = queue.shift();
+                if (idx !== undefined) return idx;
+                if (feedsPending === 0) return null;
+                await new Promise<void>((resolve) => { waiting.push(resolve); });
+            }
+        };
         const reader = async () => {
-            while (queue.length > 0 && !stopStarting()) {
-                const idx = queue.shift()!;
+            for (;;) {
+                const idx = await nextPage();
+                if (idx === null) return;
                 started++;
                 const read = readPage(idx);
                 inFlight.push(read);
@@ -864,8 +984,8 @@ export async function runShoppingPipeline(
                 clearTimeout(slotTimer);
             }
         };
-        const readers = Array.from({ length: Math.min(MAX_PAGES_TO_VERIFY, picked.length) }, reader);
-        const allRead = Promise.allSettled(readers).then(() => Promise.allSettled(inFlight));
+        const readers = Array.from({ length: MAX_PAGES_TO_VERIFY }, reader);
+        const allRead = Promise.allSettled([...readers, passOneDone]).then(() => Promise.allSettled(inFlight));
         // Belt and braces: the abort signal ends the calls; this guarantees we return.
         let backstop: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
@@ -881,7 +1001,8 @@ export async function runShoppingPipeline(
         if (now() >= deadlineAt - 100) deadlineHit = true;
         const unfinished = finished < started;
         // Stragglers are abandoned, not left running in the background.
-        if (unfinished) abort.abort();
+        if (unfinished || feedsPending > 0) abort.abort();
+        wakeReaders();
 
         // 4. Deterministic validation, dedupe and ranking.
         const retrievedAt = new Date(now()).toISOString();
@@ -898,6 +1019,7 @@ export async function runShoppingPipeline(
         }
         // Nothing usable. A search that ran out of time, or where every page
         // failed to load, is an error ("try again"), not "none exist".
+        if (pass1Failed && counts.pagesRead === 0) return finish('error', undefined, { stage: 'pass1', message: pass1Failed });
         if (deadlineHit || unfinished || (counts.pagesRead === 0 && counts.pagesFailed > 0)) {
             return finish('error', undefined, { stage: 'verify', deadlineHit });
         }

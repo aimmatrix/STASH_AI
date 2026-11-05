@@ -51,7 +51,7 @@ export const MAX_MUST_HAVES = 5;
 export const MAX_MUST_HAVE_CHARS = 40;
 export const MAX_QUANTITY = 10;
 export const MAX_OFFERS = 4;
-export const MAX_UNCONFIRMED_DELIVERY = 2;
+export const MAX_UNCONFIRMED_DELIVERY = 4;
 /** A page whose provider-reported age is within this window counts as 'verified'. */
 export const VERIFIED_MAX_AGE_MS = 10 * 60 * 1000;
 
@@ -1097,7 +1097,7 @@ export const READ_BLOCKED_HOSTS: readonly string[] = [
  *  while a retailer that answers waits. */
 export const SLOW_READ_HOSTS: readonly string[] = [
     'very.co.uk', 'next.co.uk', 'backmarket.co.uk', 'smythstoys.com', 'jdsports.co.uk', 'screwfix.com',
-    'currys.co.uk', 'boots.com', 'superdrug.com', 'sportsdirect.com',
+    'currys.co.uk', 'boots.com', 'superdrug.com', 'sportsdirect.com', 'johnlewis.com',
 ];
 
 /** Answered nearly every read with a priced page (2026-11-05). Read first. */
@@ -1305,4 +1305,132 @@ export function looksLikeListingPage(url: string, text: string): boolean {
     const controls = text.match(LISTING_CONTROL)?.length ?? 0;
     const prices = new Set(text.match(PRICE_TEXT)?.map((p) => p.replace(/\s/g, ''))).size;
     return buyButtons >= 6 || (prices >= 15 && controls >= 3);
+}
+
+// ── Category pages: a way to find products, never proof of anything ──────────
+//
+// Ask for something broad ("shoes") and search returns category pages, which can
+// never be offers. Live 2026-11-05 that left 0-1 products to read and an empty card.
+// But those pages list real products: one read gives dozens of names, prices and
+// links. So a category page is mined for product LINKS and each link is then read
+// and checked like any other page. The price beside a link only decides whether the
+// link is worth a read; what the user sees always comes from the product's own page.
+
+/** Link text is bounded so a crafted page cannot make this regex expensive. */
+const PAGE_LINK_RE = /\[([^\]]{0,400})\]\((https:\/\/[^)\s]{1,400})\)/g;
+/** Prices sit within a card of their link; further away belongs to the next card. */
+const MAX_PRICE_GAP_CHARS = 300;
+/** Links that are site furniture even with a price nearby ("Shop boots from £49.99"). */
+const SITE_LINK_RE = /\/(?:wishlist|account|login|basket|cart|checkout|stores?|help|faqs?|delivery|returns|pages|blogs?|gift-?cards?)(?:\/|$)/i;
+const LINK_TEXT_NOISE_RE = /\b(?:add to (?:the )?(?:wishlist|basket|bag|cart)|quick (?:buy|view)|new in|online only)\b/gi;
+
+export interface HarvestedProduct {
+    url: string;
+    title: string;
+    /** The price shown beside the link. A filter for what to read, never shown to the user. */
+    priceText: string;
+}
+
+function sameShop(a: string, b: string): boolean {
+    const bare = (u: string) => hostOf(u).replace(/^www\./, '');
+    return bare(a) === bare(b);
+}
+
+/** Lowest price in the text: a card can print "was" and "now", and either may be in range. */
+function lowestPriceMinor(text: string, currency: string): number | null {
+    const minors = moneyTokens(text, currency)
+        .filter((t) => markerFitsCurrency(t.marker, currency))
+        .map((t) => t.minor);
+    return minors.length > 0 ? Math.min(...minors) : null;
+}
+
+/** Product links on a category page that are priced within the request's range. Page order is kept. */
+export function harvestListingProducts(
+    pageText: string,
+    listingUrl: string,
+    req: ShoppingRequestV1,
+    max: number,
+): HarvestedProduct[] {
+    const links = [...pageText.matchAll(PAGE_LINK_RE)].map((m) => ({
+        text: m[1],
+        url: validateOfferUrl(m[2]),
+        start: m.index ?? 0,
+        end: (m.index ?? 0) + m[0].length,
+    }));
+    const found = new Map<string, HarvestedProduct>();
+    for (let i = 0; i < links.length && found.size < max; i++) {
+        const link = links[i];
+        if (!link.url || found.has(link.url)) continue;
+        if (!sameShop(link.url, listingUrl) || isSamePage(link.url, listingUrl)) continue;
+        if (looksLikeNonProductUrl(link.url) || SITE_LINK_RE.test(new URL(link.url).pathname)) continue;
+
+        // A card repeats its link (image, then name), so look past every copy of it.
+        let last = i;
+        while (links[last + 1]?.url === link.url) last++;
+        const nextStart = links[last + 1]?.start ?? pageText.length;
+        const after = pageText.slice(links[last].end, Math.min(nextStart, links[last].end + MAX_PRICE_GAP_CHARS));
+        const cardText = links.slice(i, last + 1).map((l) => l.text).join(' ');
+        const priced = `${cardText} ${after}`;
+        const minor = lowestPriceMinor(priced, req.currency);
+        // No price beside it means navigation, not a product.
+        if (minor === null) continue;
+        if (!withinBounds(minor * req.quantity, req.priceMin, req.priceMax)) continue;
+
+        const named = links.slice(i, last + 1).map((l) => l.text).sort((a, b) => b.length - a.length)[0] ?? '';
+        const title = sanitizeFreeText(named.replace(LINK_TEXT_NOISE_RE, ' '), MAX_TITLE_CHARS);
+        if (!title) continue;
+        found.set(link.url, { url: link.url, title, priceText: sanitizeFreeText(after, MAX_PRICE_TEXT_CHARS) });
+    }
+    return [...found.values()];
+}
+
+/** Words of the query worth matching, without a plural "s": "shoes" finds "Men's Shoe Sale". */
+function queryStems(query: string): string[] {
+    return query.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w.length >= 3)
+        .map((w) => w.replace(/s$/, ''));
+}
+
+/** Is this category page about what was asked for? Any word will do: the product read judges the rest. */
+export function listingMatchesQuery(url: string, title: string | null, query: string): boolean {
+    const haystack = `${title ?? ''} ${url}`.toLowerCase();
+    return queryStems(query).some((w) => haystack.includes(w));
+}
+
+/** "/headphones" for a headphones search: a page named after the item is a category, whatever it prints. */
+export function urlIsNamedAfterQuery(url: string, query: string): boolean {
+    let path: string;
+    try { path = new URL(url).pathname; } catch { return false; }
+    const slug = path.split('/').filter(Boolean).pop();
+    if (!slug) return false;
+    const stems = queryStems(query);
+    const words = slug.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/s$/, ''));
+    return stems.length > 0 && words.every((w) => stems.includes(w)) && stems.every((w) => words.includes(w));
+}
+
+/** Category pages worth a read, best first: one per shop, none that cannot be read or are slow to. */
+export function pickListingsToRead<T extends { url: string; title: string | null }>(
+    pages: readonly T[],
+    query: string,
+    max: number,
+    alreadyRead: ReadonlySet<string> = new Set(),
+): T[] {
+    const eligible = pages.filter((p) =>
+        !isReadBlockedHost(p.url) && !hostMatches(p.url, SLOW_READ_HOSTS) && listingMatchesQuery(p.url, p.title, query));
+    const ranked = [...eligible].sort((a, b) => Number(hostMatches(b.url, FAST_READ_HOSTS)) - Number(hostMatches(a.url, FAST_READ_HOSTS)));
+    const hosts = new Set(alreadyRead);
+    const out: T[] = [];
+    for (const p of ranked) {
+        const h = hostOf(p.url);
+        if (hosts.has(h)) continue;
+        hosts.add(h);
+        out.push(p);
+        if (out.length >= max) break;
+    }
+    return out;
+}
+
+/** How soon a harvested link should be read: same scale as the search's own candidates. */
+export function harvestedReadPriority(url: string): number {
+    return readPriority(url, true, '');
 }
