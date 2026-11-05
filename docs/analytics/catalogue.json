@@ -664,6 +664,412 @@
       "since": 2,
       "status": "canonical"
     },
+    "catchup_completed": {
+      "decision": "The deliberate-completion fact behind the 14-day repeat measure; local-only vs server-confirmed completions",
+      "evidence": "observed",
+      "fires_on": "A deliberate catch-up completed and was durably recorded (locally queued or server confirmed): a reviewed expense save, reviewed import, up-to-date confirmation or no-spend declaration. Once per operation_id; a failed write, a cancelled picker, a scan that found no rows and background imports never fire it.",
+      "props": {
+        "cadence": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "daily",
+            "weekly",
+            "off",
+            "unset"
+          ]
+        },
+        "catchup_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "catchup_method": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "scan",
+            "manual",
+            "import",
+            "no_spend",
+            "up_to_date"
+          ]
+        },
+        "elapsed_ms": {
+          "max": 1800000,
+          "min": 0,
+          "t": "int"
+        },
+        "first_completion": {
+          "req": true,
+          "t": "bool"
+        },
+        "items_saved_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "journey_id": {
+          "t": "local_id"
+        },
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "expense_save",
+            "reviewed_import",
+            "up_to_date",
+            "no_spend"
+          ]
+        },
+        "log_delay": {
+          "t": "enum",
+          "values": [
+            "same_day",
+            "1d",
+            "2_7d",
+            "8_30d",
+            "31d_plus",
+            "future",
+            "unknown"
+          ]
+        },
+        "net": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "online",
+            "offline",
+            "unknown"
+          ]
+        },
+        "operation_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "persistence": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "server_confirmed",
+            "local_queued"
+          ]
+        }
+      },
+      "questions": [
+        "Q1",
+        "Q3",
+        "Q4",
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catchup_method_selected": {
+      "decision": "Which way in people choose (scan, manual, import, no-spend, up to date); where the capture step starts",
+      "evidence": "observed",
+      "fires_on": "The person chose a way to catch up. Once per (catchup_id, method); choosing a different method in the same catch-up fires again with switched:true. Opening the picker or cancelling it is not a selection.",
+      "props": {
+        "catchup_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "catchup_method": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "scan",
+            "manual",
+            "import",
+            "no_spend",
+            "up_to_date"
+          ]
+        },
+        "first_use": {
+          "req": true,
+          "t": "bool"
+        },
+        "surface": {
+          "t": "enum",
+          "values": [
+            "home",
+            "reminder",
+            "summary",
+            "settings",
+            "link",
+            "other",
+            "unknown"
+          ]
+        },
+        "switched": {
+          "t": "bool"
+        }
+      },
+      "questions": [
+        "Q1",
+        "Q2",
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catchup_reminder_response": {
+      "decision": "Whether reminders lead to a catch-up (join catchup_shown surface=reminder to catchup_completed)",
+      "evidence": "observed",
+      "fires_on": "The person responded to a catch-up reminder (tapped it, dismissed it) or it arrived with the app open.",
+      "props": {
+        "cadence": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "daily",
+            "weekly",
+            "off",
+            "unset"
+          ]
+        },
+        "response": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "tapped",
+            "dismissed",
+            "received_foreground"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catchup_reminder_scheduled": {
+      "decision": "Which cadence people pick (daily, weekly, off) and whether scheduling works; opt-outs",
+      "evidence": "system",
+      "fires_on": "A catch-up reminder schedule changed or was evaluated: set, cancelled, blocked by permission, suppressed by a completion, or failed. This is local scheduling, not provider acceptance or human viewing.",
+      "props": {
+        "cadence": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "daily",
+            "weekly",
+            "off",
+            "unset"
+          ]
+        },
+        "first_offer": {
+          "t": "bool"
+        },
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "scheduled",
+            "cancelled",
+            "permission_denied",
+            "suppressed_after_completion",
+            "failed"
+          ]
+        },
+        "previous_cadence": {
+          "t": "enum",
+          "values": [
+            "daily",
+            "weekly",
+            "off",
+            "unset"
+          ]
+        },
+        "source": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "after_first_catchup",
+            "settings",
+            "migration",
+            "other"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catchup_shown": {
+      "decision": "Exposure denominator of the catch-up funnel; which surface offers it, to first-timers vs repeaters",
+      "evidence": "exposure",
+      "fires_on": "The person can SEE the catch-up offer (Home slot, reminder landing, summary, settings). Once per catchup_id; a re-render or remount of the same offer does not fire again.",
+      "props": {
+        "cadence": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "daily",
+            "weekly",
+            "off",
+            "unset"
+          ]
+        },
+        "catchup_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "first_use": {
+          "req": true,
+          "t": "bool"
+        },
+        "has_draft": {
+          "t": "bool"
+        },
+        "net": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "online",
+            "offline",
+            "unknown"
+          ]
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "home",
+            "reminder",
+            "summary",
+            "settings",
+            "link",
+            "other",
+            "unknown"
+          ]
+        }
+      },
+      "questions": [
+        "Q1",
+        "Q2",
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catchup_summary_viewed": {
+      "decision": "Whether people see the updated money summary after catching up (a view alone is not understanding)",
+      "evidence": "observed",
+      "fires_on": "The money summary became visible, either straight after a completion (after_completion:true) or on a later visit. Surface visits only; no figure is sent.",
+      "props": {
+        "after_completion": {
+          "req": true,
+          "t": "bool"
+        },
+        "catchup_id": {
+          "t": "local_id"
+        },
+        "first_completion": {
+          "t": "bool"
+        }
+      },
+      "questions": [
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catchup_synced": {
+      "decision": "Whether locally queued catch-ups reach the server, and how long they wait",
+      "evidence": "system",
+      "fires_on": "A catch-up completed as local_queued has now been confirmed by the server. Once per operation_id.",
+      "props": {
+        "catchup_id": {
+          "t": "local_id"
+        },
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "expense_save",
+            "reviewed_import",
+            "up_to_date",
+            "no_spend"
+          ]
+        },
+        "operation_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "queue_age": {
+          "t": "enum",
+          "values": [
+            "lt_1m",
+            "1_10m",
+            "10_60m",
+            "1_6h",
+            "6_24h",
+            "1_7d",
+            "7d_plus",
+            "unknown"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "catchup_undone": {
+      "decision": "How often a completed catch-up is reversed (mistaken taps, wrong no-spend claims)",
+      "evidence": "observed",
+      "fires_on": "The person undid a completed catch-up (before or after it reached the server). Once per operation_id; persistence is the state at the moment of the undo.",
+      "props": {
+        "catchup_id": {
+          "t": "local_id"
+        },
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "expense_save",
+            "reviewed_import",
+            "up_to_date",
+            "no_spend"
+          ]
+        },
+        "operation_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "persistence": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "server_confirmed",
+            "local_queued"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "expense_capture_result": {
       "decision": "Client timeout, empty-vs-unparseable copy, permission copy",
       "evidence": "observed",
@@ -924,6 +1330,9 @@
           "max": 50,
           "min": 0,
           "t": "int"
+        },
+        "catchup_id": {
+          "t": "local_id"
         },
         "category_choice": {
           "t": "enum",
@@ -1310,6 +1719,9 @@
       "evidence": "observed",
       "fires_on": "The user can SEE an expense surface for a new task (QE sheet first shown; scanner once access resolved; voice first ready; Atlas/Siri-text commit tap; backfill offer shown). Not re-fired on hand-off, vault re-show or remount within the same journey.",
       "props": {
+        "catchup_id": {
+          "t": "local_id"
+        },
         "entry_point": {
           "req": true,
           "t": "enum",
@@ -1640,6 +2052,9 @@
           "values": [
             "reconcile"
           ]
+        },
+        "catchup_id": {
+          "t": "local_id"
         },
         "concurrent": {
           "t": "bool"
@@ -3560,6 +3975,7 @@
     {
       "added_props": [
         "journey_id",
+        "catchup_id",
         "surface",
         "entry_point",
         "start_kind",
@@ -3612,6 +4028,7 @@
     {
       "added_props": [
         "journey_id",
+        "catchup_id",
         "attempt_index",
         "save_try",
         "surface",
@@ -3638,6 +4055,7 @@
     {
       "added_props": [
         "journey_id",
+        "catchup_id",
         "surface",
         "surfaces_path",
         "entry_point",
@@ -4256,6 +4674,119 @@
       "kind": "added",
       "removed_props": [],
       "schema": 2
+    },
+    {
+      "added_props": [
+        "catchup_id",
+        "surface",
+        "first_use",
+        "cadence",
+        "net",
+        "has_draft"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catchup_shown",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "catchup_id",
+        "catchup_method",
+        "first_use",
+        "surface",
+        "switched"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catchup_method_selected",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "catchup_id",
+        "operation_id",
+        "kind",
+        "catchup_method",
+        "persistence",
+        "first_completion",
+        "cadence",
+        "net",
+        "items_saved_band",
+        "log_delay",
+        "elapsed_ms",
+        "journey_id"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catchup_completed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "operation_id",
+        "kind",
+        "catchup_id",
+        "queue_age"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catchup_synced",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "operation_id",
+        "kind",
+        "persistence",
+        "catchup_id"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catchup_undone",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "after_completion",
+        "catchup_id",
+        "first_completion"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catchup_summary_viewed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "cadence",
+        "outcome",
+        "source",
+        "previous_cadence",
+        "first_offer"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catchup_reminder_scheduled",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "cadence",
+        "response"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "catchup_reminder_response",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
     }
   ],
   "legacy_changed": [
@@ -4727,6 +5258,49 @@
       "meaning": "One feedback-prompt showing (client uuid).",
       "name": "prompt_id",
       "type": "local_id"
+    },
+    {
+      "meaning": "One catch-up task from offer to completion (client uuid). Also stamped on the expense journey it launches (expense_journey_started/_ended, expense_save_result) so the two join; never a DB id or account id.",
+      "name": "catchup_id",
+      "type": "local_id"
+    },
+    {
+      "meaning": "The stable id of one catch-up check-in write: the durable fact's operation_id WITHOUT its \"catchup:\" prefix (a bare uuid, the only string shape the sanitiser never redacts). A client-minted random id, the same one its retries and replays use. Count distinct operation_id, never events: replays and retries repeat it.",
+      "name": "operation_id",
+      "type": "local_id"
+    },
+    {
+      "meaning": "How the person chose to catch up.",
+      "name": "catchup_method",
+      "type": "enum",
+      "values": [
+        "scan",
+        "manual",
+        "import",
+        "no_spend",
+        "up_to_date"
+      ]
+    },
+    {
+      "meaning": "The person's chosen reminder cadence; unset = never chosen.",
+      "name": "cadence",
+      "type": "enum",
+      "values": [
+        "daily",
+        "weekly",
+        "off",
+        "unset"
+      ]
+    },
+    {
+      "meaning": "No completed catch-up existed before this one was offered (caller-supplied; the queries recompute it).",
+      "name": "first_use",
+      "type": "bool"
+    },
+    {
+      "meaning": "This completion is the signed-in account's first deliberate catch-up (caller-supplied; the queries recompute it).",
+      "name": "first_completion",
+      "type": "bool"
     },
     {
       "meaning": "Client key of one offline-queue row (absent for rows queued before schema 2).",

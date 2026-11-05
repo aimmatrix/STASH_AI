@@ -66,6 +66,7 @@ import {
     type SpendPlanRow,
 } from './spendPlans';
 import { localDayNumber } from '../utils/calendarDays';
+import { getCurrentDeclaredNoSpendDays } from './catchUpNoSpendDays';
 import { deriveLastWeekResult, deriveYesterday, isFirstDayOfWeek, lastWeekStart } from './safeToSpendTrend';
 import type { LastWeekResult } from './weeklySafeToSpend';
 
@@ -147,6 +148,8 @@ export interface PlanHistory {
 /** Everything deriveSafeToSpend needs EXCEPT `now`, plus the raw plan rows the loader
  *  read (the engine ignores them; plannedDays is the part it consumes). */
 export type LoadedSafeToSpendInputs = Omit<SafeToSpendInputs, 'now'> & {
+    /** Whose inputs these are (set by loadSafeToSpendInputs), so shared per-account data is never another login's. */
+    userId?: string;
     /** Every ACTIVE `spend_plans` row from the last 40 days (home or foreign currency). */
     spendPlans?: SpendPlanRow[];
     /** The plan state's older rows (see PlanHistory). Pass `planHistory?.transactions` as
@@ -494,7 +497,7 @@ export async function loadSafeToSpendInputs(
         transactions,
     });
 
-    return buildSafeToSpendInputs({
+    const built = buildSafeToSpendInputs({
         profile,
         transactions,
         subscriptions,
@@ -510,6 +513,10 @@ export async function loadSafeToSpendInputs(
         planHistory,
         now,
     });
+    // Catch-up pilot: say whose inputs these are only when declared "nothing spent" days exist, so
+    // computeSafeToSpend can check them against this account. With the flag off nothing is ever held and the
+    // inputs are exactly what they were.
+    return getCurrentDeclaredNoSpendDays() !== undefined ? { ...built, userId } : built;
 }
 
 /**
@@ -521,7 +528,10 @@ export function computeSafeToSpend(
     inputs: LoadedSafeToSpendInputs,
     now: Date = new Date(),
 ): SafeToSpendResult {
-    return deriveSafeToSpend({ ...inputs, now });
+    // Catch-up check-ins: the same declared "nothing spent" days the Home figure uses (undefined with the flag off,
+    // so the inputs are exactly what they were). The explicit key wins only when the caller did not set one.
+    const noSpendDays = inputs.noSpendDays ?? getCurrentDeclaredNoSpendDays(inputs.userId);
+    return deriveSafeToSpend(noSpendDays ? { ...inputs, noSpendDays, now } : { ...inputs, now });
 }
 
 /** Convenience: load the inputs and run the engine. */

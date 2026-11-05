@@ -35,12 +35,19 @@ export const UNLOGGED_RUN_MIN_DAYS = 3;
  *  - `forcedUnlogged`: days to treat as unlogged whatever the data says (only
  *    those inside the window and not logged are kept). Used to make a derived
  *    "yesterday" like-for-like with today (lib/safeToSpendTrend.ts).
+ *  - `exemptDays`: days the person explicitly declared "nothing spent" (catch-up
+ *    check-ins, owner decision 4 Nov 2026). Applied LAST and only to those exact
+ *    days: the baseline is worked out from real spending exactly as before (a
+ *    declaration is not a logged day, so it never splits a quiet run, becomes a
+ *    first-spend anchor or marks its neighbours known), then each exempt day is
+ *    taken out of the result, forced or not. Undo = stop passing the day.
  */
 export function unloggedDayNumbers(opts: {
     loggedDays: ReadonlySet<number>;
     startDay: number;
     viewDay: number;
     forcedUnlogged?: Iterable<number> | null;
+    exemptDays?: Iterable<number> | null;
 }): number[] {
     const { loggedDays, startDay, viewDay } = opts;
     if (!(viewDay > startDay)) return [];
@@ -73,6 +80,9 @@ export function unloggedDayNumbers(opts: {
         for (const d of opts.forcedUnlogged) {
             if (d >= startDay && d < viewDay && !loggedDays.has(d)) out.add(d);
         }
+    }
+    if (opts.exemptDays) {
+        for (const d of opts.exemptDays) out.delete(d);
     }
     return [...out].sort((a, b) => a - b);
 }

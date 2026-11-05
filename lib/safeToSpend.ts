@@ -413,6 +413,12 @@ export interface SafeToSpendInputs {
      */
     forceUnloggedDays?: number[] | null;
     /**
+     * Local day numbers the person declared "nothing spent" (catch-up check-ins): those exact
+     * days are not assumed spent (lib/unloggedDays.ts `exemptDays`). Omitted/empty = identical
+     * output. A queued declaration is a local estimate until it syncs.
+     */
+    noSpendDays?: number[] | null;
+    /**
      * Days the user planned to spend MORE (or less) than usual — home-currency,
      * ACTIVE big days only (the loaders filter; lib/spendPlans.ts plannedDaysFromRows).
      * Applied after the whole pipeline in BUDGET mode only; stretch mode ignores
@@ -1358,10 +1364,12 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         }
         const unloggedToday = unloggedDayNumbers({
             loggedDays, startDay: startNum, viewDay: todayNum, forcedUnlogged: inputs.forceUnloggedDays,
+            exemptDays: inputs.noSpendDays,
         });
         // Tomorrow's view: today becomes a past day (logged or not, as it stands).
         const unloggedTomorrowCount = unloggedDayNumbers({
             loggedDays, startDay: startNum, viewDay: todayNum + 1, forcedUnlogged: inputs.forceUnloggedDays,
+            exemptDays: inputs.noSpendDays,
         }).length;
         unloggedOut = unloggedToday;
 

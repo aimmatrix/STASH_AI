@@ -1,0 +1,53 @@
+-- 11 · First-use funnel, BASELINE from the existing expense journey (HogQL, runs now; before any catch-up exists).
+-- exposed -> capture started -> review reached -> durable save   (summary viewed / later catch-up: see BASELINE note)
+--
+-- Source      PostHog 156279, canonical expense_journey_started / expense_journey_ended (analytics schema 2; first
+--             seen 13 Oct 2026). run.mjs --ids-file --from 2026-10-13 --to <today>.
+-- Unit        one expense journey (journey_id); persons counted once per stage (uniq person_id).
+-- Stages      exposed         expense_journey_started (the person could SEE an expense surface)
+--             capture started the terminal expense_journey_ended has attempt_count >= 1 (an input attempt began)
+--             review reached  last_stage in review/reconcile/saving_local/saving_server/done, or save_try_count >= 1
+--             durable save    outcome in saved / partially_saved (persistence server_confirmed, local_queued or mixed)
+--             The terminal event = the first expense_journey_ended, a real one before a reconstructed one.
+-- Not here    "summary viewed": no event says the money summary was seen after a save (a Home screen view also
+--             happens on every launch). "Later catch-up": 21_primary_outcome_baseline.hogql.
+-- Exclusions  as 10_ (real users via --ids-file; production; non-emulator; schema >= 2; app events).
+-- Window      journeys started in [{{FROM}}, {{TO}}) and > 24 h ago. This is NOT a first-use funnel in the strict
+--             sense: a person's first journey in the window may not be their first ever (events start 13 Oct).
+WITH j AS (
+  SELECT
+    toString(properties.journey_id) AS jid,
+    argMinIf(person_id, timestamp, event = 'expense_journey_started') AS pid,
+    minIf(timestamp, event = 'expense_journey_started') AS start_ts,
+    argMinIf(toString(properties.outcome), tuple(if(toString(properties.reconstructed) = 'true', 1, 0), timestamp), event = 'expense_journey_ended') AS outcome,
+    argMinIf(toString(properties.last_stage), tuple(if(toString(properties.reconstructed) = 'true', 1, 0), timestamp), event = 'expense_journey_ended') AS last_stage,
+    argMinIf(ifNull(toInt(properties.attempt_count), 0), tuple(if(toString(properties.reconstructed) = 'true', 1, 0), timestamp), event = 'expense_journey_ended') AS attempts,
+    argMinIf(ifNull(toInt(properties.save_try_count), 0), tuple(if(toString(properties.reconstructed) = 'true', 1, 0), timestamp), event = 'expense_journey_ended') AS tries,
+    countIf(event = 'expense_journey_ended') AS ended_n
+  FROM events
+  WHERE event IN ('expense_journey_started', 'expense_journey_ended')
+    AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+    AND timestamp < toDateTime('{{TO}} 00:00:00', 'UTC') + INTERVAL 1 DAY
+    AND properties.$lib = 'posthog-react-native'
+    AND ifNull(toInt(properties.analytics_schema), 0) >= 2
+    AND toString(properties.app_environment) = 'production'
+    AND coalesce(toString(properties.$is_emulator), 'false') != 'true'
+    AND person_id IN (SELECT person_id FROM person_distinct_ids WHERE distinct_id IN ({{REAL_ACCOUNT_IDS}}))
+  GROUP BY jid
+  HAVING countIf(event = 'expense_journey_started') > 0
+     AND start_ts >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+     AND start_ts < toDateTime('{{TO}} 00:00:00', 'UTC')
+     AND start_ts < now() - INTERVAL 1 DAY
+)
+SELECT
+  count() AS exposed_journeys,
+  uniq(pid) AS exposed_persons,
+  countIf(ended_n = 0) AS journeys_without_terminal_event,
+  countIf(attempts >= 1) AS capture_started_journeys,
+  uniqIf(pid, attempts >= 1) AS capture_started_persons,
+  countIf(last_stage IN ('review', 'reconcile', 'saving_local', 'saving_server', 'done') OR tries >= 1) AS review_reached_journeys,
+  uniqIf(pid, last_stage IN ('review', 'reconcile', 'saving_local', 'saving_server', 'done') OR tries >= 1) AS review_reached_persons,
+  countIf(outcome IN ('saved', 'partially_saved')) AS durable_save_journeys,
+  uniqIf(pid, outcome IN ('saved', 'partially_saved')) AS durable_save_persons
+FROM j
+LIMIT 10

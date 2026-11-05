@@ -420,6 +420,12 @@ export interface RunwayStateInput {
     /** Any transaction set covering at least [start_date, now]. Filtered here. */
     transactions?: RunwayTxn[] | null;
     billReserve?: { reserved: number; paidToday: number };
+    /**
+     * Local day numbers (utils/calendarDays.localDayNumber) the person declared "nothing spent"
+     * (catch-up check-ins): those exact days are not assumed spent (lib/unloggedDays.ts
+     * `exemptDays`), and a declared today is not "unlogged". Omitted/empty = identical output.
+     */
+    noSpendDays?: readonly number[] | null;
     /** Pass explicitly in tests for determinism. */
     now?: Date;
 }
@@ -514,6 +520,7 @@ function runwayUnloggedAssumption(o: {
     spentToday: number;
     reservedForBills: number;
     paidToday: number;
+    noSpendDays?: readonly number[] | null;
 }): { assumedToday: number; assumedTomorrow: number } {
     const none = { assumedToday: 0, assumedTomorrow: 0 };
     const start = transactionWindowStart(o.runway);
@@ -543,8 +550,8 @@ function runwayUnloggedAssumption(o: {
         if (amount >= eps) loggedDays.add(dayNum);
     }
 
-    const unloggedNow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum });
-    const unloggedTomorrow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum + 1 });
+    const unloggedNow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum, exemptDays: o.noSpendDays });
+    const unloggedTomorrow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum + 1, exemptDays: o.noSpendDays });
 
     const spentBefore = Math.max(0, o.spent - o.spentToday);
     const billsPostedNow = Math.max(0, spentBefore - userLoggedPast) + Math.max(0, o.paidToday);
@@ -622,6 +629,7 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
     const unlogged = runwayUnloggedAssumption({
         runway, txns, now, currency, totalDays, available, spent, spentToday,
         reservedForBills, paidToday: input.billReserve?.paidToday ?? 0,
+        noSpendDays: input.noSpendDays,
     });
     const dailyAllowance = dailySafeToSpend(startOfDayRemaining - unlogged.assumedToday, daysLeft, currency);
     const todaySafeToSpend = Math.max(0, roundMoney(dailyAllowance - everydaySpentToday, currency));
@@ -663,7 +671,9 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
         isBust,
         isExpired,
         pendingOutcome: isExpired ? resolveOutcome(remaining) : null,
-        hasLoggedToday: hasSpendLoggedToday(txns, runway, now),
+        // A declared "nothing today" is a known day: the guide no longer asks the person to log it.
+        hasLoggedToday: hasSpendLoggedToday(txns, runway, now)
+            || (input.noSpendDays?.includes(localDayNumber(startOfLocalDay(now))) ?? false),
     };
 }
 

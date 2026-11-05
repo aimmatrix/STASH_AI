@@ -106,6 +106,12 @@ interface FeatureFlags {
      *  turns it on; ship it only with the free-Pro pilot on, or a new account
      *  meets a bot it can't open. */
     botOnboarding: boolean;
+    /** Catch-up check-ins (docs/implementation/catch-up/CONTRACT.md): the durable
+     *  check-in facts, no-spend and weekly progress behind lib/catchUp. Off by
+     *  default and not forced on in __DEV__: the simulator shows what users see.
+     *  Off = lib/catchUp's hook is inert (no reads, writes or listeners) and no
+     *  surface that depends on it appears; existing logging is untouched. */
+    catchUpPilot: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -123,6 +129,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     billsLine: false,
     billsLineFrom: null,
     botOnboarding: false,
+    catchUpPilot: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -153,6 +160,7 @@ function resolve(): FeatureFlags {
         billsLine: typeof raw.billsLine === 'boolean' ? raw.billsLine : DEFAULT_FLAGS.billsLine,
         billsLineFrom: typeof raw.billsLineFrom === 'string' ? raw.billsLineFrom : DEFAULT_FLAGS.billsLineFrom,
         botOnboarding: typeof raw.botOnboarding === 'boolean' ? raw.botOnboarding : DEFAULT_FLAGS.botOnboarding,
+        catchUpPilot: typeof raw.catchUpPilot === 'boolean' ? raw.catchUpPilot : DEFAULT_FLAGS.catchUpPilot,
     };
 }
 
@@ -257,4 +265,9 @@ export function isBillsLineShownFor(createdAt: string | null | undefined): boole
 // Stash Bot leads sign-up and sleeps on Today after Pro ends. Off by default; see the flag's comment.
 export function isBotOnboardingEnabled(): boolean {
     return FLAGS.botOnboarding;
+}
+
+// Catch-up check-ins (lib/catchUp). Off by default; see the flag's comment.
+export function isCatchUpPilotEnabled(): boolean {
+    return FLAGS.catchUpPilot;
 }

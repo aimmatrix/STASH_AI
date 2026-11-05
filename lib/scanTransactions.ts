@@ -26,7 +26,7 @@ import { deletePickerCacheCopies } from './pickerCache';
 import { classifyScanGateError, mintScanRequestId, parseFreeScanInfo, type FreeScanInfo } from './scanRequest';
 import { supabase } from './supabase';
 import { STATEMENT_SCAN_SOURCE } from './transactionSource';
-import { isDuplicateTxnInsertError, mintTxnExternalId, txnExternalIdForLocalId } from './txnIdempotency';
+import { TXN_EXTERNAL_ID_PREFIX, isDuplicateTxnInsertError, mintTxnExternalId, txnExternalIdForLocalId } from './txnIdempotency';
 import { currencyCodeField, knownWalletCurrency, resolveWalletCurrency } from './walletCurrency';
 import { getManualWalletBalance } from './wallet';
 
@@ -285,6 +285,13 @@ export async function scanTransactionScreenshots(
 export interface ApplyRow extends ScannedTransaction {
     /** bank_accounts.id, or null for the manual wallet. */
     bankAccountId: string | null;
+    /**
+     * A uuid minted once when the row was read (catch-up pilot: the kept review). When present the row's idempotency
+     * key is derived from it instead of being minted per save, so a review resumed after the app died mid-save
+     * re-sends the SAME external_id and the unique index dedupes rows that had already landed. Absent = a fresh key
+     * per call, exactly as before.
+     */
+    opKey?: string;
 }
 
 export interface SavedScanRow {
@@ -343,6 +350,8 @@ export interface ApplyOptions {
      * retry. Keyed by stable row id (NOT position): the row list can be
      * re-filtered between a partial failure and the retry. */
     handledIds?: Set<string>;
+    /** Called with a row's id the moment that row is durable (inserted or queued), so a kept review can drop it at once. Never throws into the save. */
+    onRowHandled?: (rowId: string) => void;
     /** Device is offline: skip the network entirely and queue every row. */
     offline?: boolean;
     /**
@@ -450,7 +459,18 @@ export async function applyScannedTransactions(
     currencyCode = 'GBP',
     options: ApplyOptions = {},
 ): Promise<ApplyResult> {
-    const { skipAdvanceMerchants, handledIds, offline, accountCurrencies, alreadyCountedIds, accessAdmissionId } = options;
+    const { skipAdvanceMerchants, handledIds, offline, accountCurrencies, alreadyCountedIds, accessAdmissionId, onRowHandled } = options;
+    const markHandled = (rowId: string) => {
+        handledIds?.add(rowId);
+        if (!onRowHandled) return;
+        try {
+            onRowHandled(rowId);
+        } catch {
+            // a listener must never fail a save
+        }
+    };
+    /** The row's idempotency key: stable when it carries an opKey, else minted for this call. */
+    const keyFor = (row: ApplyRow): string => (row.opKey ? `${TXN_EXTERNAL_ID_PREFIX}${row.opKey}` : mintTxnExternalId());
     // '' is the tracker's no-op journey: nothing to link to.
     const journeyId = options.analytics?.journeyId || undefined;
     // Analytics only: mirrors each count below into the caller's record. Never throws.
@@ -529,7 +549,7 @@ export async function applyScannedTransactions(
             if (permanent) rejected += 1; else queued += 1;
             if (history && !permanent) alreadyCounted += 1;
             noteProgress(permanent ? 'rejected' : 'queued');
-            handledIds?.add(row.id);
+            markHandled(row.id);
         } catch (e) {
             failed += 1;
             noteProgress('failed');
@@ -546,7 +566,7 @@ export async function applyScannedTransactions(
     // Otherwise each row mints its own key as it is reached.
     const localIds = new Map<string, string>();
     if (accessAdmissionId && !offline) {
-        for (const row of rows) if (!handledIds?.has(row.id)) localIds.set(row.id, mintTxnExternalId());
+        for (const row of rows) if (!handledIds?.has(row.id)) localIds.set(row.id, keyFor(row));
         if (localIds.size > 0) {
             await registerAdmittedWrites(supabase, accessAdmissionId, [...localIds.values()].map(txnExternalIdForLocalId))
                 .catch(() => null); // best effort: the inserts below are the authority
@@ -555,7 +575,7 @@ export async function applyScannedTransactions(
 
     for (const row of rows) {
         if (handledIds?.has(row.id)) continue;
-        const localId = localIds.get(row.id) ?? mintTxnExternalId();
+        const localId = localIds.get(row.id) ?? keyFor(row);
         if (offline) {
             await queueRow(row, localId, null);
             continue;
@@ -652,7 +672,7 @@ export async function applyScannedTransactions(
 
         inserted += 1;
         noteProgress('inserted');
-        handledIds?.add(row.id);
+        markHandled(row.id);
         savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
         advancedRows.push({ merchant: row.merchant, dateISO: row.dateISO });
         if (isExpense && !history) sweptExpenses.push({ amount: row.amount, category: row.category });

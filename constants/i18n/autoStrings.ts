@@ -72,6 +72,7 @@ import { SIGN_OUT_QUEUE_TRANSLATIONS } from './signOutQueueStrings';
 import { ATLAS_MEMORY_TRANSLATIONS } from './atlasMemoryStrings';
 import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
+import { CATCH_UP_REMINDER_TRANSLATIONS } from './catchUpReminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
 import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
 import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
@@ -118,6 +119,7 @@ import { KEPT_ASIDE_TRANSLATIONS } from './keptAsideStrings';
 import { WIDE_GOALS_TRANSLATIONS } from './wideGoalsStrings';
 import { PROFILE_CARD_TRANSLATIONS } from './profileCardStrings';
 import { SCAN_FIRST_HOME_TRANSLATIONS } from './scanFirstHomeStrings';
+import { CATCHUP_TRANSLATIONS } from './catchUpStrings';
 import { EXPENSE_DRAFT_TRANSLATIONS } from './expenseDraftStrings';
 
 /**
@@ -299,6 +301,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SCAN_BALANCE_MATCH_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
     Object.assign(table, REMINDER_TRANSLATIONS[code]);
+    // The catch-up pilot's reminder words, daily / weekly / off choice and change notice (slice R).
+    Object.assign(table, CATCH_UP_REMINDER_TRANSLATIONS[code]);
     // Onboarding Pro offer, its student check and the reminder step's
     // "Pro is on" card (2026-09-28).
     Object.assign(table, ONBOARDING_OFFER_TRANSLATIONS[code]);
@@ -446,6 +450,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SIGNUP_BASICS_TRANSLATIONS[code]);
     // Home's scan-first card for an empty new account (2026-11-02, stream F). Only new sources.
     Object.assign(table, SCAN_FIRST_HOME_TRANSLATIONS[code]);
+    // Catch-up check-ins (catchUpPilot, 4 Nov 2026): Home's row, the sheet and the freshness line. Only new sources.
+    Object.assign(table, CATCHUP_TRANSLATIONS[code]);
     // The expense form's kept draft line (2026-11-02, stream F). Only new sources.
     Object.assign(table, EXPENSE_DRAFT_TRANSLATIONS[code]);
     return table;

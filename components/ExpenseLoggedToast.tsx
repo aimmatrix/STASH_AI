@@ -49,6 +49,7 @@ import { EXPENSE_LOGGED_EVENT, type ExpenseLoggedEvent } from '../lib/expenseLog
 import { comebackOverState } from '../lib/heroPlanLine';
 import { clearSolonFlagNotification } from '../lib/notificationService';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
+import { reportCatchUpFlowEvent } from '../lib/catchUpSaveEvents';
 import { formatDayMonth } from '../lib/plan/planMath';
 import { formatPlanMoney, planTf } from '../lib/planCopy';
 import { allowanceToastTitle } from '../lib/access/accessAllowance';
@@ -197,6 +198,8 @@ export function ExpenseLoggedToast() {
         undoExpenseLoggedForReview(userId);
         try { Analytics.transactionLogUndone({ entry }, { journey_id: journeyId }); } catch { /* best-effort */ }
         emitDashboardInvalidate('quick-expense-undo');
+        // Catch-up check-ins (flag off: a no-op): the expense is gone, so its check-in is taken back too.
+        reportCatchUpFlowEvent({ type: 'expense_undone', txnId: id });
         // Taking back a free expense of the week (D26) within the server's refund window gives the slot back: read the
         // count again, past any read already under way (it began before the delete), so the free count returns on screen.
         if (logged.allowanceRemaining !== undefined) void access.refreshAfterChange();

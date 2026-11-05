@@ -1,0 +1,63 @@
+-- 10 · First-use funnel, catch-up events (HogQL, runs once the catch-up build is live).
+-- exposed -> capture started -> review reached -> durable save -> summary viewed
+-- (the later catch-up step is 22_primary_outcome_hogql.hogql).
+--
+-- Source      PostHog project 156279 (eu.posthog.com), canonical events; run with run.mjs --ids-file --from --to.
+-- Unit        one catch-up (catchup_id); a person is counted once per stage (uniq person_id).
+-- Stages      exposed         catchup_shown (once per catchup_id)
+--             capture started catchup_method_selected, any method (a method pick is not a save)
+--             review reached  the expense journey launched by that catch-up (expense_journey_ended.catchup_id) got to
+--                             review/reconcile/saving/done or made a save try; no_spend and up_to_date have no
+--                             review screen and count as reached when they complete
+--             durable save    catchup_completed (distinct operation_id), persistence local_queued OR server_confirmed
+--             summary viewed  catchup_summary_viewed with after_completion = true, same catchup_id
+-- Exclusions  real users only (--ids-file from 00_population_ids.sql: no anonymous, internal, demo, @stashai.app,
+--             647b28e0), production, non-emulator, analytics_schema >= 2, posthog-react-native app events.
+-- Window      catch-ups first shown in [{{FROM}}, {{TO}}); only those shown > 24 h ago, so a person has had a day to finish.
+-- Reading it  every stage is a count of people AND of catch-ups; the rate is stage / exposed. A cohort with fewer
+--             than 10 people is "tiny": show the counts, never a percentage claim.
+WITH c AS (
+  SELECT
+    toString(properties.catchup_id) AS cid,
+    argMinIf(person_id, timestamp, event = 'catchup_shown') AS pid,
+    minIf(timestamp, event = 'catchup_shown') AS shown_ts,
+    argMinIf(coalesce(toString(properties.$os_name), 'unknown'), timestamp, event = 'catchup_shown') AS os,
+    argMinIf(coalesce(toString(properties.$app_version), 'unknown'), timestamp, event = 'catchup_shown') AS app_version,
+    argMinIf(coalesce(toString(properties.cadence), 'unset'), timestamp, event = 'catchup_shown') AS cadence,
+    argMinIf(toString(properties.first_use), timestamp, event = 'catchup_shown') AS first_use,
+    countIf(event = 'catchup_method_selected') AS selected_n,
+    countIf(event = 'expense_journey_ended' AND (toString(properties.last_stage) IN ('review', 'reconcile', 'saving_local', 'saving_server', 'done') OR ifNull(toInt(properties.save_try_count), 0) >= 1)) AS review_n,
+    uniqIf(toString(properties.operation_id), event = 'catchup_completed') AS completed_ops,
+    uniqIf(toString(properties.operation_id), event = 'catchup_completed' AND toString(properties.kind) IN ('up_to_date', 'no_spend')) AS completed_no_review_ops,
+    countIf(event = 'catchup_summary_viewed' AND toString(properties.after_completion) = 'true') AS summary_n
+  FROM events
+  WHERE event IN ('catchup_shown', 'catchup_method_selected', 'catchup_completed', 'catchup_summary_viewed', 'expense_journey_ended')
+    AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+    AND timestamp < toDateTime('{{TO}} 00:00:00', 'UTC') + INTERVAL 14 DAY
+    AND notEmpty(toString(properties.catchup_id))
+    AND properties.$lib = 'posthog-react-native'
+    AND ifNull(toInt(properties.analytics_schema), 0) >= 2
+    AND toString(properties.app_environment) = 'production'
+    AND coalesce(toString(properties.$is_emulator), 'false') != 'true'
+    AND person_id IN (SELECT person_id FROM person_distinct_ids WHERE distinct_id IN ({{REAL_ACCOUNT_IDS}}))
+  GROUP BY cid
+  HAVING countIf(event = 'catchup_shown') > 0
+     AND shown_ts >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+     AND shown_ts < toDateTime('{{TO}} 00:00:00', 'UTC')
+     AND shown_ts < now() - INTERVAL 1 DAY
+)
+SELECT
+  count() AS exposed_catchups,
+  uniq(pid) AS exposed_persons,
+  countIf(selected_n >= 1) AS capture_started_catchups,
+  uniqIf(pid, selected_n >= 1) AS capture_started_persons,
+  countIf(review_n >= 1 OR completed_no_review_ops >= 1) AS review_reached_catchups,
+  uniqIf(pid, review_n >= 1 OR completed_no_review_ops >= 1) AS review_reached_persons,
+  countIf(completed_ops >= 1) AS durable_save_catchups,
+  uniqIf(pid, completed_ops >= 1) AS durable_save_persons,
+  countIf(completed_ops >= 1 AND summary_n >= 1) AS summary_viewed_catchups,
+  uniqIf(pid, completed_ops >= 1 AND summary_n >= 1) AS summary_viewed_persons,
+  uniqIf(pid, first_use = 'true') AS first_use_exposed_persons,
+  uniqIf(pid, first_use = 'true' AND completed_ops >= 1) AS first_use_completed_persons
+FROM c
+LIMIT 10

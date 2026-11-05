@@ -24,7 +24,11 @@ const key = (userId: string) => `first_use_v1:${userId}`;
 export const MORNING_REMINDER = { hour: 8, minute: 0 } as const;
 
 export type FirstActionKind = 'scan' | 'manual';
-export type ReminderAnswer = 'set' | 'not_now' | 'denied';
+/**
+ * `off` (catch-up pilot only) = the person chose "Off" on the reminder sheet: a deliberate answer, stored as Off. It is not
+ * `denied`, which means the OS refused notifications.
+ */
+export type ReminderAnswer = 'set' | 'not_now' | 'denied' | 'off';
 
 export interface FirstAction {
     kind: FirstActionKind;
@@ -74,7 +78,7 @@ export async function readFirstUse(userId: string): Promise<FirstUseState> {
         if (typeof parsed.doneShownAt === 'string') state.doneShownAt = parsed.doneShownAt;
         if (typeof parsed.dailyBefore === 'number' && Number.isFinite(parsed.dailyBefore) && parsed.dailyBefore >= 0) state.dailyBefore = parsed.dailyBefore;
         if (typeof parsed.dailyBeforeAt === 'string' && Number.isFinite(Date.parse(parsed.dailyBeforeAt))) state.dailyBeforeAt = parsed.dailyBeforeAt;
-        if (parsed.reminder === 'set' || parsed.reminder === 'not_now' || parsed.reminder === 'denied') state.reminder = parsed.reminder;
+        if (parsed.reminder === 'set' || parsed.reminder === 'not_now' || parsed.reminder === 'denied' || parsed.reminder === 'off') state.reminder = parsed.reminder;
         const action = parsed.firstAction as Partial<FirstAction> | undefined;
         if (action && (action.kind === 'scan' || action.kind === 'manual') && typeof action.count === 'number' && action.count > 0) {
             state.firstAction = {

@@ -8,6 +8,10 @@ import { Pressable } from '../components/Pressable';
 import { accent, control, radius } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { CatchUpScheduleChoice } from '../components/reminders/CatchUpScheduleChoice';
+import { reminderScheduleLabel } from '../components/reminders/reminderScheduleLabel';
+import { DEFAULT_WEEKLY_WEEKDAY, type IsoWeekday, type ReminderChoice } from '../lib/catchUpReminder';
+import { catchUpPilotOn } from '../lib/catchUpPilotFlag';
 import { DEFAULT_REMINDER, loadLoggingReminder, saveLoggingReminder } from '../lib/loggingReminder';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
 import { canDeliver, getNotificationPermissionState, type NotificationPermissionState } from '../lib/notificationPermission';
@@ -27,6 +31,10 @@ export default function LoggingReminderScreen() {
     const [saving, setSaving] = useState(false);
     const [loadError, setLoadError] = useState(false);
     const [reload, setReload] = useState(0);
+    // Catch-up pilot: the cadence and day. With the flag off this screen is unchanged.
+    const pilot = catchUpPilotOn();
+    const [cadence, setCadence] = useState<ReminderChoice>('daily');
+    const [weekday, setWeekday] = useState<IsoWeekday>(DEFAULT_WEEKLY_WEEKDAY);
     // Keyed on the id: AuthContext re-issues the user object on every token
     // refresh, which would reload and wipe an unsaved change.
     useEffect(() => {
@@ -44,6 +52,8 @@ export default function LoggingReminderScreen() {
             const hour = value?.hour ?? DEFAULT_REMINDER.hour;
             const minute = value?.minute ?? DEFAULT_REMINDER.minute;
             setTime(old => { const d = new Date(old); d.setHours(hour, minute, 0, 0); return d; });
+            setCadence(value?.cadence ?? 'daily');
+            setWeekday(value?.weekday ?? DEFAULT_WEEKLY_WEEKDAY);
         }).catch(() => { if (active) setLoadError(true); }).finally(() => { if (active) setLoading(false); });
         return () => { active = false; };
     }, [userId, reload]);
@@ -60,7 +70,10 @@ export default function LoggingReminderScreen() {
         try {
             // Save only saves. Quiet (iOS provisional) permission already
             // delivers, and saveLoggingReminder asks only a never-asked device.
-            await saveLoggingReminder(userId, { enabled, hour: time.getHours(), minute: time.getMinutes(), source: 'settings' });
+            await saveLoggingReminder(userId, {
+                enabled, hour: time.getHours(), minute: time.getMinutes(), source: 'settings',
+                ...(pilot ? { cadence: cadence === 'weekly' ? 'weekly' as const : 'daily' as const, weekday, purposeNotice: 'seen' as const } : {}),
+            });
             await cancelDailyCheckInReminder();
             router.back();
         } catch (error) {
@@ -74,22 +87,26 @@ export default function LoggingReminderScreen() {
     const timeLabel = time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     return <SafeAreaView style={styles.page}><Stack.Screen options={{ headerShown: false }} /><ScrollView contentContainerStyle={styles.content}>
         <Pressable accessibilityRole="button" onPress={() => router.back()}><Text style={styles.link}>Back</Text></Pressable>
-        <Text style={styles.title}>Your daily check-in</Text>
+        <Text style={styles.title}>{pilot ? 'Your catch-up reminder' : 'Your daily check-in'}</Text>
         {loadError && <Pressable accessibilityRole="button" onPress={() => setReload(value => value + 1)}><Text style={styles.link}>Could not load your reminder · Try again</Text></Pressable>}
         {denied
             // Nothing here can deliver until Settings allows it, so the screen
             // offers only that.
             ? <Text style={styles.body}>Notifications are off for Stash</Text>
             : <>
-                <Text style={styles.body}>Pick a time that suits you. Logging what you spent takes a few seconds.</Text>
-                <View style={styles.row}><Text style={styles.body}>Remind me every day</Text><Switch accessibilityLabel={translateUiString('Daily logging reminder')} value={enabled} disabled={saveDisabled} onValueChange={setEnabled} /></View>
+                <Text style={styles.body}>{pilot ? 'Pick how often and when.' : 'Pick a time that suits you. Logging what you spent takes a few seconds.'}</Text>
+                <View style={styles.row}><Text style={styles.body}>{pilot ? 'Remind me to catch up' : 'Remind me every day'}</Text><Switch accessibilityLabel={translateUiString(pilot ? 'Remind me to catch up' : 'Daily logging reminder')} value={enabled} disabled={saveDisabled} onValueChange={setEnabled} /></View>
+                {pilot && enabled && <CatchUpScheduleChoice choice={cadence} weekday={weekday} onChoice={setCadence} onWeekday={setWeekday} allowOff={false} />}
                 {enabled && (INLINE_PICKER
                     ? <DateTimePicker value={time} mode="time" display="spinner" themeVariant="dark" onChange={(event, value) => { if (event.type !== 'dismissed' && value) setTime(value); }} />
                     : <>
                         <Pressable accessibilityRole="button" onPress={() => setDialogOpen(true)}><Text style={styles.link} translate={false}>{fillTokens(translateUiString('{time} · Change time'), { '{time}': timeLabel })}</Text></Pressable>
                         {dialogOpen && <DateTimePicker value={time} mode="time" display="default" themeVariant="dark" onChange={(event, value) => { setDialogOpen(false); if (event.type !== 'dismissed' && value) setTime(value); }} />}
                     </>)}
-                <Text style={styles.body}>This reminder uses this device’s local time and repeats even after you log an expense. You can turn it off here whenever you like.</Text>
+                {pilot && enabled && <Text style={styles.body} translate={false}>{reminderScheduleLabel({ cadence: cadence === 'weekly' ? 'weekly' : 'daily', weekday, hour: time.getHours(), minute: time.getMinutes() })}</Text>}
+                <Text style={styles.body}>{pilot
+                    ? 'This reminder uses this device’s local time and skips a time you’ve already caught up. You can turn it off here whenever you like.'
+                    : 'This reminder uses this device’s local time and repeats even after you log an expense. You can turn it off here whenever you like.'}</Text>
             </>}
         </ScrollView>
         <View style={styles.footer}>

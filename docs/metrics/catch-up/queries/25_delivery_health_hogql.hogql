@@ -1,0 +1,40 @@
+-- 25 · Is the measurement itself sound? (HogQL, runs once the catch-up build is live.) Read before trusting 10_-24_.
+--
+-- Source      PostHog 156279, all catchup_* events.
+-- Checks      duplicate_completion_events  events beyond one per operation_id (retries the in-memory dedupe missed after a
+--                                          restart; the readout counts DISTINCT operation_id, so this is a quality flag);
+--             completed_local_never_synced  local_queued completions with no catchup_synced yet (stuck in the queue, or the
+--                                          sync event is not emitted on that path);
+--             completed_without_shown      completions whose catchup_id has no catchup_shown (a path that skips the offer);
+--             policy_edits_on_catchup      events the client policy edited or dropped a field from (must be 0);
+--             undone_after_completion      catch-ups reversed.
+-- Exclusions  real users (--ids-file), production, non-emulator, schema >= 2, app events.
+-- Window      events in [{{FROM}}, {{TO}}).
+WITH ev AS (
+  SELECT person_id AS pid, event, timestamp, properties
+  FROM events
+  WHERE startsWith(event, 'catchup_')
+    AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+    AND timestamp < toDateTime('{{TO}} 00:00:00', 'UTC')
+    AND properties.$lib = 'posthog-react-native'
+    AND ifNull(toInt(properties.analytics_schema), 0) >= 2
+    AND toString(properties.app_environment) = 'production'
+    AND coalesce(toString(properties.$is_emulator), 'false') != 'true'
+    AND person_id IN (SELECT person_id FROM person_distinct_ids WHERE distinct_id IN ({{REAL_ACCOUNT_IDS}}))
+),
+completed AS (
+  SELECT toString(properties.operation_id) AS op, toString(properties.catchup_id) AS cid,
+         count() AS n, argMin(toString(properties.persistence), timestamp) AS persistence
+  FROM ev WHERE event = 'catchup_completed' GROUP BY op, cid
+)
+SELECT
+  (SELECT count() FROM completed) AS completed_operations,
+  (SELECT sum(n - 1) FROM completed) AS duplicate_completion_events,
+  (SELECT count() FROM completed WHERE persistence = 'local_queued'
+     AND op NOT IN (SELECT toString(properties.operation_id) FROM ev WHERE event = 'catchup_synced')) AS completed_local_never_synced,
+  (SELECT count() FROM completed WHERE cid NOT IN (SELECT toString(properties.catchup_id) FROM ev WHERE event = 'catchup_shown')) AS completed_without_shown,
+  (SELECT countIf(toInt(properties.policy_edits) > 0) FROM events
+     WHERE startsWith(event, 'catchup_') AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC') AND timestamp < toDateTime('{{TO}} 00:00:00', 'UTC')
+       AND properties.$lib = 'posthog-react-native') AS policy_edits_on_catchup,
+  (SELECT uniq(toString(properties.operation_id)) FROM ev WHERE event = 'catchup_undone') AS undone_operations
+LIMIT 10

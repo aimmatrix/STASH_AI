@@ -153,7 +153,7 @@ import { useHeroPulse } from '../../components/plan/HeroPulse';
 import { ReminderChoiceSheet } from '../../components/plan/ReminderChoiceSheet';
 import { countLoggedSince, MORNING_REMINDER } from '../../lib/plan/firstUse';
 import { doneCardEligibility, firstUseCardRenders } from '../../lib/plan/firstUseCard';
-import { declineFirstUseReminder, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
+import { declineFirstUseReminder, reminderAnswerForOutcome, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
 import { loadCoachIntensity, useCoachIntensity } from '../../hooks/useCoachIntensity';
@@ -216,17 +216,26 @@ import {
 } from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { getWalletDisplayName, useWalletDisplayName, markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
-import { isBillsLineShownFor } from '../../lib/featureFlags';
+import { isBillsLineShownFor, isCatchUpPilotEnabled } from '../../lib/featureFlags';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { buildWeeklyStsIntroSlides, hasSeenWeeklyStsIntro, isWeeklyStsIntroAudience, markWeeklyStsIntroSeen } from '../../lib/weeklyStsIntro';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
-import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
+import { clearImportHistoryOpenRequest, requestImportHistoryOpen, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 import { isFocusedHomeEnabled } from '../../lib/homeFocused';
 import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
-import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
+import { NEXT_STEP_PRIORITY, catchUpNoticeAllowed, catchUpRowAllowed, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
+import { CatchUpHomeRow } from '../../components/catchUp/CatchUpHomeRow';
+import { CatchUpReminderChangeNotice } from '../../components/reminders/CatchUpReminderChangeNotice';
+import { CatchUpFreshnessLine } from '../../components/catchUp/CatchUpFreshnessLine';
+import { CatchUpSheet } from '../../components/catchUp/CatchUpSheet';
+import { openCatchUpSession } from '../../lib/catchUpSession';
+import { setKnownSpendDates } from '../../lib/catchUpKnownSpend';
+import { spendDayKeys } from '../../lib/catchUpFreshness';
+import { useCatchUpDeepLink } from '../../hooks/useCatchUpDeepLink';
+import { useStoredReminderSchedule } from '../../hooks/useStoredReminderSchedule';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
 import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';
@@ -603,6 +612,8 @@ export default function DashboardScreen() {
   const [firstUseReminderOpen, setFirstUseReminderOpen] = useState(false);
   const [firstUseReminderBusy, setFirstUseReminderBusy] = useState(false);
   const [firstUseReminderTime, setFirstUseReminderTime] = useState<string | null>(null);
+  // Catch-up pilot: the sheet opens on the stored cadence/day/time, so changing a weekly reminder's time keeps it weekly.
+  const storedReminder = useStoredReminderSchedule(user?.id, firstUseReminderOpen);
   /** Schedule the daily reminder at `time` (the sheet's pick, or the morning card's visible time). Permission is asked only now, after the tap. */
   const commitFirstUseReminder = useCallback((time: { hour: number; minute: number }) => {
     if (!user?.id || firstUseReminderBusy) return;
@@ -611,8 +622,10 @@ export default function DashboardScreen() {
     void setFirstUseReminder(userId, time)
       .then(({ outcome }) => {
         if (outcome === 'set') setFirstUseReminderTime(formatReminderTime(time.hour, time.minute));
-        // A scheduling failure with permission granted keeps the question open.
-        if (outcome !== 'failed') firstUse.answerReminder(outcome === 'set' ? 'set' : 'denied');
+        // A scheduling failure with permission granted keeps the question open. An Off pick (catch-up pilot) is stored as
+        // Off; only a refused permission is a denial.
+        const answer = reminderAnswerForOutcome(outcome);
+        if (answer) firstUse.answerReminder(answer);
       })
       .catch(() => { /* the question stays open */ })
       .finally(() => { setFirstUseReminderBusy(false); setFirstUseReminderOpen(false); });
@@ -2295,6 +2308,24 @@ export default function DashboardScreen() {
   // It replaced a separate "Update balance" sheet (EditWalletModal, since
   // deleted: Accounts opens this sheet too). Retention plan S4, 2026-09-28.
   const handleEditWallet = useCallback(() => requestBalanceCheckInOpen('home_balance'), []);
+  // Catch-up check-ins (catchUpPilot): the row, the freshness line and the sheet all open the same visit.
+  const openCatchUp = useCallback(() => {
+    if (!user?.id) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    openCatchUpSession(user.id, Date.now(), 'home');
+  }, [user?.id]);
+  const handleCatchUpImport = useCallback(() => requestImportHistoryOpen(), []);
+  // A reminder tap arrives as ?catchUp=1: open the sheet once (flag off: ignored).
+  useCatchUpDeepLink(user?.id);
+  // Catch-up pilot: the days Home knows spending for (typed, Siri, another device, the bank), so a "Nothing spent today"
+  // claim stops showing once real spending lands. Day keys only; nothing is published with the flag off.
+  const knownSpendRows = data?.recentTransactions;
+  const catchUpSpendUserId = user?.id ?? null;
+  useEffect(() => {
+    if (!isCatchUpPilotEnabled()) return;
+    setKnownSpendDates(catchUpSpendUserId, catchUpSpendUserId ? spendDayKeys(knownSpendRows ?? []) : []);
+  }, [catchUpSpendUserId, knownSpendRows]);
+  useEffect(() => () => { setKnownSpendDates(null, []); }, []);
   // Another account's balance lives on its own screen; the pencil only ever
   // updates the main account (user report 2026-09-28: a manual account's
   // balance "could not be changed", the edit landed on the main account).
@@ -3580,6 +3611,9 @@ export default function DashboardScreen() {
         )}
       />
 
+      {/* Catch-up check-ins (catchUpPilot): balance date and spending date, separately, under the summary. */}
+      <CatchUpFreshnessLine rows={data.recentTransactions} refreshToken={data} onPress={openCatchUp} />
+
       {/* The ring's "of £X/day" caption now covers the daily-budget
           line, so only the windfall / stretch hints remain here. */}
       {focusedHome || planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
@@ -3825,6 +3859,30 @@ export default function DashboardScreen() {
                 </>
               </View>
             ) : null}
+
+            {/* Catch-up check-ins (catchUpPilot): one neutral row, never a card. It stands aside while the first-use
+                or scan-first card owns a new account's attention. Renders nothing with the flag off. */}
+            {catchUpNoticeAllowed({
+              enabled: isCatchUpPilotEnabled(),
+              focusedHome,
+              editMode,
+              unavailableOnly,
+              slotWinner,
+              firstUseOwners: [firstUseEligible, scanFirstEligible],
+              holdUpsells,
+              promptOpen: firstUseReminderOpen || notifPromptPending,
+            }) ? <CatchUpReminderChangeNotice /> : null}
+            <CatchUpHomeRow
+              visible={catchUpRowAllowed({
+                enabled: isCatchUpPilotEnabled(),
+                focusedHome,
+                editMode,
+                unavailableOnly,
+                slotWinner,
+                firstUseOwners: [firstUseEligible, scanFirstEligible],
+              })}
+              onPress={openCatchUp}
+            />
 
             {/* Compact shortcuts keep the dashboard's money overview in view. */}
             <ScrollView
@@ -4265,7 +4323,28 @@ export default function DashboardScreen() {
             busy={firstUseReminderBusy}
             onClose={() => setFirstUseReminderOpen(false)}
             onSet={commitFirstUseReminder}
-            initialTime={firstUse.existingReminder}
+            initialTime={firstUse.existingReminder ?? storedReminder?.time ?? null}
+            initialSchedule={storedReminder?.schedule ?? null}
+          />
+
+          {/* Catch-up check-ins (catchUpPilot): the sheet. A direct child of the screen root, outside the scroll view. */}
+          <CatchUpSheet
+            rows={data?.recentTransactions ?? []}
+            scanAccess={{
+              loading: scanAccess.loading,
+              canScan: scanAccess.canScan,
+              freeLeft: scanAccess.freeLeft,
+              isPro: scanAccess.isPro,
+              pilotMember: scanAccess.pilotMember,
+            }}
+            reminderAllowed={!inQuietDays && firstUseEligible === false && !firstUseReminderOpen && !firstUse.existingReminder && firstUse.reminderAnswered === null && !firstUse.reminderOff}
+            summary={tourHero
+              ? { label: tourHero.weekly ? 'Weekly Safe to Spend' : 'Daily Safe to Spend', amount: formatMoney(tourHero.amount, currencyCode) }
+              : 'updating'}
+            onTypeSpend={handleOpenBottomSheet}
+            onUpdateBalance={handleEditWallet}
+            onImportStatement={handleCatchUpImport}
+            onSetReminder={() => setFirstUseReminderOpen(true)}
           />
 
           {/* One persistent, labelled action for daily logging. Not while the first-use card shows, in any mode: this button

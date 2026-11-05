@@ -12,6 +12,9 @@
  *   expense_save_result       a save try resolved NON-durably, or any concurrent try
  *   expense_journey_ended     exactly once per journey: the task row
  *
+ * A catch-up (lib/catchUpAnalytics.ts) joins a journey by `catchup_id`, an optional prop on the started, save-result
+ * and ended events; a journey with no catch-up carries no such key.
+ *
  * Rules every export keeps:
  * - Synchronous for the caller and never throws (each body is a try/catch);
  *   persistence is fire-and-forget; nothing here is awaited on a user path.
@@ -140,6 +143,12 @@ export interface BeginExpenseJourneyOptions {
     scanAccess?: 'pro' | 'free_left' | 'locked' | 'unknown';
     /** Mint (or continue) now, but emit started only at handle.start(). */
     deferStart?: boolean;
+    /**
+     * The catch-up this journey belongs to (lib/catchUpAnalytics.ts). Omitted: the id noted by
+     * noteExpenseCatchUp (≤15 s old). Stamped as `catchup_id` on this journey's events, so the
+     * catch-up funnel joins the existing save funnel instead of duplicating it.
+     */
+    catchUpId?: string;
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -148,6 +157,7 @@ const STORE_KEY = 'analytics:expense_journeys_v1';
 const PERSIST_DEBOUNCE_MS = 500;
 const HANDOFF_TTL_MS = 15_000;
 const ENTRY_POINT_TTL_MS = 15_000;
+const CATCHUP_TTL_MS = 15_000;
 const PREV_LINK_MS = 30 * 60 * 1000;
 const RECOVERY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const RECOVERY_IDENTITY_TRIES = 3;
@@ -202,6 +212,8 @@ interface JourneyState {
     start_prefill_kind?: 'none' | 'whisper' | 'plan_checkin' | 'other';
     host?: 'route' | 'dashboard_modal';
     scan_access?: 'pro' | 'free_left' | 'locked' | 'unknown';
+    /** The catch-up that launched this journey (a client uuid), when there was one. */
+    catchup_id?: string;
     started_emitted: boolean;
     started_at: number | null;
     last_activity_at: number;
@@ -261,6 +273,7 @@ let lastEnded: LastEnded | null = null;
 let handoff: { journeyId: string; to: ExpenseSurface; at: number } | null = null;
 let handoffTimer: ReturnType<typeof setTimeout> | null = null;
 let notedEntryPoint: { ep: EntryPoint; at: number } | null = null;
+let notedCatchUp: { id: string; at: number } | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let writeChain: Promise<void> = Promise.resolve();
 let hydration: Promise<void> | null = null;
@@ -507,6 +520,7 @@ function endedProps(
     const itemCount = j.saved + j.queued;
     return compact({
         journey_id: j.id,
+        catchup_id: j.catchup_id,
         surface: j.surface,
         surfaces_path: j.surfaces_path.join('>'),
         entry_point: j.entry_point,
@@ -676,6 +690,7 @@ function makeSaveTry(j: JourneyState, t: TryState, concurrent: boolean): SaveTry
                 const withError = outcome === 'failed' || outcome === 'partial' || outcome === 'unconfirmed';
                 send('expense_save_result', compact({
                     journey_id: j.id,
+                    catchup_id: j.catchup_id,
                     attempt_index: t.attempt,
                     save_try: t.n,
                     surface: j.surface,
@@ -803,6 +818,7 @@ function makeHandle(j: JourneyState, surface: ExpenseSurface, continued: boolean
                 touch(j);
                 send('expense_journey_started', compact({
                     journey_id: j.id,
+                    catchup_id: j.catchup_id,
                     surface: j.surface,
                     entry_point: j.entry_point,
                     start_kind: j.start_kind,
@@ -943,6 +959,13 @@ export function beginExpenseJourney(o: BeginExpenseJourneyOptions): JourneyHandl
             notedEntryPoint = null;
         }
 
+        let catchUpId: string | undefined;
+        if (isUuid(o.catchUpId)) catchUpId = o.catchUpId;
+        else if (notedCatchUp) {
+            if (now - notedCatchUp.at <= CATCHUP_TTL_MS) catchUpId = notedCatchUp.id;
+            notedCatchUp = null;
+        }
+
         const j: JourneyState = {
             id,
             uid: o.userId ?? null,
@@ -956,6 +979,7 @@ export function beginExpenseJourney(o: BeginExpenseJourneyOptions): JourneyHandl
             ...(o.prefillKind ? { start_prefill_kind: o.prefillKind } : {}),
             ...(o.host ? { host: o.host } : {}),
             ...(o.scanAccess ? { scan_access: o.scanAccess } : {}),
+            ...(catchUpId ? { catchup_id: catchUpId } : {}),
             started_emitted: false,
             started_at: null,
             last_activity_at: now,
@@ -999,6 +1023,19 @@ export function beginExpenseJourney(o: BeginExpenseJourneyOptions): JourneyHandl
 export function noteExpenseEntryPoint(ep: EntryPoint): void {
     try {
         notedEntryPoint = { ep, at: Date.now() };
+    } catch {
+        // best-effort
+    }
+}
+
+/**
+ * Say which catch-up the next NEW journey belongs to, right before navigating to
+ * its capture surface (TTL 15 s, consumed by the next beginExpenseJourney that
+ * mints a journey). A continued hand-off keeps the id it already has.
+ */
+export function noteExpenseCatchUp(catchUpId: string): void {
+    try {
+        if (isUuid(catchUpId)) notedCatchUp = { id: catchUpId, at: Date.now() };
     } catch {
         // best-effort
     }
@@ -1144,6 +1181,7 @@ function resetForIdentityChange(): void {
         foreignOpen = [];
         clearHandoff();
         notedEntryPoint = null;
+        notedCatchUp = null;
         if (persistTimer) {
             clearTimeout(persistTimer);
             persistTimer = null;
@@ -1250,6 +1288,7 @@ export function __resetExpenseJourneysForTests(): void {
     lastEnded = null;
     clearHandoff();
     notedEntryPoint = null;
+    notedCatchUp = null;
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = null;
     writeChain = Promise.resolve();

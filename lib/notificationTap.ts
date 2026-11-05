@@ -35,6 +35,7 @@ import { cleanAttributionKey } from './deepLinkAttribution';
 
 export type NotificationRoute =
     | { kind: 'log' }
+    | { kind: 'catch_up' }
     | { kind: 'quick_add' }
     | { kind: 'weekly_summary' }
     | { kind: 'rate_app' }
@@ -53,6 +54,13 @@ export interface TapDeps {
     isAuthPending(): boolean;
     /** Opens the log-entry target and resolves to where it went. */
     openLog(): Promise<string>;
+    /**
+     * Catch-up pilot reminder (`action: 'catch_up'`): opens Home with `?catchUp=1`
+     * (docs/implementation/catch-up/REMINDERS.md). Optional: a dep set without it
+     * (and a flag that is off) falls back to openLog, so a delivered catch-up
+     * payload always lands somewhere safe.
+     */
+    openCatchUp?(info?: { cadence?: unknown }): string | Promise<string>;
     openQuickAdd(): void;
     markWeeklyRecap(): void;
     openReview(): void;
@@ -94,7 +102,7 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 /**
- * action 'scan_expenses' | 'log_today' | 'streak_reminder' → log; 'quick_expense' → quick_add;
+ * action 'scan_expenses' | 'log_today' | 'streak_reminder' → log; 'catch_up' → catch_up; 'quick_expense' → quick_add;
  * 'weekly_summary'; 'rate_app'; 'hourly_hours_prompt'; no action on an
  * object → typed; anything else → none.
  */
@@ -109,6 +117,9 @@ export function decideNotificationRoute(data: unknown): NotificationRoute {
         // The day-4+ streak nudge ("log something today to keep it alive").
         case 'streak_reminder':
             return { kind: 'log' };
+        // The catch-up pilot's reminder (slice R). Old payloads (above) keep routing as before.
+        case 'catch_up':
+            return { kind: 'catch_up' };
         case 'quick_expense':
             return { kind: 'quick_add' };
         case 'weekly_summary':
@@ -301,6 +312,24 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
                 );
                 return;
             }
+            case 'catch_up': {
+                // Same once-gate, owner gate and failure fallback as 'log': a failed
+                // open means quick add, never a paywall, never a lost tap.
+                let opened: Promise<string>;
+                try {
+                    opened = Promise.resolve(deps.openCatchUp ? deps.openCatchUp({ cadence: asRecord(data)?.cadence }) : deps.openLog());
+                } catch (err) {
+                    opened = Promise.reject(err);
+                }
+                opened.then(
+                    (target) => trackOpened(target),
+                    () => {
+                        attempt(() => deps.openQuickAdd());
+                        trackOpened('quick_add');
+                    },
+                );
+                return;
+            }
             case 'quick_add':
                 attempt(() => deps.openQuickAdd());
                 trackOpened('quick_add');
@@ -384,6 +413,7 @@ export function forwardTapDeps(ref: { readonly current: TapDeps }): TapDeps {
         getUserId: () => ref.current.getUserId(),
         isAuthPending: () => ref.current.isAuthPending(),
         openLog: () => ref.current.openLog(),
+        openCatchUp: (info) => (ref.current.openCatchUp ? ref.current.openCatchUp(info) : ref.current.openLog()),
         openQuickAdd: () => ref.current.openQuickAdd(),
         markWeeklyRecap: () => ref.current.markWeeklyRecap(),
         openReview: () => ref.current.openReview(),

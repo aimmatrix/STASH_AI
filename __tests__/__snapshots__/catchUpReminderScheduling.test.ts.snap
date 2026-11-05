@@ -1,0 +1,243 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`flag OFF: exactly the balance reminder as today the scheduled requests match the snapshot taken from origin/main (810cd4a3), field for field 1`] = `
+[
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-21",
+    "trigger": {
+      "date": 2026-10-21T19:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-22",
+    "trigger": {
+      "date": 2026-10-22T19:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-23",
+    "trigger": {
+      "date": 2026-10-23T19:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-24",
+    "trigger": {
+      "date": 2026-10-24T19:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-25",
+    "trigger": {
+      "date": 2026-10-25T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-26",
+    "trigger": {
+      "date": 2026-10-26T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-27",
+    "trigger": {
+      "date": 2026-10-27T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-28",
+    "trigger": {
+      "date": 2026-10-28T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-29",
+    "trigger": {
+      "date": 2026-10-29T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-30",
+    "trigger": {
+      "date": 2026-10-30T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-10-31",
+    "trigger": {
+      "date": 2026-10-31T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-11-01",
+    "trigger": {
+      "date": 2026-11-01T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-11-02",
+    "trigger": {
+      "date": 2026-11-02T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+  {
+    "content": {
+      "body": "Update it in 5 seconds.",
+      "data": {
+        "action": "scan_expenses",
+        "v": 3,
+      },
+      "sound": "default",
+      "title": "What’s in your account now?",
+    },
+    "identifier": "daily-log:user-1:2026-11-03",
+    "trigger": {
+      "date": 2026-11-03T20:30:00.000Z,
+      "type": "date",
+    },
+  },
+]
+`;
+
+exports[`flag OFF: exactly the balance reminder as today the scheduled requests match the snapshot taken from origin/main (810cd4a3), field for field: cancels 1`] = `
+[
+  [
+    "daily-log:user-1",
+  ],
+  [
+    "daily_checkin",
+  ],
+]
+`;
+
+exports[`flag OFF: exactly the balance reminder as today the scheduled requests match the snapshot taken from origin/main (810cd4a3), field for field: stored preference 1`] = `"{"enabled":true,"hour":20,"minute":30,"source":"settings"}"`;
