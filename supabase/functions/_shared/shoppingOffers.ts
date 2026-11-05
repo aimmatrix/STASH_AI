@@ -1276,3 +1276,33 @@ export function ceilingVerdict(result: { data: unknown; error: unknown }): 'allo
     if (result.error || typeof result.data !== 'boolean') return 'unavailable';
     return result.data ? 'allowed' : 'denied';
 }
+
+// ── Listing pages ────────────────────────────────────────────────────────────
+
+const PRODUCT_URL_MARKER = /\/(?:products?|p|dp|item|itm)\/|\.prd\b/i;
+const PAGED_URL = /\/page\/\d+\/?$|[?&]page=\d/i;
+const BUY_BUTTON = /add to (?:basket|bag|cart|trolley)/gi;
+const LISTING_CONTROL = /sort by|filter|showing \d|\d+ (?:results|products|items)\b/gi;
+const PRICE_TEXT = /£\s?\d[\d,]*(?:\.\d\d)?/g;
+
+/**
+ * True for a category, search or brand page rather than one product. Thresholds
+ * come from 29 real pages (4 listings, 25 products): 6+ buy buttons, or 15+
+ * different prices alongside sort and filter controls. A URL that names a product
+ * is trusted, because related-item rails push real product pages over both.
+ */
+export function looksLikeListingPage(url: string, text: string): boolean {
+    let path: string;
+    try {
+        const u = new URL(url);
+        path = u.pathname + u.search;
+    } catch {
+        return false;
+    }
+    if (PAGED_URL.test(path)) return true;
+    if (PRODUCT_URL_MARKER.test(path)) return false;
+    const buyButtons = text.match(BUY_BUTTON)?.length ?? 0;
+    const controls = text.match(LISTING_CONTROL)?.length ?? 0;
+    const prices = new Set(text.match(PRICE_TEXT)?.map((p) => p.replace(/\s/g, ''))).size;
+    return buyButtons >= 6 || (prices >= 15 && controls >= 3);
+}

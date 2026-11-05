@@ -708,6 +708,66 @@ describe('Gemini out of credit', () => {
         expect(result.status).toBe('ok');
     }, 15_000);
 
+    const groqOrOpenAi = (w: World, groq: 'ok' | '429' | '413' | '404' | 'bad_json') => {
+        const base = fakeFetch(w).impl;
+        const calls: string[] = [];
+        const impl = (async (u: string, init: RequestInit) => {
+            const host = String(u).includes('api.groq.com') ? 'groq' : String(u).includes('api.openai.com') ? 'openai' : null;
+            if (!host) return base(u as never, init as never);
+            calls.push(host);
+            if (host === 'groq' && /^\d+$/.test(groq)) return new Response('{}', { status: Number(groq) });
+            const isPass1 = String(init.body).includes('search results');
+            const content = host === 'groq' && groq === 'bad_json'
+                ? 'not json'
+                : JSON.stringify(isPass1 ? baseWorld().pass1 : baseWorld().pass2!(0));
+            return json({ choices: [{ message: { content }, finish_reason: 'stop' }], usage: {} });
+        }) as unknown as typeof fetch;
+        return { impl, calls };
+    };
+    const bothKeys = (k: string) => (k === 'OPENAI_API_KEY' || k === 'GROQ_API_KEY' ? 'K' : undefined);
+
+    it('tries Groq first and stops there when it answers', async () => {
+        __setOpenAiFallbackEnvForTests(bothKeys);
+        const w = { ...baseWorld(), geminiStatus: 402 };
+        const { impl, calls } = groqOrOpenAi(w, 'ok');
+        const { result } = await run(w, request(), { fetchImpl: impl });
+        expect(result.status).toBe('ok');
+        expect(calls).toContain('groq');
+        expect(calls).not.toContain('openai');
+    });
+
+    it.each(['429', '413', '404', 'bad_json'] as const)('moves on to OpenAI when Groq gives %s', async (groq) => {
+        __setOpenAiFallbackEnvForTests(bothKeys);
+        const w = { ...baseWorld(), geminiStatus: 402 };
+        const { impl, calls } = groqOrOpenAi(w, groq);
+        const { result } = await run(w, request(), { fetchImpl: impl });
+        expect(result.status).toBe('ok');
+        expect(calls.slice(0, 2)).toEqual(['groq', 'openai']);
+    });
+
+    it('reads a reply wrapped in the schema shape', async () => {
+        __setOpenAiFallbackEnvForTests((k) => (k === 'OPENAI_API_KEY' ? 'O' : undefined));
+        const w = { ...baseWorld(), geminiStatus: 402 };
+        const base = fakeFetch(w).impl;
+        const impl = (async (u: string, init: RequestInit) => {
+            if (!String(u).includes('api.openai.com')) return base(u as never, init as never);
+            const data = String(init.body).includes('search results') ? baseWorld().pass1 : baseWorld().pass2!(0);
+            const content = JSON.stringify({ type: 'OBJECT', properties: data });
+            return json({ choices: [{ message: { content }, finish_reason: 'stop' }], usage: {} });
+        }) as unknown as typeof fetch;
+        const { result } = await run(w, request(), { fetchImpl: impl });
+        expect(result.status).toBe('ok');
+        expect(result.offers).toHaveLength(1);
+    });
+
+    it('skips Groq when switched off', async () => {
+        __setOpenAiFallbackEnvForTests((k) => (k === 'AI_FALLBACK_GROQ' ? 'off' : bothKeys(k)));
+        const w = { ...baseWorld(), geminiStatus: 402 };
+        const { impl, calls } = groqOrOpenAi(w, 'ok');
+        await run(w, request(), { fetchImpl: impl });
+        expect(calls).not.toContain('groq');
+    });
+
     it('is an error, not "nothing found", with no OpenAI key', async () => {
         __setOpenAiFallbackEnvForTests(() => undefined);
         const { result } = await run({ ...baseWorld(), geminiStatus: 402 });

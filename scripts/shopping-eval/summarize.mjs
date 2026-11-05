@@ -72,6 +72,13 @@ if (news.length) {
     const changes = {};
     for (const e of pageEv) if (e.stockChange) changes[e.stockChange] = (changes[e.stockChange] ?? 0) + 1;
     console.log(' stock claims overruled by the page check:', JSON.stringify(changes));
+    const backups = {};
+    for (const r of news) for (const [k, v] of Object.entries(r.new.meter?.backupCalls ?? {})) {
+        backups[k] ??= { ok: 0, failed: 0 };
+        backups[k].ok += v.ok;
+        backups[k].failed += v.failed;
+    }
+    console.log(' backup model calls:', JSON.stringify(backups));
     const rejected = news.reduce((m, r) => { for (const [k, v] of Object.entries(r.new.rejectedCounts ?? {})) m[k] = (m[k] ?? 0) + v; return m; }, {});
     console.log(' rejected:', JSON.stringify(rejected));
     const byHost = {};

@@ -76,6 +76,7 @@ interface Meter {
     /** Eval only: the product URLs sent to Extract, so the spot-check can re-read the same pages. */
     extractedUrls: string[];
     geminiCalls: number;
+    backupCalls: Record<string, { ok: number; failed: number }>;
     geminiPromptTokens: number;
     geminiOutputTokens: number;
     geminiThoughtTokens: number;
@@ -85,7 +86,7 @@ interface Meter {
 function newMeter(): Meter {
     return {
         parallelSearch: 0, parallelSearchResults: [], parallelExtract: 0, parallelExtractUrls: 0, extractedUrls: [],
-        geminiCalls: 0, geminiPromptTokens: 0, geminiOutputTokens: 0, geminiThoughtTokens: 0, geminiErrors: [],
+        backupCalls: {}, geminiCalls: 0, geminiPromptTokens: 0, geminiOutputTokens: 0, geminiThoughtTokens: 0, geminiErrors: [],
     };
 }
 
@@ -107,6 +108,11 @@ function meteredFetch(meter: Meter): typeof fetch {
                 const results = (await res.clone().json())?.results;
                 meter.parallelSearchResults.push(Array.isArray(results) ? results.length : 0);
             } catch { /* ignore */ }
+        }
+        const backup = url.includes('api.groq.com') ? 'groq' : url.includes('api.openai.com') ? 'openai' : null;
+        if (backup) {
+            const c = (meter.backupCalls[backup] ??= { ok: 0, failed: 0 });
+            if (res.ok) c.ok++; else c.failed++;
         }
         if (url.includes('generativelanguage.googleapis.com')) {
             meter.geminiCalls++;

@@ -61,7 +61,14 @@
 
 import { GeminiRestClient, type FetchLike, type GeminiRestResponse } from './geminiRest.ts';
 import { fallbackModelFor, fallbackReasonFor, generationConfigFor } from './geminiModel.ts';
-import { getOpenAiFallbackClient, isProviderFailure, openAiFallbackModelId } from './openAiFallback.ts';
+import {
+    getGroqFallbackClient,
+    getOpenAiFallbackClient,
+    groqFallbackModelId,
+    isProviderFailure,
+    openAiFallbackModelId,
+    type OpenAiGeminiClient,
+} from './openAiFallback.ts';
 import {
     ParallelError,
     parallelExtract,
@@ -73,6 +80,7 @@ import {
 import {
     isSamePage,
     isReadBlockedHost,
+    looksLikeListingPage,
     looksLikeNonProductUrl,
     normalizeOfferCandidate,
     pickPagesToVerify,
@@ -104,6 +112,8 @@ export const PASS2_TIMEOUT_MS = 4_000;
 /** OpenAI failover is much slower than flash-lite; these replace the two caps above for that call only. */
 export const PASS1_FAILOVER_TIMEOUT_MS = 8_000;
 export const PASS2_FAILOVER_TIMEOUT_MS = 6_000;
+/** Groq answers in about a second; past this, leave the rest of the budget to OpenAI. */
+export const GROQ_CALL_CAP_MS = 3_000;
 /** Time kept back after a read so Gemini pass 2 can still run. */
 export const PASS2_RESERVE_MS = 2_500;
 /** Below this much remaining time a new stage is not started. */
@@ -387,28 +397,55 @@ async function geminiJson(input: GeminiCallInput): Promise<unknown> {
             return await run(fallback, timeLeft());
         }
     };
-    let res: GeminiRestResponse;
+    let failure: unknown;
     try {
-        res = await viaGemini();
+        return JSON.parse((await viaGemini()).text());
     } catch (e) {
-        // Gemini out of credit or down: same call once on OpenAI, as gemini-proxy does.
-        // Its output goes through exactly the same checks. Env-driven: no key, no failover.
-        const openai = isProviderFailure(e) && !input.signal.aborted && failoverLeft() >= MIN_STAGE_MS
-            ? getOpenAiFallbackClient(undefined, input.fetchImpl as FetchLike | undefined)
-            : null;
-        if (!openai) throw e;
-        const model = openai.getGenerativeModel({
-            model: openAiFallbackModelId(),
-            systemInstruction: `${input.system} Reply with one JSON object matching this schema: ${JSON.stringify(input.schema)}`,
+        if (!canFailOver(e)) throw e;
+        failure = e;
+    }
+    // Gemini failed: same call on Groq (fast), then OpenAI. Their output goes through
+    // exactly the same checks. Env-driven: no key, that provider is skipped.
+    const fetchImpl = input.fetchImpl as FetchLike | undefined;
+    const backups: { client: OpenAiGeminiClient | null; model: () => string; capMs: number }[] = [
+        { client: getGroqFallbackClient(undefined, fetchImpl), model: groqFallbackModelId, capMs: GROQ_CALL_CAP_MS },
+        { client: getOpenAiFallbackClient(undefined, fetchImpl), model: openAiFallbackModelId, capMs: Infinity },
+    ];
+    for (const { client, model: modelId, capMs } of backups) {
+        if (!client || input.signal.aborted || failoverLeft() < MIN_STAGE_MS) continue;
+        const model = client.getGenerativeModel({
+            model: modelId(),
+            systemInstruction: `${input.system} Reply with one JSON object that fills in this schema. Return the data itself, with no "type" or "properties" wrapper: ${JSON.stringify(input.schema)}`,
             generationConfig: {
                 temperature: 0,
                 maxOutputTokens: input.maxOutputTokens,
                 responseMimeType: 'application/json',
             },
         });
-        res = (await model.generateContent(input.prompt, { timeout: failoverLeft(), signal: input.signal })).response;
+        try {
+            const { response } = await model.generateContent(input.prompt, {
+                timeout: Math.min(capMs, failoverLeft()), signal: input.signal,
+            });
+            return unwrapSchemaEcho(JSON.parse(response.text()));
+        } catch (e) {
+            // Any backup failure moves on: a 404 or 413 here says nothing about the next provider.
+            if (input.signal.aborted) throw e;
+            failure = e;
+        }
     }
-    return JSON.parse(res.text());
+    throw failure;
+}
+
+/** gpt-4o-mini often copies the schema's outer shape: {"type":"OBJECT","properties":{"candidates":[...]}}. */
+function unwrapSchemaEcho(parsed: unknown): unknown {
+    const out = asRecord(parsed);
+    const inner = asRecord(out?.properties);
+    return out && inner && typeof out.type === 'string' ? inner : parsed;
+}
+
+/** Worth asking another provider: it is down, slow or returned broken JSON. A safety block or a bad request is not. */
+function canFailOver(e: unknown): boolean {
+    return isProviderFailure(e) || fallbackReasonFor(e) === 'timeout' || e instanceof SyntaxError;
 }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
@@ -553,6 +590,12 @@ async function verifyPage(
         // Rejected whatever the model says, so do not pay for it to read the page.
         timings.stockChange = 'no_model>out_of_stock';
         return { provider: 'parallel', url, title, condition: 'new', isProductPage: true, availability: 'out_of_stock' };
+    }
+
+    // A category or search page can show an in-range price, but the link would not
+    // take the user to that product. Rejected without paying for a model call.
+    if (looksLikeListingPage(url, fullText || rawText)) {
+        return { provider: 'parallel', url, title, condition: 'new', isProductPage: false };
     }
 
     const excerptText = rawText.slice(0, MAX_PAGE_CHARS);

@@ -29,6 +29,7 @@ import {
     validateOfferUrl,
     verificationFor,
     type RawOfferCandidate,
+    looksLikeListingPage,
 } from '../supabase/functions/_shared/shoppingOffers';
 import {
     withinBounds,
@@ -1183,5 +1184,28 @@ describe('shopping-search edge wiring', () => {
         const global = src.indexOf('p_bucket: GLOBAL_CEILING_BUCKET');
         expect(global).toBeGreaterThan(perUser);
         expect(global).toBeLessThan(src.indexOf('runShoppingPipeline(request'));
+    });
+});
+
+describe('looksLikeListingPage', () => {
+    const buttons = (n: number) => 'Add to basket '.repeat(n);
+    const prices = (n: number) => Array.from({ length: n }, (_, i) => `£${i + 1}.99`).join(' ');
+
+    it('catches a page of buy buttons', () => {
+        expect(looksLikeListingPage('https://www.overclockers.co.uk/merch', buttons(30))).toBe(true);
+    });
+    it('catches many prices with sort and filter controls', () => {
+        const text = `Sort by Filter Showing 1 of 40 ${prices(20)}`;
+        expect(looksLikeListingPage('https://www.kenable.co.uk/hdmi-cables', text)).toBe(true);
+    });
+    it('catches a paged URL whatever the text says', () => {
+        expect(looksLikeListingPage('https://www.trespass.com/men/jackets/page/2', 'one jacket')).toBe(true);
+    });
+    it('trusts a URL that names a product, despite related-item rails', () => {
+        const text = `Sort by Filter Showing 1 ${prices(20)} ${buttons(8)}`;
+        expect(looksLikeListingPage('https://www.gadcet.com/products/quest-kettle', text)).toBe(false);
+    });
+    it('leaves an ordinary product page alone', () => {
+        expect(looksLikeListingPage('https://box.co.uk/lenovo-basic-backpack', `£19.99 ${buttons(2)}`)).toBe(false);
     });
 });
