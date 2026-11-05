@@ -67,6 +67,8 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
     const parts = request ? constraintParts(request) : [];
 
     const rendered = [...(hasConfirmed ? offers : []), ...(hasUnconfirmed ? unconfirmed : [])];
+    // Legacy AI picks have model-typed shops and unchecked links: they never get a "Buy at" link.
+    const showLink = shopping.source === 'shopping_search';
     const showDisclosure = !!shopping.disclosure && rendered.some((o) => !!o.affiliateUrl);
 
     let body: React.ReactNode = null;
@@ -98,10 +100,10 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
         const main = hasConfirmed ? offers : unconfirmed;
         body = (
             <>
-                <OfferRow offer={main[0]} lead limitMinor={limitMinor} hideImpact={hideImpact} onPress={onOfferPress} />
+                <OfferRow offer={main[0]} lead limitMinor={limitMinor} hideImpact={hideImpact} showLink={showLink} onPress={onOfferPress} />
                 {main.length > 1 ? <Text style={styles.subHeader}>{translateUiString('Other options')}</Text> : null}
                 {main.slice(1).map((o) => (
-                    <OfferRow key={o.id} offer={o} limitMinor={limitMinor} hideImpact={hideImpact} onPress={onOfferPress} />
+                    <OfferRow key={o.id} offer={o} limitMinor={limitMinor} hideImpact={hideImpact} showLink={showLink} onPress={onOfferPress} />
                 ))}
                 {hasConfirmed && hasUnconfirmed ? (
                     <View style={styles.unconfirmed}>
@@ -113,7 +115,7 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
                             )}
                         </Text>
                         {unconfirmed.map((o) => (
-                            <OfferRow key={o.id} offer={o} hideImpact={hideImpact} onPress={onOfferPress} />
+                            <OfferRow key={o.id} offer={o} hideImpact={hideImpact} showLink={showLink} onPress={onOfferPress} />
                         ))}
                     </View>
                 ) : null}

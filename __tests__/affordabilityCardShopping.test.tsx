@@ -19,7 +19,8 @@ import { ShoppingResults } from '../components/shopping/ShoppingResults';
 import { PRODUCT_OFFERS_TRANSLATIONS, PRODUCT_OFFERS_UI_STRINGS } from '../constants/i18n/productOffersStrings';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
-import { stripIsolates } from '../lib/currencyBidi';
+import { offerLinkText } from '../components/shopping/offerText';
+import { isolateName, stripIsolates } from '../lib/currencyBidi';
 import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import type { AffordabilityResult } from '../lib/affordability';
 import type { OfferImpact, ShoppingCardOffer, ShoppingCardState } from '../lib/shoppingCardState';
@@ -119,17 +120,20 @@ describe('lead offer', () => {
         const ui = setup(state());
         const row = ui.getByRole('link');
         expect(stripIsolates(row.props.accessibilityLabel)).toBe(
-            'Sony WH-CH520 Wireless Headphones, Black, £45.99, Free delivery, In stock, Leaves £95.50 to spend until payday, Currys',
+            'Sony WH-CH520 Wireless Headphones, Black, £45.99, Free delivery, In stock, Leaves £95.50 to spend until payday, Buy at Currys',
         );
         fireEvent.press(row);
         expect(ui.onOfferPress).toHaveBeenCalledWith(expect.objectContaining({ id: 'o1' }));
     });
 
-    it('shows a visible link naming the shop, and tapping it opens that offer', () => {
-        const ui = setup(state());
-        expect(has(ui, 'Buy at Currys')).toBe(true);
-        fireEvent.press(ui.getByText('Buy at Currys'));
-        expect(ui.onOfferPress).toHaveBeenCalledWith(expect.objectContaining({ id: 'o1' }));
+    it('shows a visible link naming the shop on checked results', () => {
+        expect(has(setup(state()), 'Buy at Currys')).toBe(true);
+    });
+
+    it('legacy AI picks get no Buy or View link', () => {
+        const ui = setup(state({ source: 'legacy_product_discovery' }));
+        expect(hasMatch(ui, /^(Buy|View) at /)).toBe(false);
+        expect(stripIsolates(ui.getByRole('link').props.accessibilityLabel)).toMatch(/, Currys$/);
     });
 
     it('renders a lead plus alternatives, each tappable, in order', () => {
@@ -199,15 +203,42 @@ describe('financial impact is never a claim without a figure', () => {
         expect(text.some((t) => /Fits your budget|Leaves/.test(t))).toBe(false);
     });
 
-    it('never says "Buy" on an offer we tell them to save up for', () => {
-        const saveFirst = impactCase({ kind: 'save_first', remainingAfter: null });
-        expect(saveFirst).toContain('View at Currys');
-        expect(saveFirst).not.toContain('Buy at Currys');
-        // A "safe" label with nothing left reads as save up first, so the link follows it.
-        expect(impactCase({ kind: 'safe', remainingAfter: 0 })).toContain('View at Currys');
-        // The save-first line is hidden while the total is unconfirmed; "Buy" must stay hidden too.
-        const ui = setup(state({ offers: [offer({ totalComplete: false, deliveryMinor: null, impact: { kind: 'save_first', remainingAfter: null } })] }));
+    it('says "Buy" only beside a shown, non-warning impact line', () => {
+        expect(impactCase({ kind: 'safe', remainingAfter: 20 })).toContain('Buy at Currys');
+        expect(impactCase({ kind: 'tight', remainingAfter: 12 })).toContain('Buy at Currys');
+    });
+
+    it.each([
+        ['save first', { kind: 'save_first', remainingAfter: null }, {}],
+        ['safe with nothing left', { kind: 'safe', remainingAfter: 0 }, {}],
+        ['unknown impact', { kind: 'unknown', remainingAfter: null }, {}],
+        ['safe with no figure', { kind: 'safe', remainingAfter: null }, {}],
+        ['an unconfirmed total', { kind: 'safe', remainingAfter: 20 }, { totalComplete: false, deliveryMinor: null }],
+    ] as [string, OfferImpact, Partial<ShoppingCardOffer>][])('%s says "View", never "Buy"', (_name, impact, over) => {
+        const text = allText(setup(state({ offers: [offer({ impact, ...over })] })));
+        expect(text).toContain('View at Currys');
+        expect(text).not.toContain('Buy at Currys');
+    });
+
+    it('money that has moved says "View": the link claims nothing the row hid', () => {
+        const ui = render(<ShoppingResults shopping={state()} onOfferPress={jest.fn()} hideImpact />);
         expect(has(ui, 'View at Currys')).toBe(true);
+        expect(has(ui, 'Buy at Currys')).toBe(false);
+    });
+
+    it('both link labels resolve in every language and keep the shop name', () => {
+        for (const lang of SUPPORTED_LANGUAGE_CODES.filter((code) => code !== 'en')) {
+            setActiveTranslationLanguage(lang);
+            for (const impact of [{ kind: 'safe', text: 'x' } as const, null]) {
+                const text = stripIsolates(offerLinkText(offer(), impact));
+                expect(text).toContain('Currys');
+                expect(text).not.toMatch(/^(Buy|View) at /);
+            }
+        }
+    });
+
+    it('the shop name is bidi-isolated in the link', () => {
+        expect(offerLinkText(offer(), null)).toBe(`View at ${isolateName('Currys')}`);
     });
 
     it('a safe label with no figure says nothing', () => {
@@ -289,7 +320,7 @@ describe('delivery cost not confirmed', () => {
     it('its row label states price, delivery state, stock and retailer', () => {
         const ui = setup(state({ offers: [], unconfirmedDelivery: [unconfirmed()] }));
         expect(stripIsolates(ui.getByRole('link').props.accessibilityLabel)).toBe(
-            'Pricey shipping, £45.99, Delivery not confirmed, In stock, Currys',
+            'Pricey shipping, £45.99, Delivery not confirmed, In stock, View at Currys',
         );
     });
 

@@ -6,7 +6,7 @@
  * bidi-isolated, currency-aware figure (offer.currency, never the card's symbol).
  */
 import { currencyMinorUnitFactor, formatMoneyAnyCurrency, formatMoneyWholeAnyCurrency } from '../../constants/Currencies';
-import { formatIsolatedAmount } from '../../lib/currencyBidi';
+import { formatIsolatedAmount, isolateName } from '../../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import type { ShoppingCardOffer, OfferImpactKind } from '../../lib/shoppingCardState';
 import type { ShoppingRequestV1 } from '../../supabase/functions/_shared/shoppingContract';
@@ -145,15 +145,17 @@ export function emptyText(request: ShoppingRequestV1 | null): string {
 
 /**
  * The visible link on a row. Tapping opens the retailer's product page, where the shopper buys.
- * An offer we would tell them to save up for never says "Buy": it only offers a look.
+ * "Buy" needs a shown, computed impact that is not save-first; anything else (save first, unknown,
+ * an unconfirmed total, money that has moved) only offers a look. Takes the impact LINE, not
+ * offer.impact, so the wording can never claim more than the row does.
  */
 export function offerLinkText(offer: ShoppingCardOffer, impact: ImpactLine | null): string {
-    const saveFirst = offer.impact.kind === 'save_first' || impact?.kind === 'save_first';
-    return tpl(saveFirst ? 'View at {merchant}' : 'Buy at {merchant}', { '{merchant}': offer.merchant });
+    const canBuy = !!impact && impact.kind !== 'save_first';
+    return tpl(canBuy ? 'Buy at {merchant}' : 'View at {merchant}', { '{merchant}': isolateName(offer.merchant) });
 }
 
-/** Screen-reader label: title, price, delivery, stock, impact, merchant - every figure the row shows. */
-export function offerA11yLabel(offer: ShoppingCardOffer, impact: ImpactLine | null): string {
+/** Screen-reader label: title, price, delivery, stock, impact, then the link or merchant - everything the row shows. */
+export function offerA11yLabel(offer: ShoppingCardOffer, impact: ImpactLine | null, linkText?: string | null): string {
     return [
         offer.title,
         formatMinor(offer.itemPriceMinor, offer.currency),
@@ -163,6 +165,6 @@ export function offerA11yLabel(offer: ShoppingCardOffer, impact: ImpactLine | nu
         totalNotConfirmedText(offer),
         availabilityText(offer),
         impact?.text ?? null,
-        offer.merchant,
+        linkText ?? offer.merchant,
     ].filter((s): s is string => !!s).join(', ');
 }

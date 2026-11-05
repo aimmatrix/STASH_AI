@@ -29,23 +29,26 @@ interface OfferRowProps {
     limitMinor?: number | null;
     /** The money behind the impact line has moved: leave it out. */
     hideImpact?: boolean;
+    /** Show the "Buy at {merchant}" link. Only for checked shop-search offers, not legacy AI picks. */
+    showLink?: boolean;
     onPress: (offer: ShoppingCardOffer) => void;
 }
 
 /**
  * One product offer. The whole row is the tap target (ends in a chevron) and opens the retailer's
- * product page; the "Buy at {merchant}" line says so, so nobody has to guess the row is a link.
+ * product page. The quiet "Buy at {merchant}" link names the shop that tap goes to.
  * Nothing is truncated: title, delivery and cost qualifiers wrap for large text and translations.
  *
  * A row whose total is not fully confirmed (delivery or a fee missing) is a real, full-strength
  * result: it says what is missing beside the price and makes NO claim that depends on the missing
  * cost (no total, no limit badge, no leaves-you-X or save-first line).
  */
-export const OfferRow = ({ offer, lead, limitMinor, hideImpact, onPress }: OfferRowProps) => {
+export const OfferRow = ({ offer, lead, limitMinor, hideImpact, showLink, onPress }: OfferRowProps) => {
     // Every money claim waits for a complete total; a known delivery price alone is not enough.
     const complete = offer.totalComplete && offer.deliveryMinor !== null;
     const impact = complete && !hideImpact ? impactLine(offer) : null;
     const showLimit = complete && !!limitMinor;
+    const linkText = showLink ? offerLinkText(offer, impact) : null;
     const condition = conditionText(offer);
     const extras = [deliveryText(offer), feesText(offer), totalText(offer), totalNotConfirmedText(offer)].filter((s): s is string => !!s);
 
@@ -54,7 +57,7 @@ export const OfferRow = ({ offer, lead, limitMinor, hideImpact, onPress }: Offer
             style={[styles.row, lead && styles.rowLead]}
             onPress={() => onPress(offer)}
             accessibilityRole="link"
-            accessibilityLabel={offerA11yLabel(offer, impact)}
+            accessibilityLabel={offerA11yLabel(offer, impact, linkText)}
             accessibilityHint={fillTokens(translateUiString('Opens the product at {merchant}'), { '{merchant}': offer.merchant })}
         >
             <View style={styles.body}>
@@ -75,7 +78,7 @@ export const OfferRow = ({ offer, lead, limitMinor, hideImpact, onPress }: Offer
                     </View>
                 ) : null}
                 <Text style={styles.fresh} translate={false}>{statusLineText(offer)}</Text>
-                <Text style={styles.link} translate={false}>{offerLinkText(offer, impact)}</Text>
+                {linkText ? <Text style={styles.link} translate={false}>{linkText}</Text> : null}
             </View>
             <ChevronRight
                 color="#8B95A5"
@@ -118,6 +121,6 @@ const styles = StyleSheet.create({
     },
     limitChipText: { color: '#C7CFDB', fontSize: 11, lineHeight: 16, fontWeight: '600' },
     fresh: { color: '#8B95A5', fontSize: 11, lineHeight: 16 },
-    link: { color: '#10B981', fontSize: 13, lineHeight: 19, fontWeight: '600', marginTop: 4 },
+    link: { color: '#C7CFDB', fontSize: 13, lineHeight: 19, textDecorationLine: 'underline', marginTop: 4 },
     chevronRtl: { transform: [{ scaleX: -1 }] },
 });
