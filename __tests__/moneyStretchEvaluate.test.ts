@@ -345,6 +345,27 @@ describe('analytics properties carry no money, merchant or category', () => {
 });
 
 describe('the sheet agrees with the hero when goals hold money back', () => {
+    it('offers no plan and reports no gap when goals take all the spare money', () => {
+        const all = evaluateMoneyStretch({ ...base, goalHoldPerDay: 10 });
+        expect(all.cashRisk).toEqual({ kind: 'unknown', reason: 'goals_hold_all' });
+        expect(buildOfferSheetModel(all)).toBeNull();
+    });
+
+    it('offers no plan when goals use up the whole budget ceiling, even with cash to spare', () => {
+        const all = evaluateMoneyStretch({ ...base, cash: 2000, dailyCeiling: 10, goalHoldPerDay: 10 });
+        expect(all.cashRisk).toEqual({ kind: 'unknown', reason: 'goals_hold_all' });
+    });
+
+    it('treats a ceiling under a penny the way the preview does: as nothing left', () => {
+        const all = evaluateMoneyStretch({ ...base, cash: 2000, dailyCeiling: 10, goalHoldPerDay: 9.994 });
+        expect(all.cashRisk).toEqual({ kind: 'unknown', reason: 'goals_hold_all' });
+    });
+
+    it('still reports a real bills shortfall when there is a goal too', () => {
+        const short = evaluateMoneyStretch({ ...base, cash: 30, keptAside: 0, goalHoldPerDay: 10 });
+        expect(short.cashRisk).toMatchObject({ kind: 'shortfall', gap: 30 });
+    });
+
     it('takes the goal hold off the daily figure and shows it, and it cannot cause a shortfall', () => {
         const preview = buildStretchPreview({
             cash: 1070.63, billsBeforeEnd: 541.47, keptAside: 0, goalHold: 4.41 * 23,

@@ -69,6 +69,12 @@ export interface DashboardModalBlockingState {
      * OPTIONAL for the same back-compat reason as the flags above.
      */
     termsNoticeVisible?: boolean;
+    /**
+     * The Money Stretch "Make it last" sheet is open (components/moneyStretch/MakeItLastSheet).
+     * OPTIONAL for the same back-compat reason as the flags above. Without it the notification
+     * pre-prompt could open on top of the offer (device test, 5 Nov 2026).
+     */
+    moneyStretchSheetVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -91,7 +97,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.planDateSheetVisible === true ||
         state.scanGiftVisible === true ||
         state.softUpdateVisible === true ||
-        state.termsNoticeVisible === true
+        state.termsNoticeVisible === true ||
+        state.moneyStretchSheetVisible === true
     );
 }
 

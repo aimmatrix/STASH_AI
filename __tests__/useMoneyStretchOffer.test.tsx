@@ -309,6 +309,26 @@ describe('accept: salaried (a Runway)', () => {
         expect(result.current.sheet).toBeNull();
     });
 
+    it('a salaried plan leaves the goal money out, so the sheet, the button and the Runway agree', async () => {
+        const base = makeData();
+        const held = makeData({ moneyStretch: { ...base.moneyStretch, goalHoldPerDay: 5 } as DashboardData['moneyStretch'] });
+        const { result } = mount(held);
+        await settle();
+        const model = result.current.sheet?.model;
+        expect(model).toMatchObject({ kind: 'plan', goalHold: 70, spendable: 70, perDay: 5 });
+        await act(async () => { result.current.accept(); await jest.advanceTimersByTimeAsync(10); });
+        expect(mockCreateRunway).toHaveBeenCalledWith(expect.objectContaining({ amount: 130 })); // £5 x 14 + £60 of bills
+    });
+
+    it('offers nothing when goals take all the spare money: no £0 plan, no made-up shortfall', async () => {
+        const base = makeData();
+        const held = makeData({ moneyStretch: { ...base.moneyStretch, goalHoldPerDay: 10 } as DashboardData['moneyStretch'] });
+        const { result } = mount(held);
+        await settle();
+        expect(result.current.sheet).toBeNull();
+        expect(result.current.row).toBeNull();
+    });
+
     it('re-reads first: changed numbers are shown, never committed silently', async () => {
         const changed = makeData({ cash: 260, computedAt: 2000 });
         const { result } = mount(makeData(), { readLatest: jest.fn(async () => changed) });
@@ -513,6 +533,71 @@ describe('robustness', () => {
     });
 });
 
+describe('accept: the numbers moved before Start', () => {
+    it('ignores a refresh that started before the tap, and shows the date that moved', async () => {
+        const base = makeData();
+        const withDate = (computedAt: number, nextMoneyDate: string) =>
+            makeData({ computedAt, moneyStretch: { ...base.moneyStretch, nextMoneyDate } as DashboardData['moneyStretch'] });
+        const { result, rerender, args } = mount(base, { readLatest: undefined });
+        await settle();
+        expect(result.current.sheet?.planDate).toBe('2026-11-18');
+        const tappedAt = Date.now();
+
+        await act(async () => { result.current.accept(); await jest.advanceTimersByTimeAsync(10); });
+        // Publishes after the tap and is newer than what the sheet holds, but it read the database before the tap.
+        rerender({ ...args, readLatest: undefined, data: withDate(tappedAt - 500, '2026-11-19') });
+        await act(async () => { await jest.advanceTimersByTimeAsync(200); });
+        expect(result.current.sheet?.accepting).toBe(true);
+        expect(mockCreateRunway).not.toHaveBeenCalled();
+
+        rerender({ ...args, readLatest: undefined, data: withDate(tappedAt + 100, '2026-11-21') });
+        await act(async () => { await jest.advanceTimersByTimeAsync(200); });
+        expect(result.current.sheet?.notice).toBe('changed');
+        expect(result.current.sheet?.planDate).toBe('2026-11-20');
+        expect(mockCreateRunway).not.toHaveBeenCalled();
+
+        // Turning down the revised plan rests the NEW period, not the one that moved away.
+        await act(async () => { result.current.notNow(); await jest.advanceTimersByTimeAsync(10); });
+        const dismissed = (await loadOfferHistory('u1'))?.find((r) => r.type === 'dismissed');
+        expect(dismissed?.periodKey).toBe('cash:2026-11-21');
+    });
+
+    it('names a salaried plan by the Runway\'s last day, so the sheet and the hero agree', async () => {
+        const { result } = mount(makeData());
+        await settle();
+        expect(result.current.sheet?.planDate).toBe('2026-11-18');
+    });
+
+    it('says so when the fresh numbers no longer need a plan, and creates nothing', async () => {
+        const better = makeData({ cash: 2000, computedAt: 2000 });
+        const { result } = mount(makeData(), { readLatest: jest.fn(async () => better) });
+        await settle();
+        await act(async () => { result.current.accept(); await jest.advanceTimersByTimeAsync(10); });
+        expect(result.current.sheet?.outcome).toBe('on_track');
+        expect(mockCreateRunway).not.toHaveBeenCalled();
+    });
+
+    it('shows the shortfall when the bills stopped being covered, never "on track"', async () => {
+        const worse = makeData({ cash: 30, computedAt: 2000 });
+        const { result } = mount(makeData(), { readLatest: jest.fn(async () => worse) });
+        await settle();
+        await act(async () => { result.current.accept(); await jest.advanceTimersByTimeAsync(10); });
+        expect(result.current.sheet?.model.kind).toBe('shortfall');
+        expect(result.current.sheet?.notice).toBe('changed');
+        expect(result.current.sheet?.outcome).toBeNull();
+        expect(mockCreateRunway).not.toHaveBeenCalled();
+    });
+
+    it('asks to try again when the cash can no longer be read', async () => {
+        const unread = makeData({ cash: null, computedAt: 2000 });
+        const { result } = mount(makeData(), { readLatest: jest.fn(async () => unread) });
+        await settle();
+        await act(async () => { result.current.accept(); await jest.advanceTimersByTimeAsync(10); });
+        expect(result.current.sheet?.notice).toBe('unverified');
+        expect(result.current.sheet?.outcome).toBeNull();
+    });
+});
+
 describe('accept: stretch-mode users', () => {
     it('only records acceptance (the hero already counts down to next_payday); no runway is created', async () => {
         const stretch = makeData({ isStretchMode: true, stretchEndDate: '2026-11-19' });
@@ -521,9 +606,21 @@ describe('accept: stretch-mode users', () => {
         expect(result.current.sheet).not.toBeNull();
         await act(async () => { result.current.accept(); await jest.advanceTimersByTimeAsync(10); });
         expect(mockCreateRunway).not.toHaveBeenCalled();
-        expect(result.current.sheet).toBeNull();
+        // Home looks the same as before, so the sheet confirms it and stays until read.
+        expect(result.current.sheet?.outcome).toBe('plan_on');
         expect((await loadOfferHistory('u1'))?.some((r) => r.type === 'accepted')).toBe(true);
         expect(events('stretch_period_started')[0]).toMatchObject({ source: 'stretch_mode' });
+        await act(async () => { result.current.notNow(); await jest.advanceTimersByTimeAsync(10); });
+        expect(result.current.sheet).toBeNull();
+        // "Got it" is not turning the offer down.
+        expect((await loadOfferHistory('u1'))?.some((r) => r.type === 'dismissed')).toBe(false);
+        expect(events('stretch_offer_dismissed')).toHaveLength(0);
+    });
+
+    it('names the plan by the day the money lands, like the stretch hero', async () => {
+        const { result } = mount(makeData({ isStretchMode: true, stretchEndDate: '2026-11-19' }));
+        await settle();
+        expect(result.current.sheet?.planDate).toBe('2026-11-19');
     });
 
     it('if the date lapsed before accept, it opens the date chooser instead', async () => {

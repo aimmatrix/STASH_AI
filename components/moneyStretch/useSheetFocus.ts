@@ -5,7 +5,8 @@
 import { useEffect, useRef } from 'react';
 import { AccessibilityInfo, findNodeHandle, type Text as RNText } from 'react-native';
 
-export function useFocusOnMount(): React.RefObject<RNText | null> {
+/** `focusKey`: change it when the sheet swaps its content, so focus lands on the new title too. */
+export function useFocusOnMount(focusKey?: unknown): React.RefObject<RNText | null> {
     const ref = useRef<RNText | null>(null);
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -13,6 +14,6 @@ export function useFocusOnMount(): React.RefObject<RNText | null> {
             if (node) AccessibilityInfo.setAccessibilityFocus(node);
         }, 150);
         return () => clearTimeout(timer);
-    }, []);
+    }, [focusKey]);
     return ref;
 }
