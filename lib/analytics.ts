@@ -1553,6 +1553,18 @@ export const Analytics = {
     track('goal_plan_revised', p),
   goalPlanCleared: () =>
     track('goal_plan_cleared', {}),
+  /** The plan offer on a goal with no plan. `later` also covers dismissing the sheet. */
+  goalPlanProposal: (p: { outcome: 'shown' | 'later' }) =>
+    track('goal_plan_proposal', p),
+  /** The per-plan phone reminder switch, as saved. */
+  goalReminderToggled: (p: { on: boolean; is_new_plan: boolean }) =>
+    track('goal_reminder_toggled', p),
+  /** A tapped saving reminder, once the goal was re-read. */
+  goalReminderOpened: (p: { outcome: string; is_shared: boolean }) =>
+    track('goal_reminder_opened', p),
+  /** A saving that did not land. The cause only: no amounts, no goal details. */
+  goalSavingNotRecorded: (p: { status: 'refused' | 'uncertain'; cause: string }) =>
+    track('goal_saving_not_recorded', p),
   goalPlanSnoozed: (p: { state: string }) =>
     track('goal_plan_snoozed', p),
   /** A contribution confirmed from a coach state. `occasion` separates the first from a later one. */

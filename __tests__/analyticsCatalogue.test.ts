@@ -289,6 +289,10 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     // "How did you hear about Stash?" at the account step or on the first-use card (self-reported).
     acquisition_source_answered: { source: 'R enum', placement: 'O enum' },
     // Purchase funnel (lib/purchaseFunnel.ts, 2 Nov 2026): no price, currency or receipt.
+    goal_plan_proposal: { outcome: 'R enum' },
+    goal_reminder_toggled: { on: 'R bool', is_new_plan: 'R bool' },
+    goal_reminder_opened: { outcome: 'R enum', is_shared: 'R bool' },
+    goal_saving_not_recorded: { status: 'R enum', cause: 'R enum' },
     paywall_plan_selected: { surface: 'R enum', trigger: 'O code 48', offering: 'O code 48', arm: 'O code 48', plan: 'O enum', product_id: 'O code 100', has_trial: 'O bool', paid_intro: 'O bool' },
     purchase_started: { surface: 'R enum', trigger: 'O code 48', offering: 'O code 48', arm: 'O code 48', plan: 'O enum', product_id: 'O code 100', has_trial: 'O bool', paid_intro: 'O bool' },
     purchase_cancelled: { surface: 'R enum', trigger: 'O code 48', offering: 'O code 48', arm: 'O code 48', plan: 'O enum', product_id: 'O code 100', has_trial: 'O bool', paid_intro: 'O bool' },
@@ -439,6 +443,10 @@ describe('(a) catalogue integrity', () => {
             'feedback_prompt_answered',
             'feedback_prompt_dismissed',
             'acquisition_source_answered',
+            'goal_plan_proposal',
+            'goal_reminder_toggled',
+            'goal_reminder_opened',
+            'goal_saving_not_recorded',
             'paywall_plan_selected',
             'purchase_started',
             'purchase_cancelled',

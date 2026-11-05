@@ -20,7 +20,7 @@
 import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { dayKeyFromNumber, dayNumberFromKey } from '../../utils/calendarDays';
 import { fillTokens, translateUiString } from '../i18n/translationStore';
-import { pickedDateLabel } from '../planCopy';
+import { pickedDateLabel, pickedDateWithYearLabel } from '../planCopy';
 import {
     affordableContributionMinor,
     planFits,
@@ -167,7 +167,8 @@ const t = translateUiString;
 
 /** "Fri 24 Oct" in the app's language (lib/planCopy). */
 export function defaultFormatDay(key: string): string {
-    return pickedDateLabel(key);
+    // A finish can be years away; "Thu 28 Dec" alone reads as next month.
+    return key.startsWith(String(new Date().getFullYear())) ? pickedDateLabel(key) : pickedDateWithYearLabel(key);
 }
 
 function money(minor: number, currency: string): string {
@@ -503,7 +504,7 @@ export function deriveCoachView(input: CoachInput): CoachView {
 }
 
 /** One line for the compact goal list card, or null when there is nothing worth saying. */
-export function planSummaryLine(plan: GoalPlan | null, goal: CoachGoal, todayKey: string, formatDay: (key: string) => string = defaultFormatDay): string | null {
+export function planSummaryLine(plan: GoalPlan | null, goal: CoachGoal, todayKey: string, formatDay: (key: string) => string = defaultFormatDay, recordedToday = false): string | null {
     if (!plan) return null;
     if (goal.target_amount > 0 && goal.current_amount >= goal.target_amount) return null;
     const cur = goal.currency;
@@ -512,9 +513,13 @@ export function planSummaryLine(plan: GoalPlan | null, goal: CoachGoal, todayKey
     // Same rule as the goal screen: a snoozed date is skipped, not "next".
     const today = dayNumberFromKey(todayKey);
     const snoozedThrough = plan.snoozedUntil != null ? dayNumberFromKey(plan.snoozedUntil) : null;
-    const fromKey = today != null && snoozedThrough != null && snoozedThrough >= today
-        ? dayKeyFromNumber(snoozedThrough + 1)
-        : todayKey;
+    // And a day that already has its saving is done, so "next" is the date after it.
+    let fromKey = todayKey;
+    if (today != null) {
+        let from = recordedToday ? today + 1 : today;
+        if (snoozedThrough != null && snoozedThrough >= today) from = Math.max(from, snoozedThrough + 1);
+        fromKey = dayKeyFromNumber(from);
+    }
     const next = nextDueOnOrAfter(plan.firstDueDate, plan.cadence, fromKey);
     return next ? `${base} · ${fillTokens(t('next {date}'), { '{date}': formatDay(next) })}` : base;
 }

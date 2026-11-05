@@ -25,6 +25,12 @@ export interface GoalPlan {
     constraintNote: string | null;
     /** 'in_app' shows the plan's due state on the goal; 'off' keeps it quiet. */
     reminders: 'in_app' | 'off';
+    /**
+     * Phone-reminder preference (goal_plans.push_reminders), written only by the
+     * set_goal_plan_push_reminders RPC. null/undefined = not read (column not
+     * deployed yet), which counts as on, the column default.
+     */
+    pushReminders?: boolean | null;
     /** Reminders hidden until this day. Never changes money or reservations. */
     snoozedUntil: string | null;
     revision: number;

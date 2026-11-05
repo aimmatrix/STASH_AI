@@ -109,6 +109,11 @@ export function pickedDateLabel(dateKey: string): string {
     return formatKey(dateKey, { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
+/** "Fri 24 Oct 2028": the same chip for a day that isn't this year. */
+export function pickedDateWithYearLabel(dateKey: string): string {
+    return formatKey(dateKey, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 /**
  * The {day} of "Saving for {day}": the weekday ("Fri") when the day is within the
  * coming week, where a weekday is unambiguous, and the date ("7 Nov") beyond it.

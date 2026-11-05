@@ -113,12 +113,14 @@ describe('migration safety', () => {
         expect(code).toMatch(/kind <> 'no_spend' AND no_spend_date IS NULL AND scope IS NULL/);
     });
 
-    it('is the only migration that creates the table, and sorts after every existing migration', () => {
+    it('is the only migration that creates the table, and sorts after every migration it was written against', () => {
         const all = readdirSync(join(root, 'supabase/migrations'));
         const creators = all.filter(f => /CREATE TABLE[^;]*catchup_checkins/i.test(readFileSync(join(root, 'supabase/migrations', f), 'utf8')));
         expect(creators).toEqual([MIGRATION_NAME]);
+        // Later migrations are fine; "newest forever" would fail on the next one anyone adds.
         const stamps = all.map(f => f.slice(0, 14)).filter(s => /^\d{14}$/.test(s)).sort();
-        expect(stamps[stamps.length - 1]).toBe(MIGRATION_NAME.slice(0, 14));
+        const own = stamps.indexOf(MIGRATION_NAME.slice(0, 14));
+        expect(stamps[own - 1]).toBe('20261103120000');
     });
 });
 

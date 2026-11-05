@@ -59,9 +59,10 @@ jest.mock('@gorhom/bottom-sheet', () => {
     const { View } = jest.requireActual('react-native');
     const BottomSheet = React.forwardRef((props: { children?: React.ReactNode }, ref: React.Ref<unknown>) => {
         React.useImperativeHandle(ref, () => ({ expand: mockExpand, close: jest.fn() }));
-        return React.createElement(View, null, props.children);
+        const footer = (props as { footerComponent?: (p: object) => React.ReactNode }).footerComponent;
+        return React.createElement(View, null, props.children, footer ? footer({}) : null);
     });
-    return { __esModule: true, default: BottomSheet, BottomSheetScrollView: View, BottomSheetTextInput: View };
+    return { __esModule: true, default: BottomSheet, BottomSheetFooter: View, BottomSheetScrollView: View, BottomSheetTextInput: View };
 });
 jest.mock('../components/BottomSheetTextInput', () => ({ BottomSheetTextInput: () => null }));
 jest.mock('../components/animations/GoalReachedCelebration', () => ({ GoalReachedCelebration: () => null }));
@@ -163,17 +164,31 @@ describe('the add-savings sheet', () => {
 });
 
 describe('the goal screen\'s save panel', () => {
-    // app/(tabs)/goals/[id].tsx is a 2,500-line screen that does not render in isolation; its one
-    // entry point is guarded here by position, the way the access matrix guards its other doors.
-    it('asks for access in openAddSavings, before the panel and its request id are touched', () => {
+    // app/(tabs)/goals/[id].tsx is a 2,500-line screen that does not render in isolation. Its
+    // personal save panel IS the shared add-savings sheet now (one review for every entry point),
+    // so the gate lives in the sheet's open(); the screen only has to open that sheet.
+    const read = (rel: string) => {
         const fs = jest.requireActual('fs') as typeof import('fs');
         const path = jest.requireActual('path') as typeof import('path');
-        const source = fs.readFileSync(path.join(__dirname, '..', 'app/(tabs)/goals/[id].tsx'), 'utf8');
+        return fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+    };
+
+    it('opens the shared sheet instead of keeping its own save panel', () => {
+        const source = read('app/(tabs)/goals/[id].tsx');
         const body = source.slice(source.indexOf('const openAddSavings = useCallback('));
+        expect(body.slice(0, 600)).toContain('addSheetRef.current?.open(');
+        expect(source).toContain('<AddSavingsBottomSheet');
+        expect(source).not.toContain("rpc('add_personal_goal_savings'");
+        expect(source).not.toContain('saveToGoal(');
+    });
+
+    it('the sheet asks for access in open(), before anything is minted or expanded', () => {
+        const source = read('components/AddSavingsBottomSheet.tsx');
+        const body = source.slice(source.indexOf('const openFor = ('));
         const gate = body.indexOf("if (accessBlocks('coreWrite'))");
         expect(gate).toBeGreaterThan(0);
         expect(body.slice(gate, gate + 120)).toContain("openAccessFor('goal_contribution')");
-        expect(gate).toBeLessThan(body.indexOf('saveRequestIdRef.current = coach.newRequestId()'));
-        expect(gate).toBeLessThan(body.indexOf('addSheetRef.current?.expand()'));
+        expect(gate).toBeLessThan(body.indexOf('keeperRef.current.reset()'));
+        expect(gate).toBeLessThan(body.indexOf('bottomSheetRef.current?.expand()'));
     });
 });

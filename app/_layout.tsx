@@ -17,6 +17,7 @@ import { UsernamePromptHost } from '../components/UsernamePromptHost';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
+import { GOAL_SAVING_REMINDER_TYPE, goalSavingReminderPath, goalSavingReminderRoute } from '../lib/goalPlanReminders';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { PENDING_SPLIT_INVITE_KEY } from './join-split/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
@@ -202,6 +203,9 @@ type NotificationData =
   | { type: 'promo_expiry'; phase: 't3' | 't1' }
   | { type: 'personality_drift'; drift_id: string; aspect: string }
   | { type: 'atlas_checkin'; checkin_id: string; target?: string }
+  // Bundled "time to record your savings" push from goal-saving-reminders. goalIds is a
+  // hint only (lib/goalPlanReminders decides: one id opens that goal, several open the list).
+  | { type: 'goal_saving_reminder'; goalIds?: string[]; periodKey?: string }
   // Family was retired on 28 Oct 2026. Pushes still queued by the server
   // functions (until they are deleted) open Home instead of a dead route.
   | { type: 'family_monitor' | 'family_link' | 'family_chore'; link_id?: string; chore_id?: string; event?: string };
@@ -428,6 +432,17 @@ function handleTypedNotificationTap(data: unknown): Promise<string> | void {
   if (data.type === 'app_update') {
     // App Store on iOS, Play Store on Android (the push was iOS-only until the Android wall).
     void openStoreListing();
+    return;
+  }
+  if (data.type === GOAL_SAVING_REMINDER_TYPE) {
+    // One goal due: open it with record=1 (its review sheet). Several, or a stale
+    // payload: the goals list. A tap only opens a screen and never records money.
+    const route = goalSavingReminderRoute(data);
+    try {
+      router.push(route as Href);
+    } catch {
+      try { Linking.openURL(`stashai://${goalSavingReminderPath(route)}`).catch(() => {}); } catch {}
+    }
     return;
   }
   if (data.type === 'goal_chat_message' && typeof (data as { goal_id?: unknown }).goal_id === 'string') {

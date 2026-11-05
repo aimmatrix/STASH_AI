@@ -18,6 +18,7 @@ import {
 } from '../lib/goalPriority';
 import { coerceGoalKind, type GoalKind } from '../lib/goalEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { createSavingDraftKeeper, recordPersonalGoalSaving, type SavingDraftKeeper } from '../lib/goalSaving';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
@@ -114,6 +115,8 @@ function useGoalsStore(enabled: boolean) {
     const [loadFailed, setLoadFailed] = useState(false);
     // Single-flight coordination — see fetchGoals below.
     const goalsInFlightRef = useRef<Promise<void> | null>(null);
+    // One draft per goal, so a retry after a lost answer repeats the same request.
+    const savingKeepersRef = useRef(new Map<string, SavingDraftKeeper>());
     const goalsRerunRef = useRef(false);
     const goalsUserRefreshRef = useRef(false);
     const [currencySymbol, setCurrencySymbol] = useState(IS_DEMO ? '£' : '$');
@@ -396,6 +399,31 @@ function useGoalsStore(enabled: boolean) {
                 return alertFailure('Please enter a valid amount.');
             }
 
+            // A personal goal is recorded by lib/goalSaving, the one place that does it for
+            // every entry point (request id, balance guard, FX, after-effects). Shared goals
+            // keep the flow below, unchanged.
+            const { data: kind } = await supabase
+                .from('goals')
+                .select('id, user_id, is_shared')
+                .eq('id', goalId)
+                .maybeSingle();
+            if (kind && !kind.is_shared && kind.user_id === user.id) {
+                let keeper = savingKeepersRef.current.get(goalId);
+                if (!keeper) {
+                    keeper = createSavingDraftKeeper();
+                    savingKeepersRef.current.set(goalId, keeper);
+                }
+                const res = await recordPersonalGoalSaving({
+                    goalId,
+                    amount,
+                    keeper,
+                    analytics: { source: 'quick_add', priority: goalsRef.current.find((g) => g.id === goalId)?.priority },
+                });
+                if (res.status !== 'ok') return alertFailure(res.message);
+                await fetchGoals('background');
+                return true;
+            }
+
             const [{ data: goal, error: fetchError }, { data: profile, error: profileError }] = await Promise.all([
                 supabase
                     .from('goals')
@@ -458,21 +486,6 @@ function useGoalsStore(enabled: boolean) {
                 if (rpcError || !data?.success) {
                     console.error('Error adding shared goal contribution:', rpcError || data);
                     return alertFailure(data?.message || 'Could not add contribution.');
-                }
-
-                newTotal = Number(data?.new_total) || newTotal;
-            } else if (goal.user_id === user.id) {
-                const { data, error: rpcError } = await supabase.rpc('add_personal_goal_savings', {
-                    p_goal_id: goal.id,
-                    // M2: the RPC increments current_amount by p_amount, so it
-                    // must be the GOAL-currency amount (goalAmount), not the raw
-                    // entry-currency figure.
-                    p_amount: goalAmount,
-                });
-
-                if (rpcError || !data?.success) {
-                    console.error('Error adding personal goal savings:', rpcError || data);
-                    return alertFailure(data?.message || 'Could not add savings.');
                 }
 
                 newTotal = Number(data?.new_total) || newTotal;

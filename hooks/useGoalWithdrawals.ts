@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { accessRefusalSource } from '../lib/access/accessGateRegistry';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { Analytics } from '../lib/analytics';
 import { convertAmount } from '../lib/exchangeRates';
+import { createSavingDraftKeeper, recordPersonalGoalSaving, type SavingDraftKeeper } from '../lib/goalSaving';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { enqueue as enqueueOfflineTransaction } from '../lib/offlineQueue';
 import { computeSharedRefundCredit } from '../lib/sharedGoalWithdraw';
@@ -175,6 +176,9 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
     /** True when the last contributions read FAILED — not the same as "none yet". */
     const [contributionsError, setContributionsError] = useState(false);
 
+    // One keeper per chat card (request id), alive across that card's retries.
+    const savingKeepersRef = useRef(new Map<string, SavingDraftKeeper>());
+
     const fetchContributions = useCallback(async () => {
         if (!goalId) {
             setContributions([]);
@@ -326,45 +330,27 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 };
             }
 
-            // Idempotent path (goal coach review sheet): ONE transaction records
-            // the contribution, debits the wallet and writes the audit row, keyed
-            // by the request id the sheet minted when it opened. A retry after a
-            // lost response returns the stored contribution and changes nothing.
-            // Falls through to the legacy calls when the RPC is not deployed, or
-            // when the profile has no currency (the RPC would refuse it).
+            // The chat card's path: the same one write, balance guard and after-effects as every
+            // other entry point (lib/goalSaving), keyed by the id derived from that card. A retry
+            // after a lost response reuses the keeper, so it repeats exactly what was first sent.
+            // Without a request id, or when the profile has no currency (the RPC would refuse
+            // it), this falls through to the legacy calls.
             if (opts.requestId && conv.profileCurrencySet) {
-                const rate = conv.goalCurrency === conv.profileCurrency ? 1 : conv.goalAmount / amount;
-                const { data: rec, error: recErr } = await supabase.rpc('record_personal_goal_saving', {
-                    p_goal_id: goalIdArg,
-                    p_goal_amount: conv.goalAmount,
-                    p_source_amount: amount,
-                    p_source_currency: conv.profileCurrency,
-                    p_exchange_rate: rate,
-                    p_request_id: opts.requestId,
-                });
-                const missingRpc = recErr && (recErr.code === 'PGRST202' || recErr.code === '42883');
-                if (!missingRpc) {
-                    if (recErr || !rec?.success) {
-                        console.error('[goal-withdraw-failed] record_personal_goal_saving', recErr || rec);
-                        return {
-                            success: false,
-                            error: rec?.error || recErr?.message || 'rpc_failed',
-                            message: rec?.message,
-                        };
-                    }
-                    emitDashboardInvalidate('goal-save');
-                    await fetchContributions();
-                    if (!rec.duplicate) {
-                        Analytics.goalSavingsAdded({ is_shared: false, source: 'custom', amount_bucket: amountBucket(amount) });
-                    }
-                    return {
-                        success: true,
-                        new_total: Number(rec.new_total) || 0,
-                        recorded_amount: Number(rec.recorded_amount) || conv.goalAmount,
-                        duplicate: !!rec.duplicate,
-                        contribution_id: typeof rec.contribution_id === 'string' ? rec.contribution_id : undefined,
-                    };
-                }
+                const requestId = opts.requestId;
+                const keeper = savingKeepersRef.current.get(requestId) ?? createSavingDraftKeeper(() => requestId);
+                savingKeepersRef.current.set(requestId, keeper);
+                const saved = await recordPersonalGoalSaving({ goalId: goalIdArg, amount, keeper, analytics: { source: 'custom' } });
+                if (saved.status === 'uncertain') return { success: false, error: 'uncertain', message: saved.message };
+                savingKeepersRef.current.delete(requestId);
+                if (saved.status === 'refused') return { success: false, error: saved.reason, message: saved.message };
+                await fetchContributions();
+                return {
+                    success: true,
+                    new_total: saved.newTotal,
+                    recorded_amount: saved.recordedAmount,
+                    duplicate: saved.duplicate,
+                    contribution_id: saved.contributionId,
+                };
             }
 
             const { data, error } = await supabase.rpc('add_personal_goal_savings', {
