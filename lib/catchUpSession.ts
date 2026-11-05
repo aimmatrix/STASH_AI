@@ -34,6 +34,8 @@ export interface CatchUpOutcome {
     factFailed: boolean;
     /** The committed transaction of a single manual save, so the sheet's Undo can take it back. */
     txnId: string | null;
+    /** A scan batch the sheet's Undo can take back: its rows' external_ids (all on the server). */
+    txnExternalIds?: string[] | null;
     /** The date a no-spend declaration named ('YYYY-MM-DD'); null otherwise. */
     noSpendDate: string | null;
     at: number;

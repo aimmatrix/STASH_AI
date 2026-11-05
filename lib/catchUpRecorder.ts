@@ -154,6 +154,7 @@ async function handleEvent(event: CatchUpFlowEvent, api: RecorderApi): Promise<v
             factSynced: result.ok && result.synced,
             factFailed: !result.ok,
             txnId: event.txnId,
+            txnExternalIds: event.undoExternalIds && event.undoExternalIds.length > 0 ? event.undoExternalIds : null,
             noSpendDate: null,
             at: now,
         };

@@ -10,6 +10,8 @@
 // counts, local day keys and ids only: never amounts, merchants or free text.
 // Listeners never throw into the saving flow.
 
+import { txnExternalIdForLocalId } from './txnIdempotency';
+
 export type CatchUpFlowEvent =
     | {
         type: 'expenses_saved';
@@ -33,6 +35,11 @@ export type CatchUpFlowEvent =
         txnId: string | null;
         /** transactions.external_id of a single manual save (links the fact to its expense); null for a batch. */
         linkedOperationId: string | null;
+        /**
+         * A scan batch whose every row reached the server in this visit: the rows' external_ids, so the sheet's
+         * Undo can take the whole batch back (lib/catchUpBatchUndo.ts). Absent/null = no batch Undo is offered.
+         */
+        undoExternalIds?: string[] | null;
     }
     | {
         type: 'reviewed_up_to_date';
@@ -44,6 +51,37 @@ export type CatchUpFlowEvent =
         type: 'expense_undone';
         txnId: string;
     };
+
+/** A scan holds at most a few dozen rows; past this the sheet does not offer a batch Undo. */
+export const MAX_BATCH_UNDO_ROWS = 60;
+
+/** One scan batch's rows that reached the server, by idempotency key. `unsure` = some row did not (queued/refused). */
+export interface BatchUndoTracker {
+    keys: Set<string>;
+    unsure: boolean;
+}
+
+/**
+ * Fold one save try of a scan batch into its tracker and return the keys the sheet's Undo may take back, or null when
+ * the batch cannot be undone as one (a row is on this phone's queue or was refused, a row has no stable key, too many).
+ * Keys are exactly what applyScannedTransactions sends as transactions.external_id ('local:<opKey>'). Pure.
+ */
+export function noteBatchSaveForUndo(
+    tracker: BatchUndoTracker,
+    applied: { queued: number; rejected: number; failed: number },
+    rows: readonly { id: string; opKey?: string }[],
+    handled: ReadonlySet<string>,
+): string[] | null {
+    if (applied.queued > 0 || applied.rejected > 0 || applied.failed > 0) tracker.unsure = true;
+    for (const row of rows) {
+        if (!handled.has(row.id)) continue;
+        if (row.opKey) tracker.keys.add(txnExternalIdForLocalId(row.opKey));
+        else tracker.unsure = true;
+    }
+    return !tracker.unsure && tracker.keys.size > 0 && tracker.keys.size <= MAX_BATCH_UNDO_ROWS
+        ? Array.from(tracker.keys)
+        : null;
+}
 
 type Listener = (event: CatchUpFlowEvent) => void;
 

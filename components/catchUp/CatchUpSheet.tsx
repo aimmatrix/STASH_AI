@@ -29,9 +29,11 @@ import {
     type CatchUpActionId,
     type CatchUpSheetView,
 } from '../../lib/catchUpJourney';
+import { undoScanBatchRows } from '../../lib/catchUpBatchUndo';
 import {
     beginCatchUpMethod,
     closeCatchUpSession,
+    patchCatchUpOutcome,
     setCatchUpOutcome,
     startNextRound,
     type CatchUpMethod,
@@ -75,6 +77,9 @@ export function CatchUpSheet(props: CatchUpSheetProps) {
     if (!isCatchUpPilotEnabled()) return null;
     return <Sheet {...props} />;
 }
+
+/** The same words the logged toast uses when its Undo fails (already translated). */
+const BATCH_UNDO_FAILED = 'Could not undo that. Open Activity to remove it.';
 
 const METHOD_FOR: Partial<Record<CatchUpActionId, CatchUpMethod>> = {
     scan: 'scan',
@@ -195,6 +200,19 @@ function Sheet({ rows, scanAccess, reminderAllowed, summary, onTypeSpend, onUpda
         if (!status || !userId || !outcome || undoing) return;
         setUndoing(true);
         try {
+            // A scan batch: its rows go first, each through the existing delete (balance reversed per row). The
+            // check-in is taken back only once every row is gone; a retry finds just the rows still there.
+            const batch = outcome.txnExternalIds ?? null;
+            if (batch && batch.length > 0) {
+                const rowsUndone = await undoScanBatchRows(userId, batch);
+                if (!rowsUndone.ok) {
+                    if (rowsUndone.removed > 0) {
+                        patchCatchUpOutcome(userId, { txnExternalIds: rowsUndone.remaining, savedRows: rowsUndone.remaining.length });
+                    }
+                    Alert.alert(translateUiString(BATCH_UNDO_FAILED));
+                    return;
+                }
+            }
             const result = await status.undoCatchUp(outcome.operationId);
             if (result.ok) {
                 trackCatchUpUndo({ operationId: outcome.operationId, kind: outcome.kind });

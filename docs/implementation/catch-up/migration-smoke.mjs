@@ -9,7 +9,7 @@
 // auth.uid(), applies the file, then proves RLS, column grants, CHECKs and the
 // monotone-state trigger by acting as each role. Last run: 25 passed, 0 failed.
 // Touches nothing outside its own in-memory database.
-import { PGlite } from '@electric-sql/pglite';
+const { PGlite } = await import(process.env.PGLITE_MODULE || '@electric-sql/pglite');
 import { readFileSync } from 'node:fs';
 const sql = readFileSync(process.argv[2], 'utf8');
 const db = new PGlite();

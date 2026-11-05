@@ -208,7 +208,7 @@ export function deriveSheetView(input: CatchUpSheetInputs): CatchUpSheetView {
             };
         }
         const secondary: CatchUpActionId[] = [];
-        if (outcome.txnId !== null || outcome.kind === 'no_spend') secondary.push('undo');
+        if (outcome.txnId !== null || outcome.kind === 'no_spend' || (outcome.txnExternalIds?.length ?? 0) > 0) secondary.push('undo');
         secondary.push('add_more');
         if (input.reminderAllowed) secondary.push('set_reminder');
         const queued = outcome.queuedRows > 0 || !outcome.factSynced;

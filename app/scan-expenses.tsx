@@ -69,7 +69,7 @@ import { alreadyCountedIds, firstUseOutcome, loadBalanceAnchor, splitByAnchor, t
 import { updateFirstUse } from '../lib/plan/firstUse';
 import { mintCatchUpOperationId } from '../lib/catchUp/ids';
 import { clearCatchUpDraft, readCatchUpDraft, writeCatchUpDraft, type DraftRow } from '../lib/catchUpDraft';
-import { isCatchUpFlowObserved, reportCatchUpFlowEvent } from '../lib/catchUpSaveEvents';
+import { isCatchUpFlowObserved, noteBatchSaveForUndo, reportCatchUpFlowEvent, type BatchUndoTracker } from '../lib/catchUpSaveEvents';
 import { ScanAnchorCard } from '../components/scan/ScanAnchorCard';
 import type { CorrectedField } from '../lib/analyticsCatalogue';
 
@@ -433,6 +433,11 @@ export default function ScanExpensesScreen() {
     /** One id for this batch's check-in fact: a retry of the same save reuses it, "Scan more" starts a new one. */
     const catchUpBatchIdRef = useRef<string | null>(null);
     const catchUpBatchId = () => (catchUpBatchIdRef.current ??= mintCatchUpOperationId());
+    /**
+     * This batch's rows that reached the server, by idempotency key, for the catch-up sheet's Undo. `unsure` = a row of
+     * the batch went to this phone's queue or was refused, so the batch is not offered as one Undo (Activity removes rows).
+     */
+    const catchUpBatchRowsRef = useRef<BatchUndoTracker>({ keys: new Set(), unsure: false });
     useEffect(() => {
         if (!catchUpUserId || step !== 'review') return;
         // Rows already saved by an earlier try of this review are not part of what is still unsaved.
@@ -888,6 +893,8 @@ export default function ScanExpensesScreen() {
             if (catchUpUserId) {
                 const savedRows = applied.inserted + applied.queued;
                 const left = prepared.filter((row) => !progress.has(row.id));
+                // Every row of the batch landed live (none queued, none refused): the sheet may offer one Undo for it.
+                const undoExternalIds = noteBatchSaveForUndo(catchUpBatchRowsRef.current, applied, prepared, progress);
                 void (left.length > 0
                     ? writeCatchUpDraft(catchUpUserId, left as unknown as DraftRow[])
                     : clearCatchUpDraft(catchUpUserId));
@@ -903,6 +910,7 @@ export default function ScanExpensesScreen() {
                     operationId: catchUpBatchId(),
                     txnId: null,
                     linkedOperationId: null,
+                    undoExternalIds,
                 });
             }
             if (firstUse && applied.inserted + applied.queued > 0) {
@@ -1080,6 +1088,7 @@ export default function ScanExpensesScreen() {
         setHandledMerchants([]);
         setInsertedIds(new Set());
         catchUpBatchIdRef.current = null;
+        catchUpBatchRowsRef.current = { keys: new Set(), unsure: false };
         // First use: the next batch is placed against a fresh anchor (a balance
         // match just now re-anchors it) and gets its own anchor-day question.
         if (firstUse) {
