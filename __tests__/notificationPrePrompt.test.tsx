@@ -125,19 +125,6 @@ describe('NotificationPrePrompt text size', () => {
         jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ width: 390, height: 844, scale: 3, fontScale }));
     afterEach(() => jest.restoreAllMocks());
 
-    it('at the default text size the sheet is not a scroll view', () => {
-        setFontScale(1);
-        const view = render(<NotificationPrePrompt visible onEnable={jest.fn()} onDismiss={jest.fn()} />);
-        expect(view.queryByTestId('notif-prompt-scroll')).toBeNull();
-        expect(view.getByText('One nudge each evening')).toBeTruthy();
-    });
-
-    it('just below the threshold it is still not a scroll view', () => {
-        setFontScale(1.49);
-        const view = render(<NotificationPrePrompt visible onEnable={jest.fn()} onDismiss={jest.fn()} />);
-        expect(view.queryByTestId('notif-prompt-scroll')).toBeNull();
-    });
-
     it('at large text the content and both buttons sit inside the one bounded scroll view', () => {
         setFontScale(3.1);
         const onEnable = jest.fn();
@@ -152,6 +139,15 @@ describe('NotificationPrePrompt text size', () => {
         expect(inside.getByText('One nudge each evening')).toBeTruthy();
         expect(inside.getByText('Not now')).toBeTruthy();
         expect(inside.getByText(expectedLabel(20, 30))).toBeTruthy();
+    });
+
+    it('at the default size the same single bounded scroll view holds the content and buttons', () => {
+        setFontScale(1);
+        const view = render(<NotificationPrePrompt visible onEnable={jest.fn()} onDismiss={jest.fn()} />);
+        const scroll = view.getByTestId('notif-prompt-scroll');
+        expect(StyleSheet.flatten(scroll.props.style).flexShrink).toBe(1);
+        expect(within(scroll).getByText('Not now')).toBeTruthy();
+        expect(within(scroll).getByText(expectedLabel(20, 30))).toBeTruthy();
     });
 
     it('the skip button is found by its visible text, at both sizes', () => {

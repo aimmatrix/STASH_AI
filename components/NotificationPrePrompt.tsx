@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { accent, border, surface, text } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
@@ -20,9 +20,6 @@ interface Props {
 
 /** Scrim over the screen; tapping it dismisses. */
 const SCRIM = 'rgba(3,7,14,0.72)';
-/** From this text scale the sheet is taller than a phone screen, so its content scrolls. */
-export const LARGE_TEXT_SCALE = 1.5;
-
 /** Body copy on the sheet and the preview's message line. */
 const SOFT_TEXT = '#aab6c7';
 const PREVIEW_BG = 'rgba(148,163,184,0.09)';
@@ -31,25 +28,6 @@ const PREVIEW_BORDER = 'rgba(148,163,184,0.12)';
 /** The reminder's time as the phone shows times (12h or 24h follows the locale). */
 export function formatReminderTime(hour: number, minute: number): string {
     return new Date(2000, 0, 1, hour, minute).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-/**
- * The sheet's content. Scrolling (large text) uses flexShrink on the ScrollView so it is
- * bounded by the sheet, never flex:1 on its content container (that kills scrolling).
- */
-function Body({ scrolls, style, children }: { scrolls: boolean; style: React.ComponentProps<typeof View>['style']; children: React.ReactNode }) {
-    if (!scrolls) return <View style={style}>{children}</View>;
-    return (
-        <ScrollView
-            testID="notif-prompt-scroll"
-            style={styles.scroll}
-            contentContainerStyle={style}
-            bounces={false}
-            showsVerticalScrollIndicator
-        >
-            {children}
-        </ScrollView>
-    );
 }
 
 /**
@@ -67,7 +45,6 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
     const { user } = useAuth();
     const userId = user?.id;
     const insets = useScreenOverlaySafeInsets();
-    const largeText = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
     const [time, setTime] = useState<ReminderTime>({ ...DEFAULT_REMINDER });
     // The user id whose stored time has been read (null while it is loading).
     const [readFor, setReadFor] = useState<string | null>(null);
@@ -106,11 +83,13 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
                 />
 
                 <View style={styles.sheet}>
-                    {/* At large text the content and both buttons scroll together inside the bounded sheet;
-                        below that the layout is a plain View, unchanged. */}
-                    <Body
-                        scrolls={largeText}
-                        style={[styles.sheetContent, { paddingBottom: 34 + insets.bottom }]}
+                    {/* Scrolls only when large text makes the sheet taller than the screen. */}
+                    <ScrollView
+                        testID="notif-prompt-scroll"
+                        style={styles.scroll}
+                        contentContainerStyle={[styles.sheetContent, { paddingBottom: 34 + insets.bottom }]}
+                        bounces={false}
+                        showsVerticalScrollIndicator={false}
                     >
                         <View style={styles.preview}>
                             <Image
@@ -164,7 +143,7 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
                                 <Text style={styles.secondaryBtnText}>Not now</Text>
                             </Pressable>
                         </View>
-                    </Body>
+                    </ScrollView>
                 </View>
             </View>
         </ScreenOverlay>
@@ -185,7 +164,7 @@ const styles = StyleSheet.create({
         borderTopRightRadius: 28,
         maxHeight: '100%',
     },
-    // flexShrink lets the ScrollView give way to the sheet's maxHeight (RN's default is 0, which let the content overflow off-screen).
+    // flexShrink lets the ScrollView give way to the sheet's maxHeight (RN's default is 0, so the content overflowed off-screen).
     scroll: {
         flexGrow: 0,
         flexShrink: 1,
