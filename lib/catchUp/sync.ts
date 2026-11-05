@@ -206,6 +206,9 @@ export function flushCatchUpQueue(
             const result = await pass(next.userId, next.deps, next.force);
             for (const resolve of next.waiters) resolve(result);
         }
+        // Cleared in the same tick as the empty check above: a flush requested after this line starts its own run
+        // instead of queuing into a pass that will never happen.
+        flushing = null;
         return first;
     })().finally(() => {
         flushing = null;
@@ -237,6 +240,10 @@ async function doFlush(userId: string, deps: FlushDeps, force: boolean): Promise
         if (fenced()) break;
         const now = deps.now();
         if (!isOpDue(op, now.getTime(), force)) break; // keep order: nothing later may overtake it
+        // A forced send (a save, a foreground, a reconnect) may skip the wait, but a failed forced try only counts
+        // against the attempt budget when the op was due on its own backoff; otherwise a short outage would park
+        // the person's check-in after five quick taps.
+        const dueOnItsOwn = force ? isOpDue(op, now.getTime(), false) : true;
 
         let error: ErrorLike | null;
         try {
@@ -260,12 +267,12 @@ async function doFlush(userId: string, deps: FlushDeps, force: boolean): Promise
         }
         if (outcome === 'retry') {
             const attempts = (op.attempts ?? 0) + 1;
-            if (attempts >= MAX_ATTEMPTS) {
+            if (dueOnItsOwn && attempts >= MAX_ATTEMPTS) {
                 await mutateState(userId, s => ({ state: markOpRejected(s, op.id, message || 'gave up'), result: null }), storage);
                 rejected++;
                 continue;
             }
-            await mutateState(userId, s => ({ state: markOpAttempt(s, op.id, now, { message, countAttempt: true }), result: null }), storage);
+            await mutateState(userId, s => ({ state: markOpAttempt(s, op.id, now, { message, countAttempt: dueOnItsOwn }), result: null }), storage);
             break;
         }
         // offline / unavailable: keep everything, burn no attempt, stop for now.

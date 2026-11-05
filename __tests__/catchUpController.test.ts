@@ -536,11 +536,32 @@ describe('server refusals and an unapplied migration', () => {
         await recordCatchUp(A, { kind: 'expense_save', operationId: 'catchup:op-jwt-1' }, h.deps);
         let state = await loadState(A, h.storage);
         expect(state.ops[0].attempts).toBe(1);
-        for (let i = 0; i < 4; i++) await flushCatchUpQueue(A, h.deps, { force: true });
+        // Each try comes after its own backoff has passed (30m is the cap): the budget is spent by real retries.
+        for (let i = 0; i < 4; i++) {
+            h.clock.now = new Date(h.clock.now.getTime() + 31 * 60 * 1000);
+            await flushCatchUpQueue(A, h.deps);
+        }
         state = await loadState(A, h.storage);
         expect(state.ops).toHaveLength(0);
         expect(state.rejected).toHaveLength(1);
         expect(h.server.rows).toHaveLength(0);
+    });
+
+    it('forced sends during a short outage never burn the attempt budget (the check-in is not parked)', async () => {
+        for (let i = 0; i < 12; i++) h.server.failNext.push({ code: 'PGRST301', message: 'JWT expired' });
+        await recordCatchUp(A, { kind: 'expense_save', operationId: 'catchup:op-force-1' }, h.deps);
+        // Ten quick foregrounds / saves inside the first backoff window, all forced.
+        for (let i = 0; i < 10; i++) await flushCatchUpQueue(A, h.deps, { force: true });
+        let state = await loadState(A, h.storage);
+        expect(state.rejected).toHaveLength(0);
+        expect(state.ops).toHaveLength(1);
+        expect(state.ops[0].attempts).toBe(1);
+        // The server comes back: it goes through.
+        h.server.failNext.length = 0;
+        await flushCatchUpQueue(A, h.deps, { force: true });
+        state = await loadState(A, h.storage);
+        expect(state.ops).toHaveLength(0);
+        expect(h.server.rows).toHaveLength(1);
     });
 
     it('the client cannot form a write the database would refuse (shape is checked by the stand-in)', async () => {

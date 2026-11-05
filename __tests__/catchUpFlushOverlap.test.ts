@@ -109,3 +109,15 @@ it('nothing is written after sign-out: the extra pass sees the signed-out sessio
     expect(h.server.rows.filter((r) => r.operation_id === 'catchup:flush-0002')).toHaveLength(0);
     expect(h.server.calls.filter((c) => c.op === 'insert')).toHaveLength(1); // only the one that was already on the wire
 });
+
+it.each(Array.from({ length: 12 }, (_, d) => d))('a save landing %i microtasks after a flush began is still sent (no gap where its flush is dropped)', async (depth) => {
+    const running = flushCatchUpQueue(A, h.deps, { force: true });
+    let late: ReturnType<typeof recordCatchUp> | undefined;
+    let p: Promise<void> = Promise.resolve();
+    for (let i = 0; i < depth; i += 1) p = p.then(() => undefined);
+    await p.then(() => { late = recordCatchUp(A, { kind: 'expense_save', operationId: `catchup:flush-gap-${depth}` }, h.deps); });
+    const result = await (late as ReturnType<typeof recordCatchUp>);
+    await running;
+    expect(result).toMatchObject({ ok: true, synced: true });
+    expect(h.server.rows).toHaveLength(1);
+});
