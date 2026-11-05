@@ -1,0 +1,16 @@
+{
+  "note": "Real messages, start to finish. Every option must match `want` and none may match `never`. `noSearch` means no product is named, so nothing should be searched.",
+  "cases": [
+    { "id": "r01", "message": "I want to buy my girlfriend a new bag", "cap": 9409, "want": "bag|tote|satchel|clutch|backpack|crossbody|shopper|purse", "never": "bra\\b|doll|lingerie" },
+    { "id": "r02", "message": "Can I afford £60 shoes", "cap": 6000, "want": "shoe|trainer|boot|loafer|sandal|sneaker|slip[- ]on|brogue|derby|oxford|moccasin|plimsoll", "never": "rack|polish|lace\\b|insole|sock" },
+    { "id": "r03", "message": "can I buy my mum a kettle for £40", "cap": 4000, "want": "kettle", "never": "descaler|filter" },
+    { "id": "r04", "message": "should I get a £50 winter coat", "cap": 5000, "want": "coat|jacket|parka|puffer|anorak", "never": "hanger|hook|paint" },
+    { "id": "r05", "message": "can I afford headphones up to £70", "cap": 7000, "want": "headphone|earphone|earbud|headset", "never": "stand|case\\b|cable|adapter" },
+    { "id": "r06", "message": "I want to buy a watch for my brother for £60", "cap": 6000, "want": "watch", "never": "strap|winder|band\\b|box" },
+    { "id": "r07", "message": "can I buy jeans for £45", "cap": 4500, "want": "jean|denim", "never": "patch|hanger" },
+    { "id": "r08", "message": "can I afford a desk chair at £80", "cap": 8000, "want": "chair|stool", "never": "mat\\b|cushion|castor" },
+    { "id": "r09", "message": "can I buy her a perfume for £35", "cap": 3500, "want": "perfume|parfum|toilette|fragrance|cologne|mist", "never": "candle|diffuser" },
+    { "id": "r10", "message": "I want to buy my girlfriend something nice", "cap": 5000, "noSearch": true },
+    { "id": "r11", "message": "can I afford a gift for my mum", "cap": 5000, "noSearch": true }
+  ]
+}

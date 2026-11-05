@@ -6,6 +6,14 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import {
+    OFFER_SCORE_POINTS,
+    harvestListingProducts,
+    listingMatchesQuery,
+    offerScore,
+    pickListingsToRead,
+    urlIsNamedAfterQuery,
+} from '../supabase/functions/_shared/shoppingOffers';
+import {
     isSamePage,
     ceilingVerdict,
     compareOffers,
@@ -73,7 +81,7 @@ function cand(over: Partial<RawOfferCandidate> = {}): RawOfferCandidate {
         isProductPage: true,
         variantMatch: 'match',
         meetsMustHaves: true,
-        isAccessory: false,
+        isAccessory: false, isWantedItem: true, isAdultProduct: false,
         isInstallmentOnly: false,
         isAuction: false,
         conditionalPrice: false,
@@ -419,7 +427,7 @@ describe('dedupe and caps', () => {
         expect(r.offers).toHaveLength(2);
     });
 
-    it('caps at 4 offers and 2 unconfirmed-delivery, without padding', () => {
+    it('caps at 4 offers and 4 unconfirmed-delivery, without padding', () => {
         const many = Array.from({ length: 7 }, (_, i) => cand({
             url: `https://s${i}.co.uk/p`, productKey: `K${i}`, title: `Model ${i}`,
             itemPrice: 20 + i, priceText: `£${20 + i}.00`,
@@ -430,7 +438,7 @@ describe('dedupe and caps', () => {
         }));
         const r = selectOffers([...many, ...unk], req(), NOW);
         expect(r.offers).toHaveLength(4);
-        expect(r.unconfirmedDelivery).toHaveLength(2);
+        expect(r.unconfirmedDelivery).toHaveLength(4);
         expect(selectOffers([many[0]], req(), NOW).offers).toHaveLength(1);
     });
 
@@ -763,7 +771,7 @@ describe('ranking with unknown stock', () => {
         expect(picked.offers.map((o) => o.title)).toEqual(['A kettle', 'B kettle']);
     });
 
-    it('unconfirmed delivery keeps up to two offers, each with its item price in range', () => {
+    it('unconfirmed delivery keeps every offer in range, up to the cap', () => {
         const request = req();
         const noDelivery = { deliveryPrice: null, deliveryText: null };
         const res = selectOffers([
@@ -772,7 +780,7 @@ describe('ranking with unknown stock', () => {
             cand({ ...noDelivery, url: 'https://www.c.co.uk/p/1', title: 'C kettle', productKey: null, itemPrice: 22, priceText: '£22.00' }),
             cand({ ...noDelivery, url: 'https://www.d.co.uk/p/1', title: 'D kettle', productKey: null, itemPrice: 900, priceText: '£900.00' }),
         ], request, NOW);
-        expect(res.unconfirmedDelivery).toHaveLength(2);
+        expect(res.unconfirmedDelivery).toHaveLength(3);
         expect(res.unconfirmedDelivery.every((o) => o.deliveryMinor === null && o.totalMinor === null && !o.totalComplete)).toBe(true);
         expect(res.unconfirmedDelivery.every((o) => withinBounds(o.itemPriceMinor, request.priceMin, request.priceMax))).toBe(true);
         expect(res.offers).toEqual([]);
@@ -1215,5 +1223,148 @@ describe('looksLikeListingPage', () => {
     });
     it('leaves an ordinary product page alone', () => {
         expect(looksLikeListingPage('https://box.co.uk/lenovo-basic-backpack', `£19.99 ${buttons(2)}`)).toBe(false);
+    });
+});
+
+describe('category pages', () => {
+    const LIST = 'https://www.shop.co.uk/mens/shoes';
+    const r = (over: Record<string, unknown> = {}) => req({ priceMax: { minor: 6000, inclusive: true }, ...over });
+
+    it('takes product links with a price in range, once each, in page order', () => {
+        const text = [
+            '[](https://www.shop.co.uk/p/runner)',
+            '[Runner](https://www.shop.co.uk/p/runner)',
+            '£45.00',
+            '[Walker](https://www.shop.co.uk/p/walker)',
+            '£59.99',
+        ].join('\n');
+        expect(harvestListingProducts(text, LIST, r(), 5).map((p) => [p.title, p.url])).toEqual([
+            ['Runner', 'https://www.shop.co.uk/p/runner'],
+            ['Walker', 'https://www.shop.co.uk/p/walker'],
+        ]);
+    });
+
+    it('skips anything over the limit, unpriced, on another site, or site furniture', () => {
+        const text = [
+            '[Dear](https://www.shop.co.uk/p/dear) £99.00',
+            '[Size guide](https://www.shop.co.uk/p/size-guide)',
+            '[Elsewhere](https://www.other.co.uk/p/thing) £20.00',
+            '[Wishlist](https://www.shop.co.uk/wishlist) £20.00',
+            '[Boots from £49.99](https://www.shop.co.uk/collections/boots)',
+        ].join('\n\n');
+        expect(harvestListingProducts(text, LIST, r(), 5)).toEqual([]);
+    });
+
+    it('reads a sale card by its lowest price, and a price inside the link text', () => {
+        const text = [
+            '[Sale shoe](https://www.shop.co.uk/p/sale) Was £80.00 Now £40.00',
+            '[Lace Up Add To Basket £35.00](https://www.shop.co.uk/p/lace)',
+        ].join('\n');
+        const found = harvestListingProducts(text, LIST, r(), 5);
+        expect(found.map((p) => p.url)).toEqual(['https://www.shop.co.uk/p/sale', 'https://www.shop.co.uk/p/lace']);
+        expect(found[1].title).toBe('Lace Up £35.00');
+    });
+
+    it('does not take the next card\'s price for an unpriced one', () => {
+        const text = '[No price](https://www.shop.co.uk/p/a)\n[Priced](https://www.shop.co.uk/p/b)\n£20.00';
+        expect(harvestListingProducts(text, LIST, r(), 5).map((p) => p.url)).toEqual(['https://www.shop.co.uk/p/b']);
+    });
+
+    it('stops at the limit, and counts quantity against the range', () => {
+        const text = Array.from({ length: 6 }, (_, i) => `[Item ${i}](https://www.shop.co.uk/p/${i}) £35.00`).join('\n');
+        expect(harvestListingProducts(text, LIST, r(), 3)).toHaveLength(3);
+        expect(harvestListingProducts(text, LIST, r({ quantity: 2 }), 3)).toEqual([]);
+    });
+
+    it('matches a category to the query by any word, ignoring plurals', () => {
+        expect(listingMatchesQuery('https://x.co.uk/c/footwear', "Men's Shoe Sale", 'shoes')).toBe(true);
+        expect(listingMatchesQuery('https://x.co.uk/mens-shoes', null, 'shoes')).toBe(true);
+        expect(listingMatchesQuery('https://x.co.uk/handbags', 'Handbags', 'shoes')).toBe(false);
+    });
+
+    it('knows a page named after the whole query is a category', () => {
+        expect(urlIsNamedAfterQuery('https://x.co.uk/headphones', 'headphones')).toBe(true);
+        expect(urlIsNamedAfterQuery('https://x.co.uk/shoe', 'shoes')).toBe(true);
+        expect(urlIsNamedAfterQuery('https://x.co.uk/p/kettle', 'electric kettle 1.7 litre')).toBe(false);
+        expect(urlIsNamedAfterQuery('https://x.co.uk/sony-wh1000xm5-headphones', 'headphones')).toBe(false);
+    });
+
+    it('picks one page per shop, shops that answer first, and never blocked or slow ones', () => {
+        const pages = [
+            { url: 'https://www.sportsdirect.com/mens/shoes', title: 'Shoes' },
+            { url: 'https://www.argos.co.uk/browse/shoes', title: 'Shoes' },
+            { url: 'https://www.pavers.co.uk/collections/shoes', title: 'Shoes' },
+            { url: 'https://www.pavers.co.uk/collections/more-shoes', title: 'Shoes' },
+            { url: 'https://www.decathlon.co.uk/men/shoes', title: 'Shoes' },
+        ];
+        expect(pickListingsToRead(pages, 'shoes', 4).map((p) => p.url)).toEqual([
+            'https://www.decathlon.co.uk/men/shoes',
+            'https://www.pavers.co.uk/collections/shoes',
+        ]);
+        expect(pickListingsToRead(pages, 'shoes', 1)).toHaveLength(1);
+    });
+});
+
+describe('a list that is a choice', () => {
+    const at = (host: string, n: number, price: number) => cand({
+        url: `https://www.${host}.co.uk/p/${n}`,
+        title: `${host} ${n}`,
+        productKey: `${host}-${n}`,
+        itemPrice: price,
+        priceText: `£${price.toFixed(2)}`,
+    });
+
+    it('one shop\'s third offer waits behind every other shop, even when it is cheaper', () => {
+        const r = selectOffers([at('a', 1, 10), at('a', 2, 11), at('a', 3, 12), at('a', 4, 13), at('b', 1, 30), at('c', 1, 31)], req(), NOW);
+        expect(r.offers.map((o) => o.title)).toEqual(['a 1', 'a 2', 'b 1', 'c 1']);
+    });
+
+    it('counts the same name and price at one shop once, even on two pages', () => {
+        const twin = { ...at('a', 2, 10), title: 'a 1' };
+        expect(selectOffers([at('a', 1, 10), twin, at('b', 1, 10)], req(), NOW).offers).toHaveLength(2);
+    });
+
+    it('drops nothing when only one shop answered', () => {
+        const r = selectOffers([at('a', 1, 10), at('a', 2, 11), at('a', 3, 12)], req(), NOW);
+        expect(r.offers).toHaveLength(3);
+    });
+});
+
+describe('is this the thing they asked for', () => {
+    it('rejects a product the model does not say is the wanted item, and an unanswered question', () => {
+        expect(reject(cand({ isWantedItem: false }))).toBe('wrong_item');
+        expect(reject(cand({ isWantedItem: undefined }))).toBe('wrong_item');
+    });
+
+    it('never shows an adult product, whatever the model says', () => {
+        expect(reject(cand({ title: 'Perfect Girlfriend Blow Up Doll' }))).toBe('unsuitable');
+        expect(reject(cand({ url: 'https://www.shop.co.uk/p/sex-toy-1' }))).toBe('unsuitable');
+        expect(reject(cand({ isAdultProduct: true }))).toBe('unsuitable');
+        expect(reject(cand({ isAdultProduct: undefined }))).toBe('unsuitable');
+    });
+
+    it('does not reject ordinary products with similar words', () => {
+        expect(normalizeOfferCandidate(cand({ title: 'Strapless bra' }), req(), NOW).kind).toBe('accepted');
+    });
+});
+
+describe('offer points', () => {
+    const none = { inStock: false, variantMatch: false, meetsMustHaves: false, deliveryKnown: false, titleShare: 0, underLimitShare: 0 };
+
+    it('add up to 100 for a perfect offer', () => {
+        expect(offerScore({ inStock: true, variantMatch: true, meetsMustHaves: true, deliveryKnown: true, titleShare: 1, underLimitShare: 1 })).toBe(100);
+        expect(Object.values(OFFER_SCORE_POINTS).reduce((a, b) => a + b, 0)).toBe(100);
+    });
+
+    it('score each signal on its own, and partial signals in proportion', () => {
+        expect(offerScore({ ...none, inStock: true })).toBe(OFFER_SCORE_POINTS.inStock);
+        expect(offerScore({ ...none, titleShare: 0.5 })).toBe(OFFER_SCORE_POINTS.titleWords / 2);
+    });
+
+    it('rank a product named for what was asked above one that is not', () => {
+        const named = cand({ url: 'https://a.co.uk/p/1', title: 'Leather Tote Bag', productKey: 'a', itemPrice: 40, priceText: '£40.00' });
+        const unnamed = cand({ url: 'https://b.co.uk/p/1', title: 'Leather Tote', productKey: 'b', itemPrice: 40, priceText: '£40.00' });
+        const r = selectOffers([unnamed, named], req({ query: 'bag', priceMax: { minor: 6000, inclusive: true } }), NOW);
+        expect(r.offers.map((o) => o.title)).toEqual(['Leather Tote Bag', 'Leather Tote']);
     });
 });

@@ -1,3 +1,4 @@
+import { RECIPIENT_WORDS } from './shoppingContract.ts';
 import { localizedCopy } from './localizedCopy.ts';
 // supabase/functions/_shared/purchaseCheck.ts
 //
@@ -947,7 +948,12 @@ const ITEM_LEAD_SKIP = new Set([
     'big', 'little', 'another', 'one', 'dis', 'di', 'pair', 'couple', 'of', 'few', 'more', 'extra', 'quick',
     'proper', 'decent', 'fancy', 'good', 'really', 'second', 'hand', 'second-hand', 'used',
     'cheaper', 'smaller', 'bigger', 'different', 'other',
+    // "afford to buy a bike": the verb after the cue is not the item.
+    'buy', 'buying', 'get', 'getting', 'purchase', 'order', 'grab',
 ]);
+
+/** What follows a recipient when the item comes next: "my girlfriend a bag", "her some shoes". */
+const RECIPIENT_FOLLOWER = new Set(['a', 'an', 'some', 'the', 'new', 'this', 'that', 'these', 'those', 'one', 'another']);
 
 function extractItem(
     text: string,
@@ -970,11 +976,18 @@ function extractItem(
     const collect = (from: number, maxWords: number): string | null => {
         const words: string[] = [];
         let i = from;
-        // Lead-in: skip determiners, the amount itself, a leading count, "to" in "afford to go out".
+        // Lead-in: skip determiners, the amount itself, a leading count, "to" in "afford to go out",
+        // and who it is for: "buy my girlfriend a new bag" is about the bag.
         while (i < tokens.length) {
             const w = tokens[i].word.toLowerCase();
             if (isAmount(tokens[i]) || ITEM_LEAD_SKIP.has(w) || /^\d{1,2}$/.test(w) || w === 'to' || w === '') {
                 if (tokens[i].punctAfter && !isAmount(tokens[i])) return null;
+                i++;
+                continue;
+            }
+            const next = tokens[i + 1]?.word.toLowerCase();
+            const person = w.replace(/['’]s$/, '');
+            if (RECIPIENT_WORDS.has(person) && next && (person !== w || RECIPIENT_FOLLOWER.has(next))) {
                 i++;
                 continue;
             }
@@ -986,6 +999,8 @@ function extractItem(
             if (!w || isAmount(tok)) break;
             if (/\d/.test(w) && !inSpan(tok, keepNumbers) && !/[a-z]/i.test(w)) break;
             if (ITEM_STOP.has(w) && !(words.length > 0 && w === 'out')) break;
+            // "headphones up to £70": a limit, not part of the name ("make up remover" stays whole).
+            if (w === 'up' && tokens[i + 1]?.word.toLowerCase() === 'to') break;
             if (/^[^a-z0-9]/i.test(w)) break;
             words.push(tok.word);
             if (tok.punctAfter) break;

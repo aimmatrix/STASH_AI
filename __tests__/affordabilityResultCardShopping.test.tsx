@@ -216,6 +216,61 @@ describe('after the search starts', () => {
         expect(onRetrySearch).toHaveBeenCalledTimes(1);
     });
 
+    it('writes the wait-until date day first, not in US order', () => {
+        const { shortDate } = jest.requireActual('../components/chat/ActionProposalCard');
+        expect(shortDate('2026-11-07')).toMatch(/^Sat,? 7 Nov$/);
+    });
+
+    describe('refining in place', () => {
+        const found = () => state({ status: 'ok' });
+        const nothing = () => state({ status: 'empty', offers: [] });
+
+        it('opens on the card and searches again with the new words, without calling the composer path', () => {
+            const onRefineSearch = jest.fn();
+            const onRefineSubmit = jest.fn();
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), onRefineSearch, onRefineSubmit });
+            fireEvent.press(ui.getByText('Refine search'));
+            fireEvent.changeText(ui.getByTestId('refine-search-input'), '  black trainers ');
+            fireEvent.press(ui.getByTestId('refine-search-submit'));
+            expect(onRefineSubmit).toHaveBeenCalledWith('black trainers');
+            expect(onRefineSearch).not.toHaveBeenCalled();
+            expect(ui.queryByTestId('refine-search-input')).toBeNull();
+        });
+
+        it('offers the field straight away when nothing was found, keyboard down', () => {
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: nothing(), onRefineSubmit: jest.fn() });
+            expect(ui.getByTestId('refine-search-input').props.autoFocus).toBe(false);
+            expect(ui.queryByText('Refine search')).toBeNull();
+        });
+
+        it('starts from what was last searched for', () => {
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: nothing(), onRefineSubmit: jest.fn() });
+            expect(ui.getByTestId('refine-search-input').props.value).toBe(nothing().request?.query);
+        });
+
+        it('will not search for nothing', () => {
+            const onRefineSubmit = jest.fn();
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: nothing(), onRefineSubmit });
+            fireEvent.changeText(ui.getByTestId('refine-search-input'), '   ');
+            fireEvent.press(ui.getByTestId('refine-search-submit'));
+            expect(onRefineSubmit).not.toHaveBeenCalled();
+        });
+
+        it('hides while a search is running', () => {
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'loading', offers: [] }), onRefineSubmit: jest.fn() });
+            expect(ui.queryByTestId('refine-search-input')).toBeNull();
+        });
+
+        it('asks Atlas afresh when the money has moved, because the limit is out of date', () => {
+            const onRefineSearch = jest.fn();
+            const onRefineSubmit = jest.fn();
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), moneyChanged: true, onRefineSearch, onRefineSubmit });
+            fireEvent.press(ui.getByText('Refine search'));
+            expect(onRefineSearch).toHaveBeenCalledTimes(1);
+            expect(ui.queryByTestId('refine-search-input')).toBeNull();
+        });
+    });
+
     it('empty offers "Refine search", which calls onRefineSearch', () => {
         const onRefineSearch = jest.fn();
         const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'empty', offers: [] }), onRefineSearch });

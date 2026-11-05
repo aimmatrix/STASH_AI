@@ -86,7 +86,7 @@ export const EXTRACT_FULL_CONTENT_CHARS = 30000;
  * Extract can really read them (see the eval doc), so eBay, Argos and Amazon are
  * not here. Public retailer names, not user data: nothing about the user is added.
  */
-export type SearchScope = 'open' | 'retail_tech_home' | 'retail_general';
+export type SearchScope = 'open' | 'retail_tech_home' | 'retail_general' | 'retail_fashion';
 
 export const RETAILER_DOMAINS: Readonly<Record<Exclude<SearchScope, 'open'>, readonly string[]>> = {
     retail_tech_home: [
@@ -98,6 +98,13 @@ export const RETAILER_DOMAINS: Readonly<Record<Exclude<SearchScope, 'open'>, rea
         'diy.com', 'wickes.co.uk', 'toolstation.com', 'bmstores.co.uk', 'wayfair.co.uk', 'dunelm.com',
         'decathlon.co.uk', 'halfords.com', 'matalan.co.uk', 'mountainwarehouse.com', 'groceries.morrisons.com',
         'superdrug.com', 'boots.com', 'wilko.com', 'sportsdirect.com',
+    ],
+    // Clothes and shoes had no list at all, so "shoes" went looking at Box and Screwfix's
+    // neighbours. Only shops whose pages Parallel read live, 2026-11-05: Schuh and Hotter
+    // answer 403; Office, ASOS, New Look, TK Maxx, Footasylum and adidas time out.
+    retail_fashion: [
+        'clarks.com', 'pavers.co.uk', 'skechers.co.uk', 'matalan.co.uk', 'marksandspencer.com',
+        'decathlon.co.uk', 'mountainwarehouse.com', 'shoezone.com',
     ],
 };
 

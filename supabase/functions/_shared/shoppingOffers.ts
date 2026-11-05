@@ -51,7 +51,7 @@ export const MAX_MUST_HAVES = 5;
 export const MAX_MUST_HAVE_CHARS = 40;
 export const MAX_QUANTITY = 10;
 export const MAX_OFFERS = 4;
-export const MAX_UNCONFIRMED_DELIVERY = 2;
+export const MAX_UNCONFIRMED_DELIVERY = 4;
 /** A page whose provider-reported age is within this window counts as 'verified'. */
 export const VERIFIED_MAX_AGE_MS = 10 * 60 * 1000;
 
@@ -446,6 +446,9 @@ export interface RawOfferCandidate {
     isAuction?: unknown;
     /** Member-only / voucher / trade-in price rather than the ordinary payable price. */
     conditionalPrice?: unknown;
+    /** The model's answer: is this the kind of thing asked for? Unanswered counts as no. */
+    isWantedItem?: unknown;
+    isAdultProduct?: unknown;
     /** Provider-reported source age (full ISO timestamp), else null. NEVER our own clock. */
     sourceObservedAt?: unknown;
     /** true = the facts were read from a search-result excerpt because the page itself could not be read. */
@@ -455,7 +458,8 @@ export interface RawOfferCandidate {
 export interface OfferDraft {
     offer: ShoppingOfferV1;
     /** Higher = fits the request better (exact variant, must-haves met). */
-    suitability: number;
+    /** How good an offer this is, out of 100. See OFFER_SCORE_POINTS. */
+    score: number;
     /** Dedupe identity. */
     key: string;
 }
@@ -564,6 +568,60 @@ function claimedPriceIsQualified(priceText: string, claimedMinor: number, curren
     return incVat.length > 0 && !incVat.some((t) => t.minor === claimedMinor);
 }
 
+// ── What makes a good offer ──────────────────────────────────────────────────
+//
+// Two steps, in this order. Rules first: an offer that fails one is out, however
+// good the rest of it looks (normalizeOfferCandidate). Then points: everything
+// still in is ranked by the total below. To change what the card favours, change
+// these numbers. They add up to 100.
+
+export const OFFER_SCORE_POINTS = {
+    /** The page says it is in stock, in words. */
+    inStock: 30,
+    /** The page's product matches the wanted model, size or colour. */
+    rightVariant: 20,
+    /** The words asked for are in the product's name, in proportion. */
+    titleWords: 20,
+    /** The delivery cost is known, so the total is real. */
+    deliveryKnown: 15,
+    /** How far under the limit it is, in proportion. */
+    underLimit: 10,
+    /** The page confirms what the user said it must have. */
+    meetsMustHaves: 5,
+} as const;
+
+export interface OfferScoreInput {
+    inStock: boolean;
+    variantMatch: boolean;
+    meetsMustHaves: boolean;
+    deliveryKnown: boolean;
+    /** 0 to 1. */
+    titleShare: number;
+    /** 0 to 1. */
+    underLimitShare: number;
+}
+
+export function offerScore(o: OfferScoreInput): number {
+    const p = OFFER_SCORE_POINTS;
+    return (o.inStock ? p.inStock : 0) +
+        (o.variantMatch ? p.rightVariant : 0) +
+        (o.deliveryKnown ? p.deliveryKnown : 0) +
+        (o.meetsMustHaves ? p.meetsMustHaves : 0) +
+        p.titleWords * o.titleShare +
+        p.underLimit * o.underLimitShare;
+}
+
+/** Share of the query's words found in the title, ignoring plurals. */
+function queryWordsIn(title: string, query: string): number {
+    const stems = queryStems(query);
+    if (stems.length === 0) return 0;
+    const lower = title.toLowerCase();
+    return stems.filter((w) => lower.includes(w)).length / stems.length;
+}
+
+/** Never shown, whatever the model says. Page text is not checked: lingerie sites' footers are not the product. */
+const ADULT_PRODUCT_RE = /\b(?:blow[- ]?up[- ]?dolls?|sex[- ]?(?:dolls?|toys?)|adult[- ](?:toys?|novelt\w+)|vibrators?|dildos?|fleshlights?|bondage|fetish|butt[- ]?plugs?|cock[- ]?rings?|strap[- ]?ons?)\b/i;
+
 const OFFER_CONDITIONS: readonly OfferCondition[] = ['new', 'refurbished', 'used', 'unknown'];
 const AVAILABILITIES: readonly OfferAvailability[] = ['in_stock', 'out_of_stock', 'unknown'];
 
@@ -613,6 +671,8 @@ export function normalizeOfferCandidate(
 
     if (c.isProductPage !== true) return reject('not_product_page');
 
+    if (ADULT_PRODUCT_RE.test(`${String(c.title ?? '')} ${url}`)) return reject('unsuitable');
+
     if (c.variantMatch === 'mismatch' || c.isAccessory === true || c.meetsMustHaves === false) {
         return reject('wrong_variant');
     }
@@ -630,6 +690,10 @@ export function normalizeOfferCandidate(
     // Each must be stated false. The OpenAI failover's JSON mode does not enforce `required`,
     // so an omitted flag is an unanswered question, not a clean page. Checked after stock:
     // a page rejected before the model read it has no flags and still counts as out of stock.
+    if (c.isAdultProduct !== false) return reject('unsuitable');
+    // Is this the thing they asked for? The wanted word in its name is not enough:
+    // a "Girlfriend Collective" bra is not what "girlfriend" meant.
+    if (c.isWantedItem !== true) return reject('wrong_item');
     if (c.isAccessory !== false) return reject('wrong_variant');
     if (c.isInstallmentOnly !== false || c.isAuction !== false) return reject('installment_or_bid');
 
@@ -697,12 +761,19 @@ export function normalizeOfferCandidate(
     const productKey = typeof c.productKey === 'string' ? normalizeKey(c.productKey) : '';
     const key = `${productKey || normalizeKey(title)}|${condition}|${req.quantity}`;
 
-    const suitability = (c.variantMatch === 'match' ? 2 : 0) + (c.meetsMustHaves === true ? 1 : 0);
+    const score = offerScore({
+        variantMatch: c.variantMatch === 'match',
+        meetsMustHaves: c.meetsMustHaves === true,
+        inStock: availability === 'in_stock',
+        deliveryKnown: deliveryMinor !== null,
+        titleShare: queryWordsIn(title, req.query),
+        underLimitShare: req.priceMax ? Math.max(0, 1 - knownCost / req.priceMax.minor) : 0,
+    });
 
     return {
         kind: 'accepted',
         draft: {
-            suitability,
+            score,
             key,
             offer: {
                 id: '',
@@ -1014,10 +1085,7 @@ export function rankOffers(offers: readonly ShoppingOfferV1[]): ShoppingOfferV1[
 function compareDrafts(a: OfferDraft, b: OfferDraft): number {
     // A complete total always beats an incomplete one as the representative of a variant.
     if (a.offer.totalComplete !== b.offer.totalComplete) return a.offer.totalComplete ? -1 : 1;
-    // Unknown stock ("check stock on site") ranks after in stock, even if it fits a little better.
-    const stock = Number(b.offer.availability === 'in_stock') - Number(a.offer.availability === 'in_stock');
-    if (stock !== 0) return stock;
-    if (a.suitability !== b.suitability) return b.suitability - a.suitability;
+    if (a.score !== b.score) return b.score - a.score;
     return compareOffers(a.offer, b.offer);
 }
 
@@ -1035,6 +1103,23 @@ export interface SelectionResult {
  * whose known cost is in range but whose total is not confirmable (≤2).
  * Nothing is added to fill either list.
  */
+/** Offers one shop may hold ahead of another shop's. */
+const MAX_LEADING_PER_SHOP = 2;
+
+/** Best first, but a shop's third offer waits behind every other shop's, so the list is a choice. Nothing is dropped. */
+function spreadAcrossShops(drafts: readonly OfferDraft[]): OfferDraft[] {
+    const seen = new Map<string, number>();
+    const leading: OfferDraft[] = [];
+    const rest: OfferDraft[] = [];
+    for (const d of drafts) {
+        const shop = hostOf(d.offer.url).replace(/^www\./, '');
+        const count = (seen.get(shop) ?? 0) + 1;
+        seen.set(shop, count);
+        (count <= MAX_LEADING_PER_SHOP ? leading : rest).push(d);
+    }
+    return [...leading, ...rest];
+}
+
 export function selectOffers(
     candidates: readonly RawOfferCandidate[],
     req: ShoppingRequestV1,
@@ -1051,7 +1136,12 @@ export function selectOffers(
         const res = normalizeOfferCandidate(cand, req, retrievedAtIso);
         if (res.kind === 'rejected') { bump(res.reason); continue; }
         const d = res.draft;
-        const clashes = kept.filter((k) => k.key === d.key || k.offer.url === d.offer.url);
+        // Same name and price at the same shop is one choice, even on two pages (colours, sizes).
+        const sameListing = (k: OfferDraft) =>
+            hostOf(k.offer.url) === hostOf(d.offer.url) &&
+            normalizeKey(k.offer.title) === normalizeKey(d.offer.title) &&
+            k.offer.itemPriceMinor === d.offer.itemPriceMinor;
+        const clashes = kept.filter((k) => k.key === d.key || k.offer.url === d.offer.url || sameListing(k));
         if (clashes.length === 0) { kept.push(d); continue; }
         const winner = [...clashes, d].sort(compareDrafts)[0];
         for (let i = 0; i < clashes.length; i++) bump('duplicate');
@@ -1064,8 +1154,8 @@ export function selectOffers(
     const complete = unique.filter((d) => d.offer.totalComplete);
     const incomplete = unique.filter((d) => !d.offer.totalComplete);
 
-    const offers = complete.slice(0, MAX_OFFERS);
-    const unconfirmed = incomplete.slice(0, MAX_UNCONFIRMED_DELIVERY);
+    const offers = spreadAcrossShops(complete).slice(0, MAX_OFFERS);
+    const unconfirmed = spreadAcrossShops(incomplete).slice(0, MAX_UNCONFIRMED_DELIVERY);
 
     let n = 0;
     const label = (d: OfferDraft): ShoppingOfferV1 => ({ ...d.offer, id: `o${++n}` });
@@ -1097,7 +1187,7 @@ export const READ_BLOCKED_HOSTS: readonly string[] = [
  *  while a retailer that answers waits. */
 export const SLOW_READ_HOSTS: readonly string[] = [
     'very.co.uk', 'next.co.uk', 'backmarket.co.uk', 'smythstoys.com', 'jdsports.co.uk', 'screwfix.com',
-    'currys.co.uk', 'boots.com', 'superdrug.com', 'sportsdirect.com',
+    'currys.co.uk', 'boots.com', 'superdrug.com', 'sportsdirect.com', 'johnlewis.com',
 ];
 
 /** Answered nearly every read with a priced page (2026-11-05). Read first. */
@@ -1305,4 +1395,132 @@ export function looksLikeListingPage(url: string, text: string): boolean {
     const controls = text.match(LISTING_CONTROL)?.length ?? 0;
     const prices = new Set(text.match(PRICE_TEXT)?.map((p) => p.replace(/\s/g, ''))).size;
     return buyButtons >= 6 || (prices >= 15 && controls >= 3);
+}
+
+// ── Category pages: a way to find products, never proof of anything ──────────
+//
+// Ask for something broad ("shoes") and search returns category pages, which can
+// never be offers. Live 2026-11-05 that left 0-1 products to read and an empty card.
+// But those pages list real products: one read gives dozens of names, prices and
+// links. So a category page is mined for product LINKS and each link is then read
+// and checked like any other page. The price beside a link only decides whether the
+// link is worth a read; what the user sees always comes from the product's own page.
+
+/** Link text is bounded so a crafted page cannot make this regex expensive. */
+const PAGE_LINK_RE = /\[([^\]]{0,400})\]\((https:\/\/[^)\s]{1,400})\)/g;
+/** Prices sit within a card of their link; further away belongs to the next card. */
+const MAX_PRICE_GAP_CHARS = 300;
+/** Links that are site furniture even with a price nearby ("Shop boots from £49.99"). */
+const SITE_LINK_RE = /\/(?:wishlist|account|login|basket|cart|checkout|stores?|help|faqs?|delivery|returns|pages|blogs?|gift-?cards?)(?:\/|$)/i;
+const LINK_TEXT_NOISE_RE = /\b(?:add to (?:the )?(?:wishlist|basket|bag|cart)|quick (?:buy|view)|new in|online only)\b/gi;
+
+export interface HarvestedProduct {
+    url: string;
+    title: string;
+    /** The price shown beside the link. A filter for what to read, never shown to the user. */
+    priceText: string;
+}
+
+function sameShop(a: string, b: string): boolean {
+    const bare = (u: string) => hostOf(u).replace(/^www\./, '');
+    return bare(a) === bare(b);
+}
+
+/** Lowest price in the text: a card can print "was" and "now", and either may be in range. */
+function lowestPriceMinor(text: string, currency: string): number | null {
+    const minors = moneyTokens(text, currency)
+        .filter((t) => markerFitsCurrency(t.marker, currency))
+        .map((t) => t.minor);
+    return minors.length > 0 ? Math.min(...minors) : null;
+}
+
+/** Product links on a category page that are priced within the request's range. Page order is kept. */
+export function harvestListingProducts(
+    pageText: string,
+    listingUrl: string,
+    req: ShoppingRequestV1,
+    max: number,
+): HarvestedProduct[] {
+    const links = [...pageText.matchAll(PAGE_LINK_RE)].map((m) => ({
+        text: m[1],
+        url: validateOfferUrl(m[2]),
+        start: m.index ?? 0,
+        end: (m.index ?? 0) + m[0].length,
+    }));
+    const found = new Map<string, HarvestedProduct>();
+    for (let i = 0; i < links.length && found.size < max; i++) {
+        const link = links[i];
+        if (!link.url || found.has(link.url)) continue;
+        if (!sameShop(link.url, listingUrl) || isSamePage(link.url, listingUrl)) continue;
+        if (looksLikeNonProductUrl(link.url) || SITE_LINK_RE.test(new URL(link.url).pathname)) continue;
+
+        // A card repeats its link (image, then name), so look past every copy of it.
+        let last = i;
+        while (links[last + 1]?.url === link.url) last++;
+        const nextStart = links[last + 1]?.start ?? pageText.length;
+        const after = pageText.slice(links[last].end, Math.min(nextStart, links[last].end + MAX_PRICE_GAP_CHARS));
+        const cardText = links.slice(i, last + 1).map((l) => l.text).join(' ');
+        const priced = `${cardText} ${after}`;
+        const minor = lowestPriceMinor(priced, req.currency);
+        // No price beside it means navigation, not a product.
+        if (minor === null) continue;
+        if (!withinBounds(minor * req.quantity, req.priceMin, req.priceMax)) continue;
+
+        const named = links.slice(i, last + 1).map((l) => l.text).sort((a, b) => b.length - a.length)[0] ?? '';
+        const title = sanitizeFreeText(named.replace(LINK_TEXT_NOISE_RE, ' '), MAX_TITLE_CHARS);
+        if (!title) continue;
+        found.set(link.url, { url: link.url, title, priceText: sanitizeFreeText(after, MAX_PRICE_TEXT_CHARS) });
+    }
+    return [...found.values()];
+}
+
+/** Words of the query worth matching, without a plural "s": "shoes" finds "Men's Shoe Sale". */
+function queryStems(query: string): string[] {
+    return query.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w.length >= 3)
+        .map((w) => w.replace(/s$/, ''));
+}
+
+/** Is this category page about what was asked for? Any word will do: the product read judges the rest. */
+export function listingMatchesQuery(url: string, title: string | null, query: string): boolean {
+    const haystack = `${title ?? ''} ${url}`.toLowerCase();
+    return queryStems(query).some((w) => haystack.includes(w));
+}
+
+/** "/headphones" for a headphones search: a page named after the item is a category, whatever it prints. */
+export function urlIsNamedAfterQuery(url: string, query: string): boolean {
+    let path: string;
+    try { path = new URL(url).pathname; } catch { return false; }
+    const slug = path.split('/').filter(Boolean).pop();
+    if (!slug) return false;
+    const stems = queryStems(query);
+    const words = slug.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/s$/, ''));
+    return stems.length > 0 && words.every((w) => stems.includes(w)) && stems.every((w) => words.includes(w));
+}
+
+/** Category pages worth a read, best first: one per shop, none that cannot be read or are slow to. */
+export function pickListingsToRead<T extends { url: string; title: string | null }>(
+    pages: readonly T[],
+    query: string,
+    max: number,
+    alreadyRead: ReadonlySet<string> = new Set(),
+): T[] {
+    const eligible = pages.filter((p) =>
+        !isReadBlockedHost(p.url) && !hostMatches(p.url, SLOW_READ_HOSTS) && listingMatchesQuery(p.url, p.title, query));
+    const ranked = [...eligible].sort((a, b) => Number(hostMatches(b.url, FAST_READ_HOSTS)) - Number(hostMatches(a.url, FAST_READ_HOSTS)));
+    const hosts = new Set(alreadyRead);
+    const out: T[] = [];
+    for (const p of ranked) {
+        const h = hostOf(p.url);
+        if (hosts.has(h)) continue;
+        hosts.add(h);
+        out.push(p);
+        if (out.length >= max) break;
+    }
+    return out;
+}
+
+/** How soon a harvested link should be read: same scale as the search's own candidates. */
+export function harvestedReadPriority(url: string): number {
+    return readPriority(url, true, '');
 }
