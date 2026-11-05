@@ -82,7 +82,7 @@ const MISSING_COLUMN_CODES = new Set(['42703', 'PGRST204']);
 // The payday banner's profile read. The credited-payday marker is requested with
 // it (it says which payday was credited); a database without it (or one that has
 // not granted it) falls back to the run-day rule below.
-const PAYDAY_BANNER_COLUMNS = 'monthly_income, next_payday, last_income_processed_at, pay_day, income_pay_type';
+const PAYDAY_BANNER_COLUMNS = 'monthly_income, next_payday, last_income_processed_at, pay_day, income_pay_type, pay_frequency';
 
 /** A headline that quotes the score would disagree with today's live score. */
 function headlineIsScoreFree(headline: string | null): string | null {
@@ -254,7 +254,8 @@ export default function AuditScreen() {
                     return d.getTime() === today.getTime();
                 };
 
-                const paydayToday = isSameDay(profile?.next_payday);
+                // An irregular earner's next_payday is the date they EXPECT money, not pay landing.
+                const paydayToday = (profile as any)?.pay_frequency !== 'irregular' && isSameDay(profile?.next_payday);
                 const alreadyProcessedToday =
                     creditedPaydayLandedToday(profile) ?? isSameDay(profile?.last_income_processed_at);
                 const isHourlyPay = (profile as any)?.income_pay_type === 'hourly';

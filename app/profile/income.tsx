@@ -18,7 +18,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, Check, ChevronRight } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -62,8 +62,13 @@ import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import {
     daysForStretchUnit,
     inferStretchHorizonUnit,
+    clampStretchHorizonDays,
     parseStretchHorizonInput,
+    resolveStretchEnd,
     stretchHorizonDisplay,
+    stretchHorizonToShow,
+    stretchNextPaydayForSave,
+    stretchSavePayload,
     type StretchHorizonUnit,
 } from '../../lib/stretchHorizon';
 import { supabase } from '../../lib/supabase';
@@ -150,6 +155,8 @@ export default function IncomeScreen() {
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
     const [stretchHorizonUnit, setStretchHorizonUnit] = useState<StretchHorizonUnit>('days');
+    // The figure this screen opened with: only a change to it is a new stretch date.
+    const loadedHorizonDays = useRef<number | null>(null);
     // What the profile held when this screen loaded — the next_payday to store
     // must respect it (see resolveNextPaydayForSave): the income processor may
     // already have credited today's payday and rolled it forward.
@@ -207,7 +214,17 @@ export default function IncomeScreen() {
                 });
                 if (data.working_days_only !== null) setWorkingDaysOnly(data.working_days_only);
                 if (typeof (data as any).stretch_horizon_days === 'number') {
-                    const days = (data as any).stretch_horizon_days;
+                    // With a date saved the field shows the days really left, not the
+                    // length it was first set to.
+                    const end = resolveStretchEnd(data as any, new Date());
+                    // stretch_horizon_days has a live CHECK of 1..365: a date further out than that is
+                    // shown as the stored horizon, never as a figure the column would refuse.
+                    const days = stretchHorizonToShow({
+                        irregular: isIrregularFrequency(data.pay_frequency),
+                        end,
+                        storedHorizonDays: (data as any).stretch_horizon_days,
+                    });
+                    loadedHorizonDays.current = days;
                     setStretchHorizonDays(days);
                     setStretchHorizonUnit(inferStretchHorizonUnit(days));
                 }
@@ -331,7 +348,8 @@ export default function IncomeScreen() {
                 income_amount: rawPaycheck,
                 pay_frequency: toDbPayFrequency(payFrequency),
                 monthly_income: normalizedValue,
-                stretch_horizon_days: stretchHorizonDays,
+                // The live CHECK is BETWEEN 1 AND 365: never write outside it.
+                stretch_horizon_days: clampStretchHorizonDays(stretchHorizonDays),
                 income_pay_type: incomePayType,
                 hourly_rate: incomePayType === 'hourly' ? rawAmount : null,
                 average_weekly_hours: incomePayType === 'hourly' ? averageHours : null,
@@ -362,8 +380,17 @@ export default function IncomeScreen() {
 
                 if (isIrregular) {
                     payload.pay_day = null;
-                    payload.next_payday = null;
                     payload.working_days_only = false;
+                    const stretchDate = stretchNextPaydayForSave({
+                        hasIncomeEstimate: normalizedValue > 0,
+                        wasIrregular: isIrregularFrequency(storedPayday?.frequency),
+                        horizonDays: stretchHorizonDays,
+                        loadedHorizonDays: loadedHorizonDays.current,
+                    });
+                    // New or cleared date: it travels with the (1..365) horizon. Kept date: the horizon is left
+                    // out, so an unchanged save never shrinks the rolling fallback.
+                    Object.assign(payload, stretchSavePayload(payload, stretchDate));
+                    if (stretchDate === undefined) delete payload.stretch_horizon_days;
                 } else {
                     const fresh = await fetchStoredPaydayState(user.id);
                     freshStored = fresh?.stored ?? null;
@@ -445,6 +472,8 @@ export default function IncomeScreen() {
                 return;
             }
 
+            loadedHorizonDays.current = clampStretchHorizonDays(stretchHorizonDays);
+
             // Keep the "what the profile holds" snapshot current so a second save
             // on this screen resolves against what was JUST written.
             setStoredPayday((prev) => ({
@@ -469,7 +498,7 @@ export default function IncomeScreen() {
                     translateUiString('Saved'),
                     rawAmount > 0
                         ? `${translateUiString('Saved as')} ${formatMoney(rawAmount, currencyCode as CurrencyCode)}${translateUiString('/month estimate')}\n${translateUiString('Log money in via Add Cash')}`
-                        : `${translateUiString('Saved — your wallet stretches across')} ${stretchHorizonDisplay(stretchHorizonDays, stretchHorizonUnit)} ${stretchHorizonUnit === 'weeks' ? 'weeks' : translateUiString('days')}\n${translateUiString('Log money in via Add Cash when it arrives')}`,
+                        : `${translateUiString('Saved — your wallet stretches across')} ${stretchHorizonDisplay(clampStretchHorizonDays(stretchHorizonDays), stretchHorizonUnit)} ${stretchHorizonUnit === 'weeks' ? 'weeks' : translateUiString('days')}\n${translateUiString('Log money in via Add Cash when it arrives')}`,
                 );
             } else if (incomePayType === 'hourly') {
                 cancelPaydayMidnightNotification().catch(() => {});

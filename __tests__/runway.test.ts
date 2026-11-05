@@ -398,7 +398,9 @@ describe('computeRunwayState', () => {
         expect(state.todaySafeToSpend).toBe(0);
         expect(state.tomorrowAllowance).toBe(0);
         expect(state.isExpired).toBe(true);
-        expect(state.pendingOutcome).toBe('made_it');
+        // One logged day out of eleven and no balance check-in: nothing here
+        // establishes how it went, so it is NOT 'made_it' (see runwayEnding.test.ts).
+        expect(state.pendingOutcome).toBe('unknown');
     });
 
     it('handles the last day (1 day left) without dividing by zero', () => {

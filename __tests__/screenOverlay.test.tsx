@@ -155,6 +155,11 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         // Added 2026-11-04: the catch-up sheet, auto-opened by a reminder tap (`?catchUp=1`) and by Home's row. It is
         // built on PlanSheet, which is the ScreenOverlay (asserted below), so it is a direct child of Home's root.
         'components/catchUp/CatchUpSheet.tsx',
+        // Added 2026-11-05: Money Stretch. The "Make your money last" offer is auto-presented from
+        // Home at a quiet moment; the date chooser opens from the hero (and from the offer when a
+        // date has lapsed). Both must stay in-tree like every other Home prompt.
+        'components/moneyStretch/MakeItLastSheet.tsx',
+        'components/moneyStretch/MoneyDateSheet.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {

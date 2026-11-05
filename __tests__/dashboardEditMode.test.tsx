@@ -110,7 +110,7 @@ describe('the sliders button enters edit mode', () => {
     });
 
     it('draws the insight right under the accounts, then the goal, rebalance and shopping lists as one group', () => {
-        const accountsNote = HOME.indexOf('Log income via Add Cash when received');
+        const accountsNote = HOME.indexOf('<Text style={styles.heroSubtext}>{data.incomeCadenceLabel}</Text>');
         const insight = HOME.indexOf("renderDashboardWidget('aiWhisper')");
         const runway = HOME.indexOf('<RunwayWidget userId={user.id}', insight);
         const group = HOME.indexOf('style={styles.homeCluster}');

@@ -119,11 +119,19 @@ describe('engine: regular figure', () => {
     });
 
     it('stretch: (cash − bills − kept aside) ÷ horizon', () => {
-        const stretch = { ...profile, pay_frequency: 'irregular', monthly_income: null, monthly_budget: 0, stretch_horizon_days: 30 };
+        const stretch = { ...profile, pay_frequency: 'irregular', monthly_income: null, monthly_budget: 0, stretch_horizon_days: 30, next_payday: null };
         const r = run({ profile: stretch, liquidCash: 1000, keptAside: 80 });
         expect(r.isStretchMode).toBe(true);
         expect(r.dailyAllowance).toBeCloseTo((1000 - r.upcomingBillsReserve - 80) / 30, 6);
         expect(r.keptAsideCovered).toBe(80);
+    });
+
+    it('stretch with a next_payday: (cash − bills − kept aside) ÷ days until the money arrives', () => {
+        // 26 Oct to 23 Nov = 28 days; the saved 30-day horizon no longer applies.
+        const stretch = { ...profile, pay_frequency: 'irregular', monthly_income: null, monthly_budget: 0, stretch_horizon_days: 30 };
+        const r = run({ profile: stretch, liquidCash: 1000, keptAside: 80 });
+        expect(r.stretchHorizonDays).toBe(28);
+        expect(r.dailyAllowance).toBeCloseTo((1000 - r.upcomingBillsReserve - 80) / 28, 6);
     });
 });
 

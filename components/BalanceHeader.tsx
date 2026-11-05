@@ -11,6 +11,7 @@ import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../const
 import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { formatDayMonth } from '../lib/plan/planMath';
+import { formatStretchEndDate } from '../lib/stretchDateFormat';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 import { RING_OVERDRAWN, heroRingColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
 import { HiddenAmount } from './HiddenAmount';
@@ -230,6 +231,12 @@ interface BalanceHeaderProps {
     yesterdayAllowance?: number;
     isStretchMode?: boolean;
     stretchHorizonDays?: number;
+    /** Stretch mode: the day the next money arrives ('YYYY-MM-DD'). Shown as "Lasts until {date}". */
+    stretchEndDate?: string | null;
+    /** Stretch mode with no usable future date: the line asks "When does your next money come in?". */
+    stretchNeedsDate?: boolean;
+    /** Opens the date chooser from the "next money" line. Without it the line is plain text. */
+    onChooseStretchDate?: () => void;
     /** When set with 2+ entries, safe-to-spend becomes a horizontal pager. */
     safeToSpendPages?: SafeToSpendPage[];
     /** Current logging streak count. Chip shown when >= 2. */
@@ -398,6 +405,9 @@ const BalanceHeaderImpl = ({
     yesterdayAllowance,
     isStretchMode,
     stretchHorizonDays = 30,
+    stretchEndDate,
+    stretchNeedsDate,
+    onChooseStretchDate,
     safeToSpendPages,
     loggingStreak,
     projectedTomorrowAllowance,
@@ -655,9 +665,8 @@ const BalanceHeaderImpl = ({
         }
         const amountSpoken = formatMoney(p.amount, currencyCode as CurrencyCode);
         const withLimit = (dailyBudget ?? 0) > 0;
-        const template = isStretchMode
-            ? (withLimit ? 'Stretch per day, {amount} of {limit} daily limit' : 'Stretch per day, {amount}')
-            : (withLimit ? 'Daily safe to spend, {amount} of {limit} daily limit' : 'Daily safe to spend, {amount}');
+        // Stretch users read the same label as everyone else ("Daily Safe to Spend").
+        const template = withLimit ? 'Daily safe to spend, {amount} of {limit} daily limit' : 'Daily safe to spend, {amount}';
         return `${fillTokens(translateUiString(template), {
             '{amount}': amountSpoken,
             '{limit}': withLimit ? formatMoney(dailyBudget as number, currencyCode as CurrencyCode) : '',
@@ -1175,7 +1184,7 @@ const BalanceHeaderImpl = ({
                             : current?.kind === 'account' && current.accountType === 'SAVINGS'
                                 ? 'Balance'
                                 : weeklyTitle ? 'Weekly Safe to Spend'
-                                : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
+                                : 'Daily Safe to Spend'}
                     </Text>
                     {loggingStreak != null && loggingStreak >= 2 ? (
                         <Text
@@ -1482,11 +1491,35 @@ const BalanceHeaderImpl = ({
                 )
             ) : null}
 
-            {!focused && isStretchMode && !weeklyMode && !allowanceUnavailable && !zeroReasonText && stretchLineFits(current) && (
-                <Text style={styles.stretchSubtitle}>
-                    {translateUiString('Spend this much today so the rest lasts {days} days.')
-                        .replace('{days}', String(stretchHorizonDays))}
-                </Text>
+            {isStretchMode && (!!stretchEndDate || !!stretchNeedsDate || (!focused && !weeklyMode)) && !allowanceUnavailable && !zeroReasonText && stretchLineFits(current) && (
+                stretchNeedsDate ? (
+                    onChooseStretchDate ? (
+                        <Pressable
+                            onPress={onChooseStretchDate}
+                            hitSlop={8}
+                            style={styles.zeroReasonPill}
+                            accessibilityRole="button"
+                            testID="stretch-choose-date"
+                        >
+                            <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap, styles.zeroReasonPillText]}>
+                                {translateUiString('When does your next money come in?')}
+                            </Text>
+                            <ChevronRight size={14} color="#34D399" />
+                        </Pressable>
+                    ) : (
+                        <Text translate={false} style={[styles.stretchSubtitle, (focused || weeklyMode) && styles.stretchSubtitleSpaced]} testID="stretch-choose-date">
+                            {translateUiString('When does your next money come in?')}
+                        </Text>
+                    )
+                ) : (
+                    <Text translate={false} style={[styles.stretchSubtitle, (focused || weeklyMode) && styles.stretchSubtitleSpaced]}>
+                        {stretchEndDate
+                            ? translateUiString('Lasts until {date}')
+                                .replace('{date}', formatStretchEndDate(stretchEndDate, getActiveTranslationLanguage()))
+                            : translateUiString('Spend this much today so the rest lasts {days} days.')
+                                .replace('{days}', String(stretchHorizonDays))}
+                    </Text>
+                )
             )}
 
             {/* Goal reserve pill — only on the normal safe-to-spend view:
@@ -1923,6 +1956,8 @@ const styles = StyleSheet.create({
     hiddenInRing: {
         transform: [{ scale: 0.55 }],
     },
+    // Under the bills pill there is no ring gap to pull up into.
+    stretchSubtitleSpaced: { marginTop: 8 },
     stretchSubtitle: {
         color: '#888888',
         fontSize: 12,
