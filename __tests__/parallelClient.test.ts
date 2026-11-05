@@ -1,0 +1,323 @@
+// Parallel Search/Extract client (supabase/functions/_shared/parallelClient.ts).
+// Request/response shapes confirmed 2026-11-05 against
+// docs.parallel.ai/search/search-quickstart.md, /search/advanced-search-settings.md,
+// /extract/extract-quickstart.md and /extract/advanced-extract-settings.md.
+
+import {
+    ParallelError,
+    buildExtractPayload,
+    buildSearchPayload,
+    EXTRACT_EXCERPT_CHARS,
+    parallelExtract,
+    parallelSearch,
+    type ParallelQueryInput,
+} from '../supabase/functions/_shared/parallelClient';
+
+const INPUT: ParallelQueryInput = {
+    query: 'wireless headphones',
+    mustHaves: ['bluetooth'],
+    condition: 'new',
+    priceMin: null,
+    priceMax: { minor: 5000, inclusive: false },
+    currency: 'GBP',
+    country: 'GB',
+};
+
+function okResponse(body: unknown): Response {
+    return { ok: true, status: 200, json: async () => body } as unknown as Response;
+}
+function statusResponse(status: number): Response {
+    return { ok: false, status, json: async () => ({ type: 'error', error: { message: 'q=secret query' } }) } as unknown as Response;
+}
+
+type Call = { url: string; init: RequestInit };
+function mockFetch(handler: (url: string, init: RequestInit, n: number) => Promise<Response>) {
+    const calls: Call[] = [];
+    const impl = jest.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url, init });
+        return handler(url, init, calls.length);
+    });
+    return { impl: impl as unknown as typeof fetch, calls };
+}
+const bodyOf = (c: Call) => JSON.parse(String(c.init.body));
+
+describe('buildSearchPayload', () => {
+    it('uses fast mode, lower-case location, max_results <= 10 and the price range in the objective', () => {
+        const p = buildSearchPayload(INPUT);
+        expect(p.mode).toBe('fast');
+        expect(p.advanced_settings.location).toBe('gb');
+        expect(p.advanced_settings.max_results).toBeLessThanOrEqual(10);
+        expect(p.search_queries.length).toBeGreaterThan(0);
+        expect(p.objective).toMatch(/under £50/);
+        expect(p.objective).toMatch(/wireless headphones/);
+        expect(p.objective).toMatch(/bluetooth/);
+    });
+
+    it('contains ONLY allowed top-level and advanced_settings keys', () => {
+        const p = buildSearchPayload(INPUT);
+        expect(Object.keys(p).sort()).toEqual(['advanced_settings', 'max_chars_total', 'mode', 'objective', 'search_queries']);
+        expect(Object.keys(p.advanced_settings).sort()).toEqual(['location', 'max_results']);
+    });
+
+    it('drops everything but the allowed fields (no user id, balance, chat text)', () => {
+        const dirty = {
+            ...INPUT,
+            userId: 'user-123',
+            balance: 987654,
+            chat: 'I am skint and my salary is £3000',
+            email: 'a@b.co',
+        } as unknown as ParallelQueryInput;
+        const wire = JSON.stringify(buildSearchPayload(dirty));
+        expect(wire).not.toMatch(/user-123|987654|skint|salary|a@b\.co|userId|balance/);
+        const ext = JSON.stringify(buildExtractPayload(['https://a.co.uk/p'], dirty, 6));
+        expect(ext).not.toMatch(/user-123|987654|skint|salary|a@b\.co|userId|balance/);
+    });
+
+    it('re-sanitizes text even if the caller skipped it (urls, newlines, length)', () => {
+        const p = buildSearchPayload({
+            ...INPUT,
+            query: `headphones\nhttps://evil.example/steal?x=1 ${'y'.repeat(500)}`,
+            mustHaves: ['a'.repeat(200), 'www.evil.example', 'b', 'c', 'd', 'e', 'f', 'g'],
+        });
+        const wire = JSON.stringify(p);
+        expect(wire).not.toMatch(/evil\.example|\\n/);
+        expect(p.search_queries.every((q) => q.length < 260)).toBe(true);
+    });
+
+    it('omits location when the country is invalid', () => {
+        const p = buildSearchPayload({ ...INPUT, country: '??' });
+        expect(p.advanced_settings.location).toBeUndefined();
+    });
+});
+
+describe('buildExtractPayload', () => {
+    it('puts fetch_policy and excerpt_settings INSIDE advanced_settings, never top level', () => {
+        const p = buildExtractPayload(['https://a.co.uk/p'], INPUT, 6);
+        const wire = p as unknown as Record<string, unknown>;
+        expect(wire.fetch_policy).toBeUndefined();
+        expect(wire.excerpt_settings).toBeUndefined();
+        expect(wire.full_content).toBeUndefined();
+        expect(wire.excerpts).toBeUndefined();
+        expect(p.advanced_settings.fetch_policy).toEqual({
+            max_age_seconds: 600,
+            disable_cache_fallback: true,
+            timeout_seconds: 6,
+        });
+        expect(p.advanced_settings.excerpt_settings.max_chars_per_result).toBeGreaterThan(0);
+    });
+
+    it('never asks for less than the documented 600s minimum age and clamps the timeout', () => {
+        expect(buildExtractPayload(['https://a.co.uk/p'], INPUT, 0).advanced_settings.fetch_policy.timeout_seconds).toBe(1);
+        expect(buildExtractPayload(['https://a.co.uk/p'], INPUT, 500).advanced_settings.fetch_policy.timeout_seconds).toBe(60);
+        expect(buildExtractPayload(['https://a.co.uk/p'], INPUT, 6).advanced_settings.fetch_policy.max_age_seconds).toBeGreaterThanOrEqual(600);
+    });
+
+    it('sends at most 4 distinct valid URLs and drops unsafe ones', () => {
+        const p = buildExtractPayload([
+            'https://a.co.uk/1', 'https://a.co.uk/1', 'http://b.co.uk/2', 'https://10.0.0.1/x',
+            'https://u:p@c.co.uk/3', 'https://d.co.uk/4', 'https://e.co.uk/5', 'https://f.co.uk/6',
+            'https://g.co.uk/7', 'https://h.co.uk/8',
+        ], INPUT, 6);
+        expect(p.urls).toEqual([
+            'https://a.co.uk/1', 'https://d.co.uk/4', 'https://e.co.uk/5', 'https://f.co.uk/6',
+        ]);
+    });
+});
+
+describe('parallelSearch', () => {
+    const results = {
+        search_id: 's1',
+        results: [
+            { url: 'https://a.co.uk/p1#x', title: 'Acme', publish_date: '2026-11-01', excerpts: ['£39.99', 'In stock'] },
+            { url: 'http://insecure.co.uk/p', title: 'x', excerpts: ['£1'] },
+            { url: 'https://10.0.0.1/p', title: 'x', excerpts: ['£1'] },
+            { url: 'https://u:p@evil.co.uk/p', title: 'x', excerpts: ['£1'] },
+            { title: 'no url', excerpts: [] },
+        ],
+    };
+
+    it('POSTs to /v1/search with x-api-key and parses pages, dropping unsafe URLs', async () => {
+        const { impl, calls } = mockFetch(async () => okResponse(results));
+        const pages = await parallelSearch({ apiKey: 'KEY', fetchImpl: impl }, INPUT, { timeoutMs: 5000 });
+        expect(calls).toHaveLength(1);
+        expect(calls[0].url).toBe('https://api.parallel.ai/v1/search');
+        expect(calls[0].init.method).toBe('POST');
+        expect((calls[0].init.headers as Record<string, string>)['x-api-key']).toBe('KEY');
+        expect(bodyOf(calls[0]).mode).toBe('fast');
+        expect(bodyOf(calls[0]).advanced_settings.location).toBe('gb');
+        expect(pages).toHaveLength(1);
+        expect(pages[0]).toMatchObject({
+            url: 'https://a.co.uk/p1',
+            title: 'Acme',
+            publishDate: '2026-11-01',
+            excerpts: ['£39.99', 'In stock'],
+        });
+    });
+
+    it('never treats publish_date as a page age', async () => {
+        const { impl } = mockFetch(async () => okResponse(results));
+        const pages = await parallelSearch({ apiKey: 'KEY', fetchImpl: impl }, INPUT, { timeoutMs: 5000 });
+        expect(pages[0].sourceObservedAt).toBeNull();
+    });
+
+    it('reads a provider full timestamp only when one is returned', async () => {
+        const { impl } = mockFetch(async () => okResponse({
+            results: [{ url: 'https://a.co.uk/p', excerpts: [], acquired_at: '2026-11-05T09:58:00Z' }],
+        }));
+        const pages = await parallelSearch({ apiKey: 'K', fetchImpl: impl }, INPUT, { timeoutMs: 5000 });
+        expect(pages[0].sourceObservedAt).toBe('2026-11-05T09:58:00.000Z');
+    });
+
+    it('rejects an empty query without calling the network', async () => {
+        const { impl, calls } = mockFetch(async () => okResponse(results));
+        await expect(parallelSearch({ apiKey: 'K', fetchImpl: impl }, { ...INPUT, query: '  ' }, { timeoutMs: 1000 }))
+            .rejects.toMatchObject({ kind: 'bad_request' });
+        expect(calls).toHaveLength(0);
+    });
+
+    it('fails with auth and no network call when the key is missing', async () => {
+        const { impl, calls } = mockFetch(async () => okResponse(results));
+        await expect(parallelSearch({ apiKey: '', fetchImpl: impl }, INPUT, { timeoutMs: 1000 }))
+            .rejects.toMatchObject({ kind: 'auth' });
+        expect(calls).toHaveLength(0);
+    });
+
+    it.each([
+        [401, 'auth'], [403, 'auth'], [402, 'payment_required'], [429, 'rate_limited'],
+        [422, 'bad_request'], [500, 'server'], [503, 'server'],
+    ])('maps HTTP %i to %s without leaking the response body', async (status, kind) => {
+        const { impl } = mockFetch(async () => statusResponse(status as number));
+        const err = await parallelSearch({ apiKey: 'K', fetchImpl: impl }, INPUT, { timeoutMs: 1000 }).catch((e) => e);
+        expect(err).toBeInstanceOf(ParallelError);
+        expect(err.kind).toBe(kind);
+        expect(err.status).toBe(status);
+        expect(String(err.message)).not.toMatch(/secret/);
+    });
+
+    it('a malformed body is invalid_response', async () => {
+        const { impl } = mockFetch(async () => okResponse({ nope: true }));
+        await expect(parallelSearch({ apiKey: 'K', fetchImpl: impl }, INPUT, { timeoutMs: 1000 }))
+            .rejects.toMatchObject({ kind: 'invalid_response' });
+    });
+
+    it('a network failure is network, not a crash', async () => {
+        const { impl } = mockFetch(async () => { throw new TypeError('fetch failed'); });
+        await expect(parallelSearch({ apiKey: 'K', fetchImpl: impl }, INPUT, { timeoutMs: 1000 }))
+            .rejects.toMatchObject({ kind: 'network' });
+    });
+});
+
+describe('timeouts and abort', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    const hang = (_url: string, init: RequestInit) => new Promise<Response>((_res, rej) => {
+        init.signal?.addEventListener('abort', () => {
+            const e = new Error('aborted');
+            e.name = 'AbortError';
+            rej(e);
+        });
+    });
+
+    it('a hung search aborts at timeoutMs and surfaces timeout', async () => {
+        const { impl } = mockFetch(hang);
+        const p = parallelSearch({ apiKey: 'K', fetchImpl: impl }, INPUT, { timeoutMs: 5000 });
+        const assertion = expect(p).rejects.toMatchObject({ kind: 'timeout' });
+        await jest.advanceTimersByTimeAsync(5001);
+        await assertion;
+    });
+
+    it('a hung extract aborts at timeoutMs and surfaces timeout', async () => {
+        const { impl } = mockFetch(hang);
+        const p = parallelExtract({ apiKey: 'K', fetchImpl: impl }, ['https://a.co.uk/p'], INPUT, { timeoutMs: 7000 });
+        const assertion = expect(p).rejects.toMatchObject({ kind: 'timeout' });
+        await jest.advanceTimersByTimeAsync(7001);
+        await assertion;
+    });
+
+    it('an overall-deadline signal aborts an in-flight call', async () => {
+        const { impl } = mockFetch(hang);
+        const deadline = new AbortController();
+        const p = parallelSearch({ apiKey: 'K', fetchImpl: impl }, INPUT, { timeoutMs: 60_000, signal: deadline.signal });
+        const assertion = expect(p).rejects.toMatchObject({ kind: 'timeout' });
+        deadline.abort();
+        await assertion;
+    });
+
+    it('an already-aborted signal never starts a successful call', async () => {
+        const { impl } = mockFetch(hang);
+        const deadline = new AbortController();
+        deadline.abort();
+        await expect(parallelSearch({ apiKey: 'K', fetchImpl: impl }, INPUT, { timeoutMs: 1000, signal: deadline.signal }))
+            .rejects.toMatchObject({ kind: 'timeout' });
+    });
+});
+
+describe('parallelExtract', () => {
+    it('POSTs to /v1/extract with fetch_policy inside advanced_settings', async () => {
+        const { impl, calls } = mockFetch(async () => okResponse({
+            extract_id: 'e1',
+            results: [{ url: 'https://a.co.uk/p', title: 'Acme', publish_date: null, excerpts: ['£39.99 Free delivery'] }],
+            errors: [],
+        }));
+        const out = await parallelExtract({ apiKey: 'KEY', fetchImpl: impl }, ['https://a.co.uk/p'], INPUT, { timeoutMs: 7000 });
+        expect(calls[0].url).toBe('https://api.parallel.ai/v1/extract');
+        expect((calls[0].init.headers as Record<string, string>)['x-api-key']).toBe('KEY');
+        const body = bodyOf(calls[0]);
+        expect(body.fetch_policy).toBeUndefined();
+        expect(body.excerpt_settings).toBeUndefined();
+        expect(body.full_content).toBeUndefined();
+        expect(body.advanced_settings.fetch_policy).toMatchObject({ max_age_seconds: 600, disable_cache_fallback: true });
+        expect(body.advanced_settings.fetch_policy.timeout_seconds).toBeLessThan(7);
+        expect(body.urls).toEqual(['https://a.co.uk/p']);
+        expect(out.pages[0].excerpts).toEqual(['£39.99 Free delivery']);
+        expect(out.failures).toEqual([]);
+    });
+
+    it('keeps extract page text up to what it asked Parallel for, but still caps search snippets', async () => {
+        // Live 2026-11-05: extract excerpts are 4.5k-8k chars and the delivery/stock
+        // lines sit at the END; the old 2500-char cut discarded them.
+        const long = 'x'.repeat(5200) + ' Delivery £3.99';
+        const ex = mockFetch(async () => okResponse({
+            results: [{ url: 'https://a.co.uk/p', title: 'Acme', excerpts: [long] }], errors: [],
+        }));
+        const out = await parallelExtract({ apiKey: 'K', fetchImpl: ex.impl }, ['https://a.co.uk/p'], INPUT, { timeoutMs: 7000 });
+        expect(out.pages[0].excerpts[0]).toBe(long);
+        expect(bodyOf(ex.calls[0]).advanced_settings.excerpt_settings.max_chars_per_result).toBe(EXTRACT_EXCERPT_CHARS);
+        expect(long.length).toBeLessThanOrEqual(EXTRACT_EXCERPT_CHARS);
+
+        const huge = 'y'.repeat(EXTRACT_EXCERPT_CHARS + 500);
+        const ex2 = mockFetch(async () => okResponse({ results: [{ url: 'https://a.co.uk/p', excerpts: [huge] }], errors: [] }));
+        const out2 = await parallelExtract({ apiKey: 'K', fetchImpl: ex2.impl }, ['https://a.co.uk/p'], INPUT, { timeoutMs: 7000 });
+        expect(out2.pages[0].excerpts[0]).toHaveLength(EXTRACT_EXCERPT_CHARS);
+
+        const se = mockFetch(async () => okResponse({ results: [{ url: 'https://a.co.uk/p', excerpts: [huge] }] }));
+        const found = await parallelSearch({ apiKey: 'K', fetchImpl: se.impl }, INPUT, { timeoutMs: 5000 });
+        expect(found[0].excerpts[0]).toHaveLength(2500);
+    });
+
+    it('reports per-URL failures without throwing', async () => {
+        const { impl } = mockFetch(async () => okResponse({
+            results: [],
+            errors: [{ url: 'https://a.co.uk/p', error_type: 'fetch_failed', http_status_code: 503, content: 'x' }],
+        }));
+        const out = await parallelExtract({ apiKey: 'K', fetchImpl: impl }, ['https://a.co.uk/p'], INPUT, { timeoutMs: 7000 });
+        expect(out.pages).toEqual([]);
+        expect(out.failures).toEqual([{ url: 'https://a.co.uk/p', errorType: 'fetch_failed', httpStatus: 503 }]);
+    });
+
+    it('makes no call when every URL is unsafe', async () => {
+        const { impl, calls } = mockFetch(async () => okResponse({ results: [] }));
+        const out = await parallelExtract({ apiKey: 'K', fetchImpl: impl }, ['http://a.co.uk/p', 'https://127.0.0.1/p'], INPUT, { timeoutMs: 7000 });
+        expect(calls).toHaveLength(0);
+        expect(out).toEqual({ pages: [], failures: [] });
+    });
+
+    it('maps 402 and 429 on extract too', async () => {
+        for (const [status, kind] of [[402, 'payment_required'], [429, 'rate_limited']] as const) {
+            const { impl } = mockFetch(async () => statusResponse(status));
+            await expect(parallelExtract({ apiKey: 'K', fetchImpl: impl }, ['https://a.co.uk/p'], INPUT, { timeoutMs: 7000 }))
+                .rejects.toMatchObject({ kind, status });
+        }
+    });
+});

@@ -1,0 +1,538 @@
+// Deterministic half of budget product recommendations
+// (supabase/functions/_shared/shoppingOffers.ts). Plan:
+// docs/plans/budget-product-recommendations-2026-11-05.md sections 2 and 4.
+
+import {
+    compareOffers,
+    majorToMinor,
+    normalizeOfferCandidate,
+    parseProviderTimestamp,
+    pickPagesToVerify,
+    priceTextSupports,
+    rankOffers,
+    sanitizeShoppingRequest,
+    selectOffers,
+    snippetAppearsIn,
+    validateOfferUrl,
+    verificationFor,
+    type RawOfferCandidate,
+} from '../supabase/functions/_shared/shoppingOffers';
+import {
+    withinBounds,
+    type ShoppingOfferV1,
+    type ShoppingRequestV1,
+} from '../supabase/functions/_shared/shoppingContract';
+
+const NOW = '2026-11-05T10:00:00.000Z';
+
+function req(over: Partial<ShoppingRequestV1> = {}): ShoppingRequestV1 {
+    return {
+        v: 1,
+        intent: 'find',
+        query: 'wireless headphones',
+        mustHaves: [],
+        quantity: 1,
+        priceMin: null,
+        priceMax: { minor: 5000, inclusive: false },
+        currency: 'GBP',
+        country: 'GB',
+        condition: 'new',
+        budgetSource: 'stated',
+        ...over,
+    };
+}
+
+function cand(over: Partial<RawOfferCandidate> = {}): RawOfferCandidate {
+    return {
+        provider: 'parallel',
+        url: 'https://www.shop.co.uk/p/headphones-1',
+        merchant: 'Shop',
+        title: 'Acme Wireless Headphones',
+        productKey: 'ACME-H1',
+        condition: 'new',
+        currency: 'GBP',
+        itemPrice: 39.99,
+        priceText: '£39.99',
+        deliveryPrice: 0,
+        deliveryText: 'Free delivery',
+        availability: 'in_stock',
+        isProductPage: true,
+        variantMatch: 'match',
+        meetsMustHaves: true,
+        ...over,
+    };
+}
+
+function reject(c: RawOfferCandidate, r: ShoppingRequestV1 = req()) {
+    const res = normalizeOfferCandidate(c, r, NOW);
+    return res.kind === 'rejected' ? res.reason : `accepted:${res.draft.offer.totalMinor}`;
+}
+
+describe('sanitizeShoppingRequest', () => {
+    const base = {
+        v: 1, intent: 'find', query: 'headphones', mustHaves: ['wireless'], quantity: 1,
+        priceMin: null, priceMax: { minor: 5000, inclusive: false },
+        currency: 'gbp', country: 'gb', condition: 'new', budgetSource: 'stated',
+    };
+
+    it('upper-cases currency and country and keeps integer minor units', () => {
+        const r = sanitizeShoppingRequest(base);
+        expect(r.ok).toBe(true);
+        if (r.ok) {
+            expect(r.request.currency).toBe('GBP');
+            expect(r.request.country).toBe('GB');
+            expect(r.request.priceMax).toEqual({ minor: 5000, inclusive: false });
+        }
+    });
+
+    it('requires v === 1', () => {
+        expect(sanitizeShoppingRequest({ ...base, v: 2 }).ok).toBe(false);
+        expect(sanitizeShoppingRequest({ ...base, v: undefined }).ok).toBe(false);
+    });
+
+    it('rejects non-integer, negative or non-finite bounds instead of rounding', () => {
+        expect(sanitizeShoppingRequest({ ...base, priceMax: { minor: 49.99, inclusive: true } }).ok).toBe(false);
+        expect(sanitizeShoppingRequest({ ...base, priceMax: { minor: -1, inclusive: true } }).ok).toBe(false);
+        expect(sanitizeShoppingRequest({ ...base, priceMax: { minor: NaN, inclusive: true } }).ok).toBe(false);
+        expect(sanitizeShoppingRequest({ ...base, priceMax: { minor: 0, inclusive: true } }).ok).toBe(false);
+        expect(sanitizeShoppingRequest({ ...base, priceMax: { minor: 5000 } }).ok).toBe(false);
+    });
+
+    it('rejects an empty range', () => {
+        const r = sanitizeShoppingRequest({
+            ...base, priceMin: { minor: 5000, inclusive: false }, priceMax: { minor: 5000, inclusive: true },
+        });
+        expect(r.ok).toBe(false);
+        expect(sanitizeShoppingRequest({
+            ...base, priceMin: { minor: 5000, inclusive: true }, priceMax: { minor: 5000, inclusive: true },
+        }).ok).toBe(true);
+    });
+
+    it('clamps the query to 120 chars and strips URLs and newlines', () => {
+        const r = sanitizeShoppingRequest({
+            ...base, query: `buy\nhttps://evil.example/x?a=1  ${'x'.repeat(300)}`,
+        });
+        expect(r.ok).toBe(true);
+        if (r.ok) {
+            expect(r.request.query.length).toBeLessThanOrEqual(120);
+            expect(r.request.query).not.toMatch(/https?:|\n/);
+            expect(r.request.query.startsWith('buy')).toBe(true);
+        }
+    });
+
+    it('rejects a query that is empty after cleaning', () => {
+        expect(sanitizeShoppingRequest({ ...base, query: '  https://x.example  ' }).ok).toBe(false);
+    });
+
+    it('caps must-haves at 5 x 40 chars and dedupes', () => {
+        const r = sanitizeShoppingRequest({
+            ...base,
+            mustHaves: ['a', 'A', 'b'.repeat(80), 'c', 'd', 'e', 'f', 'g'],
+        });
+        expect(r.ok).toBe(true);
+        if (r.ok) {
+            expect(r.request.mustHaves.length).toBe(5);
+            expect(r.request.mustHaves.every((m) => m.length <= 40)).toBe(true);
+            expect(r.request.mustHaves.filter((m) => m.toLowerCase() === 'a')).toHaveLength(1);
+        }
+    });
+
+    it('rebuilds the request from contract fields only', () => {
+        const r = sanitizeShoppingRequest({ ...base, userId: 'u1', balance: 12345, chat: 'hello' });
+        expect(r.ok).toBe(true);
+        if (r.ok) {
+            expect(Object.keys(r.request).sort()).toEqual([
+                'budgetSource', 'condition', 'country', 'currency', 'intent', 'mustHaves',
+                'priceMax', 'priceMin', 'quantity', 'query', 'v',
+            ]);
+        }
+    });
+
+    it('rejects a malformed currency or country', () => {
+        expect(sanitizeShoppingRequest({ ...base, currency: 'POUNDS' }).ok).toBe(false);
+        expect(sanitizeShoppingRequest({ ...base, country: 'UK1' }).ok).toBe(false);
+    });
+});
+
+describe('price bounds (under vs up to)', () => {
+    it('"under £50" rejects 5000 and 5001 minor but accepts 4999', () => {
+        const under = req({ priceMax: { minor: 5000, inclusive: false } });
+        expect(reject(cand({ itemPrice: 50, priceText: '£50.00' }), under)).toBe('over_max');
+        expect(reject(cand({ itemPrice: 50.01, priceText: '£50.01' }), under)).toBe('over_max');
+        expect(reject(cand({ itemPrice: 49.99, priceText: '£49.99' }), under)).toBe('accepted:4999');
+    });
+
+    it('"up to £50" accepts 5000 and rejects 5001', () => {
+        const upTo = req({ priceMax: { minor: 5000, inclusive: true } });
+        expect(reject(cand({ itemPrice: 50, priceText: '£50.00' }), upTo)).toBe('accepted:5000');
+        expect(reject(cand({ itemPrice: 50.01, priceText: '£50.01' }), upTo)).toBe('over_max');
+    });
+
+    it('enforces a minimum with the same exclusive/inclusive rule', () => {
+        const r = req({ priceMin: { minor: 3000, inclusive: true }, priceMax: { minor: 5000, inclusive: true } });
+        expect(reject(cand({ itemPrice: 29.99, priceText: '£29.99' }), r)).toBe('under_min');
+        expect(reject(cand({ itemPrice: 30, priceText: '£30.00' }), r)).toBe('accepted:3000');
+    });
+
+    it('agrees with withinBounds from the contract', () => {
+        expect(withinBounds(5000, null, { minor: 5000, inclusive: false })).toBe(false);
+        expect(withinBounds(5000, null, { minor: 5000, inclusive: true })).toBe(true);
+    });
+});
+
+describe('delivery and totals', () => {
+    it('£48 + £4 delivery is rejected under £50', () => {
+        const c = cand({ itemPrice: 48, priceText: '£48.00', deliveryPrice: 4, deliveryText: '£4.00 delivery' });
+        expect(reject(c)).toBe('over_max');
+        const r = selectOffers([c], req(), NOW);
+        expect(r.offers).toHaveLength(0);
+        expect(r.unconfirmedDelivery).toHaveLength(0);
+        expect(r.rejectedCounts.over_max).toBe(1);
+    });
+
+    it('£45 + £4 delivery is accepted with a complete total of 4900', () => {
+        const r = selectOffers([cand({
+            itemPrice: 45, priceText: '£45.00', deliveryPrice: 4, deliveryText: 'Standard delivery £4.00',
+        })], req(), NOW);
+        expect(r.offers).toHaveLength(1);
+        expect(r.offers[0]).toMatchObject({ itemPriceMinor: 4500, deliveryMinor: 400, totalMinor: 4900, totalComplete: true });
+    });
+
+    it('unknown delivery is never an in-range complete offer', () => {
+        const c = cand({ itemPrice: 48, priceText: '£48.00', deliveryPrice: null, deliveryText: '' });
+        const r = selectOffers([c], req(), NOW);
+        expect(r.offers).toHaveLength(0);
+        expect(r.unconfirmedDelivery).toHaveLength(1);
+        expect(r.unconfirmedDelivery[0]).toMatchObject({ deliveryMinor: null, totalMinor: null, totalComplete: false });
+    });
+
+    it('unknown delivery with an item already over the cap is rejected outright', () => {
+        const c = cand({ itemPrice: 50, priceText: '£50.00', deliveryPrice: null, deliveryText: '' });
+        expect(selectOffers([c], req(), NOW).unconfirmedDelivery).toHaveLength(0);
+    });
+
+    it('a delivery figure without backing text is treated as unknown, not free', () => {
+        const c = cand({ deliveryPrice: 0, deliveryText: '' });
+        const r = selectOffers([c], req(), NOW);
+        expect(r.offers).toHaveLength(0);
+        expect(r.unconfirmedDelivery[0].deliveryMinor).toBeNull();
+    });
+
+    it('"free over £50" does not make delivery free for a smaller basket', () => {
+        const c = cand({ deliveryPrice: 0, deliveryText: 'Free delivery on orders over £50' });
+        expect(selectOffers([c], req(), NOW).offers).toHaveLength(0);
+    });
+
+    it('a delivery amount the quoted text does not show is treated as unknown', () => {
+        const c = cand({ deliveryPrice: 1, deliveryText: '£4.00 delivery' });
+        expect(selectOffers([c], req(), NOW).offers).toHaveLength(0);
+    });
+
+    it('fees add to the total and unpriced fees make it incomplete', () => {
+        const withFee = selectOffers([cand({ feesPrice: 2 })], req(), NOW);
+        expect(withFee.offers[0].totalMinor).toBe(4199);
+        const unpriced = selectOffers([cand({ feesIncomplete: true })], req(), NOW);
+        expect(unpriced.offers).toHaveLength(0);
+        expect(unpriced.unconfirmedDelivery).toHaveLength(1);
+    });
+
+    it('quantity multiplies the item price', () => {
+        const r = selectOffers([cand({ itemPrice: 20, priceText: '£20.00' })], req({ quantity: 3 }), NOW);
+        // 3 x £20 = £60 is over the cap
+        expect(r.offers).toHaveLength(0);
+        expect(r.rejectedCounts.over_max).toBe(1);
+    });
+});
+
+describe('price validity', () => {
+    it('missing, zero, negative, NaN and string prices are rejected, never coerced', () => {
+        for (const itemPrice of [undefined, null, 0, -5, NaN, Infinity, '39.99', '', {}]) {
+            expect(reject(cand({ itemPrice }))).toBe('missing_price');
+        }
+    });
+
+    it('a price that is not representable in pence is rejected', () => {
+        expect(majorToMinor(4.999, 'GBP')).toBeNull();
+        expect(majorToMinor(19.99, 'GBP')).toBe(1999);
+        expect(majorToMinor(1.005, 'GBP')).toBeNull();
+    });
+
+    it('a quote that does not contain the claimed amount is rejected', () => {
+        expect(reject(cand({ itemPrice: 39.99, priceText: '£49.99' }))).toBe('missing_price');
+        expect(reject(cand({ itemPrice: 39.99, priceText: '' }))).toBe('missing_price');
+    });
+
+    it('a quote with no currency marker is not evidence', () => {
+        expect(reject(cand({ itemPrice: 39.99, priceText: '39.99' }))).toBe('missing_price');
+        expect(priceTextSupports('39.99 GBP', 3999, 'GBP')).toBe('ok');
+    });
+
+    it('currency mismatch is rejected whether the field or the snippet disagrees', () => {
+        expect(reject(cand({ currency: 'USD' }))).toBe('currency_mismatch');
+        expect(reject(cand({ currency: 'GBP', priceText: '$39.99' }))).toBe('currency_mismatch');
+        expect(reject(cand({ currency: 'EUR', priceText: '€39.99' }))).toBe('currency_mismatch');
+        expect(reject(cand({ currency: undefined }))).toBe('currency_mismatch');
+    });
+
+    it('instalment-only and auction bids are rejected', () => {
+        expect(reject(cand({ isInstallmentOnly: true }))).toBe('installment_or_bid');
+        expect(reject(cand({ isAuction: true }))).toBe('installment_or_bid');
+    });
+
+    it('member-only / voucher prices are not the ordinary payable price', () => {
+        expect(reject(cand({ conditionalPrice: true }))).toBe('missing_price');
+    });
+});
+
+describe('other hard constraints', () => {
+    it('out of stock, wrong variant, accessory, not a product page', () => {
+        expect(reject(cand({ availability: 'out_of_stock' }))).toBe('out_of_stock');
+        expect(reject(cand({ variantMatch: 'mismatch' }))).toBe('wrong_variant');
+        expect(reject(cand({ isAccessory: true }))).toBe('wrong_variant');
+        expect(reject(cand({ meetsMustHaves: false }))).toBe('wrong_variant');
+        expect(reject(cand({ isProductPage: false }))).toBe('not_product_page');
+        expect(reject(cand({ isProductPage: undefined }))).toBe('not_product_page');
+    });
+
+    it('new means new: used, refurbished and unlabelled are never switched in', () => {
+        expect(reject(cand({ condition: 'used' }))).toBe('condition_mismatch');
+        expect(reject(cand({ condition: 'refurbished' }))).toBe('condition_mismatch');
+        expect(reject(cand({ condition: 'unknown' }))).toBe('condition_mismatch');
+        expect(reject(cand({ condition: 'refurbished' }), req({ condition: 'refurbished_ok' }))).toBe('accepted:3999');
+        expect(reject(cand({ condition: 'used' }), req({ condition: 'refurbished_ok' }))).toBe('condition_mismatch');
+        expect(reject(cand({ condition: 'used' }), req({ condition: 'used_ok' }))).toBe('accepted:3999');
+    });
+
+    it('never relaxes the range to fill the list', () => {
+        const r = selectOffers([
+            cand({ itemPrice: 55, priceText: '£55.00' }),
+            cand({ url: 'https://other.co.uk/p/2', itemPrice: 60, priceText: '£60.00' }),
+        ], req(), NOW);
+        expect(r.offers).toEqual([]);
+        expect(r.unconfirmedDelivery).toEqual([]);
+        expect(r.rejectedCounts.over_max).toBe(2);
+    });
+});
+
+describe('URL validation', () => {
+    it('accepts an https retailer URL and drops the fragment', () => {
+        expect(validateOfferUrl('https://www.shop.co.uk/p/1#reviews')).toBe('https://www.shop.co.uk/p/1');
+    });
+
+    it.each([
+        'http://www.shop.co.uk/p/1',
+        'ftp://shop.co.uk/p',
+        'javascript:alert(1)',
+        'https://user:pass@shop.co.uk/p',
+        'https://user@shop.co.uk/p',
+        'https://127.0.0.1/p',
+        'https://10.0.0.5/p',
+        'https://192.168.1.1/p',
+        'https://169.254.169.254/latest/meta-data',
+        'https://2130706433/p',
+        'https://[::1]/p',
+        'https://localhost/p',
+        'https://printer.local/p',
+        'https://intranet/p',
+        'https://shop.co.uk:8443/p',
+        'not a url',
+        '',
+    ])('rejects %s', (u) => {
+        expect(validateOfferUrl(u)).toBeNull();
+    });
+
+    it('a candidate with a bad URL is rejected as bad_url', () => {
+        expect(reject(cand({ url: 'http://shop.co.uk/p' }))).toBe('bad_url');
+        expect(reject(cand({ url: 'https://u:p@shop.co.uk/p' }))).toBe('bad_url');
+        expect(reject(cand({ url: 'https://10.1.1.1/p' }))).toBe('bad_url');
+    });
+});
+
+describe('dedupe and caps', () => {
+    it('identical variants from several sellers keep only the best usable offer', () => {
+        const r = selectOffers([
+            cand({ url: 'https://a.co.uk/p', merchant: 'A', itemPrice: 44.99, priceText: '£44.99' }),
+            cand({ url: 'https://b.co.uk/p', merchant: 'B', itemPrice: 39.99, priceText: '£39.99' }),
+            cand({ url: 'https://c.co.uk/p', merchant: 'C', itemPrice: 42.5, priceText: '£42.50' }),
+        ], req(), NOW);
+        expect(r.offers).toHaveLength(1);
+        expect(r.offers[0].merchant).toBe('B');
+        expect(r.rejectedCounts.duplicate).toBe(2);
+    });
+
+    it('a complete total beats a cheaper incomplete one for the same variant', () => {
+        const r = selectOffers([
+            cand({ url: 'https://a.co.uk/p', itemPrice: 30, priceText: '£30.00', deliveryPrice: null, deliveryText: '' }),
+            cand({ url: 'https://b.co.uk/p', itemPrice: 40, priceText: '£40.00' }),
+        ], req(), NOW);
+        expect(r.offers).toHaveLength(1);
+        expect(r.offers[0].merchant).toBe('Shop');
+        expect(r.offers[0].totalMinor).toBe(4000);
+        expect(r.unconfirmedDelivery).toHaveLength(0);
+    });
+
+    it('different variants are not deduped', () => {
+        const r = selectOffers([
+            cand({ url: 'https://a.co.uk/p', productKey: 'ACME-H1', title: 'Acme H1' }),
+            cand({ url: 'https://b.co.uk/p', productKey: 'ACME-H2', title: 'Acme H2' }),
+        ], req(), NOW);
+        expect(r.offers).toHaveLength(2);
+    });
+
+    it('caps at 4 offers and 2 unconfirmed-delivery, without padding', () => {
+        const many = Array.from({ length: 7 }, (_, i) => cand({
+            url: `https://s${i}.co.uk/p`, productKey: `K${i}`, title: `Model ${i}`,
+            itemPrice: 20 + i, priceText: `£${20 + i}.00`,
+        }));
+        const unk = Array.from({ length: 4 }, (_, i) => cand({
+            url: `https://u${i}.co.uk/p`, productKey: `U${i}`, title: `Unk ${i}`,
+            itemPrice: 30 + i, priceText: `£${30 + i}.00`, deliveryPrice: null, deliveryText: '',
+        }));
+        const r = selectOffers([...many, ...unk], req(), NOW);
+        expect(r.offers).toHaveLength(4);
+        expect(r.unconfirmedDelivery).toHaveLength(2);
+        expect(selectOffers([many[0]], req(), NOW).offers).toHaveLength(1);
+    });
+
+    it('assigns ids unique within a response', () => {
+        const r = selectOffers([
+            cand({ url: 'https://a.co.uk/p', productKey: 'A', title: 'A item' }),
+            cand({ url: 'https://b.co.uk/p', productKey: 'B', title: 'B item' }),
+        ], req(), NOW);
+        const ids = [...r.offers, ...r.unconfirmedDelivery].map((o) => o.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(ids.every(Boolean)).toBe(true);
+    });
+});
+
+describe('ranking', () => {
+    const offer = (over: Partial<ShoppingOfferV1> = {}): ShoppingOfferV1 => ({
+        id: 'x', provider: 'parallel', url: 'https://a.co.uk/p', merchant: 'A', title: 'T', condition: 'new',
+        quantity: 1, currency: 'GBP', itemPriceMinor: 3000, deliveryMinor: 0, feesMinor: 0, totalMinor: 3000,
+        totalComplete: true, availability: 'in_stock', whyItFits: '',
+        evidence: { priceText: '£30.00', sourceObservedAt: null, retrievedAt: NOW },
+        verification: 'price_found', affiliateUrl: null, ...over,
+    });
+
+    it('is deterministic regardless of input order', () => {
+        const list = [
+            offer({ url: 'https://c.co.uk/p', merchant: 'C', totalMinor: 3500 }),
+            offer({ url: 'https://a.co.uk/p', merchant: 'A', totalMinor: 3000 }),
+            offer({ url: 'https://b.co.uk/p', merchant: 'B', totalMinor: 3000 }),
+        ];
+        const a = rankOffers(list).map((o) => o.merchant);
+        const b = rankOffers([...list].reverse()).map((o) => o.merchant);
+        expect(a).toEqual(['A', 'B', 'C']);
+        expect(b).toEqual(a);
+    });
+
+    it('prefers verified evidence over a cheaper unverified offer', () => {
+        const verified = offer({ merchant: 'V', totalMinor: 4000, verification: 'verified' });
+        const cheap = offer({ merchant: 'Cheap', totalMinor: 2000 });
+        expect(rankOffers([cheap, verified])[0].merchant).toBe('V');
+    });
+
+    it('then prefers the fresher provider timestamp, then the lower total', () => {
+        const newer = offer({ merchant: 'N', totalMinor: 4000, evidence: { priceText: '', sourceObservedAt: '2026-11-05T09:59:00.000Z', retrievedAt: NOW } });
+        const older = offer({ merchant: 'O', totalMinor: 3000, evidence: { priceText: '', sourceObservedAt: '2026-11-05T09:00:00.000Z', retrievedAt: NOW } });
+        expect(rankOffers([older, newer])[0].merchant).toBe('N');
+    });
+
+    it('ignores affiliateUrl entirely', () => {
+        const plain = offer({ merchant: 'Plain', totalMinor: 3000, affiliateUrl: null });
+        const aff = offer({ merchant: 'Plain', totalMinor: 3000, affiliateUrl: 'https://track.example/x' });
+        expect(compareOffers(plain, aff)).toBe(0);
+        expect(compareOffers(aff, plain)).toBe(0);
+        const cheaperPlain = offer({ merchant: 'Z', totalMinor: 2500 });
+        const pricierAff = offer({ merchant: 'A', totalMinor: 3500, affiliateUrl: 'https://track.example/x' });
+        expect(rankOffers([pricierAff, cheaperPlain])[0].merchant).toBe('Z');
+    });
+});
+
+describe('freshness and verification', () => {
+    it('is verified only when the provider reports a page age within 10 minutes', () => {
+        expect(verificationFor('2026-11-05T09:55:00.000Z', NOW)).toBe('verified');
+        expect(verificationFor('2026-11-05T09:50:00.000Z', NOW)).toBe('verified');
+        expect(verificationFor('2026-11-05T09:49:59.000Z', NOW)).toBe('price_found');
+        expect(verificationFor(null, NOW)).toBe('price_found');
+        expect(verificationFor('2026-11-05T10:05:00.000Z', NOW)).toBe('price_found'); // future = skew
+        expect(verificationFor('garbage', NOW)).toBe('price_found');
+    });
+
+    it('a bare publish date or midnight-rounded date is not a page age', () => {
+        expect(parseProviderTimestamp('2026-11-05')).toBeNull();
+        expect(parseProviderTimestamp('2026-11-05T00:00:00Z')).toBeNull();
+        expect(parseProviderTimestamp('2026-11-05T09:58:12Z')).toBe('2026-11-05T09:58:12.000Z');
+        expect(parseProviderTimestamp(12345)).toBeNull();
+    });
+
+    it('evidence.sourceObservedAt comes only from the provider', () => {
+        const fresh = normalizeOfferCandidate(cand({ sourceObservedAt: '2026-11-05T09:58:00Z' }), req(), NOW);
+        const none = normalizeOfferCandidate(cand(), req(), NOW);
+        expect(fresh.kind === 'accepted' && fresh.draft.offer.evidence.sourceObservedAt).toBe('2026-11-05T09:58:00.000Z');
+        expect(fresh.kind === 'accepted' && fresh.draft.offer.verification).toBe('verified');
+        expect(none.kind === 'accepted' && none.draft.offer.evidence.sourceObservedAt).toBeNull();
+        expect(none.kind === 'accepted' && none.draft.offer.verification).toBe('price_found');
+    });
+
+    it('never sets an affiliate URL', () => {
+        const res = normalizeOfferCandidate(cand(), req(), NOW);
+        expect(res.kind === 'accepted' && res.draft.offer.affiliateUrl).toBeNull();
+    });
+});
+
+describe('snippet checks', () => {
+    it('finds a quote on the page tolerant of case, spacing and markdown emphasis', () => {
+        expect(snippetAppearsIn('£39.99', 'Price: **£39.99** inc VAT')).toBe(true);
+        expect(snippetAppearsIn('price   £39.99', 'PRICE £39.99')).toBe(true);
+        expect(snippetAppearsIn('£29.99', 'Price: £39.99')).toBe(false);
+        expect(snippetAppearsIn('', 'anything')).toBe(false);
+    });
+});
+
+describe('pickPagesToVerify', () => {
+    const sources = [
+        { url: 'https://a.co.uk/p1', text: 'Acme H1 now £39.99 in stock' },
+        { url: 'https://a.co.uk/p2', text: 'Acme H2 only £44.00' },
+        { url: 'https://b.co.uk/p3', text: 'Acme H3 for £61.00' },
+        { url: 'http://c.co.uk/p4', text: 'Acme H4 £20.00' },
+        { url: 'https://d.co.uk/p5', text: 'Acme H5 $30.00' },
+    ];
+    const c = (sourceIndex: unknown, price: number, priceText: string, extra: object = {}) => ({
+        sourceIndex, price, currency: 'GBP', priceText, looksLikeProductPage: true, ...extra,
+    });
+
+    it('keeps only real indexes whose quoted snippet is on that page and in range', () => {
+        const picked = pickPagesToVerify([
+            c(0, 39.99, '£39.99'),
+            c(1, 44, '£44.00'),
+            c(2, 61, '£61.00'),          // over the cap already
+            c(3, 20, '£20.00'),          // not https
+            c(4, 30, '$30.00'),          // wrong currency marker
+            c(9, 10, '£10.00'),          // index out of range
+            c(0.5, 10, '£10.00'),        // not an integer
+            c('1', 44, '£44.00'),        // index must be a number
+            c(1, 99, '£44.00', { price: 0 }), // zero price
+        ], sources, req(), 4);
+        expect(picked.sort()).toEqual([0, 1]);
+    });
+
+    it('drops a hallucinated quote that is not in the source', () => {
+        expect(pickPagesToVerify([c(0, 39.99, '£39.99 today only')], sources, req(), 4)).toEqual([]);
+        expect(pickPagesToVerify([c(0, 29.99, '£29.99')], sources, req(), 4)).toEqual([]);
+    });
+
+    it('prefers distinct retailer hosts when limited', () => {
+        const s = [
+            { url: 'https://a.co.uk/1', text: '£10.00' },
+            { url: 'https://a.co.uk/2', text: '£11.00' },
+            { url: 'https://b.co.uk/3', text: '£12.00' },
+        ];
+        const picked = pickPagesToVerify([c(0, 10, '£10.00'), c(1, 11, '£11.00'), c(2, 12, '£12.00')], s, req(), 2);
+        expect(picked).toEqual([0, 2]);
+    });
+
+    it('skips pages the model says are not product pages', () => {
+        expect(pickPagesToVerify([c(0, 39.99, '£39.99', { looksLikeProductPage: false })], sources, req(), 4)).toEqual([]);
+    });
+});

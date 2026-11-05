@@ -62,7 +62,7 @@ import {
     subscribeMemoriesChanged,
 } from '../../lib/atlasMemory';
 import { AffordabilityResultCard } from '../../components/chat/AffordabilityResultCard';
-import { parseAffordabilityResult } from '../../lib/affordabilityResult';
+import { parseAffordabilityResult, type AffordabilityResultV1 } from '../../lib/affordabilityResult';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
 import { QueuedAskFooter } from '../../components/chat/QueuedAskFooter';
 import {
@@ -118,7 +118,8 @@ import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halal
 import { useFreeTries } from '../../lib/freeTries';
 import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
-import { currencyMinorUnitFactor, formatMoneyAnyCurrency } from '../../constants/Currencies';
+import { countryByValue, currencyMinorUnitFactor, formatMoneyAnyCurrency, regionCodeForCurrency } from '../../constants/Currencies';
+import { FEATURE_FLAGS } from '../../constants/featureFlags';
 import {
     fetchCheckin,
     requestCheckinAdvice,
@@ -139,9 +140,11 @@ import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { evaluateAffordability, resolveAffordabilityDaily } from '../../lib/affordability';
-import type { AffordabilityResult } from '../../lib/affordability';
-import { getProductSuggestions } from '../../lib/productSuggestions';
-import type { ProductPick } from '../../lib/productSuggestions';
+import type { AffordabilityInput, AffordabilityResult } from '../../lib/affordability';
+import { emptyShoppingState, getShoppingSuggestions } from '../../lib/productSuggestions';
+import { buildShoppingRequest, impactFromResult, parseAffordabilityData, refineTemplateFor, shoppingRequestFromResult } from '../../lib/shoppingIntent';
+import type { ShoppingCardOffer, ShoppingCardState } from '../../lib/shoppingCardState';
+import type { ShoppingRequestV1 } from '../../supabase/functions/_shared/shoppingContract';
 import { useTranslation } from '../../context/LanguageContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import FindMoneyCard from '../../components/FindMoneyCard';
@@ -1089,20 +1092,139 @@ export default function Chat() {
     // discovery can settle independently without re-rendering the whole list.
     const [affordabilityById, setAffordabilityById] = useState<Record<string, {
         result: AffordabilityResult;
-        products: ProductPick[];
-        sponsored: ProductPick[];
-        disclosure: string;
         itemLabel: string | null;
-        // Product discovery settles AFTER the card mounts, so its state lives
-        // on the entry: the card shows a spinner while true, and a single
-        // "couldn't fetch" line when it finishes with nothing.
-        productsLoading: boolean;
-        productsFailed: boolean;
+        // Product discovery settles AFTER the card mounts, so its state lives on
+        // the entry: 'loading' first, then the result (offers / empty / error /
+        // rate_limited …). Undefined = no shopping section for this card.
+        shopping?: ShoppingCardState;
+        // The EXACT evaluateAffordability input that produced `result`, kept so
+        // every offer's impact is scored against the same figures as the card
+        // (null = finances unknown → impact 'unknown', never 'safe').
+        affordabilityInput: AffordabilityInput | null;
+        // What was searched, and which fallback named the item (analytics only).
+        shoppingRequest: ShoppingRequestV1 | null;
+        querySource: 'item_query' | 'item_label' | 'default';
+        region: string;
     }>>({});
+    // Latest shopping-search revision per message id. A reply whose revision is
+    // no longer the latest (a retry started, or a newer search) is ignored.
+    const shoppingRevisionRef = useRef<Record<string, number>>({});
     // Message ids whose product-discovery fetch is still in flight — drives the
     // AffordabilitySearching placeholder (orb + skeleton rows) until the
     // AffordabilityCard resolves.
     const [affSearchingIds, setAffSearchingIds] = useState<Set<string>>(() => new Set());
+
+    // Run (or re-run) the shopping search for one affordability card. Publishes
+    // 'loading' first, then the result; a reply that is no longer the latest
+    // revision for this message — or that lands after the screen is gone or the
+    // account changed — is ignored, so a late answer can never overwrite a
+    // newer search.
+    const runShoppingSearch = useCallback(async (
+        messageId: string,
+        p: {
+            request: ShoppingRequestV1;
+            affordabilityInput: AffordabilityInput | null;
+            result: AffordabilityResult;
+            region: string;
+            querySource: 'item_query' | 'item_label' | 'default';
+        },
+    ) => {
+        const revision = (shoppingRevisionRef.current[messageId] ?? 0) + 1;
+        shoppingRevisionRef.current[messageId] = revision;
+        const requestKey = `${messageId}:${revision}`;
+        const accountId = contextRequestRef.current?.accountId ?? null;
+        const patch = (shopping: ShoppingCardState | undefined) =>
+            setAffordabilityById(prev => {
+                const entry = prev[messageId];
+                return entry ? { ...prev, [messageId]: { ...entry, shopping } } : prev;
+            });
+
+        patch(emptyShoppingState('loading', p.request));
+        const { requestKey: echoed, state } = await getShoppingSuggestions({
+            request: p.request,
+            affordabilityInput: p.affordabilityInput,
+            greenCeiling: p.result.greenCeiling,
+            amberCeiling: p.result.amberCeiling,
+            region: p.region,
+            requestKey,
+        });
+        if (
+            !isMountedRef.current
+            || echoed !== requestKey
+            || shoppingRevisionRef.current[messageId] !== revision
+            || (contextRequestRef.current?.accountId ?? null) !== accountId
+        ) return;
+
+        // A switched-off feature shows nothing, not an error.
+        patch(state.status === 'disabled' ? undefined : state);
+        if (state.offers.length + state.unconfirmedDelivery.length > 0) {
+            try {
+                Analytics.productDiscoveryView({
+                    query_source: p.querySource,
+                    count: state.offers.length + state.unconfirmedDelivery.length,
+                });
+            } catch { /* best-effort */ }
+        }
+    }, []);
+
+    // The LIVE verdict card (affordability_result.v1) has its own, tap-started
+    // shopping search: state per message id, empty until the user taps
+    // "Find options". It never runs by itself (a search costs money and quota).
+    const [resultShoppingById, setResultShoppingById] = useState<Record<string, ShoppingCardState>>({});
+    // Same-frame double-tap latch: ids whose search is in flight.
+    const resultShoppingInFlightRef = useRef<Set<string>>(new Set());
+
+    // Start (or retry) the search for one verdict card. Same stale-reply guard as
+    // runShoppingSearch: only the latest revision for the message, on a mounted
+    // screen, for the same account, may publish. Offers are scored from the
+    // server's own numbers on the card (impactFromResult), never a model.
+    const runResultShoppingSearch = useCallback(async (
+        messageId: string,
+        request: ShoppingRequestV1,
+        result: AffordabilityResultV1,
+    ) => {
+        if (resultShoppingInFlightRef.current.has(messageId)) return;
+        resultShoppingInFlightRef.current.add(messageId);
+        const revision = (shoppingRevisionRef.current[messageId] ?? 0) + 1;
+        shoppingRevisionRef.current[messageId] = revision;
+        const requestKey = `${messageId}:${revision}`;
+        const accountId = contextRequestRef.current?.accountId ?? null;
+        const publish = (state: ShoppingCardState | undefined) =>
+            setResultShoppingById(prev => {
+                if (state) return { ...prev, [messageId]: state };
+                const { [messageId]: _dropped, ...rest } = prev;
+                return rest;
+            });
+
+        publish(emptyShoppingState('loading', request, 'shopping_search'));
+        try {
+            const { requestKey: echoed, state } = await getShoppingSuggestions({
+                request,
+                impactForTotal: (total) => impactFromResult(total, result),
+                shoppingSearchOnly: true,
+                requestKey,
+            });
+            if (
+                !isMountedRef.current
+                || echoed !== requestKey
+                || shoppingRevisionRef.current[messageId] !== revision
+                || (contextRequestRef.current?.accountId ?? null) !== accountId
+            ) return;
+
+            // A switched-off feature shows the button again, not an error.
+            publish(state.status === 'disabled' ? undefined : state);
+            if (state.offers.length + state.unconfirmedDelivery.length > 0) {
+                try {
+                    Analytics.productDiscoveryView({
+                        query_source: 'item_label',
+                        count: state.offers.length + state.unconfirmedDelivery.length,
+                    });
+                } catch { /* best-effort */ }
+            }
+        } finally {
+            resultShoppingInFlightRef.current.delete(messageId);
+        }
+    }, []);
 
     // Growth plan #7 — a free Solon voice call is available (free user, first 7
     // days, not yet used). Drives the celebratory banner + ungates the Phone button.
@@ -1236,6 +1358,29 @@ export default function Chat() {
     // Affordability RED → "Start a Save Plan": prefill + open the same goal sheet
     // the simulation flow uses (stays in chat — no navigation away). Target date is
     // derived from the save plan's weeks so the goal sheet shows a realistic horizon.
+    // "Refine search": drop a short, EDITABLE request into the composer. It is
+    // never sent automatically. The template is translated first, then filled
+    // (template literals never translate).
+    const handleRefineSearch = (request: ShoppingRequestV1) => {
+        const tpl = refineTemplateFor(request, (n) => formatMoneyAnyCurrency(n, request.currency));
+        setInputText(fillTokens(translateUiString(tpl.template), tpl.tokens));
+        requestAnimationFrame(() => composerRef.current?.focus());
+    };
+
+    // Opening an offer: retailer name + impact kind only (never the query or any
+    // amount), then the affiliate link when there is one, else the direct URL.
+    const handleOfferPress = (offer: ShoppingCardOffer) => {
+        try {
+            Analytics.productCardTap({
+                retailer: offer.merchant,
+                fit_tag: offer.impact.kind,
+                sponsored: false,
+            });
+            if (offer.affiliateUrl) Analytics.affiliateLinkClick({ retailer: offer.merchant });
+        } catch { /* best-effort */ }
+        void WebBrowser.openBrowserAsync(offer.affiliateUrl ?? offer.url);
+    };
+
     const handleCreateSavePlan = (result: AffordabilityResult, itemLabel: string | null) => {
         let targetDate: Date | null = null;
         const weeks = result.savePlan?.weeks ?? 0;
@@ -3137,11 +3282,9 @@ export default function Chat() {
                             ? undefined
                             : context!.monthlyIncome;
 
-                        const affData = (atlasResponse as any).affordability_data as {
-                            price: number | null;
-                            item_query: string | null;
-                            item_label: string | null;
-                        } | null | undefined;
+                        // parseAffordabilityData: the optional shopping fields
+                        // (price_min, price_max, …) are null on older replies.
+                        const affData = parseAffordabilityData((atlasResponse as any).affordability_data);
 
                         // Daily figures. The pool is what is LEFT today plus the
                         // WHOLE-day allowance for each day after it — never
@@ -3168,7 +3311,7 @@ export default function Chat() {
                             todaySpending: context!.todaySpending,
                         });
 
-                        const result = evaluateAffordability({
+                        const affordabilityInput: AffordabilityInput = {
                             price: affData?.price ?? null,
                             balance: context!.walletBalance,
                             safeToSpendDaily: dailyRate,
@@ -3185,7 +3328,13 @@ export default function Chat() {
                             payFrequency,
                             nextPaydayISO,
                             currency: context!.currencyCode,
-                        });
+                        };
+                        const result = evaluateAffordability(affordabilityInput);
+                        // The engine reports no allowance AT ALL (inputs failed to
+                        // load): the card still renders, but no offer is ever scored
+                        // against guessed figures — impact stays 'unknown'.
+                        const financesUnknown = context!.cycleBudget == null && context!.limitingConstraint == null;
+                        const shoppingInput: AffordabilityInput | null = financesUnknown ? null : affordabilityInput;
 
                         Analytics.affordabilityCheck({
                             verdict: result.verdict,
@@ -3207,69 +3356,60 @@ export default function Chat() {
                             result.verdict === 'red' ||
                             result.price == null;
 
-                        // Publish the card FIRST, with the product section
-                        // marked in-flight. Previously the card was only
-                        // written once discovery had settled, so a slow or
-                        // failed fetch was indistinguishable from one that
-                        // never ran — the bare-card bug.
+                        // Which fallback named the item; the query itself (AI text
+                        // from the chat) never goes to analytics.
+                        const querySource = affData?.item_query
+                            ? 'item_query'
+                            : affData?.item_label ? 'item_label' : 'default';
+
+                        // What to search for, with the user's range and the suggested
+                        // cap kept apart (lib/shoppingIntent.ts). A skip (nothing
+                        // named, or no spending capacity) means no shopping section.
+                        const intent = shouldFetchProducts
+                            ? buildShoppingRequest({
+                                atlas: affData,
+                                currencyCode: context!.currencyCode,
+                                region: context!.region,
+                                affordabilityInput: shoppingInput,
+                                result: shoppingInput ? result : null,
+                            })
+                            : null;
+                        const request = intent?.kind === 'search' ? intent.request : null;
+
+                        // Publish the card FIRST, with the shopping section marked
+                        // in-flight, so a slow or failed search is visible rather than
+                        // indistinguishable from one that never ran.
                         setAffordabilityById(prev => ({
                             ...prev,
                             [savedAssistantMsg.id]: {
                                 result,
-                                products: [],
-                                sponsored: [],
-                                disclosure: '',
                                 itemLabel: affData?.item_label ?? null,
-                                productsLoading: shouldFetchProducts,
-                                productsFailed: false,
+                                shopping: request
+                                    ? emptyShoppingState('loading', request)
+                                    : intent?.kind === 'skip' && intent.reason === 'unsupported_market'
+                                        ? emptyShoppingState('unsupported_market', null)
+                                        : undefined,
+                                affordabilityInput: shoppingInput,
+                                shoppingRequest: request,
+                                querySource,
+                                region: context!.region,
                             },
                         }));
 
-                        if (shouldFetchProducts) {
-                            const query = affData?.item_query || affData?.item_label || 'gift';
-                            // Which fallback produced the query; the query itself
-                            // (AI text from the chat) never goes to analytics.
-                            const querySource = affData?.item_query
-                                ? 'item_query'
-                                : affData?.item_label ? 'item_label' : 'default';
-                            // Never throws — reports failure via `failed`.
-                            const sug = await getProductSuggestions(
-                                {
-                                    query,
-                                    greenCeiling: result.greenCeiling,
-                                    amberCeiling: result.amberCeiling,
-                                    currencyCode: context!.currencyCode,
-                                    region: context!.region,
-                                },
-                                { isFreeTier: !isPro },
-                            );
-                            if (sug.products.length > 0) {
-                                Analytics.productDiscoveryView({ query_source: querySource, count: sug.products.length });
-                            }
-                            setAffordabilityById(prev => {
-                                const entry = prev[savedAssistantMsg.id];
-                                if (!entry) return prev;
-                                return {
-                                    ...prev,
-                                    [savedAssistantMsg.id]: {
-                                        ...entry,
-                                        products: sug.products,
-                                        sponsored: sug.sponsored,
-                                        disclosure: sug.disclosure,
-                                        productsLoading: false,
-                                        // An empty list is a failure the user
-                                        // can see, not a silent no-op.
-                                        productsFailed:
-                                            sug.failed
-                                            || (sug.products.length === 0 && sug.sponsored.length === 0),
-                                    },
-                                };
+                        if (request) {
+                            // Never throws — failures arrive as card states.
+                            await runShoppingSearch(savedAssistantMsg.id, {
+                                request,
+                                affordabilityInput: shoppingInput,
+                                result,
+                                region: context!.region,
+                                querySource,
                             });
                         }
                     } catch (e) {
                         // Non-fatal — the message still renders as a plain
                         // text_reply bubble — but no longer silent: if a card
-                        // is already on screen, its product section says so.
+                        // is already on screen, its shopping section says so.
                         if (__DEV__) console.warn('[affordability] card/product flow failed', e);
                         setAffordabilityById(prev => {
                             const entry = prev[savedAssistantMsg.id];
@@ -3278,8 +3418,9 @@ export default function Chat() {
                                 ...prev,
                                 [savedAssistantMsg.id]: {
                                     ...entry,
-                                    productsLoading: false,
-                                    productsFailed: true,
+                                    shopping: entry.shoppingRequest
+                                        ? emptyShoppingState('error', entry.shoppingRequest)
+                                        : entry.shopping,
                                 },
                             };
                         });
@@ -4915,22 +5056,18 @@ export default function Chat() {
                         result={affEntry.result}
                         currencySymbol={context?.currencySymbol ?? '£'}
                         itemLabel={affEntry.itemLabel}
-                        products={affEntry.products}
-                        sponsored={affEntry.sponsored}
-                        disclosure={affEntry.disclosure}
-                        productsLoading={affEntry.productsLoading}
-                        productsFailed={affEntry.productsFailed}
-                        onProductPress={(p) => {
-                            try {
-                                Analytics.productCardTap({
-                                    retailer: p.retailer,
-                                    fit_tag: p.fitTag,
-                                    sponsored: !!p.sponsored,
-                                });
-                                Analytics.affiliateLinkClick({ retailer: p.retailer });
-                            } catch { /* best-effort */ }
-                            void WebBrowser.openBrowserAsync(p.url);
-                        }}
+                        shopping={affEntry.shopping}
+                        onOfferPress={handleOfferPress}
+                        onRefineSearch={affEntry.shoppingRequest ? () => handleRefineSearch(affEntry.shoppingRequest!) : undefined}
+                        onRetrySearch={affEntry.shoppingRequest ? () => {
+                            void runShoppingSearch(item.id, {
+                                request: affEntry.shoppingRequest!,
+                                affordabilityInput: affEntry.affordabilityInput,
+                                result: affEntry.result,
+                                region: affEntry.region,
+                                querySource: affEntry.querySource,
+                            });
+                        } : undefined}
                         onSavePlanPress={(r) => {
                             try {
                                 Analytics.savePlanCreated({
@@ -5069,15 +5206,33 @@ export default function Chat() {
                     and carried as data (affordability_result). The prose above
                     says the same verdict, so a malformed payload just means no
                     card. Log is offered only on replies from this session. */}
-                {persona === 'atlas' && affordabilityResult && (
-                    <AffordabilityResultCard
-                        result={affordabilityResult}
-                        userId={user?.id}
-                        messageRef={item.id}
-                        canLog={item.structured != null}
-                        onLogged={() => { void fetchContext(); }}
-                    />
-                )}
+                {persona === 'atlas' && affordabilityResult && (() => {
+                    // "Find options": only with the flag on and a request the pilot rules allow
+                    // (named one-off, GBP + GB, a positive ceiling). The search starts on tap only.
+                    const findRequest = FEATURE_FLAGS.shoppingSearchV1
+                        ? shoppingRequestFromResult(affordabilityResult, {
+                            country: countryByValue(context?.region)?.code ?? regionCodeForCurrency(affordabilityResult.currency),
+                        })
+                        : null;
+                    return (
+                        <AffordabilityResultCard
+                            result={affordabilityResult}
+                            userId={user?.id}
+                            messageRef={item.id}
+                            canLog={item.structured != null}
+                            onLogged={() => { void fetchContext(); }}
+                            onFindOptions={findRequest
+                                ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult); }
+                                : undefined}
+                            shopping={findRequest ? resultShoppingById[item.id] : undefined}
+                            onOfferPress={handleOfferPress}
+                            onRefineSearch={findRequest ? () => handleRefineSearch(findRequest) : undefined}
+                            onRetrySearch={findRequest
+                                ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult); }
+                                : undefined}
+                        />
+                    );
+                })()}
 
                 {/* Atlas Nearby — renders EXCLUSIVELY from places_data, never
                     from text_reply. Sits below the text bubble, same as every

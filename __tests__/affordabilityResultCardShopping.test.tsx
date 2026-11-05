@@ -1,0 +1,201 @@
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+/**
+ * AffordabilityResultCard — the "Find options" action (budget product recommendations,
+ * 2026-11-05). The live verdict card starts shopping, and only on a tap:
+ *  - no onFindOptions → no shopping UI at all (flag off / not eligible);
+ *  - the action is a quiet link under the Log button, "Find cheaper options" when the
+ *    answer is not a plain yes;
+ *  - one tap calls onFindOptions once, and nothing runs by itself on render;
+ *  - once a search has started the link is replaced by the results.
+ */
+/* eslint-disable import/first -- jest.mock must precede the component imports */
+import React from 'react';
+import { fireEvent, render } from '@testing-library/react-native';
+
+jest.mock('../lib/i18n/translationStore', () => ({
+    getActiveTranslationLanguage: () => 'en',
+    subscribeActiveLanguage: () => () => undefined,
+    translateUiString: (value: string) => value,
+    fillTokens: (template: string, vars: Record<string, string>) =>
+        Object.entries(vars).reduce((acc, [k, v]) => acc.split(k).join(v), template),
+}));
+jest.mock('../lib/supabase', () => ({ supabase: { rpc: jest.fn(), from: jest.fn() } }));
+jest.mock('../lib/afterExpenseLogged', () => ({ afterExpenseLogged: jest.fn(), trackTransactionLogged: jest.fn() }));
+jest.mock('../lib/merchantCategoryCache', () => ({ getCachedCategory: jest.fn().mockResolvedValue(null) }));
+jest.mock('../lib/offlineEvents', () => ({ emitDashboardInvalidate: jest.fn() }));
+jest.mock('../lib/subscription', () => ({ canCreateGoal: jest.fn(), canCreatePot: jest.fn() }));
+jest.mock('../lib/goals', () => ({ emitGoalsChanged: jest.fn() }));
+jest.mock('../hooks/useGoalWithdrawals', () => ({ useGoalWithdrawals: () => ({ saveToGoal: jest.fn() }) }));
+jest.mock('expo-haptics', () => ({
+    notificationAsync: jest.fn().mockResolvedValue(undefined),
+    NotificationFeedbackType: { Success: 'success' },
+}));
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(),
+    getCalendarsAsync: jest.fn(),
+    getEventsAsync: jest.fn(),
+    EntityTypes: { EVENT: 'event' },
+}));
+jest.mock('../lib/spendPlanStore', () => ({ planBigDay: jest.fn() }));
+jest.mock('../lib/analytics', () => ({ track: jest.fn() }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual('crypto').randomUUID() }));
+// A search must never start from rendering the card: the network layer fails the test if touched.
+const mockInvokeAuthed = jest.fn();
+jest.mock('../lib/functionAuth', () => ({ invokeAuthedFunction: (...a: unknown[]) => mockInvokeAuthed(...a) }));
+
+import { AffordabilityResultCard } from '../components/chat/AffordabilityResultCard';
+import { PRODUCT_OFFERS_TRANSLATIONS, PRODUCT_OFFERS_UI_STRINGS } from '../constants/i18n/productOffersStrings';
+import { getAutoTranslations } from '../constants/i18n/autoStrings';
+import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+import { parseAffordabilityResult, type AffordabilityResultV1 } from '../lib/affordabilityResult';
+import type { ShoppingCardOffer, ShoppingCardState } from '../lib/shoppingCardState';
+import type { ShoppingRequestV1 } from '../supabase/functions/_shared/shoppingContract';
+
+const result = (over: Record<string, unknown> = {}) => parseAffordabilityResult({
+    version: 1, verdict: 'yes', currency: 'GBP', item: 'headphones', price: 40, per: 'once',
+    split_ways: null, your_share: null, window: 'until_next_money', window_days: 10, window_budget: 100,
+    left_after: 60, per_day_after: 6, ceiling: 100, next_money_date: null,
+    wait_until: null, daily_impact: null, yearly_cost: null, reason_code: 'fits_until_next_money', ...over,
+}) as AffordabilityResultV1;
+
+const REQUEST: ShoppingRequestV1 = {
+    v: 1, intent: 'find', query: 'headphones', mustHaves: [], quantity: 1,
+    priceMin: null, priceMax: { minor: 4000, inclusive: true }, currency: 'GBP', country: 'GB',
+    condition: 'new', budgetSource: 'suggested',
+};
+
+const OFFER: ShoppingCardOffer = {
+    id: 'o1', provider: 'parallel', url: 'https://shop.example/p/1', merchant: 'Currys',
+    title: 'Sony WH-CH520 Wireless Headphones', condition: 'new', quantity: 1, currency: 'GBP',
+    itemPriceMinor: 3599, deliveryMinor: 0, feesMinor: 0, totalMinor: 3599, totalComplete: true,
+    availability: 'in_stock', whyItFits: '',
+    evidence: { priceText: '£35.99', sourceObservedAt: null, retrievedAt: '2026-11-05T10:00:00Z' },
+    verification: 'verified', affiliateUrl: null,
+    impact: { kind: 'safe', remainingAfter: 64.01 },
+};
+
+const state = (over: Partial<ShoppingCardState> = {}): ShoppingCardState => ({
+    status: 'ok', request: REQUEST, offers: [OFFER], unconfirmedDelivery: [], disclosure: '', source: 'shopping_search', ...over,
+});
+
+function setup(r: AffordabilityResultV1, props: Record<string, unknown> = {}, canLog = true) {
+    return render(
+        <AffordabilityResultCard result={r} userId="user-1" messageRef="msg-1" canLog={canLog} {...props} />,
+    );
+}
+
+beforeEach(() => jest.clearAllMocks());
+
+describe('"Find options" button', () => {
+    it('is hidden when onFindOptions is not passed (flag off or not eligible), nothing shopping renders', () => {
+        const ui = setup(result());
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+        expect(ui.queryByText('Find options')).toBeNull();
+        expect(ui.queryByText('Find cheaper options')).toBeNull();
+        expect(ui.queryByText('Options we found')).toBeNull();
+    });
+
+    it('stays hidden even if a search state is passed without onFindOptions', () => {
+        const ui = setup(result(), { shopping: state() });
+        expect(ui.queryByText('Options we found')).toBeNull();
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+    });
+
+    it('says "Find options" on a yes and "Find cheaper options" on not_yet / yes_if', () => {
+        expect(setup(result(), { onFindOptions: jest.fn() }).getByText('Find options')).toBeTruthy();
+        const notYet = result({ verdict: 'not_yet', price: 50, ceiling: 30, window_budget: 30, left_after: null, reason_code: 'over_ceiling' });
+        expect(setup(notYet, { onFindOptions: jest.fn() }).getByText('Find cheaper options')).toBeTruthy();
+        const yesIf = result({ verdict: 'yes_if', reason_code: 'uses_future_days' });
+        expect(setup(yesIf, { onFindOptions: jest.fn() }).getByText('Find cheaper options')).toBeTruthy();
+    });
+
+    it('is reachable by its accessibility label', () => {
+        const ui = setup(result(), { onFindOptions: jest.fn() });
+        expect(ui.getByLabelText('Find options')).toBeTruthy();
+        expect(ui.getByRole('button', { name: 'Find options' })).toBeTruthy();
+    });
+
+    it('one tap calls onFindOptions exactly once', () => {
+        const onFindOptions = jest.fn();
+        const ui = setup(result(), { onFindOptions });
+        expect(onFindOptions).not.toHaveBeenCalled();
+        fireEvent.press(ui.getByTestId('affordability-find-options'));
+        expect(onFindOptions).toHaveBeenCalledTimes(1);
+    });
+
+    it('rendering never starts a search by itself', () => {
+        const onFindOptions = jest.fn();
+        const ui = setup(result(), { onFindOptions });
+        ui.rerender(
+            <AffordabilityResultCard result={result()} userId="user-1" messageRef="msg-1" canLog onFindOptions={onFindOptions} />,
+        );
+        expect(onFindOptions).not.toHaveBeenCalled();
+        expect(mockInvokeAuthed).not.toHaveBeenCalled();
+    });
+
+    it('does not compete with Log: Log stays the only filled button and comes first', () => {
+        const ui = setup(result(), { onFindOptions: jest.fn() });
+        const log = ui.getByLabelText(/^Log /);
+        const find = ui.getByTestId('affordability-find-options');
+        expect(log).toBeTruthy();
+        const order = ui.getByTestId('affordability-result-card').findAll(() => true)
+            .map((n: { props: Record<string, unknown> }) => n.props.testID ?? n.props.accessibilityLabel);
+        const logAt = order.findIndex((x: unknown) => typeof x === 'string' && x.startsWith('Log '));
+        expect(logAt).toBeGreaterThanOrEqual(0);
+        expect(logAt).toBeLessThan(order.indexOf('affordability-find-options'));
+        // The find action is a text link: no pill/filled background.
+        const flat = Object.assign({}, ...[find.props.style].flat(Infinity).filter(Boolean));
+        expect(flat.backgroundColor).toBeUndefined();
+    });
+
+    it('is offered on a reloaded answer too (no Log there)', () => {
+        const ui = setup(result(), { onFindOptions: jest.fn() }, false);
+        expect(ui.queryByLabelText(/^Log /)).toBeNull();
+        expect(ui.getByText('Find options')).toBeTruthy();
+    });
+});
+
+describe('after the search starts', () => {
+    it('loading replaces the button with the progress row', () => {
+        const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'loading', offers: [] }) });
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+        expect(ui.getByText('Finding real options…')).toBeTruthy();
+    });
+
+    it('shows the offers in place of the button and opens one on tap', () => {
+        const onOfferPress = jest.fn();
+        const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state(), onOfferPress });
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+        expect(ui.getByText('Options we found')).toBeTruthy();
+        fireEvent.press(ui.getByText('Sony WH-CH520 Wireless Headphones'));
+        expect(onOfferPress).toHaveBeenCalledWith(expect.objectContaining({ id: 'o1' }));
+    });
+
+    it('error offers "Try again", which calls onRetrySearch', () => {
+        const onRetrySearch = jest.fn();
+        const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'error', offers: [] }), onRetrySearch });
+        fireEvent.press(ui.getByText('Try again'));
+        expect(onRetrySearch).toHaveBeenCalledTimes(1);
+    });
+
+    it('empty offers "Refine search", which calls onRefineSearch', () => {
+        const onRefineSearch = jest.fn();
+        const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'empty', offers: [] }), onRefineSearch });
+        fireEvent.press(ui.getByText('Refine search'));
+        expect(onRefineSearch).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('translations', () => {
+    it('"Find options" and "Find cheaper options" are in the offers module and translated in all seven languages', () => {
+        expect(PRODUCT_OFFERS_UI_STRINGS).toEqual(expect.arrayContaining(['Find options', 'Find cheaper options']));
+        for (const lang of SUPPORTED_LANGUAGE_CODES.filter((c) => c !== 'en')) {
+            const table = getAutoTranslations(lang) ?? {};
+            for (const src of ['Find options', 'Find cheaper options']) {
+                expect(table[src]).toBeTruthy();
+                expect(table[src]).not.toBe(src);
+                expect(PRODUCT_OFFERS_TRANSLATIONS[lang]?.[src]).toBe(table[src]);
+            }
+        }
+    });
+});

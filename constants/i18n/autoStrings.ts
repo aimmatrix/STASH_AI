@@ -116,6 +116,8 @@ import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
 import { BILLS_LINE_TRANSLATIONS } from './billsLineStrings';
 import { KEPT_ASIDE_TRANSLATIONS } from './keptAsideStrings';
+import { SHOPPING_REFINE_TRANSLATIONS } from './shoppingRefineStrings';
+import { PRODUCT_OFFERS_TRANSLATIONS } from './productOffersStrings';
 import { WIDE_GOALS_TRANSLATIONS } from './wideGoalsStrings';
 import { PROFILE_CARD_TRANSLATIONS } from './profileCardStrings';
 import { SCAN_FIRST_HOME_TRANSLATIONS } from './scanFirstHomeStrings';
@@ -441,6 +443,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // The kept-aside amount on the bills line, its sheet row and editor, and the hero's £0
     // reason (2026-11-03, BUILD-PLAN.md step 2). Only new sources.
     Object.assign(table, KEPT_ASIDE_TRANSLATIONS[code]);
+    // The "Refine search" request dropped into the Atlas composer (2026-11-05). Only new sources.
+    Object.assign(table, SHOPPING_REFINE_TRANSLATIONS[code]);
     // Goals on a wide screen (2026-10-26): the large goal's "to go", the New goal row and the list's empty lines.
     Object.assign(table, WIDE_GOALS_TRANSLATIONS[code]);
     // The Profile tab's split card (2026-10-26). Only new sources.
@@ -457,6 +461,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, EXPENSE_DRAFT_TRANSLATIONS[code]);
     // Money Stretch (2026-11-05): the hero's "Lasts until" line and its ask for a date. Only new sources.
     Object.assign(table, MONEY_STRETCH_TRANSLATIONS[code]);
+    // Product offers under the affordability card (2026-11-05, budget product recommendations): search line,
+    // delivery/total/impact wording, limit badge, freshness and the empty/error/rate-limit lines. Only new sources.
+    Object.assign(table, PRODUCT_OFFERS_TRANSLATIONS[code]);
     return table;
 }
 
