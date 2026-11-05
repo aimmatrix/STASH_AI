@@ -83,7 +83,7 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
     const landing = phase === 'landing';
 
     const offers = shopping?.offers.slice(0, 4) ?? [];
-    const unconfirmed = shopping?.unconfirmedDelivery.slice(0, 2) ?? [];
+    const unconfirmed = shopping?.unconfirmedDelivery.slice(0, 4) ?? [];
     const status = shopping?.status;
     const settled = status === 'ok' || status === 'partial' || status === 'empty';
     const hasConfirmed = settled && offers.length > 0;
