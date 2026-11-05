@@ -27,7 +27,7 @@ type SearchPhase = 'idle' | 'searching' | 'holding' | 'landing';
 function useSearchPhase(status: ShoppingCardStatus | undefined): SearchPhase {
     const [seen, setSeen] = useState(status);
     const [phase, setPhase] = useState<SearchPhase>(status === 'loading' ? 'searching' : 'idle');
-    const startedAt = useRef(Date.now());
+    const startedAt = useRef(0);
 
     // Decided during render, so a settled status never paints one frame ahead of the hold.
     if (status !== seen) {
