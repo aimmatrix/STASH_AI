@@ -218,6 +218,7 @@ export function AffordabilityResultCard({
                     onRefineSearch={onRefineSearch}
                     onRetrySearch={onRetrySearch}
                     explainUnavailable
+                    quietRefine={canLog}
                 />
             ) : null}
         </View>

@@ -1129,6 +1129,8 @@ export default function Chat() {
             querySource: 'item_query' | 'item_label' | 'default';
         },
     ) => {
+        // Shop search is tap-only: this old card must never start one by itself.
+        if (FEATURE_FLAGS.shoppingSearchV1) return;
         const revision = (shoppingRevisionRef.current[messageId] ?? 0) + 1;
         shoppingRevisionRef.current[messageId] = revision;
         const requestKey = `${messageId}:${revision}`;

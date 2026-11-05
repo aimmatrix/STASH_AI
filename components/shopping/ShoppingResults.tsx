@@ -18,6 +18,8 @@ interface ShoppingResultsProps {
      * dead tap); the auto-run legacy card leaves it off and stays as it was.
      */
     explainUnavailable?: boolean;
+    /** The host card already has a primary action: Refine stays a quiet link. */
+    quietRefine?: boolean;
 }
 
 /**
@@ -33,7 +35,7 @@ interface ShoppingResultsProps {
  *   rate_limited a plain line (nothing to tap: come back tomorrow)
  *   disabled / unsupported_market  a plain line when explainUnavailable, else nothing
  */
-export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetrySearch, explainUnavailable }: ShoppingResultsProps) => {
+export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetrySearch, explainUnavailable, quietRefine }: ShoppingResultsProps) => {
     if (!shopping) return null;
     if (shopping.status === 'unsupported_market' || shopping.status === 'disabled') {
         if (!explainUnavailable) return null;
@@ -113,8 +115,8 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
         body = <Text style={styles.message}>{emptyText(request)}</Text>;
     }
 
-    const showRefineButton = !!onRefineSearch && settled && !hasRows;
-    const showRefineLink = !!onRefineSearch && hasRows;
+    const showRefineButton = !!onRefineSearch && settled && !hasRows && !quietRefine;
+    const showRefineLink = !!onRefineSearch && (hasRows || (settled && !!quietRefine));
 
     return (
         <View style={styles.section}>

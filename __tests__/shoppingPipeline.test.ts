@@ -6,6 +6,7 @@
 import { runShoppingPipeline, type PipelineTraceEvent } from '../supabase/functions/_shared/shoppingPipeline';
 import { sanitizeShoppingRequest } from '../supabase/functions/_shared/shoppingOffers';
 import type { ShoppingRequestV1 } from '../supabase/functions/_shared/shoppingContract';
+import { __setOpenAiFallbackEnvForTests } from '../supabase/functions/_shared/openAiFallback';
 
 function request(over: Record<string, unknown> = {}): ShoppingRequestV1 {
     const parsed = sanitizeShoppingRequest({
@@ -603,5 +604,68 @@ describe('runShoppingPipeline', () => {
             expect(result.status).toBe('partial');
             expect(result.unconfirmedDelivery).toHaveLength(1);
         });
+    });
+});
+
+describe('a limit the user did not state stays on our server', () => {
+    const objectives = (seen: string[]) => seen.filter((b) => b.includes('objective'));
+    const capture = (w: World) => {
+        const base = fakeFetch(w).impl;
+        const seen: string[] = [];
+        const impl = ((u: string, init: RequestInit) => {
+            if (String(u).includes('parallel')) seen.push(String(init.body));
+            return base(u as never, init as never);
+        }) as unknown as typeof fetch;
+        return { impl, seen };
+    };
+
+    it('sends no cap to Parallel, and still enforces it', async () => {
+        const { impl, seen } = capture(baseWorld());
+        const tight = request({ budgetSource: 'suggested', priceMax: { minor: 1234, inclusive: true } });
+        const { result } = await run(baseWorld(), tight, { fetchImpl: impl });
+        expect(objectives(seen).length).toBeGreaterThan(0);
+        expect(seen.join(' ')).not.toMatch(/12\.34|1234/);
+        expect([...result.offers, ...result.unconfirmedDelivery]).toEqual([]);
+    });
+
+    it('does send a price the user stated', async () => {
+        const { impl, seen } = capture(baseWorld());
+        await run(baseWorld(), request(), { fetchImpl: impl });
+        expect(seen.join(' ')).toContain('£25');
+    });
+});
+
+describe('Gemini out of credit', () => {
+    afterEach(() => __setOpenAiFallbackEnvForTests(null));
+
+    const withOpenAi = (w: World) => {
+        const base = fakeFetch(w).impl;
+        const bodies: string[] = [];
+        const impl = (async (u: string, init: RequestInit) => {
+            if (!String(u).includes('api.openai.com')) return base(u as never, init as never);
+            bodies.push(String(init.body));
+            const text = String(init.body);
+            const isPass1 = text.includes('search results');
+            const content = JSON.stringify(isPass1 ? baseWorld().pass1 : baseWorld().pass2!(0));
+            return json({ choices: [{ message: { content }, finish_reason: 'stop' }], usage: {} });
+        }) as unknown as typeof fetch;
+        return { impl, bodies };
+    };
+
+    it('runs the same call on OpenAI, through the same checks', async () => {
+        __setOpenAiFallbackEnvForTests((k) => (k === 'OPENAI_API_KEY' ? 'O' : undefined));
+        const w = { ...baseWorld(), geminiStatus: 402 };
+        const { impl, bodies } = withOpenAi(w);
+        const { result } = await run(w, request(), { fetchImpl: impl });
+        expect(bodies.length).toBeGreaterThanOrEqual(2);
+        expect(bodies[0]).toContain('schema');
+        expect(result.status).toBe('ok');
+        expect(result.offers).toHaveLength(1);
+    });
+
+    it('is an error, not "nothing found", with no OpenAI key', async () => {
+        __setOpenAiFallbackEnvForTests(() => undefined);
+        const { result } = await run({ ...baseWorld(), geminiStatus: 402 });
+        expect(result.status).toBe('error');
     });
 });

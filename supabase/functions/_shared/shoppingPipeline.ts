@@ -61,6 +61,7 @@
 
 import { GeminiRestClient, type FetchLike, type GeminiRestResponse } from './geminiRest.ts';
 import { fallbackModelFor, fallbackReasonFor, generationConfigFor } from './geminiModel.ts';
+import { getOpenAiFallbackClient, isProviderFailure, openAiFallbackModelId } from './openAiFallback.ts';
 import {
     ParallelError,
     parallelExtract,
@@ -360,16 +361,38 @@ async function geminiJson(input: GeminiCallInput): Promise<unknown> {
     };
 
     const started = Date.now();
+    const timeLeft = () => input.timeoutMs - (Date.now() - started);
     const primary = input.model;
+    const viaGemini = async (): Promise<GeminiRestResponse> => {
+        try {
+            return await run(primary, input.timeoutMs);
+        } catch (e) {
+            const reason = fallbackReasonFor(e);
+            const fallback = fallbackModelFor(primary);
+            if (!reason || input.signal.aborted || !fallback || timeLeft() < MIN_STAGE_MS) throw e;
+            return await run(fallback, timeLeft());
+        }
+    };
     let res: GeminiRestResponse;
     try {
-        res = await run(primary, input.timeoutMs);
+        res = await viaGemini();
     } catch (e) {
-        const reason = fallbackReasonFor(e);
-        const left = input.timeoutMs - (Date.now() - started);
-        const fallback = fallbackModelFor(primary);
-        if (!reason || input.signal.aborted || !fallback || left < MIN_STAGE_MS) throw e;
-        res = await run(fallback, left);
+        // Gemini out of credit or down: same call once on OpenAI, as gemini-proxy does.
+        // Its output goes through exactly the same checks. Env-driven: no key, no failover.
+        const openai = isProviderFailure(e) && !input.signal.aborted && timeLeft() >= MIN_STAGE_MS
+            ? getOpenAiFallbackClient(undefined, input.fetchImpl as FetchLike | undefined)
+            : null;
+        if (!openai) throw e;
+        const model = openai.getGenerativeModel({
+            model: openAiFallbackModelId(),
+            systemInstruction: `${input.system} Reply with one JSON object matching this schema: ${JSON.stringify(input.schema)}`,
+            generationConfig: {
+                temperature: 0,
+                maxOutputTokens: input.maxOutputTokens,
+                responseMimeType: 'application/json',
+            },
+        });
+        res = (await model.generateContent(input.prompt, { timeout: timeLeft(), signal: input.signal })).response;
     }
     return JSON.parse(res.text());
 }
@@ -600,8 +623,10 @@ export async function runShoppingPipeline(
         query: request.query,
         mustHaves: request.mustHaves,
         condition: request.condition,
-        priceMin: request.priceMin,
-        priceMax: request.priceMax,
+        // A limit the user did not state comes from their spending ceiling, so it
+        // never leaves the server. It is still enforced below by withinBounds().
+        priceMin: request.budgetSource === 'stated' ? request.priceMin : null,
+        priceMax: request.budgetSource === 'stated' ? request.priceMax : null,
         currency: request.currency,
         country: request.country,
     };

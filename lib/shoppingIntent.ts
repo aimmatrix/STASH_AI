@@ -454,6 +454,9 @@ export function shoppingRequestFromResult(
     const cap = price !== null ? Math.min(price, ceiling) : ceiling;
     const capMinor = majorToMinor(cap, currency);
     if (capMinor === null) return null;
+    // The item's own price is the user's number. A cap taken from the spending
+    // ceiling is not: 'suggested' keeps it on our server (see shoppingPipeline).
+    const budgetSource: BudgetSource = price !== null && price <= ceiling ? 'stated' : 'suggested';
 
     return {
         v: SHOPPING_CONTRACT_VERSION,
@@ -466,7 +469,7 @@ export function shoppingRequestFromResult(
         currency,
         country,
         condition: 'new',
-        budgetSource: 'suggested',
+        budgetSource,
     };
 }
 

@@ -310,12 +310,25 @@ const verdict = (over: Record<string, unknown> = {}): AffordabilityResultV1 => {
 };
 const GB = { country: 'GB' };
 
+describe('shoppingRequestFromResult — whose number is the cap', () => {
+    it("treats the item's own price as stated", () => {
+        const r = shoppingRequestFromResult(verdict({ price: 40, ceiling: 100 }), GB);
+        expect(r?.budgetSource).toBe('stated');
+        expect(r?.priceMax?.minor).toBe(4000);
+    });
+    it('marks a cap taken from the spending ceiling as suggested', () => {
+        const r = shoppingRequestFromResult(verdict({ price: 400, ceiling: 100 }), GB);
+        expect(r?.budgetSource).toBe('suggested');
+        expect(r?.priceMax?.minor).toBe(10000);
+    });
+});
+
 describe('shoppingRequestFromResult — when there is no button', () => {
     it('builds a find request for a named one-off in GBP/GB', () => {
         expect(shoppingRequestFromResult(verdict(), GB)).toEqual({
             v: 1, intent: 'find', query: 'wireless headphones', mustHaves: [], quantity: 1,
             priceMin: null, priceMax: { minor: 4000, inclusive: true },
-            currency: 'GBP', country: 'GB', condition: 'new', budgetSource: 'suggested',
+            currency: 'GBP', country: 'GB', condition: 'new', budgetSource: 'stated',
         });
     });
 
