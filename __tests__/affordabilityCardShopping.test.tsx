@@ -125,6 +125,13 @@ describe('lead offer', () => {
         expect(ui.onOfferPress).toHaveBeenCalledWith(expect.objectContaining({ id: 'o1' }));
     });
 
+    it('shows a visible link naming the shop, and tapping it opens that offer', () => {
+        const ui = setup(state());
+        expect(has(ui, 'Buy at Currys')).toBe(true);
+        fireEvent.press(ui.getByText('Buy at Currys'));
+        expect(ui.onOfferPress).toHaveBeenCalledWith(expect.objectContaining({ id: 'o1' }));
+    });
+
     it('renders a lead plus alternatives, each tappable, in order', () => {
         const alts = [offer({ id: 'o2', title: 'Alt two' }), offer({ id: 'o3', title: 'Alt three' }), offer({ id: 'o4', title: 'Alt four' })];
         const ui = setup(state({ offers: [offer(), ...alts] }));
@@ -190,6 +197,17 @@ describe('financial impact is never a claim without a figure', () => {
         const text = impactCase({ kind: 'safe', remainingAfter: 0 });
         expect(text).toContain('Save up first');
         expect(text.some((t) => /Fits your budget|Leaves/.test(t))).toBe(false);
+    });
+
+    it('never says "Buy" on an offer we tell them to save up for', () => {
+        const saveFirst = impactCase({ kind: 'save_first', remainingAfter: null });
+        expect(saveFirst).toContain('View at Currys');
+        expect(saveFirst).not.toContain('Buy at Currys');
+        // A "safe" label with nothing left reads as save up first, so the link follows it.
+        expect(impactCase({ kind: 'safe', remainingAfter: 0 })).toContain('View at Currys');
+        // The save-first line is hidden while the total is unconfirmed; "Buy" must stay hidden too.
+        const ui = setup(state({ offers: [offer({ totalComplete: false, deliveryMinor: null, impact: { kind: 'save_first', remainingAfter: null } })] }));
+        expect(has(ui, 'View at Currys')).toBe(true);
     });
 
     it('a safe label with no figure says nothing', () => {

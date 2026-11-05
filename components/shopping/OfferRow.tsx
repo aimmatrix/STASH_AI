@@ -13,6 +13,7 @@ import {
     impactLine,
     limitText,
     offerA11yLabel,
+    offerLinkText,
     statusLineText,
     totalNotConfirmedText,
     totalText,
@@ -32,7 +33,8 @@ interface OfferRowProps {
 }
 
 /**
- * One product offer. The whole row is the tap target (ends in a chevron) and opens the offer.
+ * One product offer. The whole row is the tap target (ends in a chevron) and opens the retailer's
+ * product page; the "Buy at {merchant}" line says so, so nobody has to guess the row is a link.
  * Nothing is truncated: title, delivery and cost qualifiers wrap for large text and translations.
  *
  * A row whose total is not fully confirmed (delivery or a fee missing) is a real, full-strength
@@ -73,6 +75,7 @@ export const OfferRow = ({ offer, lead, limitMinor, hideImpact, onPress }: Offer
                     </View>
                 ) : null}
                 <Text style={styles.fresh} translate={false}>{statusLineText(offer)}</Text>
+                <Text style={styles.link} translate={false}>{offerLinkText(offer, impact)}</Text>
             </View>
             <ChevronRight
                 color="#8B95A5"
@@ -115,5 +118,6 @@ const styles = StyleSheet.create({
     },
     limitChipText: { color: '#C7CFDB', fontSize: 11, lineHeight: 16, fontWeight: '600' },
     fresh: { color: '#8B95A5', fontSize: 11, lineHeight: 16 },
+    link: { color: '#10B981', fontSize: 13, lineHeight: 19, fontWeight: '600', marginTop: 4 },
     chevronRtl: { transform: [{ scaleX: -1 }] },
 });

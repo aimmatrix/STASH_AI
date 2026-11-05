@@ -143,6 +143,15 @@ export function emptyText(request: ShoppingRequestV1 | null): string {
     );
 }
 
+/**
+ * The visible link on a row. Tapping opens the retailer's product page, where the shopper buys.
+ * An offer we would tell them to save up for never says "Buy": it only offers a look.
+ */
+export function offerLinkText(offer: ShoppingCardOffer, impact: ImpactLine | null): string {
+    const saveFirst = offer.impact.kind === 'save_first' || impact?.kind === 'save_first';
+    return tpl(saveFirst ? 'View at {merchant}' : 'Buy at {merchant}', { '{merchant}': offer.merchant });
+}
+
 /** Screen-reader label: title, price, delivery, stock, impact, merchant - every figure the row shows. */
 export function offerA11yLabel(offer: ShoppingCardOffer, impact: ImpactLine | null): string {
     return [
