@@ -531,15 +531,18 @@ export function impactFromResult(totalMajor: number, result: AffordabilityResult
 
 /** Which English template the refine prefill uses; the caller translates it, then fills the tokens. */
 export type RefineTemplate =
-    | { template: 'Find {item}'; tokens: { '{item}': string } }
-    | { template: 'Find {item} under {amount}'; tokens: { '{item}': string; '{amount}': string } }
-    | { template: 'Find {item} up to {amount}'; tokens: { '{item}': string; '{amount}': string } }
-    | { template: 'Find {item} between {min} and {max}'; tokens: { '{item}': string; '{min}': string; '{max}': string } };
+    | { template: 'Can I afford {item}?'; tokens: { '{item}': string } }
+    | { template: 'Can I afford {item} for {amount}?'; tokens: { '{item}': string; '{amount}': string } };
 
 /**
  * Choose the short, editable request for the composer. `formatAmount` renders
  * MAJOR units (the caller owns currency symbol + locale). Never includes
- * anything but the product and the range the user already sees on the card.
+ * anything but the product and the cap the user already sees on the card.
+ *
+ * Worded as a purchase question on purpose: sending it has to produce a new
+ * verdict card, because "Find options" only lives on a card. "Find X up to £30"
+ * is not a purchase to the server (extractPurchase returns null), so it would
+ * get a plain reply and the new constraints would never be searched.
  */
 export function refineTemplateFor(
     request: ShoppingRequestV1,
@@ -547,23 +550,33 @@ export function refineTemplateFor(
 ): RefineTemplate {
     const item = request.query;
     const max = request.priceMax;
-    const min = request.priceMin;
-    const cur = request.currency;
-    if (max && min) {
-        return {
-            template: 'Find {item} between {min} and {max}',
-            tokens: {
-                '{item}': item,
-                '{min}': formatAmount(minorToMajor(min.minor, cur)),
-                '{max}': formatAmount(minorToMajor(max.minor, cur)),
-            },
-        };
-    }
     if (max) {
         return {
-            template: max.inclusive ? 'Find {item} up to {amount}' : 'Find {item} under {amount}',
-            tokens: { '{item}': item, '{amount}': formatAmount(minorToMajor(max.minor, cur)) },
-        } as RefineTemplate;
+            template: 'Can I afford {item} for {amount}?',
+            tokens: { '{item}': item, '{amount}': formatAmount(minorToMajor(max.minor, request.currency)) },
+        };
     }
-    return { template: 'Find {item}', tokens: { '{item}': item } };
+    return { template: 'Can I afford {item}?', tokens: { '{item}': item } };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Has the money moved since this verdict?
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The figures a verdict's ceiling depends on. Null until the context has loaded. */
+export function moneyStampOf(
+    context: { safeToSpend: number; walletBalance: number; todaySpending?: number | null } | null | undefined,
+): string | null {
+    return context ? `${context.safeToSpend}|${context.walletBalance}|${context.todaySpending ?? ''}` : null;
+}
+
+/**
+ * True once the user's money differs from when this verdict was first shown.
+ * `seen` keeps each message's first stamp. A verdict's ceiling and "leaves £X"
+ * figures are frozen on the card, so after this they must not be used.
+ */
+export function verdictMoneyChanged(seen: Record<string, string>, messageId: string, stamp: string | null): boolean {
+    if (stamp === null) return false;
+    if (seen[messageId] === undefined) seen[messageId] = stamp;
+    return seen[messageId] !== stamp;
 }

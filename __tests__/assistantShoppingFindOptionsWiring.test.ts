@@ -28,6 +28,18 @@ describe('verdict card: Find options only on a live verdict', () => {
     });
 });
 
+describe('old auto-run card', () => {
+    it('never publishes a loading state when search is tap-only, because nothing would end it', () => {
+        expect(src).toMatch(/const request = intent\?\.kind === 'search' && !FEATURE_FLAGS\.shoppingSearchV1 \? intent\.request : null;/);
+    });
+});
+
+describe('verdict card: frozen money', () => {
+    it('tells the card when the money has moved since the verdict', () => {
+        expect(src).toContain('moneyChanged={verdictMoneyChanged(verdictMoneyRef.current, item.id, moneyStampOf(context))}');
+    });
+});
+
 describe('shopping search: identity and loading', () => {
     it('compares the signed-in id (a ref), never contextRequestRef.accountId or the user object', () => {
         const searches = between('const runShoppingSearch = useCallback(', 'Growth plan #7');

@@ -1,4 +1,7 @@
 import { evaluateAffordability } from '../lib/affordability';
+import { getAutoTranslations } from '../constants/i18n/autoStrings';
+import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+import { extractPurchase } from '../supabase/functions/_shared/purchaseCheck';
 import type { AffordabilityInput } from '../lib/affordability';
 import {
     buildShoppingRequest,
@@ -9,7 +12,9 @@ import {
     majorToMinor,
     parseAffordabilityData,
     pilotCountryFor,
+    moneyStampOf,
     refineTemplateFor,
+    verdictMoneyChanged,
     sanitizeShoppingQuery,
     shoppingRequestFromResult,
 } from '../lib/shoppingIntent';
@@ -292,11 +297,20 @@ describe('refineTemplateFor', () => {
     const fmt = (n: number) => `£${n}`;
     const req = (over: any) => ({ ...search(build(atlas({ price_max: 50, price_max_inclusive: false }))), ...over });
 
-    it('picks the template matching the range', () => {
-        expect(refineTemplateFor(req({}), fmt)).toEqual({ template: 'Find {item} under {amount}', tokens: { '{item}': 'headphones', '{amount}': '£50' } });
-        expect(refineTemplateFor(req({ priceMax: { minor: 5000, inclusive: true } }), fmt).template).toBe('Find {item} up to {amount}');
-        expect(refineTemplateFor(req({ priceMin: { minor: 3000, inclusive: true } }), fmt).template).toBe('Find {item} between {min} and {max}');
-        expect(refineTemplateFor(req({ priceMax: null }), fmt).template).toBe('Find {item}');
+    it('asks about the cap, or just the item when there is none', () => {
+        expect(refineTemplateFor(req({}), fmt)).toEqual({ template: 'Can I afford {item} for {amount}?', tokens: { '{item}': 'headphones', '{amount}': '£50' } });
+        expect(refineTemplateFor(req({ priceMin: { minor: 3000, inclusive: true } }), fmt).tokens['{amount}' as '{item}']).toBe('£50');
+        expect(refineTemplateFor(req({ priceMax: null }), fmt).template).toBe('Can I afford {item}?');
+    });
+
+    // "Find options" only lives on a verdict card, so the sent text must be a purchase to the server.
+    it.each(['en', ...SUPPORTED_LANGUAGE_CODES.filter((c) => c !== 'en')])('%s: sending the prefill gets a verdict at that price', (code) => {
+        const tpl = refineTemplateFor(req({}), fmt);
+        const table: Record<string, string> = code === 'en' ? {} : getAutoTranslations(code as (typeof SUPPORTED_LANGUAGE_CODES)[number]) ?? {};
+        const text = String(table[tpl.template] ?? tpl.template)
+            .split('{item}').join('headphones').split('{amount}').join('£50');
+        const purchase = extractPurchase(text, 'GBP', '2026-11-05', { conversational: true, history: [] });
+        expect(purchase?.price).toBe(50);
     });
 });
 
@@ -529,5 +543,28 @@ describe('pilotCountryFor — only UK shoppers get the button', () => {
         expect(pilotCountryFor('Europe', 'GBP')).toBeNull();
         expect(pilotCountryFor('Narnia', 'GBP')).toBeNull();
         expect(buttonFor('Europe')).toBe(false);
+    });
+});
+
+describe('verdictMoneyChanged', () => {
+    const ctx = { safeToSpend: 100, walletBalance: 500, todaySpending: 10 };
+
+    it('is false until the figures differ from when the verdict was first shown', () => {
+        const seen: Record<string, string> = {};
+        expect(verdictMoneyChanged(seen, 'm1', moneyStampOf(ctx))).toBe(false);
+        expect(verdictMoneyChanged(seen, 'm1', moneyStampOf({ ...ctx }))).toBe(false);
+        expect(verdictMoneyChanged(seen, 'm1', moneyStampOf({ ...ctx, safeToSpend: 40 }))).toBe(true);
+    });
+
+    it('a verdict first shown after the spend starts from the new figures', () => {
+        const seen: Record<string, string> = {};
+        verdictMoneyChanged(seen, 'm1', moneyStampOf(ctx));
+        expect(verdictMoneyChanged(seen, 'm2', moneyStampOf({ ...ctx, safeToSpend: 40 }))).toBe(false);
+    });
+
+    it('no context yet is not a change', () => {
+        const seen: Record<string, string> = {};
+        expect(verdictMoneyChanged(seen, 'm1', moneyStampOf(null))).toBe(false);
+        expect(verdictMoneyChanged(seen, 'm1', moneyStampOf(ctx))).toBe(false);
     });
 });

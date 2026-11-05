@@ -18,6 +18,7 @@ import {
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 import { DEFAULT_SHOPPING_GEMINI_MODEL, runShoppingPipeline } from '../_shared/shoppingPipeline.ts';
+import { refundDailySearch } from '../_shared/shoppingQuota.ts';
 import {
     GLOBAL_DAILY_SEARCH_CEILING,
     PRO_DAILY_SEARCH_CEILING,
@@ -146,6 +147,12 @@ Deno.serve(async (req: Request) => {
         }
         if (!isSupportedMarket(request.country, request.currency)) return reply('unsupported_market');
 
+        // Set once the user's daily count is spent, so a search they got nothing from can give it back.
+        let spentDailySearch = false;
+        const refund = async () => {
+            if (spentDailySearch) await refundDailySearch(ctx.serviceClient, ctx.user.id, QUOTA_ACTION);
+        };
+
         // ── Per-user daily cap (fail-closed on infra errors, like ebay-product-search) ──
         try {
             const { data, error } = await ctx.serviceClient.rpc('consume_free_action', {
@@ -163,6 +170,7 @@ Deno.serve(async (req: Request) => {
                 return json({ error: 'quota_check_unavailable' }, 503, req);
             }
             if (quota === 'denied') return reply('rate_limited');
+            spentDailySearch = quota === 'metered';
             if (quota === 'unmetered') {
                 const ceiling = ceilingVerdict(await ctx.serviceClient.rpc('rate_limit_hit', {
                     p_bucket: PRO_CEILING_BUCKET,
@@ -185,24 +193,38 @@ Deno.serve(async (req: Request) => {
             }));
             if (global === 'unavailable') {
                 console.error('[shopping-search] global ceiling RPC failed (fail-closed)');
+                await refund();
                 return json({ error: 'quota_check_unavailable' }, 503, req);
             }
-            if (global === 'denied') return reply('rate_limited');
+            if (global === 'denied') {
+                // The service is out for today, not this user: "you've used your searches" would be untrue.
+                await refund();
+                return reply('disabled');
+            }
         } catch (e) {
             console.error('[shopping-search] quota consume failed (fail-closed)', {
                 message: e instanceof Error ? e.message : String(e),
             });
+            await refund();
             return json({ error: 'quota_check_unavailable' }, 503, req);
         }
 
 
         // ── Search ───────────────────────────────────────────────────────────
-        const result = await runShoppingPipeline(request, {
-            parallelKey,
-            geminiKey,
-            geminiModel: shoppingModelId(),
-            startedAt,
-        });
+        let result: Awaited<ReturnType<typeof runShoppingPipeline>>;
+        try {
+            result = await runShoppingPipeline(request, {
+                parallelKey,
+                geminiKey,
+                geminiModel: shoppingModelId(),
+                startedAt,
+            });
+        } catch (e) {
+            await refund();
+            throw e;
+        }
+        // A provider failure is ours, not a search the user used up.
+        if (result.status === 'error') await refund();
         console.log('[shopping-search] done', {
             requestId, status: result.status, ms: Date.now() - startedAt, timings: result.timings, counts: result.counts,
             offers: result.offers.length, unconfirmed: result.unconfirmedDelivery.length,

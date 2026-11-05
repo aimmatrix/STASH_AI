@@ -59,6 +59,11 @@ interface AffordabilityResultCardProps {
      * answer (flag on, a valid request); without it no shopping UI renders at all.
      */
     onFindOptions?: () => void;
+    /**
+     * The user's money has moved since this verdict. Its ceiling and "leaves £X" figures
+     * are frozen, so no new search starts from them and offers drop their impact lines.
+     */
+    moneyChanged?: boolean;
     /** The search state once "Find options" was tapped; undefined = not started. */
     shopping?: ShoppingCardState;
     onOfferPress?: (offer: ShoppingCardOffer) => void;
@@ -77,7 +82,7 @@ async function categoryFor(item: string): Promise<string> {
 
 export function AffordabilityResultCard({
     result, userId, messageRef, canLog, onLogged,
-    onFindOptions, shopping, onOfferPress, onRefineSearch, onRetrySearch,
+    moneyChanged, onFindOptions, shopping, onOfferPress, onRefineSearch, onRetrySearch,
 }: AffordabilityResultCardProps) {
     const [status, setStatus] = useState<Status>('idle');
     // Same same-frame double-tap latch as ActionProposalCard: React state has
@@ -156,7 +161,9 @@ export function AffordabilityResultCard({
     const findLabel = translateUiString(
         result.verdict === 'not_yet' || result.verdict === 'yes_if' ? 'Find cheaper options' : 'Find options',
     );
-    const showFindOptions = !!onFindOptions && !shopping;
+    // Logging from this card spends the money, before the screen's context has refreshed.
+    const figuresOutOfDate = !!moneyChanged || status === 'done';
+    const showFindOptions = !!onFindOptions && !shopping && !figuresOutOfDate;
 
     return (
         <View style={styles.card} testID="affordability-result-card">
@@ -216,7 +223,8 @@ export function AffordabilityResultCard({
                     shopping={shopping}
                     onOfferPress={onOfferPress ?? noop}
                     onRefineSearch={onRefineSearch}
-                    onRetrySearch={onRetrySearch}
+                    onRetrySearch={figuresOutOfDate ? undefined : onRetrySearch}
+                    hideImpact={figuresOutOfDate}
                     explainUnavailable
                     quietRefine={canLog}
                 />

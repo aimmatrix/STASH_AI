@@ -207,6 +207,14 @@ describe('isSafeRetailerUrl', () => {
         expect(isSafeRetailerUrl('https://intranet/x')).toBe(false);
         expect(isSafeRetailerUrl(undefined)).toBe(false);
     });
+
+    it('matches private suffixes at the end of the host only', () => {
+        expect(isSafeRetailerUrl('https://www.localbikeshop.co.uk/p/1')).toBe(true);
+        expect(isSafeRetailerUrl('https://shop.internalcomponents.com/p/1')).toBe(true);
+        expect(isSafeRetailerUrl('https://printer.local/x')).toBe(false);
+        expect(isSafeRetailerUrl('https://db.corp.internal/x')).toBe(false);
+        expect(isSafeRetailerUrl('https://localhost/x')).toBe(false);
+    });
 });
 
 describe('getShoppingSuggestions — new path (shoppingSearchV1)', () => {

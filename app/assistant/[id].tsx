@@ -142,7 +142,7 @@ import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { evaluateAffordability, resolveAffordabilityDaily } from '../../lib/affordability';
 import type { AffordabilityInput, AffordabilityResult } from '../../lib/affordability';
 import { classifyShoppingReply, emptyShoppingState, getShoppingSuggestions, offerTargetUrl } from '../../lib/productSuggestions';
-import { buildShoppingRequest, impactFromResult, parseAffordabilityData, pilotCountryFor, refineTemplateFor, shoppingRequestFromResult } from '../../lib/shoppingIntent';
+import { buildShoppingRequest, impactFromResult, moneyStampOf, parseAffordabilityData, pilotCountryFor, refineTemplateFor, shoppingRequestFromResult, verdictMoneyChanged } from '../../lib/shoppingIntent';
 import type { ShoppingCardOffer, ShoppingCardState } from '../../lib/shoppingCardState';
 import type { ShoppingRequestV1 } from '../../supabase/functions/_shared/shoppingContract';
 import { useTranslation } from '../../context/LanguageContext';
@@ -1191,6 +1191,8 @@ export default function Chat() {
     // The server's kill switch answered 'disabled': stop offering "Find options" on the other
     // cards for the rest of this session (the card that was tapped keeps a plain line instead).
     const [shoppingSwitchedOff, setShoppingSwitchedOff] = useState(false);
+    // Each verdict's money figures when first shown: once they move, its ceiling is out of date.
+    const verdictMoneyRef = useRef<Record<string, string>>({});
     // Latest connectivity for the callbacks below, which are created once.
     const isOnlineRef = useRef(isOnline);
     isOnlineRef.current = isOnline;
@@ -3435,7 +3437,9 @@ export default function Chat() {
                                 result: shoppingInput ? result : null,
                             })
                             : null;
-                        const request = intent?.kind === 'search' ? intent.request : null;
+                        // With shoppingSearchV1 on, search is tap-only (runShoppingSearch does
+                        // nothing), so this old card must not publish a loading state it can't end.
+                        const request = intent?.kind === 'search' && !FEATURE_FLAGS.shoppingSearchV1 ? intent.request : null;
 
                         // Publish the card FIRST, with the shopping section marked
                         // in-flight, so a slow or failed search is visible rather than
@@ -5290,6 +5294,7 @@ export default function Chat() {
                             messageRef={item.id}
                             canLog={isLiveVerdict}
                             onLogged={() => { void fetchContext(); }}
+                            moneyChanged={verdictMoneyChanged(verdictMoneyRef.current, item.id, moneyStampOf(context))}
                             onFindOptions={canFind && findRequest
                                 ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult); }
                                 : undefined}

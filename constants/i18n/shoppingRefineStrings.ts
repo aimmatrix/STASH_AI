@@ -10,53 +10,37 @@ import type { LanguageCode } from './languages';
 
 /** Every source this module adds — the wiring test asserts each resolves in every language. */
 export const SHOPPING_REFINE_UI_STRINGS: readonly string[] = [
-  'Find {item}',
-  'Find {item} under {amount}',
-  'Find {item} up to {amount}',
-  'Find {item} between {min} and {max}',
+  'Can I afford {item}?',
+  'Can I afford {item} for {amount}?',
 ];
 
 export const SHOPPING_REFINE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   ar: {
-    'Find {item}': 'ابحث لي عن {item}',
-    'Find {item} under {amount}': 'ابحث لي عن {item} بأقل من {amount}',
-    'Find {item} up to {amount}': 'ابحث لي عن {item} حتى {amount}',
-    'Find {item} between {min} and {max}': 'ابحث لي عن {item} بين {min} و{max}',
+    'Can I afford {item}?': 'هل أستطيع شراء {item}؟',
+    'Can I afford {item} for {amount}?': 'هل أستطيع شراء {item} بسعر {amount}؟',
   },
   de: {
-    'Find {item}': 'Finde {item}',
-    'Find {item} under {amount}': 'Finde {item} unter {amount}',
-    'Find {item} up to {amount}': 'Finde {item} bis {amount}',
-    'Find {item} between {min} and {max}': 'Finde {item} zwischen {min} und {max}',
+    'Can I afford {item}?': 'Kann ich mir {item} leisten?',
+    'Can I afford {item} for {amount}?': 'Kann ich mir {item} für {amount} leisten?',
   },
   fr: {
-    'Find {item}': 'Trouve {item}',
-    'Find {item} under {amount}': 'Trouve {item} à moins de {amount}',
-    'Find {item} up to {amount}': 'Trouve {item} jusqu’à {amount}',
-    'Find {item} between {min} and {max}': 'Trouve {item} entre {min} et {max}',
+    'Can I afford {item}?': 'Puis-je m’offrir {item} ?',
+    'Can I afford {item} for {amount}?': 'Puis-je m’offrir {item} pour {amount} ?',
   },
   es: {
-    'Find {item}': 'Busca {item}',
-    'Find {item} under {amount}': 'Busca {item} por menos de {amount}',
-    'Find {item} up to {amount}': 'Busca {item} hasta {amount}',
-    'Find {item} between {min} and {max}': 'Busca {item} entre {min} y {max}',
+    'Can I afford {item}?': '¿Puedo permitirme {item}?',
+    'Can I afford {item} for {amount}?': '¿Puedo permitirme {item} por {amount}?',
   },
   it: {
-    'Find {item}': 'Trova {item}',
-    'Find {item} under {amount}': 'Trova {item} sotto {amount}',
-    'Find {item} up to {amount}': 'Trova {item} fino a {amount}',
-    'Find {item} between {min} and {max}': 'Trova {item} tra {min} e {max}',
+    'Can I afford {item}?': 'Posso permettermi {item}?',
+    'Can I afford {item} for {amount}?': 'Posso permettermi {item} per {amount}?',
   },
   nl: {
-    'Find {item}': 'Zoek {item}',
-    'Find {item} under {amount}': 'Zoek {item} onder {amount}',
-    'Find {item} up to {amount}': 'Zoek {item} tot {amount}',
-    'Find {item} between {min} and {max}': 'Zoek {item} tussen {min} en {max}',
+    'Can I afford {item}?': 'Kan ik {item} betalen?',
+    'Can I afford {item} for {amount}?': 'Kan ik {item} voor {amount} betalen?',
   },
   tr: {
-    'Find {item}': '{item} bul',
-    'Find {item} under {amount}': '{amount} altında {item} bul',
-    'Find {item} up to {amount}': '{amount} bütçeye kadar {item} bul',
-    'Find {item} between {min} and {max}': '{min} ile {max} arasında {item} bul',
+    'Can I afford {item}?': '{item} almaya gücüm yeter mi?',
+    'Can I afford {item} for {amount}?': '{amount} karşılığında {item} almaya gücüm yeter mi?',
   },
 };

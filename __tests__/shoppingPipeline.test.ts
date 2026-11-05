@@ -23,6 +23,7 @@ const OTHER_URL = 'https://www.homeware.co.uk/p/swan-kettle';
 const KETTLE_PAGE = '# Quest 1.7 Litre Electric Kettle\nIn stock\n£14.99\nStandard delivery £3.99 to UK mainland\nAdd to basket';
 
 interface World {
+    redirects?: Record<string, string>;
     searchResults?: { url: string; title?: string; excerpts: string[] }[];
     pages?: Record<string, string | 'hang' | 'fail'>;
     /** Whole-page text per URL (Extract full_content). Absent = none returned. */
@@ -65,7 +66,7 @@ function fakeFetch(w: World) {
             }
             return json({
                 results: [{
-                    url: target, title: 'Page', excerpts: [page], acquired_at: '2026-11-05T00:00:00Z',
+                    url: w.redirects?.[target] ?? target, title: 'Page', excerpts: [page], acquired_at: '2026-11-05T00:00:00Z',
                     full_content: w.fullPages?.[target],
                 }],
                 errors: [],
@@ -121,6 +122,23 @@ const run = (w: World, req = request(), extra: Partial<Parameters<typeof runShop
 };
 
 describe('runShoppingPipeline', () => {
+    it('treats a page that came back as a different URL as unreadable', async () => {
+        const w = baseWorld();
+        w.redirects = { [KETTLE_URL]: 'https://www.kettleshop.co.uk/p/replacement-kettle' };
+        const { result } = await run(w);
+        expect(result.offers).toHaveLength(0);
+        expect(result.unconfirmedDelivery).toHaveLength(0);
+    });
+
+    it('logs the provider status apart from the search status', async () => {
+        const w = baseWorld();
+        w.failSearch = { retailers: 402, open: 402 };
+        const { result } = await run(w);
+        expect(result.status).toBe('error');
+        expect(result.extra).toMatchObject({ providerStatus: 402 });
+        expect(result.extra).not.toHaveProperty('status');
+    });
+
     it('returns a verified offer whose URL is ours and whose total includes delivery', async () => {
         const { result, calls } = await run(baseWorld());
         expect(result.status).toBe('ok');

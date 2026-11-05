@@ -126,8 +126,9 @@ export function emptyShoppingState(
 // Validation helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Suffixes are matched at the END of the host: www.localbikeshop.co.uk is a real shop.
 const PRIVATE_HOST_RE =
-    /^(?:localhost|.*\.local|.*\.internal|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.|\[.*\])/i;
+    /^(?:localhost$|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.|\[.*\]$)|\.(?:local|internal)$/i;
 
 /** https only, a real public hostname, no embedded credentials. */
 export function isSafeRetailerUrl(raw: unknown): raw is string {

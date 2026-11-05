@@ -26,6 +26,8 @@ interface OfferRowProps {
     lead?: boolean;
     /** Request price cap in minor units; the limit badge needs this AND a complete total. */
     limitMinor?: number | null;
+    /** The money behind the impact line has moved: leave it out. */
+    hideImpact?: boolean;
     onPress: (offer: ShoppingCardOffer) => void;
 }
 
@@ -37,10 +39,10 @@ interface OfferRowProps {
  * result: it says what is missing beside the price and makes NO claim that depends on the missing
  * cost (no total, no limit badge, no leaves-you-X or save-first line).
  */
-export const OfferRow = ({ offer, lead, limitMinor, onPress }: OfferRowProps) => {
+export const OfferRow = ({ offer, lead, limitMinor, hideImpact, onPress }: OfferRowProps) => {
     // Every money claim waits for a complete total; a known delivery price alone is not enough.
     const complete = offer.totalComplete && offer.deliveryMinor !== null;
-    const impact = complete ? impactLine(offer) : null;
+    const impact = complete && !hideImpact ? impactLine(offer) : null;
     const showLimit = complete && !!limitMinor;
     const condition = conditionText(offer);
     const extras = [deliveryText(offer), feesText(offer), totalText(offer), totalNotConfirmedText(offer)].filter((s): s is string => !!s);

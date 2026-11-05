@@ -6,6 +6,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import {
+    isSamePage,
     ceilingVerdict,
     compareOffers,
     isReadBlockedHost,
@@ -246,11 +247,32 @@ describe('delivery and totals', () => {
     });
 
     it('fees add to the total and unpriced fees make it incomplete', () => {
-        const withFee = selectOffers([cand({ feesPrice: 2 })], req(), NOW);
+        const withFee = selectOffers([cand({ feesPrice: 2, feesText: 'Recycling fee £2.00' })], req(), NOW);
         expect(withFee.offers[0].totalMinor).toBe(4199);
         const unpriced = selectOffers([cand({ feesIncomplete: true })], req(), NOW);
         expect(unpriced.offers).toHaveLength(0);
         expect(unpriced.unconfirmedDelivery).toHaveLength(1);
+    });
+
+    it('a fee with no quote, or a different amount quoted, never reaches a confirmed total', () => {
+        for (const c of [cand({ feesPrice: 25 }), cand({ feesPrice: 25, feesText: 'Recycling fee £2.00' })]) {
+            const r = selectOffers([c], req(), NOW);
+            expect(r.offers).toHaveLength(0);
+            expect(r.unconfirmedDelivery).toHaveLength(1);
+            expect(r.unconfirmedDelivery[0].totalComplete).toBe(false);
+        }
+    });
+
+    it('an optional charge is not a fee', () => {
+        const r = selectOffers([cand({ feesPrice: 25, feesText: 'Optional installation £25.00' })], req(), NOW);
+        expect(r.offers).toHaveLength(0);
+        expect(r.unconfirmedDelivery[0].feesMinor).toBe(0);
+    });
+
+    it('isSamePage ignores www, the query and a trailing slash, nothing else', () => {
+        expect(isSamePage('https://www.shop.co.uk/p/1/?a=1', 'https://shop.co.uk/p/1')).toBe(true);
+        expect(isSamePage('https://shop.co.uk/p/1', 'https://shop.co.uk/p/2')).toBe(false);
+        expect(isSamePage('https://shop.co.uk/p/1', 'https://other.co.uk/p/1')).toBe(false);
     });
 
     it('quantity multiplies the item price', () => {

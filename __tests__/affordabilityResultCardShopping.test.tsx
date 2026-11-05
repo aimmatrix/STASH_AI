@@ -10,7 +10,7 @@ jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
  */
 /* eslint-disable import/first -- jest.mock must precede the component imports */
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 jest.mock('../lib/i18n/translationStore', () => ({
     getActiveTranslationLanguage: () => 'en',
@@ -85,6 +85,44 @@ function setup(r: AffordabilityResultV1, props: Record<string, unknown> = {}, ca
 }
 
 beforeEach(() => jest.clearAllMocks());
+
+describe('out-of-date figures', () => {
+    it('offers no new search once the money has moved', () => {
+        const ui = setup(result(), { onFindOptions: jest.fn(), moneyChanged: true });
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+    });
+
+    it('keeps the offers but drops "leaves £X"', () => {
+        const fresh = setup(result(), { onFindOptions: jest.fn(), shopping: state() });
+        expect(fresh.queryByText(/Leaves/)).toBeTruthy();
+        const stale = setup(result(), { onFindOptions: jest.fn(), shopping: state(), moneyChanged: true });
+        expect(stale.getByText('Sony WH-CH520 Wireless Headphones')).toBeTruthy();
+        expect(stale.queryByText(/Leaves/)).toBeNull();
+    });
+
+    it('logging from the card ends the search offer straight away, before the context refreshes', async () => {
+        jest.requireMock('../lib/supabase').supabase.rpc.mockResolvedValue({ data: { transaction_id: 't1', inserted: true }, error: null });
+        const ui = setup(result(), { onFindOptions: jest.fn() });
+        expect(ui.queryByTestId('affordability-find-options')).toBeTruthy();
+        fireEvent.press(ui.getByRole('button', { name: /^Log / }));
+        await waitFor(() => expect(ui.getByText('Logged to your spending.')).toBeTruthy());
+        expect(ui.queryByTestId('affordability-find-options')).toBeNull();
+    });
+
+    it('offers no retry, which would search with the old cap', () => {
+        const ui = setup(result(), { onFindOptions: jest.fn(), onRetrySearch: jest.fn(), shopping: state({ status: 'error', offers: [] }), moneyChanged: true });
+        expect(ui.queryByText('Try again')).toBeNull();
+    });
+});
+
+describe('limit badge', () => {
+    it('shows for a limit the user stated, not for a cap from the spending ceiling', () => {
+        const suggested = setup(result(), { onFindOptions: jest.fn(), shopping: state() });
+        expect(suggested.queryByText(/Within your/)).toBeNull();
+        const stated = setup(result(), { onFindOptions: jest.fn(), shopping: state({ request: { ...REQUEST, budgetSource: 'stated' } }) });
+        expect(stated.queryByText(/Within your/)).toBeTruthy();
+    });
+});
 
 describe('"Find options" button', () => {
     it('is hidden when onFindOptions is not passed (flag off or not eligible), nothing shopping renders', () => {

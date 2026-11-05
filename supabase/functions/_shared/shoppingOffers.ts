@@ -224,6 +224,20 @@ export function validateOfferUrl(raw: unknown): string | null {
     return url.toString();
 }
 
+/** Same page: host (with or without www) and path match. The query and a trailing slash may differ. */
+export function isSamePage(a: string, b: string): boolean {
+    const key = (raw: string): string | null => {
+        try {
+            const u = new URL(raw);
+            return `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '').toLowerCase()}`;
+        } catch {
+            return null;
+        }
+    };
+    const left = key(a);
+    return left !== null && left === key(b);
+}
+
 function hostOf(url: string): string {
     try {
         return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
@@ -416,8 +430,9 @@ export interface RawOfferCandidate {
     /** Major units; null/undefined = not found. 0 only with a deliveryText that says so. */
     deliveryPrice?: unknown;
     deliveryText?: unknown;
-    /** Known mandatory fees in major units (default 0). */
+    /** Known mandatory fees in major units (default 0). Above 0 only with a feesText that shows it. */
     feesPrice?: unknown;
+    feesText?: unknown;
     /** Duties / unknown taxes / surcharges not priced → total is incomplete. */
     feesIncomplete?: unknown;
     availability?: unknown;
@@ -492,6 +507,9 @@ function confirmsFreeDelivery(deliveryText: string, currency: string): boolean {
         !FREE_DELIVERY_CAVEAT_RE.test(text) &&
         moneyTokens(text, currency).length === 0; // a second amount is a threshold or another option
 }
+
+/** A charge the shopper can decline is not part of the price. */
+const OPTIONAL_FEE_RE = /\b(?:optional|add[- ]?ons?|extras?|upgrades?|warrant(?:y|ies)|installation|if required)\b/i;
 
 /** The quoted text proves this one amount: shown with its currency, no other amount, no bound or condition. */
 function confirmsDeliveryAmount(deliveryText: string, minor: number, currency: string): boolean {
@@ -646,7 +664,12 @@ export function normalizeOfferCandidate(
                 ? (confirmsFreeDelivery(deliveryText, req.currency) ? 0 : null)
                 : confirmsDeliveryAmount(deliveryText, deliveryClaim, req.currency) ? deliveryClaim : null;
 
-    const feesRaw = c.feesPrice === undefined || c.feesPrice === null ? 0 : majorToMinorAllowZero(c.feesPrice, req.currency);
+    const feesClaim = c.feesPrice === undefined || c.feesPrice === null ? 0 : majorToMinorAllowZero(c.feesPrice, req.currency);
+    const feesText = sanitizeFreeText(c.feesText, MAX_PRICE_TEXT_CHARS);
+    // A fee needs its own quote, like delivery. The model's number alone never reaches a total.
+    const feesRaw = !feesClaim
+        ? feesClaim
+        : confirmsDeliveryAmount(feesText, feesClaim, req.currency) && !OPTIONAL_FEE_RE.test(feesText) ? feesClaim : null;
     // A fee figure we cannot trust makes the total incomplete, not zero.
     const feesMinor = feesRaw ?? 0;
     // Same as the flags above: no answer about fees is not "no fees".

@@ -20,6 +20,8 @@ interface ShoppingResultsProps {
     explainUnavailable?: boolean;
     /** The host card already has a primary action: Refine stays a quiet link. */
     quietRefine?: boolean;
+    /** The money behind the "leaves £X" lines has moved: show the offers without them. */
+    hideImpact?: boolean;
 }
 
 /**
@@ -35,7 +37,7 @@ interface ShoppingResultsProps {
  *   rate_limited a plain line (nothing to tap: come back tomorrow)
  *   disabled / unsupported_market  a plain line when explainUnavailable, else nothing
  */
-export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetrySearch, explainUnavailable, quietRefine }: ShoppingResultsProps) => {
+export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetrySearch, explainUnavailable, quietRefine, hideImpact }: ShoppingResultsProps) => {
     if (!shopping) return null;
     if (shopping.status === 'unsupported_market' || shopping.status === 'disabled') {
         if (!explainUnavailable) return null;
@@ -60,7 +62,8 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
     const hasConfirmed = settled && offers.length > 0;
     const hasUnconfirmed = settled && unconfirmed.length > 0;
     const hasRows = hasConfirmed || hasUnconfirmed;
-    const limitMinor = request?.priceMax?.minor ?? null;
+    // "Within your £X limit" is for a limit the user set; a cap from the spending ceiling is not theirs.
+    const limitMinor = request?.budgetSource === 'stated' ? request.priceMax?.minor ?? null : null;
     const parts = request ? constraintParts(request) : [];
 
     const rendered = [...(hasConfirmed ? offers : []), ...(hasUnconfirmed ? unconfirmed : [])];
@@ -95,10 +98,10 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
         const main = hasConfirmed ? offers : unconfirmed;
         body = (
             <>
-                <OfferRow offer={main[0]} lead limitMinor={limitMinor} onPress={onOfferPress} />
+                <OfferRow offer={main[0]} lead limitMinor={limitMinor} hideImpact={hideImpact} onPress={onOfferPress} />
                 {main.length > 1 ? <Text style={styles.subHeader}>{translateUiString('Other options')}</Text> : null}
                 {main.slice(1).map((o) => (
-                    <OfferRow key={o.id} offer={o} limitMinor={limitMinor} onPress={onOfferPress} />
+                    <OfferRow key={o.id} offer={o} limitMinor={limitMinor} hideImpact={hideImpact} onPress={onOfferPress} />
                 ))}
                 {hasConfirmed && hasUnconfirmed ? (
                     <View style={styles.unconfirmed}>
@@ -110,7 +113,7 @@ export const ShoppingResults = ({ shopping, onOfferPress, onRefineSearch, onRetr
                             )}
                         </Text>
                         {unconfirmed.map((o) => (
-                            <OfferRow key={o.id} offer={o} onPress={onOfferPress} />
+                            <OfferRow key={o.id} offer={o} hideImpact={hideImpact} onPress={onOfferPress} />
                         ))}
                     </View>
                 ) : null}
