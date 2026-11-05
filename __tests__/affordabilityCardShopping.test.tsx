@@ -158,6 +158,15 @@ describe('delivery, fees and condition', () => {
         expect(hasMatch(ui, /Free delivery/)).toBe(false);
     });
 
+    it('shows every delivery-unconfirmed option the server sends, up to four', () => {
+        const rows = Array.from({ length: 5 }, (_, i) => offer({
+            id: `u${i}`, title: `Option ${i}`, deliveryMinor: null, totalMinor: null, totalComplete: false,
+        }));
+        const ui = setup(state({ offers: [], status: 'ok', unconfirmedDelivery: rows }));
+        expect(has(ui, 'Option 3')).toBe(true);
+        expect(has(ui, 'Option 4')).toBe(false);
+    });
+
     it('unconfirmed delivery is never called free', () => {
         const ui = setup(state({ offers: [], status: 'empty', unconfirmedDelivery: [offer({ id: 'u1', deliveryMinor: null, totalMinor: null, totalComplete: false })] }));
         expect(hasMatch(ui, /Free delivery/)).toBe(false);
