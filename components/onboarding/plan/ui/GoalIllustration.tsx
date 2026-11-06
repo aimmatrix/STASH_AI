@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check, Coffee, Sparkles } from 'lucide-react-native';
 import React from 'react';

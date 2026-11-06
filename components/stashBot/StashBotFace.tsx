@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // Stash Bot as a flat icon, drawn from the 3D bot's own geometry and colours
 // (stash-pet/scene.js): the rounded-square helmet (1.28 x 1.08, radius 0.4), the
 // conformed navy screen (1.0 x 0.68) with the default happy face, grey ear pods with

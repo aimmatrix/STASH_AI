@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // components/solonAvatar/volume.tsx
 //
 // The "clay toy" shading that makes the flat character art read as 3D. Every

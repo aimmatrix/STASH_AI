@@ -28,6 +28,8 @@ module.exports = {
   // (named exports / per-test named mocks) hands React a module object as an
   // element type — so map them to a default-export mock component instead.
   moduleNameMapper: {
+    // Files that opt out of colour themes (see metro.config.js).
+    '^stash-keep-colours/(.*)$': 'react-native-css-interop/dist/runtime/$1',
     '^lucide-react-native/dist/esm/icons/.+$': '<rootDir>/__mocks__/lucideIconMock.js',
   },
   collectCoverageFrom: [

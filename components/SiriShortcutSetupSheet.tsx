@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // already written light
 import { Mic, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';

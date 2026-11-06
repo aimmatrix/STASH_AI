@@ -17,6 +17,7 @@ import { showStashBotEntry } from '../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { useAppTheme } from '../lib/theme/appTheme';
 import { StashBotMark } from './stashBot/StashBotFace';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
@@ -26,12 +27,15 @@ export const DOCK_TABS = ['index', 'goals', 'chat', 'profile'] as const;
 const BOT_AFTER = 'goals';
 
 const ACTIVE = '#10B981';
+/** On the White theme the active tab is black, and white here is drawn as black. */
+const ACTIVE_PLAIN = '#FFFFFF';
 const INACTIVE = '#9CA3AF';
 /** The tab screens' own background, so the dock floats over the same colour. */
 const SCREEN_BG = '#111827';
 
 export function StashDockTabBar({ state, descriptors, navigation, insets }: TabBarProps) {
     const router = useRouter();
+    const active = useAppTheme() === 'white' ? ACTIVE_PLAIN : ACTIVE;
     const { viewerIsPro, proStatusLoading, proHint } = useProStatus();
     const showBot = showStashBotEntry({ isPro: viewerIsPro, proStatusLoading, proHint, isDemo: STASH_PET_DEMO });
     const focusedKey = state.routes[state.index]?.key;
@@ -55,7 +59,7 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                 {routes.map((route) => {
                     const { options } = descriptors[route.key];
                     const focused = route.key === focusedKey;
-                    const color = focused ? ACTIVE : INACTIVE;
+                    const color = focused ? active : INACTIVE;
                     const label = typeof options.title === 'string' ? options.title : route.name;
                     const badge = options.tabBarBadge;
                     const onPress = () => {

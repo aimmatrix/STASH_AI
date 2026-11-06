@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // components/solonAvatar/art.tsx
 //
 // Vector art for the Solon characters (design: claude.ai Design canvas

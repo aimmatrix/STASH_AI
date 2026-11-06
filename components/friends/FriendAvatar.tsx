@@ -11,6 +11,7 @@
  */
 
 import { memo } from 'react';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
 import { Image, StyleSheet, View } from 'react-native';
 import { Text } from '../Text';
 import { avatarColor, avatarInitial } from '../../lib/avatarColor';
@@ -51,10 +52,10 @@ function FriendAvatarBase({
     }
 
     return (
-        <View style={[styles.tile, box, { backgroundColor: avatarColor(username) }]}>
+        <View style={[styles.tile, box, { backgroundColor: isWhiteTheme() ? `${avatarColor(username)}29` : avatarColor(username) }]}>
             {/* Initials are derived from user data, not authored copy — opt out
                 of the source-string translation layer. */}
-            <Text style={[styles.initial, { fontSize: font }]} translate={false}>
+            <Text style={[styles.initial, { fontSize: font }, isWhiteTheme() && { color: avatarColor(username) }]} translate={false}>
                 {avatarInitial(username)}
             </Text>
         </View>

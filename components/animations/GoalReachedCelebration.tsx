@@ -8,6 +8,7 @@
 // (all-2/Goal Reached.dc.html). Transform + opacity only, one clamped clock.
 
 import React from 'react';
+import { isWhiteTheme, keepColors } from '../../lib/theme/applyTheme';
 import { StyleSheet, View } from 'react-native';
 import { ScreenOverlay } from '../ScreenOverlay';
 import Animated, {
@@ -131,7 +132,7 @@ export function GoalReachedCelebration({
 
     return (
         <ScreenOverlay visible animationType="fade" onRequestClose={() => onDone?.()}>
-            <View style={styles.dim} pointerEvents="none">
+            <View style={[styles.dim, isWhiteTheme() && DIM_WHITE]} pointerEvents="none">
                 <View style={styles.stage}>
                     <Animated.View style={[styles.bloom, bloomStyle]} />
 
@@ -163,6 +164,9 @@ export function GoalReachedCelebration({
         </ScreenOverlay>
     );
 }
+
+// The celebration sits on near-white so its grey text stays readable.
+const DIM_WHITE = keepColors({ backgroundColor: 'rgba(255,255,254,0.94)' });
 
 const styles = StyleSheet.create({
     dim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.88)', alignItems: 'center', justifyContent: 'center' },

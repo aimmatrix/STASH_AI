@@ -1,4 +1,6 @@
 import { promptSafeName, resolvePreferredName } from '../../lib/preferredName';
+import { WHITE_OWN_BUBBLE, isWhiteTheme } from '../../lib/theme/applyTheme';
+import { WHITE_FAINT, WHITE_INK } from '../../lib/theme/themeColors';
 import { resolveStretchEnd } from '../../lib/stretchHorizon';
 import { stopVoicePlayback } from '../../lib/voice/tts';
 import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
@@ -5054,8 +5056,8 @@ export default function Chat() {
                             setInputText(item.content);
                         }}
                     >
-                        <View style={[styles.bubble, styles.userBubble, { borderColor: ERROR_BORDER, borderWidth: 1 }]}>
-                            <Text style={styles.userText} translate={false}>{item.content}</Text>
+                        <View style={[styles.bubble, styles.userBubble, isWhiteTheme() && WHITE_OWN_BUBBLE, { borderColor: ERROR_BORDER, borderWidth: 1 }]}>
+                            <Text style={[styles.userText, isWhiteTheme() && { color: WHITE_INK }]} translate={false}>{item.content}</Text>
                             <Text style={{ color: ERROR_TEXT, fontSize: 11, marginTop: 4 }}>
                                 {translateUiString('Tap to retry')}
                             </Text>
@@ -5065,8 +5067,8 @@ export default function Chat() {
             }
             return (
                 <View style={[styles.bubbleWrapper, wrapSpacing, styles.userWrapper]}>
-                    <View style={[styles.bubble, styles.userBubble, tail]}>
-                        <Text style={styles.userText} translate={false}>{item.content}</Text>
+                    <View style={[styles.bubble, styles.userBubble, isWhiteTheme() && WHITE_OWN_BUBBLE, tail]}>
+                        <Text style={[styles.userText, isWhiteTheme() && { color: WHITE_INK }]} translate={false}>{item.content}</Text>
                     </View>
                 </View>
             );
@@ -5993,7 +5995,7 @@ export default function Chat() {
                             {sending ? (
                                 <ActivityIndicator size="small" color={accentTok.onAccent} />
                             ) : (
-                                <ArrowUp size={18} color={accentTok.onAccent} strokeWidth={2.5} />
+                                <ArrowUp size={18} color={isWhiteTheme() && (!inputText.trim() || sending || nearbyRequesting || !context) ? WHITE_FAINT : accentTok.onAccent} strokeWidth={2.5} />
                             )}
                         </Pressable>
                     )}

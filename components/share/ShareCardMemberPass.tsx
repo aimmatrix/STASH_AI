@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // "Member Pass" share card — private-banking membership ticket: card head with
 // tier chip, identity row, perforation divider, decorative barcode + profile
 // URL. Identity only: avatar, name, @handle, PRO/FOUNDER pills.
