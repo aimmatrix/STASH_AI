@@ -61,9 +61,11 @@
 //   * Page content is UNTRUSTED: it is placed inside a per-request-nonce data
 //     block, the model is told to treat it as text to read, and its output is
 //     schema-bound and re-validated. It cannot change the budget or schema.
-//   * No cache of any kind (Parallel Customer Terms §2(b)/(c)).
+//   * Nothing is kept here. shopping-search can save finished results, off by default:
+//     see _shared/shoppingSaved.ts for the Parallel terms that apply.
 //   * Nothing here logs the query.
 
+import { scopesForQuery } from './shoppingKeywords.ts';
 import { GeminiRestClient, type FetchLike, type GeminiRestResponse } from './geminiRest.ts';
 import { fallbackModelFor, fallbackReasonFor, generationConfigFor } from './geminiModel.ts';
 import {
@@ -83,6 +85,7 @@ import {
     type SearchScope,
 } from './parallelClient.ts';
 import {
+    copyIsTooOld,
     harvestListingProducts,
     harvestedReadPriority,
     isSamePage,
@@ -113,6 +116,10 @@ import type {
 export const OVERALL_DEADLINE_MS = 15_000;
 export const SEARCH_TIMEOUT_MS = 5_000;
 export const PASS1_TIMEOUT_MS = 4_000;
+/** With an age limit on the copy, a read that needs the live page gets this long. */
+export const FRESH_READ_TIMEOUT_MS = 6_000;
+/** Whole days a copy may be old, as Parallel dates it: yesterday is allowed, because a 24-hour-old copy can fall there. */
+export const MAX_COPY_AGE_DAYS = 1;
 /** With a cached copy to fall back on there is no point waiting long for the live page: Parallel is told 3 s. */
 export const CACHED_READ_TIMEOUT_MS = 4_500;
 /** Longest a single page read may take. Reads that work almost all finish by 8 s, and Parallel is told one second less
@@ -188,9 +195,16 @@ export interface ShoppingPipelineDeps {
     deadlineMs?: number;
     /** Optional diagnostics sink. Receives coarse events only, never page text or the query. */
     trace?: (event: PipelineTraceEvent) => void;
+    /**
+     * Oldest copy of a product page that may be used, in seconds. Older means a live read
+     * or no offer: a price from an old copy must never reach the card. Unset = EXTRACT_MAX_AGE_SECONDS.
+     */
+    pageMaxAgeSeconds?: number;
     /** Let Parallel answer from its cache when the live fetch fails. Default false:
      *  a cached price could be days old. Anything read this way still is never 'verified'. */
     allowCachedPages?: boolean;
+    /** Search these lists instead of choosing by the query's words (the eval's baseline). */
+    searchScopes?: readonly SearchScope[];
     /** Override how long a read about to land may still arrive once there is a choice (tests). */
     graceMs?: number;
     /** Override OPTIONS_RESPONSE_MS (tests). */
@@ -578,6 +592,7 @@ async function verifyPage(
     let rawText = '';
     let fullText = '';
     let observedAt: string | null = null;
+    let copyDay: string | null = null;
     let fromExcerpt = false;
 
     if (isReadBlockedHost(url)) {
@@ -587,7 +602,8 @@ async function verifyPage(
     } else {
         try {
             // Leave room for pass 2 after the read.
-            const readCap = deps.allowCachedPages === true ? CACHED_READ_TIMEOUT_MS : EXTRACT_TIMEOUT_MS;
+            const readCap = deps.allowCachedPages === true ? CACHED_READ_TIMEOUT_MS
+                : deps.pageMaxAgeSeconds ? FRESH_READ_TIMEOUT_MS : EXTRACT_TIMEOUT_MS;
             const extractBudget = Math.min(readCap, deadlineAt - now() - PASS2_RESERVE_MS);
             if (extractBudget < MIN_STAGE_MS) throw new Error('no_time');
             const t = now();
@@ -595,6 +611,7 @@ async function verifyPage(
             try {
                 extracted = await parallelExtract(parallel, [url], input, {
                     timeoutMs: extractBudget, signal, allowCacheFallback: deps.allowCachedPages === true,
+                    maxAgeSeconds: deps.pageMaxAgeSeconds,
                 });
             } finally {
                 timings.extractMs = now() - t;
@@ -607,10 +624,13 @@ async function verifyPage(
                 if (f) throw new UnreadablePage(`${f.errorType}${f.httpStatus ? ` ${f.httpStatus}` : ''}`);
                 throw new UnreadablePage(extracted.pages.length > 0 && !page ? 'different_page' : 'empty');
             }
+            // Belt and braces on the age limit above: Parallel's own date for this copy.
+            if (copyIsTooOld(page.acquiredDay, new Date(now()).toISOString(), MAX_COPY_AGE_DAYS)) throw new UnreadablePage('stale_copy');
             rawText = page.excerpts.join('\n');
             fullText = page.fullContent ?? '';
             title = page.title ?? title;
             observedAt = page.sourceObservedAt;
+            copyDay = page.acquiredDay;
         } catch (e) {
             // The overall deadline ended the call: nothing left to fall back with.
             if (signal.aborted || deps.useSearchExcerpts !== true) throw e;
@@ -621,6 +641,7 @@ async function verifyPage(
     if (fromExcerpt) {
         rawText = src.text;
         observedAt = null; // a search excerpt has no trustworthy age
+        copyDay = null;
         if (!rawText.trim()) throw new UnreadablePage(timings.readFailure ?? 'no_excerpt');
     }
     timings.source = fromExcerpt ? 'search_excerpt' : 'page';
@@ -695,6 +716,7 @@ async function verifyPage(
         conditionalPrice: o.conditionalPrice,
         // Provider-reported only. Never our clock, never the model's guess.
         sourceObservedAt: observedAt,
+        copyDay,
         fromSearchExcerpt: fromExcerpt,
     };
 }
@@ -757,7 +779,7 @@ export async function runShoppingPipeline(
         // 1. Parallel search, every scope at once. One scope failing costs recall,
         // not the search; all of them failing is an error.
         let t = now();
-        const settled = await Promise.allSettled(SEARCH_SCOPES.map((scope) =>
+        const settled = await Promise.allSettled((deps.searchScopes ?? scopesForQuery(request.query, SEARCH_SCOPES)).map((scope) =>
             parallelSearch(parallel, queryInput, { timeoutMs: budget(SEARCH_TIMEOUT_MS), signal: abort.signal, scope })));
         timings.searchMs = now() - t;
         const answered = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
@@ -827,7 +849,7 @@ export async function runShoppingPipeline(
                         url: link.url,
                         title: link.title,
                         text: `${link.title} ${link.priceText}`,
-                        page: { url: link.url, title: link.title, publishDate: null, excerpts: [], sourceObservedAt: null, fullContent: null },
+                        page: { url: link.url, title: link.title, publishDate: null, excerpts: [], sourceObservedAt: null, acquiredDay: null, fullContent: null },
                     }) - 1;
                     // Each shop's first link goes ahead of any shop's second, so the choice is not all one shop.
                     enqueue(idx, harvestedReadPriority(link.url) - position);

@@ -451,6 +451,8 @@ export interface RawOfferCandidate {
     isAdultProduct?: unknown;
     /** Provider-reported source age (full ISO timestamp), else null. NEVER our own clock. */
     sourceObservedAt?: unknown;
+    /** The provider's date for the copy read (YYYY-MM-DD), when it gave one. */
+    copyDay?: string | null;
     /** true = the facts were read from a search-result excerpt because the page itself could not be read. */
     fromSearchExcerpt?: boolean;
 }
@@ -795,6 +797,7 @@ export function normalizeOfferCandidate(
                     priceText,
                     sourceObservedAt,
                     retrievedAt: retrievedAtIso,
+                    ...(c.copyDay ? { copyDay: c.copyDay } : {}),
                     ...(c.fromSearchExcerpt === true ? { source: 'search_excerpt' as const } : {}),
                 },
                 // A search excerpt has no trustworthy age, whatever the provider says.
@@ -1103,6 +1106,15 @@ export interface SelectionResult {
  * whose known cost is in range but whose total is not confirmable (≤2).
  * Nothing is added to fill either list.
  */
+/** True when a copy's date is more than `maxDays` before today (UTC). No date says nothing either way. */
+export function copyIsTooOld(acquiredDay: string | null, nowIso: string, maxDays: number): boolean {
+    if (!acquiredDay) return false;
+    const copy = Date.parse(`${acquiredDay}T00:00:00Z`);
+    const today = Date.parse(`${nowIso.slice(0, 10)}T00:00:00Z`);
+    if (!Number.isFinite(copy) || !Number.isFinite(today)) return false;
+    return today - copy > maxDays * 86_400_000;
+}
+
 /** Offers one shop may hold ahead of another shop's. */
 const MAX_LEADING_PER_SHOP = 2;
 

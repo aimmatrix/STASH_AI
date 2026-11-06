@@ -8,7 +8,8 @@
 // validation, the kill switch, market check and the per-user daily cap. The
 // search itself (Parallel search/extract, Gemini extraction, deterministic
 // validation) is _shared/shoppingPipeline.ts, which scripts/shopping-eval/run.ts
-// also drives. See that file for the privacy and no-cache rules.
+// also drives. See that file for the privacy rules, and _shared/shoppingSaved.ts
+// for saved results, which are off unless SHOPPING_CACHE_MODE is set.
 //
 // Logs carry durations and coarse counts, never the query.
 
@@ -19,6 +20,7 @@ import {
 } from '../_shared/auth.ts';
 import { DEFAULT_SHOPPING_GEMINI_MODEL, runShoppingPipeline } from '../_shared/shoppingPipeline.ts';
 import { refundDailySearch } from '../_shared/shoppingQuota.ts';
+import { readSaved, reusableOptions, savedKey, savedModeFrom, writeSaved } from '../_shared/shoppingSaved.ts';
 import {
     GLOBAL_DAILY_SEARCH_CEILING,
     PRO_DAILY_SEARCH_CEILING,
@@ -61,6 +63,11 @@ const GLOBAL_CEILING_BUCKET = 'shopping_search_global';
 const GLOBAL_CEILING_KEY = 'global';
 
 const MAX_BODY_BYTES = 8_000;
+
+/** A price shown to a user comes from a page read in the last 24 hours, or not at all. Parallel's saved
+ *  copies can be months old (one from 14 Sep on 6 Nov), and an old price once passed a limit it should
+ *  have failed. On untouched items this kept 20 of 20 prices right; a 1-hour limit cost too many options. */
+const PRICE_MAX_AGE_SECONDS = 86_400;
 
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
@@ -150,6 +157,21 @@ Deno.serve(async (req: Request) => {
         // "girlfriend" or "a gift" names no product: searching it can only find nonsense, so spend nothing.
         if (!isSearchableQuery(request.query)) return reply('empty');
 
+        // A saved answer costs nothing, so it spends none of the user's searches.
+        const savedMode = savedModeFrom(Deno.env.get('SHOPPING_CACHE_MODE'));
+        const savedAs = savedMode === 'off' ? null : await savedKey(request, savedMode, ctx.user.id);
+        const saved = savedAs ? await readSaved(ctx.serviceClient, savedAs, Date.now()) : null;
+        if (saved) {
+            const reused = reusableOptions(saved, request);
+            if (reused) {
+                console.log('[shopping-search] saved', {
+                    requestId, status: reused.status, ms: Date.now() - startedAt,
+                    offers: reused.offers.length, unconfirmed: reused.unconfirmedDelivery.length,
+                });
+                return reply(reused.status, reused);
+            }
+        }
+
         // Set once the user's daily count is spent, so a search they got nothing from can give it back.
         let spentDailySearch = false;
         const refund = async () => {
@@ -221,9 +243,7 @@ Deno.serve(async (req: Request) => {
                 geminiKey,
                 geminiModel: shoppingModelId(),
                 startedAt,
-                // Live reads time out too often to rely on: 37% worked under load, against 78% with Parallel's
-                // own copy to fall back on. That copy can be old: 1 of 60 prices checked was (2026-11-05).
-                allowCachedPages: true,
+                pageMaxAgeSeconds: PRICE_MAX_AGE_SECONDS,
             });
         } catch (e) {
             await refund();
@@ -231,6 +251,11 @@ Deno.serve(async (req: Request) => {
         }
         // A provider failure is ours, not a search the user used up.
         if (result.status === 'error') await refund();
+        // After the reply: the user should not wait for this. writeSaved never rejects.
+        if (savedAs) {
+            const saving = writeSaved(ctx.serviceClient, savedAs, request, result, Date.now(), saved);
+            (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(saving);
+        }
         console.log('[shopping-search] done', {
             requestId, status: result.status, ms: Date.now() - startedAt, timings: result.timings, counts: result.counts,
             offers: result.offers.length, unconfirmed: result.unconfirmedDelivery.length,

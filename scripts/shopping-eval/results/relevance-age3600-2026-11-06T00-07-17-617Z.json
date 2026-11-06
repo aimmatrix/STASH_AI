@@ -1,0 +1,230 @@
+{
+  "summary": {
+    "itemRead": "100% (9/9)",
+    "noSearchRight": "100% (2/2)",
+    "relevance": "95% (20/21)",
+    "coverage": "100% (9/9)",
+    "choice": "44% (4/9)",
+    "latencyP50Ms": 11787,
+    "latencyMaxMs": 13003
+  },
+  "rows": [
+    {
+      "id": "r01",
+      "item": "bag",
+      "status": "ok",
+      "ms": 12735,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Microfibre - Medium Bag",
+          "merchant": "The Healthy Back Bag",
+          "minor": 6900,
+          "url": "https://www.thehealthybackbag.co.uk/products/microfibre-medium"
+        }
+      ]
+    },
+    {
+      "id": "r02",
+      "item": "shoes",
+      "status": "partial",
+      "ms": 9897,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Wide Fit Elasticated Slip-On Shoes- Dark Brown",
+          "merchant": "Pavers",
+          "minor": 3999,
+          "url": "https://www.pavers.co.uk/products/elasticated-casual-slip-on-shoes-jiahu41001-327-497-dark-brown"
+        },
+        {
+          "title": "Puma Helsinki Golf Shoes",
+          "merchant": "Express Golf",
+          "minor": 5499,
+          "url": "https://www.expressgolf.co.uk/product/puma-helsinki-golf-shoes/"
+        },
+        {
+          "title": "Puma IGNITE Elevate X Golf Shoes",
+          "merchant": "Express Golf",
+          "minor": 5999,
+          "url": "https://www.expressgolf.co.uk/product/puma-ignite-elevate-x-golf-shoes-2/"
+        }
+      ]
+    },
+    {
+      "id": "r03",
+      "item": "kettle",
+      "status": "ok",
+      "ms": 12652,
+      "shops": 3,
+      "options": [
+        {
+          "title": "Kettle MyMoment Beige",
+          "merchant": "bosch-home.co.uk",
+          "minor": 2999,
+          "url": "https://www.bosch-home.co.uk/en/product/small-appliances/kettles/TWK4M227GB"
+        },
+        {
+          "title": "Goodmans Brushed Stainless Steel Kettle",
+          "merchant": "bmstores.co.uk",
+          "minor": 1500,
+          "url": "https://www.bmstores.co.uk/products/goodmans-brushed-stainless-steel-kettle-425019"
+        },
+        {
+          "title": "Goodman's Matt Black Stainless Steel Kettle",
+          "merchant": "bmstores.co.uk",
+          "minor": 2000,
+          "url": "https://www.bmstores.co.uk/products/goodman-s-matt-black-stainless-steel-kettle-425023"
+        },
+        {
+          "title": "TOWER Cavaletto 1.7L Kettle",
+          "merchant": "Dunelm",
+          "minor": 4000,
+          "url": "https://www.dunelm.com/product/tower-cavaletto-17l-kettle-1000249013?defaultSkuId=30938704"
+        }
+      ]
+    },
+    {
+      "id": "r04",
+      "item": "winter coat",
+      "status": "ok",
+      "ms": 11787,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Mens Ice Bird Padded Winter Jacket (Water Repellent & Windproof) (Frost Grey)",
+          "merchant": "Decathlon",
+          "minor": 3799,
+          "url": "https://www.decathlon.co.uk/p/mp/mens-ice-bird-padded-winter-jacket-water-repellent-and-windproof-frost-grey/b9c99f63-f9b0-47f3-af67-5faf67ded455/c99"
+        },
+        {
+          "title": "Brown Animal Print Smart Long Coat",
+          "merchant": "Matalan",
+          "minor": 4125,
+          "url": "https://www.matalan.co.uk/p/clothing/brown-animal-print-smart-long-coat/17872557/?rctxt=pers"
+        }
+      ]
+    },
+    {
+      "id": "r05",
+      "item": "headphones",
+      "status": "partial",
+      "ms": 6832,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Yamaha Headphones HPH-50 In White",
+          "merchant": "Ackerman Music",
+          "minor": 3499,
+          "url": "https://www.ackermanmusic.co.uk/yamaha-headphones-hph-50-in-white.html"
+        },
+        {
+          "title": "Yamaha Headphones HPH-100 In Black",
+          "merchant": "Ackerman Music",
+          "minor": 5500,
+          "url": "https://www.ackermanmusic.co.uk/yamaha-headphones-hph-100-in-black.html"
+        },
+        {
+          "title": "Sudio Tolv R Bluetooth In-Ear Headphones - White",
+          "merchant": "geraldgiles.co.uk",
+          "minor": 2499,
+          "url": "https://www.geraldgiles.co.uk/brand/sudio/"
+        }
+      ]
+    },
+    {
+      "id": "r06",
+      "item": "watch",
+      "status": "ok",
+      "ms": 9732,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Sport Connected Watch GPS Fit100 M",
+          "merchant": "Decathlon",
+          "minor": 5999,
+          "url": "https://www.decathlon.co.uk/p/sport-connected-watch-gps-fit100-m/363165/c1m8941337"
+        }
+      ]
+    },
+    {
+      "id": "r07",
+      "item": "jeans",
+      "status": "partial",
+      "ms": 13003,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Mid Rise Barrel Jeans",
+          "merchant": "marksandspencer.com",
+          "minor": 3000,
+          "url": "https://www.marksandspencer.com/mid-rise-barrel-jeans/p/clp60728157?color=BLACK=pid_pg1pip48g2r1c2"
+        },
+        {
+          "title": "Mid Rise Wide Leg Jeans",
+          "merchant": "marksandspencer.com",
+          "minor": 4499,
+          "url": "https://www.marksandspencer.com/mid-rise-wide-leg-jeans/p/clp23079549"
+        }
+      ]
+    },
+    {
+      "id": "r08",
+      "item": "desk chair",
+      "status": "partial",
+      "ms": 13003,
+      "shops": 1,
+      "options": [
+        {
+          "title": "HOMCOM PU Leather Office Chair Swivel Mid-Back Computer Desk Chair, Black",
+          "merchant": "B&Q",
+          "minor": 5899,
+          "url": "https://www.diy.com/departments/homcom-pu-leather-office-chair-swivel-mid-back-computer-desk-chair-black/5060265997083_BQ.prd"
+        }
+      ]
+    },
+    {
+      "id": "r09",
+      "item": "perfume",
+      "status": "partial",
+      "ms": 8627,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Amber Crème Eau De Parfum 100ml",
+          "merchant": "marksandspencer.com",
+          "minor": 2250,
+          "url": "https://www.marksandspencer.com/amber-crme-eau-de-parfum-100ml/p/hbp61231740"
+        },
+        {
+          "title": "Davidoff Cool Water Woman Eau De Toilette",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1500,
+          "url": "https://groceries.morrisons.com/products/davidoff-cool-water-woman-eau-de-toilette/108042878"
+        },
+        {
+          "title": "Ck In2U Eau De Toilette 100ml",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1750,
+          "url": "https://groceries.morrisons.com/products/ck-in2u-eau-de-toilette-100ml/112576311"
+        },
+        {
+          "title": "Sarah Jessica Parker Nyc Edp Spray 150Ml",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1800,
+          "url": "https://groceries.morrisons.com/products/sarah-jessica-parker-nyc-edp-spray-150ml/116403899"
+        }
+      ]
+    },
+    {
+      "id": "r10",
+      "item": "girlfriend something nice",
+      "ok": true
+    },
+    {
+      "id": "r11",
+      "item": "gift",
+      "ok": true
+    }
+  ]
+}

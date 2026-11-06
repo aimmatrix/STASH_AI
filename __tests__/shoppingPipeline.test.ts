@@ -35,6 +35,8 @@ interface World {
     geminiStatus?: number;
     /** Pass-2 calls for these source indexes never answer (until aborted). */
     hangPass2?: number[];
+    /** What Parallel reports as the copy's date. */
+    acquiredAt?: string;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -66,7 +68,7 @@ function fakeFetch(w: World) {
             }
             return json({
                 results: [{
-                    url: w.redirects?.[target] ?? target, title: 'Page', excerpts: [page], acquired_at: '2026-11-05T00:00:00Z',
+                    url: w.redirects?.[target] ?? target, title: 'Page', excerpts: [page], acquired_at: w.acquiredAt ?? `${new Date().toISOString().slice(0, 10)}T00:00:00Z`,
                     full_content: w.fullPages?.[target],
                 }],
                 errors: [],
@@ -524,6 +526,62 @@ describe('runShoppingPipeline', () => {
                 parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: f.impl, deadlineMs: 4_000,
             });
             expect(f.calls.filter((c) => c.endsWith('/v1/extract'))).toHaveLength(6);
+        });
+    });
+
+    describe('old copies of a page', () => {
+        const world = (acquired: string) => {
+            const w = baseWorld();
+            w.searchResults = [{ url: KETTLE_URL, excerpts: ['Quest kettle £14.99'] }];
+            w.pass1 = { candidates: [{ sourceIndex: 0, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' }] };
+            w.pages = { [KETTLE_URL]: KETTLE_PAGE };
+            w.acquiredAt = acquired;
+            return w;
+        };
+
+        it('never shows a price from a copy older than the limit', async () => {
+            const { result } = await run(world('2026-09-14T00:00:00Z'), request(), { pageMaxAgeSeconds: 86_400 });
+            expect(result.offers).toEqual([]);
+            expect(result.unconfirmedDelivery).toEqual([]);
+            expect(result.counts.pagesFailed).toBe(1);
+        });
+
+        it('uses a copy from today', async () => {
+            const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
+            const { result } = await run(world(today), request(), { pageMaxAgeSeconds: 86_400 });
+            expect(result.offers).toHaveLength(1);
+        });
+
+        it('keeps the copy date on the offer, so a saved price knows when it runs out', async () => {
+            const day = new Date().toISOString().slice(0, 10);
+            const { result } = await run(world(`${day}T00:00:00Z`), request(), { pageMaxAgeSeconds: 86_400 });
+            expect(result.offers[0].evidence.copyDay).toBe(day);
+        });
+
+        it('searches only the shop lists that sell the thing', async () => {
+            const domains: (string[] | undefined)[] = [];
+            const f = fakeFetch(world(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`));
+            const spy = (async (input: string, init: RequestInit) => {
+                if (String(input).endsWith('/v1/search')) domains.push(JSON.parse(String(init.body)).advanced_settings?.source_policy?.include_domains);
+                return (f.impl as unknown as (i: string, n: RequestInit) => Promise<Response>)(input, init);
+            }) as unknown as typeof fetch;
+            await runShoppingPipeline(request({ query: 'headphones' }), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: spy });
+            expect(domains).toHaveLength(2);
+            expect(domains.flat()).not.toContain('clarks.com');
+        });
+
+        it('tells Parallel the limit and allows no fallback', async () => {
+            const bodies: { urls: string[]; advanced_settings: { fetch_policy: Record<string, unknown> } }[] = [];
+            const w = world(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+            const f = fakeFetch(w);
+            const spy = (async (input: string, init: RequestInit) => {
+                if (String(input).endsWith('/v1/extract')) bodies.push(JSON.parse(String(init.body)));
+                return (f.impl as unknown as (i: string, n: RequestInit) => Promise<Response>)(input, init);
+            }) as unknown as typeof fetch;
+            await runShoppingPipeline(request(), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: spy, pageMaxAgeSeconds: 86_400 });
+            const policy = bodies.find((b) => b.urls[0] === KETTLE_URL)?.advanced_settings.fetch_policy;
+            expect(policy?.max_age_seconds).toBe(86_400);
+            expect(policy?.disable_cache_fallback).toBe(true);
         });
     });
 
