@@ -61,6 +61,9 @@ const PROP_ROLES: Record<string, ColorRole> = {
     selectionColor: 'ink',
     cursorColor: 'ink',
     iconColor: 'ink',
+    minimumTrackTintColor: 'ink',
+    maximumTrackTintColor: 'line',
+    thumbTintColor: 'ink',
     stopColor: 'gradient',
     backgroundColor: 'surface',
     ios_backgroundColor: 'surface',
@@ -256,7 +259,8 @@ function themeOptions(theme: ThemeId, options: unknown): unknown {
     if (typeof options === 'function') {
         return (...args: unknown[]) => themeOptions(theme, (options as (...a: unknown[]) => unknown)(...args));
     }
-    if (!options || typeof options !== 'object') return options;
+    // Only navigators hold colours here. A plain `options` list belongs to a picker.
+    if (!options || typeof options !== 'object' || Array.isArray(options)) return options;
     const source = options as Record<string, unknown>;
     const out: Record<string, unknown> = { ...source };
     for (const key of Object.keys(source)) {
@@ -277,6 +281,11 @@ export function themeProps<P extends Record<string, unknown>>(theme: ThemeId, pr
     for (const key of Object.keys(props)) {
         const v = props[key];
         if (v === undefined || v === null || key === 'children') continue;
+        // <StatusBar style="light" />: white clock and battery on a white page.
+        if (key === 'style' && v === 'light' && theme === 'white') {
+            set(key, 'dark');
+            continue;
+        }
         // style, contentContainerStyle, backgroundStyle, handleIndicatorStyle...
         if (key === 'style' || key.endsWith('Style')) {
             const next = themeStyle(theme, v);
@@ -310,6 +319,11 @@ export function themeProps<P extends Record<string, unknown>>(theme: ThemeId, pr
         }
         // iOS date pickers draw their own digits: dark ones vanish on a white page.
         if (key === 'themeVariant' && v === 'dark' && theme === 'white') {
+            set(key, 'light');
+            continue;
+        }
+        // expo-blur: a dark blur is a heavy scrim on a white page.
+        if (key === 'tint' && v === 'dark' && theme === 'white') {
             set(key, 'light');
             continue;
         }

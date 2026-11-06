@@ -7,6 +7,8 @@ import type { ThemeId } from './themeColors';
 // the default and the only theme anyone gets without choosing.
 
 const STORAGE_KEY = 'app_color_theme';
+/** First paint waits on this read, so a stalled read must not hold the app. */
+const LOAD_TIMEOUT_MS = 1000;
 
 export const THEMES: readonly { id: ThemeId; label: string }[] = [
     { id: 'stash', label: 'Stash' },
@@ -31,8 +33,12 @@ export function loadAppTheme(): Promise<ThemeId> {
     if (ready) return Promise.resolve(current);
     if (!loading) {
         loading = (async () => {
+            let timer: ReturnType<typeof setTimeout> | undefined;
             try {
-                const stored = await AsyncStorage.getItem(STORAGE_KEY);
+                const stored = await Promise.race([
+                    AsyncStorage.getItem(STORAGE_KEY),
+                    new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), LOAD_TIMEOUT_MS); }),
+                ]);
                 if (!ready && isThemeId(stored)) {
                     current = stored;
                     setActiveTheme(stored);
@@ -40,6 +46,7 @@ export function loadAppTheme(): Promise<ThemeId> {
             } catch {
                 // Stay on the default: a failed read must never block the app.
             }
+            clearTimeout(timer);
             ready = true;
             loading = null;
             listeners.forEach((cb) => cb());
