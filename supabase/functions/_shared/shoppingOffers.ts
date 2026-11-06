@@ -1103,6 +1103,15 @@ export interface SelectionResult {
  * whose known cost is in range but whose total is not confirmable (≤2).
  * Nothing is added to fill either list.
  */
+/** True when a copy's date is more than `maxDays` before today (UTC). No date says nothing either way. */
+export function copyIsTooOld(acquiredDay: string | null, nowIso: string, maxDays: number): boolean {
+    if (!acquiredDay) return false;
+    const copy = Date.parse(`${acquiredDay}T00:00:00Z`);
+    const today = Date.parse(`${nowIso.slice(0, 10)}T00:00:00Z`);
+    if (!Number.isFinite(copy) || !Number.isFinite(today)) return false;
+    return today - copy > maxDays * 86_400_000;
+}
+
 /** Offers one shop may hold ahead of another shop's. */
 const MAX_LEADING_PER_SHOP = 2;
 

@@ -83,6 +83,7 @@ import {
     type SearchScope,
 } from './parallelClient.ts';
 import {
+    copyIsTooOld,
     harvestListingProducts,
     harvestedReadPriority,
     isSamePage,
@@ -113,6 +114,10 @@ import type {
 export const OVERALL_DEADLINE_MS = 15_000;
 export const SEARCH_TIMEOUT_MS = 5_000;
 export const PASS1_TIMEOUT_MS = 4_000;
+/** With an age limit on the copy, a read that needs the live page gets this long. */
+export const FRESH_READ_TIMEOUT_MS = 6_000;
+/** Whole days a copy may be old, as Parallel dates it: yesterday is allowed, because a 24-hour-old copy can fall there. */
+export const MAX_COPY_AGE_DAYS = 1;
 /** With a cached copy to fall back on there is no point waiting long for the live page: Parallel is told 3 s. */
 export const CACHED_READ_TIMEOUT_MS = 4_500;
 /** Longest a single page read may take. Reads that work almost all finish by 8 s, and Parallel is told one second less
@@ -188,6 +193,11 @@ export interface ShoppingPipelineDeps {
     deadlineMs?: number;
     /** Optional diagnostics sink. Receives coarse events only, never page text or the query. */
     trace?: (event: PipelineTraceEvent) => void;
+    /**
+     * Oldest copy of a product page that may be used, in seconds. Older means a live read
+     * or no offer: a price from an old copy must never reach the card. Unset = EXTRACT_MAX_AGE_SECONDS.
+     */
+    pageMaxAgeSeconds?: number;
     /** Let Parallel answer from its cache when the live fetch fails. Default false:
      *  a cached price could be days old. Anything read this way still is never 'verified'. */
     allowCachedPages?: boolean;
@@ -587,7 +597,8 @@ async function verifyPage(
     } else {
         try {
             // Leave room for pass 2 after the read.
-            const readCap = deps.allowCachedPages === true ? CACHED_READ_TIMEOUT_MS : EXTRACT_TIMEOUT_MS;
+            const readCap = deps.allowCachedPages === true ? CACHED_READ_TIMEOUT_MS
+                : deps.pageMaxAgeSeconds ? FRESH_READ_TIMEOUT_MS : EXTRACT_TIMEOUT_MS;
             const extractBudget = Math.min(readCap, deadlineAt - now() - PASS2_RESERVE_MS);
             if (extractBudget < MIN_STAGE_MS) throw new Error('no_time');
             const t = now();
@@ -595,6 +606,7 @@ async function verifyPage(
             try {
                 extracted = await parallelExtract(parallel, [url], input, {
                     timeoutMs: extractBudget, signal, allowCacheFallback: deps.allowCachedPages === true,
+                    maxAgeSeconds: deps.pageMaxAgeSeconds,
                 });
             } finally {
                 timings.extractMs = now() - t;
@@ -607,6 +619,8 @@ async function verifyPage(
                 if (f) throw new UnreadablePage(`${f.errorType}${f.httpStatus ? ` ${f.httpStatus}` : ''}`);
                 throw new UnreadablePage(extracted.pages.length > 0 && !page ? 'different_page' : 'empty');
             }
+            // Belt and braces on the age limit above: Parallel's own date for this copy.
+            if (copyIsTooOld(page.acquiredDay, new Date(now()).toISOString(), MAX_COPY_AGE_DAYS)) throw new UnreadablePage('stale_copy');
             rawText = page.excerpts.join('\n');
             fullText = page.fullContent ?? '';
             title = page.title ?? title;
@@ -827,7 +841,7 @@ export async function runShoppingPipeline(
                         url: link.url,
                         title: link.title,
                         text: `${link.title} ${link.priceText}`,
-                        page: { url: link.url, title: link.title, publishDate: null, excerpts: [], sourceObservedAt: null, fullContent: null },
+                        page: { url: link.url, title: link.title, publishDate: null, excerpts: [], sourceObservedAt: null, acquiredDay: null, fullContent: null },
                     }) - 1;
                     // Each shop's first link goes ahead of any shop's second, so the choice is not all one shop.
                     enqueue(idx, harvestedReadPriority(link.url) - position);

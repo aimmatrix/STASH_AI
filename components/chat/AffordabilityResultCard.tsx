@@ -39,9 +39,10 @@ import { getCachedCategory } from '../../lib/merchantCategoryCache';
 import { inferCategoryFromMerchant } from '../../lib/transactionEmoji';
 import { logProposedItems, noteAtlasLogResult, noteAtlasLogThrew, shortDate } from './ActionProposalCard';
 import { beginExpenseJourney, type JourneyHandle } from '../../lib/expenseJourney';
-import { RefineSearchRow } from '../shopping/RefineSearchRow';
+import { AdjustSearch } from '../shopping/AdjustSearch';
 import { ShoppingResults } from '../shopping/ShoppingResults';
 import type { ShoppingCardOffer, ShoppingCardState } from '../../lib/shoppingCardState';
+import type { ShoppingRequestV1 } from '../../supabase/functions/_shared/shoppingContract';
 
 interface AffordabilityResultCardProps {
     result: AffordabilityResultV1;
@@ -71,8 +72,10 @@ interface AffordabilityResultCardProps {
     shopping?: ShoppingCardState;
     onOfferPress?: (offer: ShoppingCardOffer) => void;
     onRefineSearch?: () => void;
-    /** Search again on this card with new words. Used over onRefineSearch while the figures are current. */
-    onRefineSubmit?: (query: string) => void;
+    /** The search this verdict allows. With onAdjustSearch, the card offers one-tap changes to it. */
+    originalSearch?: ShoppingRequestV1 | null;
+    /** Search again on this card. Used over onRefineSearch while the figures are current. */
+    onAdjustSearch?: (next: ShoppingRequestV1) => void;
     onRetrySearch?: () => void;
 }
 
@@ -87,9 +90,8 @@ async function categoryFor(item: string): Promise<string> {
 
 export function AffordabilityResultCard({
     result, userId, messageRef, canLog, onLogged,
-    moneyChanged, onFindOptions, shopping, onOfferPress, onRefineSearch, onRefineSubmit, onRetrySearch,
+    moneyChanged, onFindOptions, shopping, onOfferPress, onRefineSearch, originalSearch, onAdjustSearch, onRetrySearch,
 }: AffordabilityResultCardProps) {
-    const [refining, setRefining] = useState(false);
     const [status, setStatus] = useState<Status>('idle');
     // Same same-frame double-tap latch as ActionProposalCard: React state has
     // not flipped to 'working' by the time a second tap in the same frame runs.
@@ -171,12 +173,8 @@ export function AffordabilityResultCard({
     const figuresOutOfDate = !!moneyChanged || status === 'done';
     const showFindOptions = !!onFindOptions && !shopping && !figuresOutOfDate;
     // Out-of-date figures cannot be searched against: Refine then asks Atlas afresh, for a new verdict.
-    const refineInPlace = !!onRefineSubmit && !figuresOutOfDate;
-    const searchQuery = shopping?.request?.query ?? '';
-    // Nothing found: the next step is changing the words, so offer that without another tap.
-    const nothingFound = shopping?.status === 'empty'
-        && shopping.offers.length + shopping.unconfirmedDelivery.length === 0;
-    const showRefineRow = refineInPlace && !!searchQuery && shopping?.status !== 'loading' && (refining || nothingFound);
+    const adjustInPlace = !!onAdjustSearch && !!originalSearch && !figuresOutOfDate;
+    const settled = shopping?.status === 'ok' || shopping?.status === 'partial' || shopping?.status === 'empty';
 
     return (
         <View style={[styles.card, onFindOptions && styles.cardSearch]} testID="affordability-result-card">
@@ -236,7 +234,7 @@ export function AffordabilityResultCard({
                 <ShoppingResults
                     shopping={shopping}
                     onOfferPress={onOfferPress ?? noop}
-                    onRefineSearch={showRefineRow ? undefined : refineInPlace ? () => setRefining(true) : onRefineSearch}
+                    onRefineSearch={adjustInPlace ? undefined : onRefineSearch}
                     onRetrySearch={figuresOutOfDate ? undefined : onRetrySearch}
                     hideImpact={figuresOutOfDate}
                     explainUnavailable
@@ -244,16 +242,8 @@ export function AffordabilityResultCard({
                 />
             ) : null}
 
-            {onFindOptions && showRefineRow ? (
-                <RefineSearchRow
-                    key={searchQuery}
-                    query={searchQuery}
-                    autoFocus={refining}
-                    onSubmit={(query) => {
-                        setRefining(false);
-                        onRefineSubmit?.(query);
-                    }}
-                />
+            {onFindOptions && adjustInPlace && settled && shopping?.request && originalSearch && onAdjustSearch ? (
+                <AdjustSearch request={shopping.request} original={originalSearch} onChange={onAdjustSearch} />
             ) : null}
         </View>
     );

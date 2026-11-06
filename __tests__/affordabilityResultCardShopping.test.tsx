@@ -214,53 +214,60 @@ describe('after the search starts', () => {
         expect(shortDate('2026-11-07')).toMatch(/^Sat,? 7 Nov$/);
     });
 
-    describe('refining in place', () => {
-        const found = () => state({ status: 'ok' });
-        const nothing = () => state({ status: 'empty', offers: [] });
+    describe('changing the search with a tap', () => {
+        const REQ = { ...state().request!, query: 'shoes', priceMax: { minor: 6000, inclusive: true }, budgetSource: 'stated' as const };
+        const found = (request = REQ) => state({ status: 'ok', request });
+        const nothing = () => state({ status: 'empty', offers: [], request: REQ });
 
-        it('opens on the card and searches again with the new words, without calling the composer path', () => {
-            const onRefineSearch = jest.fn();
-            const onRefineSubmit = jest.fn();
-            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), onRefineSearch, onRefineSubmit });
-            fireEvent.press(ui.getByText('Refine search'));
-            fireEvent.changeText(ui.getByTestId('refine-search-input'), '  black trainers ');
-            fireEvent.press(ui.getByTestId('refine-search-submit'));
-            expect(onRefineSubmit).toHaveBeenCalledWith('black trainers');
-            expect(onRefineSearch).not.toHaveBeenCalled();
+        it('searches straight away for a lower limit, with no typing', () => {
+            const onAdjustSearch = jest.fn();
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), originalSearch: REQ, onAdjustSearch });
+            fireEvent.press(ui.getByText('Up to £40'));
+            expect(onAdjustSearch).toHaveBeenCalledWith(expect.objectContaining({ query: 'shoes', priceMax: { minor: 4000, inclusive: true } }));
             expect(ui.queryByTestId('refine-search-input')).toBeNull();
         });
 
-        it('offers the field straight away when nothing was found, keyboard down', () => {
-            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: nothing(), onRefineSubmit: jest.fn() });
-            expect(ui.getByTestId('refine-search-input').props.autoFocus).toBe(false);
-            expect(ui.queryByText('Refine search')).toBeNull();
+        it('searches straight away for a kind of item, keeping the limit', () => {
+            const onAdjustSearch = jest.fn();
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), originalSearch: REQ, onAdjustSearch });
+            fireEvent.press(ui.getByText('Trainers'));
+            expect(onAdjustSearch).toHaveBeenCalledWith(expect.objectContaining({ query: 'Trainers', priceMax: { minor: 6000, inclusive: true } }));
         });
 
-        it('starts from what was last searched for', () => {
-            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: nothing(), onRefineSubmit: jest.fn() });
-            expect(ui.getByTestId('refine-search-input').props.value).toBe(nothing().request?.query);
+        it('can go back to what was first asked for', () => {
+            const onAdjustSearch = jest.fn();
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found({ ...REQ, query: 'Trainers' }), originalSearch: REQ, onAdjustSearch });
+            fireEvent.press(ui.getByText('Shoes'));
+            expect(onAdjustSearch).toHaveBeenCalledWith(expect.objectContaining({ query: 'Shoes' }));
         });
 
-        it('will not search for nothing', () => {
-            const onRefineSubmit = jest.fn();
-            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: nothing(), onRefineSubmit });
-            fireEvent.changeText(ui.getByTestId('refine-search-input'), '   ');
+        it('shows the current choice as selected', () => {
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), originalSearch: REQ, onAdjustSearch: jest.fn() });
+            expect(ui.getByLabelText('Up to £60').props.accessibilityState.selected).toBe(true);
+            expect(ui.getByLabelText('Shoes').props.accessibilityState.selected).toBe(true);
+        });
+
+        it('keeps the keyboard away until "Something else" is tapped', () => {
+            const onAdjustSearch = jest.fn();
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: nothing(), originalSearch: REQ, onAdjustSearch });
+            expect(ui.queryByTestId('refine-search-input')).toBeNull();
+            fireEvent.press(ui.getByText('Something else'));
+            fireEvent.changeText(ui.getByTestId('refine-search-input'), '  black trainers ');
             fireEvent.press(ui.getByTestId('refine-search-submit'));
-            expect(onRefineSubmit).not.toHaveBeenCalled();
+            expect(onAdjustSearch).toHaveBeenCalledWith(expect.objectContaining({ query: 'black trainers' }));
         });
 
         it('hides while a search is running', () => {
-            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'loading', offers: [] }), onRefineSubmit: jest.fn() });
-            expect(ui.queryByTestId('refine-search-input')).toBeNull();
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'loading', offers: [], request: REQ }), originalSearch: REQ, onAdjustSearch: jest.fn() });
+            expect(ui.queryByTestId('adjust-search')).toBeNull();
         });
 
         it('asks Atlas afresh when the money has moved, because the limit is out of date', () => {
             const onRefineSearch = jest.fn();
-            const onRefineSubmit = jest.fn();
-            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), moneyChanged: true, onRefineSearch, onRefineSubmit });
+            const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), moneyChanged: true, onRefineSearch, originalSearch: REQ, onAdjustSearch: jest.fn() });
+            expect(ui.queryByTestId('adjust-search')).toBeNull();
             fireEvent.press(ui.getByText('Refine search'));
             expect(onRefineSearch).toHaveBeenCalledTimes(1);
-            expect(ui.queryByTestId('refine-search-input')).toBeNull();
         });
     });
 

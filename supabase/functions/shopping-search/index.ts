@@ -62,6 +62,11 @@ const GLOBAL_CEILING_KEY = 'global';
 
 const MAX_BODY_BYTES = 8_000;
 
+/** A price shown to a user comes from a page read in the last 24 hours, or not at all. Parallel's saved
+ *  copies can be months old (one from 14 Sep on 6 Nov), and an old price once passed a limit it should
+ *  have failed. On untouched items this kept 20 of 20 prices right; a 1-hour limit cost too many options. */
+const PRICE_MAX_AGE_SECONDS = 86_400;
+
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
     const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
@@ -221,9 +226,7 @@ Deno.serve(async (req: Request) => {
                 geminiKey,
                 geminiModel: shoppingModelId(),
                 startedAt,
-                // Live reads time out too often to rely on: 37% worked under load, against 78% with Parallel's
-                // own copy to fall back on. That copy can be old: 1 of 60 prices checked was (2026-11-05).
-                allowCachedPages: true,
+                pageMaxAgeSeconds: PRICE_MAX_AGE_SECONDS,
             });
         } catch (e) {
             await refund();

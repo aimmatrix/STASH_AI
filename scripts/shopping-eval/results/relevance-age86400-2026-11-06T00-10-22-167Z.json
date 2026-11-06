@@ -1,0 +1,214 @@
+{
+  "summary": {
+    "itemRead": "100% (9/9)",
+    "noSearchRight": "0% (0/0)",
+    "relevance": "95% (19/20)",
+    "coverage": "100% (9/9)",
+    "choice": "44% (4/9)",
+    "latencyP50Ms": 11367,
+    "latencyMaxMs": 14363
+  },
+  "rows": [
+    {
+      "id": "f01",
+      "item": "sunglasses",
+      "status": "ok",
+      "ms": 8097,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Category 4 polarised sports sunglasses, Explore 500 BLD",
+          "merchant": "Decathlon",
+          "minor": 3999,
+          "url": "https://www.decathlon.co.uk/p/category-4-polarised-sports-sunglasses-explore-500-bld/365277/c94c382m8942068"
+        },
+        {
+          "title": "Sunglasses Polaroid P8411 9CA Polarized Polycarbonate Men 63 mm",
+          "merchant": "decathlon.co.uk",
+          "minor": 3800,
+          "url": "https://www.decathlon.co.uk/p/mp/sunglasses-polaroid-p8411-9ca-polarized-polycarbonate-men-63-mm/da170833-bdf7-4c0e-bff1-747766672009/c1c9c255"
+        }
+      ]
+    },
+    {
+      "id": "f02",
+      "item": "toaster",
+      "status": "partial",
+      "ms": 8402,
+      "shops": 3,
+      "options": [
+        {
+          "title": "Swan 2 Slice Symphony White Soft Touch Sleek Finish Grey 900W Toaster Defrost",
+          "merchant": "B&Q",
+          "minor": 3395,
+          "url": "https://www.diy.com/departments/swan-2-slice-symphony-white-soft-touch-sleek-finish-grey-900w-toaster-defrost/5055322536787_BQ.prd"
+        },
+        {
+          "title": "Haden Banbury 2 Slice Toaster Berry",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 2999,
+          "url": "https://groceries.morrisons.com/products/haden-banbury-2-slice-toaster-berry/116302879"
+        },
+        {
+          "title": "Haden Touch Screen 2 Slice Toaster",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 3499,
+          "url": "https://groceries.morrisons.com/products/haden-touch-screen-2-slice-toaster/116302908"
+        },
+        {
+          "title": "Spectrum Gloss 4 Slice 1750W Toaster",
+          "merchant": "Dunelm",
+          "minor": 3500,
+          "url": "https://www.dunelm.com/product/spectrum-gloss-4-slice-1750w-toaster-1000212849?defaultSkuId=30794953"
+        }
+      ]
+    },
+    {
+      "id": "f03",
+      "item": "scarf",
+      "status": "ok",
+      "ms": 12724,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Totes Isotoner Beige Wool Blend Triangle Scarf",
+          "merchant": "Matalan",
+          "minor": 2200,
+          "url": "https://www.matalan.co.uk/p/clothing/totes-isotoner-beige-wool-blend-triangle-scarf/18085021"
+        }
+      ]
+    },
+    {
+      "id": "f04",
+      "item": "slippers",
+      "status": "ok",
+      "ms": 14363,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Westray Slippers, Forest",
+          "merchant": "John Lewis",
+          "minor": 2500,
+          "url": "https://www.johnlewis.com/john-lewis-westray-slippers-forest/p115404274"
+        }
+      ]
+    },
+    {
+      "id": "f05",
+      "item": "umbrella",
+      "status": "partial",
+      "ms": 9301,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Anti-UV UPF 50+ golf umbrella medium size, Profilter navy blue",
+          "merchant": "Decathlon",
+          "minor": 1499,
+          "url": "https://www.decathlon.co.uk/p/anti-uv-upf-50-golf-umbrella-medium-size-profilter-navy-blue/121985/c43m8676364"
+        },
+        {
+          "title": "Totes Clear Dome Umbrella with Black Border",
+          "merchant": "Robert Dyas",
+          "minor": 1299,
+          "url": "https://www.robertdyas.co.uk/366798-poe-dome-black-borde"
+        },
+        {
+          "title": "Anti-UV UPF50+ Umbrella 125 cm, Profiler Navy Blue",
+          "merchant": "Decathlon",
+          "minor": 1199,
+          "url": "https://www.decathlon.co.uk/p/anti-uv-upf50-umbrella-125-cm-profiler-navy-blue/14862/c43m8676374"
+        }
+      ]
+    },
+    {
+      "id": "f06",
+      "item": "hoodie",
+      "status": "ok",
+      "ms": 10521,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Sleeveless hooded sweatshirt Joma Combat",
+          "merchant": "decathlon.co.uk",
+          "minor": 1775,
+          "url": "https://www.decathlon.co.uk/p/mp/sleeveless-hooded-sweatshirt-joma-combat/2ba99a21-fb08-4b20-8b58-5287148b797c/c1"
+        }
+      ]
+    },
+    {
+      "id": "f07",
+      "item": "duvet",
+      "status": "partial",
+      "ms": 12417,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Emma Spring & Autumn Duvet",
+          "merchant": "emma-sleep.co.uk",
+          "minor": 4425,
+          "url": "https://www.emma-sleep.co.uk/duvets/emma-spring-autumn-duvet/"
+        },
+        {
+          "title": "Nutmeg Home Ultra Soft 13.5 Tog Duvet Single",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1600,
+          "url": "https://groceries.morrisons.com/products/nutmeg-home-ultra-soft-13-5-tog-duvet-single/112719458"
+        },
+        {
+          "title": "Nutmeg Home Ultrasoft 13.5 Tog Duvet Double",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 2100,
+          "url": "https://groceries.morrisons.com/products/nutmeg-home-ultrasoft-13-5-tog-duvet-double/112719482"
+        }
+      ]
+    },
+    {
+      "id": "f08",
+      "item": "bluetooth speaker",
+      "status": "ok",
+      "ms": 11367,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Goodmans Bluetooth LED Series Speaker",
+          "merchant": "bmstores.co.uk",
+          "minor": 2500,
+          "url": "https://www.bmstores.co.uk/products/goodmans-bluetooth-led-series-speaker-397663"
+        },
+        {
+          "title": "Einhell Power X-Change 18V Cordless Bluetooth Speaker - Bare",
+          "merchant": "Wickes.co.uk",
+          "minor": 2900,
+          "url": "https://www.wickes.co.uk/Einhell-Power-X-Change-18V-Cordless-Bluetooth-Speaker---Bare/p/276320"
+        },
+        {
+          "title": "Goodmans Ultra Bass Bluetooth Blaster 80W",
+          "merchant": "bmstores.co.uk",
+          "minor": 3900,
+          "url": "https://www.bmstores.co.uk/products/goodmans-ultra-bass-bluetooth-blaster-80w-373665"
+        }
+      ]
+    },
+    {
+      "id": "f09",
+      "item": "wallet",
+      "status": "ok",
+      "ms": 11649,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Mango Small Braided Wallet, Black",
+          "merchant": "John Lewis",
+          "minor": 1299,
+          "url": "https://www.johnlewis.com/mango-small-braided-wallet-black/p115950445"
+        },
+        {
+          "title": "Go Travel Tri-Fold Wallet, Black",
+          "merchant": "John Lewis",
+          "minor": 1299,
+          "url": "https://www.johnlewis.com/go-travel-tri-fold-wallet-black/p115236458"
+        }
+      ]
+    }
+  ]
+}
