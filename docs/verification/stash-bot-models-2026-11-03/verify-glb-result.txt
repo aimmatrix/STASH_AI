@@ -1,0 +1,45 @@
+ok   shelf.glb is a GLB
+ok   spaceship.glb is a GLB
+ok   shelf.glb is meshopt-compressed
+ok   spaceship.glb is meshopt-compressed
+ok   shelf.glb has spot0
+ok   spot0 at (-1.200,0.560,0.000) matches glb.js (-1.2, 0.56, 0)
+ok   shelf.glb has spot1
+ok   spot1 at (-0.950,0.560,0.000) matches glb.js (-0.95, 0.56, 0)
+ok   shelf.glb has spot2
+ok   spot2 at (0.950,0.560,0.000) matches glb.js (0.95, 0.56, 0)
+ok   shelf.glb has spot3
+ok   spot3 at (1.200,0.560,0.000) matches glb.js (1.2, 0.56, 0)
+ok   spaceship.glb has node "box"
+ok   spaceship.glb has node "rocket"
+ok   spaceship.glb has node "hull"
+ok   spaceship.glb has node "fins"
+ok   spaceship.glb has node "window"
+ok   spaceship.glb has node "tape"
+ok   spaceship.glb has node "trimmed"
+ok   spaceship.glb has node "stand"
+ok   "hull" is a child of "rocket" (so the stand lift moves it)
+ok   "fins" is a child of "rocket" (so the stand lift moves it)
+ok   "window" is a child of "rocket" (so the stand lift moves it)
+ok   "tape" is a child of "rocket" (so the stand lift moves it)
+ok   "trimmed" is a child of "rocket" (so the stand lift moves it)
+ok   spaceship.glb has material "hull"
+ok   spaceship.glb has material "fins"
+ok   spaceship.glb has material "window"
+ok   spaceship.glb has material "card"
+ok   spaceship.glb has material "cardDark"
+ok   spaceship.glb has material "tape"
+ok   spaceship.glb has material "trim"
+ok   spaceship.glb has material "metal"
+ok   spaceship.glb has material "pad"
+ok   glb.js lifts the rocket by standHeight 0.05 at stage 3 (build_spaceship.py STAND_H)
+ok   STAND_H in build_spaceship.py matches glb.js
+     shelf.glb      15.8 KB
+     spaceship.glb  45.9 KB
+     index.js       1.2 KB
+     shared.js      4.9 KB
+     care.js        21.9 KB
+     props.js       19.9 KB
+     glb.js         6.5 KB
+ok   new model files total 116.2 KB (budget about 400 KB; source, unminified)
+all good

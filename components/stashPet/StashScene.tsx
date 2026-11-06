@@ -49,6 +49,14 @@ export type StashSceneEvent =
     | { type: 'faceThumbs'; led: string; thumbs: Record<string, string> }
     /** 3D pictures of things to wear (item id → PNG data URL), sent a few at a time. */
     | { type: 'itemThumbs'; thumbs: Record<string, string> }
+    /** A game is waiting for a tap (open), or stopped waiting: highFive, peekaboo or throwBall. */
+    | { type: 'invite'; name: string; open: boolean }
+    /** The ball came back from you, n times so far this game. */
+    | { type: 'rally'; n: number }
+    /** A high five or a rally reached its big finish. */
+    | { type: 'combo'; name: string; n: number }
+    /** A sequence finished or never started; reason says why not. */
+    | { type: 'sequenceDone'; name: string; id?: string; completed: boolean; reason?: string }
     /** A reaction is over (or was cut short, or had nothing to play). Always sent, once per react(). */
     | { type: 'reactionDone'; id: string; name: StashBotReaction }
     /** One still of the bot for the Home Screen widget (see-through PNG data URL), in answer to widgetArt(). */
@@ -60,6 +68,8 @@ export type StashSceneEvent =
 export interface StashSceneHandle {
     /** One-off effect: buy, earn, cheer, wave, spin, surprise, shake, dance, gym, munch, cross, buzz, flex, bags. */
     fx: (name: string, extra?: Record<string, unknown>) => void;
+    /** Now and then, while you're just looking, Stash offers a game. */
+    invites: (on: boolean) => void;
     focus: (kind: 'all' | 'head' | 'body' | 'back') => void;
     requestFaceThumbs: (led: string) => void;
     /** Ask for 3D pictures of these items; they arrive as 'itemThumbs' events. */
@@ -176,6 +186,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
 
     useImperativeHandle(ref, () => ({
         fx: (name, extra) => send({ type: 'fx', name, ...(extra || {}) }),
+        invites: (on) => send({ type: 'invites', on }),
         focus: (kind) => send({ type: 'focus', kind }),
         dressing: (on) => send({ type: 'dressing', on }),
         tuckIn: () => send({ type: 'bedtime', asleep: true, tuck: true }),
@@ -291,6 +302,10 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         if (msg.type === 'bedtime') { onEvent?.({ type: 'bedtime', asleep: msg.asleep === true, wokeAt: typeof msg.wokeAt === 'number' ? msg.wokeAt : null }); return; }
         if (msg.type === 'night') { onEvent?.({ type: 'night', on: msg.on === true }); return; }
         if (msg.type === 'annoyed') { onEvent?.({ type: 'annoyed', level: msg.level === 2 ? 2 : 1 }); return; }
+        if (msg.type === 'invite') { onEvent?.({ type: 'invite', name: String(msg.name ?? ''), open: msg.open === true }); return; }
+        if (msg.type === 'rally') { onEvent?.({ type: 'rally', n: Number(msg.n) || 0 }); return; }
+        if (msg.type === 'combo') { onEvent?.({ type: 'combo', name: String(msg.name ?? ''), n: Number(msg.n) || 0 }); return; }
+        if (msg.type === 'sequenceDone') { onEvent?.({ type: 'sequenceDone', name: String(msg.name ?? ''), id: msg.id == null ? undefined : String(msg.id), completed: msg.completed === true, reason: msg.reason == null ? undefined : String(msg.reason) }); return; }
         if (msg.type === 'faceThumbs' && msg.thumbs && typeof msg.thumbs === 'object') {
             onEvent?.({ type: 'faceThumbs', led: String(msg.led ?? ''), thumbs: msg.thumbs as Record<string, string> });
         }

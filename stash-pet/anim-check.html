@@ -1,0 +1,118 @@
+<!-- Stash Bot sequences (batch 1): a button for each, with stage, outfit, battery and power pickers.
+     Rebuild first (node scripts/build-stash-pet-scene.mjs), then open this file in a browser (it loads the built
+     playground script next door). Local only: nothing here talks to the app or an account.
+     window.strip(name, opts) renders a row of still frames of one sequence, stepped by hand, for screenshots. -->
+<!doctype html>
+<meta charset="utf-8">
+<title>Stash Bot sequences</title>
+<style>
+  body { margin: 0; background: #0b1220; color: #e2e8f0; font: 14px system-ui, sans-serif; }
+  #stage { position: absolute; top: 0; left: 0; width: 520px; height: 620px; }
+  #c { width: 100%; height: 100%; display: block; }
+  #tools { position: absolute; left: 532px; top: 10px; right: 10px; }
+  fieldset { border: 1px solid #334155; border-radius: 10px; margin: 0 0 10px; padding: 8px 10px; }
+  legend { color: #94a3b8; }
+  button, select { margin: 3px; padding: 7px 10px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: #e2e8f0; font: inherit; cursor: pointer; }
+  button:hover { background: #334155; }
+  #log { white-space: pre-wrap; font: 12px ui-monospace, monospace; color: #a7f3d0; max-height: 220px; overflow: auto; }
+  #strip { display: none; }
+</style>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="tools">
+  <fieldset><legend>Bot</legend>
+    Stage <select id="stageSel"><option>baby</option><option selected>kid</option><option>teen</option><option>grown</option></select>
+    Outfit <select id="outfitSel"></select>
+    Battery <select id="lifeSel"><option>ok</option><option>low</option><option>critical</option></select>
+    <label><input type="checkbox" id="rmBox"> Reduced motion</label>
+    <button onclick="setup()">Apply</button>
+  </fieldset>
+  <fieldset><legend>Care and conversion</legend>
+    <button onclick="power(false)">Switch off (unplug)</button>
+    <button onclick="power(true)">Replug</button>
+    Rack <select id="rackSel"><option>0</option><option>1</option><option>2</option><option selected>3</option></select>
+    <button onclick="rack()">Show rack</button>
+    <button onclick="fx('lastChance')">Last chance</button>
+    <button onclick="fx('spareInsert')">Spare goes in</button>
+  </fieldset>
+  <fieldset><legend>Logging moments</legend>
+    <button onclick="fx('paperPlane')">Paper plane</button>
+    <button onclick="fx('catch')">Catch</button>
+    <button onclick="fx('catch', { batch: true })">Catch (import batch)</button>
+  </fieldset>
+  <fieldset><legend>Baby and Kid</legend>
+    <button onclick="fx('peekaboo')">Peekaboo</button>
+    <button onclick="fx('firstSteps')">First steps</button>
+    <button onclick="fx('ballBonk')">Ball bonk</button>
+    <button onclick="fx('highFive')">High five</button>
+    <button onclick="fx('highFive', { familiar: true })">High five (learned)</button>
+    <button onclick="fx('throwBall')">Throw</button>
+    <button onclick="fx('growUp')">Grow up</button>
+    <button onclick="fx('respond')">Respond (tap stand-in)</button>
+  </fieldset>
+  <fieldset><legend>Item signature moves (wear the item first)</legend>
+    <button onclick="wearAnd('back', 'guitar')">Guitar strum</button>
+    <button onclick="wearAnd('back', 'skateboard')">Skateboard ollie</button>
+    <button onclick="wearAnd('back', 'wings')">Wings flutter-hop</button>
+    <button onclick="wearAnd('back', 'cape')">Cape hero</button>
+    <button onclick="wearAnd('hat', 'headphones')">Headphones bop</button>
+    <button onclick="wearAnd('hand', 'trophy')">Trophy raise</button>
+  </fieldset>
+  <fieldset><legend>Events</legend><div id="log"></div></fieldset>
+</div>
+<canvas id="strip"></canvas>
+<script src="../marketing-site/pet/scene.js"></script>
+<script>
+const S = StashScene, D = S.debug;
+const OUTFITS = {
+  none: {},
+  hoodie: { top: 'hoodie', hat: 'beanie' },
+  'puffer (bulky)': { top: 'puffer', neck: 'scarf', bag: 'crossbody', back: 'backpack', hat: 'cowboy', glasses: 'shades', watch: 'smart' },
+  'holding matcha': { hand: 'matcha', top: 'tee' },
+  guitar: { back: 'guitar', top: 'tee' }, skateboard: { back: 'skateboard', hat: 'cap' }, wings: { back: 'wings' }, cape: { back: 'cape', top: 'suit' },
+  headphones: { hat: 'headphones' }, trophy: { hand: 'trophy', top: 'varsity' },
+};
+for (const k of Object.keys(OUTFITS)) outfitSel.add(new Option(k, k));
+const log = (m) => { const el = document.getElementById('log'); el.textContent = (JSON.stringify(m) + '\n' + el.textContent).slice(0, 4000); };
+window.onStashEvent = (m) => { if (m.type !== 'track') log(m); };
+function setup(o = {}) {
+  const stage = o.stage || stageSel.value, wear = OUTFITS[o.outfit || outfitSel.value] || {};
+  S.handle({ type: 'reducedMotion', on: o.rm ?? rmBox.checked });
+  S.handle({ type: 'init', sound: false, status: { stage, life: o.life || lifeSel.value, mood: 'happy' }, look: { colour: o.colour || 'mint', wear } });
+  S.handle({ type: 'clock', hour: 14 });
+  S.handle({ type: 'power', on: true, quiet: true });
+  S.handle({ type: 'rack', filled: o.rack ?? Number(rackSel.value), on: o.rackOn ?? false });
+  D.anim.nextIdle = 1e9;
+}
+const fx = (name, o = {}) => S.handle({ type: 'fx', name, id: name + '-' + Date.now(), ...o });
+const power = (on) => S.handle({ type: 'power', on });
+const rack = () => S.handle({ type: 'rack', filled: Number(rackSel.value), on: true });
+function wearAnd(slot, id) { const look = { colour: 'mint', wear: { ...(OUTFITS[outfitSel.value] || {}), [slot]: id } }; S.handle({ type: 'look', look, slot }); }
+setup();
+
+// Stills for review: settle, start the sequence, step the clock by hand, and draw each frame into one row.
+window.strip = async (name, o = {}) => {
+  D.pause(true); D.bloom(false);
+  setup(o);
+  D.simulate(1.5);
+  if (o.before) o.before(); else if (o.off) { S.handle({ type: 'power', on: false, quiet: true }); D.simulate(1.5); }
+  if (o.rackOn) S.handle({ type: 'rack', filled: o.rack ?? 3, on: true });
+  D.simulate(0.8);
+  D.camAt('all', o.dist ?? 1.0, o.theta ?? 0.18, o.phi ?? 1.45);
+  if (name === 'off') { /* the still state */ }
+  else if (name === 'replug') S.handle({ type: 'power', on: true });
+  else if (name === 'unplug') S.handle({ type: 'power', on: false });
+  else if (name !== 'idle') S.handle({ type: 'fx', name, id: 'strip-' + name, ...(o.args || {}) });
+  const times = o.times || [0.6, 1.6, 2.8];
+  const W = o.w || 300, H = o.h || 340, out = document.getElementById('strip'); out.width = W * times.length; out.height = H;
+  const x = out.getContext('2d'); x.fillStyle = '#0b1220'; x.fillRect(0, 0, out.width, out.height);
+  let t = 0; const cv = document.getElementById('c');
+  for (let i = 0; i < times.length; i++) {
+    const dt = times[i] - t; if (dt > 0) D.simulate(dt, 1 / 60); t = times[i];
+    if (o.respondAt != null && t >= o.respondAt && !o._sent) { o._sent = true; S.handle({ type: 'fx', name: 'respond' }); }
+    D.camAt('all', o.dist ?? 1.0, o.theta ?? 0.18, o.phi ?? 1.45); D.render();
+    x.drawImage(cv, i * W, 0, W, H);
+    x.fillStyle = 'rgba(148,163,184,0.9)'; x.font = '12px system-ui'; x.fillText(`${name} t=${times[i]}s`, i * W + 8, H - 10);
+  }
+  return out.toDataURL('image/png');
+};
+</script>

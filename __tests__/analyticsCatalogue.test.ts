@@ -411,7 +411,7 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'purchase_succeeded.environment': ['sandbox', 'production'],
     'restore_started.surface': ['paywall', 'customer_center', 'upgrade', 'access'],
     'stash_points_earned.reason': ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget', 'pro_daily', 'daily_goal', 'weekly_goal'],
-    'stash_tab_opened.tab': ['today', 'wear', 'colour', 'face', 'light', 'earn', 'gym', 'about'],
+    'stash_tab_opened.tab': ['today', 'wear', 'colour', 'face', 'light', 'earn', 'gym', 'about', 'play'],
     'stash_tapped.part': ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'],
     'stash_gym.workout': ['weights', 'bench', 'pilates', 'treadmill', 'star_jumps'],
 };

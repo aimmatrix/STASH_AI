@@ -1020,7 +1020,7 @@ export const CANONICAL_EVENTS = {
     questions: ['Q2'],
     decision: 'Which parts of the pet screen get used',
     fires_on: 'A tab on the Stash screen was tapped.',
-    props: { tab: { t: 'enum', values: ['today', 'wear', 'colour', 'face', 'light', 'earn', 'gym', 'about'], req: true } },
+    props: { tab: { t: 'enum', values: ['today', 'wear', 'colour', 'face', 'light', 'earn', 'gym', 'about', 'play'], req: true } },
   },
   stash_tapped: {
     status: 'canonical',
