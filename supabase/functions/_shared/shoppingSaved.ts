@@ -9,7 +9,8 @@
 // not set this in production without Parallel's signed agreement or the owner's
 // explicit decision. See the plan doc.
 //
-// Only hashes and product facts are stored: no user id, no query text.
+// Only a hash, product facts and a limit the user typed are stored: no user id, no query
+// text, and never a limit worked out from their money.
 
 import { queryKeywords } from './shoppingKeywords.ts';
 import {
@@ -22,8 +23,10 @@ import {
 
 export type SavedMode = 'off' | 'user' | 'shared';
 
-/** Fewer options than this is worth searching again, for the saver and the reader alike. */
+/** Less of a choice than this is worth searching again, for the saver and the reader alike.
+ *  The same bar the search itself waits for: TARGET_OPTIONS from TARGET_SHOPS. */
 export const MIN_SAVED_OPTIONS = 3;
+export const MIN_SAVED_SHOPS = 2;
 
 const DAY_MS = 86_400_000;
 const TABLE = 'shopping_search_cache';
@@ -39,6 +42,11 @@ export interface SavedResult {
 /** Anything but an exact, known mode is off. */
 export function savedModeFrom(value: string | undefined): SavedMode {
     return value === 'user' || value === 'shared' ? value : 'off';
+}
+
+/** Enough options from enough shops to stand in for a new search. */
+export function isAChoice(options: readonly ShoppingOfferV1[]): boolean {
+    return options.length >= MIN_SAVED_OPTIONS && new Set(options.map((o) => o.merchant)).size >= MIN_SAVED_SHOPS;
 }
 
 /** Same keywords, same conditions, same market: the same search. Price is not here: see reusableOptions. */
@@ -63,7 +71,8 @@ export function savedUntil(options: readonly ShoppingOfferV1[], nowMs: number): 
     for (const o of options) {
         const day = o.evidence.copyDay;
         const start = day ? Date.parse(`${day}T00:00:00Z`) : NaN;
-        if (!Number.isFinite(start)) return null;
+        // A date ahead of today is a bad date, and would stretch the 24 hours.
+        if (!Number.isFinite(start) || start > nowMs) return null;
         until = Math.min(until, start + DAY_MS);
     }
     return Number.isFinite(until) && until > nowMs ? until : null;
@@ -74,11 +83,13 @@ function knownCost(o: ShoppingOfferV1): number {
     return o.totalMinor ?? o.itemPriceMinor + (o.deliveryMinor ?? 0) + o.feesMinor;
 }
 
-function rangeCovers(saved: SavedResult, request: ShoppingRequestV1): boolean {
+/** True when everything this request allows was allowed when the result was saved. "Under £60" does not cover "up to £60". */
+export function rangeCovers(saved: Pick<SavedResult, 'priceMin' | 'priceMax'>, request: ShoppingRequestV1): boolean {
     const { priceMin: sMin, priceMax: sMax } = saved;
     const { priceMin: rMin, priceMax: rMax } = request;
-    if (sMax && (!rMax || rMax.minor > sMax.minor)) return false;
-    if (sMin && (!rMin || rMin.minor < sMin.minor)) return false;
+    const tighter = (s: PriceBound, r: PriceBound) => s.minor === r.minor && r.inclusive && !s.inclusive;
+    if (sMax && (!rMax || rMax.minor > sMax.minor || tighter(sMax, rMax))) return false;
+    if (sMin && (!rMin || rMin.minor < sMin.minor || tighter(sMin, rMin))) return false;
     return true;
 }
 
@@ -95,7 +106,7 @@ export function reusableOptions(
     const fits = (o: ShoppingOfferV1) => withinBounds(knownCost(o), request.priceMin, request.priceMax);
     const offers = saved.offers.filter(fits);
     const unconfirmedDelivery = saved.unconfirmedDelivery.filter(fits);
-    if (offers.length + unconfirmedDelivery.length < MIN_SAVED_OPTIONS) return null;
+    if (!isAChoice([...offers, ...unconfirmedDelivery])) return null;
     return { status: saved.status, offers, unconfirmedDelivery };
 }
 
@@ -125,17 +136,24 @@ export async function readSaved(store: SavedStore, key: string, nowMs: number): 
     }
 }
 
-/** Keeps a result worth keeping, and clears out what has expired. A failed write costs nothing but a saving. */
+/**
+ * Keeps a result worth keeping, and clears out what has expired. A failed write costs nothing but a saving.
+ * `existing` is the live row for this key: a wider one stays, so a tap down to £40 cannot lose the £60 answer.
+ * A limit the user did not state came from their money, so it is never written down.
+ */
 export async function writeSaved(
     store: SavedStore,
     key: string,
     request: ShoppingRequestV1,
     result: Pick<SavedResult, 'status' | 'offers' | 'unconfirmedDelivery'>,
     nowMs: number,
+    existing: SavedResult | null = null,
 ): Promise<boolean> {
     if (result.status !== 'ok' && result.status !== 'partial') return false;
+    if (request.budgetSource === 'suggested') return false;
+    if (existing && rangeCovers(existing, request)) return false;
     const options = [...result.offers, ...result.unconfirmedDelivery];
-    if (options.length < MIN_SAVED_OPTIONS) return false;
+    if (!isAChoice(options)) return false;
     const until = savedUntil(options, nowMs);
     if (until === null) return false;
     try {

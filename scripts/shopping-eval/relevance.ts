@@ -19,7 +19,7 @@
 import { extractPurchase } from '../../supabase/functions/_shared/purchaseCheck.ts';
 import { DEFAULT_SHOPPING_GEMINI_MODEL, SEARCH_SCOPES, runShoppingPipeline } from '../../supabase/functions/_shared/shoppingPipeline.ts';
 import { scopesForQuery } from '../../supabase/functions/_shared/shoppingKeywords.ts';
-import { MIN_SAVED_OPTIONS, savedUntil } from '../../supabase/functions/_shared/shoppingSaved.ts';
+import { isAChoice, savedUntil } from '../../supabase/functions/_shared/shoppingSaved.ts';
 import { sanitizeShoppingRequest } from '../../supabase/functions/_shared/shoppingOffers.ts';
 import { isSearchableQuery } from '../../supabase/functions/_shared/shoppingContract.ts';
 
@@ -75,7 +75,7 @@ for (const c of cases) {
     if (options.length >= 3 && shops >= 2) choice++;
     searchCalls += allScopes ? SEARCH_SCOPES.length : scopesForQuery(item, SEARCH_SCOPES).length;
     pageReads += r.counts.pagesRead + r.counts.pagesFailed + r.counts.listingsRead;
-    if (options.length >= MIN_SAVED_OPTIONS && savedUntil(options, Date.now()) !== null) savable++;
+    if (isAChoice(options) && savedUntil(options, Date.now()) !== null) savable++;
     console.log(`${c.id} "${item}" ${r.status} ${ms}ms options=${options.length} shops=${shops} right=${good.length} rejected=${JSON.stringify(r.rejectedCounts)}`);
     for (const o of options) console.log(`   ${good.includes(o) ? ' ' : 'X'} £${(o.itemPriceMinor / 100).toFixed(2)} ${o.merchant} | ${o.title.slice(0, 60)} | copy ${o.evidence.copyDay ?? 'undated'}`);
     rows.push({ id: c.id, item, status: r.status, ms, shops, options: options.map((o) => ({ title: o.title, merchant: o.merchant, minor: o.itemPriceMinor, url: o.url })) });

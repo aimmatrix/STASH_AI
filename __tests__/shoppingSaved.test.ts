@@ -24,7 +24,7 @@ function request(over: Partial<ShoppingRequestV1> = {}): ShoppingRequestV1 {
 
 function offer(totalMinor: number | null, copyDay: string | undefined = '2026-11-06', item = totalMinor ?? 3000): ShoppingOfferV1 {
     return {
-        id: `o${item}`, provider: 'parallel', url: `https://shop.example/${item}`, merchant: 'Shop', title: 'Bag',
+        id: `o${item}`, provider: 'parallel', url: `https://shop.example/${item}`, merchant: `Shop ${item}`, title: 'Bag',
         condition: 'new', quantity: 1, currency: 'GBP', itemPriceMinor: item, deliveryMinor: totalMinor === null ? null : 0,
         feesMinor: 0, totalMinor, totalComplete: totalMinor !== null, availability: 'in_stock', whyItFits: '',
         evidence: { priceText: '£', sourceObservedAt: null, retrievedAt: '2026-11-06T09:00:00.000Z', ...(copyDay ? { copyDay } : {}) },
@@ -40,13 +40,16 @@ const saved = (over: Partial<SavedResult> = {}): SavedResult => ({
 describe('keywords', () => {
     it('treats wording differences as one search', () => {
         expect(queryKeywords('a bag')).toEqual(queryKeywords('Bags'));
-        expect(queryKeywords('the black bag')).toEqual(queryKeywords('bag, black'));
+        expect(queryKeywords('the black bag')).toEqual(queryKeywords('black bags'));
     });
 
     it('keeps the words that change the product', () => {
         expect(queryKeywords('baby monitor')).not.toEqual(queryKeywords('monitor'));
         expect(queryKeywords('black bag')).not.toEqual(queryKeywords('bag'));
         expect(queryKeywords('dress')).toEqual(['dress']);
+        expect(queryKeywords('shirt dress')).not.toEqual(queryKeywords('dress shirt'));
+        expect(queryKeywords('her watch')).not.toEqual(queryKeywords('his watch'));
+        expect(queryKeywords('size 5.5 trainers')).not.toEqual(queryKeywords('size 5 trainers'));
     });
 });
 
@@ -56,7 +59,6 @@ describe('which shop lists to search', () => {
     it('skips lists that cannot sell the thing', () => {
         expect(scopes('headphones')).toEqual(['open', 'retail_tech_home']);
         expect(scopes('kettle')).not.toContain('retail_fashion');
-        expect(scopes('perfume')).toEqual(['open', 'retail_general']);
     });
 
     it('goes by what the thing is, not what it goes with', () => {
@@ -65,8 +67,12 @@ describe('which shop lists to search', () => {
         expect(scopes('headphones with microphone')).toEqual(['open', 'retail_tech_home']);
     });
 
-    it('searches everything for clothes, shoes and bags: John Lewis is on the tech list', () => {
-        for (const q of ['bag', 'shoes', 'winter coat']) expect(scopes(q)).toEqual(SEARCH_SCOPES);
+    it('searches everything for clothes, shoes, bags and beauty: John Lewis and M&S are on other lists', () => {
+        for (const q of ['bag', 'shoes', 'winter coat', 'perfume']) expect(scopes(q)).toEqual(SEARCH_SCOPES);
+    });
+
+    it('does not take vitamin tablets for an iPad', () => {
+        expect(scopes('vitamin d tablets')).toEqual(SEARCH_SCOPES);
     });
 
     it('searches everything when it does not know the thing', () => {
@@ -76,7 +82,7 @@ describe('which shop lists to search', () => {
     });
 
     it('always keeps the open web', () => {
-        for (const q of ['tv', 'kettle', 'perfume']) expect(scopes(q)).toContain('open');
+        for (const q of ['tv', 'kettle']) expect(scopes(q)).toContain('open');
     });
 });
 
@@ -112,12 +118,15 @@ describe('when a saved price runs out', () => {
     });
 
     it('goes by the oldest copy', () => {
-        expect(savedUntil([offer(2000), offer(2100, '2026-11-05')], Date.parse('2026-11-05T22:00:00Z')))
-            .toBe(Date.parse('2026-11-06T00:00:00Z'));
+        expect(savedUntil([offer(2000, '2026-11-06'), offer(2100, '2026-11-05')], NOW)).toBeNull();
     });
 
     it('will not save a copy from yesterday', () => {
         expect(savedUntil([offer(2000, '2026-11-05')], NOW)).toBeNull();
+    });
+
+    it('will not trust a date ahead of today', () => {
+        expect(savedUntil([offer(2000, '2026-11-08')], NOW)).toBeNull();
     });
 
     it('will not save a price with no date', () => {
@@ -150,6 +159,17 @@ describe('using a saved result', () => {
     it('never answers a floor lower than the one searched', () => {
         const s = saved({ priceMin: { minor: 1000, inclusive: true } });
         expect(reusableOptions(s, request())).toBeNull();
+    });
+
+    it('does not count "under £60" as covering "up to £60"', () => {
+        const s = saved({ priceMax: { minor: 6000, inclusive: false } });
+        expect(reusableOptions(s, request({ priceMax: { minor: 6000, inclusive: true } }))).toBeNull();
+        expect(reusableOptions(s, request({ priceMax: { minor: 6000, inclusive: false } }))).not.toBeNull();
+    });
+
+    it('searches again when the options left all come from one shop', () => {
+        const one = (minor: number) => ({ ...offer(minor), merchant: 'Same Shop' });
+        expect(reusableOptions(saved({ offers: [one(2000), one(2100), one(2200)] }), request())).toBeNull();
     });
 
     it('holds an unconfirmed-delivery option to the limit on its known cost', () => {
@@ -201,6 +221,33 @@ describe('the store', () => {
         expect(await writeSaved(store, 'k', request(), { ...three, offers: three.offers.slice(0, 2) }, NOW)).toBe(false);
         expect(await writeSaved(store, 'k', request(), { ...three, status: 'error' }, NOW)).toBe(false);
         expect(calls.upsert).toBeUndefined();
+    });
+
+    it('does not save one shop\'s options', async () => {
+        const { store, calls } = fakeStore();
+        const same = three.offers.map((o) => ({ ...o, merchant: 'Same Shop' }));
+        expect(await writeSaved(store, 'k', request(), { ...three, offers: same }, NOW)).toBe(false);
+        expect(calls.upsert).toBeUndefined();
+    });
+
+    it('never writes down a limit the user did not state', async () => {
+        const { store, calls } = fakeStore();
+        expect(await writeSaved(store, 'k', request({ budgetSource: 'suggested' }), three, NOW)).toBe(false);
+        expect(calls.upsert).toBeUndefined();
+    });
+
+    it('keeps a wider saved result when a narrower search finishes', async () => {
+        const { store, calls } = fakeStore();
+        const narrower = request({ priceMax: { minor: 4000, inclusive: true } });
+        expect(await writeSaved(store, 'k', narrower, three, NOW, saved())).toBe(false);
+        expect(calls.upsert).toBeUndefined();
+    });
+
+    it('replaces a narrower saved result with a wider one', async () => {
+        const { store, calls } = fakeStore();
+        const narrow = saved({ priceMax: { minor: 4000, inclusive: true } });
+        expect(await writeSaved(store, 'k', request(), three, NOW, narrow)).toBe(true);
+        expect(calls.upsert?.price_max).toEqual({ minor: 6000, inclusive: true });
     });
 
     it('treats a failed read or write as nothing saved, never as a failed search', async () => {

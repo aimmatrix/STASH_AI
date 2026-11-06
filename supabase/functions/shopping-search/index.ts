@@ -160,9 +160,9 @@ Deno.serve(async (req: Request) => {
         // A saved answer costs nothing, so it spends none of the user's searches.
         const savedMode = savedModeFrom(Deno.env.get('SHOPPING_CACHE_MODE'));
         const savedAs = savedMode === 'off' ? null : await savedKey(request, savedMode, ctx.user.id);
-        if (savedAs) {
-            const saved = await readSaved(ctx.serviceClient, savedAs, Date.now());
-            const reused = saved && reusableOptions(saved, request);
+        const saved = savedAs ? await readSaved(ctx.serviceClient, savedAs, Date.now()) : null;
+        if (saved) {
+            const reused = reusableOptions(saved, request);
             if (reused) {
                 console.log('[shopping-search] saved', {
                     requestId, status: reused.status, ms: Date.now() - startedAt,
@@ -251,11 +251,15 @@ Deno.serve(async (req: Request) => {
         }
         // A provider failure is ours, not a search the user used up.
         if (result.status === 'error') await refund();
-        const savedNow = savedAs ? await writeSaved(ctx.serviceClient, savedAs, request, result, Date.now()) : false;
+        // After the reply: the user should not wait for this. writeSaved never rejects.
+        if (savedAs) {
+            const saving = writeSaved(ctx.serviceClient, savedAs, request, result, Date.now(), saved);
+            (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(saving);
+        }
         console.log('[shopping-search] done', {
             requestId, status: result.status, ms: Date.now() - startedAt, timings: result.timings, counts: result.counts,
             offers: result.offers.length, unconfirmed: result.unconfirmedDelivery.length,
-            rejected: result.rejectedCounts, savedNow, ...result.extra,
+            rejected: result.rejectedCounts, ...result.extra,
         });
         return reply(result.status, {
             offers: result.offers,

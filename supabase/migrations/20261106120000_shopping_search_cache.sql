@@ -1,6 +1,7 @@
 -- Saved shopping search results. Written and read only by the shopping-search
--- function (service role). Holds a hash and public product facts: no user id, no
--- query text. Rows expire within a day of the price being read.
+-- function (service role). Holds a hash, public product facts and a price limit the
+-- user typed: no user id, no query text, never a limit worked out from their money.
+-- Rows expire within a day of the price being read.
 
 create table if not exists public.shopping_search_cache (
     cache_key text primary key,
