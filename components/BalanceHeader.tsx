@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isWhiteTheme } from '../lib/theme/applyTheme';
+import { translateColor } from '../lib/theme/themeColors';
 import { ChevronDown, ChevronRight, CircleAlert, Eye, EyeOff, Info, Minus, Pencil, TrendingDown, TrendingUp, WifiOff } from 'lucide-react-native';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { accountPagerPages, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
@@ -13,7 +15,8 @@ import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../
 import { formatDayMonth } from '../lib/plan/planMath';
 import { formatStretchEndDate } from '../lib/stretchDateFormat';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
-import { RING_OVERDRAWN, heroRingColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
+import { RING_OVERDRAWN, effectiveSafeToSpendColor, heroRingColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
+import { useAppTheme } from '../lib/theme/appTheme';
 import { HiddenAmount } from './HiddenAmount';
 import type { GoalReserveLine } from '../lib/goalReserve';
 import { allowanceTrend } from '../lib/allowanceTrend';
@@ -40,6 +43,8 @@ const GOAL_NAME_MAX = 20;
 const RING_SIZE = 210;
 const RING_RADIUS = 68;
 const RING_STROKE = 12;
+/** A solid ring reads heavier on white than a gradient does on navy. */
+const RING_STROKE_WHITE = 6;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 // Usable width inside the stroke for centred content (pager pages, amount).
 const RING_INNER_WIDTH = 150;
@@ -149,12 +154,14 @@ function SafeToSpendRing({
     // Keyed by tone AND colour so the gradient defs re-register when either
     // changes — react-native-svg caches by id.
     const gradId = `stsRingGrad-${tone}-${toneColors.to.replace('#', '')}`;
-    const stroke = solidColor ?? `url(#${gradId})`;
+    // On White a fade reads muddy, so the ring is one clean colour.
+    const flat = isWhiteTheme() ? translateColor('white', 'ink', solidColor ?? toneColors.to) : solidColor;
+    const stroke = flat ?? `url(#${gradId})`;
 
     const ring = (
         <View ref={ringRef} collapsable={false} style={styles.ringWrap}>
             <Svg width={RING_SIZE} height={RING_SIZE} viewBox="0 0 160 160" style={styles.ringSvg}>
-                {solidColor ? null : (
+                {flat ? null : (
                     <Defs>
                         <SvgLinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
                             <Stop offset="0" stopColor={toneColors.from} />
@@ -162,14 +169,14 @@ function SafeToSpendRing({
                         </SvgLinearGradient>
                     </Defs>
                 )}
-                <Circle cx="80" cy="80" r={RING_RADIUS} fill="none" stroke="#1F2937" strokeWidth={RING_STROKE} />
+                <Circle cx="80" cy="80" r={RING_RADIUS} fill="none" stroke="#1F2937" strokeWidth={isWhiteTheme() ? RING_STROKE_WHITE : RING_STROKE} />
                 <AnimatedCircle
                     cx="80"
                     cy="80"
                     r={RING_RADIUS}
                     fill="none"
                     stroke={stroke}
-                    strokeWidth={RING_STROKE}
+                    strokeWidth={isWhiteTheme() ? RING_STROKE_WHITE : RING_STROKE}
                     strokeLinecap="round"
                     strokeDasharray={`${RING_CIRCUMFERENCE}`}
                     strokeDashoffset={dashOffset}
@@ -509,7 +516,7 @@ const BalanceHeaderImpl = ({
     const showTotal = (lockedInPots ?? 0) > 0 || totalDebt > 0;
     // User-picked hero colour (device-local). Replaces ONLY the healthy
     // emerald — warn/low/zero and account identity rings keep their meaning.
-    const customColor = useSafeToSpendColor();
+    const customColor = effectiveSafeToSpendColor(useSafeToSpendColor(), useAppTheme());
     const okTone = useMemo(
         () => (customColor ? safeToSpendTone(customColor) : RING_TONE_COLORS.ok),
         [customColor],

@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // Small attribution footer baked into every exported share card so a friend
 // seeing the card has a path back to the app. Renders inside the
 // react-native-view-shot capture boundary (not overlay chrome). Content is

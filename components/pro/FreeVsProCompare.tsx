@@ -11,6 +11,8 @@
 // Design canvas "Stash Free vs Pro", 2026-10-25.
 
 import { Lock } from 'lucide-react-native';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
+import { WHITE_RAISED } from '../../lib/theme/themeColors';
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
@@ -88,7 +90,7 @@ export function FreeVsProCompare({ atlasLimit, scanCap }: FreeVsProCompareProps)
                     </View>
                     <View style={styles.bubbles}>
                         <View style={[styles.bubble, styles.bubbleMe]}><Text style={styles.bubbleMeText}>{t('Can I afford Friday?')}</Text></View>
-                        <View style={[styles.bubble, styles.bubbleAtlas]}><Text style={styles.bubbleAtlasText}>{t('Yes, you can')}</Text></View>
+                        <View style={[styles.bubble, styles.bubbleAtlas, isWhiteTheme() && { backgroundColor: WHITE_RAISED }]}><Text style={styles.bubbleAtlasText}>{t('Yes, you can')}</Text></View>
                         <View style={[styles.bubble, styles.bubbleMe]}><Text style={styles.bubbleMeText}>{t('And Saturday?')}</Text></View>
                         {!pro && <View style={styles.dim} />}
                     </View>

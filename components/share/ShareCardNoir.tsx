@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // "Emerald Noir" share card — avatar-led identity card on a deep charcoal-green
 // gradient with a soft radial glow. Identity only: avatar, name, @handle,
 // PRO/FOUNDER pills, CTA + profile URL.

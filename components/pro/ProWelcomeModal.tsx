@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
 // A point of light draws a ring, the ring tips back into an orbit, and a thick
 // emerald coin spins in from deep in the screen and settles inside it. The 3D is
 // faked in 2D on purpose (scaleX foreshortening + per-slice edge offsets, ring
@@ -657,9 +658,11 @@ export function ProWelcomeModal({
                                     <View style={styles.faceInner}>
                                         <CoinFace avatarUrl={avatarUrl} initial={initial} />
                                     </View>
-                                    <Animated.View style={[styles.sheen, sheenStyle]}>
-                                        <LinearGradient colors={['transparent', '#FFFFFF', 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
-                                    </Animated.View>
+                                    {isWhiteTheme() ? null : (
+                                        <Animated.View style={[styles.sheen, sheenStyle]}>
+                                            <LinearGradient colors={['transparent', '#FFFFFF', 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+                                        </Animated.View>
+                                    )}
                                 </Face>
                             </Animated.View>
 

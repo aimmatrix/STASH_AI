@@ -1,4 +1,6 @@
 import BottomSheet, { BottomSheetModalProvider, BottomSheetView } from '@gorhom/bottom-sheet';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
+import { WHITE_GREEN } from '../../lib/theme/themeColors';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -125,7 +127,7 @@ const PotCard = memo(function PotCard({
     return (
         <View style={styles.potCard}>
             {/* Left edge accent — weight tracks the pot's share of total. */}
-            <View style={[styles.potEdge, { opacity: shareOpacity, backgroundColor: locked ? '#F59E0B' : '#10B981' }]} />
+            <View style={[styles.potEdge, { opacity: shareOpacity, backgroundColor: locked ? '#F59E0B' : isWhiteTheme() ? WHITE_GREEN : '#10B981' }]} />
             <LinearGradient
                 colors={locked ? ['rgba(245,158,11,0.10)', 'rgba(245,158,11,0)'] : ['rgba(16,185,129,0.13)', 'rgba(16,185,129,0)']}
                 start={{ x: 0, y: 0 }}

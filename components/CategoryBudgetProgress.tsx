@@ -1,4 +1,6 @@
 import { ChevronRight, Pencil, Sparkles } from 'lucide-react-native';
+import { isWhiteTheme } from '../lib/theme/applyTheme';
+import { WHITE_ON_FILL } from '../lib/theme/themeColors';
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -148,7 +150,7 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                         <View style={[styles.summaryFill, { width: `${totalPct}%`, backgroundColor: totalColor }]} />
                         {/* "Expected by today" pace marker — past it = trending over. */}
                         {expectedPct > 1 && expectedPct < 99 && (
-                            <View style={[styles.paceMarker, { left: `${expectedPct}%` }]} />
+                            <View style={[styles.paceMarker, isWhiteTheme() && { backgroundColor: WHITE_ON_FILL, opacity: 1 }, { left: `${expectedPct}%` }]} />
                         )}
                     </View>
                     <Text style={styles.paceHint}>

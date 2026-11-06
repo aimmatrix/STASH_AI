@@ -1,4 +1,6 @@
 import { useUiLanguage } from '../lib/i18n/useUiLanguage';
+import { isWhiteTheme } from '../lib/theme/applyTheme';
+import { WHITE_GREEN, WHITE_INK, WHITE_RAISED } from '../lib/theme/themeColors';
 import { useRouter } from 'expo-router';
 /**
  * GoalProgressCard — the goals-list card.
@@ -303,7 +305,7 @@ export function GoalProgressCard({
 
             {/* ---- Progress ---- */}
             <View style={styles.barTrack}>
-                <Animated.View style={[styles.barFill, completed && styles.barFillCompleted, passed && styles.barFillPassed, barAnimatedStyle]} />
+                <Animated.View style={[styles.barFill, isWhiteTheme() && { backgroundColor: WHITE_GREEN }, completed && styles.barFillCompleted, passed && styles.barFillPassed, barAnimatedStyle]} />
             </View>
 
             {/* ---- Money · state · add ---- */}
@@ -345,7 +347,7 @@ export function GoalProgressCard({
                     )}
                     {canAdd && (
                         <Pressable
-                            style={({ pressed }) => [styles.addBtn, pressed && styles.addBtnPressed]}
+                            style={({ pressed }) => [styles.addBtn, isWhiteTheme() && { backgroundColor: WHITE_RAISED }, pressed && styles.addBtnPressed]}
                             onPress={(event) => {
                                 event.stopPropagation();
                                 onAdd?.();
@@ -354,7 +356,7 @@ export function GoalProgressCard({
                             accessibilityRole="button"
                             accessibilityLabel={`${translateUiString('Add money to')} ${goal.name}`}
                         >
-                            <Plus color="#04140D" size={18} strokeWidth={2.4} />
+                            <Plus color={isWhiteTheme() ? WHITE_INK : '#04140D'} size={18} strokeWidth={2.4} />
                         </Pressable>
                     )}
                 </View>

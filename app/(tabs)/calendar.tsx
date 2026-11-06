@@ -1,4 +1,6 @@
 import { formatUiMoney } from '../../lib/i18n/formatting';
+import { WHITE_GOAL_DOT } from '../../lib/theme/themeColors';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
 import { fetchPlannedCashflows } from '../../lib/plannedCashflowStore';
 import { nextFundingDate, plannedCashflowMarks, plannedObligations, type PlannedCashflow } from '../../lib/plannedCashflows';
 import { useFocusEffect } from '@react-navigation/native';
@@ -489,7 +491,7 @@ export default function PaydayCalendar() {
                                             styles.legendSwatch,
                                             kind === 'intended'
                                                 ? styles.legendSwatchOutlined
-                                                : { backgroundColor: markToken[kind as keyof typeof markToken] },
+                                                : { backgroundColor: isWhiteTheme() && kind === 'goal' ? WHITE_GOAL_DOT : markToken[kind as keyof typeof markToken] },
                                         ]}
                                     />
                                     <Text style={styles.legendText}>{label}</Text>

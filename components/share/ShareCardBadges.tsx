@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // Static PRO / FOUNDER pills for the share cards. These mirror the app-wide
 // ProBadge (gold Crown) and VerifiedBadge (emerald BadgeCheck) visual language
 // but are context-free and non-interactive — the cards are captured as images,

@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // components/solonAvatar/marks.tsx
 //
 // Comic marks around a Solon character's head (same 240×240 box as the art):

@@ -11,6 +11,8 @@
 // acquisition hook — but the history and leak analysis are the Pro upsell.
 
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { isWhiteTheme } from '../lib/theme/applyTheme';
+import { WHITE_INK, WHITE_ON_FILL } from '../lib/theme/themeColors';
 import { Stack, useRouter, useLocalSearchParams, useFocusEffect, type Href } from 'expo-router';
 import { ArrowLeft, ChevronRight, Lock, Timer } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -262,7 +264,7 @@ export default function RunwayScreen() {
                 <View style={styles.hero}>
                     <Text style={styles.heroLabel}>{t('runway_hero_label')}</Text>
                     <Text
-                        style={[styles.heroNumber, { color: tone === 'warn' ? COLORS.amberText : tone === 'danger' ? COLORS.danger : COLORS.emerald }]}
+                        style={[styles.heroNumber, { color: tone === 'warn' ? COLORS.amberText : tone === 'danger' ? COLORS.danger : isWhiteTheme() ? WHITE_INK : COLORS.emerald }]}
                         translate={false}
                         adjustsFontSizeToFit
                         numberOfLines={1}
@@ -285,7 +287,7 @@ export default function RunwayScreen() {
                 <View style={styles.track}>
                     <View style={styles.trackBar}>
                         <View style={[styles.trackFill, { width: `${dayProgress * 100}%`, backgroundColor: toneColor }]} />
-                        <View style={[styles.trackKnob, { left: `${dayProgress * 100}%`, borderColor: toneColor }]} />
+                        <View style={[styles.trackKnob, isWhiteTheme() && { backgroundColor: WHITE_ON_FILL }, { left: `${dayProgress * 100}%`, borderColor: toneColor }]} />
                     </View>
                     <View style={styles.trackLabels}>
                         <Text style={styles.trackEnd} translate={false}>{formatDay(state.runway.start_date)}</Text>

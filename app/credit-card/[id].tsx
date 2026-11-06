@@ -1,6 +1,8 @@
 // app/credit-card/[id].tsx — single linked credit-card detail (TrueLayer bank_accounts row)
 
 import { LinearGradient } from 'expo-linear-gradient';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
+import { BankCardArt } from '../../components/BankCardArt';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowDown, ArrowLeft, ArrowUp, MoreVertical, Receipt } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -680,6 +682,18 @@ export default function CreditCardDetailScreen() {
                 </View>
 
                 <View style={styles.heroWrap}>
+                    {isWhiteTheme() ? (
+                        // A real card stays a dark card on the White theme.
+                        <BankCardArt
+                            variant="credit"
+                            network={network as any}
+                            customColor={null}
+                            name={account.card_name ?? account.account_name ?? 'Credit card'}
+                            subtitle={account.card_name && account.account_name ? account.account_name : undefined}
+                            footer={`•••• •••• •••• ${last4}`}
+                            badge={isManualCard ? 'MANUAL' : undefined}
+                        />
+                    ) : (
                     <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.heroCard}>
                         <View style={styles.heroTop}>
                             <Text style={styles.networkBadge}>{networkLabel(network)}</Text>
@@ -707,6 +721,7 @@ export default function CreditCardDetailScreen() {
                             </Text>
                         </View>
                     </LinearGradient>
+                    )}
                 </View>
 
                 <View style={styles.sectionCard}>

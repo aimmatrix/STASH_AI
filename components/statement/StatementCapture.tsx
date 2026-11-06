@@ -10,6 +10,8 @@
 // analysis; this renders them. Design bar: docs/design/PRINCIPLES.md.
 
 import { FileSpreadsheet, FileText, Image as ImageIcon, Lock, Plus, X } from 'lucide-react-native';
+import { isWhiteTheme, keepColors } from '../../lib/theme/applyTheme';
+import { WHITE_INK } from '../../lib/theme/themeColors';
 import React from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { Pressable } from '../Pressable';
@@ -100,9 +102,9 @@ function PhotosRow({ photos, onRemove }: { photos: CapturePhoto[]; onRemove: (in
 function StartArt() {
     return (
         <View style={styles.art} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <View style={[styles.artCard, styles.artPdf]}>
-                <Text style={styles.artPdfLabel} translate={false}>PDF</Text>
-                <View style={[styles.artLine, { width: '70%', backgroundColor: '#111827' }]} />
+            <View style={[styles.artCard, styles.artPdf, isWhiteTheme() && PDF_PAGE_WHITE]}>
+                <Text style={[styles.artPdfLabel, isWhiteTheme() && { color: WHITE_INK }]} translate={false}>PDF</Text>
+                <View style={[styles.artLine, { width: '70%', backgroundColor: isWhiteTheme() ? WHITE_INK : '#111827' }]} />
                 {[100, 100, 80, 100, 60, 100].map((w, i) => (
                     <View key={i} style={[styles.artLine, { width: `${w}%` }]} />
                 ))}
@@ -185,6 +187,9 @@ export function StatementCapture({
         </View>
     );
 }
+
+// A sheet of paper, not a black slab.
+const PDF_PAGE_WHITE = keepColors({ backgroundColor: '#FFFFFE', borderWidth: 1, borderColor: '#E8E8EA' });
 
 const styles = StyleSheet.create({
     start: {

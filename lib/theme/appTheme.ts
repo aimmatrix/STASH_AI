@@ -1,0 +1,95 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSyncExternalStore } from 'react';
+import { setActiveTheme } from './applyTheme';
+import type { ThemeId } from './themeColors';
+
+// The chosen colour theme: device-local, like the safe-to-spend colour. Stash is
+// the default and the only theme anyone gets without choosing.
+
+const STORAGE_KEY = 'app_color_theme';
+
+export const THEMES: readonly { id: ThemeId; label: string }[] = [
+    { id: 'stash', label: 'Stash' },
+    { id: 'white', label: 'White' },
+    { id: 'black', label: 'Black' },
+];
+
+const isThemeId = (v: unknown): v is ThemeId => THEMES.some((t) => t.id === v);
+
+let current: ThemeId = 'stash';
+let ready = false;
+let loading: Promise<ThemeId> | null = null;
+const listeners = new Set<() => void>();
+
+function publish(next: ThemeId) {
+    current = next;
+    setActiveTheme(next);
+    listeners.forEach((cb) => cb());
+}
+
+export function loadAppTheme(): Promise<ThemeId> {
+    if (ready) return Promise.resolve(current);
+    if (!loading) {
+        loading = (async () => {
+            try {
+                const stored = await AsyncStorage.getItem(STORAGE_KEY);
+                if (!ready && isThemeId(stored)) {
+                    current = stored;
+                    setActiveTheme(stored);
+                }
+            } catch {
+                // Stay on the default: a failed read must never block the app.
+            }
+            ready = true;
+            loading = null;
+            listeners.forEach((cb) => cb());
+            return current;
+        })();
+    }
+    return loading;
+}
+
+export async function setAppTheme(next: ThemeId): Promise<void> {
+    ready = true;
+    publish(next);
+    try {
+        if (next === 'stash') await AsyncStorage.removeItem(STORAGE_KEY);
+        else await AsyncStorage.setItem(STORAGE_KEY, next);
+    } catch {
+        // The in-memory value still drives this session.
+    }
+}
+
+const subscribe = (cb: () => void) => {
+    listeners.add(cb);
+    return () => {
+        listeners.delete(cb);
+    };
+};
+
+export function getAppTheme(): ThemeId {
+    return current;
+}
+
+/** The chosen theme, live. */
+export function useAppTheme(): ThemeId {
+    return useSyncExternalStore(subscribe, getAppTheme, getAppTheme);
+}
+
+/** False until the stored theme has been read, so the app can hold first paint. */
+export function useAppThemeReady(): boolean {
+    return useSyncExternalStore(subscribe, () => ready, () => ready);
+}
+
+/** Test-only: back to a fresh launch. */
+export function __resetAppTheme(): void {
+    if (process.env.NODE_ENV !== 'test') return;
+    current = 'stash';
+    ready = false;
+    loading = null;
+    listeners.clear();
+    setActiveTheme('stash');
+}
+
+// Start the read at bundle load so it is done before the splash finishes.
+if (process.env.NODE_ENV !== 'test') void loadAppTheme();

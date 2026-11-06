@@ -1501,6 +1501,7 @@ export const Analytics = {
   // In-app FAQ (app/profile/faq.tsx) — added 2026-09-08. `question` is the
   // English source string, which is the stable key across all 7 languages.
   faqOpened: () => track('faq_opened'),
+  colourThemeChanged: (p: { theme: string }) => track('colour_theme_changed', p),
   faqQuestionOpened: (p: { question: string }) => track('faq_question_opened', p),
 
   // Credit Health coach — added 2026-09-03.

@@ -6,6 +6,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "stash-keep-colours/*": [
+        "./node_modules/@types/react/*"
       ]
     }
   },
