@@ -82,7 +82,7 @@ import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { LEGAL_URLS } from '../../constants/Legal';
 import { CURRENCY_LIST, COUNTRIES, countryByValue, formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { LANGUAGES, getLanguage } from '../../constants/i18n/languages';
-import { THEMES, useAppTheme } from '../../lib/theme/appTheme';
+import { THEMES, themesAvailable, useAppTheme } from '../../lib/theme/appTheme';
 import { useLanguage } from '../../context/LanguageContext';
 
 const C = {
@@ -1025,12 +1025,14 @@ export default function Profile() {
                         disabled={savingRegional}
                     />
                     <Row ph-label="profile.language" label="Language" value={languageLabel} onPress={() => setLanguageModalVisible(true)} />
-                    <Row
-                        ph-label="profile.colour-theme"
-                        label="Colour theme"
-                        value={translateUiString(THEMES.find((t) => t.id === appTheme)?.label ?? 'Stash')}
-                        onPress={() => router.push('/profile/colour-theme' as any)}
-                    />
+                    {themesAvailable() ? (
+                        <Row
+                            ph-label="profile.colour-theme"
+                            label="Colour theme"
+                            value={translateUiString(THEMES.find((t) => t.id === appTheme)?.label ?? 'Stash')}
+                            onPress={() => router.push('/profile/colour-theme' as any)}
+                        />
+                    ) : null}
                     <Row
                         ph-label="profile.coaching-style"
                         label={COACH_STYLE_ROW_TITLE}

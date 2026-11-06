@@ -13,6 +13,11 @@ import {
     contrastOnWhite, parseColor, translateColor,
 } from '../lib/theme/themeColors';
 
+let mockNativeVersion: string | null = null;
+jest.mock('expo-application', () => ({
+    get nativeApplicationVersion() { return mockNativeVersion; },
+}));
+
 afterEach(() => setActiveTheme('stash'));
 
 describe('translateColor', () => {
@@ -243,5 +248,40 @@ describe('loading the stored theme', () => {
         await expect(loaded).resolves.toBe('stash');
         read.mockRestore();
         __resetAppTheme();
+    });
+});
+
+describe('store build only', () => {
+    const setup = (version: string | null) => {
+        const dev = (global as { __DEV__?: boolean }).__DEV__;
+        (global as { __DEV__?: boolean }).__DEV__ = false;
+        mockNativeVersion = version;
+        const AsyncStorage = require('@react-native-async-storage/async-storage');
+        const read = jest.spyOn(AsyncStorage, 'getItem').mockResolvedValue('white');
+        const theme = require('../lib/theme/appTheme');
+        theme.__resetAppTheme();
+        return {
+            theme,
+            read,
+            done: () => {
+                read.mockRestore();
+                (global as { __DEV__?: boolean }).__DEV__ = dev;
+            },
+        };
+    };
+
+    it.each(['2.3.5', '2.3.4', 'beta', null])('keeps binary %s on Stash, whatever is stored', async (version) => {
+        const { theme, read, done } = setup(version);
+        expect(theme.themesAvailable()).toBe(false);
+        await expect(theme.loadAppTheme()).resolves.toBe('stash');
+        expect(read).not.toHaveBeenCalled();
+        done();
+    });
+
+    it('opens themes on the next store version', async () => {
+        const { theme, done } = setup('2.3.10');
+        expect(theme.themesAvailable()).toBe(true);
+        await expect(theme.loadAppTheme()).resolves.toBe('white');
+        done();
     });
 });
