@@ -3513,7 +3513,7 @@ const endPointer = (e) => {
   if (down && !patting && !widget.on) { // a quick upward swipe on the stage throws the ball (the 'throwBall' command does the same)
     const dx = e.clientX - down.x, dy = e.clientY - down.y;
     if (-dy > 70 && -dy > Math.abs(dx) * 0.9 && performance.now() - down.t < 600) {
-      const dir = clamp(dx / -dy, -1, 1); emitHost('throw', { dir: +dir.toFixed(2) }); play('throwBall', { id: 'swipe-' + Math.round(performance.now()), dir }); if (lastFocus === 'all') focusOn('all');
+      const dir = clamp(dx / -dy, -1, 1); emitHost('throw', { dir: +dir.toFixed(2) }); if (act.name === 'throwBall' ? seqRespond() : false) { down = null; patting = null; controls.enabled = true; return; } play('throwBall', { id: 'swipe-' + Math.round(performance.now()), dir }); if (lastFocus === 'all') focusOn('all');
       down = null; patting = null; controls.enabled = true; return;
     }
   }
@@ -3536,6 +3536,7 @@ function onTap(e) {
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
   if (tombTap()) return; // gone: the stone and its ghost answer instead
+  if (seqRespond()) { emitHost('tap', { part: 'play' }); return; } // it's waiting on you: a tap anywhere counts, small fingers miss
   const hits = ray.intersectObject(root, true).filter((h) => !h.object.userData.noHit && !h.object.isSprite && !h.object.isLine && visibleChain(h.object));
   if (!hits.length) return;
   let o = hits[0].object, part = null; while (o && !part) { part = o.userData.part; o = o.parent; }
@@ -3796,6 +3797,7 @@ function botTalk(o) {
      {type:'power', on:true, quiet?}    plugged back in (plays 'replug' unless quiet). Send only once
                                         access is confirmed; never while a purchase is pending.
      {type:'rack', filled:0..3, on?}    the spare-battery rack beside the bot (on:false hides it).
+     {type:'invites', on}               now and then, when you're just looking, it offers a game
      {type:'fx', name, id?, ...}        one of:
         lastChance                      takes a spare out of the rack and looks at you (empty rack: looks
                                         at the rack, then you). Puts it back.
@@ -3825,7 +3827,10 @@ function botTalk(o) {
         dropped | coalesced | duplicate (ambient ones started by the scene itself send nothing)
      {type:'invite', name, open}        a response window opened or closed (show an accessible button)
      {type:'throw', dir}                an upward swipe on the stage threw the ball
+     {type:'rally', n}                  you sent the ball back, n times so far this game
+     {type:'combo', name, n}            a high five or a rally reached its big finish
    ===================================================================== */
+let playInvites = false; // the host's room layout: now and then it asks you to play
 const SEQ_PRIO = { care: 4, user: 3, outcome: 2, ambient: 1 };
 const SIGNATURE = { guitar: 'strum', skateboard: 'ollie', wings: 'flutter', cape: 'hero', headphones: 'bop', trophy: 'trophyRaise' };
 const SIG_SLOT = { guitar: 'back', skateboard: 'back', wings: 'back', cape: 'back', headphones: 'hat', trophy: 'hand' };
@@ -3892,7 +3897,7 @@ function beginSeq(name, o, prio) {
 }
 // Reduced motion: hold still key poses, one after another (seconds), with the same outcome.
 function seqTime(def) {
-  if (!act.rm) return act.t;
+  if (!act.rm || def.live) return act.t;
   const keys = typeof def.keys === 'function' ? def.keys() : def.keys || [act.dur * 0.9];
   let s = keys[0];
   for (const k of keys) if (act.t >= k - keys[0]) s = k;
@@ -3902,8 +3907,14 @@ function defSeq(name, cfg) {
   ACTIONS[name] = {
     seq: true, care: !!cfg.care, baby: cfg.baby !== false, offOk: !!cfg.offOk, prio: SEQ_PRIO[cfg.prio || 'outcome'],
     dur: cfg.dur, keys: cfg.keys, lock: cfg.lock, needs: cfg.needs, alt: cfg.alt, coalesce: !!cfg.coalesce, respond: !!cfg.respond,
-    setup: cfg.setup,
-    pose: (u, p, t) => cfg.seq(seqTime(ACTIONS[name]), p, t, stageOf() === 'baby'),
+    setup: (o) => { Object.keys(act).forEach((k) => { if (/^w[A-Z]/.test(k)) act[k] = 0; }); act.ls = undefined; act.bonked = null; act.hang = null; act.turn = 0; if (cfg.setup) cfg.setup(o); },
+    live: !!cfg.live,
+    pose: (u, p, t) => {
+      act.headY = 0;
+      cfg.seq(seqTime(ACTIONS[name]), p, t, stageOf() === 'baby');
+      // the head follows the eyes, a beat behind, so it reads as looking at things
+      act.turn = (act.turn || 0) + (clamp(anim.lookTarget.x, -1, 1) * 0.34 - (act.turn || 0)) * 0.12; if (!act.rm && !power.off) act.headY += act.turn;
+    },
     cleanup: () => { if (cfg.cleanup) cfg.cleanup(); seqCleanup(); },
   };
 }
@@ -3988,7 +3999,7 @@ function seqTick(dt, t) {
   const litWant = act.lit !== undefined ? act.lit : power.off ? 0 : 1;
   power.lit = reduceMotion ? litWant : damp(power.lit, litWant, 3.2, dt);
   if (power.off && !act.name && alive) { // the slump: sitting on the floor, head down
-    if (stageOf() === 'baby') act.bob = -0.02; else if (offSeated()) { act.bob = -0.17; act.legX = -1.35; } else act.bob = -0.03;
+    if (stageOf() === 'baby') act.bob = -0.02; else if (offSeated()) { act.bob = OFF_BOB; act.legX = -1.35; } else act.bob = -0.03;
   }
   // the queue: the next one starts when nothing plays, or cuts in at the running one's safe point
   for (let i = seqQueue.length - 1; i >= 0; i--) if (t - seqQueue[i].at > 10) { const [d] = seqQueue.splice(i, 1); seqDone(d.name, d.o, false, 'expired'); }
@@ -4052,12 +4063,13 @@ function seqLate(dt, t) {
 /* ---- care: switched off (unplugged), back on (replug), the rack, last chance, a spare ---- */
 const tipBack = (x) => (state.wear.back && stageOf() !== 'baby' ? x * 0.3 : x); // with something on its back the head tips back less, so it never lands on it
 // Sitting slumped on the floor; standing slumped instead when a guitar hangs low or the hand holds something (no room for the legs).
+const OFF_BOB = -0.09; // sitting on the floor: the feet stay on top of it
 const offSeated = () => stageOf() !== 'baby' && state.wear.back !== 'guitar' && !state._held;
 const OFF_ARMS = { lz: -0.3, lx: -0.25, lez: 0.3, lex: -0.4, rz: 0.3, rx: -0.25, rez: -0.3, rex: -0.4 };
 function offPose(p) { // hands in the lap, head down: a robot with its power out, not asleep (no bed) and not gone (no stone)
   const baby = stageOf() === 'baby';
   const cradled = state._held && GRIPS[state._held] && GRIPS[state._held].type === 'cradle';
-  mixPose(p, freeArms(OFF_ARMS), 1); p.lean = 0; p.headX = baby ? 0.32 : cradled ? 0.2 : 0.42; p.headZ = baby ? 0.22 : 0.1;
+  mixPose(p, freeArms(OFF_ARMS), 1); p.lean = 0; p.headX = baby ? 0.32 : cradled ? 0.2 : 0.2; p.headZ = baby ? 0.22 : 0.17;
 }
 function setPower(on, quiet) {
   const was = power.off; power.off = !on;
@@ -4092,7 +4104,7 @@ defSeq('unplug', {
     act.lit = 1 - fade; act.faceGlow = 1 - fade; act.faceCol = mixHex(ledHex(), '#0b1220', fade);
     if (fade < 0.95) act.face = s < 1.4 ? 'sleepy' : 'calm'; else act.face = 'dark';
     const q = {}; offPose(q); mixPose(p, q, slump);
-    if (offSeated()) { act.bob = -0.17 * slump; act.legX = -1.35 * slump; } else act.bob = (baby ? -0.02 : -0.03) * slump;
+    if (offSeated()) { act.bob = OFF_BOB * slump; act.legX = -1.35 * slump; } else act.bob = (baby ? -0.02 : -0.03) * slump;
   },
   cleanup: () => { if (care.plugDummy) { scene.remove(care.plugDummy); care.plugDummy = null; } if (care.plug === 'fly') care.plug = 'rest'; act.cable = false; },
 });
@@ -4128,7 +4140,7 @@ defSeq('replug', {
     const look = k01(s, 0.8, 1.5), reach = k01(s, 1.6, 2.5) * (1 - k01(s, 2.7, 3.4)), stand = k01(s, 2.7, 3.6), toPort = k01(s, 3.0, 3.8) * (1 - k01(s, 4.3, 4.9));
     mixPose(p, q, 1 - stand);
     p.headX -= 0.3 * look * (1 - stand);
-    const sat = offSeated() ? 1 : 0; act.bob = (sat ? -0.17 : -0.03) * (1 - stand) - 0.04 * reach; act.legX = -1.35 * sat * (1 - stand);
+    const sat = offSeated() ? 1 : 0; act.bob = (sat ? OFF_BOB : -0.03) * (1 - stand) - 0.04 * reach; act.legX = -1.35 * sat * (1 - stand);
     mixPose(p, { rz: 0.62, rx: -0.75, rez: -0.15, rex: -0.35, headX: 0.32, lean: -0.06 }, reach); // down to the floor on its right
     mixPose(p, { rz: 0.42, rx: 0.12, rez: -1.05, rex: -0.7, headZ: -0.06 }, toPort); // the hand at its right side
     if (s > 0.8 && s < 2.7) lookAtWorld(tmpV.copy(PLUG_REST).multiplyScalar(anim.scale));
@@ -4245,7 +4257,7 @@ defSeq('spareInsert', {
 const binSpot = () => (care.rackOn ? tmpS.set(0.95, 0, 0.78) : tmpS.copy(BIN_AT));
 defSeq('paperPlane', {
   prio: 'outcome', dur: 5.4, keys: [1.2, 5.2],
-  setup: () => { act.dur = stageOf() === 'baby' ? 3.4 : 5.4; morningBin.position.copy(binSpot()); paper.userData.setFold(0); act.bin = true; },
+  setup: () => { act.landAt = null; act.dur = stageOf() === 'baby' ? 3.4 : 5.6; morningBin.position.copy(binSpot()); paper.userData.setFold(0); act.bin = true; },
   seq: (s, p, t, baby) => {
     act.bin = s < act.dur - 0.5;
     if (s > act.dur - 0.6 && morningBin.visible) morningBin.userData.pop = Math.max(0, 1 - (s - (act.dur - 0.6)) / 0.5); // the bin goes back down
@@ -4272,14 +4284,22 @@ defSeq('paperPlane', {
     mixPose(p, { rz: 1.25, rx: -0.5, rez: -0.2, rex: -0.1 }, release);
     if (act.once('throw', s >= 3.2) && paper.parent === armR.holdFix) {
       const from = paper.getWorldPosition(new THREE.Vector3()); setGrip(armR, 'open'); SFX.whoosh();
-      fly(paper, from, binTop, act.rm ? 0.001 : 0.9, { arc: 0.45, face: true, end: () => { paper.visible = false; careProps.add(paper); SFX.thud(); setTimeout(() => SFX.ding(), 90); } });
+      const land = () => { paper.visible = false; careProps.add(paper); SFX.thud(); setTimeout(() => SFX.ding(), 90); morningBin.userData.wob = 1; act.landAt = act.t; if (fxOk()) { const top = binTop().clone(); emit('glow', top, { size: 0.12, grow: 3, life: 0.4, add: true, color: 0x86efac }); for (let i = 0; i < 6; i++) emit('star', top.clone(), { v: new THREE.Vector3(rand(-0.5, 0.5), rand(0.5, 1.1), rand(-0.2, 0.3)), g: 1.6, size: 0.06, life: 0.6 }); } };
+      if (!act.rm && Math.random() < 0.35) { // it clips the rim, wobbles, and drops in
+        const edge = binTop().clone().add(tmpV.set(-0.16 * anim.scale, 0.03, 0));
+        fly(paper, from, edge, 0.8, { arc: 0.45, face: true, end: () => { tone(1400, 0.05, { type: 'square', vol: 0.04 }); morningBin.userData.wob = 0.6; fly(paper, paper.position, binTop, 0.42, { arc: 0.16, face: true, end: land }); } });
+      } else fly(paper, from, binTop, act.rm ? 0.001 : 0.9, { arc: 0.45, face: true, end: land });
     }
     if (s >= 3.2 && s < 4.2) { lookAtWorld(paper.visible ? paper.getWorldPosition(tmpV) : binTop()); }
     act.face = s < 0.4 ? null : s < 1.6 ? 'big' : s < 2.8 ? 'content' : s < 3.2 ? 'squint' : s < 4.1 ? 'surprised' : s < 4.8 ? 'wink' : 'sunny';
-    if (act.once('yes', s >= 4.15) && fxOk()) anim.bounceV += 0.8;
+    if (morningBin.userData.wob > 0) { morningBin.userData.wob = Math.max(0, morningBin.userData.wob - 1 / 40); morningBin.rotation.z = Math.sin(t * 28) * 0.1 * morningBin.userData.wob; }
+    const pump = act.landAt != null ? envelope(clamp((act.t - act.landAt) / 1.1, 0, 1), 0.15, 0.35) : 0; // yes!
+    mixPose(p, freeArms({ lz: -2.2, lx: -0.2, lez: -0.3, lex: 0, rz: 2.2, rx: -0.2, rez: 0.3, rex: 0, headX: tipBack(-0.08) }), pump);
+    if (act.landAt != null) act.face = act.t < act.landAt + 0.8 ? 'cheer' : 'sunny';
+    if (act.once('yes', act.landAt != null) && fxOk()) anim.bounceV += 1.2;
     if (s >= 4.8) lookAtYou();
   },
-  cleanup: () => { act.bin = false; morningBin.visible = false; morningBin.position.copy(BIN_AT); paper.userData.setFold(0); },
+  cleanup: () => { act.bin = false; act.landAt = null; morningBin.userData.wob = 0; morningBin.rotation.z = 0; morningBin.visible = false; morningBin.position.copy(BIN_AT); paper.userData.setFold(0); },
 });
 // A manual log: something small drops in, it catches it, thumbs up. An import is one bigger catch.
 defSeq('catch', {
@@ -4324,29 +4344,38 @@ defSeq('catch', {
 });
 
 /* ---- Baby and Kid ---- */
-// Peekaboo: hands over its eyes (a Baby has paws on its screen); a tap, or 'respond', reveals.
-const PEEK_WINDOW = 6.0;
+// Smoothed weights: a pose eases towards where the moment wants it, so phases never snap.
+function seqW(key, want, rate, dt) { act[key] = (act[key] || 0) + (want - (act[key] || 0)) * (1 - Math.exp(-rate * dt)); return act[key]; }
+function seqDt(s) { const d = clamp(s - (act.ls ?? s), 0, 0.05); act.ls = s; return d; }
+const setBeat = (name, open) => { act.waiting = open; if (act.inviteOpen !== open) { act.inviteOpen = open; emitHost('invite', { name, open }); } };
+
+// Peekaboo: hands up over its eyes (a Baby has paws on its screen). It can't resist a peep round the
+// side now and then; a tap anywhere, or 'respond', and out it pops.
+const PEEK_WINDOW = 7.0, PEEPS = [2.2, 4.4];
 defSeq('peekaboo', {
-  prio: 'user', dur: 8.0, respond: true,
+  prio: 'user', dur: 8.6, respond: true,
   keys: () => (act.respondAt != null ? [0.6, act.respondAt + 0.3] : [0.6, PEEK_WINDOW + 0.8]),
   setup: () => { act.respondAt = null; act.dur = PEEK_WINDOW + 1.6; act.waiting = true; act.inviteOpen = true; emitHost('invite', { name: 'peekaboo', open: true }); },
   seq: (s, p, t, baby) => {
     const r = act.respondAt;
-    if (r == null && s >= PEEK_WINDOW && act.waiting) { act.waiting = false; act.inviteOpen = false; emitHost('invite', { name: 'peekaboo', open: false }); }
-    const hide = k01(s, 0, 0.5) * (r != null ? 1 - k01(s, r, r + 0.15) : 1 - k01(s, PEEK_WINDOW, PEEK_WINDOW + 0.6));
-    const reveal = r != null ? envelope(clamp((s - r) / 1.5, 0, 1), 0.08, 0.35) : 0;
+    if (r == null && s >= PEEK_WINDOW && act.waiting) setBeat('peekaboo', false);
+    const hide = k01(s, 0, 0.45) * (r != null ? 1 - k01(s, r, r + 0.12) : 1 - k01(s, PEEK_WINDOW, PEEK_WINDOW + 0.6));
+    const reveal = r != null ? envelope(clamp((s - r) / 1.5, 0, 1), 0.06, 0.35) : 0;
+    const peep = r == null && !act.rm ? Math.max(...PEEPS.map((a, i) => k01(s, a, a + 0.18) * (1 - k01(s, a + 0.75, a + 0.95)) * (i % 2 ? -1 : 1)).map(Math.abs)) : 0;
+    const side = s > PEEPS[1] - 0.2 ? -1 : 1;
     if (!baby) {
-      mixPose(p, freeArms({ lz: -0.12, lx: -1.9, lez: 0.6, lex: -0.9, rz: 0.12, rx: -1.9, rez: -0.6, rex: -0.9, headX: 0.3 }), hide);
-      mixPose(p, freeArms({ lz: -2.0, lx: -0.2, lez: -0.4, lex: 0, rz: 2.0, rx: -0.2, rez: 0.4, rex: 0, headX: tipBack(-0.08) }), reveal);
-    } else p.headX += 0.12 * hide;
-    if (hide > 0.5 && !act.rm) p.headZ += Math.sin(t * 2.4) * 0.06;
+      mixPose(p, freeArms({ lz: -0.2, lx: -1.72, lez: 0.5, lex: -0.68, rz: 0.2, rx: -1.72, rez: -0.5, rex: -0.68, headX: 0.26 }), hide);
+      if (peep > 0) mixPose(p, side > 0 ? { rz: 1.5, rx: -1.3, rez: -0.2, headZ: -0.2, headX: 0.12, lean: -0.06 } : freeArms({ lz: -1.5, lx: -1.3, lez: 0.2, headZ: 0.2, headX: 0.12, lean: 0.06 }), peep);
+      mixPose(p, freeArms({ lz: -2.3, lx: -0.5, lez: -0.3, lex: 0, rz: 2.3, rx: -0.5, rez: 0.3, rex: 0, headX: tipBack(-0.14) }), reveal);
+    } else { p.headX += 0.14 * hide; if (peep > 0) p.headZ += 0.16 * side * peep; }
+    if (hide > 0.5 && peep === 0 && !act.rm) p.headZ += Math.sin(t * 2.4) * 0.05;
     if (r != null) {
-      act.face = s < r + 0.5 ? 'big' : 'cheer';
-      if (act.once('boo', true)) { SFX.giggle(); if (fxOk()) { anim.bounceV += 1.2; burst('star', 8); } }
-      act.dur = r + 1.6;
-    } else act.face = hide > 0.3 ? 'peek' : s > PEEK_WINDOW ? 'surprised' : null;
-    if (act.once('peep', s >= 2.8 && r == null)) tone(880, 0.08, { type: 'triangle', vol: 0.04 });
-    if (s > PEEK_WINDOW || r != null) lookAtYou();
+      act.face = s < r + 0.5 ? 'big' : 'cheer'; act.bob = 0.05 * reveal;
+      if (act.once('boo', true)) { SFX.giggle(); if (fxOk()) { anim.bounceV += 1.6; burst('star', 12); } }
+      act.dur = r + 1.7;
+    } else act.face = peep > 0.4 ? 'smirk' : hide > 0.3 ? 'peek' : s > PEEK_WINDOW ? 'surprised' : null;
+    if (peep > 0.4 && act.once('peep' + (side > 0 ? 'a' : 'b'), true)) tone(880, 0.08, { type: 'triangle', vol: 0.04 });
+    if (s > PEEK_WINDOW || r != null || peep > 0) lookAtYou();
   },
 });
 // Wobbly first steps, then down it sits with a bump, and a giggle (Baby; older bots take a walk).
@@ -4388,75 +4417,129 @@ defSeq('ballBonk', {
     act.face = s < 0.8 ? 'big' : s < 1.5 ? 'surprised' : s < 2.8 ? 'squint' : 'sunny';
   },
 });
-// High five: it offers a palm; your tap (or 'respond') in the window is the high five. Ignored, the
-// hand comes down casually. A Baby has no hands: it leans in for a boop, and blinks a cheer.
-const HI5_OFFER = 0.7, HI5_WINDOW = 2.6;
+// High five: it holds a palm up to you; each tap is a smack, and it
+// offers the next hand faster, then both. Ignored, the hand comes down, no sadness. A Baby leans in for a boop.
+const HI5_FIRST = 3.0, HI5_NEXT = 1.7;
+const HI5_R = { rz: 1.4, rx: -1.0, rez: 0.2, rex: -1.2 }, HI5_L = { lz: -1.4, lx: -1.0, lez: -0.2, lex: -1.2 };
 defSeq('highFive', {
-  prio: 'user', dur: HI5_OFFER + HI5_WINDOW + 1.2, respond: true,
-  keys: () => (act.respondAt != null ? [0.5, act.respondAt + 0.2] : [0.5, HI5_OFFER + HI5_WINDOW + 0.2]),
-  setup: (o) => { act.respondAt = null; act.familiar = !!(o && o.familiar); act.dur = HI5_OFFER + HI5_WINDOW + 1.2; act.waiting = true; },
+  prio: 'user', dur: 30, respond: true,
+  keys: () => (act.respondAt != null ? [0.5, act.respondAt + 0.3] : [0.5, HI5_FIRST + 0.4]),
+  setup: (o) => { act.respondAt = null; act.familiar = !!(o && o.familiar); act.dur = 30; act.waiting = false; act.beats = stageOf() === 'baby' || reduceMotion ? ['r'] : state._held ? ['r', 'r'] : ['r', 'l', 'b']; act.hiBeat = 0; act.b0 = 0; act.fin = null; act.quit = null; act.kick = 0; },
   seq: (s, p, t, baby) => {
-    const r = act.respondAt, end = HI5_OFFER + HI5_WINDOW;
-    if (act.once('open', s >= HI5_OFFER * 0.6) && r == null) { act.inviteOpen = true; emitHost('invite', { name: 'highFive', open: true }); }
-    if (r == null && s >= end && act.waiting) { act.waiting = false; act.inviteOpen = false; emitHost('invite', { name: 'highFive', open: false }); }
-    const offer = k01(s, 0, HI5_OFFER) * (r != null ? 1 : 1 - k01(s, end, end + 0.9));
-    const push = r != null ? k01(s, r, r + 0.1) * (1 - k01(s, r + 0.14, r + 0.4)) : 0;
-    const after = r != null ? 1 - k01(s, r + 0.6, r + 1.4) : 1;
-    const f = act.familiar ? 0.8 : 1; // learned: a smaller, surer palm
-    if (baby) {
-      p.headX -= 0.12 * offer * after; act.bob = 0.03 * offer * after; // leans in
-      if (r != null && act.once('boop', true)) { SFX.boop(); sfxClap(); if (fxOk()) { anim.bounceV += 1.1; burst('star', 6); } }
-    } else {
-      mixPose(p, { rz: 1.38 * f, rx: -0.45 - 0.4 * push, rez: 1.3 * f, rex: -0.1, headZ: -0.05 }, offer * after);
-      if (r == null && offer > 0.9 && !act.rm && !act.familiar) p.rez += Math.sin(t * 6) * 0.03; // a little eager
-      if (r != null && act.once('smack', s >= r + 0.1)) {
-        sfxClap(); armR.hand.getWorldPosition(tmpV);
-        if (fxOk()) { emit('glow', tmpV.clone().add(new THREE.Vector3(0, 0, 0.12)), { size: 0.12, grow: 3, life: 0.35, add: true, color: 0xfef3c7 }); for (let i = 0; i < 6; i++) emit('star', tmpV.clone(), { v: new THREE.Vector3(rand(-0.6, 0.6), rand(-0.2, 0.7), rand(0.1, 0.5)), size: 0.08, life: 0.5, add: true, drag: 2 }); anim.bounceV += 0.7; }
-      }
+    const dt = seqDt(s), name = 'highFive', cur = act.beats[act.hiBeat], r = act.respondAt, done = act.fin != null || act.quit != null;
+    const win = (act.hiBeat === 0 ? HI5_FIRST : HI5_NEXT) * (act.familiar ? 0.75 : 1);
+    if (!done && r == null && !act.waiting && s - act.b0 >= 0.3) setBeat(name, true);
+    if (!done && r == null && s - act.b0 >= win) { setBeat(name, false); act.quit = s; act.dur = s + 1.2; }
+    if (r != null && act.once('hit' + act.hiBeat, true)) { // the smack
+      act.kick = 1; sfxClap(); tone(660 * Math.pow(1.26, act.hiBeat), 0.09, { type: 'triangle', vol: 0.05 });
+      if (fxOk()) { anim.bounceV += 0.55; (cur === 'l' ? armL : armR).hand.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, 0, 0.12)), { size: 0.14, grow: 3.4, life: 0.32, add: true, color: 0xfef3c7 }); for (let i = 0; i < 8; i++) emit('star', tmpV.clone(), { v: new THREE.Vector3(rand(-0.8, 0.8), rand(0.3, 1.1), rand(0, 0.6)), g: 1.6, size: 0.07, life: 0.6 }); if (cur === 'b') { armL.hand.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, 0, 0.12)), { size: 0.14, grow: 3.4, life: 0.32, add: true, color: 0xfef3c7 }); } }
     }
-    if (r != null) { act.face = s < r + 0.12 ? 'big' : s < r + 0.9 ? 'cheer' : 'sunny'; act.dur = r + (act.familiar ? 1.3 : 1.6); }
-    else if (s < end) act.face = act.familiar ? 'smirk' : 'big';
-    else { act.face = 'calm'; anim.lookTarget.set(0.5, 0.1); anim.lastPointer = anim.t; } // no sadness: a casual glance away
-    if (s < end || r != null) lookAtYou();
+    if (r != null && s >= r + 0.26 && !done) {
+      if (act.hiBeat < act.beats.length - 1) { act.hiBeat += 1; act.b0 = s; act.respondAt = null; act.waiting = false; }
+      else { act.fin = s; act.dur = s + 1.9; SFX.up(); if (fxOk()) { anim.bounceV += 1.5; burst('star', 14); } emitHost('combo', { name, n: act.beats.length }); }
+    }
+    act.kick = Math.max(0, act.kick - dt * 5);
+    const live = !done || (r != null && s < r + 0.26);
+    const wR = seqW('wR', !baby && live && (cur === 'r' || cur === 'b') ? 1 : 0, 13, dt), wL = seqW('wL', !baby && live && (cur === 'l' || cur === 'b') ? 1 : 0, 13, dt), wFin = seqW('wFin', act.fin != null ? 1 : 0, 10, dt);
+    if (baby) {
+      const lean = seqW('wLean', live ? 1 : 0, 9, dt); p.headX -= 0.14 * lean; act.bob = 0.03 * lean;
+      if (r != null && act.once('boop', true)) { SFX.boop(); if (fxOk()) { anim.bounceV += 1.1; burst('star', 6); } }
+    } else {
+      mixPose(p, HI5_R, wR); mixPose(p, freeArms(HI5_L), wL);
+      armR.hand.scale.setScalar(1 + 0.85 * wR); if (!state._held) armL.hand.scale.setScalar(1 + 0.85 * wL); // an animator's cheat: a big palm reads at a glance
+      if (act.waiting && fxOk() && s - (act.pulse ?? -1) > 0.55) { act.pulse = s; (cur === 'l' ? armL : armR).hand.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, 0, 0.1)), { size: 0.15, grow: 2.6, life: 0.5, add: true, color: 0x34d399 }); if (cur === 'b') { armL.hand.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, 0, 0.1)), { size: 0.15, grow: 2.6, life: 0.5, add: true, color: 0x34d399 }); } } // tap here
+      p.rx -= 0.35 * act.kick * (cur === 'l' ? 0 : 1); if (!state._held) p.lx -= 0.35 * act.kick * (cur === 'r' ? 0 : 1); // the hand gives under the smack
+      p.headZ += 0.1 * (wL - wR); p.lean += 0.05 * (wR - wL); p.headX -= 0.05 * Math.max(wR, wL) + 0.1 * act.kick; act.bob = -0.03 * act.kick;
+      if (r == null && !done && !act.rm && !act.familiar) { p.rez += Math.sin(t * 7) * 0.05 * wR; p.lez += Math.sin(t * 7) * 0.05 * wL; } // a little eager
+      mixPose(p, freeArms({ lz: -2.3, lx: -0.3, lez: -0.3, lex: 0, rz: 2.3, rx: -0.3, rez: 0.3, rex: 0, headX: tipBack(-0.1) }), wFin);
+      if (wFin > 0.5 && !act.rm) { p.lean += Math.sin(t * 11) * 0.05; p.headZ += Math.sin(t * 11 + 1) * 0.04; }
+    }
+    if (act.fin != null) act.face = 'cheer';
+    else if (act.quit != null) { act.face = act.hiBeat ? 'smirk' : 'calm'; if (!act.hiBeat) { anim.lookTarget.set(0.5, 0.1); anim.lastPointer = anim.t; } else lookAtYou(); }
+    else { act.face = r != null ? 'cheer' : act.familiar || act.hiBeat ? 'smirk' : 'big'; lookAtYou(); }
   },
+  cleanup: () => { armR.hand.scale.setScalar(1); armL.hand.scale.setScalar(1); act.pulse = null; },
 });
 function seqRespond() {
   const def = curSeq();
   if (!def || !def.respond || !act.waiting || act.respondAt != null) return false;
-  const s = act.t;
-  if (act.name === 'highFive' && s < HI5_OFFER * 0.6) return false; // the palm isn't up yet
+  const s = act.t, name = act.name;
+  if (name === 'throwBall') { rallyReturn(s); return true; }
   act.respondAt = s; act.waiting = false;
-  if (act.inviteOpen) { act.inviteOpen = false; emitHost('invite', { name: act.name, open: false }); }
+  if (act.inviteOpen) { act.inviteOpen = false; emitHost('invite', { name, open: false }); }
   return true;
 }
-// Throw and catch: a ball comes from you, it catches it and throws it back. A Baby gets a gentle bonk.
+// Throw and catch, a real rally. You send the ball, it catches it, winds up and lobs it back at you. It
+// hangs there for a moment: tap it, or swipe up, to send it back, and every return is a little faster.
+// Keep it going long enough and it bonks Stash on the head. Miss, and the ball bounces off, no harm done.
+const BALL_K = 2.6, RALLY_WINDOW = 1.9, RALLY_END = 4;
+const rallyPace = () => Math.max(0.68, 1 - 0.1 * (act.round || 0));
+function rallyGo(ph, s) { act.phase = ph; act.p0 = s; }
+function rallyReturn(s) {
+  setBeat('throwBall', false);
+  act.round += 1; emitHost('rally', { n: act.round }); sfxClap();
+  if (fxOk()) { ball.getWorldPosition(tmpV); emit('glow', tmpV.clone(), { size: 0.12, grow: 3, life: 0.3, add: true, color: 0xfef3c7 }); }
+  act.dir = act.round % 2 ? 1 : -1;
+  rallyGo(act.round >= RALLY_END ? 'bonk' : 'in', s);
+}
 defSeq('throwBall', {
-  prio: 'user', dur: 3.4, keys: [0.3, 1.2, 2.3],
+  prio: 'user', dur: 60, respond: true, live: true,
   alt: () => (stageOf() === 'baby' ? 'ballBonk' : null),
-  setup: (o) => { act.dir = clamp(Number(o && o.dir) || 0, -1, 1); },
+  setup: (o) => { act.dir = clamp(Number(o && o.dir) || 0, -1, 1); act.round = 0; act.dur = 60; act.waiting = false; act.respondAt = null; act.kick = 0; act.sq = 0; act.offer = !!(o && o.offer); act.phase = act.offer ? 'hand' : 'in'; act.p0 = 0; },
   seq: (s, p, t) => {
-    const oneHand = !!state._held, side = oneHand ? 0.2 : 0;
-    const catchAt = () => { if (oneHand) return armR.holdFix.getWorldPosition(tmpS); armL.holdFix.getWorldPosition(tmpS); return tmpS.add(armR.holdFix.getWorldPosition(tmpV)).multiplyScalar(0.5).add(tmpV.set(0, 0.03, 0.06)); };
-    if (act.once('in', true)) {
+    const dt = seqDt(s), oneHand = !!state._held, pace = rallyPace(), l = s - act.p0, ph = act.phase, k = BALL_K * anim.scale;
+    const catchAt = () => { if (oneHand) return armR.holdFix.getWorldPosition(tmpS); armL.holdFix.getWorldPosition(tmpS); return tmpS.add(armR.holdFix.getWorldPosition(tmpV)).multiplyScalar(0.5).add(tmpV.set(0, 0.05, 0.09)); };
+    const fast = act.rm ? 0.001 : 1;
+    if (ph === 'hand' && act.once('hand', true)) { root.updateWorldMatrix(true, true); scene.attach(ball); ball.visible = true; ball.scale.setScalar(k); rallyGo('held', s); }
+    if (ph === 'in' && act.once('in' + act.round, true)) {
       root.updateWorldMatrix(true, true);
-      const from = camera.position.clone().lerp(controls.target, 0.3).add(new THREE.Vector3(act.dir * 0.6, -0.5, 0));
-      fly(ball, from, catchAt, act.rm ? 0.001 : 0.7, { arc: 0.35, spin: 5, end: () => { SFX.pick(); if (fxOk()) anim.bounceV += 0.5; } });
+      const from = act.round ? ball.getWorldPosition(new THREE.Vector3()) : camera.position.clone().lerp(controls.target, 0.3).add(new THREE.Vector3(act.dir * 0.6, -0.5, 0));
+      flights.length = 0; fly(ball, from, catchAt, 0.62 * pace * fast, { arc: 0.3, spin: 5, scale: k, end: () => { act.kick = 1; act.sq = 1; SFX.pick(); if (fxOk()) anim.bounceV -= 0.5; rallyGo('held', act.t); } });
       SFX.whoosh();
     }
-    const reach = k01(s, 0.05, 0.6) * (1 - k01(s, 1.6, 1.9));
-    mixPose(p, { rz: 0.3 - side, rx: -1.65, rez: -0.6, rex: -0.5, headX: 0.04, lean: -0.08 * act.dir }, reach);
-    if (!oneHand) mixPose(p, { lz: -0.3, lx: -1.65, lez: 0.6, lex: -0.5 }, reach);
-    act.rightUpright = reach;
-    const held = s > 0.75 && s < 2.0 && !flights.some((x) => x.obj === ball);
-    if (held && ball.visible) ball.position.copy(catchAt());
-    const wind = k01(s, 1.6, 1.9) * (1 - k01(s, 2.0, 2.15)), toss = s >= 2.0 ? envelope(clamp((s - 2.0) / 1.2, 0, 1), 0.08, 0.5) : 0;
-    mixPose(p, { rz: 0.3, rx: -0.6, rez: -0.3, rex: -0.2 }, wind);
-    mixPose(p, { rz: 0.3, rx: -2.0, rez: -0.2, rex: -0.1, headX: tipBack(-0.06) }, toss);
-    if (!oneHand) { mixPose(p, { lz: -0.3, lx: -0.6, lez: 0.3, lex: -0.2 }, wind); mixPose(p, { lz: -0.3, lx: -2.0, lez: 0.2, lex: -0.1 }, toss); }
-    if (act.once('out', s >= 2.05)) { const from = ball.getWorldPosition(new THREE.Vector3()), to = camera.position.clone().lerp(controls.target, 0.25).add(new THREE.Vector3(0, -0.3, 0)); fly(ball, from, to, act.rm ? 0.001 : 0.75, { arc: 0.4, spin: -5, shrink: true, end: () => { ball.visible = false; careProps.add(ball); } }); SFX.whoosh(); }
-    if (s < 2.05) lookAtWorld(ball.visible ? ball.getWorldPosition(tmpV) : catchAt()); else lookAtYou();
-    act.face = s < 0.75 ? 'big' : s < 2.0 ? 'cheer' : s < 2.8 ? 'surprised' : 'sunny';
+    if (ph === 'held') { ball.position.copy(catchAt()); if (l >= (act.round || act.offer ? 0.5 : 0.8) * pace) rallyGo('wind', s); }
+    if (ph === 'wind') { ball.position.copy(catchAt()); if (l >= 0.34 * pace) rallyGo('toss', s); }
+    if (ph === 'toss' && act.once('out' + act.round, true)) {
+      const from = ball.getWorldPosition(new THREE.Vector3()), to = camera.position.clone().lerp(controls.target, 0.5).add(new THREE.Vector3(rand(-0.12, 0.12), -0.1, 0));
+      fly(ball, from, to, 0.6 * pace * fast, { arc: 0.28, spin: 6, scale: k * 1.15, end: () => { act.hang = ball.position.clone(); rallyGo('wait', act.t); setBeat('throwBall', true); } });
+      SFX.whoosh(); if (fxOk()) anim.bounceV += 1.15;
+    }
+    if (ph === 'wait') {
+      if (act.hang) { ball.position.copy(act.hang); ball.position.y -= 0.07 * l * l; ball.rotation.x += dt * 2; }
+      if (fxOk() && s - (act.pulse ?? -1) > 0.5) { act.pulse = s; emit('glow', ball.position.clone(), { size: 0.3, grow: 2, life: 0.5, add: true, color: 0x34d399 }); } // tap here
+      if (l >= RALLY_WINDOW * pace) { setBeat('throwBall', false); rallyGo('miss', s); }
+    }
+    if (ph === 'miss' && act.once('miss', true)) {
+      const from = ball.getWorldPosition(new THREE.Vector3()), floor = new THREE.Vector3(from.x * 0.5 + 0.2, 0.1 * anim.scale, 0.95 * anim.scale);
+      fly(ball, from, floor, 0.42 * fast, { arc: 0, spin: 7, scale: k, end: () => { SFX.thud(); fly(ball, ball.position, floor.clone().add(new THREE.Vector3(0.55, 0, 0.3).multiplyScalar(anim.scale)), 0.6 * fast, { arc: 0.22, spin: 9, scale: k, shrink: true, end: () => { ball.visible = false; } }); } });
+      act.dur = s + 2.2;
+    }
+    if (ph === 'bonk' && act.once('bonk', true)) {
+      const from = ball.getWorldPosition(new THREE.Vector3());
+      flights.length = 0;
+      fly(ball, from, () => headG.getWorldPosition(tmpS).add(tmpV.set(0.03, 0.6 * anim.scale, 0.08)), 0.55 * fast, { arc: 0.22, spin: 6, scale: k, end: () => {
+        SFX.boop(); tone(220, 0.14, { type: 'sine', vol: 0.07, slide: 0.7 }); if (fxOk()) anim.bounceV -= 1.2; act.bonked = act.t;
+        const f2 = new THREE.Vector3(0.75, 0.1, 0.72).multiplyScalar(anim.scale);
+        fly(ball, ball.position, f2, 0.7 * fast, { arc: 0.5, spin: 8, scale: k, end: () => { SFX.thud(); fly(ball, ball.position, new THREE.Vector3(1.35, 0.1, 1.1).multiplyScalar(anim.scale), 0.7 * fast, { arc: 0.08, spin: 8, scale: k, shrink: true, end: () => { ball.visible = false; } }); } });
+      } });
+      act.dur = s + 3.6;
+    }
+    if (act.bonked != null && act.once('cheer', act.t > act.bonked + 0.9)) { SFX.giggle(); SFX.up(); if (fxOk()) { anim.bounceV += 1.5; burst('star', 16); } emitHost('combo', { name: 'throwBall', n: act.round }); }
+    act.kick = Math.max(0, act.kick - dt * 4.5); act.sq = Math.max(0, act.sq - dt * 7);
+    if ((ph === 'held' || ph === 'wind') && ball.visible) { const q = act.sq; ball.scale.set(k * (1 + 0.2 * q), k * (1 - 0.26 * q), k * (1 + 0.2 * q)); ball.rotation.set(0.25, t * 0.8, 0.12); } // its colours to the front
+    const inPlay = ph === 'in' || ph === 'held' || ph === 'wait' || ph === 'hand';
+    const ready = seqW('wReady', inPlay ? 1 : 0, 12, dt), wind = seqW('wWind', ph === 'wind' ? 1 : 0, 18, dt), toss = seqW('wToss', ph === 'toss' ? 1 : 0, 20, dt), shrug = seqW('wShrug', ph === 'miss' ? 1 : 0, 8, dt), side = seqW('wSide', ph === 'in' || ph === 'held' ? act.dir : 0, 7, dt);
+    mixPose(p, freeArms({ lz: -0.42, lx: -1.5, lez: 0.85, lex: -0.5, rz: 0.42, rx: -1.5, rez: -0.85, rex: -0.5, headX: 0.04 }), ready);
+    mixPose(p, freeArms({ lz: -0.3, lx: -0.55, lez: 0.5, lex: -0.3, rz: 0.3, rx: -0.55, rez: -0.5, rex: -0.3, headX: 0.14 }), wind);
+    mixPose(p, freeArms({ lz: -0.3, lx: -2.3, lez: 0.15, lex: -0.05, rz: 0.3, rx: -2.3, rez: -0.15, rex: -0.05, headX: tipBack(-0.12) }), toss);
+    mixPose(p, freeArms({ lz: -0.95, lx: -0.5, lez: -0.9, lex: -0.4, rz: 0.95, rx: -0.5, rez: 0.9, rex: -0.4, headZ: 0.12 }), shrug);
+    act.bob = -0.07 * wind - 0.05 * act.kick; p.headX -= 0.16 * act.kick; p.lean -= 0.1 * side; act.walkX = 0.2 * side; act.facing = 0.25 * side; act.rightUpright = Math.max(ready, wind);
+    if (ph === 'wait' && !act.rm) { p.headZ += Math.sin(t * 6) * 0.03; act.bob = 0.012 * Math.abs(Math.sin(t * 6)); }
+    if (ball.visible && ph !== 'toss') lookAtWorld(ball.getWorldPosition(tmpV)); else lookAtYou();
+    if (act.bonked != null && act.t < act.bonked + 0.8 && !act.rm) p.headZ += Math.sin(act.t * 22) * 0.09 * (1 - (act.t - act.bonked) / 0.8);
+    act.face = ph === 'miss' ? 'squint' : ph === 'bonk' ? (act.bonked != null ? (act.t < act.bonked + 0.9 ? 'surprised' : 'cheer') : 'big') : ph === 'wait' ? 'big' : ph === 'wind' ? 'smirk' : ph === 'toss' ? 'surprised' : ph === 'held' ? 'cheer' : 'big';
   },
+  cleanup: () => { setBeat('throwBall', false); ball.scale.setScalar(1); },
 });
 // Growing up (Baby to Kid): looks at its new hands, then its feet, then tries a move.
 defSeq('growUp', {
@@ -4600,7 +4683,8 @@ function update(dt) {
     } else if (L === 'ok' && state.mood === 'angry' && !reduceMotion && stage !== 'baby' && !act.name) startAction(Math.random() < 0.6 ? 'stomp' : pick(idleActions()));
     else if (L === 'ok' && state.mood === 'happy' && !reduceMotion) {
       const r = Math.random();
-      if (stage !== 'baby' && !act.name && r < 0.55) { const nm = pick(idleActions()); if (isSeq(nm)) play(nm, { ambient: true }); else startAction(nm); }
+      if (playInvites && !act.name && !widget.on && anim.t > 25 && anim.t - (anim.lastInvite ?? -999) > 150 && r < 0.2) { anim.lastInvite = anim.t; play(stage === 'baby' ? 'peekaboo' : pick(['highFive', 'peekaboo', 'throwBall']), { ambient: true, offer: true }); } // now and then it asks you to play
+      else if (stage !== 'baby' && !act.name && r < 0.55) { const nm = pick(idleActions()); if (isSeq(nm)) play(nm, { ambient: true }); else startAction(nm); }
       else if (stage === 'baby' && !act.name && r < 0.12 && signatureFor()) play(signatureFor(), { ambient: true }); // a Baby's headphones
       else if (r < 0.66) anim.squint = 0.9;
       else if (r < 0.8) { anim.idleFace = pick(['calm', 'smirk', 'tongue', 'kawaii'].filter((f) => f !== state.face)); anim.idleFaceT = 1.4; }
@@ -5797,6 +5881,7 @@ function handle(msg) {
       if (Number.isFinite(msg.wokeAt)) { wokeAt = msg.wokeAt; if (asleep() && wokenTonight()) endAction(true); } // already woken tonight: no bed
       if (msg.asleep === true) { if (msg.tuck) wokeAt = null; goToBed(!!msg.instant); } else if (msg.asleep === false) wakeUp(); // tuck: put back to bed by you, so it sleeps the rest of the night
       break;
+    case 'invites': playInvites = !!msg.on; break;
     case 'sound': soundOn = !!msg.on; if (soundOn) SFX.pick(); break;
     case 'tomb': setTomb(msg.tomb); break;
     case 'pause': if (msg.on) { seqQueue.splice(0).forEach((d) => seqDone(d.name, d.o, false, 'expired')); anim.paused = true; // backgrounded: reconcile on return, never replay a backlog (Sequences)

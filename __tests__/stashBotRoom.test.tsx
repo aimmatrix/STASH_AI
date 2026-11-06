@@ -102,6 +102,13 @@ describe('Stash Bot room layout', () => {
         }
     });
 
+    it('hides Play where there is no 3D bot to play with', async () => {
+        onWindow(390, 844);
+        flags.stashBotRoomForEveryone = true;
+        await open();
+        expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+    });
+
     it('moves what the old list held into About', async () => {
         onWindow(390, 844);
         flags.stashBotRoomForEveryone = true;

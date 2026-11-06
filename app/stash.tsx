@@ -18,7 +18,7 @@ import * as Haptics from 'expo-haptics';
 import { isWhiteTheme, keepColors } from '../lib/theme/applyTheme';
 import { WHITE_ON_FILL } from '../lib/theme/themeColors';
 import { useRouter } from 'expo-router';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Dumbbell, Gift, Heart, Moon, Shirt, Volume2, VolumeX, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Dumbbell, Gamepad2, Gift, Hand, Heart, Moon, Shirt, Volume2, VolumeX, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, BackHandler, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -71,8 +71,8 @@ import { memoryLabel, moodName, personalityName, roman } from '../lib/stashBot/w
 
 // Two tabs: how Stash is doing, and dressing it up. Everything to wear, plus its colour,
 // face and light, sits in one row of categories under Dress up.
-// The room layout (hooks/useStashBotRoom.ts) also opens Earn, Gym and About over the panel.
-type Tab = 'today' | 'dress' | 'earn' | 'gym' | 'about';
+// The room layout (hooks/useStashBotRoom.ts) also opens Earn, Gym, Play and About over the panel.
+type Tab = 'today' | 'dress' | 'earn' | 'gym' | 'about' | 'play';
 const TABS: { id: Tab; label: string }[] = [
     { id: 'today', label: 'Today' },
     { id: 'dress', label: 'Dress up' },
@@ -103,6 +103,7 @@ const C = {
     card3: '#1e2a44', stage: '#131c2f', // the raised tab and chips; the floor every shop picture sits on
 };
 const SOUND_KEY = 'stash_pet_sound_v1';
+const HIGH_FIVES_KEY = 'stash_bot_high_fives_v1'; // finished high fives: after a few it knows the routine
 const WOKE_KEY = 'stash_pet_woke_at_v1'; // when the user last woke Stash Bot at night, so it stays up the rest of that night
 
 const t = (s: string, vars?: Record<string, string>) => (vars ? fillTokens(translateUiString(s), vars) : translateUiString(s));
@@ -268,7 +269,7 @@ function StashScreenContent() {
         if (!state) return;
         // What Stash Bot notices: payouts, its battery, growing up, your habits.
         state.events.forEach((e) => {
-            if (e.reason === 'daily_log') rec('log');
+            if (e.reason === 'daily_log') { rec('log'); if (room) setTimeout(() => scene.current?.fx('catch', { id: `log-${state.today}` }), 1100); } // it catches what you logged
             else if (e.reason === 'goal_deposit') rec('goal');
             else if (e.reason === 'week_under_budget') rec('week_good');
         });
@@ -462,11 +463,26 @@ function StashScreenContent() {
     }, [router]);
 
     const onSceneEvent = useCallback((e: StashSceneEvent) => {
-        if (e.type === 'tap') {
-            if (!asleep && !dead) countTap(); // a tap while asleep wakes it: that one is remembered on its own
+        if (e.type === 'ready') scene.current?.invites(room);
+        else if (e.type === 'tap') {
+            if (!asleep && !dead && e.part !== 'play') countTap(); // a tap while asleep wakes it: that one is remembered on its own
             if (!asleep && !dead && (e.part === 'pat' || e.part === 'head')) void claimGoal('pat');
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
             track('stash_tapped', { part: ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'].includes(e.part) ? e.part : 'body' });
+        } else if (e.type === 'invite') {
+            if (!e.open || promptedGame.current) { if (!e.open && e.name !== 'throwBall') promptedGame.current = false; return; }
+            promptedGame.current = true;
+            showToast(e.name === 'highFive' ? t('Tap to high five') : e.name === 'peekaboo' ? t('Tap to say boo') : t('Tap the ball to send it back'));
+        } else if (e.type === 'rally') {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+            if (e.n >= 2) showToast(fillTokens(t('{n} in a row!'), { '{n}': String(e.n) }));
+        } else if (e.type === 'combo') {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            promptedGame.current = false;
+            if (e.name === 'highFive') { highFives.current += 1; AsyncStorage.setItem(HIGH_FIVES_KEY, String(highFives.current)).catch(() => {}); }
+        } else if (e.type === 'sequenceDone') {
+            if (e.name === 'throwBall') promptedGame.current = false;
+            if (!e.completed && (e.reason === 'battery' || e.reason === 'asleep') && (e.name === 'highFive' || e.name === 'throwBall' || e.name === 'peekaboo')) showToast(t('Stash Bot is too tired to play.'));
         } else if (e.type === 'error') { track('stash_scene_error', { reason: e.reason || 'unknown' }); void finishWorkout(false);
         } else if (e.type === 'sizeComplete') {
             if (e.id === sizeReveal?.id) acknowledgeSize(bodySize);
@@ -490,7 +506,7 @@ function StashScreenContent() {
             if (tabRef.current !== 'today') showToast(text);
             AccessibilityInfo.announceForAccessibility(text);
         }
-    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec, claimGoal, showToast]);
+    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec, claimGoal, showToast, room]);
     useEffect(() => { if (!quickSay) return; const id = setTimeout(() => setQuickSay(null), 4500); return () => clearTimeout(id); }, [quickSay]);
 
     // At night Stash Bot gets out of bed to be dressed (tired and yawning) and goes back after.
@@ -529,6 +545,19 @@ function StashScreenContent() {
         return () => sub.remove();
     }, [room, tab, closeSheet]);
     useEffect(() => { if (dead) setTab('today'); }, [dead]);
+
+    // ── games: you start one from Play, or Stash Bot offers one ──────────────────
+    const highFives = useRef(0);
+    const promptedGame = useRef(false);
+    useEffect(() => { AsyncStorage.getItem(HIGH_FIVES_KEY).then((v) => { highFives.current = Number(v) || 0; }).catch(() => {}); }, []);
+    useEffect(() => { scene.current?.invites(room); }, [room]);
+    const startGame = useCallback((name: 'highFive' | 'throwBall' | 'peekaboo') => {
+        Haptics.selectionAsync().catch(() => {});
+        track('stash_tab_opened', { tab: 'play' });
+        promptedGame.current = false;
+        openTab('today');
+        setTimeout(() => scene.current?.fx(name, { id: `${name}-${Date.now()}`, familiar: name === 'highFive' && highFives.current >= 3 }), 260);
+    }, [openTab]);
 
     const openCat = useCallback((next: Cat) => {
         if (next === cat) return;
@@ -842,6 +871,7 @@ function StashScreenContent() {
         { id: 'earn', label: t('Earn'), Icon: Coins },
         { id: 'dress', label: t('Dress up'), Icon: Shirt },
         { id: 'gym', label: t('Gym'), Icon: Dumbbell },
+        ...(canShowStash3D() ? [{ id: 'play' as Tab, label: t('Play'), Icon: Gamepad2 }] : []), // the games need the 3D bot
     ];
     const roomHome = () => (state ? (
         <ScrollView key="today" contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
@@ -915,6 +945,27 @@ function StashScreenContent() {
             </ScrollView>
         </>
     );
+    const games: { id: 'highFive' | 'throwBall' | 'peekaboo'; label: string; Icon: typeof Coins }[] = [
+        { id: 'highFive', label: t('High five'), Icon: Hand },
+        { id: 'throwBall', label: t('Throw the ball'), Icon: Gamepad2 },
+        { id: 'peekaboo', label: t('Peekaboo'), Icon: Heart },
+    ];
+    const roomPlay = () => (
+        <>
+            {sheetHead(t('Play'))}
+            <ScrollView contentContainerStyle={styles.sheetBody} showsVerticalScrollIndicator={false}>
+                <View style={styles.card}>
+                    {games.map(({ id, label, Icon }, i) => (
+                        <Pressable key={id} onPress={() => startGame(id)} style={({ pressed }) => [styles.earnRow, i < games.length - 1 && styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={label} ph-label={`stash.game.${id}`}>
+                            <Icon size={20} color={C.goldText} />
+                            <Text style={[styles.rowText, { flex: 1 }]} translate={false}>{label}</Text>
+                            <ChevronRight size={18} color={C.muted} />
+                        </Pressable>
+                    ))}
+                </View>
+            </ScrollView>
+        </>
+    );
     const roomAbout = () => (state ? (
         <>
             {sheetHead(botName ?? 'Stash Bot')}
@@ -957,7 +1008,7 @@ function StashScreenContent() {
         </>
     ) : null);
     // Built only for the sheet on show, and only in the room.
-    const roomPanel = !room ? null : tab === 'earn' ? roomEarn() : tab === 'dress' ? roomDress() : tab === 'gym' ? roomGym() : tab === 'about' ? roomAbout() : roomHome();
+    const roomPanel = !room ? null : tab === 'earn' ? roomEarn() : tab === 'dress' ? roomDress() : tab === 'gym' ? roomGym() : tab === 'play' ? roomPlay() : tab === 'about' ? roomAbout() : roomHome();
 
     return (
         <View style={[styles.screen, wide && styles.screenWide]}>
