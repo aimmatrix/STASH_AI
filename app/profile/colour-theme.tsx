@@ -20,7 +20,14 @@ import {
 } from '../../lib/safeToSpendColor';
 import { THEMES, setAppTheme, useAppTheme } from '../../lib/theme/appTheme';
 import { keepColors } from '../../lib/theme/applyTheme';
-import { translateColor, type ThemeId } from '../../lib/theme/themeColors';
+import {
+    BLACK_FILL_GREEN,
+    BLACK_LINE_STRONG,
+    BLACK_PAGE,
+    WHITE_INK,
+    translateColor,
+    type ThemeId,
+} from '../../lib/theme/themeColors';
 import { refreshWidgetSnapshot } from '../../lib/widgetSnapshot';
 
 const C = {
@@ -40,11 +47,11 @@ const SWATCHES: Record<ThemeId, { page: object; mark: object }> = {
     },
     white: {
         page: keepColors({ backgroundColor: '#FFFFFF', borderColor: '#D4D4D4' }),
-        mark: keepColors({ backgroundColor: '#0A0A0A' }),
+        mark: keepColors({ backgroundColor: WHITE_INK }),
     },
     black: {
-        page: keepColors({ backgroundColor: '#000000', borderColor: '#374151' }),
-        mark: keepColors({ backgroundColor: '#10B981' }),
+        page: keepColors({ backgroundColor: BLACK_PAGE, borderColor: BLACK_LINE_STRONG }),
+        mark: keepColors({ backgroundColor: BLACK_FILL_GREEN }),
     },
 };
 

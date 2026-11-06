@@ -256,7 +256,8 @@ function themeOptions(theme: ThemeId, options: unknown): unknown {
     if (typeof options === 'function') {
         return (...args: unknown[]) => themeOptions(theme, (options as (...a: unknown[]) => unknown)(...args));
     }
-    if (!options || typeof options !== 'object') return options;
+    // `options` is also a common prop name for a plain list of choices: leave those alone.
+    if (!options || typeof options !== 'object' || Array.isArray(options)) return options;
     const source = options as Record<string, unknown>;
     const out: Record<string, unknown> = { ...source };
     for (const key of Object.keys(source)) {

@@ -19,9 +19,14 @@ import { BLACK_CARD, BLACK_PAGE, BLACK_RAISED } from '../../lib/theme/themeColor
 import { StashFlat } from './StashFlat';
 
 // The WebView paints its own navy stage, out of reach of the JSX theme layer.
-const BLACK_SCENE_HTML = STASH_SCENE_HTML
-    .replace('background:#0b1220;overflow', `background:${BLACK_PAGE};overflow`)
-    .replace('#1c2c4b 0%,#111c31 48%,#0b1220 100%', `${BLACK_RAISED} 0%,${BLACK_CARD} 48%,${BLACK_PAGE} 100%`);
+// Built on first use: the page is over 1 MB and only Black needs this copy.
+let blackSceneHtml: string | null = null;
+function getBlackSceneHtml(): string {
+    blackSceneHtml ??= STASH_SCENE_HTML
+        .replace('background:#0b1220;overflow', `background:${BLACK_PAGE};overflow`)
+        .replace('#1c2c4b 0%,#111c31 48%,#0b1220 100%', `${BLACK_RAISED} 0%,${BLACK_CARD} 48%,${BLACK_PAGE} 100%`);
+    return blackSceneHtml;
+}
 
 export interface StashSceneStatus { stage: StashStage; life: StashLife; mood: StashMood }
 
@@ -314,7 +319,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
             <WebView
                 key={attempt}
                 ref={web}
-                source={{ html: onBlack ? BLACK_SCENE_HTML : STASH_SCENE_HTML }}
+                source={{ html: onBlack ? getBlackSceneHtml() : STASH_SCENE_HTML }}
                 originWhitelist={['about:*', 'data:*']}
                 // The page is self-contained: nothing may navigate it anywhere else.
                 onShouldStartLoadWithRequest={(req: { url: string }) => req.url.startsWith('about:') || req.url.startsWith('data:')}

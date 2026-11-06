@@ -178,6 +178,11 @@ describe('themeProps', () => {
         expect((out.colors as string[])[0]).toBe((out.colors as string[])[1]);
     });
 
+    it('leaves a list of choices named options alone', () => {
+        const options = ['Weekly', 'Monthly'];
+        expect(themeProps('black', { options }).options).toBe(options);
+    });
+
     it('keeps a soft grey shadow on White', () => {
         const soft = themeStyle('white', { shadowColor: '#000', shadowOpacity: 0.45 }) as Record<string, unknown>;
         expect(soft.shadowOpacity).toBe(0.08);
