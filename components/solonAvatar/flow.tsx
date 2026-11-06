@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 /** Secondary motion for the original portrait art. No mesh or WebView required. */
 import { memo } from 'react';
 import { StyleSheet } from 'react-native';

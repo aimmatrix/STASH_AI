@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // the card's own colour
 import { LinearGradient } from 'expo-linear-gradient';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';

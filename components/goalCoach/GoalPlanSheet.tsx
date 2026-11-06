@@ -23,6 +23,8 @@
 // saved, so leaving never loses anything.
 
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
+import { WHITE_ON_FILL } from '../../lib/theme/themeColors';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
@@ -615,7 +617,7 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
                             <Text style={styles.hint} translate={false}>{reminderHint}</Text>
                         </View>
                         <View style={[styles.switchTrack, pushOn && styles.switchTrackOn]}>
-                            <View style={[styles.switchThumb, pushOn && styles.switchThumbOn]} />
+                            <View style={[styles.switchThumb, isWhiteTheme() && { backgroundColor: WHITE_ON_FILL }, pushOn && styles.switchThumbOn]} />
                         </View>
                     </Pressable>
                     {notificationsDenied ? (

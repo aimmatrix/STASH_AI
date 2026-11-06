@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // A flat Stash (react-native-svg), drawn while the 3D scene loads and on app
 // builds that cannot show 3D. Same shapes as the design canvas (StashHome board),
 // in the user's shell and light colours.

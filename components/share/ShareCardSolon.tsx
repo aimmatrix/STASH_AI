@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // components/share/ShareCardSolon.tsx
 //
 // The shareable card for a Solon verdict or a Roast Me reply — the artefact

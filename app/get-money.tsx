@@ -15,7 +15,8 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { AlertTriangle, ArrowLeft, Info, Sparkles } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';

@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // components/solonAvatar/frame.tsx
 //
 // How the bottom of the bust ends. Anything drawn down to the bottom edge of

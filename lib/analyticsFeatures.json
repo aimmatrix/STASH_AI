@@ -412,6 +412,7 @@
     "debt_payment_logged": "debts",
     "debt_strategy_changed": "debts",
     "faq_opened": "profile",
+    "colour_theme_changed": "profile",
     "faq_question_opened": "profile",
     "stash_opened": "stash_pet",
     "stash_points_earned": "stash_pet",

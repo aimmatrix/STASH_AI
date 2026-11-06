@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // "Aurora" share card — typography-led poster: "I'M SAVING SMARTER WITH STASH"
 // with the avatar inline at type height, soft corner glows. Identity only:
 // avatar, name, @handle, PRO/FOUNDER pills.

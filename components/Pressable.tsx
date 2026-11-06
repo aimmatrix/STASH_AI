@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // passes styles on; callers are already translated
 // App-wide Pressable that works around an RN 0.81 Fabric regression: when a
 // Pressable's `style` prop is a function (the documented `({ pressed }) => [...]`
 // form), the resolved container styles — backgroundColor, border, shadow — are
