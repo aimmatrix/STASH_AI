@@ -30,7 +30,7 @@ import { useIncomeMode } from '../hooks/useIncomeMode';
 import { useRunway } from '../hooks/useRunway';
 import { Analytics } from '../lib/analytics';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
-import { fillTemplate, totalRunwayDays, type RunwayState } from '../lib/runway';
+import { fillTemplate, formatRunwayDate, totalRunwayDays, type RunwayState } from '../lib/runway';
 import { accent, control, radius } from '../constants/designTokens';
 import { translateUiString } from '../lib/i18n/translationStore';
 
@@ -77,7 +77,7 @@ export default function RunwayWidget({
     focused = false,
     onDismiss,
 }: Props) {
-    const { t } = useTranslation();
+    const { t, language } = useTranslation();
     const router = useRouter();
     const { currencyCode, conversionVersion } = useCurrency();
     const { incomeMode } = useIncomeMode();
@@ -241,7 +241,7 @@ export default function RunwayWidget({
                         onClose={() => setSetupOpen(false)}
                         onSubmit={handleCreate}
                     />
-                    <RunwayFinaleModal finale={finale} onDismiss={runway.dismissFinale} onStartAnother={openSetup} />
+                    <RunwayFinaleModal finale={finale} onDismiss={runway.dismissFinale} onCheckBalance={runway.deferFinale} onStartAnother={openSetup} />
                 </>
             );
         }
@@ -264,7 +264,7 @@ export default function RunwayWidget({
                     onClose={() => setSetupOpen(false)}
                     onSubmit={handleCreate}
                 />
-                <RunwayFinaleModal finale={finale} onDismiss={runway.dismissFinale} onStartAnother={openSetup} />
+                <RunwayFinaleModal finale={finale} onDismiss={runway.dismissFinale} onCheckBalance={runway.deferFinale} onStartAnother={openSetup} />
             </>
         );
     }
@@ -375,19 +375,26 @@ export default function RunwayWidget({
                 )}
 
                 {pendingTopup ? (
-                    <View style={styles.row} testID="runway-topup-prompt">
-                        <Text style={styles.topupTitle} numberOfLines={1}>
+                    <View style={styles.topupBlock} testID="runway-topup-prompt">
+                        <Text style={styles.topupTitle}>
                             {fillTemplate(t('runway_topup_title'), {
                                 amount: money(Math.abs(Number(pendingTopup.amount))),
+                            })}
+                        </Text>
+                        {/* Adding money never moves the finish line: say so. */}
+                        <Text style={styles.topupBody} translate={false}>
+                            {fillTemplate(t('runway_topup_body'), {
+                                date: formatRunwayDate(state.runway.end_date, language),
                             })}
                         </Text>
                         <View style={styles.topupActions}>
                             <Pressable
                                 ph-label="runway.topup-accept"
+                                style={styles.topupAddButton}
                                 onPress={() => { void runway.acceptTopup(pendingTopup); }}
-                                hitSlop={10}
+                                hitSlop={6}
                                 accessibilityRole="button"
-                                accessibilityHint={t('runway_topup_body')}
+                                testID="runway-topup-accept"
                             >
                                 <Text style={styles.topupAcceptText}>{t('runway_topup_accept')}</Text>
                             </Pressable>
@@ -396,9 +403,9 @@ export default function RunwayWidget({
                                 onPress={() => { void runway.declineTopup(pendingTopup); }}
                                 hitSlop={10}
                                 accessibilityRole="button"
-                                accessibilityLabel={t('runway_topup_decline')}
+                                testID="runway-topup-decline"
                             >
-                                <X size={18} color={COLORS.textMuted} />
+                                <Text style={styles.topupDeclineText}>{t('runway_topup_decline')}</Text>
                             </Pressable>
                         </View>
                     </View>
@@ -410,7 +417,7 @@ export default function RunwayWidget({
                 onClose={() => setSetupOpen(false)}
                 onSubmit={handleCreate}
             />
-            <RunwayFinaleModal finale={finale} onDismiss={runway.dismissFinale} onStartAnother={openSetup} />
+            <RunwayFinaleModal finale={finale} onDismiss={runway.dismissFinale} onCheckBalance={runway.deferFinale} onStartAnother={openSetup} />
         </>
     );
 }
@@ -529,19 +536,43 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         letterSpacing: -0.2,
     },
+    topupBlock: {
+        paddingVertical: 12,
+        gap: 4,
+    },
     topupTitle: {
-        flexShrink: 1,
         color: COLORS.text,
         fontSize: 14,
         fontFamily: 'Inter_500Medium',
+    },
+    topupBody: {
+        color: COLORS.textMuted,
+        fontSize: 13,
+        lineHeight: 18,
+        fontFamily: 'Inter_400Regular',
     },
     topupActions: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 16,
+        marginTop: 8,
+    },
+    // Outlined, like the other in-card buttons on Home: the dashboard's
+    // "Add expense" stays the one filled primary.
+    topupAddButton: {
+        paddingVertical: 8,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: COLORS.emerald,
     },
     topupAcceptText: {
         color: COLORS.emerald,
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    topupDeclineText: {
+        color: COLORS.textMuted,
         fontSize: 14,
         fontFamily: 'Inter_600SemiBold',
     },

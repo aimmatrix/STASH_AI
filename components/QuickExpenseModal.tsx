@@ -66,6 +66,7 @@ import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
 import { takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
 import { takeQuickExpenseOpenOptions } from '../lib/quickExpenseEvents';
 import { emitExpenseLogged } from '../lib/expenseLoggedEvents';
+import { reportManualExpenseSaved } from '../lib/catchUpSaveEvents';
 import { cancelTodaysLoggingReminder } from '../lib/loggingReminder';
 import { previewTypedExpense } from '../lib/siriExpense';
 import { confirmSubscription } from '../lib/subscriptionDetector';
@@ -771,6 +772,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 journey?.stage('saving_local');
                 await enqueue(offlineTxn);
                 queued = true;
+                // Catch-up check-ins (flag off: no listener, a no-op): the row is durable on this phone.
+                reportManualExpenseSaved({ externalId, createdAtIso: loggedAtIso, queued: true, txnId: null });
                 await refreshPendingCount();
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 if (named) {
@@ -1031,6 +1034,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense',
                     entry: expenseSnapshot.entry, named: expenseSnapshot.named, backdated: expenseSnapshot.backdated,
                 }, { journey_id: journeyIdOf(journey), direction: 'expense', currency_iso: currencyCode, persistence: 'local_queued' }));
+                // Catch-up check-ins (flag off: a no-op): durable on this phone's queue.
+                reportManualExpenseSaved({ externalId, createdAtIso: expenseSnapshot.createdAt, queued: true, txnId: null });
                 queuedResult();
                 cancelDailyCheckInReminder().catch(() => {});
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
@@ -1193,6 +1198,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 ...(journeyId ? { journeyId } : {}),
                 ...(allowanceRemaining !== null ? { allowanceRemaining } : {}),
             });
+            // Catch-up check-ins (flag off: a no-op): the server has the row and the balance moved.
+            reportManualExpenseSaved({ externalId, createdAtIso: expenseSnapshot.createdAt, queued: false, txnId: inserted.id });
             // The first saved expense is first value (EXPERIMENT.md); only then, from the next
             // local day, does a saved expense count as a meaningful return.
             void (async () => {

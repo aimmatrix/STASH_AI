@@ -1,4 +1,7 @@
+/** @jsxImportSource stash-keep-colours */ // swatches show real card colours
 import { Check } from 'lucide-react-native';
+import { isWhiteTheme } from '../lib/theme/applyTheme';
+import { WHITE_INK } from '../lib/theme/themeColors';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -28,7 +31,7 @@ export function CardColorPicker({ value, onChange }: CardColorPickerProps) {
                         <Pressable
                             key={s.hex}
                             onPress={() => onChange(s.hex)}
-                            style={[styles.swatch, { backgroundColor: s.hex }, active && styles.swatchActive]}
+                            style={[styles.swatch, { backgroundColor: s.hex }, active && styles.swatchActive, active && isWhiteTheme() && { borderColor: WHITE_INK }]}
                             accessibilityRole="button"
                             accessibilityLabel={s.label}
                         >

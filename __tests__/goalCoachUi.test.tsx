@@ -7,6 +7,13 @@ jest.mock('expo-haptics', () => ({ notificationAsync: jest.fn(), NotificationFee
 jest.mock('../lib/analytics', () => ({
     Analytics: { goalPlanAccepted: jest.fn(), goalPlanRevised: jest.fn(), goalPlanCleared: jest.fn(), goalPlanSnoozed: jest.fn() },
 }));
+jest.mock('../lib/goalPlanReminders', () => ({
+    ...jest.requireActual('../lib/goalPlanReminders'),
+    getReminderPermission: jest.fn(async () => 'full'),
+    ensureReminderPermission: jest.fn(async () => 'ready'),
+}));
+// The sheet reaches lib/goalPlans (the phone-reminder RPC), which loads the real client.
+jest.mock('../lib/supabase', () => ({ supabase: { rpc: jest.fn(async () => ({ data: null, error: { code: 'PGRST202' } })), from: jest.fn() } }));
 jest.mock('@gorhom/bottom-sheet', () => {
     const ReactModule = require('react');
     const Sheet = ReactModule.forwardRef((props: { children?: unknown }, ref: unknown) => {
@@ -54,7 +61,8 @@ describe('GoalCoachSection', () => {
         const onAction = jest.fn();
         render(<GoalCoachSection view={view} note={null} capacity={KNOWN} currency="GBP" availability="ready" onAction={onAction} />);
         expect(screen.getByText('£20.00 a week fits your money')).toBeTruthy();
-        fireEvent.press(screen.getByText('Review plan'));
+        // The filled label follows the goal's situation (lib/goalCoach/detailActions): no plan yet = set one up.
+        fireEvent.press(screen.getByText('Set up a saving plan'));
         expect(onAction).toHaveBeenCalledWith('review_plan');
         expect(screen.queryByText(/leaves £100\.00/)).toBeNull();
         fireEvent.press(screen.getByText('Why this amount?'));
@@ -66,8 +74,8 @@ describe('GoalCoachSection', () => {
         const onAction = jest.fn();
         render(<GoalCoachSection view={view} note={null} capacity={KNOWN} currency="GBP" availability="unavailable" onAction={onAction} />);
         expect(screen.getByText(/Saving plans aren’t switched on yet/)).toBeTruthy();
-        expect(screen.queryByText('Review plan')).toBeNull();
-        fireEvent.press(screen.getByText('Add savings'));
+        expect(screen.queryByText('Set up a saving plan')).toBeNull();
+        fireEvent.press(screen.getByText('Record savings'));
         expect(onAction).toHaveBeenCalledWith('add_savings');
     });
 
@@ -114,7 +122,7 @@ describe('GoalPlanSheet', () => {
         expect(screen.getByText('Fits your money this pay cycle.')).toBeTruthy();
         expect(screen.getByText(/14 contributions · finish by/)).toBeTruthy();
         expect(screen.getByText('Daily spending today: £30.00 → £27.14')).toBeTruthy();
-        expect(screen.getByText('Tracking only. A plan doesn’t move or record any money.')).toBeTruthy();
+        expect(screen.getByText('Stash tracks your savings. No money moves.')).toBeTruthy();
         // Optional fields stay out of the first read.
         expect(screen.queryByText('What are you looking forward to about this?')).toBeNull();
     });
@@ -160,7 +168,7 @@ describe('GoalPlanSheet', () => {
         });
         act(() => ref.current!.open('set'));
         fireEvent.changeText(screen.getByLabelText('Amount each time'), '50');
-        expect(screen.getByText('Not checked against your bills and income.')).toBeTruthy();
+        expect(screen.getByText("Affordability hasn't been checked. This amount is your choice.")).toBeTruthy();
         expect(screen.getByText(/part of this plan isn’t protected/)).toBeTruthy();
     });
 
@@ -169,8 +177,9 @@ describe('GoalPlanSheet', () => {
         act(() => ref.current!.open('tight'));
         expect(screen.getByText('Make the next step smaller')).toBeTruthy();
         expect(screen.getByDisplayValue('20')).toBeTruthy();
-        expect(screen.getByText('Skip to the next date')).toBeTruthy();
-        expect(screen.getByText(/Your balance and daily number don’t change/)).toBeTruthy();
+        expect(screen.getByText('Skip this reminder')).toBeTruthy();
+        expect(screen.getByText('Change my plan')).toBeTruthy();
+        expect(screen.getByText(/Your plan, balance and daily number don’t change/)).toBeTruthy();
     });
 
     it('a when-paid plan has no dates and no daily-number hold', () => {

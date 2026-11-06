@@ -72,6 +72,7 @@ import { SIGN_OUT_QUEUE_TRANSLATIONS } from './signOutQueueStrings';
 import { ATLAS_MEMORY_TRANSLATIONS } from './atlasMemoryStrings';
 import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
+import { CATCH_UP_REMINDER_TRANSLATIONS } from './catchUpReminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
 import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
 import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
@@ -99,6 +100,10 @@ import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
 import { ATLAS_STARTER_TRANSLATIONS } from './atlasStarterStrings';
 import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
+import { GOAL_SAVING_TRANSLATIONS } from './goalSavingStrings';
+import { GOAL_PLAN_REMINDER_TRANSLATIONS } from './goalPlanReminderStrings';
+import { GOAL_RECOVERY_TRANSLATIONS } from './goalRecoveryStrings';
+import { GOAL_DETAIL_TRANSLATIONS } from './goalDetailStrings';
 import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
 import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
 import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
@@ -114,11 +119,16 @@ import { SIGNUP_BASICS_TRANSLATIONS } from './signupBasicsStrings';
 import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
 import { BILLS_LINE_TRANSLATIONS } from './billsLineStrings';
+import { THEME_TRANSLATIONS } from './themeStrings';
 import { KEPT_ASIDE_TRANSLATIONS } from './keptAsideStrings';
+import { SHOPPING_REFINE_TRANSLATIONS } from './shoppingRefineStrings';
+import { PRODUCT_OFFERS_TRANSLATIONS } from './productOffersStrings';
 import { WIDE_GOALS_TRANSLATIONS } from './wideGoalsStrings';
 import { PROFILE_CARD_TRANSLATIONS } from './profileCardStrings';
 import { SCAN_FIRST_HOME_TRANSLATIONS } from './scanFirstHomeStrings';
+import { CATCHUP_TRANSLATIONS } from './catchUpStrings';
 import { EXPENSE_DRAFT_TRANSLATIONS } from './expenseDraftStrings';
+import { MONEY_STRETCH_TRANSLATIONS } from './moneyStretchStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -299,6 +309,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SCAN_BALANCE_MATCH_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
     Object.assign(table, REMINDER_TRANSLATIONS[code]);
+    // The catch-up pilot's reminder words, daily / weekly / off choice and change notice (slice R).
+    Object.assign(table, CATCH_UP_REMINDER_TRANSLATIONS[code]);
     // Onboarding Pro offer, its student check and the reminder step's
     // "Pro is on" card (2026-09-28).
     Object.assign(table, ONBOARDING_OFFER_TRANSLATIONS[code]);
@@ -361,6 +373,13 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // New goal form "More goal options" row and its Personal Goal summary word
     // (2026-09-30). "Shared Goal" is already a generic source.
     Object.assign(table, GOAL_OPTIONS_TRANSLATIONS[code]);
+    Object.assign(table, GOAL_SAVING_TRANSLATIONS[code]);
+    // Goal plan sheet phone reminders (2026-11-05): the on/off control, notifications-off line, Set up later, Skip this reminder.
+    Object.assign(table, GOAL_PLAN_REMINDER_TRANSLATIONS[code]);
+    // Overdue-goal recovery: suggested new date + its basis line (2026-11-05).
+    Object.assign(table, GOAL_RECOVERY_TRANSLATIONS[code]);
+    // Personal goal detail (2026-11-05): one primary per state, the More goal options summary, merged Activity.
+    Object.assign(table, GOAL_DETAIL_TRANSLATIONS[code]);
     // Website money check -> app handoff (2026-09-30): the "From your money
     // check on stashai.co.uk" line, the save screen's code helper, and the
     // /web-audit/<code> landing route's states.
@@ -433,9 +452,12 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // The bills line under the daily ring and its bill list in "Why this number"
     // (2026-10-26, docs/design/bills-reserve-buffer/BUILD-PLAN.md). Only new sources.
     Object.assign(table, BILLS_LINE_TRANSLATIONS[code]);
+    Object.assign(table, THEME_TRANSLATIONS[code]);
     // The kept-aside amount on the bills line, its sheet row and editor, and the hero's £0
     // reason (2026-11-03, BUILD-PLAN.md step 2). Only new sources.
     Object.assign(table, KEPT_ASIDE_TRANSLATIONS[code]);
+    // The "Refine search" request dropped into the Atlas composer (2026-11-05). Only new sources.
+    Object.assign(table, SHOPPING_REFINE_TRANSLATIONS[code]);
     // Goals on a wide screen (2026-10-26): the large goal's "to go", the New goal row and the list's empty lines.
     Object.assign(table, WIDE_GOALS_TRANSLATIONS[code]);
     // The Profile tab's split card (2026-10-26). Only new sources.
@@ -446,8 +468,15 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SIGNUP_BASICS_TRANSLATIONS[code]);
     // Home's scan-first card for an empty new account (2026-11-02, stream F). Only new sources.
     Object.assign(table, SCAN_FIRST_HOME_TRANSLATIONS[code]);
+    // Catch-up check-ins (catchUpPilot, 4 Nov 2026): Home's row, the sheet and the freshness line. Only new sources.
+    Object.assign(table, CATCHUP_TRANSLATIONS[code]);
     // The expense form's kept draft line (2026-11-02, stream F). Only new sources.
     Object.assign(table, EXPENSE_DRAFT_TRANSLATIONS[code]);
+    // Money Stretch (2026-11-05): the hero's "Lasts until" line and its ask for a date. Only new sources.
+    Object.assign(table, MONEY_STRETCH_TRANSLATIONS[code]);
+    // Product offers under the affordability card (2026-11-05, budget product recommendations): search line,
+    // delivery/total/impact wording, limit badge, freshness and the empty/error/rate-limit lines. Only new sources.
+    Object.assign(table, PRODUCT_OFFERS_TRANSLATIONS[code]);
     return table;
 }
 

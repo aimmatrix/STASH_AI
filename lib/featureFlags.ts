@@ -106,6 +106,20 @@ interface FeatureFlags {
      *  turns it on; ship it only with the free-Pro pilot on, or a new account
      *  meets a bot it can't open. */
     botOnboarding: boolean;
+    /** Catch-up check-ins (docs/implementation/catch-up/CONTRACT.md): the durable
+     *  check-in facts, no-spend and weekly progress behind lib/catchUp. Off by
+     *  default and not forced on in __DEV__: the simulator shows what users see.
+     *  Off = lib/catchUp's hook is inert (no reads, writes or listeners) and no
+     *  surface that depends on it appears; existing logging is untouched. */
+    catchUpPilot: boolean;
+    /** Money Stretch "Make it last" offer (docs/plans/money-stretch-plan-2026-11-05.md,
+     *  section 6): the automatic bottom sheet, the quiet Home row, and the budget
+     *  push that only fires for a category running ahead of pace. Off by default
+     *  (a bundle built with STASH_MONEY_STRETCH_OFFER=1 turns it on) and forced on
+     *  in __DEV__ by `isMoneyStretchOfferEnabled()` like the other beta flags. The
+     *  "When does your next money come in?" date chooser is NOT behind it: that is
+     *  a correctness fix for the fixed-date stretch figure. */
+    moneyStretchOffer: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -123,6 +137,8 @@ const DEFAULT_FLAGS: FeatureFlags = {
     billsLine: false,
     billsLineFrom: null,
     botOnboarding: false,
+    catchUpPilot: false,
+    moneyStretchOffer: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -153,6 +169,9 @@ function resolve(): FeatureFlags {
         billsLine: typeof raw.billsLine === 'boolean' ? raw.billsLine : DEFAULT_FLAGS.billsLine,
         billsLineFrom: typeof raw.billsLineFrom === 'string' ? raw.billsLineFrom : DEFAULT_FLAGS.billsLineFrom,
         botOnboarding: typeof raw.botOnboarding === 'boolean' ? raw.botOnboarding : DEFAULT_FLAGS.botOnboarding,
+        catchUpPilot: typeof raw.catchUpPilot === 'boolean' ? raw.catchUpPilot : DEFAULT_FLAGS.catchUpPilot,
+        moneyStretchOffer:
+            typeof raw.moneyStretchOffer === 'boolean' ? raw.moneyStretchOffer : DEFAULT_FLAGS.moneyStretchOffer,
     };
 }
 
@@ -257,4 +276,16 @@ export function isBillsLineShownFor(createdAt: string | null | undefined): boole
 // Stash Bot leads sign-up and sleeps on Today after Pro ends. Off by default; see the flag's comment.
 export function isBotOnboardingEnabled(): boolean {
     return FLAGS.botOnboarding;
+}
+
+// Catch-up check-ins (lib/catchUp). Off by default; see the flag's comment.
+export function isCatchUpPilotEnabled(): boolean {
+    return FLAGS.catchUpPilot;
+}
+
+// Money Stretch "Make it last" offer. Off in production config; on in __DEV__ so
+// the simulator exercises it (the flag is pure JS: no native rebuild gap). The
+// date chooser for stretch users is not gated by this.
+export function isMoneyStretchOfferEnabled(): boolean {
+    return FLAGS.moneyStretchOffer || __DEV__;
 }

@@ -9,8 +9,22 @@
 // The draft lives in this component and survives closing and reopening the
 // sheet and expanding "More plan options"; it is reset only when the plan
 // revision it was based on changes or a different mode is opened.
+//
+// Phone reminders are ON by default for a new plan and shown, with the next
+// date, BEFORE accepting, with a visible off control. They are a separate
+// preference (goal_plans.push_reminders, written only by the
+// set_goal_plan_push_reminders RPC); the plan's own in_app/off `reminders`
+// stays the in-app due state. Accepting asks the OS for permission in this
+// context if it was never asked, and never blocks saving. A missing RPC or
+// column degrades silently: the in-app behaviour is untouched.
+//
+// 'proposal' opens the sheet for a goal that has no plan yet (just created, or
+// an unplanned goal). It adds one quiet "Set up later"; the goal is already
+// saved, so leaving never loses anything.
 
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
+import { WHITE_ON_FILL } from '../../lib/theme/themeColors';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
@@ -20,6 +34,8 @@ import { Text } from '../Text';
 import { Disclosure } from '../ui/Disclosure';
 import { SUPPORTED_CURRENCIES, formatMoneyAnyCurrency, type CurrencyCode } from '../../constants/Currencies';
 import { Analytics } from '../../lib/analytics';
+import type { NotificationPermissionState } from '../../lib/notificationPermission';
+import { ensureReminderPermission, getReminderPermission } from '../../lib/goalPlanReminders';
 import { fillTokens, translateUiString as t } from '../../lib/i18n/translationStore';
 import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { affordableContributionMinor, planFits, roundDownFriendly, type Capacity } from '../../lib/goalCoach/capacity';
@@ -28,6 +44,7 @@ import type { PlanImpact } from '../../lib/goalCoach/money';
 import {
     isScheduledCadence,
     localDayKey,
+    nextDueAfter,
     nextDueOnOrAfter,
     projectFinish,
     storedDateToKey,
@@ -36,10 +53,13 @@ import {
     type PlanCadence,
 } from '../../lib/goalCoach/schedule';
 import type { GoalPlan, GoalPlanDraft, ReservablePlan } from '../../lib/goalCoach/types';
-import type { PlanWrite } from '../../lib/goalPlans';
+import { phoneRemindersOn, setGoalPlanPushReminders, type PlanWrite, type PushRemindersWrite } from '../../lib/goalPlans';
 import { dayNumberFromKey } from '../../utils/calendarDays';
 
-export type PlanSheetMode = 'review' | 'set' | 'adjust' | 'tight' | 'revise';
+/** Longer than the opening animation, shorter than anyone could read the sheet and swipe it away. */
+const OPENING_SETTLE_MS = 1000;
+
+export type PlanSheetMode = 'review' | 'set' | 'adjust' | 'tight' | 'revise' | 'proposal';
 
 export interface GoalPlanSheetRef {
     open: (mode: PlanSheetMode) => void;
@@ -58,6 +78,14 @@ export interface GoalPlanSheetProps {
     clearPlan: () => Promise<boolean>;
     snooze: () => Promise<boolean>;
     newRequestId: () => string;
+    /** Proposal mode only: the person chose "Set up later" (or dismissed the sheet without a plan). Fires once per opening. */
+    onDismissLater?: () => void;
+    /** A plan was saved from this sheet. */
+    onPlanSaved?: () => void;
+    /** The sheet finished closing, for any reason. */
+    onClose?: () => void;
+    /** Overrides for the phone-reminder side effects (tests). */
+    setPushReminders?: (goalId: string, on: boolean) => Promise<PushRemindersWrite>;
 }
 
 const CADENCE_LABEL: Record<PlanCadence, string> = {
@@ -88,12 +116,33 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
     const [reason, setReason] = useState('');
     const [constraintNote, setConstraintNote] = useState('');
     const [checkpointText, setCheckpointText] = useState('');
-    const [reminders, setReminders] = useState<'in_app' | 'off'>('in_app');
+    // Phone reminders: on by default for a new plan.
+    const [pushOn, setPushOn] = useState(true);
+    const [permission, setPermission] = useState<NotificationPermissionState | null>(null);
+    // The plan is saved but the OS said no to notifications just now: keep the
+    // sheet open long enough to read the one line, then close on the person's tap.
+    const [savedDenied, setSavedDenied] = useState(false);
     const [optionsOpen, setOptionsOpen] = useState(false);
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
     const requestIdRef = useRef<string | null>(null);
     const seededFor = useRef<string | null>(null);
+    const modeRef = useRef<PlanSheetMode>('review');
+    const savedRef = useRef(false);
+    // What tells a real close from the early report while opening (see handleSheetClose).
+    const presentedRef = useRef(false);
+    const closingRef = useRef(false);
+    const openedAtRef = useRef(0);
+    const closeSheet = useCallback(() => {
+        closingRef.current = true;
+        sheetRef.current?.close();
+    }, []);
+    const laterReportedRef = useRef(false);
+    // What the plan's phone reminders were when this draft was seeded, so only a
+    // real change calls the RPC. `override` remembers a successful RPC write for
+    // the revision it was made against (the RPC does not bump the revision).
+    const initialPushRef = useRef(true);
+    const pushOverrideRef = useRef<{ revision: number; value: boolean } | null>(null);
 
     const remainingMinor = Math.max(0, toMinor(goal.target_amount - goal.current_amount, cur));
     const todayKey = localDayKey(new Date());
@@ -129,7 +178,13 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
         setReason(plan?.reason ?? '');
         setConstraintNote(plan?.constraintNote ?? '');
         setCheckpointText(plan?.checkpointAmount != null ? String(plan.checkpointAmount) : '');
-        setReminders(plan?.reminders ?? 'in_app');
+        const pushNow = plan
+            ? (pushOverrideRef.current && pushOverrideRef.current.revision === plan.revision
+                ? pushOverrideRef.current.value
+                : phoneRemindersOn(plan))
+            : true;
+        initialPushRef.current = pushNow;
+        setPushOn(pushNow);
         setOptionsOpen(false);
         setMessage(null);
         requestIdRef.current = null;
@@ -138,12 +193,22 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
     useImperativeHandle(ref, () => ({
         open: (nextMode) => {
             setMode(nextMode);
+            modeRef.current = nextMode;
+            presentedRef.current = false;
+            closingRef.current = false;
+            openedAtRef.current = Date.now();
+            savedRef.current = false;
+            laterReportedRef.current = false;
+            setSavedDenied(false);
+            if (nextMode === 'proposal') Analytics.goalPlanProposal({ outcome: 'shown' });
             seed(nextMode);
+            // Know before accepting whether the phone can be reached.
+            void getReminderPermission().then(setPermission, () => setPermission(null));
             // One request id per review: every retry of this tap reuses it.
             if (!requestIdRef.current) requestIdRef.current = props.newRequestId();
             sheetRef.current?.expand();
         },
-        close: () => sheetRef.current?.close(),
+        close: () => closeSheet(),
     }), [seed, props]);
 
     const amount = parseMoneyInput(amountText, cur);
@@ -176,7 +241,7 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
                 ? (affordableHere
                     ? fillTokens(t('More than this pay cycle has room for. About {amount} {cadence} fits.'), { '{amount}': money(toMajor(affordableHere, cur)), '{cadence}': t(CADENCE_WORD[cadence]) })
                     : t('This pay cycle has no room for it. You can still choose it, or pick a later start.'))
-                : t('Not checked against your bills and income.');
+                : t("Affordability hasn't been checked. This amount is your choice.");
 
     const finishLine = !amountValid
         ? null
@@ -204,6 +269,42 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
         return parts.join('. ');
     })();
 
+    // "Needed to reach your date" and "room in your budget" are different
+    // questions with different sources, so they are two lines, never one blended
+    // claim. The room line only appears when the budget could actually be read,
+    // and never alongside the "too much" warning that already says it.
+    const neededCadence: PlanCadence = view?.facts.requiredCadence ?? 'weekly';
+    const neededLine = deadlineKey && view?.facts.requiredMinor != null && isScheduledCadence(neededCadence)
+        ? fillTokens(t('Needed to reach {date}: about {amount} {cadence}'), {
+            '{date}': defaultFormatDay(deadlineKey),
+            '{amount}': money(toMajor(view.facts.requiredMinor, cur)),
+            '{cadence}': t(CADENCE_WORD[neededCadence]),
+        })
+        : null;
+    const roomCadence: PlanCadence = isScheduledCadence(cadence) ? cadence : 'weekly';
+    const roomLine = capacity.status !== 'unknown' && fits !== 'too_much' && affordableHere
+        ? fillTokens(t('Room in your budget: about {amount} {cadence}'), {
+            '{amount}': money(toMajor(affordableHere, cur)),
+            '{cadence}': t(CADENCE_WORD[roomCadence]),
+        })
+        : null;
+
+    // The reminder line, before accepting. A date only when the plan has one;
+    // when-paid never invents a payday. Saving the plan today means no phone
+    // reminder today, so the line names the next day one can really arrive.
+    const nextReminderKey = isScheduledCadence(cadence) ? nextDueAfter(startKey, cadence, todayKey) : null;
+    const reminderTitle = !pushOn
+        ? t('Reminders off')
+        : nextReminderKey
+            ? fillTokens(t('Reminders on · next {date}'), { '{date}': defaultFormatDay(nextReminderKey) })
+            : t('Reminders on');
+    const reminderHint = !pushOn
+        ? t("You'll still see when it's due on this goal.")
+        : cadence === 'when_paid'
+            ? t("Stash reminds you on payday only if it knows your payday. It won't guess a date.")
+            : t('A phone reminder on the day. You can turn it off any time.');
+    const notificationsDenied = pushOn && permission === 'denied';
+
     const checkpointValue = checkpointText.trim() ? parseMoneyInput(checkpointText, cur) : null;
     const checkpointValid = checkpointValue == null || (Number.isFinite(checkpointValue) && checkpointValue > 0 && checkpointValue <= goal.target_amount);
 
@@ -221,6 +322,10 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
         setSaving(true);
         setMessage(null);
         const requestId = requestIdRef.current ?? (requestIdRef.current = props.newRequestId());
+        // The in-app due state stays as it was: turning phone reminders off must
+        // not hide the plan's due state on the goal. A plan that was already
+        // 'off' stays off until the person turns reminders back on.
+        const keepInAppOff = !!plan && plan.reminders === 'off' && !pushOn;
         const draft: GoalPlanDraft = {
             amount,
             cadence,
@@ -228,7 +333,7 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
             checkpointAmount: checkpointValue,
             reason: reason.trim() || null,
             constraintNote: constraintNote.trim() || null,
-            reminders,
+            reminders: keepInAppOff ? 'off' : 'in_app',
         };
         const previous = plan;
         const res = await props.savePlan(draft, requestId, {
@@ -237,10 +342,10 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
             fits,
             affordable_minor: affordableHere,
         });
-        setSaving(false);
         if (res.status === 'saved') {
             requestIdRef.current = null;
             seededFor.current = null;
+            savedRef.current = true;
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             if (previous) {
                 Analytics.goalPlanRevised({
@@ -252,9 +357,48 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
             } else {
                 Analytics.goalPlanAccepted({ cadence, fits, has_reason: !!draft.reason, has_checkpoint: draft.checkpointAmount != null, is_shared: !!goal.is_shared });
             }
-            sheetRef.current?.close();
+            // Phone reminders. The plan is already saved, so nothing below can
+            // lose it or show an error: a missing RPC or a refused permission
+            // just leaves the in-app behaviour.
+            let deniedNow = false;
+            try {
+                // A new plan always states its choice: save_goal_plan reactivates a
+                // cleared row without touching push_reminders, so an old "off" would
+                // otherwise survive under a sheet that promised reminders.
+                const changed = previous ? pushOn !== initialPushRef.current : true;
+                if (changed) {
+                    const write = props.setPushReminders ?? setGoalPlanPushReminders;
+                    let result = await write(goal.id, pushOn);
+                    // Once more on a transient failure so an "off" choice sticks.
+                    // 'unavailable' (RPC not deployed yet) is final and silent.
+                    if (result.status === 'error') result = await write(goal.id, pushOn);
+                    if (result.status === 'saved') {
+                        pushOverrideRef.current = { revision: res.plan.revision, value: pushOn };
+                        // A new plan with reminders left on is the default, not a choice.
+                        if (previous || !pushOn) Analytics.goalReminderToggled({ on: pushOn, is_new_plan: !previous });
+                    }
+                }
+                if (pushOn) {
+                    const outcome = await ensureReminderPermission();
+                    if (outcome === 'off') {
+                        setPermission('denied');
+                        // Already told before accepting? Then there is nothing new to read.
+                        deniedNow = permission !== 'denied';
+                    }
+                }
+            } catch {
+                // best-effort by design
+            }
+            setSaving(false);
+            props.onPlanSaved?.();
+            if (deniedNow) {
+                setSavedDenied(true);
+                return;
+            }
+            closeSheet();
             return;
         }
+        setSaving(false);
         if (res.status === 'conflict') {
             requestIdRef.current = props.newRequestId();
             seededFor.current = null;
@@ -283,7 +427,7 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
                         const ok = await props.clearPlan();
                         if (ok) {
                             Analytics.goalPlanCleared();
-                            sheetRef.current?.close();
+                            closeSheet();
                         } else {
                             setMessage(t('Couldn’t stop the plan. Try again.'));
                         }
@@ -297,12 +441,40 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
         const ok = await props.snooze();
         if (ok) {
             Analytics.goalPlanSnoozed({ state: 'tight_skip' });
-            sheetRef.current?.close();
+            closeSheet();
         } else {
             setMessage(t('Couldn’t update the plan. Try again.'));
         }
     };
 
+    const handleSetUpLater = () => {
+        Keyboard.dismiss();
+        laterReportedRef.current = true;
+        Analytics.goalPlanProposal({ outcome: 'later' });
+        props.onDismissLater?.();
+        closeSheet();
+    };
+
+    // Every way out of a proposal that is not "Use this plan" (Set up later, a
+    // swipe down) counts as later, once. The goal itself is already saved.
+    function handleSheetClose() {
+        // The sheet can report "closed" while it is still opening (seen in the simulator on a
+        // just-created goal), which put the daily number notice on top of the open plan. Only
+        // that early report is ignored: onChange doesn't always fire when the keyboard interrupts
+        // the opening, so a close we asked for, or any close once it has settled, always counts.
+        const settled = Date.now() - openedAtRef.current >= OPENING_SETTLE_MS;
+        if (!presentedRef.current && !closingRef.current && !settled) return;
+        presentedRef.current = false;
+        closingRef.current = false;
+        if (modeRef.current === 'proposal' && !savedRef.current && !laterReportedRef.current) {
+            laterReportedRef.current = true;
+            Analytics.goalPlanProposal({ outcome: 'later' });
+            props.onDismissLater?.();
+        }
+        props.onClose?.();
+    }
+
+    const isProposal = mode === 'proposal';
     const title = mode === 'tight'
         ? t('Make the next step smaller')
         : plan ? t('Adjust your plan') : t('Your plan');
@@ -329,13 +501,22 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
             keyboardBehavior="interactive"
             keyboardBlurBehavior="restore"
             android_keyboardInputMode="adjustResize"
+            onChange={(index) => { if (index >= 0) presentedRef.current = true; }}
+            onClose={handleSheetClose}
         >
             <BottomSheetScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                 <View style={styles.header}>
                     <Text style={styles.title} accessibilityRole="header">{title}</Text>
-                    <Pressable onPress={() => { Keyboard.dismiss(); sheetRef.current?.close(); }} style={styles.cancel} accessibilityRole="button">
-                        <Text style={styles.cancelText}>Cancel</Text>
-                    </Pressable>
+                    {/* In the header so it is on screen without scrolling, on every phone size. */}
+                    {isProposal ? (!saving && !savedDenied ? (
+                        <Pressable ph-label="goal.plan.later" onPress={handleSetUpLater} style={styles.cancel} accessibilityRole="button">
+                            <Text style={styles.cancelText}>Set up later</Text>
+                        </Pressable>
+                    ) : null) : (
+                        <Pressable onPress={() => { Keyboard.dismiss(); closeSheet(); }} style={styles.cancel} accessibilityRole="button">
+                            <Text style={styles.cancelText}>Cancel</Text>
+                        </Pressable>
+                    )}
                 </View>
                 <Text style={styles.goalName} translate={false}>{goal.emoji ? `${goal.emoji} ` : ''}{goal.name}</Text>
                 <Text style={styles.context}>
@@ -345,6 +526,8 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
                         '{remaining}': money(toMajor(remainingMinor, cur)),
                     })}
                 </Text>
+
+                {mode === 'tight' && plan ? <Text style={styles.sectionLabel} accessibilityRole="header">{t('Change my plan')}</Text> : null}
 
                 <View style={styles.group}>
                     <Text style={styles.label}>Amount each time</Text>
@@ -360,6 +543,11 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
                             accessibilityLabel={t('Amount each time')}
                         />
                     </View>
+                    {mode === 'tight' && plan ? (
+                        <Text style={styles.hint} translate={false}>
+                            {fillTokens(t('Your plan is {amount} now. This is a smaller suggestion.'), { '{amount}': money(plan.amount) })}
+                        </Text>
+                    ) : null}
                     {fitLine ? <Text style={[styles.hint, fits === 'too_much' && styles.hintWarn]}>{fitLine}</Text> : null}
                 </View>
 
@@ -404,13 +592,44 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
                     <View style={styles.summary} accessible accessibilityLabel={[finishLine, impactLine].filter(Boolean).join('. ')}>
                         {finishLine ? <Text style={styles.summaryStrong}>{finishLine}</Text> : null}
                         {impactLine ? <Text style={styles.summaryText}>{impactLine}</Text> : null}
-                        <Text style={styles.summaryText}>{t('Tracking only. A plan doesn’t move or record any money.')}</Text>
+                    </View>
+                ) : null}
+                {neededLine || roomLine ? (
+                    <View style={styles.group}>
+                        {neededLine ? <Text style={styles.hint} translate={false}>{neededLine}</Text> : null}
+                        {roomLine ? <Text style={styles.hint} translate={false}>{roomLine}</Text> : null}
                     </View>
                 ) : null}
 
+                {/* Phone reminders: on by default, shown with the next date before accepting, with a visible off control. */}
+                <View style={styles.reminderBox}>
+                    <Pressable
+                        ph-label="goal.plan.reminders"
+                        style={styles.toggleRow}
+                        onPress={() => setPushOn((v) => !v)}
+                        accessibilityRole="switch"
+                        accessibilityLabel={reminderTitle}
+                        accessibilityHint={reminderHint}
+                        accessibilityState={{ checked: pushOn }}
+                    >
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.label} translate={false}>{reminderTitle}</Text>
+                            <Text style={styles.hint} translate={false}>{reminderHint}</Text>
+                        </View>
+                        <View style={[styles.switchTrack, pushOn && styles.switchTrackOn]}>
+                            <View style={[styles.switchThumb, isWhiteTheme() && { backgroundColor: WHITE_ON_FILL }, pushOn && styles.switchThumbOn]} />
+                        </View>
+                    </Pressable>
+                    {notificationsDenied ? (
+                        <Text style={styles.hintWarn} accessibilityLiveRegion="polite" translate={false}>
+                            {t("Phone notifications are off for Stash. You'll still see this on the goal.")}
+                        </Text>
+                    ) : null}
+                </View>
+
                 <Disclosure
                     title={t('More plan options')}
-                    summary={t('What it’s for, a checkpoint, reminders')}
+                    summary={t('What it’s for, a checkpoint')}
                     expanded={optionsOpen}
                     onExpandedChange={setOptionsOpen}
                 >
@@ -461,42 +680,33 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
                             </Pressable>
                         ) : null}
                     </View>
-                    <Pressable
-                        style={styles.toggleRow}
-                        onPress={() => setReminders(reminders === 'in_app' ? 'off' : 'in_app')}
-                        accessibilityRole="switch"
-                        accessibilityState={{ checked: reminders === 'in_app' }}
-                    >
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.label}>Show when it’s due</Text>
-                            <Text style={styles.hint}>{t('On this goal’s screen only. No notifications.')}</Text>
-                        </View>
-                        <View style={[styles.switchTrack, reminders === 'in_app' && styles.switchTrackOn]}>
-                            <View style={[styles.switchThumb, reminders === 'in_app' && styles.switchThumbOn]} />
-                        </View>
-                    </Pressable>
                 </Disclosure>
 
                 {message ? <Text style={styles.error} accessibilityLiveRegion="polite">{message}</Text> : null}
 
+                {/* One filled action per state: Use this plan, or Continue once it is saved and the OS refused notifications. */}
                 <Pressable
-                    ph-label="goal.plan.use"
+                    ph-label={savedDenied ? 'goal.plan.continue' : 'goal.plan.use'}
                     style={[styles.primary, saving && styles.primaryBusy]}
-                    onPress={handleSave}
+                    onPress={savedDenied ? () => closeSheet() : handleSave}
                     disabled={saving}
                     accessibilityRole="button"
                     accessibilityState={{ disabled: saving, busy: saving }}
                 >
-                    {saving ? <ActivityIndicator color="#04140e" /> : <Text style={styles.primaryText}>Use this plan</Text>}
+                    {saving
+                        ? <ActivityIndicator color="#04140e" />
+                        : <Text style={styles.primaryText}>{savedDenied ? 'Continue' : 'Use this plan'}</Text>}
                 </Pressable>
 
-                {!saving && mode === 'tight' && plan && isScheduledCadence(plan.cadence) ? (
+                <Text style={styles.supporting}>{t('Stash tracks your savings. No money moves.')}</Text>
+
+                {!saving && !savedDenied && mode === 'tight' && plan && isScheduledCadence(plan.cadence) ? (
                     <Pressable onPress={handleSkip} style={styles.quiet} accessibilityRole="button">
-                        <Text style={styles.quietText}>Skip to the next date</Text>
-                        <Text style={styles.quietHint}>{t('Hides the reminder until then. Your balance and daily number don’t change.')}</Text>
+                        <Text style={styles.quietText}>Skip this reminder</Text>
+                        <Text style={styles.quietHint}>{t('Hides this reminder until the next date. Your plan, balance and daily number don’t change.')}</Text>
                     </Pressable>
                 ) : null}
-                {!saving && plan ? (
+                {!saving && !savedDenied && plan ? (
                     <Pressable onPress={handleStop} style={styles.quiet} accessibilityRole="button">
                         <Text style={styles.quietText}>Stop using this plan</Text>
                     </Pressable>
@@ -524,7 +734,10 @@ const styles = StyleSheet.create({
     input: { flex: 1, paddingHorizontal: 12, paddingVertical: 14, fontSize: 16, color: '#FFFFFF' },
     textInput: { backgroundColor: '#111827', borderRadius: 12, borderWidth: 1, borderColor: '#374151', paddingHorizontal: 16 },
     hint: { fontSize: 13, color: '#9CA3AF', fontFamily: 'Inter_400Regular', lineHeight: 18 },
-    hintWarn: { color: '#FCD34D' },
+    hintWarn: { color: '#FCD34D', fontSize: 13, fontFamily: 'Inter_400Regular', lineHeight: 18 },
+    sectionLabel: { fontSize: 13, color: '#9CA3AF', fontFamily: 'Inter_600SemiBold', letterSpacing: 0.4 },
+    reminderBox: { gap: 8 },
+    supporting: { fontSize: 13, color: '#9CA3AF', fontFamily: 'Inter_400Regular', textAlign: 'center', marginBottom: -6 },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     chip: { minHeight: 40, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: '#374151', justifyContent: 'center', backgroundColor: '#111827' },
     chipOn: { borderColor: '#10B981', backgroundColor: 'rgba(16,185,129,0.12)' },

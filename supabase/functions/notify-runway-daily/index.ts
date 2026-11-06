@@ -27,6 +27,16 @@
 // Because "today" is per-user, the candidate query below is deliberately widened
 // by a day on each side (UTC±14 covers every zone); the loop checks the local window.
 //
+// ENDED RUNWAYS (same flag, runs before the push logic and never affects it): an
+// active runway whose end date is MORE THAN 7 DAYS behind its owner's own local
+// today (a grace period: a missing timezone falls back to UTC, and an app that opens
+// within the week resolves the runway and shows its finale itself) is marked
+// status 'completed' with outcome NULL. The server never writes made_it or ran_out:
+// it cannot tell a quiet stretch from an unlogged one, and success or failure is
+// never inferred from inactivity. The app resolves the outcome (only with complete
+// evidence) and shows "Your stretch ended" the next time the person opens it.
+// See _shared/runwayClose.ts.
+//
 // Auth: Authorization: Bearer ${NOTIFY_RUNWAY_DAILY_CRON_SECRET}
 // Deploy with verify_jwt=false (cron-secret protected, like every notify-* fn).
 
@@ -35,6 +45,7 @@ import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { sendPushAndReconcile, type ExpoPushMessage } from '../_shared/expoPush.ts';
 import { localDateString, type RunwayRow } from '../_shared/runwayMath.ts';
 import { isRunwayPushHour, pickOneRunwayPerUser } from '../_shared/runwayDailyPush.ts';
+import { ENDED_RUNWAY_PATCH, RUNWAY_CLOSE_GRACE_DAYS, pickEndedRunwayIds } from '../_shared/runwayClose.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -111,6 +122,74 @@ function isMissingSchema(err: { code?: string; message?: string } | null): boole
     return msg.includes('does not exist') || msg.includes('schema cache');
 }
 
+// ─── Close ended runways ─────────────────────────────────────────────────────
+
+/**
+ * Mark active runways that ended more than the grace period ago in their owner's calendar as completed with
+ * NO outcome. Best-effort: any failure is logged and swallowed so it can never
+ * stop the daily push that follows. Rows are only touched while still 'active'.
+ */
+async function closeEndedRunways(client: SupabaseClient, now: Date): Promise<{ closed: number }> {
+    try {
+        const MS = 24 * 60 * 60 * 1000;
+        // A user's local today is at most one calendar day ahead of UTC's, and the
+        // runway must be more than the grace period behind it, so a candidate has
+        // end_date before UTC today + 1 - grace. pickEndedRunwayIds decides exactly.
+        const latestTodayIso = new Date(now.getTime() + MS - RUNWAY_CLOSE_GRACE_DAYS * MS)
+            .toISOString().slice(0, 10);
+        const { data: rows, error } = await client
+            .from('runways')
+            .select('id, user_id, end_date, status')
+            .eq('status', 'active')
+            .lt('end_date', latestTodayIso)
+            .order('end_date', { ascending: true })
+            .limit(MAX_USERS_PER_RUN);
+        if (error) {
+            if (!isMissingSchema(error)) console.error('[notify-runway-daily] ended-runway fetch failed:', error.message);
+            return { closed: 0 };
+        }
+        const ended = (rows ?? []) as { id: string; user_id: string; end_date: string; status: string }[];
+        if (ended.length === 0) return { closed: 0 };
+
+        const timezoneByUser = new Map<string, string | null>();
+        const userIds = [...new Set(ended.map((r) => r.user_id))];
+        for (let i = 0; i < userIds.length; i += 100) {
+            const { data: profiles, error: profErr } = await client
+                .from('profiles')
+                .select('id, timezone')
+                .in('id', userIds.slice(i, i + 100));
+            // Without the timezone we cannot tell whose calendar has moved on: skip, retry next hour.
+            if (profErr) {
+                console.error('[notify-runway-daily] ended-runway profiles fetch failed:', profErr.message);
+                return { closed: 0 };
+            }
+            for (const p of (profiles ?? []) as { id: string; timezone: string | null }[]) {
+                timezoneByUser.set(p.id, p.timezone);
+            }
+        }
+
+        const ids = pickEndedRunwayIds(ended, timezoneByUser, now);
+        let closed = 0;
+        for (let i = 0; i < ids.length; i += 100) {
+            const { data: done, error: updErr } = await client
+                .from('runways')
+                .update(ENDED_RUNWAY_PATCH)
+                .in('id', ids.slice(i, i + 100))
+                .eq('status', 'active')
+                .select('id');
+            if (updErr) {
+                console.error('[notify-runway-daily] ended-runway close failed:', updErr.message);
+                continue;
+            }
+            closed += (done ?? []).length;
+        }
+        return { closed };
+    } catch (err) {
+        console.error('[notify-runway-daily] ended-runway step threw:', getErrorMessage(err));
+        return { closed: 0 };
+    }
+}
+
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
@@ -130,6 +209,8 @@ Deno.serve(async (req: Request) => {
     try {
         const serviceClient = createServiceClient();
         const now = new Date();
+        // Independent of the push: never blocks or changes it.
+        const { closed: endedClosed } = await closeEndedRunways(serviceClient, now);
         const todayIso = now.toISOString().slice(0, 10);
         // A day of slack on each side so no timezone's "today" is filtered out
         // before runwayDailyFigure gets to judge it in the user's own calendar.
@@ -264,6 +345,7 @@ Deno.serve(async (req: Request) => {
             due: due.length,
             sent: result.okCount,
             errors: result.errorCount,
+            ended_closed: endedClosed,
         }, 200, req);
     } catch (err) {
         console.error('[notify-runway-daily] failed:', getErrorMessage(err));

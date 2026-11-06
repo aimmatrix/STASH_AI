@@ -1,5 +1,6 @@
 import { usePathname, useRouter } from 'expo-router';
 import { Calendar } from 'lucide-react-native';
+import { useAppTheme } from '../../lib/theme/appTheme';
 import { View } from 'react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
@@ -11,6 +12,7 @@ export default function Header() {
     const pathname = usePathname();
 
     const isOnCalendar = pathname === '/calendar';
+    const appTheme = useAppTheme();
 
     return (
         <View
@@ -60,7 +62,7 @@ export default function Header() {
                     opacity: pressed ? 0.6 : 1,
                 })}
              accessibilityRole="button" accessibilityLabel="Toggle calendar view">
-                <Calendar size={22} color={isOnCalendar ? '#FFFFFF' : '#10B981'} />
+                <Calendar size={22} color={isOnCalendar || appTheme === 'white' ? '#FFFFFF' : '#10B981'} />
             </Pressable>
         </View>
     );

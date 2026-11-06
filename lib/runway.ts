@@ -30,12 +30,23 @@
 import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
 import { localDayNumber } from '../utils/calendarDays';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
-import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
+import { AUTO_BILLED_MARKER, UNLOGGED_RUN_MIN_DAYS, unloggedDayNumbers } from './unloggedDays';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type RunwayStatus = 'active' | 'completed' | 'abandoned';
+/**
+ * What the `runways.outcome` column can hold (its CHECK allows exactly these two,
+ * plus NULL). A runway whose result could not be established is stored with
+ * outcome NULL and status 'completed': "the period ended, outcome unknown".
+ */
 export type RunwayOutcome = 'made_it' | 'ran_out';
+/**
+ * The end-of-period result as the client reasons about it. 'unknown' is never
+ * written to the database (it would hit the CHECK as a silent 23514): it is
+ * stored as outcome NULL. See resolveEndResult / outcomeToStore.
+ */
+export type RunwayEndResult = RunwayOutcome | 'unknown';
 export type RunwayPace = 'ahead' | 'on_track' | 'behind';
 
 export interface RunwayTopup {
@@ -66,6 +77,8 @@ export interface RunwayRecord {
 /** The transaction shape the spend/income sums need. */
 export interface RunwayTxn {
     exclude_from_budget?: boolean | null;
+    /** 'expense' | 'income' | 'transfer'. A 'transfer' is never offered as a top-up. */
+    type?: string | null;
     id?: string;
     amount: number | string | null | undefined;
     category?: string | null;
@@ -375,6 +388,22 @@ export function hasSpendLoggedToday(
     );
 }
 
+const REFUND_TEXT = /\b(refund(ed)?|reversal|reversed|chargeback|returned)\b/i;
+const OWN_TRANSFER_TEXT =
+    /\binternal transfer\b|\b(own|between)\s+(my\s+)?accounts?\b|\btransfer\s+(to|from)\s+(my\s+)?(savings?|current|joint|isa|pot|account)\b/i;
+
+/**
+ * Positive rows that are not NEW money: a refund (money coming back from a
+ * purchase) or a move between the user's own accounts. isCountableIncome keeps
+ * these (it only drops pot/goal moves, card repayments and balance adjustments),
+ * and adding one to a stretch would inflate what the person has to spend.
+ */
+export function isRefundOrTransferIncome(txn: RunwayTxn): boolean {
+    if (txn.type === 'transfer') return true;
+    const text = `${txn.category ?? ''} ${txn.merchant ?? ''} ${txn.description ?? ''}`;
+    return REFUND_TEXT.test(text) || OWN_TRANSFER_TEXT.test(text);
+}
+
 /**
  * Income rows that landed DURING the stretch and haven't been offered as a
  * top-up yet. Never silently added — the UI prompts ("£40 landed — add it to
@@ -396,11 +425,31 @@ export function findUnclaimedIncome(
     const today = startOfLocalDay(now);
     const until = addDays(today > end ? end : today, 1);
 
+    const dayOf = (t: RunwayTxn) => toRunwayDate(new Date(t.created_at as string));
+    const amountOf = (t: RunwayTxn) => roundMoney(Math.abs(num(t.amount)), runway.currency);
+    const twinKey = (t: RunwayTxn) =>
+        `${amountOf(t)}|${dayOf(t)}|${(t.merchant ?? t.description ?? '').trim().toLowerCase()}`;
+    // A top-up with no transaction behind it has no payee to compare, so amount and day decide.
+    const unlinkedTopups = normalizeTopups(runway.topups).filter(c => !c.transaction_id);
+    const handled = new Set<string>([...handledIds, ...claimedTopupIds(runway)]);
+    // Accepting or declining one row answers for its pending/posted twin too.
+    const seen = new Set<string>();
+    for (const t of txns ?? []) if (t.id && handled.has(t.id)) seen.add(twinKey(t));
     return (txns ?? []).filter(t => {
-        if (!t.id || handledIds.has(t.id)) return false;
+        if (!t.id || handled.has(t.id)) return false;
         if (!isCountableIncome(t)) return false;
+        if (isRefundOrTransferIncome(t)) return false;
         if (isForeignLinkedTxn(t, runway.currency)) return false;
-        return inWindow(t, start, until);
+        if (!inWindow(t, start, until)) return false;
+        // The same money seen twice (a pending row and its posted twin, a double
+        // import): once per amount/day/payee.
+        const day = dayOf(t);
+        const amount = amountOf(t);
+        if (unlinkedTopups.some(c => c.date === day && roundMoney(c.amount, runway.currency) === amount)) return false;
+        const key = twinKey(t);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
     });
 }
 
@@ -419,7 +468,18 @@ export interface RunwayStateInput {
     runway: RunwayRecord;
     /** Any transaction set covering at least [start_date, now]. Filtered here. */
     transactions?: RunwayTxn[] | null;
+    /**
+     * Timestamps of balance check-ins ("what's in your account now?"). Only used
+     * to judge whether the end-of-period result is known — see assessRunwayEvidence.
+     */
+    balanceCheckIns?: readonly (string | Date | null | undefined)[] | null;
     billReserve?: { reserved: number; paidToday: number };
+    /**
+     * Local day numbers (utils/calendarDays.localDayNumber) the person declared "nothing spent"
+     * (catch-up check-ins): those exact days are not assumed spent (lib/unloggedDays.ts
+     * `exemptDays`), and a declared today is not "unlogged". Omitted/empty = identical output.
+     */
+    noSpendDays?: readonly number[] | null;
     /** Pass explicitly in tests for determinism. */
     now?: Date;
 }
@@ -472,7 +532,15 @@ export interface RunwayState {
      * The outcome an expired runway should be closed with. null while it's
      * still running. Resolved lazily on next open — see resolveOutcome.
      */
-    pendingOutcome: RunwayOutcome | null;
+    pendingOutcome: RunwayEndResult | null;
+    /** How well the spending through the end date is evidenced. null while running. */
+    endEvidence: RunwayEvidence | null;
+    /**
+     * remaining − unlabelled balance check-in drops (see checkInShortfall): the figure
+     * the END result and the finale's "left over" use. Equals `remaining` when no
+     * check-in carries the evidence. null while the stretch is running.
+     */
+    endRemaining: number | null;
     /**
      * false when the user has logged NOTHING today. A zero-spend day is
      * indistinguishable from an unlogged day for manual users, so the UI shows
@@ -514,6 +582,7 @@ function runwayUnloggedAssumption(o: {
     spentToday: number;
     reservedForBills: number;
     paidToday: number;
+    noSpendDays?: readonly number[] | null;
 }): { assumedToday: number; assumedTomorrow: number } {
     const none = { assumedToday: 0, assumedTomorrow: 0 };
     const start = transactionWindowStart(o.runway);
@@ -543,8 +612,8 @@ function runwayUnloggedAssumption(o: {
         if (amount >= eps) loggedDays.add(dayNum);
     }
 
-    const unloggedNow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum });
-    const unloggedTomorrow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum + 1 });
+    const unloggedNow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum, exemptDays: o.noSpendDays });
+    const unloggedTomorrow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum + 1, exemptDays: o.noSpendDays });
 
     const spentBefore = Math.max(0, o.spent - o.spentToday);
     const billsPostedNow = Math.max(0, spentBefore - userLoggedPast) + Math.max(0, o.paidToday);
@@ -622,6 +691,7 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
     const unlogged = runwayUnloggedAssumption({
         runway, txns, now, currency, totalDays, available, spent, spentToday,
         reservedForBills, paidToday: input.billReserve?.paidToday ?? 0,
+        noSpendDays: input.noSpendDays,
     });
     const dailyAllowance = dailySafeToSpend(startOfDayRemaining - unlogged.assumedToday, daysLeft, currency);
     const todaySafeToSpend = Math.max(0, roundMoney(dailyAllowance - everydaySpentToday, currency));
@@ -640,6 +710,12 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
 
     const isExpired = isRunwayExpired(runway, now);
     const isBust = remaining <= 0;
+    const endEvidence = isExpired
+        ? assessRunwayEvidence({ runway, transactions: txns, balanceCheckIns: input.balanceCheckIns, noSpendDays: input.noSpendDays })
+        : null;
+    const endRemaining = isExpired
+        ? roundMoney(remaining - checkInShortfall(runway, txns, endEvidence), currency)
+        : null;
 
     return {
         runway,
@@ -662,17 +738,194 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
         paceDelta,
         isBust,
         isExpired,
-        pendingOutcome: isExpired ? resolveOutcome(remaining) : null,
-        hasLoggedToday: hasSpendLoggedToday(txns, runway, now),
+        pendingOutcome: endRemaining != null ? resolveEndResult(endRemaining, endEvidence) : null,
+        endEvidence,
+        endRemaining,
+        // A declared "nothing today" is a known day: the guide no longer asks the person to log it.
+        hasLoggedToday: hasSpendLoggedToday(txns, runway, now)
+            || (input.noSpendDays?.includes(localDayNumber(startOfLocalDay(now))) ?? false),
     };
 }
 
 /**
- * made_it when there is anything left (or exactly nothing left — landing on
- * zero IS making it); ran_out only when spend went past what was available.
+ * The legacy two-valued answer: made_it when there is anything left (or exactly
+ * nothing left — landing on zero IS making it); ran_out only when spend went past
+ * what was available. It judges the NUMBER only. It says nothing about whether
+ * the number can be trusted — use resolveEndResult for the finale and for any
+ * write to the database.
  */
 export function resolveOutcome(remaining: number): RunwayOutcome {
     return num(remaining) >= 0 ? 'made_it' : 'ran_out';
+}
+
+// ─── Honest end-of-period result ─────────────────────────────────────────────
+
+/**
+ * Which balance check-ins count as confirming the finish: from the day BEFORE the
+ * end date through 3 days AFTER it (local days). The finale appears after the end
+ * date, when the person comes back, so a check-in made in response to it ("Check
+ * my balance") has to be able to count. A check-in the evening before still
+ * describes the money the last day started with.
+ */
+export const CHECK_IN_DAYS_BEFORE_END = 1;
+export const CHECK_IN_DAYS_AFTER_END = 3;
+
+/** The merchant lib/balanceCheckIn.ts CHECK_IN_MERCHANT writes on a check-in's audit
+ *  row. Duplicated (not imported) to keep this module free of supabase/AsyncStorage;
+ *  a test pins the two together. */
+export const CHECK_IN_ROW_MERCHANT = 'Balance check-in';
+
+export interface RunwayEvidence {
+    /** True only when made_it / ran_out may be stated. */
+    complete: boolean;
+    /** Days in [start, end] the user's logging does not cover (lib/unloggedDays.ts). */
+    unloggedDays: number;
+    /** A balance check-in landed from the day before the end date through 3 days after it. */
+    balanceConfirmed: boolean;
+}
+
+/**
+ * Days of the whole period [start, end] that count as unlogged, by the SAME rule
+ * the daily engine uses (lib/unloggedDays.ts): no user-logged spend AND either
+ * before the first logged day, or inside a quiet run of 3+ days. Auto-billed
+ * subscription rows are not the user logging. Spend after the end date is not
+ * looked at. A day the person declared "nothing spent" (`noSpendDays`) is a known
+ * day, not an unlogged one.
+ */
+export function unloggedDaysInPeriod(
+    runway: RunwayRecord,
+    txns: RunwayTxn[] | null | undefined,
+    noSpendDays?: readonly number[] | null,
+): number {
+    const start = transactionWindowStart(runway);
+    const end = parseRunwayDate(runway.end_date);
+    if (!start || !end) return 0;
+    const until = addDays(end, 1);
+    const eps = 0.5 / currencyMinorUnitFactor(runway.currency);
+
+    const byDay = new Map<number, number>();
+    for (const t of txns ?? []) {
+        if (!countsTowardRunway(t, runway.currency) || !inWindow(t, start, until)) continue;
+        if (AUTO_BILLED_MARKER.test(t.description ?? '')) continue;
+        const dayNum = localDayNumber(new Date(t.created_at as string));
+        byDay.set(dayNum, (byDay.get(dayNum) ?? 0) + Math.abs(num(t.amount)));
+    }
+    const loggedDays = new Set<number>();
+    for (const [dayNum, amount] of byDay) if (amount >= eps) loggedDays.add(dayNum);
+
+    const startDay = localDayNumber(start);
+    const unlogged = unloggedDayNumbers({
+        loggedDays,
+        startDay,
+        viewDay: localDayNumber(until),
+        exemptDays: noSpendDays,
+    });
+    // The daily engine assumes spend before the first log. The end result must not: a quiet
+    // start shorter than a quiet run is judged like any other short gap, as a day with no spend.
+    const firstLogged = loggedDays.size > 0 ? Math.min(...loggedDays) : null;
+    if (firstLogged == null || firstLogged - startDay >= UNLOGGED_RUN_MIN_DAYS) return unlogged.length;
+    return unlogged.filter(d => d >= firstLogged).length;
+}
+
+/** True when any check-in timestamp falls from the day before the end date through
+ *  3 days after it (local days). */
+export function hasBalanceConfirmationNearEnd(
+    runway: RunwayRecord,
+    checkIns: readonly (string | Date | null | undefined)[] | null | undefined,
+): boolean {
+    const end = parseRunwayDate(runway.end_date);
+    if (!end) return false;
+    const endNum = localDayNumber(end);
+    for (const raw of checkIns ?? []) {
+        if (!raw) continue;
+        const at = raw instanceof Date ? raw : new Date(raw);
+        if (Number.isNaN(at.getTime())) continue;
+        const dayNum = localDayNumber(at);
+        if (dayNum >= endNum - CHECK_IN_DAYS_BEFORE_END && dayNum <= endNum + CHECK_IN_DAYS_AFTER_END) return true;
+    }
+    return false;
+}
+
+/** Can a balance check-in made NOW still settle this stretch? Only inside the confirmation window. */
+export function canStillConfirmBalance(runway: RunwayRecord, now: Date = new Date()): boolean {
+    const end = parseRunwayDate(runway.end_date);
+    if (!end) return false;
+    return localDayNumber(now) <= localDayNumber(end) + CHECK_IN_DAYS_AFTER_END;
+}
+
+/**
+ * THE rule for "can we say how it went?". Evidence is complete when EITHER
+ *   - no day of the period is unlogged (fully logged is enough on its own), OR
+ *   - a balance check-in confirms the finish (day before the end date through 3
+ *     days after) — the check-in covers the days that were not logged.
+ * Unlogged days with no such check-in stay unknown. Assumed spend for unlogged
+ * days is never part of the answer: a quiet stretch is not evidence of success or
+ * of failure.
+ */
+export function assessRunwayEvidence(o: {
+    runway: RunwayRecord;
+    transactions?: RunwayTxn[] | null;
+    balanceCheckIns?: readonly (string | Date | null | undefined)[] | null;
+    noSpendDays?: readonly number[] | null;
+}): RunwayEvidence {
+    const unloggedDays = unloggedDaysInPeriod(o.runway, o.transactions, o.noSpendDays);
+    const balanceConfirmed = hasBalanceConfirmationNearEnd(o.runway, o.balanceCheckIns);
+    return { complete: unloggedDays === 0 || balanceConfirmed, unloggedDays, balanceConfirmed };
+}
+
+/**
+ * Spending a balance check-in recorded but nobody labelled. A check-in that finds
+ * the balance LOWER than tracked writes one audit row (category 'Adjustment',
+ * negative amount, merchant "Balance check-in"). 'Adjustment' rows are excluded
+ * from every spend total (isCountableSpend) because the wallet balance already
+ * moved, so until the person says what it was on (which turns the row into a
+ * normal expense) the runway's logged spend does NOT reflect that drop. For the
+ * END result it must: the check-in IS the evidence for the days that were not
+ * logged.
+ *
+ * Which drops count depends on what carries the evidence:
+ *  - the period was not fully logged (unloggedDays > 0): the check-in is the
+ *    evidence, so drops from the start through the end of the confirmation window
+ *    (end date + 3 days) count;
+ *  - fully logged: the logs are the evidence, so only drops up to the end date
+ *    count (a later drop mostly describes spending AFTER the stretch).
+ * Rises (unlogged income) are ignored. Labelled drops are already ordinary spend.
+ */
+export function checkInShortfall(
+    runway: RunwayRecord,
+    txns: RunwayTxn[] | null | undefined,
+    evidence: RunwayEvidence | null | undefined,
+): number {
+    if (!evidence?.complete) return 0;
+    const start = transactionWindowStart(runway);
+    const end = parseRunwayDate(runway.end_date);
+    if (!start || !end) return 0;
+    const lastDay = evidence.unloggedDays > 0 ? addDays(end, CHECK_IN_DAYS_AFTER_END) : end;
+    const until = addDays(lastDay, 1);
+    let sum = 0;
+    for (const t of txns ?? []) {
+        if (t.merchant !== CHECK_IN_ROW_MERCHANT || t.category !== 'Adjustment') continue;
+        if (isForeignLinkedTxn(t, runway.currency)) continue;
+        const amount = num(t.amount);
+        if (!(amount < 0) || !inWindow(t, start, until)) continue;
+        sum += Math.abs(amount);
+    }
+    return roundMoney(sum, runway.currency);
+}
+
+/**
+ * The three-valued end-of-period result. `remaining` is available − LOGGED spend
+ * (never reduced by assumed unlogged-day spend). Without complete evidence the
+ * answer is 'unknown', whatever the number says.
+ */
+export function resolveEndResult(remaining: number, evidence: RunwayEvidence | null | undefined): RunwayEndResult {
+    if (!evidence?.complete) return 'unknown';
+    return resolveOutcome(remaining);
+}
+
+/** What to write to `runways.outcome`: 'unknown' is stored as NULL (see RunwayEndResult). */
+export function outcomeToStore(result: RunwayEndResult): RunwayOutcome | null {
+    return result === 'unknown' ? null : result;
 }
 
 /**
@@ -819,8 +1072,9 @@ export function biggestLeak(
  * given what they actually spent. Returns 0 when they made it.
  */
 export function tighterPerDaySuggestion(state: RunwayState): number {
-    if (state.remaining >= 0 || state.totalDays <= 0) return 0;
-    return roundMoney(Math.abs(state.remaining) / state.totalDays, state.currency);
+    const remaining = state.endRemaining ?? state.remaining;
+    if (remaining >= 0 || state.totalDays <= 0) return 0;
+    return roundMoney(Math.abs(remaining) / state.totalDays, state.currency);
 }
 
 /**
@@ -838,6 +1092,17 @@ export function runwayAiContextLine(state: RunwayState | null | undefined): stri
         `Bills reserved: ${state.reservedForBills}. Everyday money remaining: ${state.spendableRemaining}. Do not recommend spending reserved bill money.`,
         'Weigh any purchase against that daily number, never against a salary or payday.',
     ].filter(Boolean).join('; ');
+}
+
+/** 'YYYY-MM-DD' → a short local date ("12 Nov"). Never `new Date(str)` (that reads UTC). */
+export function formatRunwayDate(value: string | null | undefined, language?: string): string {
+    const d = parseRunwayDate(value);
+    if (!d) return value ?? '';
+    try {
+        return d.toLocaleDateString(language === 'en' ? 'en-GB' : language, { day: 'numeric', month: 'short' });
+    } catch {
+        return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    }
 }
 
 /**

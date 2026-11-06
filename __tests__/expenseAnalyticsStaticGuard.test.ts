@@ -57,6 +57,7 @@ describe('analytics on the expense save paths', () => {
     it.each([
         ...GUARDED_FILES,
         'lib/expenseJourney.ts',
+        'lib/catchUpAnalytics.ts',
         'lib/wallet.ts',
         'lib/voiceExpenseEffects.ts',
         'lib/siriActions.ts',
@@ -74,7 +75,7 @@ describe('analytics on the expense save paths', () => {
         expect(source).not.toMatch(/await\s+(recoverInterruptedExpenseJourneys|measureOfflineDiscard)\(/);
     });
 
-    it.each(['lib/expenseJourney.ts', 'lib/offlineQueue.ts', 'lib/transactionEdit.ts', 'lib/wallet.ts'])(
+    it.each(['lib/expenseJourney.ts', 'lib/catchUpAnalytics.ts', 'lib/offlineQueue.ts', 'lib/transactionEdit.ts', 'lib/wallet.ts'])(
         '%s loads analytics, PostHog and expo-crypto lazily (never a static import)',
         (file) => {
             const imports = read(file).split('\n').filter((line) => /^import\s/.test(line) && !/^import type\s/.test(line));

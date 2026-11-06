@@ -18,7 +18,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CalendarDays, ChevronLeft, Share2, Users } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
@@ -54,6 +54,11 @@ import type { ReservableGoal } from '../../../lib/goalReserve';
 import { buildTargetReserveNotice, type TargetReserveNotice } from '../../../lib/targetReserveNotice';
 import { emitDashboardInvalidate } from '../../../lib/offlineEvents';
 import { TargetReserveNoticeModal } from '../../../components/TargetReserveNoticeModal';
+import { GoalPlanSheet, type GoalPlanSheetRef } from '../../../components/goalCoach/GoalPlanSheet';
+import { useGoalCoach } from '../../../hooks/useGoalCoach';
+import type { CoachGoal } from '../../../lib/goalCoach/coach';
+import { localDayKey, requiredPace, storedDateToKey, toMajor, toMinor } from '../../../lib/goalCoach/schedule';
+import { getPayCycle } from '../../../utils/payCycle';
 import { fillTemplate } from '../../../lib/runway';
 import {
     GOAL_TEMPLATE_CATEGORIES,
@@ -79,6 +84,38 @@ function getMinDate(): Date {
     d.setDate(d.getDate() + 1);
     d.setHours(0, 0, 0, 0);
     return d;
+}
+
+/** How long a just-created goal waits for the plan proposal to load before the old flow takes over. */
+const PROPOSAL_LOAD_TIMEOUT_MS = 6000;
+
+/** What the plan sheet needs to know about the goal that was just saved. */
+interface ProposalGoal {
+    id: string;
+    name: string;
+    emoji: string;
+    target_amount: number;
+    target_date: string | null;
+    currency: string;
+}
+
+/** Idle stand-in so the sheet can stay mounted (a freshly mounted sheet drops an immediate expand()). */
+const NO_PROPOSAL_GOAL: ProposalGoal = { id: '', name: '', emoji: '', target_amount: 0, target_date: null, currency: 'GBP' };
+
+/** What to do once the plan proposal is over: the reserve notice (if any), then leave. */
+interface AfterProposal {
+    notice: TargetReserveNotice | null;
+    finish: () => void;
+}
+
+/** The next payday from the engine inputs, as a calendar key (the plan's start choice). */
+function nextPaydayKeyFrom(inputs: ReturnType<typeof useGoalCoach>['moneyInputs']): string | null {
+    if (!inputs?.profile) return null;
+    try {
+        return localDayKey(getPayCycle(inputs.profile, new Date()).nextPayday);
+    } catch {
+        return null;
+    }
 }
 
 export default function NewGoalScreen() {
@@ -154,6 +191,28 @@ export default function NewGoalScreen() {
     // their invite screen, everyone else goes back to the list.
     const pendingAfterNotice = useRef<(() => void) | null>(null);
     const scrollViewRef = useRef<ScrollView>(null);
+
+    // Plan proposal for a freshly saved PERSONAL goal. The goal is already saved
+    // before any of this starts, so declining, closing or a failed plan save can
+    // never lose it. The plan sheet shows the same spending effect the reserve
+    // notice does, so the two are never shown together: "Use this plan" skips the
+    // notice, "Set up later" (or swiping the sheet away) shows it so that person
+    // still hears what a dated target holds back.
+    const [proposalGoal, setProposalGoal] = useState<ProposalGoal | null>(null);
+    const planSheetRef = useRef<GoalPlanSheetRef>(null);
+    const afterProposal = useRef<AfterProposal | null>(null);
+    const proposalSettled = useRef(false);
+    const sheetShown = useRef(false);
+    const planAccepted = useRef(false);
+    const coachGoal = useMemo<CoachGoal | null>(() => (proposalGoal ? {
+        id: proposalGoal.id,
+        target_amount: proposalGoal.target_amount,
+        current_amount: 0,
+        target_date: proposalGoal.target_date,
+        currency: proposalGoal.currency,
+        is_shared: false,
+    } : null), [proposalGoal]);
+    const coach = useGoalCoach(user?.id, coachGoal, null);
 
     // Priority is never asked for on this form. It follows the date: HIGH inside
     // eight weeks, MEDIUM beyond, MEDIUM for an undated goal
@@ -245,7 +304,81 @@ export default function NewGoalScreen() {
         }, 0);
     };
 
+    /** Show the reserve notice for a dated goal, then leave; no notice means just leave. */
+    const presentNoticeThenFinish = useCallback((notice: TargetReserveNotice | null, finish: () => void) => {
+        if (!notice) {
+            finish();
+            return;
+        }
+        Analytics.goalReserveNotice({
+            outcome: notice.outcome,
+            priority,
+            reserved_per_day: notice.appliedPerDay,
+            required_per_day: notice.line.requiredPerDay,
+            days_left: notice.line.daysLeft,
+            // Banded inside the builder; this only names the currency.
+            currency: currencyCode,
+        });
+        pendingAfterNotice.current = finish;
+        setReserveNotice(notice);
+        setLoading(false);
+    }, [priority, currencyCode]);
+
+    /** The plan proposal could not be shown or was declined: carry on exactly as before it existed. */
+    const continueWithoutPlan = useCallback(() => {
+        proposalSettled.current = true;
+        const after = afterProposal.current;
+        afterProposal.current = null;
+        if (after) presentNoticeThenFinish(after.notice, after.finish);
+    }, [presentNoticeThenFinish]);
+
+    // Open the proposal once the plan and money inputs have loaded; if plans are
+    // unavailable (or loading is slow) fall back to the old flow rather than wait.
+    useEffect(() => {
+        if (!proposalGoal || proposalSettled.current) return;
+        if (coach.availability === 'unavailable' || coach.availability === 'error') {
+            continueWithoutPlan();
+            return;
+        }
+        if (coach.availability === 'ready' && coach.view) {
+            proposalSettled.current = true;
+            sheetShown.current = true;
+            setLoading(false);
+            planSheetRef.current?.open('proposal');
+        }
+    }, [proposalGoal, coach.availability, coach.view, continueWithoutPlan]);
+
+    useEffect(() => {
+        if (!proposalGoal) return undefined;
+        const timer = setTimeout(() => {
+            if (!proposalSettled.current) continueWithoutPlan();
+        }, PROPOSAL_LOAD_TIMEOUT_MS);
+        return () => clearTimeout(timer);
+    }, [proposalGoal, continueWithoutPlan]);
+
+    /** The sheet finished closing. A saved plan leaves; anything else is "later". */
+    const handleProposalClosed = () => {
+        if (!sheetShown.current) return;
+        sheetShown.current = false;
+        const after = afterProposal.current;
+        afterProposal.current = null;
+        if (!after) return;
+        if (planAccepted.current) {
+            after.finish();
+            return;
+        }
+        presentNoticeThenFinish(after.notice, after.finish);
+    };
+
     const handleCreate = async () => {
+        // The goal is already saved and its proposal is still open or failed to show.
+        // Offer it again; a second insert would duplicate the goal.
+        if (proposalGoal && afterProposal.current) {
+            sheetShown.current = true;
+            planSheetRef.current?.open('proposal');
+            return;
+        }
+
         // Validation
         setNameError(null);
         setAmountError(null);
@@ -477,23 +610,27 @@ export default function NewGoalScreen() {
                 })
                 : null;
 
-            if (notice) {
-                Analytics.goalReserveNotice({
-                    outcome: notice.outcome,
-                    priority,
-                    reserved_per_day: notice.appliedPerDay,
-                    required_per_day: notice.line.requiredPerDay,
-                    days_left: notice.line.daysLeft,
-                    // Banded inside the builder; this only names the currency.
+            // A personal goal gets the plan proposal first (it shows the same
+            // spending effect, so the notice only follows if the person sets the
+            // plan up later). Shared goals keep their flow: notice, then invite.
+            if (!isShared) {
+                afterProposal.current = { notice, finish };
+                proposalSettled.current = false;
+                sheetShown.current = false;
+                planAccepted.current = false;
+                setProposalGoal({
+                    id: insertedGoal.id,
+                    name: goalName.trim(),
+                    emoji: selectedEmoji,
+                    target_amount: amount,
+                    target_date: targetDate || null,
                     currency: currencyCode,
                 });
-                pendingAfterNotice.current = finish;
-                setReserveNotice(notice);
-                setLoading(false);
+                // `loading` stays on until the sheet opens or the old flow takes over.
                 return;
             }
 
-            finish();
+            presentNoticeThenFinish(notice, finish);
         } catch (err) {
             console.error('Error creating goal:', err);
             Alert.alert('Error', 'An unexpected error occurred');
@@ -513,6 +650,20 @@ export default function NewGoalScreen() {
             currency_code: currencyCode,
         })
         : null;
+
+    // The same sum the plan sheet shows next ("Needed to reach..."), so the two never disagree.
+    const previewDeadlineKey = datePace?.showWeekly ? storedDateToKey(targetDate) : null;
+    const previewPace = previewDeadlineKey
+        ? requiredPace({
+            remainingMinor: toMinor(previewAmount, currencyCode as CurrencyCode),
+            firstDueKey: localDayKey(new Date()),
+            cadence: 'weekly',
+            deadlineKey: previewDeadlineKey,
+        })
+        : null;
+    const previewPerWeek = previewPace && !previewPace.deadlinePassed
+        ? toMajor(previewPace.perContributionMinor, currencyCode as CurrencyCode)
+        : datePace?.perWeek ?? 0;
 
     // Same countdown wording as the goal card itself — "Tomorrow", never "1 days".
     const previewCountdown = datePace
@@ -865,7 +1016,7 @@ export default function NewGoalScreen() {
                                         </Text>
                                         <Text style={styles.pacePreviewPace} translate={false}>
                                             {datePace.showWeekly
-                                                ? `${formatMoney(datePace.perWeek, currencyCode as CurrencyCode)}/${translateUiString('week to make it')}`
+                                                ? `${formatMoney(previewPerWeek, currencyCode as CurrencyCode)}/${translateUiString('week to make it')}`
                                                 : `${formatMoney(datePace.remaining, currencyCode as CurrencyCode)} ${translateUiString('to go before the day')}`}
                                         </Text>
                                     </View>
@@ -982,6 +1133,32 @@ export default function NewGoalScreen() {
                 notice={reserveNotice}
                 onAccept={dismissReserveNotice}
                 onTalkToAtlas={handleTalkToAtlas}
+            />
+            {/* Plan proposal for the goal that was just saved (personal goals). */}
+            <GoalPlanSheet
+                ref={planSheetRef}
+                goal={{
+                    id: (proposalGoal ?? NO_PROPOSAL_GOAL).id,
+                    name: (proposalGoal ?? NO_PROPOSAL_GOAL).name,
+                    emoji: (proposalGoal ?? NO_PROPOSAL_GOAL).emoji,
+                    target_amount: (proposalGoal ?? NO_PROPOSAL_GOAL).target_amount,
+                    current_amount: 0,
+                    target_date: (proposalGoal ?? NO_PROPOSAL_GOAL).target_date,
+                    currency: (proposalGoal ?? NO_PROPOSAL_GOAL).currency,
+                    is_shared: false,
+                }}
+                plan={coach.plan}
+                view={coach.view}
+                capacity={coach.capacity}
+                nextPaydayKey={nextPaydayKeyFrom(coach.moneyInputs)}
+                impactFor={coach.impactFor}
+                savePlan={coach.savePlan}
+                clearPlan={coach.clearPlan}
+                snooze={coach.snooze}
+                newRequestId={coach.newRequestId}
+                onPlanSaved={() => { planAccepted.current = true; }}
+                onDismissLater={() => { planAccepted.current = false; }}
+                onClose={handleProposalClosed}
             />
         </SafeAreaView >
     );

@@ -452,6 +452,60 @@ export const FIRST_VALUE_PATHS = ['plan', 'scan', 'manual', 'statement'] as cons
 export const RETURN_ACTIONS = ['expense_saved', 'scan_saved', 'bill_reviewed', 'recap_decision', 'plan_updated', 'action_approved'] as const;
 export const FINDING_STATES = ['shown', 'dismissed', 'acted', 'stale', 'none_found', 'failed'] as const;
 
+// ─── Goal saving journey (docs/plans/goals-saving-plan-2026-11-05.md) ───────
+// The funnel steps and guardrails the existing goal events don't cover. Enums and
+// booleans only: no goal name, amount or free text.
+export const GOAL_PLAN_PROPOSAL_OUTCOMES = ['shown', 'later'] as const;
+export const GOAL_REMINDER_OPEN_OUTCOMES = ['review', 'no_goal', 'complete', 'nothing_due'] as const;
+export const GOAL_SAVING_NOT_RECORDED_STATUSES = ['refused', 'uncertain'] as const;
+export const GOAL_SAVING_NOT_RECORDED_CAUSES = [
+  'access', 'insufficient_balance', 'goal_complete', 'goal_archived', 'goal_not_found', 'shared_goal', 'invalid_amount',
+  'rate_unavailable', 'currency_changed', 'stale_total', 'not_signed_in', 'unavailable', 'no_answer',
+] as const;
+
+// ─── Catch-up engagement (docs/metrics/catch-up/EVENTS.md) ──────────────────
+// One catch-up = one deliberate "bring my spending up to date" task, from the
+// moment it is offered to a completion. It is correlated with the expense
+// journeys it launches through `catchup_id` (never a second save funnel: the
+// save itself stays expense_journey_* / expense_save_result). Enums, counts and
+// bands only: no amount, merchant, date, screenshot or free text.
+export const CATCHUP_SURFACES = ['home', 'reminder', 'summary', 'settings', 'link', 'other', 'unknown'] as const;
+export type CatchUpSurface = (typeof CATCHUP_SURFACES)[number];
+export const CATCHUP_METHODS = ['scan', 'manual', 'import', 'no_spend', 'up_to_date'] as const;
+export type CatchUpMethod = (typeof CATCHUP_METHODS)[number];
+/** The durable fact kinds (logging brief section 2): what counts as one check-in. */
+export const CATCHUP_KINDS = ['expense_save', 'reviewed_import', 'up_to_date', 'no_spend'] as const;
+export type CatchUpKind = (typeof CATCHUP_KINDS)[number];
+export const CATCHUP_CADENCES = ['daily', 'weekly', 'off', 'unset'] as const;
+export type CatchUpCadence = (typeof CATCHUP_CADENCES)[number];
+export const CATCHUP_REMINDER_SOURCES = ['after_first_catchup', 'settings', 'migration', 'other'] as const;
+export type CatchUpReminderSource = (typeof CATCHUP_REMINDER_SOURCES)[number];
+export const CATCHUP_REMINDER_OUTCOMES = [
+  'scheduled',
+  'cancelled',
+  'permission_denied',
+  'suppressed_after_completion',
+  'failed',
+] as const;
+export type CatchUpReminderOutcome = (typeof CATCHUP_REMINDER_OUTCOMES)[number];
+export const CATCHUP_REMINDER_RESPONSES = ['tapped', 'dismissed', 'received_foreground'] as const;
+export type CatchUpReminderResponse = (typeof CATCHUP_REMINDER_RESPONSES)[number];
+
+// ─── Budget product search (docs/plans/budget-product-recommendations-2026-11-05.md) ─
+// One tap-started shop search from the purchase-verdict card: how it ended, how long it took, how
+// many options came back. The product, the price cap, the balance and the chat text never leave.
+export const SHOPPING_SEARCH_STATUSES = [
+  'ok',
+  'partial',
+  'empty',
+  'error',
+  'rate_limited',
+  'unsupported_market',
+  'disabled',
+  'offline',
+] as const;
+export type ShoppingSearchStatus = (typeof SHOPPING_SEARCH_STATUSES)[number];
+
 export const CANONICAL_EVENTS = {
   expense_journey_started: {
     status: 'canonical',
@@ -465,6 +519,7 @@ export const CANONICAL_EVENTS = {
       're-show or remount within the same journey.',
     props: {
       journey_id: { t: 'local_id', req: true },
+      catchup_id: { t: 'local_id' },
       surface: { t: 'enum', values: SURFACES, req: true },
       entry_point: { t: 'enum', values: ENTRY_POINTS, req: true },
       start_kind: { t: 'enum', values: START_KINDS, req: true },
@@ -523,6 +578,7 @@ export const CANONICAL_EVENTS = {
       'save try flagged concurrent:true (then durable outcomes are sent too).',
     props: {
       journey_id: { t: 'local_id', req: true },
+      catchup_id: { t: 'local_id' },
       attempt_index: { t: 'int', min: 1, max: 20, req: true },
       save_try: { t: 'int', min: 1, max: 50, req: true },
       surface: { t: 'enum', values: SURFACES, req: true },
@@ -552,6 +608,7 @@ export const CANONICAL_EVENTS = {
       'SDK timestamp = last activity).',
     props: {
       journey_id: { t: 'local_id', req: true },
+      catchup_id: { t: 'local_id' },
       surface: { t: 'enum', values: SURFACES, req: true },
       surfaces_path: { t: 'code', re: PATH_RE, maxLen: 100, req: true },
       entry_point: { t: 'enum', values: ENTRY_POINTS, req: true },
@@ -782,6 +839,49 @@ export const CANONICAL_EVENTS = {
       placement: { t: 'enum', values: ACQUISITION_PLACEMENTS },
     },
   },
+  // ── Goal saving journey ──
+  goal_plan_proposal: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q7'],
+    decision: 'Does offering a plan at the moment of creating a goal get plans accepted, or get skipped',
+    fires_on: 'The plan offer opened on a goal with no plan, or was declined (Set up later, or dismissed).',
+    props: { outcome: { t: 'enum', values: GOAL_PLAN_PROPOSAL_OUTCOMES, req: true } },
+  },
+  goal_reminder_toggled: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q7'],
+    decision: 'Reminder opt-out guardrail: are default-on reminders being turned off',
+    fires_on: 'A plan was saved with a changed phone reminder switch (a new plan left on is not a choice, so it is not counted).',
+    props: { on: { t: 'bool', req: true }, is_new_plan: { t: 'bool', req: true } },
+  },
+  goal_reminder_opened: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q3', 'Q7'],
+    decision: 'Do reminders lead to a review, and how often is the tap stale by the time it opens',
+    fires_on: 'A tapped saving reminder reached the goal screen and the goal and plan were re-read.',
+    props: {
+      outcome: { t: 'enum', values: GOAL_REMINDER_OPEN_OUTCOMES, req: true },
+      is_shared: { t: 'bool', req: true },
+    },
+  },
+  goal_saving_not_recorded: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q6'],
+    decision: 'Which refusals and lost answers stop a saving being recorded',
+    fires_on: 'A personal goal saving was refused, or its answer was lost.',
+    props: {
+      status: { t: 'enum', values: GOAL_SAVING_NOT_RECORDED_STATUSES, req: true },
+      cause: { t: 'enum', values: GOAL_SAVING_NOT_RECORDED_CAUSES, req: true },
+    },
+  },
   // ── Purchase funnel (lib/purchaseFunnel.ts): paywall and the pilot's subscribe screen ──
   paywall_plan_selected: {
     status: 'canonical',
@@ -920,7 +1020,7 @@ export const CANONICAL_EVENTS = {
     questions: ['Q2'],
     decision: 'Which parts of the pet screen get used',
     fires_on: 'A tab on the Stash screen was tapped.',
-    props: { tab: { t: 'enum', values: ['today', 'wear', 'colour', 'face', 'light'], req: true } },
+    props: { tab: { t: 'enum', values: ['today', 'wear', 'colour', 'face', 'light', 'earn', 'gym', 'about'], req: true } },
   },
   stash_tapped: {
     status: 'canonical',
@@ -1166,6 +1266,158 @@ export const CANONICAL_EVENTS = {
       action_kind: ACCESS_CODE,
     },
   },
+  catchup_shown: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'exposure',
+    questions: ['Q1', 'Q2', 'Q5', 'Q7'],
+    decision: 'Exposure denominator of the catch-up funnel; which surface offers it, to first-timers vs repeaters',
+    fires_on:
+      'The person can SEE the catch-up offer (Home slot, reminder landing, summary, settings). Once per catchup_id; ' +
+      'a re-render or remount of the same offer does not fire again.',
+    props: {
+      catchup_id: { t: 'local_id', req: true },
+      surface: { t: 'enum', values: CATCHUP_SURFACES, req: true },
+      first_use: { t: 'bool', req: true },
+      cadence: { t: 'enum', values: CATCHUP_CADENCES, req: true },
+      net: { t: 'enum', values: NET_STATES, req: true },
+      has_draft: { t: 'bool' },
+    },
+  },
+  catchup_method_selected: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q1', 'Q2', 'Q4'],
+    decision: 'Which way in people choose (scan, manual, import, no-spend, up to date); where the capture step starts',
+    fires_on:
+      'The person chose a way to catch up. Once per (catchup_id, method); choosing a different method in the same ' +
+      'catch-up fires again with switched:true. Opening the picker or cancelling it is not a selection.',
+    props: {
+      catchup_id: { t: 'local_id', req: true },
+      catchup_method: { t: 'enum', values: CATCHUP_METHODS, req: true },
+      first_use: { t: 'bool', req: true },
+      surface: { t: 'enum', values: CATCHUP_SURFACES },
+      switched: { t: 'bool' },
+    },
+  },
+  catchup_completed: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q1', 'Q3', 'Q4', 'Q5', 'Q7'],
+    decision: 'The deliberate-completion fact behind the 14-day repeat measure; local-only vs server-confirmed completions',
+    fires_on:
+      'A deliberate catch-up completed and was durably recorded (locally queued or server confirmed): a reviewed ' +
+      'expense save, reviewed import, up-to-date confirmation or no-spend declaration. Once per operation_id; a failed ' +
+      'write, a cancelled picker, a scan that found no rows and background imports never fire it.',
+    props: {
+      catchup_id: { t: 'local_id', req: true },
+      operation_id: { t: 'local_id', req: true },
+      kind: { t: 'enum', values: CATCHUP_KINDS, req: true },
+      catchup_method: { t: 'enum', values: CATCHUP_METHODS, req: true },
+      persistence: { t: 'enum', values: RECORD_PERSISTENCE, req: true },
+      first_completion: { t: 'bool', req: true },
+      cadence: { t: 'enum', values: CATCHUP_CADENCES, req: true },
+      net: { t: 'enum', values: NET_STATES, req: true },
+      items_saved_band: { t: 'enum', values: COUNT_BANDS },
+      log_delay: { t: 'enum', values: LOG_DELAYS },
+      elapsed_ms: { t: 'int', min: 0, max: MAX_MS },
+      journey_id: { t: 'local_id' },
+    },
+  },
+  catchup_synced: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'system',
+    questions: ['Q4', 'Q6'],
+    decision: 'Whether locally queued catch-ups reach the server, and how long they wait',
+    fires_on: 'A catch-up completed as local_queued has now been confirmed by the server. Once per operation_id.',
+    props: {
+      operation_id: { t: 'local_id', req: true },
+      kind: { t: 'enum', values: CATCHUP_KINDS, req: true },
+      catchup_id: { t: 'local_id' },
+      queue_age: { t: 'enum', values: QUEUE_AGES },
+    },
+  },
+  catchup_undone: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q7'],
+    decision: 'How often a completed catch-up is reversed (mistaken taps, wrong no-spend claims)',
+    fires_on:
+      'The person undid a completed catch-up (before or after it reached the server). Once per operation_id; ' +
+      'persistence is the state at the moment of the undo.',
+    props: {
+      operation_id: { t: 'local_id', req: true },
+      kind: { t: 'enum', values: CATCHUP_KINDS, req: true },
+      persistence: { t: 'enum', values: RECORD_PERSISTENCE, req: true },
+      catchup_id: { t: 'local_id' },
+    },
+  },
+  catchup_summary_viewed: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q5', 'Q7'],
+    decision: 'Whether people see the updated money summary after catching up (a view alone is not understanding)',
+    fires_on:
+      'The money summary became visible, either straight after a completion (after_completion:true) or on a later ' +
+      'visit. Surface visits only; no figure is sent.',
+    props: {
+      after_completion: { t: 'bool', req: true },
+      catchup_id: { t: 'local_id' },
+      first_completion: { t: 'bool' },
+    },
+  },
+  catchup_reminder_scheduled: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'system',
+    questions: ['Q3', 'Q5', 'Q7'],
+    decision: 'Which cadence people pick (daily, weekly, off) and whether scheduling works; opt-outs',
+    fires_on:
+      'A catch-up reminder schedule changed or was evaluated: set, cancelled, blocked by permission, suppressed by a ' +
+      'completion, or failed. This is local scheduling, not provider acceptance or human viewing.',
+    props: {
+      cadence: { t: 'enum', values: CATCHUP_CADENCES, req: true },
+      outcome: { t: 'enum', values: CATCHUP_REMINDER_OUTCOMES, req: true },
+      source: { t: 'enum', values: CATCHUP_REMINDER_SOURCES, req: true },
+      previous_cadence: { t: 'enum', values: CATCHUP_CADENCES },
+      first_offer: { t: 'bool' },
+    },
+  },
+  catchup_reminder_response: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q3', 'Q5', 'Q7'],
+    decision: 'Whether reminders lead to a catch-up (join catchup_shown surface=reminder to catchup_completed)',
+    fires_on: 'The person responded to a catch-up reminder (tapped it, dismissed it) or it arrived with the app open.',
+    props: {
+      cadence: { t: 'enum', values: CATCHUP_CADENCES, req: true },
+      response: { t: 'enum', values: CATCHUP_REMINDER_RESPONSES, req: true },
+    },
+  },
+  shopping_search_result: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q5', 'Q7'],
+    decision: 'Whether the shop search returns useful options, how often it fails or is cut off, and how long people wait',
+    fires_on:
+      'A tap-started shop search from the purchase-verdict card settled: options found, partial, nothing confirmed, ' +
+      'error, daily limit, market or switch-off, or not sent because the phone was offline. Once per settle ' +
+      '(retry:true when the person tapped Try again). No query, price, balance or chat text is sent.',
+    props: {
+      status: { t: 'enum', values: SHOPPING_SEARCH_STATUSES, req: true },
+      elapsed_ms: { t: 'int', min: 0, max: MAX_MS, req: true },
+      offers: { t: 'int', min: 0, max: 4, req: true },
+      unconfirmed: { t: 'int', min: 0, max: 2, req: true },
+      retry: { t: 'bool' },
+    },
+  },
 } as const satisfies { readonly [name: string]: CanonicalSpec };
 
 export type CanonicalEventName = keyof typeof CANONICAL_EVENTS;
@@ -1346,6 +1598,7 @@ export const LEGACY_EVENTS: readonly string[] = Object.freeze([
   'coach_style_prompt_dismissed',
   'coach_style_prompt_shown',
   'coach_style_set',
+  'colour_theme_changed',
   'comeback_finished',
   'comeback_offered',
   'comeback_started',
@@ -1585,6 +1838,11 @@ export const LEGACY_EVENTS: readonly string[] = Object.freeze([
   'statement_scan_failed',
   'statement_scan_started',
   'statement_screenshots_added',
+  'stretch_offer_accepted',
+  'stretch_offer_dismissed',
+  'stretch_offer_eligible',
+  'stretch_offer_shown',
+  'stretch_period_started',
   'sts_why_atlas_opened',
   'sub_audit_action_tapped',
   'subscription_cancel_intent',
@@ -2054,6 +2312,35 @@ export const PROPERTY_DICTIONARY: readonly PropertyDefinition[] = [
       'id, external_id, localId, voice op id, Siri request id or account id.',
   },
   { name: 'prompt_id', type: 'local_id', meaning: 'One feedback-prompt showing (client uuid).' },
+  {
+    name: 'catchup_id',
+    type: 'local_id',
+    meaning:
+      'One catch-up task from offer to completion (client uuid). Also stamped on the expense journey it launches ' +
+      '(expense_journey_started/_ended, expense_save_result) so the two join; never a DB id or account id.',
+  },
+  {
+    name: 'operation_id',
+    type: 'local_id',
+    meaning:
+      'The stable id of one catch-up check-in write: the durable fact\'s operation_id WITHOUT its "catchup:" prefix ' +
+      '(a bare uuid, the only string shape the sanitiser never redacts). A client-minted random id, the same one its ' +
+      'retries and replays use. ' +
+      'Count distinct operation_id, never events: replays and retries repeat it.',
+  },
+  { name: 'catchup_method', type: 'enum', values: CATCHUP_METHODS, meaning: 'How the person chose to catch up.' },
+  { name: 'cadence', type: 'enum', values: CATCHUP_CADENCES, meaning: "The person's chosen reminder cadence; unset = never chosen." },
+  {
+    name: 'status',
+    type: 'enum',
+    values: SHOPPING_SEARCH_STATUSES,
+    meaning: 'How a shop search ended (shopping_search_result): the server status, or offline when it was never sent.',
+  },
+  { name: 'offers', type: 'int', meaning: 'Options with a confirmed total returned by a shop search, 0-4.' },
+  { name: 'unconfirmed', type: 'int', meaning: 'Options returned with the delivery cost not confirmed, 0-2.' },
+  { name: 'retry', type: 'bool', meaning: 'The person tapped Try again rather than the first search button.' },
+  { name: 'first_use', type: 'bool', meaning: 'No completed catch-up existed before this one was offered (caller-supplied; the queries recompute it).' },
+  { name: 'first_completion', type: 'bool', meaning: 'This completion is the signed-in account\'s first deliberate catch-up (caller-supplied; the queries recompute it).' },
   {
     name: 'qk',
     type: 'local_id',

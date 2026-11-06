@@ -14,6 +14,8 @@
 // is usually days old, and the student may already have typed something truer.
 
 import React from 'react';
+import { isWhiteTheme } from '../../../../lib/theme/applyTheme';
+import { WHITE_ON_FILL } from '../../../../lib/theme/themeColors';
 import { StyleSheet, View } from 'react-native';
 import { Check, FileText } from 'lucide-react-native';
 import { accent } from '../../../../constants/designTokens';
@@ -211,7 +213,7 @@ export function ScanSheet({
                         accessibilityState={{ checked: useClosingBalance }}
                         accessibilityLabel="Use the closing balance as money today"
                     >
-                        <View style={[p.toggleKnob, useClosingBalance && p.toggleKnobOn]} />
+                        <View style={[p.toggleKnob, isWhiteTheme() && { backgroundColor: WHITE_ON_FILL }, useClosingBalance && p.toggleKnobOn]} />
                     </Pressable>
                 </View>
             ) : null}

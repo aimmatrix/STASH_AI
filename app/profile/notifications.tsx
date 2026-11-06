@@ -94,6 +94,7 @@ export default function NotificationsScreen() {
     const [notifyOverduePayment, setNotifyOverduePayment] = useState(true);
     const [notifyPersonalityDrift, setNotifyPersonalityDrift] = useState(true);
     const [notifySplitReminder, setNotifySplitReminder] = useState(true);
+    const [notifyGoalReminders, setNotifyGoalReminders] = useState(true);
     const [notifyAppUpdate, setNotifyAppUpdate] = useState(true);
     // False until the 20260915172238 columns actually load — hiding the
     // toggles (and omitting them from upsert) so a missing migration cannot
@@ -131,7 +132,7 @@ export default function NotificationsScreen() {
 
             const BASE_PREF_COLS =
                 'notify_streak_reminder, notify_card_due, card_due_lead_days, notify_card_utilization, card_utilization_threshold, notify_sub_price_increase, sub_price_increase_pct, notify_overdue_payment, notify_personality_drift';
-            const NUDGE_PREF_COLS = 'notify_split_reminder, notify_app_update';
+            const NUDGE_PREF_COLS = 'notify_split_reminder, notify_app_update, notify_goal_reminders';
 
             // Declared up front (rather than inferred from the first query) so
             // both the wide select and the narrower 42703 fallback can assign
@@ -148,6 +149,7 @@ export default function NotificationsScreen() {
                 notify_personality_drift: boolean | null;
                 notify_split_reminder?: boolean | null;
                 notify_app_update?: boolean | null;
+                notify_goal_reminders?: boolean | null;
             };
 
             const first = await supabase
@@ -183,6 +185,7 @@ export default function NotificationsScreen() {
                 setNotifyOverduePayment(true);
                 setNotifyPersonalityDrift(true);
                 setNotifySplitReminder(true);
+                setNotifyGoalReminders(true);
                 setNotifyAppUpdate(true);
                 setNudgePrefsSupported(false);
                 setCardPrefsError('Could not load reminder settings.');
@@ -197,6 +200,7 @@ export default function NotificationsScreen() {
                 setNotifyOverduePayment(true);
                 setNotifyPersonalityDrift(true);
                 setNotifySplitReminder(true);
+                setNotifyGoalReminders(true);
                 setNotifyAppUpdate(true);
                 setNudgePrefsSupported(nudgeSupported);
                 setCardPrefsError(null);
@@ -212,6 +216,7 @@ export default function NotificationsScreen() {
                 setNotifyOverduePayment(row.notify_overdue_payment ?? true);
                 setNotifyPersonalityDrift(row.notify_personality_drift ?? true);
                 setNotifySplitReminder(row.notify_split_reminder ?? true);
+                setNotifyGoalReminders(row.notify_goal_reminders ?? true);
                 setNotifyAppUpdate(row.notify_app_update ?? true);
                 setNudgePrefsSupported(nudgeSupported);
                 setCardPrefsError(null);
@@ -302,6 +307,7 @@ export default function NotificationsScreen() {
                 };
                 if (nudgePrefsSupported) {
                     payload.notify_split_reminder = notifySplitReminder;
+                    payload.notify_goal_reminders = notifyGoalReminders;
                     payload.notify_app_update = notifyAppUpdate;
                 }
                 const { error } = await supabase
@@ -327,6 +333,7 @@ export default function NotificationsScreen() {
         notifyOverduePayment,
         notifyPersonalityDrift,
         notifySplitReminder,
+        notifyGoalReminders,
         notifyAppUpdate,
         nudgePrefsSupported,
         user?.id,
@@ -668,6 +675,26 @@ export default function NotificationsScreen() {
                                         accessible={true}
                                         accessibilityRole="switch"
                                         accessibilityLabel={translateUiString('Split bill reminders')}
+                                    />
+                                )}
+                            </View>
+                            <View style={styles.divider} />
+                            <View style={styles.row}>
+                                <Text style={styles.rowLabel}>{translateUiString('Goal saving reminders')}</Text>
+                                {cardPrefsLoading ? (
+                                    <ActivityIndicator color={COLORS.emerald} />
+                                ) : (
+                                    <Switch
+                                        value={notifyGoalReminders}
+                                        onValueChange={(v) => {
+                                            setNotifyGoalReminders(v);
+                                            Haptics.selectionAsync().catch(() => {});
+                                        }}
+                                        trackColor={{ false: '#333333', true: COLORS.emerald }}
+                                        thumbColor={notifyGoalReminders ? '#FFFFFF' : '#666666'}
+                                        accessible={true}
+                                        accessibilityRole="switch"
+                                        accessibilityLabel={translateUiString('Goal saving reminders')}
                                     />
                                 )}
                             </View>

@@ -1,8 +1,16 @@
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(),
+    getCalendarsAsync: jest.fn(),
+    getEventsAsync: jest.fn(),
+    EntityTypes: { EVENT: 'event' },
+}));
+
 import {
     daysForStretchUnit,
     inferStretchHorizonUnit,
     parseStretchHorizonInput,
     stretchHorizonDisplay,
+    stretchNextPaydayForSave,
 } from '../lib/stretchHorizon';
 
 describe('stretchHorizon', () => {
@@ -36,5 +44,26 @@ describe('stretchHorizon', () => {
         expect(inferStretchHorizonUnit(30)).toBe('days');
         expect(inferStretchHorizonUnit(28)).toBe('weeks');
         expect(inferStretchHorizonUnit(0)).toBe('days');
+    });
+});
+
+describe('stretchNextPaydayForSave', () => {
+    const now = new Date(2026, 10, 5, 12);
+    const base = { hasIncomeEstimate: false, wasIrregular: true, horizonDays: 14, loadedHorizonDays: 14, now };
+
+    it('keeps the saved date when a stretch user saves without changing the length', () => {
+        expect(stretchNextPaydayForSave(base)).toBeUndefined();
+    });
+
+    it('turns a changed length into a fixed date from today', () => {
+        expect(stretchNextPaydayForSave({ ...base, horizonDays: 21 })).toBe('2026-11-26');
+    });
+
+    it('clears the date for an income estimate, which has no stretch to count down', () => {
+        expect(stretchNextPaydayForSave({ ...base, hasIncomeEstimate: true, horizonDays: 21 })).toBeNull();
+    });
+
+    it('does not carry a real payday into a stretch when moving from a pay cycle', () => {
+        expect(stretchNextPaydayForSave({ ...base, wasIrregular: false })).toBeNull();
     });
 });

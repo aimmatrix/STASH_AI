@@ -1,4 +1,6 @@
 import { useFocusEffect } from '@react-navigation/native';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
+import { WHITE_CARD, WHITE_QUIET } from '../../lib/theme/themeColors';
 import { ArrowLeft, CalendarDays, CreditCard, Sparkles, TrendingDown, Wallet } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
@@ -337,6 +339,7 @@ export default function BillingCalendar() {
                                         style={[
                                             styles.dayContainer,
                                             isHeavy && styles.dayHeavy,
+                                            isHeavy && isWhiteTheme() && { backgroundColor: WHITE_CARD },
                                             isSelected && styles.daySelected,
                                         ]}
                                     >
@@ -367,6 +370,7 @@ export default function BillingCalendar() {
                                 backgroundColor: '#111827',
                                 calendarBackground: '#111827',
                                 monthTextColor: '#FFFFFF',
+                                ...(isWhiteTheme() ? { textSectionTitleColor: WHITE_QUIET } : null),
                                 textMonthFontWeight: '700',
                                 textMonthFontSize: 18,
                                 textDayHeaderFontSize: 12,

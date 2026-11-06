@@ -191,7 +191,9 @@ const LARGE_TEXT_SCALE = 1.3;
 /** "Fri 26 Sep" for a YYYY-MM-DD day, in the user's language; the raw date if the runtime can't. */
 export function shortDate(ymd: string): string {
     try {
-        return new Date(`${ymd}T12:00:00`).toLocaleDateString(getActiveTranslationLanguage(), {
+        // Plain 'en' is US order ("Sat, Nov 7"); Stash's English is British.
+        const language = getActiveTranslationLanguage();
+        return new Date(`${ymd}T12:00:00`).toLocaleDateString(language === 'en' ? 'en-GB' : language, {
             weekday: 'short', day: 'numeric', month: 'short',
         });
     } catch {

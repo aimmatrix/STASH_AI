@@ -16,6 +16,7 @@ const STORAGE_KEY = 'safe_to_spend_color';
 /** Swatches offered in the picker. Deliberately no amber/orange/red — those
  *  are the ring's warning tones and a healthy figure must never wear them. */
 export const SAFE_TO_SPEND_COLOR_SWATCHES: readonly { hex: string; label: string }[] = [
+    { hex: '#FFFFFF', label: 'White' },
     { hex: '#38BDF8', label: 'Sky' },
     { hex: '#60A5FA', label: 'Blue' },
     { hex: '#818CF8', label: 'Indigo' },
@@ -26,6 +27,19 @@ export const SAFE_TO_SPEND_COLOR_SWATCHES: readonly { hex: string; label: string
 ];
 
 export const DEFAULT_SAFE_TO_SPEND_COLOR = '#10B981';
+
+/** The plain swatch: white on dark themes, and drawn black by the White theme. */
+export const PLAIN_SAFE_TO_SPEND_COLOR = '#FFFFFF';
+
+/**
+ * The colour the hero actually uses. On the White theme the number is black until
+ * the user picks otherwise, so emerald has to be a stored choice there rather
+ * than the null default it is everywhere else.
+ */
+export function effectiveSafeToSpendColor(custom: string | null, theme: string): string | null {
+    if (custom) return custom;
+    return theme === 'white' ? PLAIN_SAFE_TO_SPEND_COLOR : null;
+}
 
 export const RING_OVERDRAWN = '#F87171';
 
@@ -42,7 +56,8 @@ export function heroRingColor(customColor: string | null): string {
 }
 
 export function isSafeToSpendSwatch(hex: unknown): hex is string {
-    return typeof hex === 'string' && SAFE_TO_SPEND_COLOR_SWATCHES.some((s) => s.hex === hex);
+    return typeof hex === 'string'
+        && (hex === DEFAULT_SAFE_TO_SPEND_COLOR || SAFE_TO_SPEND_COLOR_SWATCHES.some((s) => s.hex === hex));
 }
 
 /** Scale each RGB channel of a #RRGGBB hex towards black. `factor` 1 = same

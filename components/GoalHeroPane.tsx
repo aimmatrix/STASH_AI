@@ -32,6 +32,7 @@ export interface GoalHeroPaneProps {
     goal: Goal;
     currencyCode: string;
     plan?: GoalPlan | null;
+    recordedToday?: boolean;
     /** Owner-only actions. Members who joined a shared goal don't get them. */
     isOwner?: boolean;
     onPress: () => void;
@@ -39,9 +40,9 @@ export interface GoalHeroPaneProps {
     onSetTopGoal: () => void;
 }
 
-export function GoalHeroPane({ goal, currencyCode, plan, isOwner = true, onPress, onAdd, onSetTopGoal }: GoalHeroPaneProps) {
+export function GoalHeroPane({ goal, currencyCode, plan, recordedToday = false, isOwner = true, onPress, onAdd, onSetTopGoal }: GoalHeroPaneProps) {
     const { pct, completed, passed, isTop, goalCurrency, atlasLine, openAtlas, planLine, shared, countdown, canAdd } =
-        useGoalCardFacts(goal, currencyCode, plan);
+        useGoalCardFacts(goal, currencyCode, plan, recordedToday);
     const remaining = Math.max(0, goal.target_amount - goal.current_amount);
     const dayKey = countdown ? goalDayForSave(parseGoalDay(goal.target_date)) : null;
     const atlasRowText = shared ? (planLine ?? atlasLine) : (!planLine ? atlasLine : null);

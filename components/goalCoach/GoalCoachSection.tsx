@@ -4,6 +4,10 @@
 // most one explanation, an optional Atlas note, ONE filled action, and quiet
 // text links. Every number comes from lib/goalCoach (deterministic). The Atlas
 // note never carries a number (validated in lib/goalCoach/noteContract).
+//
+// Which action is filled, and which are quiet links, is lib/goalCoach/
+// detailActions.pickDetailActions (one rule, tested). A "just recorded" or
+// "goal reached" state is an acknowledgement: no button and no ask for more.
 
 import { ChevronRight, Sparkles } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
@@ -13,11 +17,10 @@ import { Disclosure } from '../ui/Disclosure';
 import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import type { Capacity } from '../../lib/goalCoach/capacity';
-import { coachAction, type CoachAction, type CoachActionId, type CoachView } from '../../lib/goalCoach/coach';
+import type { CoachActionId, CoachView } from '../../lib/goalCoach/coach';
+import { nextStepLine, pickDetailActions } from '../../lib/goalCoach/detailActions';
 import { capacityExplanation } from '../../lib/goalCoach/explain';
 import type { PlanAvailability } from '../../hooks/useGoalCoach';
-
-const PLAN_ACTIONS = new Set<CoachActionId>(['review_plan', 'set_amount', 'adjust_plan', 'review_goal', 'snooze']);
 
 export interface GoalCoachSectionProps {
     view: CoachView | null;
@@ -43,25 +46,22 @@ export function GoalCoachSection({ view, note, capacity, currency, availability,
     // manual action usable and say why planning is off — never pretend a
     // commitment was saved.
     const plansOff = availability === 'unavailable' || availability === 'error';
-    let primary: CoachAction | null = view.primary;
-    let secondary = view.secondary;
-    if (plansOff) {
-        if (primary && PLAN_ACTIONS.has(primary.id)) primary = coachAction('add_savings');
-        secondary = secondary.filter((a) => !PLAN_ACTIONS.has(a.id));
-    }
+    const { primary, links, ack } = pickDetailActions(view, { plansOff });
+    const nextStep = ack === 'recorded' ? nextStepLine(view) : null;
 
     const showWhy = view.state === 'no_plan_ready' || view.state === 'no_plan_no_room'
         || view.state === 'no_plan_unknown' || view.state === 'plan_tight';
     const explanation = showWhy ? capacityExplanation(capacity, currency, formatMoneyAnyCurrency) : null;
 
     return (
-        <View style={styles.wrap}>
+        <View style={[styles.wrap, ack ? styles.wrapAck : null]}>
             <View style={styles.eyebrowRow}>
                 <Sparkles color="#A5B4FC" size={14} strokeWidth={2} />
                 <Text style={styles.eyebrow}>Atlas</Text>
             </View>
             <Text style={styles.headline} accessibilityRole="header">{view.headline}</Text>
             {view.detail ? <Text style={styles.detail}>{view.detail}</Text> : null}
+            {nextStep ? <Text style={styles.detail}>{nextStep}</Text> : null}
             {note ? <Text style={styles.note}>{note}</Text> : null}
             {plansOff ? (
                 <Text style={styles.detail}>
@@ -90,9 +90,9 @@ export function GoalCoachSection({ view, note, capacity, currency, availability,
                 </Pressable>
             ) : null}
 
-            {secondary.length > 0 ? (
+            {links.length > 0 ? (
                 <View style={styles.links}>
-                    {secondary.map((a) => (
+                    {links.map((a) => (
                         <Pressable
                             key={a.id}
                             ph-label={`goal.coach.${a.id}`}
@@ -122,6 +122,7 @@ const styles = StyleSheet.create({
         marginTop: 12,
         gap: 8,
     },
+    wrapAck: { borderColor: '#10B98155' },
     eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     eyebrow: { color: '#A5B4FC', fontSize: 12, fontFamily: 'Inter_600SemiBold', letterSpacing: 0.3 },
     headline: { color: '#FFFFFF', fontSize: 16, lineHeight: 22, fontFamily: 'Inter_600SemiBold' },

@@ -34,7 +34,9 @@ import { useAccess } from '../../context/accessValue';
 import { useProStatus } from '../../context/ProStatusContext';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
 import { formatAccessDay } from '../../lib/access/accessPolicy';
-import { canUseStashBot } from '../../lib/stashBot/access';
+import { showStashBotEntry } from '../../lib/stashBot/access';
+import { PROFILE_SUMMARY_TILE } from '../../lib/screenSeedKeys';
+import { peekCachedTile, setCachedTile } from '../../lib/tileCache';
 import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
@@ -80,6 +82,7 @@ import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { LEGAL_URLS } from '../../constants/Legal';
 import { CURRENCY_LIST, COUNTRIES, countryByValue, formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { LANGUAGES, getLanguage } from '../../constants/i18n/languages';
+import { THEMES, useAppTheme } from '../../lib/theme/appTheme';
 import { useLanguage } from '../../context/LanguageContext';
 
 const C = {
@@ -206,13 +209,26 @@ function Fact({ label, value, right, accent, onPress, last, accessibilityLabel, 
 
 // ── Screen ─────────────────────────────────────────────────────────────────
 
+/** The profile columns this screen shows, as last read. */
+type ProfileSummary = {
+    region: string;
+    currencyCode: string;
+    currencySymbol: string;
+    incomeHourly: boolean;
+    incomeAmount: number | null;
+    payFrequency?: PayFrequency;
+    payDay?: number;
+    nextPayday: string | null;
+    workingDaysOnly?: boolean;
+};
+
 export default function Profile() {
     const memoLanguage = useUiLanguage();
     const { user, username, nickname, avatarUrl, isVerified, signOut } = useAuth();
     // Unfolded foldable or iPad: the profile card gets its own column beside the list.
     // A phone keeps the list it always had (owner, 27 Oct 2026).
     const wide = useWideLayout(WIDE_MIN_WIDTH);
-    const { viewerIsPro, proStatusLoading } = useProStatus();
+    const { viewerIsPro, proStatusLoading, proHint } = useProStatus();
     // Free Pro (the 14-day pilot): a member sees "Free Pro until <date>" here instead of a
     // plan they never bought, and a free way to take their records with them (P9).
     const access = useAccess();
@@ -220,21 +236,28 @@ export default function Profile() {
     const pilotMember = access.enabled && (access.phase === 'active' || access.phase === 'ending_soon' || access.phase === 'expired' || access.phase === 'not_started');
     const { setCurrency: setCurrencyContext } = useCurrency();
     const { language, setLanguage, t } = useLanguage();
+    const appTheme = useAppTheme();
     const { achievements } = useAchievements(user?.id);
     const router = useRouter();
 
+    // What this screen last showed (lib/screenSeeds.ts): the first paint is the real
+    // figures, not defaults that change and move the rows under them once the read lands.
+    const [seed] = useState(() => peekCachedTile<ProfileSummary>(PROFILE_SUMMARY_TILE, user?.id)?.data ?? null);
+    // No figures yet: the rows stay blank rather than show a default as if it were theirs.
+    const [summaryKnown, setSummaryKnown] = useState(!!seed);
+
     // Income summary — read-only here; edited on /profile/income.
-    const [incomeAmount, setIncomeAmount] = useState<number | null>(null);
-    const [incomeHourly, setIncomeHourly] = useState(false);
-    const [payFrequency, setPayFrequency] = useState<PayFrequency>('monthly');
-    const [payDay, setPayDay] = useState(25);
-    const [anchorPayday, setAnchorPayday] = useState<Date | null>(null);
-    const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
+    const [incomeAmount, setIncomeAmount] = useState<number | null>(seed?.incomeAmount ?? null);
+    const [incomeHourly, setIncomeHourly] = useState(seed?.incomeHourly ?? false);
+    const [payFrequency, setPayFrequency] = useState<PayFrequency>(seed?.payFrequency ?? 'monthly');
+    const [payDay, setPayDay] = useState(seed?.payDay ?? 25);
+    const [anchorPayday, setAnchorPayday] = useState<Date | null>(() => parseStoredDate(seed?.nextPayday ?? null));
+    const [workingDaysOnly, setWorkingDaysOnly] = useState(seed?.workingDaysOnly ?? false);
 
     // Regional
-    const [region, setRegion] = useState('');
-    const [currencyCode, setCurrencyCode] = useState('');
-    const [currencySymbol, setCurrencySymbol] = useState('$');
+    const [region, setRegion] = useState(seed?.region ?? '');
+    const [currencyCode, setCurrencyCode] = useState(seed?.currencyCode ?? '');
+    const [currencySymbol, setCurrencySymbol] = useState(seed?.currencySymbol ?? '$');
     const [regionModalVisible, setRegionModalVisible] = useState(false);
     const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
     const [languageModalVisible, setLanguageModalVisible] = useState(false);
@@ -291,6 +314,7 @@ export default function Profile() {
                 .eq('id', user.id)
                 .single();
             if (cancelled) return;
+            setSummaryKnown(true);
             if (data) {
                 const d = data as any;
                 setRegion(d.region || '');
@@ -299,11 +323,25 @@ export default function Profile() {
                 const hourly = isHourlyPayType(d.income_pay_type);
                 setIncomeHourly(hourly);
                 const raw = hourly ? d.hourly_rate : d.income_amount;
-                setIncomeAmount(typeof raw === 'number' && raw > 0 ? raw : null);
-                if (d.pay_frequency) setPayFrequency(toAppPayFrequency(d.pay_frequency));
-                if (d.pay_day) setPayDay(d.pay_day);
-                setAnchorPayday(parseStoredDate(d.next_payday ? String(d.next_payday) : null));
-                if (d.working_days_only !== null) setWorkingDaysOnly(!!d.working_days_only);
+                const amount = typeof raw === 'number' && raw > 0 ? raw : null;
+                setIncomeAmount(amount);
+                const frequency = d.pay_frequency ? toAppPayFrequency(d.pay_frequency) : null;
+                setPayFrequency(frequency ?? 'monthly');
+                setPayDay(d.pay_day || 25);
+                const nextPaydayRaw = d.next_payday ? String(d.next_payday) : null;
+                setAnchorPayday(parseStoredDate(nextPaydayRaw));
+                setWorkingDaysOnly(!!d.working_days_only);
+                setCachedTile<ProfileSummary>(PROFILE_SUMMARY_TILE, user.id, {
+                    region: d.region || '',
+                    currencyCode: d.currency_code || '',
+                    currencySymbol: d.currency_symbol || '$',
+                    incomeHourly: hourly,
+                    incomeAmount: amount,
+                    payFrequency: frequency ?? undefined,
+                    payDay: d.pay_day || undefined,
+                    nextPayday: nextPaydayRaw,
+                    workingDaysOnly: d.working_days_only === null ? undefined : !!d.working_days_only,
+                });
             }
         }
         void fetchProfile();
@@ -383,7 +421,7 @@ export default function Profile() {
                     : 'a month'
         : undefined;
 
-    const payDayValue = isIrregular
+    const payDayValue = !summaryKnown ? null : isIrregular
         ? translateUiString('Irregular')
         : isShortCycle
             ? (nextPayday
@@ -732,7 +770,7 @@ export default function Profile() {
             testID="profile-fact-plan"
         />
     );
-    const showStashBot = canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO });
+    const showStashBot = showStashBotEntry({ isPro: viewerIsPro, proStatusLoading, proHint, isDemo: STASH_PET_DEMO });
     const handle = username && headerName !== `@${username}` ? `@${username}` : null;
     const profileCard = (
         <View style={[styles.profileCard, styles.profileCardColumn]} testID="profile-card">
@@ -758,7 +796,7 @@ export default function Profile() {
             <View style={[styles.facts, styles.factsWide]}>
                 {plan}
                 {/* Only when there's a date to count to; the pay-day schedule itself stays a row in Money. */}
-                {nextPaydayLabel ? (
+                {summaryKnown && nextPaydayLabel ? (
                     <Fact
                         label="Next payday"
                         value={nextPaydayLabel}
@@ -853,7 +891,7 @@ export default function Profile() {
                 <Card>
                     <Row
                         label="Income"
-                        value={incomeValue ?? translateUiString('Add your income')}
+                        value={incomeValue ?? (summaryKnown ? translateUiString('Add your income') : null)}
                         valueSuffix={incomeSuffix}
                         mono={!!incomeValue}
                         onPress={() => router.push('/profile/income' as any)}
@@ -861,7 +899,7 @@ export default function Profile() {
                     />
                     <Row ph-label="profile.pay-day" label="Pay day" value={payDayValue} onPress={() => router.push('/profile/income' as any)} last={wide} />
                     {/* Phone only: on a wide screen Next payday and Friends sit on the profile card. */}
-                    {!wide && nextPaydayLabel ? <Row label="Next payday" value={nextPaydayLabel} /> : null}
+                    {!wide && summaryKnown && nextPaydayLabel ? <Row label="Next payday" value={nextPaydayLabel} /> : null}
                     {/* Friends sit with money on purpose: shared goals and split
                         bills are the reason to add one, and the tab is easy to miss.
                         A waiting request takes the value's place as a red count,
@@ -987,6 +1025,12 @@ export default function Profile() {
                         disabled={savingRegional}
                     />
                     <Row ph-label="profile.language" label="Language" value={languageLabel} onPress={() => setLanguageModalVisible(true)} />
+                    <Row
+                        ph-label="profile.colour-theme"
+                        label="Colour theme"
+                        value={translateUiString(THEMES.find((t) => t.id === appTheme)?.label ?? 'Stash')}
+                        onPress={() => router.push('/profile/colour-theme' as any)}
+                    />
                     <Row
                         ph-label="profile.coaching-style"
                         label={COACH_STYLE_ROW_TITLE}

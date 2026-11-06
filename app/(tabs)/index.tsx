@@ -13,7 +13,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, Dimensions, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -93,6 +93,11 @@ import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
 import { BillsSheet } from '../../components/BillsSheet';
 import { KeptAsideSheet } from '../../components/KeptAsideSheet';
+import { MoneyDateSheet } from '../../components/moneyStretch/MoneyDateSheet';
+import { MakeItLastSheet } from '../../components/moneyStretch/MakeItLastSheet';
+import { MoneyStretchRow } from '../../components/moneyStretch/MoneyStretchRow';
+import { useMoneyStretchOffer } from '../../hooks/useMoneyStretchOffer';
+import { offerStillLoading } from '../../lib/moneyStretch/evaluate';
 import { saveKeptAside } from '../../lib/keptAsideSave';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
@@ -102,6 +107,7 @@ import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/wh
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
 import { Skeleton } from '../../components/Skeleton';
+import { SettleCover } from '../../components/SettleCover';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { DebtSummaryCard } from '../../components/DebtSummaryCard';
 import { subscribeToDebtChanges } from '../../lib/debtEvents';
@@ -153,7 +159,7 @@ import { useHeroPulse } from '../../components/plan/HeroPulse';
 import { ReminderChoiceSheet } from '../../components/plan/ReminderChoiceSheet';
 import { countLoggedSince, MORNING_REMINDER } from '../../lib/plan/firstUse';
 import { doneCardEligibility, firstUseCardRenders } from '../../lib/plan/firstUseCard';
-import { declineFirstUseReminder, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
+import { declineFirstUseReminder, reminderAnswerForOutcome, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
 import { loadCoachIntensity, useCoachIntensity } from '../../hooks/useCoachIntensity';
@@ -216,17 +222,26 @@ import {
 } from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { getWalletDisplayName, useWalletDisplayName, markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
-import { isBillsLineShownFor } from '../../lib/featureFlags';
+import { isBillsLineShownFor, isCatchUpPilotEnabled } from '../../lib/featureFlags';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { buildWeeklyStsIntroSlides, hasSeenWeeklyStsIntro, isWeeklyStsIntroAudience, markWeeklyStsIntroSeen } from '../../lib/weeklyStsIntro';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
-import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
+import { clearImportHistoryOpenRequest, requestImportHistoryOpen, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 import { isFocusedHomeEnabled } from '../../lib/homeFocused';
 import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
-import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
+import { NEXT_STEP_PRIORITY, catchUpNoticeAllowed, catchUpRowAllowed, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
+import { CatchUpHomeRow } from '../../components/catchUp/CatchUpHomeRow';
+import { CatchUpReminderChangeNotice } from '../../components/reminders/CatchUpReminderChangeNotice';
+import { CatchUpFreshnessLine } from '../../components/catchUp/CatchUpFreshnessLine';
+import { CatchUpSheet } from '../../components/catchUp/CatchUpSheet';
+import { openCatchUpSession } from '../../lib/catchUpSession';
+import { setKnownSpendDates } from '../../lib/catchUpKnownSpend';
+import { spendDayKeys } from '../../lib/catchUpFreshness';
+import { useCatchUpDeepLink } from '../../hooks/useCatchUpDeepLink';
+import { useStoredReminderSchedule } from '../../hooks/useStoredReminderSchedule';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
 import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';
@@ -479,6 +494,8 @@ export default function DashboardScreen() {
   // the feed; its how-to sheet is an overlay and must sit at the screen root,
   // so the open state lives here rather than inside the card.
   const [widgetHowToOpen, setWidgetHowToOpen] = useState(false);
+  // Where the hero ends: the cover over what's still settling below it starts here.
+  const [heroBottom, setHeroBottom] = useState<number | null>(null);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const recapVisibleRef = useRef(false);
   // "Roast Me" — one-time invite to the roast (components/RoastMeModal). The ref
@@ -514,6 +531,9 @@ export default function DashboardScreen() {
   const termsNoticeVisibleRef = useRef(false);
   const scanAccess = useScanAccess();
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
+  // Mirrors "the Make it last sheet is open" (set after useMoneyStretchOffer below) so the sequencing helpers see it.
+  const [moneyStretchSheetVisible, setMoneyStretchSheetVisible] = useState(false);
+  const moneyStretchSheetVisibleRef = useRef(false);
   // Eligible-and-waiting: see `notifPromptPending` in dashboardModalSequence.ts.
   const [notifPromptPending, setNotifPromptPending] = useState(false);
   // The account whose notification ask was queued this mount (see the
@@ -603,6 +623,8 @@ export default function DashboardScreen() {
   const [firstUseReminderOpen, setFirstUseReminderOpen] = useState(false);
   const [firstUseReminderBusy, setFirstUseReminderBusy] = useState(false);
   const [firstUseReminderTime, setFirstUseReminderTime] = useState<string | null>(null);
+  // Catch-up pilot: the sheet opens on the stored cadence/day/time, so changing a weekly reminder's time keeps it weekly.
+  const storedReminder = useStoredReminderSchedule(user?.id, firstUseReminderOpen);
   /** Schedule the daily reminder at `time` (the sheet's pick, or the morning card's visible time). Permission is asked only now, after the tap. */
   const commitFirstUseReminder = useCallback((time: { hour: number; minute: number }) => {
     if (!user?.id || firstUseReminderBusy) return;
@@ -611,8 +633,10 @@ export default function DashboardScreen() {
     void setFirstUseReminder(userId, time)
       .then(({ outcome }) => {
         if (outcome === 'set') setFirstUseReminderTime(formatReminderTime(time.hour, time.minute));
-        // A scheduling failure with permission granted keeps the question open.
-        if (outcome !== 'failed') firstUse.answerReminder(outcome === 'set' ? 'set' : 'denied');
+        // A scheduling failure with permission granted keeps the question open. An Off pick (catch-up pilot) is stored as
+        // Off; only a refused permission is a denial.
+        const answer = reminderAnswerForOutcome(outcome);
+        if (answer) firstUse.answerReminder(answer);
       })
       .catch(() => { /* the question stays open */ })
       .finally(() => { setFirstUseReminderBusy(false); setFirstUseReminderOpen(false); });
@@ -989,6 +1013,7 @@ export default function DashboardScreen() {
     scanGiftVisible,
     softUpdateVisible,
     termsNoticeVisible,
+    moneyStretchSheetVisible,
   }), [
     planDateOpen,
     paywallVisible,
@@ -1007,6 +1032,7 @@ export default function DashboardScreen() {
     scanGiftVisible,
     softUpdateVisible,
     termsNoticeVisible,
+    moneyStretchSheetVisible,
   ]);
 
   const getCurrentDashboardModalState = useCallback(
@@ -1023,6 +1049,7 @@ export default function DashboardScreen() {
       scanGiftVisible: scanGiftVisibleRef.current,
       softUpdateVisible: softUpdateVisibleRef.current,
       termsNoticeVisible: termsNoticeVisibleRef.current,
+      moneyStretchSheetVisible: moneyStretchSheetVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -2295,6 +2322,24 @@ export default function DashboardScreen() {
   // It replaced a separate "Update balance" sheet (EditWalletModal, since
   // deleted: Accounts opens this sheet too). Retention plan S4, 2026-09-28.
   const handleEditWallet = useCallback(() => requestBalanceCheckInOpen('home_balance'), []);
+  // Catch-up check-ins (catchUpPilot): the row, the freshness line and the sheet all open the same visit.
+  const openCatchUp = useCallback(() => {
+    if (!user?.id) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    openCatchUpSession(user.id, Date.now(), 'home');
+  }, [user?.id]);
+  const handleCatchUpImport = useCallback(() => requestImportHistoryOpen(), []);
+  // A reminder tap arrives as ?catchUp=1: open the sheet once (flag off: ignored).
+  useCatchUpDeepLink(user?.id);
+  // Catch-up pilot: the days Home knows spending for (typed, Siri, another device, the bank), so a "Nothing spent today"
+  // claim stops showing once real spending lands. Day keys only; nothing is published with the flag off.
+  const knownSpendRows = data?.recentTransactions;
+  const catchUpSpendUserId = user?.id ?? null;
+  useEffect(() => {
+    if (!isCatchUpPilotEnabled()) return;
+    setKnownSpendDates(catchUpSpendUserId, catchUpSpendUserId ? spendDayKeys(knownSpendRows ?? []) : []);
+  }, [catchUpSpendUserId, knownSpendRows]);
+  useEffect(() => () => { setKnownSpendDates(null, []); }, []);
   // Another account's balance lives on its own screen; the pencil only ever
   // updates the main account (user report 2026-09-28: a manual account's
   // balance "could not be changed", the edit landed on the main account).
@@ -2574,6 +2619,56 @@ export default function DashboardScreen() {
     setWhySheetOpen(true);
   }, []);
 
+  // "When does your next money come in?": the stretch hero's date line opens it (not behind the offer
+  // flag: it fixes the fixed-date figure), and the offer opens it when a date has lapsed.
+  const [moneyDateOpen, setMoneyDateOpen] = useState(false);
+  const handleChooseStretchDate = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setMoneyDateOpen(true);
+  }, []);
+
+  // Money Stretch "Make it last" (behind isMoneyStretchOfferEnabled). The sheet is automatic and rare;
+  // the quiet row sits under the hero. Neither opens over another surface of Home's, and every
+  // ScreenOverlay (the root-mounted comeback and plan sheets too) registers on the analytics bus,
+  // which the hook also checks. There is no central overlay queue in the app.
+  const moneyStretchLocalSheetOpen = billsSheetOpen || keptAsideOpen || whySheetOpen || budgetModalVisible
+    || planDateOpen || moneyDateOpen || paywallVisible || bankNameSheetVisible || firstUseReminderOpen
+    || !!solonMethodPayload || weeklyRecapVisible || roastPromptVisible || coachPromptVisible
+    || scanGiftVisible || softUpdateVisible || termsNoticeVisible || notifPromptVisible || notifPromptPending || pmfVisible
+    || addCashVisible || customizeVisible || activityModalVisible || subModalVisible || billedModalVisible
+    || importModalVisible || solonImpulseVisible || widgetHowToOpen || editMode;
+  // The offer must not be decided before the active Runway and the weekly plan are known: until they settle an
+  // account that already has one could be offered a second. The Runway read latches once settled (it flickers
+  // back to loading on a refresh), like runwaySettledOnceRef further down.
+  const moneyStretchRunwayKnownFor = useRef<string | null>(null);
+  if (runwaySettled && user?.id) moneyStretchRunwayKnownFor.current = user.id;
+  const moneyStretchLoading = offerStillLoading({
+    dashboardLoading: loading,
+    runwayKnown: !!user?.id && moneyStretchRunwayKnownFor.current === user.id,
+    planStatus: plan.status,
+  });
+  const moneyStretchOffer = useMoneyStretchOffer({
+    userId: user?.id,
+    data: data ?? null,
+    currencyCode,
+    isOnline,
+    dashboardLoading: moneyStretchLoading,
+    allowanceUnavailable,
+    activeStretch: !!activeRunwayState || planFigure,
+    localSheetOpen: moneyStretchLocalSheetOpen,
+    screenFocused: isFocused,
+    refetch,
+    onOpenBills: handleOpenBills,
+    onOpenKeptAside: handleOpenKeptAside,
+    onOpenBudget: handleEditBudgetCategory,
+    onChooseDate: handleChooseStretchDate,
+  });
+  // Tell the sequencing helpers (notification pre-prompt, secondary prompts) the offer sheet is up. The ref is
+  // written during render so a timer firing before the effect below still sees it.
+  const moneyStretchSheetOpen = !!moneyStretchOffer.sheet;
+  moneyStretchSheetVisibleRef.current = moneyStretchSheetOpen;
+  useEffect(() => { setMoneyStretchSheetVisible(moneyStretchSheetOpen); }, [moneyStretchSheetOpen]);
+
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
   // days, else the paywall). Routes to /solon-call (the VOICE call) — NOT the
@@ -2812,6 +2907,12 @@ export default function DashboardScreen() {
       if (slotEligibility[id] !== false) blocked = true;
     }
   }
+  // Nothing is still on its way to the space under the hero (components/SettleCover).
+  const homeBelowHeroSettled = !!data
+    && runwaySettledOnceRef.current
+    && !moneyStretchLoading
+    && moneyStretchOffer.rowSettled
+    && !(slotEnabled && NEXT_STEP_PRIORITY.some((id) => slotMount[id] && slotEligibility[id] === 'unknown'));
   // Once a card has been shown this mount it holds the slot: a higher card that
   // reports late (after the grace delay) does not displace it.
   const slotHeld = slotShownRef.current !== null && slotEligibility[slotShownRef.current] === true ? slotShownRef.current : null;
@@ -2873,7 +2974,6 @@ export default function DashboardScreen() {
       return translateUiString('Includes {amount} windfall', memoLanguage).replace('{amount}', formatMoney(data.todayWindfall, currencyCode));
     }
     if (data.incomeCadenceLabel) return translateUiString(data.incomeCadenceLabel, memoLanguage);
-    if (data.isStretchMode) return translateUiString('Log income via Add Cash when received', memoLanguage);
     return null;
   }, [focusedHome, data, planFigure, allowanceUnavailable, currencyCode, memoLanguage]);
   const focusedUpcomingBill = useMemo(() => {
@@ -3484,7 +3584,10 @@ export default function DashboardScreen() {
   // expense or scan has just moved the number ("£33.28 → £30.10 a day" on the card under it);
   // the card is not part of the pulse.
   const heroBlock = (
-    <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
+    <View
+      style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}
+      onLayout={(e) => setHeroBottom(e.nativeEvent.layout.y + e.nativeEvent.layout.height)}
+    >
       {/* New Balance Header implementation */}
       <BalanceHeader
         allowanceUnavailable={allowanceUnavailable}
@@ -3510,6 +3613,9 @@ export default function DashboardScreen() {
         onPlanLinePress={handlePlanLinePress}
         isStretchMode={!planFigure && data.isStretchMode}
         stretchHorizonDays={data.stretchHorizonDays}
+        stretchEndDate={data.stretchEndDate}
+        stretchNeedsDate={data.stretchNeedsDate}
+        onChooseStretchDate={handleChooseStretchDate}
         safeToSpendPages={safeToSpendPages}
         loggingStreak={loggingStreak}
         projectedTomorrowAllowance={heroFigure.projectedTomorrowAllowance}
@@ -3580,6 +3686,9 @@ export default function DashboardScreen() {
         )}
       />
 
+      {/* Catch-up check-ins (catchUpPilot): balance date and spending date, separately, under the summary. */}
+      <CatchUpFreshnessLine rows={data.recentTransactions} refreshToken={data} onPress={openCatchUp} />
+
       {/* The ring's "of £X/day" caption now covers the daily-budget
           line, so only the windfall / stretch hints remain here. */}
       {focusedHome || planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
@@ -3588,10 +3697,10 @@ export default function DashboardScreen() {
         </Text>
       ) : data.incomeCadenceLabel ? (
         <Text style={styles.heroSubtext}>{data.incomeCadenceLabel}</Text>
-      ) : data.isStretchMode ? (
-        <Text style={styles.heroSubtext}>
-          Log income via Add Cash when received
-        </Text>
+      ) : null}
+      {/* Money Stretch: one quiet, neutral line (never a filled button) directly under the hero and its hints. */}
+      {moneyStretchOffer.row && !editMode && !allowanceUnavailable ? (
+        <MoneyStretchRow row={moneyStretchOffer.row} currencyCode={currencyCode} onPress={moneyStretchOffer.pressRow} />
       ) : null}
       {refreshing && (
         <View style={styles.updatingContainer}>
@@ -3825,6 +3934,30 @@ export default function DashboardScreen() {
                 </>
               </View>
             ) : null}
+
+            {/* Catch-up check-ins (catchUpPilot): one neutral row, never a card. It stands aside while the first-use
+                or scan-first card owns a new account's attention. Renders nothing with the flag off. */}
+            {catchUpNoticeAllowed({
+              enabled: isCatchUpPilotEnabled(),
+              focusedHome,
+              editMode,
+              unavailableOnly,
+              slotWinner,
+              firstUseOwners: [firstUseEligible, scanFirstEligible],
+              holdUpsells,
+              promptOpen: firstUseReminderOpen || notifPromptPending,
+            }) ? <CatchUpReminderChangeNotice /> : null}
+            <CatchUpHomeRow
+              visible={catchUpRowAllowed({
+                enabled: isCatchUpPilotEnabled(),
+                focusedHome,
+                editMode,
+                unavailableOnly,
+                slotWinner,
+                firstUseOwners: [firstUseEligible, scanFirstEligible],
+              })}
+              onPress={openCatchUp}
+            />
 
             {/* Compact shortcuts keep the dashboard's money overview in view. */}
             <ScrollView
@@ -4249,6 +4382,14 @@ export default function DashboardScreen() {
               </>
             )}
 
+            {/* Cold start: the cards under the hero appear together, once they have stopped moving. */}
+            {wideHome || editMode ? null : (
+              <SettleCover
+                ready={homeBelowHeroSettled}
+                top={heroBottom ?? Dimensions.get('window').height * 0.55}
+                color={styles.container.backgroundColor}
+              />
+            )}
           </ScrollView>
 
           <PlanHomeDateSheet
@@ -4265,7 +4406,28 @@ export default function DashboardScreen() {
             busy={firstUseReminderBusy}
             onClose={() => setFirstUseReminderOpen(false)}
             onSet={commitFirstUseReminder}
-            initialTime={firstUse.existingReminder}
+            initialTime={firstUse.existingReminder ?? storedReminder?.time ?? null}
+            initialSchedule={storedReminder?.schedule ?? null}
+          />
+
+          {/* Catch-up check-ins (catchUpPilot): the sheet. A direct child of the screen root, outside the scroll view. */}
+          <CatchUpSheet
+            rows={data?.recentTransactions ?? []}
+            scanAccess={{
+              loading: scanAccess.loading,
+              canScan: scanAccess.canScan,
+              freeLeft: scanAccess.freeLeft,
+              isPro: scanAccess.isPro,
+              pilotMember: scanAccess.pilotMember,
+            }}
+            reminderAllowed={!inQuietDays && firstUseEligible === false && !firstUseReminderOpen && !firstUse.existingReminder && firstUse.reminderAnswered === null && !firstUse.reminderOff}
+            summary={tourHero
+              ? { label: tourHero.weekly ? 'Weekly Safe to Spend' : 'Daily Safe to Spend', amount: formatMoney(tourHero.amount, currencyCode) }
+              : 'updating'}
+            onTypeSpend={handleOpenBottomSheet}
+            onUpdateBalance={handleEditWallet}
+            onImportStatement={handleCatchUpImport}
+            onSetReminder={() => setFirstUseReminderOpen(true)}
           />
 
           {/* One persistent, labelled action for daily logging. Not while the first-use card shows, in any mode: this button
@@ -4354,6 +4516,7 @@ export default function DashboardScreen() {
               return ok;
             }}
             walletBalance={data.walletBalance ?? undefined}
+            onRecorded={() => refetchFeed()}
           />
 
           {/* Add Cash Modal — surfaced from the "Your money" header and transaction sheet */}
@@ -4575,6 +4738,29 @@ export default function DashboardScreen() {
             currencyCode={currencyCode}
             preview={planKeptAside ? planPreviewKeptAside : previewKeptAside}
             onSave={handleSaveKeptAside}
+          /> : null}
+
+          {/* Mounted only while open, so each open starts with nothing chosen. */}
+          {moneyDateOpen ? <MoneyDateSheet
+            visible
+            onClose={() => setMoneyDateOpen(false)}
+            userId={user?.id}
+            onSaved={() => { refetch(); }}
+          /> : null}
+
+          {/* Money Stretch "Make it last": automatic and rare; mounted only while an offer is held. */}
+          {moneyStretchOffer.sheet ? <MakeItLastSheet
+            model={moneyStretchOffer.sheet.model}
+            currencyCode={currencyCode}
+            isOnline={isOnline}
+            accepting={moneyStretchOffer.sheet.accepting}
+            notice={moneyStretchOffer.sheet.notice}
+            outcome={moneyStretchOffer.sheet.outcome}
+            planDate={moneyStretchOffer.sheet.planDate}
+            onAccept={moneyStretchOffer.accept}
+            onNotNow={moneyStretchOffer.notNow}
+            onReviewBills={moneyStretchOffer.reviewBills}
+            onReviewKeptAside={moneyStretchOffer.reviewKeptAside}
           /> : null}
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}

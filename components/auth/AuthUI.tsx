@@ -12,6 +12,7 @@
 // double-compensates against the KAV and lands the footer under the keyboard.
 
 import { Check, Eye, EyeOff, type LucideIcon } from 'lucide-react-native';
+import { isWhiteTheme, keepColors } from '../../lib/theme/applyTheme';
 import React, { forwardRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -202,7 +203,7 @@ export function AuthCheckbox({
             accessibilityState={{ checked }}
             accessibilityLabel={label}
         >
-            <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
+            <View style={[styles.checkbox, !checked && isWhiteTheme() && CHECKBOX_OFF_WHITE, checked && styles.checkboxChecked]}>
                 {checked ? <Check size={13} color="#ffffff" strokeWidth={3} /> : null}
             </View>
             <Text style={styles.consentText}>{children}</Text>
@@ -311,7 +312,7 @@ export function AuthSocialButtons({
             {Platform.OS === 'ios' ? (
                 <AppleAuthentication.AppleAuthenticationButton
                     buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
-                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
+                    buttonStyle={isWhiteTheme() ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE_OUTLINE : AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
                     cornerRadius={radius.control}
                     style={[styles.appleButton, tall && styles.socialTall]}
                     onPress={onApple}
@@ -354,6 +355,9 @@ export function AuthFooter({
 }
 
 /* ------------------------------------------------------------------ styles */
+
+// An unchecked box has to be findable on a white page.
+const CHECKBOX_OFF_WHITE = keepColors({ backgroundColor: '#FFFFFE', borderColor: '#949495', borderWidth: 1.5 });
 
 const styles = StyleSheet.create({
     screen: {

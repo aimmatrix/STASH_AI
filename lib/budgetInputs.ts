@@ -39,6 +39,7 @@
 
 import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
 import { canonicalizeTransactionCategory } from './budgetCategories';
+import { BILL_LIKE_CATEGORIES } from './billLikeCategories';
 import {
     allocatePotFunding,
     commitmentKey,
@@ -324,7 +325,7 @@ const NAME_STOP_WORDS = new Set([
 ]);
 /** Categories whose regular payees are bills. "Other" is uncategorised: rent
  *  paid to a person's name often lands there. */
-const BILL_LIKE = new Set(['Housing', 'Bills', 'Subscriptions']);
+const BILL_LIKE = BILL_LIKE_CATEGORIES;
 /** A payee that changed: the old one's typical payment within this share of the bill. */
 const PREVIOUS_PAYEE_TOLERANCE = 0.5;
 

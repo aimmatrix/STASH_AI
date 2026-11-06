@@ -3645,7 +3645,7 @@ BUDGET CONTEXT: ${pdBudgetLine}
 
 Rules:
 - Search before answering. Every product must be one you found listed by a real retailer, at a price you actually saw on that listing.
-- This is a student money app. Lead with options at or under the comfortable figure that a student can actually buy this week (high-street, own-brand, campus-friendly, or a reputable used/refurb listing for electronics). If this item genuinely costs more than that, still include the real cheaper end of the market plus one better option — never invent a cheap product that does not exist, and never return an empty list because the budget looks small.
+- Lead with options at or under the comfortable figure that the user can actually buy this week (high-street, own-brand, or a reputable used/refurb listing for electronics). If this item genuinely costs more than that, still include the real cheaper end of the market plus one better option — never invent a cheap product that does not exist.
 - Skip luxury, "investment pieces", and anything that needs credit or BNPL to be affordable.
 - est_price: a plain number${pdCurrency ? ` in ${pdCurrency}` : ''}. No symbols, no ranges, no text.
 - merchant: the retailer's display name. merchant_domain: its bare domain (e.g. boots.com). Do NOT write product URLs — links are attached from the search results, and any URL you type will be discarded.
@@ -3708,7 +3708,9 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
                         const merchant = String(it?.merchant ?? it?.retailer ?? '').trim();
                         const domain = String(it?.merchant_domain ?? '').trim();
                         const estPrice = Number(it?.est_price);
-                        const price = Number.isFinite(estPrice) && estPrice > 0 ? estPrice : 0;
+                        // No valid positive price → null, dropped below. Shipped
+                        // clients read a missing price as 0, so it must never be sent.
+                        const price = Number.isFinite(estPrice) && estPrice > 0 ? estPrice : null;
                         return {
                             name,
                             merchant,
@@ -3720,11 +3722,11 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
                             currency: String(it?.currency ?? pdCurrency ?? '').toUpperCase(),
                             why_it_fits: String(it?.why_it_fits ?? '').trim(),
                             // Legacy hint; current clients tier the list themselves.
-                            fit_tag: pdComfortable > 0 && price > 0 && price <= pdComfortable ? 'green' : 'amber',
+                            fit_tag: pdComfortable > 0 && price != null && price <= pdComfortable ? 'green' : 'amber',
                             link: pdLinkFor(name, domain),
                         };
                     })
-                    .filter((p: any) => !!p.name);
+                    .filter((p: any) => !!p.name && p.est_price != null && p.est_price > 0);
 
                 result = JSON.stringify({
                     products: pdProducts,

@@ -13,7 +13,7 @@ import type { LoggingReminderSource } from './loggingReminder';
 import type { CheckInSource } from './balanceCheckIn';
 import type { MERCHANT_NUDGE_INTENT_ID } from './insightActions';
 import { noteAnalyticsEvent } from './analyticsBus';
-import { LEGACY_EVENTS, isCanonicalEvent, validateCanonical, type CanonicalEventName } from './analyticsCatalogue';
+import { LEGACY_EVENTS, isCanonicalEvent, validateCanonical, type CanonicalEventName, type ShoppingSearchStatus } from './analyticsCatalogue';
 import type { IdentityResetCause } from './analyticsContext';
 import { featureForScreen, featureProps, screenFeatureProps } from './analyticsFeatures';
 import {
@@ -1340,6 +1340,16 @@ export const Analytics = {
     track('product_discovery_view', { query_source: p.query_source, count: p.count }),
   productCardTap: (p: { retailer: string; fit_tag: string; sponsored: boolean }) =>
     track('product_card_tap', p),
+  // A tap-started shop search from the purchase-verdict card settled. Status, duration and
+  // counts only: never the product, the price cap, the balance or any chat text.
+  shoppingSearchResult: (p: { status: ShoppingSearchStatus; elapsed_ms: number; offers: number; unconfirmed: number; retry?: boolean }) =>
+    track('shopping_search_result', {
+      status: p.status,
+      elapsed_ms: Math.max(0, Math.round(p.elapsed_ms)),
+      offers: p.offers,
+      unconfirmed: p.unconfirmed,
+      ...(p.retry ? { retry: true } : {}),
+    }),
   affiliateLinkClick: (p: { retailer: string }) =>
     track('affiliate_link_click', p),
   savePlanCreated: (p: { amount: number; weeks: number }) =>
@@ -1491,6 +1501,7 @@ export const Analytics = {
   // In-app FAQ (app/profile/faq.tsx) — added 2026-09-08. `question` is the
   // English source string, which is the stable key across all 7 languages.
   faqOpened: () => track('faq_opened'),
+  colourThemeChanged: (p: { theme: string }) => track('colour_theme_changed', p),
   faqQuestionOpened: (p: { question: string }) => track('faq_question_opened', p),
 
   // Credit Health coach — added 2026-09-03.
@@ -1543,6 +1554,18 @@ export const Analytics = {
     track('goal_plan_revised', p),
   goalPlanCleared: () =>
     track('goal_plan_cleared', {}),
+  /** The plan offer on a goal with no plan. `later` also covers dismissing the sheet. */
+  goalPlanProposal: (p: { outcome: 'shown' | 'later' }) =>
+    track('goal_plan_proposal', p),
+  /** The per-plan phone reminder switch, as saved. */
+  goalReminderToggled: (p: { on: boolean; is_new_plan: boolean }) =>
+    track('goal_reminder_toggled', p),
+  /** A tapped saving reminder, once the goal was re-read. */
+  goalReminderOpened: (p: { outcome: string; is_shared: boolean }) =>
+    track('goal_reminder_opened', p),
+  /** A saving that did not land. The cause only: no amounts, no goal details. */
+  goalSavingNotRecorded: (p: { status: 'refused' | 'uncertain'; cause: string }) =>
+    track('goal_saving_not_recorded', p),
   goalPlanSnoozed: (p: { state: string }) =>
     track('goal_plan_snoozed', p),
   /** A contribution confirmed from a coach state. `occasion` separates the first from a later one. */

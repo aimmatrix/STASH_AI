@@ -15,6 +15,7 @@ import { isHourlyPayType } from './hourlyPay';
 import { canDeliver, getNotificationPermissionState, permissionStateOf } from './notificationPermission';
 import { fetchLastCheckInAt, isToday } from './balanceCheckIn';
 import { reminderSound } from './notificationSounds';
+import { catchUpPilotOn } from './catchUpPilotFlag';
 
 function parseLocalNotificationDate(value: string): Date {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
@@ -567,6 +568,22 @@ export async function clearSolonFlagNotification(transactionId: string): Promise
 
 // ─── Daily Check-in Reminder ─────────────────────────────────────────────────
 
+/** The words and tap payload of the 20:30 one-off check-in (pilot: about spending; flag off: the balance). */
+export function dailyCheckInReminderContent(): { title: string; body: string; data: { action: string; cadence?: string } } {
+    // Catch-up pilot: this 20:30 one-off asks the same question as the pilot's reminder (about spending, not the
+    // balance) and opens the same place. Flag off: the balance words and the balance check-in, unchanged.
+    if (catchUpPilotOn()) {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const words = (require('./catchUpReminder') as typeof import('./catchUpReminder')).catchUpReminderWords('daily');
+        return { ...words, data: { action: 'catch_up', cadence: 'daily' } };
+    }
+    return {
+        title: translateUiString('What’s in your account now?'),
+        body: translateUiString('Update it in 5 seconds.'),
+        data: { action: 'scan_expenses' },
+    };
+}
+
 /**
  * Schedule a reminder for 8:30 PM today if the user hasn't logged any expenses.
  * Idempotent — cancels any existing reminder first.
@@ -600,15 +617,16 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
         }
 
         const checkInSound = await reminderSound('logExpense');
+        const words = dailyCheckInReminderContent();
         await Notifications.scheduleNotificationAsync({
             identifier: ID.DAILY_CHECKIN,
             content: {
-                title: translateUiString('What’s in your account now?'),
-                body: translateUiString('Update it in 5 seconds.'),
+                title: words.title,
+                body: words.body,
                 sound: checkInSound.sound,
                 // Routed at tap time (app/_layout.tsx openLogEntry): the
-                // balance check-in. Never a paywall.
-                data: { action: 'scan_expenses' },
+                // balance check-in. Never a paywall. Pilot: the catch-up entry.
+                data: words.data,
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
             trigger: {
@@ -792,6 +810,19 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
  */
 export async function scheduleStreakReminder(days: number, userId: string): Promise<void> {
     try {
+        // Catch-up pilot: while the catch-up reminder is on it is the ONE habit
+        // schedule, so no separate streak-loss nudge on top of it
+        // (docs/implementation/catch-up/REMINDERS.md). One already scheduled from
+        // before the pilot is removed. Someone whose reminder is off keeps their
+        // own streak-reminder setting. Flag off: unchanged below.
+        if (catchUpPilotOn()) {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { loadLoggingReminder } = require('./loggingReminder') as typeof import('./loggingReminder');
+            if ((await loadLoggingReminder(userId))?.enabled) {
+                await Notifications.cancelScheduledNotificationAsync(ID.STREAK_REMINDER).catch(() => {});
+                return;
+            }
+        }
         if (!(await hasPermission())) return;
 
         // Bail if the user has explicitly opted out. No row or true → proceed;

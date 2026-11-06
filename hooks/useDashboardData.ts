@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getDeclaredNoSpendDays } from '../lib/catchUpNoSpendDays';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
@@ -29,6 +30,10 @@ import { supabase } from '../lib/supabase';
 import { orderByTransactionDate } from '../lib/activityFilter';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import { getPayCycle } from '../utils/payCycle';
+import { resolveStretchEnd, stretchDateKey } from '../lib/stretchHorizon';
+import { budgetWarningsToSend } from '../lib/moneyStretch/evaluate';
+import { BILL_LIKE_CATEGORIES } from '../lib/billLikeCategories';
+import { isIrregularFrequency } from '../utils/paydayLogic';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from '../lib/lastCreditedPayday';
 import { deriveLiquidCash, deriveSafeToSpend, engineSubscriptionsFilter, hasLiveLinkedCash, type SafeToSpendInputs } from '../lib/safeToSpend';
 import { buildSafeToSpendBreakdown, heroZeroState, type HeroZeroState, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
@@ -146,6 +151,14 @@ export interface DashboardData {
     // Irregular-income mode (freelancers / students with no estimate)
     isStretchMode?: boolean;
     stretchHorizonDays?: number;
+    /** Stretch mode: the day the next money arrives ('YYYY-MM-DD'), or null on the legacy rolling horizon. */
+    stretchEndDate?: string | null;
+    /** Stretch mode with no usable future next_payday: the hero asks for a date. */
+    stretchNeedsDate?: boolean;
+    /** What the Money Stretch offer (hooks/useMoneyStretchOffer.ts) reads, taken from the SAME
+     *  engine run as the hero so the sheet's numbers cannot disagree with it. Absent on
+     *  snapshots cached before 5 Nov 2026 and on demo data: the offer then stays quiet. */
+    moneyStretch?: MoneyStretchSnapshot;
     /** How much / how often money arrives — dashboard hero subtitle. */
     incomeCadenceLabel?: string | null;
     // Credit-card summary derived from bank_accounts (account_type='CREDIT_CARD').
@@ -175,6 +188,38 @@ export interface DashboardData {
      *  buildPlanState): today's / the coming plans, the plan-less number, the comeback
      *  offer (with its tip), the comeback's replay and yesterday's outcome. */
     planDetail?: PlanDetail;
+}
+
+/**
+ * The Money Stretch offer flag, read lazily: lib/featureFlags imports expo-constants, which the
+ * dashboard hook's many unit suites cannot load. A read that fails is "off", the generic push.
+ */
+function moneyStretchOfferOn(): boolean {
+    try {
+        return (require('../lib/featureFlags') as typeof import('../lib/featureFlags')).isMoneyStretchOfferEnabled();
+    } catch {
+        return false;
+    }
+}
+
+/** The engine figures the Money Stretch offer needs, all from deriveSafeToSpend's result. */
+export interface MoneyStretchSnapshot {
+    /** Start-of-day spendable cash (result.startOfDayLiquid); null = the cash position is unknown. */
+    cash: number | null;
+    /** The bills the figure already reserves, soonest first: due day 'YYYY-MM-DD'. */
+    bills: { name: string; due: string; amount: number }[];
+    keptAside: number;
+    /** Today's countable spend from LINKED accounts (home currency): already out of a synced balance, so the
+     *  Runway (which takes all of today's spend off its pot) must have it added back. 0 = none. */
+    linkedSpendToday: number;
+    /** The most the user's budget allows per day (monthly budget x 12 / 365: the hero's own ceiling); null = no budget. */
+    budgetPerDay: number | null;
+    /** A stretch hero's daily goal hold; the offer sheet takes the same amount off. 0 otherwise. */
+    goalHoldPerDay: number;
+    /** The day new money lands: a stretch user's saved date, a salaried user's next payday; null = unknown. */
+    nextMoneyDate: string | null;
+    /** Visible home-currency current accounts, for the balance-freshness check. */
+    accounts: { isManual: boolean; connectionId: string | null; lastBalanceAt: string | null }[];
 }
 
 /** buildPlanState minus the raw rows, which ride on DashboardData itself. */
@@ -296,7 +341,7 @@ export interface CreditSummary {
 }
 
 /** Categories paid once a month; budget warnings pace them by month, not week. */
-const MONTHLY_BILL_CATEGORIES: ReadonlySet<string> = new Set(['Housing', 'Bills', 'Subscriptions']);
+const MONTHLY_BILL_CATEGORIES: ReadonlySet<string> = BILL_LIKE_CATEGORIES;
 
 export interface CategoryBudgetStatus {
     category: string;
@@ -1082,6 +1127,9 @@ export function useDashboardData() {
                 plannedDays: plannedDaysFromRows(spendPlanRows, homeCurrency),
                 // Kept in the account until payday (lib/keptAside.ts): off the cash side.
                 keptAside: await keptAsidePromise,
+                // Catch-up check-ins: days declared "nothing spent" are not assumed spent
+                // (lib/unloggedDays.ts exemptDays). undefined unless the pilot flag put some there.
+                noSpendDays: getDeclaredNoSpendDays(user.id),
             };
             stsInputsRef.current = stsInputs;
             const stsEngine = deriveSafeToSpend(stsInputs);
@@ -1163,10 +1211,13 @@ export function useDashboardData() {
             //
             // Stretch mode (irregular-income users WITHOUT a monthly estimate)
             // bypasses cycle math entirely: their daily figure is just
-            // (wallet - locked) divided by their chosen stretch_horizon_days.
+            // (wallet - locked) divided by the days left until next_payday (or the
+            // legacy stretch_horizon_days when no future date is saved).
             const daysRemaining = payCycle.daysRemaining;
             const isStretchMode = sts.isStretchMode;
-            const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+            // The same resolution deriveSafeToSpend used, so the account pages, the
+            // hero and Solon divide by the same days.
+            const stretchHorizonDays = resolveStretchEnd(profile as any, now).daysLeft;
             if (__DEV__) console.log("Budget:", monthlyBudget, "Pay cycle spent:", totalSpentThisPayCycle, "Today:", todaySpending, "Days to payday:", daysRemaining, "Stretch:", isStretchMode);
             const safeToSpend = sts.safeToSpend;
             // The full per-day allowance the ring drains against. In stretch
@@ -1523,7 +1574,14 @@ export function useDashboardData() {
             // weekly slice is meaningless: £600 rent against a £138 week read
             // "433%" and re-fired daily for a week. Judge those against the
             // month instead.
-            categoryBudgets.forEach(cb => {
+            if (moneyStretchOfferOn()) {
+                // Money Stretch (docs/plans/money-stretch-plan-2026-11-05.md section 6): the generic
+                // 80% push told people "nearly there" on day 28 of a month. Only a category the pace
+                // check flags (ahead of pace, or over with days left) may warn; rent and bills never.
+                budgetWarningsToSend(categoryBudgets, now, { currencyCode: homeCurrency }).forEach(w => {
+                    scheduleBudgetWarning(w.category, w.pct).catch(() => {});
+                });
+            } else categoryBudgets.forEach(cb => {
                 const monthly = MONTHLY_BILL_CATEGORIES.has(cb.category);
                 const spent = monthly ? (categorySpending[cb.category] || 0) : cb.spent;
                 const limit = monthly ? cb.monthlyLimit : cb.limit;
@@ -1595,6 +1653,29 @@ export function useDashboardData() {
                 topCategorySpendMinor,
             };
 
+            // Money Stretch offer inputs (the next money date: a stretch user's own saved date, a
+            // salaried user's real next payday; an irregular-with-estimate cycle is synthetic, not a payday).
+            const hasRealPayday = !isIrregularFrequency((profile as any)?.pay_frequency)
+                && Boolean((profile as any)?.next_payday || (profile as any)?.pay_day);
+            const moneyStretch: MoneyStretchSnapshot = {
+                cash: sts.startOfDayLiquid != null && Number.isFinite(sts.startOfDayLiquid) ? sts.startOfDayLiquid : null,
+                bills: (sts.upcomingBills ?? []).map(b => ({ name: b.name, due: b.due, amount: b.amount })),
+                keptAside: sts.keptAside ?? 0,
+                linkedSpendToday: allTransactions
+                    .filter(t => !!t.bank_account_id && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency)
+                        && new Date(t.created_at) >= today && new Date(t.created_at) <= now)
+                    .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0),
+                budgetPerDay: sts.monthlyBudget > 0 ? (sts.monthlyBudget * 12) / 365 : null,
+                goalHoldPerDay: sts.goalHoldToday,
+                nextMoneyDate: isStretchMode
+                    ? sts.stretchEndDate
+                    : hasRealPayday ? stretchDateKey(payCycle.nextPayday) : null,
+                accounts: bankRows
+                    .filter(a => a.account_type === 'TRANSACTION' && !a.is_hidden
+                        && (!a.currency || !homeCurrency || a.currency.toUpperCase() === homeCurrency.toUpperCase()))
+                    .map(a => ({ isManual: !!a.is_manual, connectionId: a.connection_id ?? null, lastBalanceAt: a.last_balance_at ?? null })),
+            };
+
             const dashboardPayload = {
                 monthlyIncome,
                 totalLocked,
@@ -1631,6 +1712,9 @@ export function useDashboardData() {
                 mainWeekSpend,
                 isStretchMode,
                 stretchHorizonDays,
+                stretchEndDate: sts.stretchEndDate,
+                stretchNeedsDate: sts.stretchNeedsDate,
+                moneyStretch,
                 incomeCadenceLabel: formatIncomeCadenceLine({
                     incomeAmount: Number((profile as any)?.income_amount) || 0,
                     monthlyIncome,

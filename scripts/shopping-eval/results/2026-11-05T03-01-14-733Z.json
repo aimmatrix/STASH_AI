@@ -1,0 +1,1112 @@
+{
+ "runStartedAt": "2026-11-05T03:01:14.733Z",
+ "runEndedAt": "2026-11-05T03:01:34.847Z",
+ "mode": "new",
+ "concurrency": 3,
+ "newModel": "gemini-3.1-flash-lite",
+ "allowCachedPages": false,
+ "useSearchExcerpts": false,
+ "baselineModel": "gemini-2.5-flash",
+ "country": "GB",
+ "currency": "GBP",
+ "results": [
+  {
+   "id": "q01",
+   "tag": "cap",
+   "query": "wireless over-ear headphones",
+   "mustHaves": [
+    "bluetooth"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "partial",
+    "elapsedMs": 5730,
+    "offers": [
+     {
+      "url": "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+      "merchant": "Total Digital Stores",
+      "title": "JBL Tune 730BT Wireless Bluetooth Over-Ear Headphones with Bluetooth 6.0",
+      "condition": "new",
+      "itemPriceMinor": 3999,
+      "deliveryMinor": 0,
+      "totalMinor": 3999,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£39.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 911,
+     "pass1Ms": 1036,
+     "firstAcceptedMs": 3222,
+     "verifyMs": 3775
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 2,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 911,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1036,
+      "candidates": 5,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.totaldigitalstores.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 305,
+      "pass2Ms": 965,
+      "doneAtMs": 3223
+     },
+     {
+      "stage": "page",
+      "index": 1,
+      "host": "ellingtonwest.co.uk",
+      "outcome": "failed",
+      "reason": "ParallelError: parallel timeout",
+      "extractMs": 3782,
+      "doneAtMs": 5732
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "extractedUrls": [
+      "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+      "https://ellingtonwest.co.uk/product/foldable-wireless-bluetooth-headphones-over-ear"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 6749,
+     "geminiOutputTokens": 394,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q02",
+   "tag": "student",
+   "query": "electric kettle 1.7 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 6121,
+    "offers": [
+     {
+      "url": "https://shop.swan-brand.co.uk/kettles/17-litre-textured-windsor-kettle-73",
+      "merchant": "Swan",
+      "title": "Swan 1.7 Litre Textured Windsor Kettle",
+      "condition": "new",
+      "itemPriceMinor": 1999,
+      "deliveryMinor": 499,
+      "totalMinor": 2498,
+      "totalComplete": true,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£19.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-black",
+      "merchant": "Gadcet",
+      "title": "Quest 1.7 Litre Electric Kettle – Black",
+      "condition": "new",
+      "itemPriceMinor": 1499,
+      "deliveryMinor": 199,
+      "totalMinor": 1698,
+      "totalComplete": true,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£14.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "unconfirmed": [
+     {
+      "url": "https://rkwltd.com/kettles/presto-17l-electric-kettle",
+      "merchant": "RKW Ltd",
+      "title": "Presto 1.7 Litre Electric Kettle",
+      "condition": "new",
+      "itemPriceMinor": 1399,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "in_stock",
+      "verification": "price_found",
+      "priceText": "£13.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://poundstretcher.co.uk/collections/kitchen-dining/products/bistro-chef-electric-kettle-1-7-litre",
+      "merchant": "Poundstretcher",
+      "title": "Bistro Chef Electric Kettle 1.7 Litre",
+      "condition": "new",
+      "itemPriceMinor": 1199,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£11.99",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {
+     "duplicate": 1,
+     "out_of_stock": 1
+    },
+    "timings": {
+     "searchMs": 1331,
+     "pass1Ms": 1670,
+     "firstAcceptedMs": 4264,
+     "verifyMs": 3116
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 6,
+     "pagesRead": 6,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1331,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1670,
+      "candidates": 10,
+      "picked": 6
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "poundstretcher.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 310,
+      "pass2Ms": 947,
+      "doneAtMs": 4263
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "shop.swan-brand.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 290,
+      "pass2Ms": 967,
+      "doneAtMs": 4265
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "poundstretcher.co.uk",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 293,
+      "pass2Ms": 964,
+      "doneAtMs": 4265
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 277,
+      "pass2Ms": 1006,
+      "doneAtMs": 4289
+     },
+     {
+      "stage": "page",
+      "index": 3,
+      "host": "www.gadcet.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 307,
+      "pass2Ms": 1251,
+      "doneAtMs": 4563
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "rkwltd.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 1780,
+      "pass2Ms": 1335,
+      "doneAtMs": 6119
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 6,
+     "parallelExtractUrls": 6,
+     "extractedUrls": [
+      "https://rkwltd.com/kettles/presto-17l-electric-kettle",
+      "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-black",
+      "https://poundstretcher.co.uk/collections/new-in-store/products/bistro-chef-electric-kettle-1-7-litre",
+      "https://shop.swan-brand.co.uk/kettles/17-litre-textured-windsor-kettle-73",
+      "https://www.gadcet.com/products/quest-1-7-litre-electric-kettle-grey",
+      "https://poundstretcher.co.uk/collections/kitchen-dining/products/bistro-chef-electric-kettle-1-7-litre"
+     ],
+     "geminiCalls": 7,
+     "geminiPromptTokens": 17592,
+     "geminiOutputTokens": 1911,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q03",
+   "tag": "student",
+   "query": "LED desk lamp",
+   "mustHaves": [
+    "USB"
+   ],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 2000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "error",
+    "elapsedMs": 3592,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 869,
+     "pass1Ms": 1512,
+     "verifyMs": 1211
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 1,
+     "pagesRead": 0,
+     "pagesFailed": 1,
+     "candidates": 7,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "stage": "verify",
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 869,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1512,
+      "candidates": 7,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.therange.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable http_error 403",
+      "extractMs": 1211,
+      "doneAtMs": 3592
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.therange.co.uk/lighting/table-lamps/ice-white-led-desk-usb-lamp"
+     ],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4415,
+     "geminiOutputTokens": 422,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q04",
+   "tag": "student",
+   "query": "laptop backpack 15.6 inch",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 3000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 1890,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 860,
+     "pass1Ms": 1029
+    },
+    "counts": {
+     "sources": 14,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 6,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 860,
+      "results": 14
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1029,
+      "candidates": 6,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4977,
+     "geminiOutputTokens": 216,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q05",
+   "tag": "student",
+   "query": "air fryer 4 litre",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11130,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "out_of_stock": 3
+    },
+    "timings": {
+     "searchMs": 910,
+     "pass1Ms": 1756,
+     "verifyMs": 8461
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 6,
+     "pagesRead": 3,
+     "pagesFailed": 3,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 910,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1756,
+      "candidates": 10,
+      "picked": 6
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "ligo.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 405,
+      "pass2Ms": 1469,
+      "doneAtMs": 4545
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "ligo.co.uk",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 482,
+      "pass2Ms": 1394,
+      "doneAtMs": 4545
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "rkwltd.com",
+      "outcome": "offer",
+      "reason": "out_of_stock",
+      "source": "page",
+      "extractMs": 1629,
+      "pass2Ms": 1083,
+      "doneAtMs": 5381
+     },
+     {
+      "stage": "page",
+      "index": 4,
+      "host": "theskinnyfoodco.com",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 8164,
+      "doneAtMs": 10833
+     },
+     {
+      "stage": "page",
+      "index": 6,
+      "host": "www.wilko.com",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 8163,
+      "doneAtMs": 10833
+     },
+     {
+      "stage": "page",
+      "index": 8,
+      "host": "www.homebase.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 8459,
+      "doneAtMs": 11129
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 6,
+     "parallelExtractUrls": 6,
+     "extractedUrls": [
+      "https://ligo.co.uk/products/swan-4-litre-air-fryer",
+      "https://theskinnyfoodco.com/products/skinny-food-co-single-air-fryer-4-litre-including-free-air-fryer-recipes-book-ninja-alternative",
+      "https://rkwltd.com/air-fryers/4-litre-digital-air-fryer",
+      "https://www.wilko.com/en-uk/tower-vortx-t17147-black-digital-single-basket-air-fryer-42l/p/0757388",
+      "https://www.homebase.co.uk/en-uk/tower-vortx-t17147-42l-black-digital-single-basket-air-fryer/p/0757388",
+      "https://ligo.co.uk/products/tower-vortx-4-litre-manual-air-fryer"
+     ],
+     "geminiCalls": 4,
+     "geminiPromptTokens": 12228,
+     "geminiOutputTokens": 1092,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q06",
+   "tag": "student",
+   "query": "men's waterproof winter coat",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2635,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1278,
+     "pass1Ms": 1356
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 5,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1278,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1356,
+      "candidates": 5,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 1345,
+     "geminiOutputTokens": 309,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q08",
+   "tag": "exact_model",
+   "query": "Nike Air Force 1 07 white trainers",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 10000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 11510,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "missing_price": 1,
+     "condition_mismatch": 1
+    },
+    "timings": {
+     "searchMs": 848,
+     "pass1Ms": 1487,
+     "verifyMs": 9174
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 4,
+     "pagesRead": 2,
+     "pagesFailed": 2,
+     "candidates": 6,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 848,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1487,
+      "candidates": 6,
+      "picked": 4
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.asos.com",
+      "outcome": "offer",
+      "reason": "missing_price",
+      "source": "page",
+      "extractMs": 219,
+      "pass2Ms": 877,
+      "doneAtMs": 3433
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.endclothing.com",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable http_error 429",
+      "extractMs": 1661,
+      "doneAtMs": 3998
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "offcutsshoes.co.uk",
+      "outcome": "offer",
+      "reason": "condition_mismatch",
+      "source": "page",
+      "extractMs": 368,
+      "pass2Ms": 1422,
+      "doneAtMs": 4127
+     },
+     {
+      "stage": "page",
+      "index": 13,
+      "host": "limitedsneakers.co.uk",
+      "outcome": "failed",
+      "reason": "UnreadablePage: unreadable timeout",
+      "extractMs": 9172,
+      "doneAtMs": 11510
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 4,
+     "parallelExtractUrls": 4,
+     "extractedUrls": [
+      "https://www.endclothing.com/gb/nike-air-force-1-07-cw2288-111.html",
+      "https://offcutsshoes.co.uk/products/womens-nike-air-force-1-07-2-white",
+      "https://www.asos.com/nike/nike-air-force-1-07-trainers-in-white/prd/12257646",
+      "https://limitedsneakers.co.uk/products/nike-air-force-1-07-triple-white"
+     ],
+     "geminiCalls": 3,
+     "geminiPromptTokens": 9262,
+     "geminiOutputTokens": 805,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q13",
+   "tag": "cap",
+   "query": "PS5 DualSense wireless controller",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 6000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2395,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 862,
+     "pass1Ms": 1532
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 862,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1532,
+      "candidates": 8,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4518,
+     "geminiOutputTokens": 485,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q20",
+   "tag": "cheap_shipping",
+   "query": "USB-C to USB-C charging cable 2m",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 600,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 3465,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {
+     "wrong_variant": 1
+    },
+    "timings": {
+     "searchMs": 740,
+     "pass1Ms": 1224,
+     "verifyMs": 1501
+    },
+    "counts": {
+     "sources": 14,
+     "picked": 1,
+     "pagesRead": 1,
+     "pagesFailed": 0,
+     "candidates": 4,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 740,
+      "results": 14
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1224,
+      "candidates": 4,
+      "picked": 1
+     },
+     {
+      "stage": "page",
+      "index": 5,
+      "host": "www.torchdirect.co.uk",
+      "outcome": "offer",
+      "reason": "wrong_variant",
+      "source": "page",
+      "extractMs": 322,
+      "pass2Ms": 1179,
+      "doneAtMs": 3465
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "extractedUrls": [
+      "https://www.torchdirect.co.uk/uniross-usb-c-to-usb-c-sync-charging-cable-2-m.html"
+     ],
+     "geminiCalls": 2,
+     "geminiPromptTokens": 7152,
+     "geminiOutputTokens": 458,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q24",
+   "tag": "student",
+   "query": "IKEA Billy bookcase white",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 5000,
+   "maxInclusive": true,
+   "expectFeasible": "unknown",
+   "note": "large item, delivery charges likely",
+   "new": {
+    "status": "ok",
+    "elapsedMs": 5660,
+    "offers": [],
+    "unconfirmed": [
+     {
+      "url": "https://www.ikea.com/gb/en/p/billy-bookcase-white-30263844",
+      "merchant": "IKEA UK",
+      "title": "BILLY Bookcase, white, 80x28x106 cm",
+      "condition": "new",
+      "itemPriceMinor": 3500,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 35",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     },
+     {
+      "url": "https://www.ikea.com/gb/en/p/billy-bookcase-white-50263838",
+      "merchant": "IKEA UK",
+      "title": "BILLY Bookcase, white, 40x28x202 cm",
+      "condition": "new",
+      "itemPriceMinor": 3500,
+      "deliveryMinor": null,
+      "totalMinor": null,
+      "totalComplete": false,
+      "availability": "unknown",
+      "verification": "price_found",
+      "priceText": "£ 35",
+      "sourceObservedAt": null,
+      "fromExcerpt": false
+     }
+    ],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 706,
+     "pass1Ms": 1753,
+     "verifyMs": 3199
+    },
+    "counts": {
+     "sources": 14,
+     "picked": 2,
+     "pagesRead": 2,
+     "pagesFailed": 0,
+     "candidates": 8,
+     "excerptFallbacks": 0
+    },
+    "extra": {
+     "deadlineHit": false
+    },
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 706,
+      "results": 14
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1753,
+      "candidates": 8,
+      "picked": 2
+     },
+     {
+      "stage": "page",
+      "index": 0,
+      "host": "www.ikea.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 1734,
+      "pass2Ms": 1300,
+      "doneAtMs": 5495
+     },
+     {
+      "stage": "page",
+      "index": 2,
+      "host": "www.ikea.com",
+      "outcome": "offer",
+      "source": "page",
+      "extractMs": 1795,
+      "pass2Ms": 1403,
+      "doneAtMs": 5660
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "extractedUrls": [
+      "https://www.ikea.com/gb/en/p/billy-bookcase-white-30263844",
+      "https://www.ikea.com/gb/en/p/billy-bookcase-white-50263838"
+     ],
+     "geminiCalls": 3,
+     "geminiPromptTokens": 8996,
+     "geminiOutputTokens": 919,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q26",
+   "tag": "student",
+   "query": "yoga mat 6mm",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": null,
+   "priceMaxPence": 1500,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 3222,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 1118,
+     "pass1Ms": 2104
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 1118,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 2104,
+      "candidates": 10,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4771,
+     "geminiOutputTokens": 600,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  },
+  {
+   "id": "q29",
+   "tag": "range",
+   "query": "wireless gaming mouse",
+   "mustHaves": [],
+   "condition": "new",
+   "priceMinPence": 2000,
+   "priceMaxPence": 4000,
+   "maxInclusive": true,
+   "expectFeasible": "feasible",
+   "note": "",
+   "new": {
+    "status": "empty",
+    "elapsedMs": 2478,
+    "offers": [],
+    "unconfirmed": [],
+    "rejectedCounts": {},
+    "timings": {
+     "searchMs": 785,
+     "pass1Ms": 1691
+    },
+    "counts": {
+     "sources": 15,
+     "picked": 0,
+     "pagesRead": 0,
+     "pagesFailed": 0,
+     "candidates": 10,
+     "excerptFallbacks": 0
+    },
+    "extra": {},
+    "trace": [
+     {
+      "stage": "search",
+      "ok": true,
+      "ms": 785,
+      "results": 15
+     },
+     {
+      "stage": "pass1",
+      "ok": true,
+      "ms": 1691,
+      "candidates": 10,
+      "picked": 0
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "extractedUrls": [],
+     "geminiCalls": 1,
+     "geminiPromptTokens": 4746,
+     "geminiOutputTokens": 616,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   },
+   "baseline": null
+  }
+ ]
+}

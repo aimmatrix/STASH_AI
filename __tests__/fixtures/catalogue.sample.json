@@ -17,6 +17,9 @@
       "evidence": "observed",
       "fires_on": "The user can SEE an expense surface for a new task (QE sheet first shown; scanner once access resolved; voice first ready; Atlas/Siri-text commit tap; backfill offer shown). Not re-fired on hand-off, vault re-show or remount within the same journey.",
       "props": {
+        "catchup_id": {
+          "t": "local_id"
+        },
         "entry_point": {
           "req": true,
           "t": "enum",
@@ -199,6 +202,9 @@
           "max": 50,
           "min": 0,
           "t": "int"
+        },
+        "catchup_id": {
+          "t": "local_id"
         },
         "category_choice": {
           "t": "enum",
@@ -834,6 +840,9 @@
           "values": [
             "reconcile"
           ]
+        },
+        "catchup_id": {
+          "t": "local_id"
         },
         "concurrent": {
           "t": "bool"

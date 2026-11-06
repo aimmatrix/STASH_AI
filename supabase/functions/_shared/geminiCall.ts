@@ -31,6 +31,13 @@ import {
 } from './geminiModel.ts';
 import { withTimeout } from './withTimeout.ts';
 import { geminiCallRecord, mergeMeta, timedAiCall, type AiCallOutcome } from './aiTelemetry.ts';
+import {
+    getOpenAiFallbackClient,
+    isProviderFailure,
+    OpenAiUnsupportedError,
+    openAiFallbackModelId,
+    providerFailureReason,
+} from './openAiFallback.ts';
 
 /**
  * LEGACY config for callers without a policy. Every full-tier call suppresses
@@ -175,30 +182,36 @@ export async function generateWithModelFallback(
         modelId: string,
         retry: { from: string; reason: string } | null,
         deadlineMs: number | undefined,
+        // Set only for the last-resort OpenAI attempt: a different client and
+        // no Gemini-specific thinking / safety fields.
+        other?: { client: GenAiClient; provider: string },
     ) => {
-        const generationConfig = configFor(modelId);
+        const client = other?.client ?? genAI;
+        const generationConfig = other
+            ? (modelOpts.generationConfig as Record<string, unknown> | undefined)
+            : configFor(modelId);
         const params = {
             ...modelOpts,
             model: modelId,
             ...(generationConfig ? { generationConfig } : {}),
             // Explicit thresholds on every surface — finance coaching plus
             // opt-in roast mode needs HARASSMENT relaxed but not disabled.
-            safetySettings: GEMINI_SAFETY_SETTINGS as any,
+            ...(other ? {} : { safetySettings: GEMINI_SAFETY_SETTINGS as any }),
         } as any;
         // Legacy calls keep the one-argument form they always had.
         const controller = new AbortController();
         const model = deadlineMs !== undefined
-            ? genAI.getGenerativeModel(params, { timeout: deadlineMs + ABORT_GRACE_MS, signal: controller.signal })
-            : genAI.getGenerativeModel(params);
+            ? client.getGenerativeModel(params, { timeout: deadlineMs + ABORT_GRACE_MS, signal: controller.signal })
+            : client.getGenerativeModel(params);
         const jsonExpected = generationConfig?.responseMimeType === 'application/json';
-        const thinking = describeThinking(generationConfig?.thinkingConfig);
+        const thinking = other ? null : describeThinking(generationConfig?.thinkingConfig);
         return timedAiCall(
             tel.serviceClient,
             {
                 userId: tel.userId,
                 action: tel.action,
                 model: modelId,
-                provider: tel.provider ?? 'gemini',
+                provider: other?.provider ?? tel.provider ?? 'gemini',
                 promptChars: tel.promptChars ?? null,
                 fallbackUsed: retry !== null || tel.fallbackUsed === true,
                 meta: mergeMeta(
@@ -240,38 +253,85 @@ export async function generateWithModelFallback(
     // With a budget the first attempt may not use more than its share, and
     // never less than MIN_RETRY_MS even when the request started late.
     const firstDeadline = budget ? Math.max(MIN_RETRY_MS, Math.min(budget.attemptMs, remainingMs())) : undefined;
-    try {
-        return await attempt(primaryModelId, null, firstDeadline);
-    } catch (err) {
-        const fallbackId = policy.fallbackModelId !== undefined ? policy.fallbackModelId : fallbackModelFor(primaryModelId);
-        const reason = fallbackReasonFor(err);
-        const retryable = policy.retryTransient
-            ? reason !== null
-            // Legacy rule: only a retired id. A TimeoutError never counts,
-            // even when its deadline happens to contain "404".
-            : reason !== 'timeout' && isModelUnavailableError(err);
-        if (!fallbackId || fallbackId === primaryModelId || !retryable) throw err;
-        const left = remainingMs();
-        if (left < MIN_RETRY_MS) {
-            console.error('[geminiCall] primary model failed with no time left to retry', {
+    const viaGemini = async (): Promise<GeminiCallResult> => {
+        try {
+            return await attempt(primaryModelId, null, firstDeadline);
+        } catch (err) {
+            const fallbackId = policy.fallbackModelId !== undefined ? policy.fallbackModelId : fallbackModelFor(primaryModelId);
+            const reason = fallbackReasonFor(err);
+            const retryable = policy.retryTransient
+                ? reason !== null
+                // Legacy rule: only a retired id. A TimeoutError never counts,
+                // even when its deadline happens to contain "404".
+                : reason !== 'timeout' && isModelUnavailableError(err);
+            if (!fallbackId || fallbackId === primaryModelId || !retryable) throw err;
+            const left = remainingMs();
+            if (left < MIN_RETRY_MS) {
+                console.error('[geminiCall] primary model failed with no time left to retry', {
+                    action: tel.action,
+                    primaryModelId,
+                    reason,
+                    leftMs: Math.round(left),
+                });
+                throw err;
+            }
+            console.error('[geminiCall] primary model failed — retrying once on the fallback model', {
                 action: tel.action,
                 primaryModelId,
+                fallbackId,
+                reason,
+                message: err instanceof Error ? err.message : String(err),
+            });
+            return await attempt(
+                fallbackId,
+                { from: primaryModelId, reason: reason ?? 'model_unavailable' },
+                budget ? Math.min(budget.attemptMs, left) : undefined,
+            );
+        }
+    };
+
+    try {
+        return await viaGemini();
+    } catch (err) {
+        // Last resort: the Gemini key itself is dead, unpaid or throttled (or
+        // Gemini is down). Run the same call once on OpenAI when its key exists.
+        if (!isProviderFailure(err)) throw err;
+        const openai = getOpenAiFallbackClient();
+        if (!openai) throw err;
+        const left = remainingMs();
+        const reason = providerFailureReason(err);
+        if (left < MIN_RETRY_MS) {
+            console.error('[geminiCall] Gemini failed with no time left for the OpenAI fallback', {
+                action: tel.action,
                 reason,
                 leftMs: Math.round(left),
             });
             throw err;
         }
-        console.error('[geminiCall] primary model failed — retrying once on the fallback model', {
+        const openaiModel = openAiFallbackModelId();
+        console.error('[geminiCall] Gemini failed — retrying once on OpenAI', {
             action: tel.action,
             primaryModelId,
-            fallbackId,
+            openaiModel,
             reason,
             message: err instanceof Error ? err.message : String(err),
         });
-        return await attempt(
-            fallbackId,
-            { from: primaryModelId, reason: reason ?? 'model_unavailable' },
-            budget ? Math.min(budget.attemptMs, left) : undefined,
-        );
+        try {
+            return await attempt(
+                openaiModel,
+                { from: primaryModelId, reason: `provider_failover:${reason}` },
+                budget ? Math.min(budget.attemptMs, left) : undefined,
+                { client: openai, provider: 'openai' },
+            );
+        } catch (openaiErr) {
+            // A request OpenAI cannot represent is not a second opinion: surface
+            // Gemini's own error, which is what the callers already handle.
+            if (openaiErr instanceof OpenAiUnsupportedError) throw err;
+            console.error('[geminiCall] OpenAI fallback failed too', {
+                action: tel.action,
+                message: openaiErr instanceof Error ? openaiErr.message : String(openaiErr),
+            });
+            throw err;
+        }
     }
 }

@@ -1,0 +1,5877 @@
+{
+ "runStartedAt": "2026-11-05T02:19:58.015Z",
+ "runEndedAt": "2026-11-05T02:22:13.871Z",
+ "mode": "parallel",
+ "concurrency": 3,
+ "newModel": "gemini-2.5-flash",
+ "baselineModel": "gemini-2.5-flash",
+ "country": "GB",
+ "currency": "GBP",
+ "results": [
+  {
+   "id": "q01",
+   "tag": "cap",
+   "query": "wireless over-ear headphones",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 831,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "totaldigitalstores.co.uk",
+      "path": "/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6",
+      "title": "JBL Tune 730BT Wireless Bluetooth Over-Ear Headphones with Bluetooth 6",
+      "excerptChars": 1346,
+      "gbpPrices": [
+       3999,
+       6000
+      ]
+     },
+     {
+      "host": "ellingtonwest.co.uk",
+      "path": "/product/foldable-wireless-bluetooth-headphones-over-ear",
+      "title": "Foldable Wireless Bluetooth Headphones Over Ear – Ellington West",
+      "excerptChars": 1393,
+      "gbpPrices": [
+       4828
+      ]
+     },
+     {
+      "host": "selfridges.com",
+      "path": "/GB/en/product/jvc-on-ear-wireless-headphones_R04223042/",
+      "title": "JVC - On ear wireless headphones | Selfridges.com",
+      "excerptChars": 1394,
+      "gbpPrices": [
+       3999
+      ]
+     },
+     {
+      "host": "stronics.co.uk",
+      "path": "/over-ear-headphones",
+      "title": "Over-Ear Headphones best deals online | Stronics",
+      "excerptChars": 1372,
+      "gbpPrices": [
+       200,
+       2699,
+       1943,
+       3799,
+       3039
+      ]
+     },
+     {
+      "host": "quzo.co.uk",
+      "path": "/products/headphones-wireless-over-ear",
+      "title": "\n\tHeadphones - Wireless Over Ear | Quzo UK\n",
+      "excerptChars": 1290,
+      "gbpPrices": [
+       6813
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/sony-wh-ch520-wireless-bluetooth-headphone",
+      "title": "Sony WH-CH520 Wireless Bluetooth On-Ear Headphones ...",
+      "excerptChars": 1363,
+      "gbpPrices": [
+       2999,
+       2900,
+       999
+      ]
+     },
+     {
+      "host": "vaughans.co.uk",
+      "path": "/bose-noise-cancelling-700-over-ear-wireless-headphones",
+      "title": "Bose Noise Cancelling 700 Over Ear Wireless Headphones",
+      "excerptChars": 1334,
+      "gbpPrices": [
+       34900
+      ]
+     },
+     {
+      "host": "quzo.co.uk",
+      "path": "/products/bluetooth-headphones",
+      "title": "\n\tWireless Bluetooth Headphones | Gaming Headphones at Quzo | Quzo UK\n",
+      "excerptChars": 1242,
+      "gbpPrices": [
+       4949
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/atp-beats-studio-pro-black",
+      "title": "Beats Studio Pro Wireless Headphones",
+      "excerptChars": 1382,
+      "gbpPrices": [
+       24900,
+       24900,
+       999,
+       1000,
+       2000,
+       23000
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/sony-wh-ch-520-noise-cancelling-headphones",
+      "title": "Sony WH-CH520 Wireless Bluetooth Headphones",
+      "excerptChars": 1288,
+      "gbpPrices": [
+       2999,
+       2900,
+       500,
+       500
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "totaldigitalstores.co.uk",
+      "ms": 7174,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.totaldigitalstores.co.uk/products/jbl-tune-730bt-wireless-bluetooth-over-ear-headphones-with-bluetooth-6-0",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "ellingtonwest.co.uk",
+      "ms": 6139,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5814,
+      "gbpPrices": [
+       4828,
+       1932,
+       4828,
+       2257,
+       16783,
+       6641,
+       6036,
+       2124
+      ],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.38,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "selfridges.com",
+      "ms": 1410,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.selfridges.com/GB/en/product/jvc-on-ear-wireless-headphones_R04223042/",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q02",
+   "tag": "student",
+   "query": "electric kettle 1.7 litre",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 901,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "rkwltd.com",
+      "path": "/kettles/presto-17l-electric-kettle",
+      "title": "Presto 1.7 Litre Electric Kettle",
+      "excerptChars": 1391,
+      "gbpPrices": [
+       1399,
+       2499,
+       1999,
+       1999
+      ]
+     },
+     {
+      "host": "buysbest.co.uk",
+      "path": "/product/russell-hobbs-inspire-electric-kettle-3000-w-1-7-litre-black-with-chrom",
+      "title": "Russell Hobbs Inspire Electric Kettle 3000 W 1.7 Litre – Black With Chrome Accents – BuysB",
+      "excerptChars": 1378,
+      "gbpPrices": [
+       2469
+      ]
+     },
+     {
+      "host": "gadcet.com",
+      "path": "/products/quest-1-7-litre-electric-kettle-grey",
+      "title": "Quest 1.7 Litre Electric Kettle – Grey | Gadcet UK Electric Kettles £14.99 Quest Quest 1.7",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       1499,
+       1699,
+       200,
+       375,
+       1499,
+       199
+      ]
+     },
+     {
+      "host": "quzo.co.uk",
+      "path": "/products/electric-kettles",
+      "title": "\n\tElectric Kettles | Quzo UK | Free UK Delivery | PayPal\n",
+      "excerptChars": 1371,
+      "gbpPrices": [
+       3271,
+       18400,
+       25000,
+       2373,
+       6000,
+       8300
+      ]
+     },
+     {
+      "host": "shop.swan-brand.co.uk",
+      "path": "/kettles/17-litre-textured-windsor-kettle-73",
+      "title": "Swan 1.7 Litre Textured Windsor Kettle | Breakfast | Swan Brand",
+      "excerptChars": 1374,
+      "gbpPrices": [
+       6000,
+       499,
+       599,
+       6000,
+       1999
+      ]
+     },
+     {
+      "host": "gadcet.com",
+      "path": "/products/quest-1-7-litre-electric-kettle-black",
+      "title": "Quest 1.7 Litre Electric Kettle – Black | Gadcet UK Electric Kettles £14.99 Quest Quest 1.",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       1499,
+       1699,
+       200,
+       375,
+       1499,
+       199
+      ]
+     },
+     {
+      "host": "poundstretcher.co.uk",
+      "path": "/collections/new-in-store/products/bistro-chef-electric-kettle-1-7-litre",
+      "title": "Bistro Chef Electric Kettle 1.7 Litre | Poundstretcher",
+      "excerptChars": 1376,
+      "gbpPrices": [
+       1199,
+       1199
+      ]
+     },
+     {
+      "host": "poundstretcher.co.uk",
+      "path": "/collections/kitchen-dining/products/bistro-chef-electric-kettle-1-7-litre",
+      "title": "Bistro Chef Electric Kettle 1.7 Litre | Poundstretcher",
+      "excerptChars": 1381,
+      "gbpPrices": [
+       1199,
+       1199
+      ]
+     },
+     {
+      "host": "shop.swan-brand.co.uk",
+      "path": "/kettles/swan-wave-17l-kettle",
+      "title": "Swan Wave 1.7L Kettle | Kitchen Appliances",
+      "excerptChars": 1385,
+      "gbpPrices": [
+       6000,
+       499,
+       500
+      ]
+     },
+     {
+      "host": "shop.swan-brand.co.uk",
+      "path": "/kettles/elegance-17-litre-jug-kettle",
+      "title": "Elegance 1.7 Litre Jug Kettle | Appliances | Swan Brand",
+      "excerptChars": 1380,
+      "gbpPrices": [
+       599,
+       6000,
+       499,
+       599,
+       6000
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "rkwltd.com",
+      "ms": 321,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5930,
+      "gbpPrices": [
+       1399,
+       2499,
+       3199,
+       3199,
+       1999,
+       1999,
+       1999,
+       1999
+      ],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.21,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "buysbest.co.uk",
+      "ms": 7175,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.buysbest.co.uk/product/russell-hobbs-inspire-electric-kettle-3000-w-1-7-litre-black-with-chrome-accents",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "gadcet.com",
+      "ms": 474,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5974,
+      "gbpPrices": [
+       1499,
+       1699,
+       200,
+       375,
+       1999,
+       1499,
+       1699,
+       4549
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.06,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q03",
+   "tag": "student",
+   "query": "LED desk lamp",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 793,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "therange.co.uk",
+      "path": "/lighting/table-lamps/ice-white-led-desk-usb-lamp",
+      "title": "Ice White LED Desk USB Lamp",
+      "excerptChars": 1353,
+      "gbpPrices": [
+       5900,
+       699,
+       499
+      ]
+     },
+     {
+      "host": "lighting-direct.co.uk",
+      "path": "/20312-office-desk-lamps",
+      "title": "Office Desk Lamps - Lighting-Direct",
+      "excerptChars": 1347,
+      "gbpPrices": [
+       5899,
+       7699,
+       2849,
+       7699,
+       7000
+      ]
+     },
+     {
+      "host": "anglepoise.com",
+      "path": "/product/90-mini-mini-desk-lamp-avocado-green",
+      "title": "90 Mini Mini Desk Lamp Avocado Green | Anglepoise",
+      "excerptChars": 1347,
+      "gbpPrices": []
+     },
+     {
+      "host": "anglepoise.com",
+      "path": "/product/90-mini-mini-desk-lamp-turquoise-blue",
+      "title": "90 Mini Mini Desk Lamp Turquoise Blue | Anglepoise",
+      "excerptChars": 1334,
+      "gbpPrices": []
+     },
+     {
+      "host": "nicoman.co.uk",
+      "path": "/collections/led-desk-lamps",
+      "title": "LED Desk Lamps – Nicoman.co.uk",
+      "excerptChars": 1348,
+      "gbpPrices": [
+       1699,
+       1699
+      ]
+     },
+     {
+      "host": "anglepoise.com",
+      "path": "/product/90-mini-mini-desk-lamp-sunburnt-orange",
+      "title": "90 Mini Mini Desk Lamp Sunburnt Orange | Anglepoise",
+      "excerptChars": 1291,
+      "gbpPrices": []
+     },
+     {
+      "host": "argos.co.uk",
+      "path": "/sd/led-desk-lamp",
+      "title": "LED Desk Lamps | Argos",
+      "excerptChars": 1382,
+      "gbpPrices": [
+       4500,
+       2000,
+       4900
+      ]
+     },
+     {
+      "host": "shop.rnib.org.uk",
+      "path": "/products/daylight-foldi-go-portable-desk-lamp-copy",
+      "title": "Daylight Foldi Go portable desk lamp",
+      "excerptChars": 1352,
+      "gbpPrices": [
+       9000,
+       9000
+      ]
+     },
+     {
+      "host": "safcoproducts.com",
+      "path": "/products/resi-led-desk-lamp-1018",
+      "title": "Resi® LED Desk Lamp | Safco Products",
+      "excerptChars": 1326,
+      "gbpPrices": []
+     },
+     {
+      "host": "vtacexports.com",
+      "path": "/default/led-lighting/table-lamps-0/desk-lamps.html",
+      "title": "Desk Lamps | Table Lamps | LED Lighting | V-TAC UK",
+      "excerptChars": 1304,
+      "gbpPrices": [
+       5143,
+       5143,
+       5143,
+       5143,
+       3800,
+       3800
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "therange.co.uk",
+      "ms": 990,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.therange.co.uk/lighting/table-lamps/ice-white-led-desk-usb-lamp",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "lighting-direct.co.uk",
+      "ms": 7158,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.lighting-direct.co.uk/20312-office-desk-lamps",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "nicoman.co.uk",
+      "ms": 7271,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://nicoman.co.uk/collections/led-desk-lamps",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q04",
+   "tag": "student",
+   "query": "laptop backpack 15.6 inch",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 828,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "ee.co.uk",
+      "path": "/products/hp-15-6-inch-laptop-backpack",
+      "title": "HP 15.6 inch Laptop Backpack Black",
+      "excerptChars": 1337,
+      "gbpPrices": [
+       1999,
+       1900
+      ]
+     },
+     {
+      "host": "selfridges.com",
+      "path": "/GB/en/cat/wenger/home-tech/technology/laptops-accessories/laptop-bags/",
+      "title": "Wenger Laptop Bags| Selfridges",
+      "excerptChars": 1342,
+      "gbpPrices": [
+       6499,
+       5699,
+       5499,
+       2999,
+       4499,
+       5499
+      ]
+     },
+     {
+      "host": "e-catalog.co.uk",
+      "path": "/list/74/hp",
+      "title": "▷ Buy backpacks HP with E-Catalog UK - all online store prices United Kingdom in London, B",
+      "excerptChars": 1390,
+      "gbpPrices": [
+       2649,
+       5821,
+       2278,
+       6201,
+       1316,
+       3969
+      ]
+     },
+     {
+      "host": "fluidbranding.com",
+      "path": "/bags/laptop-computer-bags.html",
+      "title": "Branded Laptop & Computer Bags | Promotional Printed Bags | Fluid Branding",
+      "excerptChars": 1246,
+      "gbpPrices": [
+       2187,
+       1405,
+       6401,
+       1537,
+       1614,
+       2306
+      ]
+     },
+     {
+      "host": "idealo.co.uk",
+      "path": "/compare/207665915/hp-15-6-inch-modular-laptop-backpack.html",
+      "title": "Buy HP 15.6-Inch Modular Laptop Backpack from £83.15 (Today) – Best Deals on idealo.co.uk",
+      "excerptChars": 1374,
+      "gbpPrices": [
+       8315,
+       27761,
+       8315,
+       27761,
+       8315,
+       8315
+      ]
+     },
+     {
+      "host": "businessgiftuk.com",
+      "path": "/product-category/bags/laptop-backpacks",
+      "title": "Branded Laptop Backpacks & Promotional Tech Backpacks | BusinessGiftUK",
+      "excerptChars": 1338,
+      "gbpPrices": [
+       459,
+       459,
+       459,
+       505,
+       632,
+       644
+      ]
+     },
+     {
+      "host": "kelkoo.co.uk",
+      "path": "/gtin/00092636344689",
+      "title": "Targus TBB58802GL Laptop Case - Backpack, 15.6\" - Laptop Case - Compare prices with Kelkoo",
+      "excerptChars": 1369,
+      "gbpPrices": [
+       5242,
+       2279,
+       3699,
+       499,
+       5242,
+       3495
+      ]
+     },
+     {
+      "host": "e-catalog.co.uk",
+      "path": "/list/74/case-logic",
+      "title": "▷ Buy backpacks Case Logic with E-Catalog UK - all online store prices United Kingdom in L",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       5399,
+       9179,
+       3900,
+       5166,
+       11600,
+       6130
+      ]
+     },
+     {
+      "host": "shop.samsonite.com",
+      "path": "/backpacks/laptop-backpacks",
+      "title": "Durable Laptop Backpacks | Travel & More | Samsonite",
+      "excerptChars": 1362,
+      "gbpPrices": []
+     },
+     {
+      "host": "centerforspecialtycare.com",
+      "path": "/online/index.php/Slim-Business-Backpack-With-USB-Port-RFID-Blocking-Water-11617",
+      "title": "Anti Theft Laptop Backpack OPACK Anti-Theft Laptop Backpack - Slim Business Backpack With ",
+      "excerptChars": 1360,
+      "gbpPrices": []
+     }
+    ],
+    "extracts": [
+     {
+      "host": "ee.co.uk",
+      "ms": 2413,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 1920,
+      "gbpPrices": [
+       1999,
+       1900,
+       44000
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.03,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "selfridges.com",
+      "ms": 793,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.selfridges.com/GB/en/cat/wenger/home-tech/technology/laptops-accessories/laptop-bags/",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "e-catalog.co.uk",
+      "ms": 2778,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://e-catalog.co.uk/list/74/hp",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q05",
+   "tag": "student",
+   "query": "air fryer 4 litre",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 1596,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "ligo.co.uk",
+      "path": "/products/swan-4-litre-air-fryer",
+      "title": "\n\t\tSwan 4 Litre Air Fryer\n – liGo.co.uk",
+      "excerptChars": 1376,
+      "gbpPrices": [
+       5000,
+       3895,
+       5999,
+       3895,
+       2104,
+       5000
+      ]
+     },
+     {
+      "host": "electroluxsmalldomesticappliance.co.uk",
+      "path": "/products/electrolux-4l-digital-air-fryer",
+      "title": "\n      Electrolux 4L Digital Air Fryer\n – Electrolux Small Domestic Appliances",
+      "excerptChars": 1398,
+      "gbpPrices": [
+       6999,
+       6999,
+       5000,
+       5000,
+       5000,
+       499
+      ]
+     },
+     {
+      "host": "ligo.co.uk",
+      "path": "/products/tower-vortx-4-litre-manual-air-fryer",
+      "title": "\n\t\tTower Vortx 4 Litre Manual Air Fryer\n – liGo.co.uk",
+      "excerptChars": 1329,
+      "gbpPrices": [
+       5000,
+       5999,
+       5000
+      ]
+     },
+     {
+      "host": "ligo.co.uk",
+      "path": "/products/tower-4-litre-digital-air-fryer",
+      "title": "\n\t\tTower 4 Litre Digital Air Fryer\n – liGo.co.uk",
+      "excerptChars": 1354,
+      "gbpPrices": [
+       5000,
+       3495,
+       6495,
+       3495,
+       3000,
+       5000
+      ]
+     },
+     {
+      "host": "theskinnyfoodco.com",
+      "path": "/products/skinny-food-co-single-air-fryer-4-litre-including-free-air-fryer-recip",
+      "title": "\n      Skinny Food Co Black Air Fryer 4 Litre 1450w (Including Free Air Fryer\n – theskinny",
+      "excerptChars": 1354,
+      "gbpPrices": [
+       2999,
+       6999,
+       2999,
+       6000
+      ]
+     },
+     {
+      "host": "rkwltd.com",
+      "path": "/air-fryers/4-litre-digital-air-fryer",
+      "title": "4 Litre Digital Air Fryer | Air Fryers",
+      "excerptChars": 1373,
+      "gbpPrices": [
+       4999,
+       9999,
+       1600,
+       1600
+      ]
+     },
+     {
+      "host": "wilko.com",
+      "path": "/en-uk/tower-vortx-t17147-black-digital-single-basket-air-fryer-42l/p/0757388",
+      "title": "\n        Tower Vortx T17147 Black Digital Single Basket Air Fryer 4.2L | Wilko",
+      "excerptChars": 1171,
+      "gbpPrices": [
+       4750
+      ]
+     },
+     {
+      "host": "ligo.co.uk",
+      "path": "/products/tower-1500w-4-3-litre-digital-air-fryer",
+      "title": "\n\t\tTower 1500W 4.3 Litre Digital Air Fryer\n – liGo.co.uk",
+      "excerptChars": 1362,
+      "gbpPrices": [
+       5000,
+       5000
+      ]
+     },
+     {
+      "host": "homebase.co.uk",
+      "path": "/en-uk/tower-vortx-t17147-42l-black-digital-single-basket-air-fryer/p/0757388",
+      "title": "\n        Tower Vortx T17147 Black Digital Single Basket Air Fryer 4.2L | Homebase",
+      "excerptChars": 1337,
+      "gbpPrices": [
+       4750,
+       4750,
+       2000
+      ]
+     },
+     {
+      "host": "morphyrichards.co.uk",
+      "path": "/products/digital-airfryer",
+      "title": "Digital 4 Litre Air Fryer\n– Morphy Richards UK\n",
+      "excerptChars": 1380,
+      "gbpPrices": [
+       11999,
+       11999,
+       1999,
+       11999,
+       11999
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "ligo.co.uk",
+      "ms": 7181,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://ligo.co.uk/products/swan-4-litre-air-fryer",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "electroluxsmalldomesticappliance.co.uk",
+      "ms": 4740,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5693,
+      "gbpPrices": [
+       6999,
+       6999,
+       5000,
+       5000,
+       5000,
+       499,
+       6999
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.28,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "theskinnyfoodco.com",
+      "ms": 7182,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://theskinnyfoodco.com/products/skinny-food-co-single-air-fryer-4-litre-including-free-air-fryer-recipes-book-ninja-alternative",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q06",
+   "tag": "student",
+   "query": "men's waterproof winter coat",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 1334,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "trespass.com",
+      "path": "/men/jackets/waterproof-jackets/page/2",
+      "title": "Mens Waterproof Jackets & Coats - Trespass",
+      "excerptChars": 1375,
+      "gbpPrices": [
+       2500,
+       2500,
+       5000,
+       5000,
+       7500,
+       7500
+      ]
+     },
+     {
+      "host": "slaters.co.uk",
+      "path": "/coats-and-jackets/mens-waterproofs",
+      "title": "Men’s Waterproof Jackets | Slater Menswear",
+      "excerptChars": 1381,
+      "gbpPrices": [
+       14000,
+       6900,
+       8500,
+       17900,
+       16110,
+       8900
+      ]
+     },
+     {
+      "host": "trespass.com",
+      "path": "/men/jackets/waterproof-jackets",
+      "title": "Mens Waterproof Jackets & Coats - Trespass",
+      "excerptChars": 1391,
+      "gbpPrices": [
+       2500,
+       2500,
+       5000,
+       5000,
+       7500,
+       7500
+      ]
+     },
+     {
+      "host": "trespass.com",
+      "path": "/men/jackets/waterproof-jackets/page/3",
+      "title": "Mens Waterproof Jackets & Coats - Trespass",
+      "excerptChars": 1385,
+      "gbpPrices": [
+       2500,
+       2500,
+       5000,
+       5000,
+       7500,
+       7500
+      ]
+     },
+     {
+      "host": "thenorthface.com",
+      "path": "/en-gb/c/men/jackets-and-coats/waterproof-jackets-299284",
+      "title": "Men's Waterproof Jackets & Coats | The North Face UK",
+      "excerptChars": 1284,
+      "gbpPrices": [
+       43000,
+       27000,
+       25000,
+       21500
+      ]
+     },
+     {
+      "host": "thrudark.com",
+      "path": "/collections/mens-waterproof-jackets",
+      "title": "Men's Waterproof Jackets | High Performance Outerwear\n– ThruDark",
+      "excerptChars": 1343,
+      "gbpPrices": [
+       17500,
+       55000,
+       38500,
+       55000,
+       38500,
+       55000
+      ]
+     },
+     {
+      "host": "nevisport.com",
+      "path": "/mens/outdoor-jackets/waterproof-jackets",
+      "title": "Mens Waterproof Jackets From Top Brands  - Nevisport",
+      "excerptChars": 1344,
+      "gbpPrices": [
+       26400,
+       33000,
+       30000,
+       9599,
+       11999
+      ]
+     },
+     {
+      "host": "columbiasportswear.co.uk",
+      "path": "/c/mens-waterproof-jacket-softshell",
+      "title": "Face the Rain in Mens Waterproof Jackets | Columbia Sportswear®",
+      "excerptChars": 1290,
+      "gbpPrices": [
+       12000
+      ]
+     },
+     {
+      "host": "ewm.co.uk",
+      "path": "/men/jackets-and-coats.html",
+      "title": "Coats & Jackets for Men   | EWM",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       5500,
+       5500,
+       13000,
+       5000,
+       4000,
+       2600
+      ]
+     },
+     {
+      "host": "drywalks.co.uk",
+      "path": "/collections/waterproof-winter-walker-coat",
+      "title": "\n      100% Waterproof Winter Coat\n\n        – Drywalks",
+      "excerptChars": 1356,
+      "gbpPrices": [
+       9900,
+       9900,
+       18900,
+       9900,
+       9900,
+       18900
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "trespass.com",
+      "ms": 5483,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5881,
+      "gbpPrices": [
+       4599,
+       10999,
+       6999,
+       14499,
+       6999,
+       14499,
+       2499,
+       14499
+      ],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.67,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "slaters.co.uk",
+      "ms": 5767,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5990,
+      "gbpPrices": [
+       14000,
+       6900,
+       19900,
+       12000,
+       5900,
+       12000,
+       5900,
+       8500
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.54,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "thenorthface.com",
+      "ms": 7158,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.thenorthface.com/en-gb/c/men/jackets-and-coats/waterproof-jackets-299284",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q07",
+   "tag": "exact_model",
+   "query": "Casio fx-85GTX scientific calculator",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 1048,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "trolley.co.uk",
+      "path": "/product/casio-fx-85gtx-calculator/GCX434",
+      "title": "Casio fx-85GTX Scientific Calculator Black - Compare Prices & Where To Buy - Trolley.co.uk",
+      "excerptChars": 1320,
+      "gbpPrices": [
+       1800,
+       9990,
+       1800,
+       8949,
+       10799,
+       1800
+      ]
+     },
+     {
+      "host": "shop.cliftoncollege.com",
+      "path": "/products/casio-fx-85gtx-calculator",
+      "title": "Casio fx-85GT CW Calculator\n– Clifton College",
+      "excerptChars": 1191,
+      "gbpPrices": [
+       1999,
+       1999
+      ]
+     },
+     {
+      "host": "findel-education.co.uk",
+      "path": "/product/fe00061102",
+      "title": "Casio FX-85GT CW+ ECO Range Scientific Calculator | HP00061102 | Findel Education",
+      "excerptChars": 1349,
+      "gbpPrices": [
+       4000,
+       1799,
+       2159,
+       1699,
+       1499,
+       1799
+      ]
+     },
+     {
+      "host": "asda.com",
+      "path": "/groceries/product/calculators-desktop-accessories/casio-casio-fx-85gt-classwiz-",
+      "title": "Casio Casio Fx-85Gt Classwiz Plus Scientific Calculator Green - ASDA Groceries",
+      "excerptChars": 1269,
+      "gbpPrices": [
+       100,
+       100,
+       1700,
+       1300,
+       1300
+      ]
+     },
+     {
+      "host": "enrgtech.co.uk",
+      "path": "/product/calculators/ET18216074/FX-85GTX",
+      "title": "\n        Casio FX-85GTX | Casio FX 85GTX | Calculator | Enrgtech LTD\n    ",
+      "excerptChars": 1363,
+      "gbpPrices": [
+       1674,
+       1674
+      ]
+     },
+     {
+      "host": "gadcet.com",
+      "path": "/products/casio-fx-85gtx-scientific-calculator",
+      "title": "Casio FX-85GTX Scientific Calculator | Gadcet UK Scientific Calculators £14.99 Casio Casio",
+      "excerptChars": 1339,
+      "gbpPrices": [
+       1499,
+       1999,
+       500,
+       375
+      ]
+     },
+     {
+      "host": "onbuy.com",
+      "path": "/gb/casio-calculators~c3217/casio-calculators~g35998",
+      "title": "Buy Cheap Casio Calculators at OnBuy 🌟 Cashback on Every Order",
+      "excerptChars": 1342,
+      "gbpPrices": [
+       1400,
+       1800,
+       3000,
+       2700,
+       5000,
+       2600
+      ]
+     },
+     {
+      "host": "vinted.co.uk",
+      "path": "/catalog/5433-calcolatrici/brand/2575-casio",
+      "title": "Calculators | Buy & Sell Pre-Owned Tools | Vinted",
+      "excerptChars": 1283,
+      "gbpPrices": [
+       700,
+       1000,
+       1120,
+       100,
+       500,
+       595
+      ]
+     },
+     {
+      "host": "argos.co.uk",
+      "path": "/product/8535285",
+      "title": "Buy Casio FX-85GT CW+ Scientific Calculator - Green",
+      "excerptChars": 636,
+      "gbpPrices": [
+       1900,
+       1900,
+       395
+      ]
+     },
+     {
+      "host": "pricerunner.com",
+      "path": "/pl/452-3200107197/Calculators/Casio-FX-85GTX-Compare-Prices",
+      "title": "Casio FX-85GTX (2 stores) find prices • Compare today »",
+      "excerptChars": 1376,
+      "gbpPrices": [
+       9989,
+       14069,
+       3329,
+       14069,
+       4689,
+       9989
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "trolley.co.uk",
+      "ms": 6291,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 1927,
+      "gbpPrices": [
+       2000,
+       1589,
+       9990,
+       2000
+      ],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.34,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "shop.cliftoncollege.com",
+      "ms": 7341,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://shop.cliftoncollege.com/products/casio-fx-85gtx-calculator",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "findel-education.co.uk",
+      "ms": 7341,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5851,
+      "gbpPrices": [
+       1799,
+       2159,
+       1699,
+       1499,
+       1799,
+       2159,
+       1699,
+       1499
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.3,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q08",
+   "tag": "exact_model",
+   "query": "Nike Air Force 1 07 white trainers",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 851,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "endclothing.com",
+      "path": "/gb/nike-air-force-1-07-cw2288-111.html",
+      "title": "Nike Air Force 1 07 White - End Clothing",
+      "excerptChars": 1380,
+      "gbpPrices": [
+       8500
+      ]
+     },
+     {
+      "host": "office.co.uk",
+      "path": "/view/product/office_catalog/6/2704619217",
+      "title": "\n    Nike Air Force 1 07 Trainers White White Patent - Women's Trainers",
+      "excerptChars": 1356,
+      "gbpPrices": [
+       8000,
+       9500,
+       12000,
+       9500,
+       12000,
+       9500
+      ]
+     },
+     {
+      "host": "offcutsshoes.co.uk",
+      "path": "/products/womens-nike-air-force-1-07-2-white",
+      "title": "Nike Air Force 1 07 Trainers White",
+      "excerptChars": 1312,
+      "gbpPrices": [
+       599,
+       7000,
+       7000,
+       7000,
+       7000,
+       11000
+      ]
+     },
+     {
+      "host": "office.co.uk",
+      "path": "/view/product/office_catalog/2,20/2704619205",
+      "title": "\n    Nike Air Force 1 07 Trainers White White White Metallic Silver - Women's Trainers",
+      "excerptChars": 1330,
+      "gbpPrices": [
+       8000,
+       6800,
+       12000,
+       6800,
+       12000,
+       6800
+      ]
+     },
+     {
+      "host": "office.co.uk",
+      "path": "/view/product/office_catalog/7,991/2583216329040",
+      "title": "\n    Nike Air Force 1 07 Trainers White Pale Coral Black Metallic Silver - Junior",
+      "excerptChars": 1326,
+      "gbpPrices": [
+       8000,
+       7000,
+       10000,
+       7000,
+       10000,
+       399
+      ]
+     },
+     {
+      "host": "asos.com",
+      "path": "/nike/nike-air-force-1-07-trainers-in-white/prd/12257646",
+      "title": "Nike Air Force 1 '07 Trainers In White | ASOS",
+      "excerptChars": 1356,
+      "gbpPrices": [
+       3600,
+       9000,
+       3600,
+       9000,
+       10499,
+       10999
+      ]
+     },
+     {
+      "host": "offspring.co.uk",
+      "path": "/view/product/offspring_catalog/7,908/2704619205",
+      "title": "Nike Air Force 1 07 Trainers White White White Metallic Silver - Women's Trainers",
+      "excerptChars": 1252,
+      "gbpPrices": [
+       8000,
+       8000,
+       6800,
+       12000,
+       6800,
+       12000
+      ]
+     },
+     {
+      "host": "selfridges.com",
+      "path": "/GB/en/cat/shoes/womens/trainers/on_sale",
+      "title": "Womens Designer Trainers Sale | Selfridges",
+      "excerptChars": 1354,
+      "gbpPrices": [
+       8500,
+       12000,
+       7000,
+       10000,
+       9500,
+       12000
+      ]
+     },
+     {
+      "host": "office.co.uk",
+      "path": "/view/product/office_catalog/5,22/4143219344",
+      "title": "\n    Nike Air Force 1 07 Trainers White Cool Grey Fir Cool Grey - Men's Trainers",
+      "excerptChars": 1276,
+      "gbpPrices": [
+       8000,
+       8800,
+       11000,
+       8800,
+       11000,
+       8800
+      ]
+     },
+     {
+      "host": "nike.com",
+      "path": "/gb/t/air-force-1-07-shoes-GjGXSP/CW2288-111",
+      "title": "Nike Air Force 1 '07 Men's Shoes. Nike UK",
+      "excerptChars": 1373,
+      "gbpPrices": [
+       10999,
+       450,
+       9900,
+       5000,
+       10999
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "endclothing.com",
+      "ms": 1694,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5992,
+      "gbpPrices": [
+       8500
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.25,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "office.co.uk",
+      "ms": 3476,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5828,
+      "gbpPrices": [
+       8000,
+       9500,
+       12000,
+       9500,
+       12000,
+       9500,
+       12000,
+       399
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.14,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "offcutsshoes.co.uk",
+      "ms": 7168,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://offcutsshoes.co.uk/products/womens-nike-air-force-1-07-2-white",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q09",
+   "tag": "student",
+   "query": "Campbell Biology 12th edition textbook",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 811,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "valore.com",
+      "path": "/products/campbell-biology/9780135188743",
+      "title": "Campbell Biology | Rent | 9780135188743 - Valore",
+      "excerptChars": 1376,
+      "gbpPrices": []
+     },
+     {
+      "host": "pearson.com",
+      "path": "/en-us/subject-catalog/p/campbell-biology/P200000007019/9780135188743",
+      "title": "Campbell Biology",
+      "excerptChars": 1349,
+      "gbpPrices": []
+     },
+     {
+      "host": "directtextbook.com",
+      "path": "/top/Campbell-Biology",
+      "title": "Campbell Biology Top Books - Print, and eBook : Direct Textbook",
+      "excerptChars": 1348,
+      "gbpPrices": []
+     },
+     {
+      "host": "vitalsource.com",
+      "path": "/products/campbell-biology-lisa-a-urry-michael-l-cain-v9780135858141",
+      "title": "\n        Campbell Biology 12th edition | 9780135188743, 9780135858141 | VitalSource\n\n  ",
+      "excerptChars": 1382,
+      "gbpPrices": []
+     },
+     {
+      "host": "valore.com",
+      "path": "/products/campbell-biology/9780135858141",
+      "title": "Campbell Biology | Rent | 9780135858141",
+      "excerptChars": 1382,
+      "gbpPrices": []
+     },
+     {
+      "host": "pearson.com",
+      "path": "/en-us/subject-catalog/p/campbell-biology/P200000007019/9780135988046",
+      "title": "Campbell Biology, 12th edition - Pearson",
+      "excerptChars": 1288,
+      "gbpPrices": []
+     },
+     {
+      "host": "gcsu.bncollege.com",
+      "path": "/Categories/Non-Promotional-Items/Textbooks/Campbell-Biology/p/MBS_2253042_used",
+      "title": "Campbell Biology | Barnes & Noble at Georgia College Bookstore",
+      "excerptChars": 1352,
+      "gbpPrices": []
+     },
+     {
+      "host": "sandpiperbook.com",
+      "path": "/products/campbell-biology-12th-urry-et-al",
+      "title": "\n      Campbell Biology 12th Edition by Urry, Cain, Wasserman et al. (2020) – Sandpiper Bo",
+      "excerptChars": 1327,
+      "gbpPrices": []
+     },
+     {
+      "host": "pearson.com",
+      "path": "/en-us/subject-catalog/p/campbell-biology/P200000007019",
+      "title": "Campbell Biology, 12th edition - Pearson",
+      "excerptChars": 1342,
+      "gbpPrices": []
+     },
+     {
+      "host": "pearson.com",
+      "path": "/en-ca/subject-catalog/p/campbell-biology/P200000007019",
+      "title": "Campbell Biology",
+      "excerptChars": 1369,
+      "gbpPrices": []
+     }
+    ],
+    "extracts": [],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 0,
+     "parallelExtractUrls": 0,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q10",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 case",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 856,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "nillkin.com",
+      "path": "/en-gb/collections/iphone-15-series-cases",
+      "title": "iPhone 15 Series Cases | NILLKIN®",
+      "excerptChars": 1307,
+      "gbpPrices": [
+       2700,
+       4400,
+       1615,
+       1615,
+       1900,
+       2600
+      ]
+     },
+     {
+      "host": "case-face.co.uk",
+      "path": "/product/clear-iphone-15-case",
+      "title": "Clear IPhone 15 Case | Clear iPhone 15 Case | CaseFace UK",
+      "excerptChars": 1376,
+      "gbpPrices": [
+       999
+      ]
+     },
+     {
+      "host": "casemonkey.co.uk",
+      "path": "/collections/iphone-15-cases",
+      "title": "\n    iPhone 15 Cases | Case Monkey\n    \n    \n    \n  ",
+      "excerptChars": 1299,
+      "gbpPrices": [
+       2500,
+       1299,
+       1749,
+       2499,
+       1499,
+       1999
+      ]
+     },
+     {
+      "host": "gadcet.com",
+      "path": "/products/apple-iphone-15-pro-silicone-case-with-magsafe-black",
+      "title": "Apple iPhone 15 Pro Silicone Case with MagSafe - Black | Gadcet",
+      "excerptChars": 1262,
+      "gbpPrices": [
+       4800,
+       4900
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/Apple-iPhone-15-128-GB/dp/B0CHXFCYCR",
+      "title": "Apple iPhone 15 (128 GB) - Black : Amazon.co.uk: Electronics & Photo",
+      "excerptChars": 1388,
+      "gbpPrices": [
+       59900,
+       59900,
+       59900,
+       59900,
+       59900,
+       59900
+      ]
+     },
+     {
+      "host": "idealo.co.uk",
+      "path": "/compare/203249311/apple-finewoven-case-with-magsafe-iphone-15.html",
+      "title": "Buy Apple FineWoven Case with MagSafe (iPhone 15) from £17.95 (Today) – Best Deals on idea",
+      "excerptChars": 1386,
+      "gbpPrices": [
+       1795,
+       1795,
+       1795,
+       2999,
+       1795,
+       2999
+      ]
+     },
+     {
+      "host": "case-face.co.uk",
+      "path": "/product-category/iphone-cases/iphone-15-cases",
+      "title": "iPhone 15 Cases | iPhone 15 Covers | CaseFace UK",
+      "excerptChars": 1390,
+      "gbpPrices": []
+     },
+     {
+      "host": "uk.tech21.com",
+      "path": "/collections/apple-iphone-15-cases-covers",
+      "title": "Apple iPhone 15 Cases and Covers\n| Tech21 Ltd - UK",
+      "excerptChars": 1363,
+      "gbpPrices": [
+       4000,
+       2995,
+       1995
+      ]
+     },
+     {
+      "host": "mobilcovers.dk",
+      "path": "/collections/iphone-15",
+      "title": "iPhone 15 cover - Kæmpe udvalg til din iPhone 15 - Levering i morgen!",
+      "excerptChars": 1378,
+      "gbpPrices": []
+     },
+     {
+      "host": "casemonkey.co.uk",
+      "path": "/collections/iphone-15-pro-max-cases",
+      "title": "\n    iPhone 15 Pro Max Cases | Case Monkey\n    \n    \n    \n  ",
+      "excerptChars": 1294,
+      "gbpPrices": [
+       1299,
+       1749,
+       1749,
+       2499,
+       1999,
+       1799
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "nillkin.com",
+      "ms": 340,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5876,
+      "gbpPrices": [
+       1870,
+       1870,
+       2200,
+       2900,
+       2295,
+       2295,
+       2700,
+       3700
+      ],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.47,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "case-face.co.uk",
+      "ms": 524,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 4762,
+      "gbpPrices": [
+       999
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.32,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "casemonkey.co.uk",
+      "ms": 273,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5755,
+      "gbpPrices": [
+       2500,
+       2500,
+       1799,
+       1749,
+       1999,
+       1449,
+       1899,
+       1299
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.43,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": "2015-06-01"
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q11",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 128GB smartphone",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 938,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/048900257362",
+      "title": "Apple iPhone 15 128GB, 81% Bh 128GB Black | 048900257362 | Cash Converters",
+      "excerptChars": 1397,
+      "gbpPrices": [
+       35900,
+       395,
+       35900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000148419",
+      "title": "Apple iPhone 15 iPhone 15 128GB Black | 021000148419 | Cash Converters",
+      "excerptChars": 1398,
+      "gbpPrices": [
+       36900,
+       1099,
+       36900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/045800081789",
+      "title": "Apple iPhone 15 128GB Black | 045800081789 | Cash Converters",
+      "excerptChars": 1397,
+      "gbpPrices": [
+       34900,
+       699,
+       34900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000147894",
+      "title": "Apple iPhone 15 iPhone 15 128GB | 021000147894 | Cash Converters",
+      "excerptChars": 1395,
+      "gbpPrices": [
+       36900,
+       575
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/053700239295",
+      "title": "Apple iPhone 15 iPhone 15 128GB Black | 053700239295 | Cash Converters",
+      "excerptChars": 1346,
+      "gbpPrices": [
+       44900,
+       995,
+       1195,
+       44900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000147890",
+      "title": "Apple iPhone 15 128GB | 021000147890 | Cash Converters",
+      "excerptChars": 1329,
+      "gbpPrices": [
+       36900,
+       399,
+       499,
+       36900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000148425",
+      "title": "Apple iPhone 15 iPhone 15 128GB Black | 021000148425 | Cash Converters",
+      "excerptChars": 1398,
+      "gbpPrices": [
+       36900,
+       1099,
+       36900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/029500143627",
+      "title": "Apple iPhone 15 iPhone 15 128GB Black | 029500143627 | Cash Converters",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       36900,
+       1299,
+       1499,
+       36900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/046900123356",
+      "title": "Apple iPhone 15 128GB Black | 046900123356 | Cash Converters",
+      "excerptChars": 1328,
+      "gbpPrices": [
+       32900,
+       400,
+       32900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/053500252650",
+      "title": "Apple iPhone 15 128GB Black | 053500252650 | Cash Converters",
+      "excerptChars": 1376,
+      "gbpPrices": [
+       29900,
+       895,
+       1195
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "cashconverters.co.uk",
+      "ms": 7255,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.cashconverters.co.uk/shop/phones-cameras--computers/phones/smartphones/apple-iphone/048900257362",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q12",
+   "tag": "infeasible",
+   "query": "iPhone 15 128GB smartphone",
+   "expectFeasible": "infeasible",
+   "probe": {
+    "searchMs": 776,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000147890",
+      "title": "Apple iPhone 15 128GB | 021000147890 | Cash Converters",
+      "excerptChars": 1329,
+      "gbpPrices": [
+       36900,
+       399,
+       499,
+       36900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000148419",
+      "title": "Apple iPhone 15 iPhone 15 128GB Black | 021000148419 | Cash Converters",
+      "excerptChars": 1398,
+      "gbpPrices": [
+       36900,
+       1099,
+       36900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000147894",
+      "title": "Apple iPhone 15 iPhone 15 128GB | 021000147894 | Cash Converters",
+      "excerptChars": 1395,
+      "gbpPrices": [
+       36900,
+       575
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000146791",
+      "title": "Apple iPhone 15 128GB | 021000146791 | Cash Converters",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       39400,
+       699,
+       799,
+       39400
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000147892",
+      "title": "Apple iPhone 15 iPhone 15 128GB | 021000147892 | Cash Converters",
+      "excerptChars": 1382,
+      "gbpPrices": [
+       36900,
+       575,
+       36900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000148425",
+      "title": "Apple iPhone 15 iPhone 15 128GB Black | 021000148425 | Cash Converters",
+      "excerptChars": 1398,
+      "gbpPrices": [
+       36900,
+       1099,
+       36900
+      ]
+     },
+     {
+      "host": "mobilephonesdirect.co.uk",
+      "path": "/apple/iphone-15-deals",
+      "title": "iPhone 15 | Mobile Phones Direct | MobilePhonesDirect",
+      "excerptChars": 1362,
+      "gbpPrices": [
+       2900,
+       3300,
+       2000,
+       4000,
+       6000,
+       8000
+      ]
+     },
+     {
+      "host": "three.co.uk",
+      "path": "/shop/phones/547878_547858",
+      "title": "Apple iPhone 15 - Specs, Deals & Contracts",
+      "excerptChars": 1378,
+      "gbpPrices": [
+       2000,
+       7500,
+       14500,
+       21500,
+       28500,
+       35500
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/phones-cameras--computers/phones/smartphones/apple-iphone/029500143627",
+      "title": "Apple iPhone 15 iPhone 15 128GB Black | 029500143627 | Cash Converters",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       36900,
+       1299,
+       1499,
+       36900
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/Apple-iPhone-15-128-GB/dp/B0CHXFCYCR",
+      "title": "Apple iPhone 15 (128 GB) - Black : Amazon.co.uk: Electronics & Photo",
+      "excerptChars": 1351,
+      "gbpPrices": [
+       59900,
+       59900,
+       59900,
+       59900,
+       59900,
+       59900
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "cashconverters.co.uk",
+      "ms": 7162,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.cashconverters.co.uk/shop/phones-cameras--computers/phones/smartphones/apple-iphone/021000147890",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "mobilephonesdirect.co.uk",
+      "ms": 1128,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5904,
+      "gbpPrices": [
+       2900,
+       3300,
+       3550,
+       3800,
+       250,
+       69900,
+       2900,
+       3300
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.28,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "three.co.uk",
+      "ms": 7243,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.three.co.uk/shop/phones/547878_547858?mch=seo&mcpc=freelistings&mcpt=google&mct=iPhone15&mkw=iPhone",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q13",
+   "tag": "cap",
+   "query": "PS5 DualSense wireless controller",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 719,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "direct.playstation.com",
+      "path": "/en-gb/buy-accessories/dualsense-wireless-controller",
+      "title": "Buy DualSense™ Wireless PS5™ Controller | PlayStation® (UK)",
+      "excerptChars": 1357,
+      "gbpPrices": [
+       4000,
+       6499,
+       7499,
+       6499,
+       7499,
+       6999
+      ]
+     },
+     {
+      "host": "thegamesanctum.co.uk",
+      "path": "/product/playstation-5-dualsense-wireless-controller",
+      "title": "Sony DualSense PS5 Wireless Controller - White",
+      "excerptChars": 1384,
+      "gbpPrices": [
+       5800,
+       2900
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/atp-playstation-5-dualsense-wireless-controller",
+      "title": "PlayStation®5 DualSense® Wireless Controller",
+      "excerptChars": 1284,
+      "gbpPrices": [
+       6000,
+       6000,
+       500,
+       500,
+       6000,
+       16000
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/ps5-dualsense-wireless-controller",
+      "title": "PlayStation®5 DualSense® Wireless Controller White",
+      "excerptChars": 1312,
+      "gbpPrices": [
+       5199,
+       5100,
+       1300,
+       1300,
+       999
+      ]
+     },
+     {
+      "host": "monster-shop.co.uk",
+      "path": "/product/sony-playstation-5-dualsense-wireless-controller-comsic-red",
+      "title": "DualSense® Wireless Controller – For PS5, PC, Mac & Mobile - Cosmic Red | Monster Shop",
+      "excerptChars": 1304,
+      "gbpPrices": [
+       5999
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/playstation-5-dualsense-wireless-controller",
+      "title": "https://ee.co.uk/products/playstation-5-dualsense-wireless-controller",
+      "excerptChars": 1287,
+      "gbpPrices": [
+       6499,
+       6400,
+       1000,
+       1000,
+       999,
+       999
+      ]
+     },
+     {
+      "host": "argos.co.uk",
+      "path": "/product/8349103",
+      "title": "Buy Sony DualSense PS5 Wireless Controller - White | PS5 controllers | Argos",
+      "excerptChars": 1302,
+      "gbpPrices": [
+       6499
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/playstation-5-digital-100-gamecard-dualsense-controller",
+      "title": "PlayStation 5 Slim Digital with extra DualSense Wireless ...",
+      "excerptChars": 1360,
+      "gbpPrices": [
+       2500,
+       5000,
+       7000,
+       8000,
+       16000,
+       999
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/playstation-5-gta-vi-white-edition-dualsense",
+      "title": "PlayStation®5 DualSense® Wireless Controller Grand ...",
+      "excerptChars": 1284,
+      "gbpPrices": [
+       899,
+       600,
+       7499
+      ]
+     },
+     {
+      "host": "argos.co.uk",
+      "path": "/product/9418064",
+      "title": "Buy Sony DualSense PS5 Wireless Controller - Midnight Black | PS5 controllers | Argos",
+      "excerptChars": 1372,
+      "gbpPrices": [
+       5999,
+       395
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "direct.playstation.com",
+      "ms": 4236,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5973,
+      "gbpPrices": [
+       4000,
+       2166,
+       6499,
+       7499,
+       6999,
+       6999,
+       6499,
+       7499
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.48,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "thegamesanctum.co.uk",
+      "ms": 2987,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.thegamesanctum.co.uk/product/playstation-5-dualsense-wireless-controller",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "ee.co.uk",
+      "ms": 3414,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 3987,
+      "gbpPrices": [
+       6000,
+       6000,
+       500,
+       500,
+       6000,
+       16000
+      ],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.01,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q14",
+   "tag": "infeasible",
+   "query": "Sony WH-1000XM5 headphones",
+   "expectFeasible": "infeasible",
+   "probe": {
+    "searchMs": 898,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Wireless Noise Cancelling Headphones Black | 016400385469 | Cash Converter",
+      "excerptChars": 1359,
+      "gbpPrices": [
+       14900,
+       799,
+       14900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Black | 054500233953 | Cash Converters",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       14900,
+       795,
+       995,
+       14900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Black | 058100044583 | Cash Converters",
+      "excerptChars": 1368,
+      "gbpPrices": [
+       14900,
+       795,
+       995,
+       14900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Wireless Noise-Cancelling Headphones Black | 018100204501 | Cash Converter",
+      "excerptChars": 1384,
+      "gbpPrices": [
+       14900,
+       399,
+       14900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony, Wireless,Noise Cancelling,Headphones Wh-1000Xm5, Grey | 045700047604 | Cash Converte",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       13900,
+       399,
+       499,
+       13900
+      ]
+     },
+     {
+      "host": "richersounds.com",
+      "path": "/sony-wh-1000xm5-silver/",
+      "title": "Sony WH-1000XM5 (Silver) - Headphones",
+      "excerptChars": 1271,
+      "gbpPrices": [
+       5000,
+       22900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Black | 044400079064 | Cash Converters",
+      "excerptChars": 1350,
+      "gbpPrices": [
+       15900,
+       699,
+       799,
+       15900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Noise Cancelling Headphones | 050500155873 | Cash Converters",
+      "excerptChars": 1352,
+      "gbpPrices": [
+       16000,
+       800,
+       16000
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Wirless Headphones Wh-1000Xm5 Wirless Headphones Black | 054100469070 | Ca",
+      "excerptChars": 1299,
+      "gbpPrices": [
+       14900,
+       799,
+       14900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Blue | 045600111931 | Cash Converters",
+      "excerptChars": 1371,
+      "gbpPrices": [
+       15900,
+       575,
+       15900
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "cashconverters.co.uk",
+      "ms": 7235,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5987,
+      "gbpPrices": [
+       14900,
+       799,
+       1200,
+       709,
+       2900,
+       499,
+       7900,
+       599
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.32,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "richersounds.com",
+      "ms": 7173,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.richersounds.com/sony-wh-1000xm5-silver/",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q15",
+   "tag": "new_vs_refurb",
+   "query": "Sony WH-1000XM5 headphones",
+   "expectFeasible": "unknown",
+   "probe": {
+    "searchMs": 807,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Noise Cancelling Bluetooth Headphones Sealed | 050500156281 | Cash Convert",
+      "excerptChars": 1395,
+      "gbpPrices": [
+       17000,
+       800
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Noise Cancelling Headphones | 050500155873 | Cash Converters",
+      "excerptChars": 1352,
+      "gbpPrices": [
+       16000,
+       800,
+       16000
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Black | 054500233953 | Cash Converters",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       14900,
+       795,
+       995,
+       14900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Black | 058100044583 | Cash Converters",
+      "excerptChars": 1368,
+      "gbpPrices": [
+       14900,
+       795,
+       995,
+       14900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Black | 045800083185 | Cash Converters",
+      "excerptChars": 1348,
+      "gbpPrices": [
+       11900,
+       699
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Brown | 047800157842 | Cash Converters",
+      "excerptChars": 1387,
+      "gbpPrices": [
+       11900,
+       699,
+       999,
+       11900
+      ]
+     },
+     {
+      "host": "richersounds.com",
+      "path": "/sony-wh-1000xm5-silver/",
+      "title": "Sony WH-1000XM5 (Silver) - Headphones",
+      "excerptChars": 1299,
+      "gbpPrices": [
+       5000,
+       22900,
+       10000
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony, Wireless,Noise Cancelling,Headphones Wh-1000Xm5, Grey | 045700047604 | Cash Converte",
+      "excerptChars": 1374,
+      "gbpPrices": [
+       13900,
+       399,
+       499
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Headphones - Cordless Sony Wh-1000Xm5 Wireless Noise-Cancelling Over-Ears - Black | 054400",
+      "excerptChars": 1389,
+      "gbpPrices": [
+       14800,
+       500,
+       500
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Sony Wh-1000Xm5 Wireless Noise-Cancelling Headphones Black | 018100204501 | Cash Converter",
+      "excerptChars": 1384,
+      "gbpPrices": [
+       14900,
+       399,
+       14900
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "cashconverters.co.uk",
+      "ms": 7334,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5951,
+      "gbpPrices": [
+       17000,
+       1400,
+       399,
+       5000,
+       500,
+       7500,
+       699,
+       2900
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.35,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "richersounds.com",
+      "ms": 7259,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.richersounds.com/sony-wh-1000xm5-silver/",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q16",
+   "tag": "range",
+   "query": "Apple AirPods Pro 2",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 899,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "ms-mobiles.com",
+      "path": "/products/apple-airpods-pro-2nd-gen",
+      "title": "Apple - AirPods Pro 2nd Gen – ‎MS Mobiles",
+      "excerptChars": 1373,
+      "gbpPrices": [
+       10000,
+       10000,
+       18999,
+       10000
+      ]
+     },
+     {
+      "host": "selfridges.com",
+      "path": "/GB/en/product/apple-airpods-pro-2nd-generation-earphones_R04238532",
+      "title": "APPLE - AirPods Pro 2nd Generation earphones | Selfridges.com",
+      "excerptChars": 1318,
+      "gbpPrices": [
+       22900,
+       1000
+      ]
+     },
+     {
+      "host": "httmobiles.co.uk",
+      "path": "/products/apple-airpods-pro-2nd-gen",
+      "title": "Buy AirPods Pro 2 UK | Price, Features & Battery – HTT Mobiles",
+      "excerptChars": 1391,
+      "gbpPrices": [
+       15999,
+       22999
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/headphones---cor",
+      "title": "Apple Airpods Pro 2 | 056800056109 | Cash Converters",
+      "excerptChars": 1395,
+      "gbpPrices": [
+       11900,
+       999,
+       1199,
+       11900
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/apple-airpods-pro-2-good-as-new",
+      "title": "Apple AirPods Pro 2 USB Good As New White",
+      "excerptChars": 1337,
+      "gbpPrices": [
+       15900,
+       15900,
+       500,
+       1400,
+       15900
+      ]
+     },
+     {
+      "host": "pricespy.co.uk",
+      "path": "/product.php",
+      "title": "Apple AirPods Pro (2nd Generation) 2023 with MagSafe Case USB-C - Price from £189.99",
+      "excerptChars": 1248,
+      "gbpPrices": [
+       4900,
+       14999,
+       24899,
+       18999,
+       18999,
+       20000
+      ]
+     },
+     {
+      "host": "e-catalog.co.uk",
+      "path": "/APPLE-AIRPODS-PRO-2.htm",
+      "title": "Apple AirPods Pro 2 - prices in stores United Kingdom. Buy Apple AirPods Pro 2: London, Ma",
+      "excerptChars": 1382,
+      "gbpPrices": [
+       22999,
+       24999,
+       24558,
+       25000,
+       29999,
+       16900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/music-tv--video/headphones--portable-equipment/headphones/earphones---cord",
+      "title": "Apple Airpods Pro 2nd Gen White | 019000213487 | Cash Converters",
+      "excerptChars": 1391,
+      "gbpPrices": [
+       9900,
+       599,
+       9900
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/Apple-AirPods-Pro-3-Renewed-White/dp/B0FSMCBY51",
+      "title": "Apple AirPods Pro 3 (Renewed): Amazon.co.uk: Electronics & Photo",
+      "excerptChars": 1307,
+      "gbpPrices": [
+       13000,
+       13000,
+       695,
+       600,
+       13998,
+       13900
+      ]
+     },
+     {
+      "host": "extra.com",
+      "path": "/en-sa/mobiles-tablets/portable-audio/tws/airpods-pro-2nd-generation-with-magsaf",
+      "title": "AirPods Pro 2nd generation with MagSafe Case with Type C Charging, White",
+      "excerptChars": 1317,
+      "gbpPrices": []
+     }
+    ],
+    "extracts": [
+     {
+      "host": "ms-mobiles.com",
+      "ms": 7166,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://ms-mobiles.com/products/apple-airpods-pro-2nd-gen",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "selfridges.com",
+      "ms": 4767,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5969,
+      "gbpPrices": [
+       22900,
+       1000,
+       1000,
+       7500,
+       10000,
+       10000,
+       30000,
+       7500
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.4,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "httmobiles.co.uk",
+      "ms": 7162,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://httmobiles.co.uk/products/apple-airpods-pro-2nd-gen",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q17",
+   "tag": "range",
+   "query": "14 inch laptop",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 1856,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "halfdaytravel.com",
+      "path": "/products/the-laptop-sleeve",
+      "title": "\n      The Laptop Sleeve | Padded Laptop Case | Halfday\n    ",
+      "excerptChars": 160,
+      "gbpPrices": []
+     },
+     {
+      "host": "calpaktravel.com",
+      "path": "/products/terra-hydration-backpack",
+      "title": "\n  Terra 14\" Laptop Backpack | CALPAK\n",
+      "excerptChars": 157,
+      "gbpPrices": []
+     },
+     {
+      "host": "calpaktravel.com",
+      "path": "/products/luka-laptop-backpack",
+      "title": "Luka 15 inch Laptop Backpack in Blossom",
+      "excerptChars": 160,
+      "gbpPrices": []
+     },
+     {
+      "host": "calpaktravel.com",
+      "path": "/products/padded-laptop-sleeve",
+      "title": "\n  Padded Laptop Sleeve for Travel | 13\"-17\" Laptops | CALPAK\n",
+      "excerptChars": 161,
+      "gbpPrices": []
+     },
+     {
+      "host": "calpaktravel.com",
+      "path": "/products/luka-17-inch-laptop-backpack",
+      "title": "\n  Luka 17 inch Laptop Backpack | CALPAK\n",
+      "excerptChars": 157,
+      "gbpPrices": []
+     },
+     {
+      "host": "carlfriedrik.com",
+      "path": "/collections/laptop-briefcases",
+      "title": "Laptop Briefcases & Bags | Carl Friedrik",
+      "excerptChars": 153,
+      "gbpPrices": []
+     },
+     {
+      "host": "e-catalog.com",
+      "path": "/DELL-14-DC14250.htm",
+      "title": "Dell 14 DC14250 - buy laptop: prices, reviews, specifications > price in stores USA: Washi",
+      "excerptChars": 158,
+      "gbpPrices": []
+     },
+     {
+      "host": "lenovo.com",
+      "path": "/us/en/p/laptops/thinkpad/thinkpadx1/lenovo-thinkpad-x1-carbon-gen-14-aura-editi",
+      "title": "ThinkPad X1 Carbon Gen 14 Aura Edition | 14″ Premium Ultralight AI Laptop | Lenovo US",
+      "excerptChars": 162,
+      "gbpPrices": []
+     },
+     {
+      "host": "selfridges.com",
+      "path": "/GB/en/cat/wenger/home-tech/technology/laptops-accessories/laptop-bags/",
+      "title": "Wenger Laptop Bags| Selfridges",
+      "excerptChars": 175,
+      "gbpPrices": [
+       4499
+      ]
+     },
+     {
+      "host": "which.co.uk",
+      "path": "/reviews/laptops/asus-14-inch-vivobook-14-flip",
+      "title": "Asus 14-inch Vivobook 14 Flip review | 14-inches 1.531kg Intel Core Ultra 5, 16GB Ram, 512",
+      "excerptChars": 160,
+      "gbpPrices": []
+     }
+    ],
+    "extracts": [
+     {
+      "host": "selfridges.com",
+      "ms": 960,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.selfridges.com/GB/en/cat/wenger/home-tech/technology/laptops-accessories/laptop-bags/",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q18",
+   "tag": "new_vs_refurb",
+   "query": "Nintendo Switch OLED console",
+   "expectFeasible": "unknown",
+   "probe": {
+    "searchMs": 852,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "cashgenerator.co.uk",
+      "path": "/products/nintendo-switch-console-oled",
+      "title": "Nintendo Switch Console OLED | Cash Generator",
+      "excerptChars": 1393,
+      "gbpPrices": [
+       14700,
+       14700
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/020300172228",
+      "title": "Nintendo Switch Oled 32GB White | 020300172228 | Cash Converters",
+      "excerptChars": 1342,
+      "gbpPrices": [
+       16900,
+       699,
+       16900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/021700437143",
+      "title": "Nintendo Console Nintendo Switch Oled | 021700437143 | Cash Converters",
+      "excerptChars": 1368,
+      "gbpPrices": [
+       15900,
+       895,
+       1195,
+       15900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/058400028688",
+      "title": "Nintendo Console Nintendo Switch Oled | 058400028688 | Cash Converters",
+      "excerptChars": 1364,
+      "gbpPrices": [
+       12900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/046900122931",
+      "title": "Nintendo Console Nintendo Switch Oled | 046900122931 | Cash Converters",
+      "excerptChars": 1392,
+      "gbpPrices": [
+       14900,
+       400,
+       14900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/018100204551",
+      "title": "Nintendo Console Nintendo Switch Oled | 018100204551 | Cash Converters",
+      "excerptChars": 1366,
+      "gbpPrices": [
+       11900,
+       699
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/053000258689",
+      "title": "Nintendo Console Nintendo Switch Oled | 053000258689 | Cash Converters",
+      "excerptChars": 1385,
+      "gbpPrices": [
+       19900,
+       795,
+       995,
+       19900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/052700113710",
+      "title": "Nintendo Console Nintendo Switch Oled | 052700113710 | Cash Converters",
+      "excerptChars": 1378,
+      "gbpPrices": [
+       12900,
+       699,
+       999,
+       12900
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/035000160290",
+      "title": "Nintendo Switch Oled White | 035000160290 | Cash Converters",
+      "excerptChars": 1346,
+      "gbpPrices": [
+       17500,
+       555,
+       17500
+      ]
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "path": "/shop/gaming/consoles--equipment/gaming-consoles/nintendo-console/059000055567",
+      "title": "Nintendo Switch Oled Black | 059000055567 | Cash Converters",
+      "excerptChars": 1376,
+      "gbpPrices": [
+       15900,
+       795,
+       995,
+       15900
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "cashgenerator.co.uk",
+      "ms": 7166,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://cashgenerator.co.uk/products/nintendo-switch-console-oled",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "cashconverters.co.uk",
+      "ms": 7383,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5808,
+      "gbpPrices": [
+       16900,
+       699,
+       6900,
+       699,
+       34900,
+       499,
+       8900,
+       795
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.37,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 2,
+     "parallelExtractUrls": 2,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q19",
+   "tag": "new_vs_refurb",
+   "query": "MacBook Air M1 13 inch",
+   "expectFeasible": "unknown",
+   "probe": {
+    "searchMs": 841,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "cheshiremacs.com",
+      "path": "/collections/macbook-air",
+      "title": "\n      Refurbished MacBook Air\n – Cheshire Macs",
+      "excerptChars": 1326,
+      "gbpPrices": [
+       43500,
+       43500,
+       43500,
+       43500,
+       43500,
+       40500
+      ]
+     },
+     {
+      "host": "macstoreuk.com",
+      "path": "/collections/macbook-air-13-m1",
+      "title": "\n  Refurbished MacBook Air M1 13-inch | Certified & Tested | MacStoreUK\n",
+      "excerptChars": 1327,
+      "gbpPrices": [
+       34900,
+       34900,
+       49500,
+       52500,
+       52500,
+       37600
+      ]
+     },
+     {
+      "host": "theioutlet.com",
+      "path": "/product-category/refurbished-macs/macbook-air-m1",
+      "title": "Buy Refurbished MacBook Air M1 from £439.99 - The iOutlet",
+      "excerptChars": 1378,
+      "gbpPrices": [
+       43999,
+       43999,
+       46999,
+       39999,
+       52999,
+       48999
+      ]
+     },
+     {
+      "host": "ta1macstore.co.uk",
+      "path": "/collections/ta1-13-inch-macbook-air-m1",
+      "title": "\n\tRefurbished Macbook Air M1 13-inch - TA1 Mac Store\n\t",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       56999,
+       57999,
+       56999
+      ]
+     },
+     {
+      "host": "onbuy.com",
+      "path": "/gb/laptops~c8345/apple-macbook-air~g31535",
+      "title": "Buy Cheap Apple MacBook Air at OnBuy 🌟 Cashback on Every Order",
+      "excerptChars": 1372,
+      "gbpPrices": [
+       18500,
+       113900,
+       47900,
+       18200,
+       113900,
+       28000
+      ]
+     },
+     {
+      "host": "theioutlet.com",
+      "path": "/product/macbook-air-2020-13-inch-m1-16gb-ram-256gb-ssd-grade-b-silver",
+      "title": "MacBook Air 2020 (13-inch) - M1 - 16GB RAM - 256GB SSD - Grade B - Silver - The iOutlet",
+      "excerptChars": 1390,
+      "gbpPrices": [
+       16666,
+       49999,
+       43999,
+       6000,
+       43999
+      ]
+     },
+     {
+      "host": "refurb.me",
+      "path": "/gb/refurbished/macbook/macbook-air/13-inch/m1",
+      "title": "Refurbished MacBook Air 13 inch with M1 chip from £399: 45 Offers | RefurbMe",
+      "excerptChars": 1383,
+      "gbpPrices": [
+       39900,
+       39900
+      ]
+     },
+     {
+      "host": "theioutlet.com",
+      "path": "/product/macbook-air-13-2020-apple-m1-8gb-ram-256gb-ssd-grade-a-space-grey",
+      "title": "MacBook Air 2020 (13-inch) - M1 - 8GB RAM - 256GB SSD - Grade A - Space Grey - The iOutlet",
+      "excerptChars": 1365,
+      "gbpPrices": [
+       12333,
+       36999
+      ]
+     },
+     {
+      "host": "theioutlet.com",
+      "path": "/product/macbook-air-13-2020-apple-m1-8gb-ram-256gb-ssd-grade-b-space-grey",
+      "title": "MacBook Air 2020 (13-inch) - M1 - 8GB RAM - 256GB SSD - Grade B - Space Grey - The iOutlet",
+      "excerptChars": 1318,
+      "gbpPrices": [
+       14666,
+       43999,
+       6999,
+       5499
+      ]
+     },
+     {
+      "host": "techpros.co.uk",
+      "path": "/collections/refurbished-macbook-air",
+      "title": "Buy Refurbished MacBook Air UK - M1, M2, M3 & M4 | Tech Pros",
+      "excerptChars": 1373,
+      "gbpPrices": [
+       10000,
+       39999,
+       49999,
+       29999
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "cheshiremacs.com",
+      "ms": 7178,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://cheshiremacs.com/collections/macbook-air",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "macstoreuk.com",
+      "ms": 1174,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5537,
+      "gbpPrices": [
+       34900,
+       34900,
+       53500,
+       52500,
+       52500,
+       34900,
+       34900,
+       37600
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.53,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "theioutlet.com",
+      "ms": 2523,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5957,
+      "gbpPrices": [
+       39999,
+       48999,
+       48999,
+       43999,
+       46999,
+       43999,
+       43999,
+       46999
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.36,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q20",
+   "tag": "cheap_shipping",
+   "query": "USB-C to USB-C charging cable 2m",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 911,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "harrisonsdirect.co.uk",
+      "path": "/product/vibe-braided-usb-c-to-usb-c-cable-2m",
+      "title": "Vibe Braided USB C to USB C Cable 2M - Harrisons Direct",
+      "excerptChars": 1218,
+      "gbpPrices": [
+       20000,
+       900,
+       20000,
+       20000,
+       999
+      ]
+     },
+     {
+      "host": "components.definedcomplexsolutions.co.uk",
+      "path": "/product/2m-white-usb-c-charging-cable-60w-power-delivery-mm-type-c",
+      "title": "StarTech 2m (6.6ft) White USB-C Charging Cable, USB C Cable, USB 2.0 Type-C Laptop Charger",
+      "excerptChars": 1356,
+      "gbpPrices": [
+       549,
+       659,
+       219,
+       263,
+       219,
+       263
+      ]
+     },
+     {
+      "host": "juice.co.uk",
+      "path": "/products/juice-usb-type-c-charging-cable-2m",
+      "title": "\n  Juice USB Type-C Charging Cable 2m\n",
+      "excerptChars": 1391,
+      "gbpPrices": [
+       1299,
+       1299,
+       4000
+      ]
+     },
+     {
+      "host": "mardenwell.com",
+      "path": "/product/braided-usb-c-to-usb-c-cable-2m",
+      "title": "Braided USB-C to USB-C Cable 2m | MARDENWELL LTD",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       4000,
+       399,
+       1199,
+       1299
+      ]
+     },
+     {
+      "host": "ugreen-shop.co.uk",
+      "path": "/shop/usb-c-to-usb-c-male-to-male",
+      "title": "USB C To USB C Male to Male Cable - Ugreen-shop.co.uk",
+      "excerptChars": 1304,
+      "gbpPrices": [
+       875,
+       788
+      ]
+     },
+     {
+      "host": "torchdirect.co.uk",
+      "path": "/uniross-usb-c-to-usb-c-sync-charging-cable-2-m.html",
+      "title": "Uniross USB-C to USB-C Sync & Charging Cable (2m) | Torch Direct",
+      "excerptChars": 1365,
+      "gbpPrices": [
+       350,
+       895
+      ]
+     },
+     {
+      "host": "harrisonsdirect.co.uk",
+      "path": "/product/juice-cable-type-c-2m-round-pink",
+      "title": "Juice USB Type-C Charging Cable Round Black 2m - Harrisons Direct",
+      "excerptChars": 1230,
+      "gbpPrices": [
+       20000,
+       699,
+       20000,
+       20000,
+       999
+      ]
+     },
+     {
+      "host": "middstore.com",
+      "path": "/usb-c-to-usb-c-cable-2m.html",
+      "title": "USB-C to USB-C  Cable (2m) - middstore",
+      "excerptChars": 1393,
+      "gbpPrices": []
+     },
+     {
+      "host": "juice.co.uk",
+      "path": "/products/juice-usb-type-c-to-apple-lightning-charging-cable",
+      "title": "\n  Juice USB Type-C to Apple Lightning Charging Cable 2m\n",
+      "excerptChars": 1395,
+      "gbpPrices": [
+       1799,
+       1799,
+       4000
+      ]
+     },
+     {
+      "host": "anker.com",
+      "path": "/uk/collections/usb-c",
+      "title": "USB-C Cables - Anker UK",
+      "excerptChars": 1298,
+      "gbpPrices": [
+       4999,
+       6999,
+       7000,
+       8999,
+       1999,
+       2999
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "harrisonsdirect.co.uk",
+      "ms": 1485,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5933,
+      "gbpPrices": [
+       20000,
+       900,
+       20000,
+       20000,
+       999,
+       20000
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.29,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "components.definedcomplexsolutions.co.uk",
+      "ms": 2621,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://components.definedcomplexsolutions.co.uk/product/2m-white-usb-c-charging-cable-60w-power-delivery-mm-type-c",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "juice.co.uk",
+      "ms": 7176,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.juice.co.uk/products/juice-usb-type-c-charging-cable-2m",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q21",
+   "tag": "cheap_shipping",
+   "query": "AA batteries 20 pack",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 865,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "tesco.com",
+      "path": "/shop/en-GB/browse/electronics-and-gaming/batteries/aa-batteries",
+      "title": "AA Batteries - Tesco Groceries",
+      "excerptChars": 1380,
+      "gbpPrices": [
+       1200,
+       60,
+       794,
+       794,
+       2095,
+       2095
+      ]
+     },
+     {
+      "host": "tesco.com",
+      "path": "/shop/en-GB/browse/electronics-and-gaming/power-accessories/batteries/aa-batteri",
+      "title": "AA Batteries - Tesco Groceries",
+      "excerptChars": 1394,
+      "gbpPrices": [
+       1200,
+       60,
+       1500,
+       94,
+       595,
+       595
+      ]
+     },
+     {
+      "host": "ocado.com",
+      "path": "/products/energizer-max-plus-aa-batteries-alkaline/617112011",
+      "title": "Energizer Max Plus AA Batteries, Alkaline - Ocado  ",
+      "excerptChars": 1315,
+      "gbpPrices": [
+       4000,
+       6000,
+       2000,
+       100,
+       500,
+       800
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/Amazon-Basics-AA-Performance-Appearance-Grey/dp/B00NTCH52W",
+      "title": "Amazon Basics 20-Pack AA Alkaline High-Performance Batteries, 1.5 Volt, 10-Year Shelf Life",
+      "excerptChars": 1371,
+      "gbpPrices": [
+       700,
+       727
+      ]
+     },
+     {
+      "host": "allsupers.co.uk",
+      "path": "/browse/household-pets-and-other/household-supplies/batteries",
+      "title": "Compare batteries at 9 supermarkets (November 2026) | Allsupers",
+      "excerptChars": 1353,
+      "gbpPrices": [
+       1150,
+       1550,
+       58,
+       1150,
+       1550,
+       58
+      ]
+     },
+     {
+      "host": "ocado.com",
+      "path": "/products/energizer-max-aa-batteries-alkaline/617110011",
+      "title": "Energizer Max AA Batteries, Alkaline - Ocado  ",
+      "excerptChars": 1382,
+      "gbpPrices": [
+       1150,
+       1550,
+       1150,
+       1550,
+       1150,
+       1550
+      ]
+     },
+     {
+      "host": "batteries1st.co.uk",
+      "path": "/collections/aa-batteries",
+      "title": "Buy AA Batteries Online | Bulk LR6 Batteries UK\n\n    ",
+      "excerptChars": 1393,
+      "gbpPrices": [
+       329,
+       1495,
+       329,
+       1195,
+       3195,
+       2295
+      ]
+     },
+     {
+      "host": "ocado.com",
+      "path": "/products/energizer-max-plus-aaa-batteries-alkaline/617113011",
+      "title": "Energizer Max Plus AAA Batteries, Alkaline - Ocado  ",
+      "excerptChars": 1369,
+      "gbpPrices": [
+       4000,
+       6000,
+       2000,
+       100,
+       500,
+       800
+      ]
+     },
+     {
+      "host": "hotukdeals.com",
+      "path": "/deals/aaaaa-pifco-aaa-ultimate-super-alkaline-batteries-20-pack-at-home-bargain",
+      "title": "Pifco AAA Batteries 20 Pack £3.49 at Home Bargains | Hotukdeals",
+      "excerptChars": 1322,
+      "gbpPrices": [
+       349,
+       395,
+       734,
+       44795,
+       48795,
+       1695
+      ]
+     },
+     {
+      "host": "cellpacksolutions.co.uk",
+      "path": "/products/product-category/rechargeable-batteries/aa-rechargeable",
+      "title": "AA Rechargeable Batteries - Cell Pack Solutions",
+      "excerptChars": 1276,
+      "gbpPrices": [
+       185,
+       200,
+       205,
+       820,
+       205,
+       820
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "tesco.com",
+      "ms": 7173,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.tesco.com/shop/en-GB/browse/electronics-and-gaming/batteries/aa-batteries",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "ocado.com",
+      "ms": 7179,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.ocado.com/products/energizer-max-plus-aa-batteries-alkaline/617112011",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "amazon.co.uk",
+      "ms": 7170,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.amazon.co.uk/Amazon-Basics-AA-Performance-Appearance-Grey/dp/B00NTCH52W",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q22",
+   "tag": "cheap_shipping",
+   "query": "HDMI cable 2m",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 636,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "ballicom.co.uk",
+      "path": "/hdmi0018g-2m-belkin-high-speed-hdmi-cable.p908412.html",
+      "title": "Belkin HDMI0018G-2M Belkin High Speed HDMI Cable - HDMI cable - 2 m Shop UK : Ballicom.co.",
+      "excerptChars": 1362,
+      "gbpPrices": [
+       290,
+       10000,
+       498,
+       797
+      ]
+     },
+     {
+      "host": "kenable.co.uk",
+      "path": "/hdmi-cables",
+      "title": "HDMI Cables | Kenable  | Kenable",
+      "excerptChars": 1381,
+      "gbpPrices": [
+       4800,
+       4800,
+       287,
+       239,
+       260,
+       217
+      ]
+     },
+     {
+      "host": "beetronics.co.uk",
+      "path": "/hdmi-cable-2m",
+      "title": "HDMI cable - 2m | Beetronics",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       1900,
+       2280
+      ]
+     },
+     {
+      "host": "ugreen-shop.co.uk",
+      "path": "/shop/ugreen-hdmi-2-0-cable-4k-60hz",
+      "title": "UGREEN HDMI 2.0 Cable 4K 60Hz 2m - 40410",
+      "excerptChars": 1344,
+      "gbpPrices": [
+       875,
+       788,
+       1800
+      ]
+     },
+     {
+      "host": "lindy.co.uk",
+      "path": "/cables-adapters-c1/audio-video-cables-c107/2m-high-speed-micro-hdmi-to-hdmi-cab",
+      "title": "2m High Speed Micro HDMI to HDMI Cable - Cables & Adapters from Lindy UK",
+      "excerptChars": 1354,
+      "gbpPrices": [
+       2174,
+       399,
+       399,
+       799,
+       15000
+      ]
+     },
+     {
+      "host": "ballicom.co.uk",
+      "path": "/startech-com-hdmi2-cable-grip-2m-startech-hdmi-.p1703311.html",
+      "title": "StarTech.com HDMI2-CABLE-GRIP-2M Startech HDMI cable - 2 m Shop UK : Ballicom.co.uk : Buy ",
+      "excerptChars": 1385,
+      "gbpPrices": [
+       797
+      ]
+     },
+     {
+      "host": "5starcables.com",
+      "path": "/2m-hdmi-cables",
+      "title": "2m HDMI Cables",
+      "excerptChars": 1379,
+      "gbpPrices": [
+       999,
+       999,
+       999,
+       999,
+       999,
+       999
+      ]
+     },
+     {
+      "host": "ballicom.co.uk",
+      "path": "/hdhdport-005-2m-cables-direct-displayport-cable.p944318.html",
+      "title": "Cables Direct HDHDPORT-005-2M Cables Direct DisplayPort cable - DisplayPort / HDMI - 2 m S",
+      "excerptChars": 1365,
+      "gbpPrices": [
+       1411
+      ]
+     },
+     {
+      "host": "quzo.co.uk",
+      "path": "/products/hdmi-cables",
+      "title": "\n\tHDMI Cables for Reliable Connectivity | Quzo UK\n",
+      "excerptChars": 1378,
+      "gbpPrices": [
+       2300,
+       3700,
+       746,
+       4800,
+       4800,
+       1200
+      ]
+     },
+     {
+      "host": "canford.co.uk",
+      "path": "/Products/38-9182_HDMI-CABLE-Ultra-high-speed-moulded-2m",
+      "title": "\n\tHDMI CABLE Ultra high speed, moulded, 2m\n",
+      "excerptChars": 1380,
+      "gbpPrices": [
+       775,
+       764,
+       1099
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "ballicom.co.uk",
+      "ms": 4267,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.ballicom.co.uk/hdmi0018g-2m-belkin-high-speed-hdmi-cable.p908412.html",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "kenable.co.uk",
+      "ms": 1010,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5810,
+      "gbpPrices": [
+       163,
+       136,
+       144,
+       120,
+       114,
+       95,
+       102,
+       85
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.56,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "beetronics.co.uk",
+      "ms": 2022,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5927,
+      "gbpPrices": [
+       1900,
+       2280,
+       1900,
+       2280,
+       1900,
+       2280
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.37,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q23",
+   "tag": "accessory_trap",
+   "query": "iPhone 15 screen protector",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 691,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "techgear.co.uk",
+      "path": "/products/iphone-15-clear-film-screen-protectors",
+      "title": "\n      iPhone 15 Clear Film Screen Protectors\n – Techgear",
+      "excerptChars": 1388,
+      "gbpPrices": [
+       295,
+       289,
+       283,
+       277,
+       271,
+       268
+      ]
+     },
+     {
+      "host": "techgear.co.uk",
+      "path": "/products/iphone-15-pro-tempered-glass-screen-protectors",
+      "title": "\n      iPhone 15 Pro Tempered Glass Screen Protectors\n – Techgear",
+      "excerptChars": 1297,
+      "gbpPrices": [
+       295,
+       289,
+       283,
+       277,
+       271,
+       268
+      ]
+     },
+     {
+      "host": "repairoutlet.co.uk",
+      "path": "/products/ceva-pro-fit-iphone-15-screen-protector",
+      "title": "CEVA Pro-Fit Apple iPhone 15 Screen Protector — Repair Outlet",
+      "excerptChars": 1283,
+      "gbpPrices": [
+       2000,
+       2000,
+       2000,
+       2000,
+       499,
+       416
+      ]
+     },
+     {
+      "host": "techgear.co.uk",
+      "path": "/products/iphone-15-pro-max-tempered-glass-screen-protectors",
+      "title": "\n      iPhone 15 Pro Max Tempered Glass Screen Protectors\n – Techgear",
+      "excerptChars": 1316,
+      "gbpPrices": [
+       295,
+       295,
+       395,
+       595
+      ]
+     },
+     {
+      "host": "otterbox.co.uk",
+      "path": "/en-gb/iphone-screen-protectors",
+      "title": "iPhone Screen Protectors | OtterBox",
+      "excerptChars": 1376,
+      "gbpPrices": [
+       2099,
+       2099,
+       2099,
+       3499,
+       2099,
+       2099
+      ]
+     },
+     {
+      "host": "isoul.co.uk",
+      "path": "/products/iphone-15-screen-protector",
+      "title": "\n      iPhone 15 Screen Protector 4 Pack\n – iSOUL",
+      "excerptChars": 1349,
+      "gbpPrices": [
+       699,
+       399,
+       699,
+       399
+      ]
+     },
+     {
+      "host": "panzerglass.co.uk",
+      "path": "/collections/iphone-15-screen-protector",
+      "title": "iPhone 15 Screen Protectors - Ultimate Protection with PanzerGlass™",
+      "excerptChars": 1373,
+      "gbpPrices": [
+       2995,
+       1695
+      ]
+     },
+     {
+      "host": "viascreens.com",
+      "path": "/screen-protector/apple/iphone-15/privacy-lite",
+      "title": "Apple iPhone 15 Privacy Lite Screen Protector",
+      "excerptChars": 1380,
+      "gbpPrices": [
+       1595,
+       695,
+       895,
+       895,
+       795
+      ]
+     },
+     {
+      "host": "nillkin.com",
+      "path": "/en-gb/collections/screen-protectors",
+      "title": "Screen Protectors | NILLKIN®",
+      "excerptChars": 1389,
+      "gbpPrices": [
+       1500,
+       2100,
+       1275,
+       1275,
+       1500,
+       2200
+      ]
+     },
+     {
+      "host": "mediadevil.com",
+      "path": "/products/iphone-15-screen-protector-glass-privacy",
+      "title": "Apple iPhone 15 Tempered Glass Privacy Screen Protector",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       1297,
+       1297,
+       2497,
+       1900
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "techgear.co.uk",
+      "ms": 7180,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://techgear.co.uk/products/iphone-15-clear-film-screen-protectors",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "repairoutlet.co.uk",
+      "ms": 7268,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://repairoutlet.co.uk/products/ceva-pro-fit-iphone-15-screen-protector",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "otterbox.co.uk",
+      "ms": 3276,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5913,
+      "gbpPrices": [
+       2900,
+       2099,
+       2099,
+       3499,
+       2099
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.21,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q24",
+   "tag": "student",
+   "query": "IKEA Billy bookcase white",
+   "expectFeasible": "unknown",
+   "probe": {
+    "searchMs": 658,
+    "searchError": null,
+    "resultCount": 9,
+    "results": [
+     {
+      "host": "ikea.com",
+      "path": "/gb/en/p/billy-bookcase-white-30263844",
+      "title": "BILLY bookcase, white, 80x28x106 cm  - IKEA UK",
+      "excerptChars": 1389,
+      "gbpPrices": [
+       3500,
+       3500
+      ]
+     },
+     {
+      "host": "ikea.com",
+      "path": "/gb/en/p/billy-bookcase-white-00263850",
+      "title": "BILLY bookcase, white, 80x28x202 cm  - IKEA UK",
+      "excerptChars": 1391,
+      "gbpPrices": [
+       5500,
+       5500
+      ]
+     },
+     {
+      "host": "ikea.com",
+      "path": "/gb/en/p/billy-bookcase-white-50263838",
+      "title": "BILLY bookcase, white, 40x28x202 cm  - IKEA UK",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       3500,
+       3500
+      ]
+     },
+     {
+      "host": "ikea.com",
+      "path": "/gb/en/p/billy-bookcase-white-90401932",
+      "title": "BILLY bookcase, white, 80x39x202 cm  - IKEA UK",
+      "excerptChars": 1343,
+      "gbpPrices": [
+       8000,
+       8000
+      ]
+     },
+     {
+      "host": "ikea.com",
+      "path": "/bh/en/p/billy-bookcase-white-00263850",
+      "title": "BILLY bookcase, white, 80x28x202 cm  - IKEA",
+      "excerptChars": 1381,
+      "gbpPrices": []
+     },
+     {
+      "host": "ikea.com",
+      "path": "/gb/en/cat/bookcases-shelving-units-st002",
+      "title": "Explore Our Collection Of Shelving And Bookshelf Units - IKEA UK",
+      "excerptChars": 1311,
+      "gbpPrices": [
+       3500,
+       3500,
+       2500,
+       2500,
+       8000,
+       8000
+      ]
+     },
+     {
+      "host": "ikea.com",
+      "path": "/om/en/p/billy-bookcase-white-20522046",
+      "title": "BILLY bookcase, white, 80x28x202 cm  - IKEA",
+      "excerptChars": 1385,
+      "gbpPrices": []
+     },
+     {
+      "host": "ikea.com.tr",
+      "path": "/en/product/billy-white-80x40x202-cm-bookcase-90401932",
+      "title": "\n        BILLY white 80x40x202 cm bookcase - 90401932 | IKEA\n    ",
+      "excerptChars": 1379,
+      "gbpPrices": []
+     },
+     {
+      "host": "ikea.com",
+      "path": "/us/en/cat/billy-bookcases-58288",
+      "title": "BILLY Bookcases & Bookshelves - IKEA",
+      "excerptChars": 1224,
+      "gbpPrices": []
+     }
+    ],
+    "extracts": [
+     {
+      "host": "ikea.com",
+      "ms": 2253,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5957,
+      "gbpPrices": [
+       3500,
+       3500
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.16,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 1,
+     "parallelExtractUrls": 1,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q25",
+   "tag": "student",
+   "query": "stainless steel water bottle 1 litre",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 867,
+    "searchError": null,
+    "resultCount": 9,
+    "results": [
+     {
+      "host": "ion8.co.uk",
+      "path": "/products/ion8-leak-proof-1-litre-water-bottle-stainless-steel-light-purple-1200",
+      "title": "Leak-Proof 1 Litre Stainless Steel Water Bottle - Ion8 Light Purple 1200ml",
+      "excerptChars": 1349,
+      "gbpPrices": [
+       1999,
+       800,
+       4000,
+       195
+      ]
+     },
+     {
+      "host": "justbottle.co",
+      "path": "/products/1-litre-32-oz-insulated-water-bottle-bay-blue",
+      "title": "1L Light Blue Stainless Steel Water Bottle - Nomad | Just Bottle",
+      "excerptChars": 1327,
+      "gbpPrices": [
+       3000
+      ]
+     },
+     {
+      "host": "justbottle.co",
+      "path": "/products/1l-glass-water-bottle-with-straw-lid-x-aleks-petrovic",
+      "title": "1L Glass Water Bottle with Straw - Just Bottle x Aleks Petrović",
+      "excerptChars": 1326,
+      "gbpPrices": [
+       1900,
+       3000,
+       2990,
+       2400,
+       2500,
+       3000
+      ]
+     },
+     {
+      "host": "ion8.co.uk",
+      "path": "/products/ion8-leak-proof-1-litre-water-bottle-vacuum-insulated-black-920ml-30oz",
+      "title": "Leak-Proof Ion8 1 Litre Vacuum Insulated Water Bottle",
+      "excerptChars": 1358,
+      "gbpPrices": [
+       3000,
+       4000,
+       195,
+       4000,
+       395,
+       595
+      ]
+     },
+     {
+      "host": "moonbottles.co.uk",
+      "path": "/products/1-litre-insulated-stainless-steel-water-bottles",
+      "title": "Moon Bottle 1 Litre - Insulated, Stainless Steel Water Bottles",
+      "excerptChars": 1332,
+      "gbpPrices": [
+       2899,
+       2610,
+       2899,
+       2465,
+       499
+      ]
+     },
+     {
+      "host": "fluidbranding.com",
+      "path": "/big-ocean-bottle-1-litre-13265293.html",
+      "title": "Promotional Big Ocean Bottle 1000 ml Vacuum Insulated Water Bottle from Fluid Branding | D",
+      "excerptChars": 1368,
+      "gbpPrices": [
+       3597,
+       3597,
+       5000
+      ]
+     },
+     {
+      "host": "salewa.com",
+      "path": "/en-gb/mountain-complementary-equipment-bottles",
+      "title": "Stainless Steel Water Bottles & Thermos | Salewa® UK",
+      "excerptChars": 1309,
+      "gbpPrices": [
+       2500,
+       1800,
+       1800,
+       1800,
+       1800,
+       4500
+      ]
+     },
+     {
+      "host": "millets.co.uk",
+      "path": "/products/camelbak-chute-mag-1-litre-water-bottle-green-046333",
+      "title": "Green Camelbak Chute® Mag 1 Litre Water Bottle\n – Millets",
+      "excerptChars": 1375,
+      "gbpPrices": [
+       7000,
+       399,
+       1297,
+       2100,
+       7000
+      ]
+     },
+     {
+      "host": "sigg.com",
+      "path": "/en/collections/water-bottles-1-liter",
+      "title": "\n      1 liter Water Bottles | SIGG Online-Shop\n    ",
+      "excerptChars": 1168,
+      "gbpPrices": []
+     }
+    ],
+    "extracts": [
+     {
+      "host": "ion8.co.uk",
+      "ms": 7166,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.ion8.co.uk/products/ion8-leak-proof-1-litre-water-bottle-stainless-steel-light-purple-1200ml-40oz",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "justbottle.co",
+      "ms": 7248,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.justbottle.co/products/1-litre-32-oz-insulated-water-bottle-bay-blue",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "moonbottles.co.uk",
+      "ms": 7243,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://moonbottles.co.uk/products/1-litre-insulated-stainless-steel-water-bottles",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q26",
+   "tag": "student",
+   "query": "yoga mat 6mm",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 820,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "performbetter.co.uk",
+      "path": "/products/pb-6mm-yoga-mat",
+      "title": "\n      PB 6mm Yoga Mat - Part of the Perform Better UK Range\n",
+      "excerptChars": 1295,
+      "gbpPrices": [
+       2400,
+       2400,
+       2000,
+       99900,
+       99900
+      ]
+     },
+     {
+      "host": "yogastudiostore.com",
+      "path": "/products/agoy-studio-warrior-yoga-mat",
+      "title": "agoy Studio Warrior Yoga Mat 6mm | Non-Slip Mat –Yoga Studio Store",
+      "excerptChars": 1385,
+      "gbpPrices": [
+       3800,
+       7500,
+       7499,
+       395,
+       695,
+       2895
+      ]
+     },
+     {
+      "host": "yogastudiostore.com",
+      "path": "/products/gaiam-premium-citron-sundial-yoga-mat-6mm",
+      "title": "Gaiam Premium Citron Sundial Yoga Mat 6mm | Printed –Yoga Studio Store",
+      "excerptChars": 1355,
+      "gbpPrices": [
+       4195,
+       7500,
+       7499,
+       395,
+       695,
+       2895
+      ]
+     },
+     {
+      "host": "mandukauk.co.uk",
+      "path": "/products/manduka-pro-yoga-mat",
+      "title": "\n      Premium Manduka PRO™ Yoga Mat - 6mm | Manduka EU\n – Manduka UK",
+      "excerptChars": 1396,
+      "gbpPrices": [
+       4000,
+       13800,
+       13800,
+       13800,
+       4000
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/yoga-mat/s",
+      "title": "Amazon.co.uk : yoga mat",
+      "excerptChars": 1377,
+      "gbpPrices": [
+       1412,
+       2116,
+       1599,
+       1500
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/yoga-mat-printed-marble/s",
+      "title": "Amazon.co.uk : yoga mat printed marble",
+      "excerptChars": 1375,
+      "gbpPrices": [
+       2199,
+       2199,
+       2199,
+       1299,
+       1200,
+       1499
+      ]
+     },
+     {
+      "host": "us.yogastudiostore.com",
+      "path": "/products/gaiam-reversible-mystic-sky-yoga-mat-6mm",
+      "title": "Gaiam Reversible Yoga Mat 6mm | Mystic Sky Print –Yoga Studio Store",
+      "excerptChars": 1349,
+      "gbpPrices": [
+       7500,
+       7499,
+       395,
+       695
+      ]
+     },
+     {
+      "host": "yogastudiostore.com",
+      "path": "/products/manduka-the-pro-squared-yoga-mat-6mm",
+      "title": "Manduka PRO Squared Yoga Mat 6mm | 78\" Large Square Mat –Yoga Studio Store",
+      "excerptChars": 1351,
+      "gbpPrices": [
+       36000,
+       36000,
+       36000,
+       2895,
+       3495,
+       4200
+      ]
+     },
+     {
+      "host": "mandukauk.co.uk",
+      "path": "/products/manduka-pro-extra-large-yoga-mat",
+      "title": "\n      Premium Manduka PRO™ Extra Large Yoga Mat | Manduka EU\n – Manduka UK",
+      "excerptChars": 1293,
+      "gbpPrices": [
+       36000,
+       36000,
+       36000,
+       4000
+      ]
+     },
+     {
+      "host": "yogastudiostore.com",
+      "path": "/products/yoga-studio-lightweight-mesh-yoga-mat-bag",
+      "title": "Mesh Yoga Mat Bag | Lightweight Carry Bag | Yoga Studio –Yoga Studio Store",
+      "excerptChars": 1328,
+      "gbpPrices": [
+       7500,
+       7499,
+       395,
+       695,
+       2895,
+       3495
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "performbetter.co.uk",
+      "ms": 7167,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://performbetter.co.uk/products/pb-6mm-yoga-mat",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "yogastudiostore.com",
+      "ms": 7169,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.yogastudiostore.com/products/agoy-studio-warrior-yoga-mat",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "mandukauk.co.uk",
+      "ms": 7170,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://mandukauk.co.uk/products/manduka-pro-yoga-mat",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q27",
+   "tag": "range",
+   "query": "Oral-B electric toothbrush",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 1232,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "toothbrushes.co.uk",
+      "path": "/shop-for-brands/oral-b/manufacturer/oral-b/product-type/electric-toothbrush.htm",
+      "title": "Oral-B Electric Toothbrushes, Toothbrush Heads & Toothpaste : Oral-B and Electric Toothbru",
+      "excerptChars": 1368,
+      "gbpPrices": [
+       2000,
+       10000,
+       25500,
+       7500,
+       19499,
+       5000
+      ]
+     },
+     {
+      "host": "toothbrushes.co.uk",
+      "path": "/shop-for-brands/oral-b/product-type/electric-toothbrush.html",
+      "title": "Oral-B Electric Toothbrushes, Toothbrush Heads & Toothpaste : Electric Toothbrush",
+      "excerptChars": 1392,
+      "gbpPrices": [
+       4000,
+       4000,
+       8000,
+       16000,
+       20000,
+       24000
+      ]
+     },
+     {
+      "host": "currys.co.uk",
+      "path": "/products/oralb-io10-electric-toothbrush-charging-travel-case-stardust-white-102",
+      "title": "\n    \n        Buy ORAL-B iO10 Electric Toothbrush + Charging Travel Case - Stardust White ",
+      "excerptChars": 1390,
+      "gbpPrices": [
+       4000,
+       5000,
+       5000,
+       27500,
+       52500,
+       80000
+      ]
+     },
+     {
+      "host": "kelkoo.co.uk",
+      "path": "/gtin/08006540742945",
+      "title": "Oral-B Pro Junior Electric Toothbrush Green - Compare prices with Kelkoo - (November 2026)",
+      "excerptChars": 1327,
+      "gbpPrices": [
+       3000,
+       3000,
+       7000,
+       3000,
+       299,
+       3000
+      ]
+     },
+     {
+      "host": "selfridges.com",
+      "path": "/GB/en/product/oral-b-io8-electric-toothbrush-with-travel-case_R04161560/",
+      "title": "ORAL B - iO8 electric toothbrush with travel case | Selfridges.com",
+      "excerptChars": 1376,
+      "gbpPrices": [
+       1000,
+       1000
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/Oral-B-Electric-Toothbrush-Gentle-Designed/dp/B0DNG35BVM",
+      "title": "Oral-B iO2 Electric Toothbrush for Adults, Night Black, with Travel Case | Long-Lasting Ba",
+      "excerptChars": 1372,
+      "gbpPrices": [
+       9497,
+       9400,
+       28000,
+       28000,
+       33000,
+       33000
+      ]
+     },
+     {
+      "host": "currys.co.uk",
+      "path": "/health-and-beauty/dental-care/electric-toothbrushes/oral-b",
+      "title": "\n    \n        ORAL-B Electric Toothbrushes - Cheap Deals | Currys\n    \n",
+      "excerptChars": 1274,
+      "gbpPrices": [
+       30000,
+       1215
+      ]
+     },
+     {
+      "host": "plumbnation.co.uk",
+      "path": "/proofvision-dual-in-wall-electric-toothbrush-charger-with-brushed-brass-frame-1",
+      "title": "ProofVision Dual In-Wall Electric Toothbrush Charger, Brass Frame",
+      "excerptChars": 1348,
+      "gbpPrices": [
+       8000,
+       10000,
+       8000,
+       499,
+       8000,
+       10490
+      ]
+     },
+     {
+      "host": "conrad.com",
+      "path": "/en/p/oral-b-io-series-6s-black-lava-4210201409137-electric-toothbrush-rotating-",
+      "title": "Buy Oral-B iO Series 6s Black Lava 4210201409137 Electric toothbrush Rotating/vibrating Bl",
+      "excerptChars": 1315,
+      "gbpPrices": []
+     },
+     {
+      "host": "argos.co.uk",
+      "path": "/product/3414246",
+      "title": "Buy Oral-B iO Gentle Care White Electric Toothbrush Heads 4 Pack | Toothbrush heads | Argo",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       10000,
+       4000
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "toothbrushes.co.uk",
+      "ms": 1488,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5642,
+      "gbpPrices": [
+       2000,
+       10000,
+       7500,
+       1499,
+       999,
+       25500,
+       19499,
+       6999
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.75,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "currys.co.uk",
+      "ms": 4194,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5760,
+      "gbpPrices": [
+       4000,
+       5000,
+       5000,
+       27500,
+       52500,
+       80000,
+       1114,
+       27500
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.09,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "kelkoo.co.uk",
+      "ms": 3873,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5789,
+      "gbpPrices": [
+       3000,
+       4299,
+       3000,
+       3000,
+       7000,
+       3000,
+       299,
+       3000
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.48,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q28",
+   "tag": "infeasible",
+   "query": "Instant Pot Duo 7-in-1 6 litre",
+   "expectFeasible": "infeasible",
+   "probe": {
+    "searchMs": 1049,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "costco.co.uk",
+      "path": "/Appliances/Small-Kitchen-Appliances/Cooking-Specialty/Instant-Pot-Duo-8-7-in-1-",
+      "title": "Instant Pot Duo 8, 7-in-1 Multi Cooker 7.6L | Costco UK",
+      "excerptChars": 1374,
+      "gbpPrices": [
+       35000,
+       119999,
+       8799
+      ]
+     },
+     {
+      "host": "pricerunner.com",
+      "path": "/pl/249-3586875767/Food-Cookers/Instant-Pot-Duo-7-in-1-Electric-Multi-Cooker-Com",
+      "title": "Instant Pot Duo 7-in-1 Electric Multi-Cooker • See price",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       14083,
+       4694,
+       14083,
+       4694,
+       14083
+      ]
+     },
+     {
+      "host": "pricespy.co.uk",
+      "path": "/s/instant-pot-duo-7-in-1",
+      "title": "Instant pot duo 7 in 1 – Find the best price",
+      "excerptChars": 1367,
+      "gbpPrices": [
+       14900,
+       24900,
+       16750,
+       25900,
+       200900,
+       30000
+      ]
+     },
+     {
+      "host": "pricespy.co.uk",
+      "path": "/s/electric-multi-cooker",
+      "title": "Electric multi cooker – Find the best price",
+      "excerptChars": 1390,
+      "gbpPrices": [
+       12900,
+       15351,
+       16299,
+       13763,
+       13699,
+       13194
+      ]
+     },
+     {
+      "host": "kirlysueskitchen.co.uk",
+      "path": "/store/p1/Instant_Pot_Duo_7-in-1_Electric_Pressure_Cooker,_6_Qt,_5.7_Litre,_1000",
+      "title": "Instant Pot Duo 7-in-1 Electric Pressure Cooker, 6 Qt, 5.7 Litre, 1000 W, Brushed Stainles",
+      "excerptChars": 1386,
+      "gbpPrices": []
+     },
+     {
+      "host": "pricespy.co.uk",
+      "path": "/s/multi-pressure-cooker",
+      "title": "Multi pressure cooker – Find the best price",
+      "excerptChars": 1308,
+      "gbpPrices": [
+       9080,
+       6499,
+       16904,
+       1889,
+       17698,
+       4295
+      ]
+     },
+     {
+      "host": "instantpot.co.uk",
+      "path": "/shop-all-products/instant-pot/instant-pot-duo-7-in-1-multi-cooker-5-7l",
+      "title": "Instant Pot Duo 5.7L Multi-Cooker - Instant Pot - Official Instant Pot UK Site",
+      "excerptChars": 1361,
+      "gbpPrices": []
+     },
+     {
+      "host": "pricespy.co.uk",
+      "path": "/c/multi-cookers",
+      "title": "Multi Cookers Price Comparison - Find the best deals at PriceSpy",
+      "excerptChars": 1379,
+      "gbpPrices": [
+       4999,
+       32000,
+       1385,
+       18700,
+       25999,
+       22900
+      ]
+     },
+     {
+      "host": "aajjo.com",
+      "path": "/product/instant-pot-duo-6-litre-7-in-1-electric-pressure-cooker-in-bengaluru-in",
+      "title": "Instant Pot Duo 6 Litre 7-in-1 Electric Pressure Cooker Price & Specifications | Infinia H",
+      "excerptChars": 1228,
+      "gbpPrices": []
+     },
+     {
+      "host": "ubuy.com.om",
+      "path": "/en/productuk/15X3U0GQK-instant-pot-duo-mini-3l-electric-pressure-cooker-7-in-1-",
+      "title": "Instant Pot Duo 7-in-1 Electric Multi-Cooker 5.7L - Oman | Ubuy",
+      "excerptChars": 1327,
+      "gbpPrices": []
+     }
+    ],
+    "extracts": [
+     {
+      "host": "costco.co.uk",
+      "ms": 1047,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5964,
+      "gbpPrices": [
+       8799
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.36,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "pricerunner.com",
+      "ms": 6816,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5830,
+      "gbpPrices": [
+       22000,
+       7333,
+       22000,
+       7333,
+       22000
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.15,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "pricespy.co.uk",
+      "ms": 1335,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5931,
+      "gbpPrices": [
+       14900,
+       24900,
+       200900,
+       24200,
+       19999,
+       21000,
+       113353,
+       22387
+      ],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.52,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q29",
+   "tag": "range",
+   "query": "wireless gaming mouse",
+   "expectFeasible": "feasible",
+   "probe": {
+    "searchMs": 665,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "corsair.com",
+      "path": "/uk/en/p/gaming-mouse/CH-931F000-WW/m55-wireless-gaming-mouse-ch-931f000-ww",
+      "title": "M55 WIRELESS Gaming Mouse",
+      "excerptChars": 1242,
+      "gbpPrices": [
+       4499,
+       4400,
+       4499,
+       4400
+      ]
+     },
+     {
+      "host": "attackshark.co.uk",
+      "path": "/collections/wireless-mice",
+      "title": "Wireless Gaming Mice | Ultra-Light & 8K Polling - Attack Shark",
+      "excerptChars": 1304,
+      "gbpPrices": [
+       6100,
+       4400,
+       6700
+      ]
+     },
+     {
+      "host": "quzo.co.uk",
+      "path": "/products/wireless-mouse",
+      "title": "\n\tWireless Mouse | Wireless Gaming Mouse | Quzo UK\n",
+      "excerptChars": 1381,
+      "gbpPrices": [
+       7523,
+       16700,
+       26200,
+       9523,
+       12200,
+       19200
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/Logitech-Wireless-Lightweight-Programmable-compatible/dp/B07CGPZ3ZQ",
+      "title": "Logitech G G305 LIGHTSPEED Wireless Gaming Mouse, HERO 12K, Black | Wireless lightweight m",
+      "excerptChars": 1360,
+      "gbpPrices": [
+       3799,
+       3700,
+       3700,
+       3799,
+       314,
+       300
+      ]
+     },
+     {
+      "host": "amazon.co.uk",
+      "path": "/wireless-gaming-mouse-4-side-buttons/s",
+      "title": "Amazon.co.uk : wireless gaming mouse 4 side buttons",
+      "excerptChars": 1360,
+      "gbpPrices": [
+       9599,
+       9500,
+       10999,
+       3599,
+       3500,
+       2545
+      ]
+     },
+     {
+      "host": "logitech.com",
+      "path": "/en-gb/shop/c/gaming-mice",
+      "title": "Gaming Mice and Wireless Gaming Mouse | Logitech G United Kingdom",
+      "excerptChars": 1313,
+      "gbpPrices": [
+       16999,
+       15999,
+       10499,
+       12999,
+       2500,
+       6999
+      ]
+     },
+     {
+      "host": "idealo.co.uk",
+      "path": "/compare/204968329/corsair-m55-wireless.html",
+      "title": "Buy Corsair M55 Wireless from £44.50 (Today) – Best Deals on idealo.co.uk",
+      "excerptChars": 1388,
+      "gbpPrices": [
+       7499,
+       2999
+      ]
+     },
+     {
+      "host": "ee.co.uk",
+      "path": "/products/corsair-scimitar-elite-wireless-se-mmo-gaming-mouse",
+      "title": "Corsair Scimitar Elite Wireless SE MMO Gaming Mouse",
+      "excerptChars": 1387,
+      "gbpPrices": [
+       10800,
+       10800,
+       1199,
+       1100
+      ]
+     },
+     {
+      "host": "scan.co.uk",
+      "path": "/shop/computer-hardware/mice/wireless-pc-gaming-mice",
+      "title": "Wireless PC Gaming Mice | SCAN UK",
+      "excerptChars": 1374,
+      "gbpPrices": []
+     },
+     {
+      "host": "techdiversitybd.com",
+      "path": "/atk-blazing-sky-f1-ultimate-v2-wireless-mouse",
+      "title": "ATK Blazing Sky F1 Ultimate V2 Wireless Gaming Mouse",
+      "excerptChars": 1289,
+      "gbpPrices": []
+     }
+    ],
+    "extracts": [
+     {
+      "host": "corsair.com",
+      "ms": 7160,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.corsair.com/uk/en/p/gaming-mouse/CH-931F000-WW/m55-wireless-gaming-mouse-ch-931f000-ww",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "attackshark.co.uk",
+      "ms": 7180,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://attackshark.co.uk/collections/wireless-mice",
+        "errorType": "timeout",
+        "httpStatus": null
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "quzo.co.uk",
+      "ms": 1628,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5912,
+      "gbpPrices": [
+       3360,
+       20900,
+       24200,
+       1119,
+       11100,
+       12200,
+       5360,
+       20900
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.24,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  },
+  {
+   "id": "q30",
+   "tag": "infeasible",
+   "query": "Dyson V15 Detect cordless vacuum",
+   "expectFeasible": "infeasible",
+   "probe": {
+    "searchMs": 1078,
+    "searchError": null,
+    "resultCount": 10,
+    "results": [
+     {
+      "host": "cartersdirect.co.uk",
+      "path": "/dyson-v15-2024.html",
+      "title": "Dyson V15-2024 (A) Cordless Vacuum - 60 Minutes Run Time - Yellow/Nickel at Cartersdirect ",
+      "excerptChars": 1388,
+      "gbpPrices": [
+       15000,
+       15000,
+       15000,
+       3000
+      ]
+     },
+     {
+      "host": "prcdirect.co.uk",
+      "path": "/dyson-v15-2024-yellow-nickel-14371.html",
+      "title": "PRC Direct |  Dyson Dyson V15 Detectâ„¢ Cordless Vacuum | PRC Direct | UK electrical retai",
+      "excerptChars": 1361,
+      "gbpPrices": [
+       64900,
+       64900,
+       64900,
+       64999,
+       79346
+      ]
+     },
+     {
+      "host": "currys.co.uk",
+      "path": "/products/dyson-v15-detect-absolute-cordless-vacuum-cleaner-yellow-and-nickel-10",
+      "title": "\n    \n        Buy DYSON V15 Detect Absolute Cordless Vacuum Cleaner - Yellow & Nickel | Cu",
+      "excerptChars": 1315,
+      "gbpPrices": [
+       5000,
+       5000,
+       47900,
+       17000,
+       600
+      ]
+     },
+     {
+      "host": "argos.co.uk",
+      "path": "/product/4725666",
+      "title": "Buy Dyson V15 Detect Absolute Pet Cordless Vacuum Cleaner | Vacuum cleaners | Argos",
+      "excerptChars": 1352,
+      "gbpPrices": [
+       64999,
+       2609,
+       550,
+       65549,
+       395
+      ]
+     },
+     {
+      "host": "brownthomas.com",
+      "path": "/ni/electrical/home-appliances/vacuum-cleaners/v15-detect-absolute-cordless-stic",
+      "title": "DYSON V15 Detect Absolute Cordless Stick Vacuum Cleaner",
+      "excerptChars": 1385,
+      "gbpPrices": [
+       5000,
+       14900
+      ]
+     },
+     {
+      "host": "very.co.uk",
+      "path": "/dyson-v15-detecttrade-absolute-cordless-vacuum-cleaner/1601025213.prd",
+      "title": "Dyson V15 Detect™ Absolute Cordless Vacuum Cleaner | Very",
+      "excerptChars": 1339,
+      "gbpPrices": [
+       7500,
+       7500,
+       399,
+       7500,
+       64900
+      ]
+     },
+     {
+      "host": "hughes.co.uk",
+      "path": "/product/small-appliances/vacuums-and-floorcare/vacuum-cleaners/dyson/447033-01",
+      "title": "Dyson V15 Detect Absolute Cordless Vacuum, Yellow/Nickel | Hughes",
+      "excerptChars": 1360,
+      "gbpPrices": [
+       64900
+      ]
+     },
+     {
+      "host": "armaghelectrical.com",
+      "path": "/floorcare/dyson-v15-detect-absolute-cordless-vacuum",
+      "title": "Dyson V15 Detect Absolute Cordless Vacuum Belfast NI | Dyson V15 447033-01 Dublin Ireland",
+      "excerptChars": 1327,
+      "gbpPrices": [
+       48500
+      ]
+     },
+     {
+      "host": "kelkoo.co.uk",
+      "path": "/gtin/05025155136348",
+      "title": "Dyson - V15 Detect Absolute - Cordless - Vacuum Cleaner - Compare prices with Kelkoo - (No",
+      "excerptChars": 1325,
+      "gbpPrices": [
+       47900,
+       47900,
+       47900,
+       47900,
+       64900,
+       47900
+      ]
+     },
+     {
+      "host": "argos.co.uk",
+      "path": "/product/9649266",
+      "title": "Buy Dyson V15 Detect Absolute Cordless Stick Vacuum Cleaner | Cordless vacuum cleaners | A",
+      "excerptChars": 1393,
+      "gbpPrices": [
+       64999,
+       2609,
+       395
+      ]
+     }
+    ],
+    "extracts": [
+     {
+      "host": "cartersdirect.co.uk",
+      "ms": 3259,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5843,
+      "gbpPrices": [
+       64900,
+       15000,
+       15000,
+       15000,
+       3000,
+       2500,
+       1000,
+       1000
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": true,
+      "freeDeliveryShown": true,
+      "linkNoiseShare": 0.19,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "prcdirect.co.uk",
+      "ms": 1312,
+      "ok": true,
+      "failures": [],
+      "excerptChars": 5953,
+      "gbpPrices": [
+       64900,
+       64900,
+       64900,
+       64900,
+       64900,
+       79346,
+       64900
+      ],
+      "mentionsDelivery": true,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0.03,
+      "mentionsStock": true,
+      "sourceObservedAt": null,
+      "publishDate": null
+     },
+     {
+      "host": "currys.co.uk",
+      "ms": 3518,
+      "ok": false,
+      "failures": [
+       {
+        "url": "https://www.currys.co.uk/products/dyson-v15-detect-absolute-cordless-vacuum-cleaner-yellow-and-nickel-10307726.html",
+        "errorType": "http_error",
+        "httpStatus": 403
+       }
+      ],
+      "excerptChars": 0,
+      "gbpPrices": [],
+      "mentionsDelivery": false,
+      "deliveryAmountShown": false,
+      "freeDeliveryShown": false,
+      "linkNoiseShare": 0,
+      "mentionsStock": false,
+      "sourceObservedAt": null,
+      "publishDate": null
+     }
+    ],
+    "meter": {
+     "parallelSearch": 1,
+     "parallelExtract": 3,
+     "parallelExtractUrls": 3,
+     "geminiCalls": 0,
+     "geminiPromptTokens": 0,
+     "geminiOutputTokens": 0,
+     "geminiThoughtTokens": 0,
+     "geminiErrors": []
+    }
+   }
+  }
+ ]
+}

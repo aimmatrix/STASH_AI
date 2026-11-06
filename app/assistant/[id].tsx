@@ -1,4 +1,7 @@
 import { promptSafeName, resolvePreferredName } from '../../lib/preferredName';
+import { WHITE_OWN_BUBBLE, isWhiteTheme } from '../../lib/theme/applyTheme';
+import { WHITE_FAINT, WHITE_INK } from '../../lib/theme/themeColors';
+import { resolveStretchEnd } from '../../lib/stretchHorizon';
 import { stopVoicePlayback } from '../../lib/voice/tts';
 import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
@@ -11,7 +14,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronUp, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target } from 'lucide-react-native';
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronUp, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Square, Target } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { useChatPane, usePaneParams } from '../../context/ChatPaneContext';
@@ -61,7 +64,7 @@ import {
     subscribeMemoriesChanged,
 } from '../../lib/atlasMemory';
 import { AffordabilityResultCard } from '../../components/chat/AffordabilityResultCard';
-import { parseAffordabilityResult } from '../../lib/affordabilityResult';
+import { parseAffordabilityResult, type AffordabilityResultV1 } from '../../lib/affordabilityResult';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
 import { QueuedAskFooter } from '../../components/chat/QueuedAskFooter';
 import {
@@ -118,6 +121,7 @@ import { useFreeTries } from '../../lib/freeTries';
 import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
 import { currencyMinorUnitFactor, formatMoneyAnyCurrency } from '../../constants/Currencies';
+import { FEATURE_FLAGS } from '../../constants/featureFlags';
 import {
     fetchCheckin,
     requestCheckinAdvice,
@@ -138,9 +142,11 @@ import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { evaluateAffordability, resolveAffordabilityDaily } from '../../lib/affordability';
-import type { AffordabilityResult } from '../../lib/affordability';
-import { getProductSuggestions } from '../../lib/productSuggestions';
-import type { ProductPick } from '../../lib/productSuggestions';
+import type { AffordabilityInput, AffordabilityResult } from '../../lib/affordability';
+import { classifyShoppingReply, emptyShoppingState, getShoppingSuggestions, offerTargetUrl } from '../../lib/productSuggestions';
+import { buildShoppingRequest, impactFromResult, moneyStampOf, parseAffordabilityData, pilotCountryFor, refineTemplateFor, shoppingRequestFromResult, verdictMoneyChanged } from '../../lib/shoppingIntent';
+import type { ShoppingCardOffer, ShoppingCardState } from '../../lib/shoppingCardState';
+import type { ShoppingRequestV1 } from '../../supabase/functions/_shared/shoppingContract';
 import { useTranslation } from '../../context/LanguageContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import FindMoneyCard from '../../components/FindMoneyCard';
@@ -767,6 +773,20 @@ export default function Chat() {
     const composerRef = useRef<TextInput | null>(null);
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
+    // Which thread is on screen is only known once the conversation list is in and
+    // that thread's history has been read. Until then the first-chat home (title and
+    // starters) must not show: it flashed on every open, then history replaced it.
+    const [conversationsLoaded, setConversationsLoaded] = useState(false);
+    // `sending` stays true while the reply is post-processed. The reply takes the
+    // thinking bubble's place the moment it lands: with both on screen the thread
+    // rose by the bubble's height, then dropped back when `sending` cleared.
+    const [replyLanded, setReplyLanded] = useState(false);
+    const [threadLoadedFor, setThreadLoadedFor] = useState<string | null | undefined>(undefined);
+    // The composer stays usable during a send, so a draft restored after a failed
+    // one joins whatever has been typed since instead of replacing it.
+    const restoreDraft = useCallback((draft: string) => {
+        setInputText((typed) => (typed.trim() ? `${draft} ${typed.trim()}` : draft));
+    }, []);
     // "Stop waiting": the controller of the one Atlas/Solon reply in flight.
     // Set only once the AI request itself is under way (not during the
     // conversation / user-message saves before it: those settle on their own),
@@ -790,6 +810,10 @@ export default function Chat() {
             activeRequestRef.current?.abort();
         };
     }, []);
+    // Signed-in identity for stale-reply checks. A ref of the id (never the user object, and
+    // not contextRequestRef, which is null while context loads and reset on language change).
+    const signedInUserIdRef = useRef<string | null>(user?.id ?? null);
+    signedInUserIdRef.current = user?.id ?? null;
     const contextRequestRef = useRef<LanguageRequest | null>(null);
     const refreshContextRef = useRef<(() => Promise<void>) | null>(null);
     useEffect(() => onLanguageChange(() => {
@@ -1088,20 +1112,194 @@ export default function Chat() {
     // discovery can settle independently without re-rendering the whole list.
     const [affordabilityById, setAffordabilityById] = useState<Record<string, {
         result: AffordabilityResult;
-        products: ProductPick[];
-        sponsored: ProductPick[];
-        disclosure: string;
         itemLabel: string | null;
-        // Product discovery settles AFTER the card mounts, so its state lives
-        // on the entry: the card shows a spinner while true, and a single
-        // "couldn't fetch" line when it finishes with nothing.
-        productsLoading: boolean;
-        productsFailed: boolean;
+        // Product discovery settles AFTER the card mounts, so its state lives on
+        // the entry: 'loading' first, then the result (offers / empty / error /
+        // rate_limited …). Undefined = no shopping section for this card.
+        shopping?: ShoppingCardState;
+        // The EXACT evaluateAffordability input that produced `result`, kept so
+        // every offer's impact is scored against the same figures as the card
+        // (null = finances unknown → impact 'unknown', never 'safe').
+        affordabilityInput: AffordabilityInput | null;
+        // What was searched, and which fallback named the item (analytics only).
+        shoppingRequest: ShoppingRequestV1 | null;
+        querySource: 'item_query' | 'item_label' | 'default';
+        region: string;
     }>>({});
+    // Latest shopping-search revision per message id. A reply whose revision is
+    // no longer the latest (a retry started, or a newer search) is ignored.
+    const shoppingRevisionRef = useRef<Record<string, number>>({});
     // Message ids whose product-discovery fetch is still in flight — drives the
     // AffordabilitySearching placeholder (orb + skeleton rows) until the
     // AffordabilityCard resolves.
     const [affSearchingIds, setAffSearchingIds] = useState<Set<string>>(() => new Set());
+
+    // Run (or re-run) the shopping search for one affordability card. Publishes
+    // 'loading' first, then the result; a reply that is no longer the latest
+    // revision for this message — or that lands after the screen is gone or the
+    // account changed — is ignored, so a late answer can never overwrite a
+    // newer search.
+    const runShoppingSearch = useCallback(async (
+        messageId: string,
+        p: {
+            request: ShoppingRequestV1;
+            affordabilityInput: AffordabilityInput | null;
+            result: AffordabilityResult;
+            region: string;
+            querySource: 'item_query' | 'item_label' | 'default';
+        },
+    ) => {
+        // Shop search is tap-only: this old card must never start one by itself.
+        if (FEATURE_FLAGS.shoppingSearchV1) return;
+        const revision = (shoppingRevisionRef.current[messageId] ?? 0) + 1;
+        shoppingRevisionRef.current[messageId] = revision;
+        const requestKey = `${messageId}:${revision}`;
+        const accountId = signedInUserIdRef.current;
+        const patch = (shopping: ShoppingCardState | undefined) =>
+            setAffordabilityById(prev => {
+                const entry = prev[messageId];
+                return entry ? { ...prev, [messageId]: { ...entry, shopping } } : prev;
+            });
+
+        patch(emptyShoppingState('loading', p.request));
+        const { requestKey: echoed, state } = await getShoppingSuggestions({
+            request: p.request,
+            affordabilityInput: p.affordabilityInput,
+            greenCeiling: p.result.greenCeiling,
+            amberCeiling: p.result.amberCeiling,
+            region: p.region,
+            requestKey,
+        });
+        const verdict = classifyShoppingReply({
+            mounted: isMountedRef.current,
+            latestRevision: shoppingRevisionRef.current[messageId],
+            revision,
+            echoedKey: echoed,
+            requestKey,
+            startedAccountId: accountId,
+            currentAccountId: signedInUserIdRef.current,
+        });
+        if (verdict === 'ignore') return;
+        if (verdict === 'fail') {
+            // Cannot be applied but the card is still on screen: never leave it loading.
+            patch(emptyShoppingState('error', p.request));
+            return;
+        }
+
+        // A switched-off feature shows nothing, not an error.
+        patch(state.status === 'disabled' ? undefined : state);
+        if (state.offers.length + state.unconfirmedDelivery.length > 0) {
+            try {
+                Analytics.productDiscoveryView({
+                    query_source: p.querySource,
+                    count: state.offers.length + state.unconfirmedDelivery.length,
+                });
+            } catch { /* best-effort */ }
+        }
+    }, []);
+
+    // The LIVE verdict card (affordability_result.v1) has its own, tap-started
+    // shopping search: state per message id, empty until the user taps
+    // "Find options". It never runs by itself (a search costs money and quota).
+    const [resultShoppingById, setResultShoppingById] = useState<Record<string, ShoppingCardState>>({});
+    // Same-frame double-tap latch: ids whose search is in flight.
+    const resultShoppingInFlightRef = useRef<Set<string>>(new Set());
+    // The server's kill switch answered 'disabled': stop offering "Find options" on the other
+    // cards for the rest of this session (the card that was tapped keeps a plain line instead).
+    const [shoppingSwitchedOff, setShoppingSwitchedOff] = useState(false);
+    // Each verdict's money figures when first shown: once they move, its ceiling is out of date.
+    const verdictMoneyRef = useRef<Record<string, string>>({});
+    // Latest connectivity for the callbacks below, which are created once.
+    const isOnlineRef = useRef(isOnline);
+    isOnlineRef.current = isOnline;
+
+    // Start (or retry) the search for one verdict card. Same stale-reply guard as
+    // runShoppingSearch: only the latest revision for the message, on a mounted
+    // screen, for the same account, may publish. Offers are scored from the
+    // server's own numbers on the card (impactFromResult), never a model.
+    const runResultShoppingSearch = useCallback(async (
+        messageId: string,
+        request: ShoppingRequestV1,
+        result: AffordabilityResultV1,
+        isRetry = false,
+    ) => {
+        if (resultShoppingInFlightRef.current.has(messageId)) return;
+        resultShoppingInFlightRef.current.add(messageId);
+        const revision = (shoppingRevisionRef.current[messageId] ?? 0) + 1;
+        shoppingRevisionRef.current[messageId] = revision;
+        const requestKey = `${messageId}:${revision}`;
+        const accountId = signedInUserIdRef.current;
+        const startedAt = Date.now();
+        const publish = (state: ShoppingCardState | undefined) =>
+            setResultShoppingById(prev => {
+                if (state) return { ...prev, [messageId]: state };
+                const { [messageId]: _dropped, ...rest } = prev;
+                return rest;
+            });
+        // Status, duration and counts only: never the query, the cap, a balance or chat text.
+        const report = (state: ShoppingCardState) => {
+            try {
+                Analytics.shoppingSearchResult({
+                    status: state.status === 'loading' ? 'error' : state.status,
+                    elapsed_ms: Date.now() - startedAt,
+                    offers: state.offers.length,
+                    unconfirmed: state.unconfirmedDelivery.length,
+                    retry: isRetry,
+                });
+            } catch { /* best-effort */ }
+        };
+
+        try {
+            // No connection: say so and spend nothing. The verdict above stays usable.
+            if (!isOnlineRef.current) {
+                const offline = emptyShoppingState('offline', request, 'shopping_search');
+                publish(offline);
+                report(offline);
+                return;
+            }
+
+            publish(emptyShoppingState('loading', request, 'shopping_search'));
+            const { requestKey: echoed, state } = await getShoppingSuggestions({
+                request,
+                impactForTotal: (total) => impactFromResult(total, result),
+                shoppingSearchOnly: true,
+                requestKey,
+            });
+            const verdict = classifyShoppingReply({
+                mounted: isMountedRef.current,
+                latestRevision: shoppingRevisionRef.current[messageId],
+                revision,
+                echoedKey: echoed,
+                requestKey,
+                startedAccountId: accountId,
+                currentAccountId: signedInUserIdRef.current,
+            });
+            if (verdict === 'ignore') return;
+            if (verdict === 'fail') {
+                // The reply cannot be applied but this message is still on screen: end the
+                // spinner with a Try again state.
+                const failed = emptyShoppingState('error', request, 'shopping_search');
+                publish(failed);
+                report(failed);
+                return;
+            }
+
+            // Switched off server-side: a plain line on this card, and no button on the others.
+            if (state.status === 'disabled') setShoppingSwitchedOff(true);
+            publish(state);
+            report(state);
+            if (state.offers.length + state.unconfirmedDelivery.length > 0) {
+                try {
+                    Analytics.productDiscoveryView({
+                        query_source: 'item_label',
+                        count: state.offers.length + state.unconfirmedDelivery.length,
+                    });
+                } catch { /* best-effort */ }
+            }
+        } finally {
+            resultShoppingInFlightRef.current.delete(messageId);
+        }
+    }, []);
 
     // Growth plan #7 — a free Solon voice call is available (free user, first 7
     // days, not yet used). Drives the celebratory banner + ungates the Phone button.
@@ -1235,6 +1433,33 @@ export default function Chat() {
     // Affordability RED → "Start a Save Plan": prefill + open the same goal sheet
     // the simulation flow uses (stays in chat — no navigation away). Target date is
     // derived from the save plan's weeks so the goal sheet shows a realistic horizon.
+    // "Refine search": drop a short, EDITABLE request into the composer. It is
+    // never sent automatically. The template is translated first, then filled
+    // (template literals never translate).
+    const handleRefineSearch = (request: ShoppingRequestV1) => {
+        const tpl = refineTemplateFor(request, (n) => formatMoneyAnyCurrency(n, request.currency));
+        setInputText(fillTokens(translateUiString(tpl.template), tpl.tokens));
+        requestAnimationFrame(() => composerRef.current?.focus());
+    };
+
+    // Opening an offer: retailer name + impact kind only (never the query or any
+    // amount), then the affiliate link when there is one, else the direct URL. Only a
+    // validated https address is ever opened, and a browser that fails to open it is
+    // swallowed: a tap must never crash the chat.
+    const handleOfferPress = (offer: ShoppingCardOffer) => {
+        const target = offerTargetUrl(offer);
+        if (!target) return;
+        try {
+            Analytics.productCardTap({
+                retailer: offer.merchant,
+                fit_tag: offer.impact.kind,
+                sponsored: false,
+            });
+            if (target === offer.affiliateUrl) Analytics.affiliateLinkClick({ retailer: offer.merchant });
+        } catch { /* best-effort */ }
+        void WebBrowser.openBrowserAsync(target).catch(() => undefined);
+    };
+
     const handleCreateSavePlan = (result: AffordabilityResult, itemLabel: string | null) => {
         let targetDate: Date | null = null;
         const weeks = result.savePlan?.weeks ?? 0;
@@ -1573,7 +1798,7 @@ export default function Chat() {
                     const income = profile?.monthly_income ?? 0;
                     const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
                     const hasEstimate = hasIncomeEstimate(profile);
-                    const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+                    const stretchHorizonDays = resolveStretchEnd(profile as any, new Date()).daysLeft;
                     // How money actually reaches this user, so Atlas stops assuming a salary.
                     const rawIncomeMode = (profile as any)?.income_mode as IncomeMode | null | undefined;
                     const incomeMode = effectiveIncomeMode(rawIncomeMode);
@@ -2151,6 +2376,7 @@ export default function Chat() {
                 }
             }
         }
+        setConversationsLoaded(true);
     }, [user, currentConversationId, persona]);
 
     // Load chat history for current conversation
@@ -2168,6 +2394,7 @@ export default function Chat() {
         if (shouldSkipAdoptionReload(currentConversationId, skipReloadConversationIdRef.current)) {
             skipReloadConversationIdRef.current = null;
             setLoading(false);
+            setThreadLoadedFor(currentConversationId);
             return;
         }
 
@@ -2215,6 +2442,7 @@ export default function Chat() {
 
         if (gen !== loadGenRef.current) return;
         setLoading(false);
+        setThreadLoadedFor(currentConversationId);
     }, [user, currentConversationId, applyClientMeta]);
 
     // B1 — fetch the next 40 older messages once the user scrolls to the top
@@ -2271,6 +2499,7 @@ export default function Chat() {
         setCurrentConversationId(null);
         setMessages([]);
         setConversations([]);
+        setConversationsLoaded(false);
         hasFetchedOpener.current = false;
         setOpenerResolved(false);
         // New persona → re-evaluate staleness fresh for that persona's chat.
@@ -2695,7 +2924,7 @@ export default function Chat() {
             });
 
             if (prep.status === 'conversation_failed') {
-                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); setInputText(userMessage); }
+                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); restoreDraft(userMessage); }
                 return;
             }
             convId = prep.convId ?? convId;
@@ -2705,7 +2934,7 @@ export default function Chat() {
                     setMessages(prev => prev.map(m =>
                         m.id === optimisticId ? { ...m, sendFailed: true } : m,
                     ));
-                    setInputText(userMessage);
+                    restoreDraft(userMessage);
                 }
                 return;
             }
@@ -2717,7 +2946,7 @@ export default function Chat() {
                 } else if (stillCurrent()) {
                     // Never saved: the message goes back in the box, not into limbo.
                     setMessages(prev => prev.filter(m => m.id !== optimisticId));
-                    setInputText(userMessage);
+                    restoreDraft(userMessage);
                 }
                 handleStoppedWait();
                 return;
@@ -3058,6 +3287,7 @@ export default function Chat() {
             // pure read, or a re-render mid-animation could flip the row
             // onto the static renderer and snap the words into place.
             revealIdsRef.current.add(savedAssistantMsg.id);
+            setReplyLanded(true);
             if (stillCurrent()) {
                 setMessages(prev => {
                     if (prev.some(m => m.id === savedAssistantMsg.id)) {
@@ -3136,11 +3366,9 @@ export default function Chat() {
                             ? undefined
                             : context!.monthlyIncome;
 
-                        const affData = (atlasResponse as any).affordability_data as {
-                            price: number | null;
-                            item_query: string | null;
-                            item_label: string | null;
-                        } | null | undefined;
+                        // parseAffordabilityData: the optional shopping fields
+                        // (price_min, price_max, …) are null on older replies.
+                        const affData = parseAffordabilityData((atlasResponse as any).affordability_data);
 
                         // Daily figures. The pool is what is LEFT today plus the
                         // WHOLE-day allowance for each day after it — never
@@ -3167,7 +3395,7 @@ export default function Chat() {
                             todaySpending: context!.todaySpending,
                         });
 
-                        const result = evaluateAffordability({
+                        const affordabilityInput: AffordabilityInput = {
                             price: affData?.price ?? null,
                             balance: context!.walletBalance,
                             safeToSpendDaily: dailyRate,
@@ -3184,7 +3412,13 @@ export default function Chat() {
                             payFrequency,
                             nextPaydayISO,
                             currency: context!.currencyCode,
-                        });
+                        };
+                        const result = evaluateAffordability(affordabilityInput);
+                        // The engine reports no allowance AT ALL (inputs failed to
+                        // load): the card still renders, but no offer is ever scored
+                        // against guessed figures — impact stays 'unknown'.
+                        const financesUnknown = context!.cycleBudget == null && context!.limitingConstraint == null;
+                        const shoppingInput: AffordabilityInput | null = financesUnknown ? null : affordabilityInput;
 
                         Analytics.affordabilityCheck({
                             verdict: result.verdict,
@@ -3206,69 +3440,62 @@ export default function Chat() {
                             result.verdict === 'red' ||
                             result.price == null;
 
-                        // Publish the card FIRST, with the product section
-                        // marked in-flight. Previously the card was only
-                        // written once discovery had settled, so a slow or
-                        // failed fetch was indistinguishable from one that
-                        // never ran — the bare-card bug.
+                        // Which fallback named the item; the query itself (AI text
+                        // from the chat) never goes to analytics.
+                        const querySource = affData?.item_query
+                            ? 'item_query'
+                            : affData?.item_label ? 'item_label' : 'default';
+
+                        // What to search for, with the user's range and the suggested
+                        // cap kept apart (lib/shoppingIntent.ts). A skip (nothing
+                        // named, or no spending capacity) means no shopping section.
+                        const intent = shouldFetchProducts
+                            ? buildShoppingRequest({
+                                atlas: affData,
+                                currencyCode: context!.currencyCode,
+                                region: context!.region,
+                                affordabilityInput: shoppingInput,
+                                result: shoppingInput ? result : null,
+                            })
+                            : null;
+                        // With shoppingSearchV1 on, search is tap-only (runShoppingSearch does
+                        // nothing), so this old card must not publish a loading state it can't end.
+                        const request = intent?.kind === 'search' && !FEATURE_FLAGS.shoppingSearchV1 ? intent.request : null;
+
+                        // Publish the card FIRST, with the shopping section marked
+                        // in-flight, so a slow or failed search is visible rather than
+                        // indistinguishable from one that never ran.
                         setAffordabilityById(prev => ({
                             ...prev,
                             [savedAssistantMsg.id]: {
                                 result,
-                                products: [],
-                                sponsored: [],
-                                disclosure: '',
                                 itemLabel: affData?.item_label ?? null,
-                                productsLoading: shouldFetchProducts,
-                                productsFailed: false,
+                                shopping: request
+                                    ? emptyShoppingState('loading', request)
+                                    : intent?.kind === 'skip' && intent.reason === 'unsupported_market'
+                                        ? emptyShoppingState('unsupported_market', null)
+                                        : undefined,
+                                affordabilityInput: shoppingInput,
+                                shoppingRequest: request,
+                                querySource,
+                                region: context!.region,
                             },
                         }));
 
-                        if (shouldFetchProducts) {
-                            const query = affData?.item_query || affData?.item_label || 'gift';
-                            // Which fallback produced the query; the query itself
-                            // (AI text from the chat) never goes to analytics.
-                            const querySource = affData?.item_query
-                                ? 'item_query'
-                                : affData?.item_label ? 'item_label' : 'default';
-                            // Never throws — reports failure via `failed`.
-                            const sug = await getProductSuggestions(
-                                {
-                                    query,
-                                    greenCeiling: result.greenCeiling,
-                                    amberCeiling: result.amberCeiling,
-                                    currencyCode: context!.currencyCode,
-                                    region: context!.region,
-                                },
-                                { isFreeTier: !isPro },
-                            );
-                            if (sug.products.length > 0) {
-                                Analytics.productDiscoveryView({ query_source: querySource, count: sug.products.length });
-                            }
-                            setAffordabilityById(prev => {
-                                const entry = prev[savedAssistantMsg.id];
-                                if (!entry) return prev;
-                                return {
-                                    ...prev,
-                                    [savedAssistantMsg.id]: {
-                                        ...entry,
-                                        products: sug.products,
-                                        sponsored: sug.sponsored,
-                                        disclosure: sug.disclosure,
-                                        productsLoading: false,
-                                        // An empty list is a failure the user
-                                        // can see, not a silent no-op.
-                                        productsFailed:
-                                            sug.failed
-                                            || (sug.products.length === 0 && sug.sponsored.length === 0),
-                                    },
-                                };
+                        if (request) {
+                            // Never throws — failures arrive as card states.
+                            await runShoppingSearch(savedAssistantMsg.id, {
+                                request,
+                                affordabilityInput: shoppingInput,
+                                result,
+                                region: context!.region,
+                                querySource,
                             });
                         }
                     } catch (e) {
                         // Non-fatal — the message still renders as a plain
                         // text_reply bubble — but no longer silent: if a card
-                        // is already on screen, its product section says so.
+                        // is already on screen, its shopping section says so.
                         if (__DEV__) console.warn('[affordability] card/product flow failed', e);
                         setAffordabilityById(prev => {
                             const entry = prev[savedAssistantMsg.id];
@@ -3277,8 +3504,9 @@ export default function Chat() {
                                 ...prev,
                                 [savedAssistantMsg.id]: {
                                     ...entry,
-                                    productsLoading: false,
-                                    productsFailed: true,
+                                    shopping: entry.shoppingRequest
+                                        ? emptyShoppingState('error', entry.shoppingRequest)
+                                        : entry.shopping,
                                 },
                             };
                         });
@@ -3356,6 +3584,9 @@ export default function Chat() {
             if (activeRequestRef.current === requestController) activeRequestRef.current = null;
             setCancellableRequest(current => (current === requestController ? null : current));
             setSending(false);
+            // Here, not at the start of a send: check-ins and Find Money set `sending` too,
+            // and a reply left marked as landed would hide their thinking bubble.
+            setReplyLanded(false);
             isSendingRef.current = false; bumpIdle();
             if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
         }
@@ -4400,11 +4631,23 @@ export default function Chat() {
     // shows the list directly. Later in a thread the same list sits behind a
     // quiet "Suggested questions" disclosure (R6), so users never have to
     // start a new chat just to see the questions again.
-    const showStarters = !queuedAsk && messages.length <= 1 && !sending && !inputText.trim();
-    const showSuggestionsToggle = !queuedAsk && messages.length > 1 && !sending && !inputText.trim();
+    const threadPending = !conversationsLoaded || threadLoadedFor !== currentConversationId;
+    const showStarters = !queuedAsk && messages.length <= 1 && !sending && !threadPending;
+    const showSuggestionsToggle = !queuedAsk && messages.length > 1;
+    // These sit at the foot of the inverted thread, so taking one away moves every
+    // message on screen: the first letter typed dropped the thread, a send moved it
+    // again and the reply a third time. While typing or waiting they keep their place,
+    // unseen and untappable.
+    const suggestionsAtRest = !sending && !inputText.trim();
     useEffect(() => { setSuggestionsOpen(false); }, [currentConversationId, persona]);
     useEffect(() => { if (sending || queuedAsk || inputText.trim()) setSuggestionsOpen(false); }, [sending, queuedAsk, inputText]);
-    const suggestionsExpanded = showSuggestionsToggle && suggestionsOpen;
+    const suggestionsExpanded = showSuggestionsToggle && suggestionsAtRest && suggestionsOpen;
+    const suggestionsSlotHidden = suggestionsAtRest ? undefined : ({
+        style: styles.suggestionsAway,
+        pointerEvents: 'none',
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+    } as const);
 
     // tap -> first visible feedback (the queued bubble, or the prefilled
     // composer). Ids and milliseconds only, never text. Marks older than 2 s
@@ -4813,8 +5056,8 @@ export default function Chat() {
                             setInputText(item.content);
                         }}
                     >
-                        <View style={[styles.bubble, styles.userBubble, { borderColor: ERROR_BORDER, borderWidth: 1 }]}>
-                            <Text style={styles.userText} translate={false}>{item.content}</Text>
+                        <View style={[styles.bubble, styles.userBubble, isWhiteTheme() && WHITE_OWN_BUBBLE, { borderColor: ERROR_BORDER, borderWidth: 1 }]}>
+                            <Text style={[styles.userText, isWhiteTheme() && { color: WHITE_INK }]} translate={false}>{item.content}</Text>
                             <Text style={{ color: ERROR_TEXT, fontSize: 11, marginTop: 4 }}>
                                 {translateUiString('Tap to retry')}
                             </Text>
@@ -4824,8 +5067,8 @@ export default function Chat() {
             }
             return (
                 <View style={[styles.bubbleWrapper, wrapSpacing, styles.userWrapper]}>
-                    <View style={[styles.bubble, styles.userBubble, tail]}>
-                        <Text style={styles.userText} translate={false}>{item.content}</Text>
+                    <View style={[styles.bubble, styles.userBubble, isWhiteTheme() && WHITE_OWN_BUBBLE, tail]}>
+                        <Text style={[styles.userText, isWhiteTheme() && { color: WHITE_INK }]} translate={false}>{item.content}</Text>
                     </View>
                 </View>
             );
@@ -4914,22 +5157,18 @@ export default function Chat() {
                         result={affEntry.result}
                         currencySymbol={context?.currencySymbol ?? '£'}
                         itemLabel={affEntry.itemLabel}
-                        products={affEntry.products}
-                        sponsored={affEntry.sponsored}
-                        disclosure={affEntry.disclosure}
-                        productsLoading={affEntry.productsLoading}
-                        productsFailed={affEntry.productsFailed}
-                        onProductPress={(p) => {
-                            try {
-                                Analytics.productCardTap({
-                                    retailer: p.retailer,
-                                    fit_tag: p.fitTag,
-                                    sponsored: !!p.sponsored,
-                                });
-                                Analytics.affiliateLinkClick({ retailer: p.retailer });
-                            } catch { /* best-effort */ }
-                            void WebBrowser.openBrowserAsync(p.url);
-                        }}
+                        shopping={affEntry.shopping}
+                        onOfferPress={handleOfferPress}
+                        onRefineSearch={affEntry.shoppingRequest ? () => handleRefineSearch(affEntry.shoppingRequest!) : undefined}
+                        onRetrySearch={affEntry.shoppingRequest ? () => {
+                            void runShoppingSearch(item.id, {
+                                request: affEntry.shoppingRequest!,
+                                affordabilityInput: affEntry.affordabilityInput,
+                                result: affEntry.result,
+                                region: affEntry.region,
+                                querySource: affEntry.querySource,
+                            });
+                        } : undefined}
                         onSavePlanPress={(r) => {
                             try {
                                 Analytics.savePlanCreated({
@@ -5068,15 +5307,47 @@ export default function Chat() {
                     and carried as data (affordability_result). The prose above
                     says the same verdict, so a malformed payload just means no
                     card. Log is offered only on replies from this session. */}
-                {persona === 'atlas' && affordabilityResult && (
-                    <AffordabilityResultCard
-                        result={affordabilityResult}
-                        userId={user?.id}
-                        messageRef={item.id}
-                        canLog={item.structured != null}
-                        onLogged={() => { void fetchContext(); }}
-                    />
-                )}
+                {persona === 'atlas' && affordabilityResult && (() => {
+                    // "Find options": only with the flag on and a request the pilot rules allow
+                    // (named one-off, GBP wallet + UK country, a positive ceiling). The country is
+                    // the profile's chosen one, so a GBP wallet set to Nigeria never sees it. The
+                    // search starts on tap only. After the server reports the feature switched off
+                    // the button goes away for the session (the tapped card keeps its plain line).
+                    // Same live condition as Log: a reloaded card keeps the money it was
+                    // built with (a ceiling from days ago), so it never offers a search.
+                    const isLiveVerdict = item.structured != null;
+                    const findRequest = FEATURE_FLAGS.shoppingSearchV1 && isLiveVerdict
+                        ? shoppingRequestFromResult(affordabilityResult, {
+                            country: pilotCountryFor(context?.region, affordabilityResult.currency),
+                        })
+                        : null;
+                    const findShopping = findRequest ? resultShoppingById[item.id] : undefined;
+                    const canFind = !!findRequest && (!shoppingSwitchedOff || !!findShopping);
+                    return (
+                        <AffordabilityResultCard
+                            result={affordabilityResult}
+                            userId={user?.id}
+                            messageRef={item.id}
+                            canLog={isLiveVerdict}
+                            onLogged={() => { void fetchContext(); }}
+                            moneyChanged={verdictMoneyChanged(verdictMoneyRef.current, item.id, moneyStampOf(context))}
+                            onFindOptions={canFind && findRequest
+                                ? () => { void runResultShoppingSearch(item.id, findRequest, affordabilityResult); }
+                                : undefined}
+                            shopping={findShopping}
+                            onOfferPress={handleOfferPress}
+                            onRefineSearch={findRequest ? () => handleRefineSearch(findShopping?.request ?? findRequest) : undefined}
+                            // Same verdict, new limit or item: no new chat turn.
+                            originalSearch={findRequest}
+                            onAdjustSearch={findRequest
+                                ? (next) => { void runResultShoppingSearch(item.id, next, affordabilityResult, true); }
+                                : undefined}
+                            onRetrySearch={findRequest
+                                ? () => { void runResultShoppingSearch(item.id, findShopping?.request ?? findRequest, affordabilityResult, true); }
+                                : undefined}
+                        />
+                    );
+                })()}
 
                 {/* Atlas Nearby — renders EXCLUSIVELY from places_data, never
                     from text_reply. Sits below the text bubble, same as every
@@ -5172,14 +5443,6 @@ export default function Chat() {
         );
     };
 
-    if (loading && !currentConversationId) {
-        return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#10B981" />
-            </View>
-        );
-    }
-
     // Free user out of daily Atlas messages → composer locked. An armed
     // check-in interview is the one exception: that answer never reaches the
     // chat quota, so the lock would only stop the user replying to Atlas.
@@ -5196,13 +5459,16 @@ export default function Chat() {
         cancelledRequestConversationId,
         currentConversationId,
     });
+    const stoppedNotice = showStoppedNotice ? (
+        <Text style={styles.stopWaitingNotice} accessibilityLiveRegion="polite" testID="atlas-stop-waiting-notice">
+            {translateUiString('Stopped. You can ask again.')}
+        </Text>
+    ) : null;
+    // The quota panel's version. In the composer, stopping is the send button's job
+    // (below): a row that came and went above the field moved the thread twice a send.
     const stopWaitingControls = (
         <>
-            {showStoppedNotice && (
-                <Text style={styles.stopWaitingNotice} accessibilityLiveRegion="polite" testID="atlas-stop-waiting-notice">
-                    {translateUiString('Stopped. You can ask again.')}
-                </Text>
-            )}
+            {stoppedNotice}
             {showStopWaiting && cancellableRequest && (
                 <Pressable
                     style={styles.stopWaitingButton}
@@ -5413,6 +5679,8 @@ export default function Chat() {
                 showsVerticalScrollIndicator={false}
                 inverted
                 keyboardShouldPersistTaps="handled"
+                // A send keeps the keyboard up, so a swipe down the thread puts it away.
+                keyboardDismissMode="on-drag"
                 removeClippedSubviews
                 initialNumToRender={12}
                 maxToRenderPerBatch={8}
@@ -5439,7 +5707,7 @@ export default function Chat() {
                     // A4 — hold off on the persona-intro card until we know a
                     // fresh conversation's opener message isn't about to land;
                     // otherwise the intro flashes for one frame first.
-                    !sending && openerResolved ? (
+                    !sending && openerResolved && !threadPending ? (
                         <View style={styles.emptyState}>
                             <Text style={styles.emptyTitle}>{personaMeta.name}</Text>
                             <Text style={styles.emptySubtitle}>
@@ -5449,11 +5717,27 @@ export default function Chat() {
                     ) : null
                 }
                 ListHeaderComponent={
-                    showStarters ? (
-                        <View style={styles.starterList} testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}>
-                            {starterRows.map((row, i) => renderStarterRow(row, i))}
+                    <>
+                    {sending && !replyLanded ? (
+                        <View style={styles.typingIndicator} testID="assistant-typing-indicator">
+                            {/* The waiting state is the reply bubble at its smallest: same
+                                surface, same hairline, same bottom-left tail. It used to be a
+                                pill with a top-left tail sitting beside loose text — two
+                                objects, pointing the wrong way, where the answer will be one. */}
+                            <View style={styles.thinkingBubble}>
+                                <AiThinkingDots persona={persona} tint={SOLO_THINKING_TINT} bare />
+                                <ThinkingLabel labels={personaMeta.thinkingLabels} />
+                            </View>
+                        </View>
+                    ) : null}
+                    {showStarters ? (
+                        <View {...suggestionsSlotHidden}>
+                            <View style={styles.starterList} testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}>
+                                {starterRows.map((row, i) => renderStarterRow(row, i))}
+                            </View>
                         </View>
                     ) : showSuggestionsToggle ? (
+                        <View {...suggestionsSlotHidden}>
                         <View style={styles.suggestionsWrap}>
                             <Pressable
                                 ph-label="atlas.suggested-questions-toggle"
@@ -5478,18 +5762,9 @@ export default function Chat() {
                                 </View>
                             ) : null}
                         </View>
-                    ) : sending ? (
-                        <View style={styles.typingIndicator} testID="assistant-typing-indicator">
-                            {/* The waiting state is the reply bubble at its smallest: same
-                                surface, same hairline, same bottom-left tail. It used to be a
-                                pill with a top-left tail sitting beside loose text — two
-                                objects, pointing the wrong way, where the answer will be one. */}
-                            <View style={styles.thinkingBubble}>
-                                <AiThinkingDots persona={persona} tint={SOLO_THINKING_TINT} bare />
-                                <ThinkingLabel labels={personaMeta.thinkingLabels} />
-                            </View>
                         </View>
-                    ) : null
+                    ) : null}
+                    </>
                 }
             />
 
@@ -5611,7 +5886,7 @@ export default function Chat() {
                 <MemoryFocusChip fact={focusMemory.fact} onClear={clearFocusMemory} />
             ) : null}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
-            {stopWaitingControls}
+            {stoppedNotice}
             <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
                     live-location on/off; free users see a locked pin that opens
@@ -5663,7 +5938,10 @@ export default function Chat() {
                     multiline
                     maxLength={500}
                     textAlignVertical="center"
-                    editable={!sending && !!context}
+                    // Not off while sending: a field that stops being editable loses focus, and
+                    // the keyboard dropping on every send moved the whole screen. The send
+                    // button is what's blocked, so the next message can be typed meanwhile.
+                    editable={!!context}
                     accessible={true}
                     accessibilityLabel={translateUiString(persona === 'solon' ? 'Type a message to Solon' : 'Type a message to Atlas')}
                     onFocus={async () => {
@@ -5685,7 +5963,19 @@ export default function Chat() {
                     }}
                 />
                 <View style={styles.composerAction}>
-                    {!inputText.trim() && !sending ? (
+                    {showStopWaiting && cancellableRequest ? (
+                        <Pressable
+                            style={styles.sendButton}
+                            hitSlop={8}
+                            onPress={() => cancellableRequest.abort()}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Stop waiting')}
+                            accessibilityHint={translateUiString('Stop waiting for this reply')}
+                            testID="atlas-stop-waiting-send"
+                        >
+                            <Square size={13} color={accentTok.onAccent} fill={accentTok.onAccent} strokeWidth={2.5} />
+                        </Pressable>
+                    ) : !inputText.trim() && !sending ? (
                         <VoiceInputButton
                             ph-label="atlas.voice-input"
                             onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
@@ -5705,7 +5995,7 @@ export default function Chat() {
                             {sending ? (
                                 <ActivityIndicator size="small" color={accentTok.onAccent} />
                             ) : (
-                                <ArrowUp size={18} color={accentTok.onAccent} strokeWidth={2.5} />
+                                <ArrowUp size={18} color={isWhiteTheme() && (!inputText.trim() || sending || nearbyRequesting || !context) ? WHITE_FAINT : accentTok.onAccent} strokeWidth={2.5} />
                             )}
                         </Pressable>
                     )}
@@ -6529,6 +6819,9 @@ const styles = StyleSheet.create({
     sendButtonDisabled: {
         backgroundColor: surface.track,
         opacity: 0.5,
+    },
+    suggestionsAway: {
+        opacity: 0,
     },
 
     // Out of free chats — the composer's place, docked to the bottom.

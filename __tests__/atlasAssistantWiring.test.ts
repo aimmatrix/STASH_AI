@@ -87,7 +87,9 @@ describe('assistant screen: context, starters, handoffs, navigation', () => {
         expect(src).toContain('testID="suggested-questions-list"');
         expect(src).toContain('accessibilityState={{ expanded: suggestionsExpanded }}');
         expect(src).toContain("'Shows questions you can ask Atlas'");
-        expect(src).toContain('messages.length > 1 && !sending');
+        expect(src).toContain('const showSuggestionsToggle = !queuedAsk && messages.length > 1;');
+        // Typing or waiting hides it in place: taking it away moved the whole thread.
+        expect(src).toContain('const suggestionsAtRest = !sending && !inputText.trim();');
     });
 
     it('handoff params are decoded after context, armed once, and cleared', () => {

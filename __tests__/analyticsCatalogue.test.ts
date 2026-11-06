@@ -108,6 +108,7 @@ function requiredSample(event: string): Record<string, unknown> {
 const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     expense_journey_started: {
         journey_id: 'R local_id',
+        catchup_id: 'O local_id',
         surface: 'R enum',
         entry_point: 'R enum',
         start_kind: 'R enum',
@@ -146,6 +147,7 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     },
     expense_save_result: {
         journey_id: 'R local_id',
+        catchup_id: 'O local_id',
         attempt_index: 'R int 1-20',
         save_try: 'R int 1-50',
         surface: 'R enum',
@@ -165,6 +167,7 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     },
     expense_journey_ended: {
         journey_id: 'R local_id',
+        catchup_id: 'O local_id',
         surface: 'R enum',
         surfaces_path: 'R code 100',
         entry_point: 'R enum',
@@ -286,6 +289,10 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     // "How did you hear about Stash?" at the account step or on the first-use card (self-reported).
     acquisition_source_answered: { source: 'R enum', placement: 'O enum' },
     // Purchase funnel (lib/purchaseFunnel.ts, 2 Nov 2026): no price, currency or receipt.
+    goal_plan_proposal: { outcome: 'R enum' },
+    goal_reminder_toggled: { on: 'R bool', is_new_plan: 'R bool' },
+    goal_reminder_opened: { outcome: 'R enum', is_shared: 'R bool' },
+    goal_saving_not_recorded: { status: 'R enum', cause: 'R enum' },
     paywall_plan_selected: { surface: 'R enum', trigger: 'O code 48', offering: 'O code 48', arm: 'O code 48', plan: 'O enum', product_id: 'O code 100', has_trial: 'O bool', paid_intro: 'O bool' },
     purchase_started: { surface: 'R enum', trigger: 'O code 48', offering: 'O code 48', arm: 'O code 48', plan: 'O enum', product_id: 'O code 100', has_trial: 'O bool', paid_intro: 'O bool' },
     purchase_cancelled: { surface: 'R enum', trigger: 'O code 48', offering: 'O code 48', arm: 'O code 48', plan: 'O enum', product_id: 'O code 100', has_trial: 'O bool', paid_intro: 'O bool' },
@@ -321,6 +328,17 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     first_value_reached: { path: 'R enum', phase: 'R enum', minutes_since_access_start: 'O int 0-20160' },
     meaningful_return: { action: 'R enum', phase: 'R enum', days_since_start: 'O int 0-400' },
     finding_event: { finding_kind: 'O code 40', state: 'R enum', action_kind: 'O code 40' },
+    // Catch-up engagement (docs/metrics/catch-up/EVENTS.md): enums, bands and client uuids only.
+    catchup_shown: { catchup_id: 'R local_id', surface: 'R enum', first_use: 'R bool', cadence: 'R enum', net: 'R enum', has_draft: 'O bool' },
+    catchup_method_selected: { catchup_id: 'R local_id', catchup_method: 'R enum', first_use: 'R bool', surface: 'O enum', switched: 'O bool' },
+    catchup_completed: { catchup_id: 'R local_id', operation_id: 'R local_id', kind: 'R enum', catchup_method: 'R enum', persistence: 'R enum', first_completion: 'R bool', cadence: 'R enum', net: 'R enum', items_saved_band: 'O enum', log_delay: 'O enum', elapsed_ms: 'O int 0-1800000', journey_id: 'O local_id' },
+    catchup_synced: { operation_id: 'R local_id', kind: 'R enum', catchup_id: 'O local_id', queue_age: 'O enum' },
+    catchup_undone: { operation_id: 'R local_id', kind: 'R enum', persistence: 'R enum', catchup_id: 'O local_id' },
+    catchup_summary_viewed: { after_completion: 'R bool', catchup_id: 'O local_id', first_completion: 'O bool' },
+    catchup_reminder_scheduled: { cadence: 'R enum', outcome: 'R enum', source: 'R enum', previous_cadence: 'O enum', first_offer: 'O bool' },
+    catchup_reminder_response: { cadence: 'R enum', response: 'R enum' },
+    // Budget product search: status, duration and counts only; never the product, cap, balance or chat text.
+    shopping_search_result: { status: 'R enum', elapsed_ms: 'R int 0-1800000', offers: 'R int 0-4', unconfirmed: 'R int 0-2', retry: 'O bool' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -393,7 +411,7 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'purchase_succeeded.environment': ['sandbox', 'production'],
     'restore_started.surface': ['paywall', 'customer_center', 'upgrade', 'access'],
     'stash_points_earned.reason': ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget', 'pro_daily', 'daily_goal', 'weekly_goal'],
-    'stash_tab_opened.tab': ['today', 'wear', 'colour', 'face', 'light'],
+    'stash_tab_opened.tab': ['today', 'wear', 'colour', 'face', 'light', 'earn', 'gym', 'about'],
     'stash_tapped.part': ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'],
     'stash_gym.workout': ['weights', 'bench', 'pilates', 'treadmill', 'star_jumps'],
 };
@@ -407,7 +425,7 @@ function describeProp(p: PropSpec): string {
 }
 
 describe('(a) catalogue integrity', () => {
-    it('is schema 2 with exactly the 25 events of final_design.md §A.2/§A.3/§A.3b', () => {
+    it('is schema 2 with exactly the events of final_design.md §A.2/§A.3/§A.3b plus the access pilot and catch-up events', () => {
         expect(ANALYTICS_SCHEMA).toBe(2);
         expect(NAMES).toEqual([
             'expense_journey_started',
@@ -425,6 +443,10 @@ describe('(a) catalogue integrity', () => {
             'feedback_prompt_answered',
             'feedback_prompt_dismissed',
             'acquisition_source_answered',
+            'goal_plan_proposal',
+            'goal_reminder_toggled',
+            'goal_reminder_opened',
+            'goal_saving_not_recorded',
             'paywall_plan_selected',
             'purchase_started',
             'purchase_cancelled',
@@ -458,6 +480,15 @@ describe('(a) catalogue integrity', () => {
             'first_value_reached',
             'meaningful_return',
             'finding_event',
+            'catchup_shown',
+            'catchup_method_selected',
+            'catchup_completed',
+            'catchup_synced',
+            'catchup_undone',
+            'catchup_summary_viewed',
+            'catchup_reminder_scheduled',
+            'catchup_reminder_response',
+            'shopping_search_result',
         ]);
         expect(new Set(NAMES).size).toBe(NAMES.length);
     });

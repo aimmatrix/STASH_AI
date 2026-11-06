@@ -8,8 +8,9 @@
 //
 // Logic:
 //   1. Fetch enabled payday_sweep rules joined to profiles + push tokens.
-//   2. Payday-today gate: fire only when profiles.next_payday::date = current UTC date.
-//      Skip users where next_payday is null.
+//   2. Payday-today gate (_shared/paydayGate.ts): fire only on the user's payday.
+//      IRREGULAR earners are skipped outright: their next_payday is an expected
+//      date, not received money.
 //   3. Dedupe: skip if last_run_at is within last 25 days.
 //      On fire: claim-first — UPDATE last_run_at BEFORE the stash.
 //   4. Amount: fixed → sweep_amount; topup_to → max(0, sweep_amount - pot.amount_locked).
@@ -20,6 +21,7 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { sendPushAndReconcile } from '../_shared/expoPush.ts';
+import { cadenceStepDaysFor, isPaydayToday } from '../_shared/paydayGate.ts';
 
 // ─── Helpers (verbatim from lifecycle-push/index.ts) ─────────────────────────
 
@@ -223,47 +225,12 @@ async function runPaydayJob(serviceClient: SupabaseClient): Promise<RunSummary> 
     for (const rule of ruleList) {
         const profile = profileMap.get(rule.user_id);
 
-        // Payday-today gate.
-        //
-        // Weekly / bi-weekly: cadence-modulo from the next_payday anchor —
-        // today is a payday when whole 7/14-day steps separate it from the
-        // anchor. This works even when the stored date is stale, because the
-        // cadence is preserved mod 7/14 (mirrors utils/payCycle.ts roll-forward).
-        //
-        // Monthly (and everything else): primary signal = pay_day
-        // (day-of-month, stable config); next_payday is often stale so it's
-        // only a secondary signal. Working-days-only shifts are approximated
-        // to the configured day.
-        const freqNorm = (profile?.pay_frequency ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-        const cadenceStepDays = freqNorm === 'weekly' ? 7
-            : (freqNorm === 'biweekly' || freqNorm === 'bi_weekly') ? 14
-            : null;
-
-        let isPaydayToday: boolean;
-        if (cadenceStepDays && profile?.next_payday) {
-            const anchorMs = Date.parse(`${profile.next_payday.slice(0, 10)}T00:00:00Z`);
-            const todayMs = Date.parse(`${todayUtc}T00:00:00Z`);
-            const daysFromAnchor = Math.round((todayMs - anchorMs) / 86_400_000);
-            // % is exact for negative multiples too (-7 % 7 === -0), so a
-            // future-dated anchor gates correctly as well.
-            isPaydayToday = Number.isFinite(daysFromAnchor) && daysFromAnchor % cadenceStepDays === 0;
-        } else {
-            const todayDate = new Date(`${todayUtc}T00:00:00Z`);
-            const todayDom = todayDate.getUTCDate();
-            // Clamp pay_day to the month's length so pay_day 29/30/31 still
-            // fires on the last day of short months (Feb, 30-day months)
-            // instead of silently skipping that cycle.
-            const daysInMonth = new Date(Date.UTC(
-                todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, 0,
-            )).getUTCDate();
-            const paydayDom = typeof profile?.pay_day === 'number'
-                ? Math.min(profile.pay_day, daysInMonth)
-                : null;
-            const domIsToday = paydayDom != null && paydayDom === todayDom;
-            const nextPaydayIsToday = !!profile?.next_payday && profile.next_payday.slice(0, 10) === todayUtc;
-            isPaydayToday = domIsToday || nextPaydayIsToday;
-        }
-        if (!isPaydayToday) {
+        // Payday-today gate (pure, tested: _shared/paydayGate.ts). Irregular earners
+        // are never paid today: their next_payday is an expected date (their stretch),
+        // not received money, so nothing is swept on it.
+        const cadenceStepDays = cadenceStepDaysFor(profile?.pay_frequency);
+        const paidToday = isPaydayToday(profile, todayUtc);
+        if (!paidToday) {
             summary.skipped += 1;
             continue;
         }

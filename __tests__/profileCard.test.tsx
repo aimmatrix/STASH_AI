@@ -52,6 +52,11 @@ jest.mock('../lib/analyticsContext', () => ({}));
 jest.mock('../lib/analyticsPolicy', () => ({}));
 jest.mock('../lib/offlineQueue', () => ({}));
 jest.mock('../lib/safeSignOut', () => ({}));
+// The figures this screen last showed: payday rows stay out until they are known.
+jest.mock('../lib/tileCache', () => ({
+    peekCachedTile: () => ({ data: { region: '', currencyCode: '', currencySymbol: '$', incomeHourly: false, incomeAmount: null, nextPayday: null } }),
+    setCachedTile: jest.fn(),
+}));
 
 
 jest.mock('../hooks/useWideLayout', () => ({ WIDE_MIN_WIDTH: 700, useWideLayout: () => mockWide }));

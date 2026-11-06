@@ -1,4 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
+import { WHITE_GOAL_DOT } from '../../lib/theme/themeColors';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { accent, border, surface, text as textToken, mark as markToken } from '../../constants/designTokens';
@@ -133,7 +135,7 @@ export default function MonthGrid({
                                             styles.dot,
                                             kind === 'intended'
                                                 ? styles.dotIntended
-                                                : { backgroundColor: markToken[kind as keyof typeof markToken] },
+                                                : { backgroundColor: isWhiteTheme() && kind === 'goal' ? WHITE_GOAL_DOT : markToken[kind as keyof typeof markToken] },
                                         ]}
                                     />
                                 ))}

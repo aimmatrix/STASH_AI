@@ -5,18 +5,19 @@ import '../lib/i18n/alertTranslator';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold, Inter_900Black, useFonts } from '@expo-google-fonts/inter';
 import { JetBrainsMono_500Medium, JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono';
-import { DarkTheme, ThemeProvider } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
 import { Stack, router, useGlobalSearchParams, usePathname, type Href } from 'expo-router';
 import { isSolonCallMounted } from '@/lib/solonCallRoute';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Image, Linking, Platform, View } from 'react-native';
 import { UsernamePromptHost } from '../components/UsernamePromptHost';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
+import { GOAL_SAVING_REMINDER_TYPE, goalSavingReminderPath, goalSavingReminderRoute } from '../lib/goalPlanReminders';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { PENDING_SPLIT_INVITE_KEY } from './join-split/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
@@ -41,12 +42,14 @@ import {
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { LaunchTakeovers } from '../components/UsernameGateHost';
 import { PendingReferralRedemptionHost } from '../components/referral/PendingReferralRedemptionHost';
+import { useAppTheme, useAppThemeReady } from '../lib/theme/appTheme';
 import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
 import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
 import { FeedbackPromptHost } from '../components/FeedbackPromptCard';
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
+import { CatchUpHomeController } from '../components/catchUp/CatchUpHomeController';
 import { PlanDaySheet } from '../components/PlanDaySheet';
 import { ComebackSheet } from '../components/ComebackSheet';
 import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
@@ -105,6 +108,10 @@ import {
   type ResponseHandler,
   type TapDeps,
 } from '../lib/notificationTap';
+import { isCatchUpPilotEnabled } from '../lib/featureFlags';
+import { useCatchUpReminderSync } from '../hooks/useCatchUpReminderSync';
+import { CATCHUP_FALLBACK_URL, catchUpRouteTarget } from '../lib/catchUpDeepLink';
+import { trackCatchUpReminderTap } from '../lib/catchUpTelemetry';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 import { friendsRoute } from '../lib/friendsTracking';
@@ -197,6 +204,9 @@ type NotificationData =
   | { type: 'promo_expiry'; phase: 't3' | 't1' }
   | { type: 'personality_drift'; drift_id: string; aspect: string }
   | { type: 'atlas_checkin'; checkin_id: string; target?: string }
+  // Bundled "time to record your savings" push from goal-saving-reminders. goalIds is a
+  // hint only (lib/goalPlanReminders decides: one id opens that goal, several open the list).
+  | { type: 'goal_saving_reminder'; goalIds?: string[]; periodKey?: string }
   // Family was retired on 28 Oct 2026. Pushes still queued by the server
   // functions (until they are deleted) open Home instead of a dead route.
   | { type: 'family_monitor' | 'family_link' | 'family_chore'; link_id?: string; chore_id?: string; event?: string };
@@ -425,6 +435,17 @@ function handleTypedNotificationTap(data: unknown): Promise<string> | void {
     void openStoreListing();
     return;
   }
+  if (data.type === GOAL_SAVING_REMINDER_TYPE) {
+    // One goal due: open it with record=1 (its review sheet). Several, or a stale
+    // payload: the goals list. A tap only opens a screen and never records money.
+    const route = goalSavingReminderRoute(data);
+    try {
+      router.push(route as Href);
+    } catch {
+      try { Linking.openURL(`stashai://${goalSavingReminderPath(route)}`).catch(() => {}); } catch {}
+    }
+    return;
+  }
   if (data.type === 'goal_chat_message' && typeof (data as { goal_id?: unknown }).goal_id === 'string') {
     const goalId = (data as { goal_id: string }).goal_id;
     try {
@@ -520,6 +541,25 @@ async function openLogEntry(): Promise<'check_in'> {
   return 'check_in';
 }
 
+/**
+ * The catch-up pilot reminder (`action: 'catch_up'`, lib/catchUpReminder.ts):
+ * Home with `?catchUp=1`, which the Home journey reads to open the catch-up sheet
+ * (docs/implementation/catch-up/REMINDERS.md). With the pilot flag off at tap time
+ * (a pilot payload delivered, then the flag withdrawn) it falls back to the
+ * balance check-in, so the tap always lands somewhere safe. Never a paywall.
+ */
+async function openCatchUpEntry(info?: { cadence?: unknown }): Promise<string> {
+  if (!isCatchUpPilotEnabled()) return openLogEntry();
+  // `catchup_reminder_response` (tapped). The tap handler runs this once per tap, cold start included.
+  trackCatchUpReminderTap(info?.cadence);
+  try {
+    router.navigate(catchUpRouteTarget() as unknown as Href);
+  } catch {
+    try { Linking.openURL(CATCHUP_FALLBACK_URL).catch(() => {}); } catch { /* noop */ }
+  }
+  return 'catch_up';
+}
+
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 // Wrapped: native bridge can throw during new-arch cold-start on iOS 26 before
 // the JS runtime is fully ready, which crashed build 1.0.0(1) on iPad.
@@ -606,12 +646,19 @@ export function VaultGatedEntryModals({
           open from the Why-this-number sheet, the hero, Atlas and the toast alike. */}
       <PlanDaySheet suspended={!unlocked} />
       <ComebackSheet suspended={!unlocked} />
+      {/* Catch-up check-ins (catchUpPilot): one reader for Home's row/sheet/freshness line, and the recorder of
+          saves from any entry point. Renders nothing with the flag off. */}
+      <CatchUpHomeController />
     </>
   );
 }
 
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const { isLoading, user, hasCompletedOnboarding } = useAuth();
+  const appTheme = useAppTheme();
+  const appThemeReady = useAppThemeReady();
+  // Catch-up pilot reminder: re-evaluates the slots when the check-in facts change. Inert with the flag off.
+  useCatchUpReminderSync();
   // The Face ID vault's default lock waits out onboarding and the first 72h
   // (lib/vaultLockPolicy): no prompt on the save or reminder step. Unknown
   // onboarding state (null while the profile loads) is not quiet, so an
@@ -897,6 +944,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     getUserId: () => tapReadyUserId,
     isAuthPending: () => tapAuthPending,
     openLog: openLogEntry,
+    openCatchUp: openCatchUpEntry,
     openQuickAdd: () => {
       if (quickExpenseVisibleRef.current) return;
       noteQuickExpenseOpen({ entry: 'push' });
@@ -998,7 +1046,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     if (referralUserId) void redeemPendingReferral();
   }, [referralUserId]);
 
-  if (isLoading) {
+  if (isLoading || !appThemeReady) {
     // Branded loading state. Continues the splash's final frame (the Stash mark
     // on navy) instead of cutting to a bare spinner, so the handoff reads as
     // intentional when auth restore runs long on a cold/slow start.
@@ -1064,7 +1112,9 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // the server minimum; the dismissable card stays on the dashboard.
   const content = (
     <>
-      {stack}
+      {/* Colours are applied as elements are created, so a theme change has to
+          rebuild the tree. Remounting the navigator keeps the current route. */}
+      <Fragment key={appTheme}>{stack}</Fragment>
       <UpdateAvailableBanner mode="wall" />
     </>
   );
@@ -1120,15 +1170,19 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   );
 }
 
+/** The longest the native splash waits for fonts on a cold start. */
+const FONT_WAIT_MS = 1200;
+
 // Before any screen mounts, so the first onboarding event already carries
 // market_device (lib/analyticsTraits). Never throws.
 registerDeviceMarket();
 
 export default function RootLayout() {
-  // Fonts load in parallel behind the animated splash; we no longer gate any
-  // effect on `loaded` (the weekly-summary scheduling that used it moved to a
-  // user-gated effect), so the return value is intentionally unused.
-  useFonts({
+  const appTheme = useAppTheme();
+  // Fonts load in parallel behind the native splash, which waits for them (see
+  // the hideAsync effect below): text that paints in the system font and then
+  // swaps to Inter moves every line on the screen.
+  const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
@@ -1322,14 +1376,23 @@ export default function RootLayout() {
     return () => subscription.remove();
   }, []);
 
-  // Hide the native splash as soon as possible — our animated splash covers
-  // the UI while fonts continue loading in the background. This removes the
-  // font-load delay from the cold-start critical path.
+  // Hide the native splash once the fonts are in, or after FONT_WAIT_MS at the
+  // latest: the quick splash is only 450 ms, so without this a slower font load
+  // ran past it and the whole first screen reflowed as Inter swapped in.
+  const fontsSettled = fontsLoaded || !!fontError;
   useEffect(() => {
-    try {
-      SplashScreen.hideAsync().catch(() => {});
-    } catch { /* noop */ }
-  }, []);
+    const hide = () => {
+      try {
+        SplashScreen.hideAsync().catch(() => {});
+      } catch { /* noop */ }
+    };
+    if (fontsSettled) {
+      hide();
+      return undefined;
+    }
+    const timer = setTimeout(hide, FONT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [fontsSettled]);
 
   // We deliberately do NOT request notification permissions on startup. iOS
   // denies are permanent; cold-start prompts get denied by ~60% of users.
@@ -1366,10 +1429,9 @@ export default function RootLayout() {
     return () => clearTimeout(fallbackId);
   }, [showSplash, splashMode]);
 
-  // FIX (BUG-26-1): splash only waits for its own animation to finish — it
-  // no longer holds the UI back on font loading. The Inter fonts load in
-  // parallel and swap in once ready; the brief system-font flash is
-  // infinitely better than an extra 1.5–3s of splash on first install.
+  // FIX (BUG-26-1): the animated splash only waits for its own animation. The
+  // native splash in front of it waits for the fonts, capped at FONT_WAIT_MS, so
+  // a slow first install can't hold the launch for seconds.
   // Auth, dashboard fetch, and biometric hardware detection now warm up
   // behind the splash, so the first paint is already usable when it fades.
   const splashVisible = showSplash;
@@ -1378,7 +1440,7 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ErrorBoundary>
         <SafeAreaProvider>
-          <ThemeProvider value={DarkTheme}>
+          <ThemeProvider value={appTheme === 'white' ? DefaultTheme : DarkTheme}>
             <PostHogProvider
               client={posthog}
               autocapture={POSTHOG_AUTOCAPTURE_OPTIONS}
@@ -1415,7 +1477,7 @@ export default function RootLayout() {
                     <LaunchTakeovers splashDone={!showSplash} />
                     <InvitesBanner />
                     <GoalInviteCard />
-                    <StatusBar style="light" />
+                    <StatusBar style={appTheme === 'white' ? 'dark' : 'light'} />
                     {splashVisible && <AnimatedSplashScreen mode={splashMode} onFinish={handleSplashFinish} />}
                     </GoalsProvider>
                     </AccessProvider>

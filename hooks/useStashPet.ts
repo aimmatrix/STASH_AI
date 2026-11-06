@@ -34,8 +34,40 @@ import type { ClaimableGoal, StashGoals } from '../lib/stashPet/goals';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 
 import { advanceBodySize, bodySizeDay, bodySizeTarget, readBodySize } from '../lib/stashPet/habits';
+import { STASH_GOALS_TILE } from '../lib/screenSeedKeys';
+import { peekCachedTile, setCachedTile } from '../lib/tileCache';
 
 const CACHE_PREFIX = 'stash_pet_state_v1:';
+
+// The last state per user, in memory (lib/screenSeeds.ts), so the screen's first
+// paint is the real thing: reading storage after mount showed a spinner and 0 Stash
+// Bucks while the screen slid in, then swapped the whole panel underneath it.
+const petSeeds = new Map<string, StashPetState>();
+
+/** A saved state as it should come back: a payout that was saved was already celebrated. */
+function restoreSaved(cached: StashPetState): StashPetState {
+    const bodySize = readBodySize(cached.bodySize) ?? (cached.habits ? advanceBodySize(undefined, bodySizeTarget(cached.habits), bodySizeDay()) : undefined);
+    return { ...cached, bodySize, earned: 0, events: [], created: false };
+}
+
+export async function primeStashPet(userId: string): Promise<void> {
+    if (petSeeds.has(userId)) return;
+    try {
+        const raw = await AsyncStorage.getItem(CACHE_PREFIX + userId);
+        if (raw && !petSeeds.has(userId)) petSeeds.set(userId, restoreSaved(JSON.parse(raw) as StashPetState));
+    } catch { /* a bad cache just means a slower first paint */ }
+}
+
+export function __resetStashPetSeedsForTests(): void {
+    petSeeds.clear();
+}
+
+/** Today's goals as last read. Yesterday's are not worth showing: the goal changes every day. */
+function seedGoals(userId: string | null): StashGoals | null {
+    const hit = peekCachedTile<StashGoals>(STASH_GOALS_TILE, userId);
+    if (!hit) return null;
+    return new Date(Date.now() - hit.ageMs).toDateString() === new Date().toDateString() ? hit.data : null;
+}
 
 export interface StashPrice { price: number; minStage: StashStage }
 
@@ -47,13 +79,18 @@ export function useStashPet() {
     const isPro = viewerIsPro || STASH_PET_DEMO;
     // The dev-only demo (lib/stashPet/demoServer.ts) runs without an account.
     const userId = user?.id ?? (STASH_PET_DEMO ? 'demo' : null);
-    const [state, setState] = useState<StashPetState | null>(null);
+    const [state, setState] = useState<StashPetState | null>(() => (userId ? petSeeds.get(userId) ?? null : null));
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<StashPetError | null>(null);
     const [prices, setPrices] = useState<Map<string, StashPrice>>(DEFAULT_PRICES);
     /** Today's goal and the week's (null until stash_pet_goals is live, or while offline). */
-    const [goals, setGoals] = useState<StashGoals | null>(null);
-    const goalsRef = useRef<StashGoals | null>(null);
+    const [goals, setGoalsState] = useState<StashGoals | null>(() => seedGoals(userId));
+    const goalsRef = useRef<StashGoals | null>(goals);
+    const setGoals = useCallback((next: StashGoals | null) => {
+        setGoalsState(next);
+        // A payout that was saved has been paid: it must not celebrate again.
+        if (next && userId) setCachedTile<StashGoals>(STASH_GOALS_TILE, userId, { ...next, earned: 0 });
+    }, [userId]);
     /** The state before the latest sync, so the screen can celebrate what changed. */
     const [previous, setPrevious] = useState<StashPetState | null>(null);
     const stateRef = useRef<StashPetState | null>(null);
@@ -75,15 +112,21 @@ export function useStashPet() {
         stateRef.current = paced;
         setState(paced);
         setError(null);
-        if (userId) AsyncStorage.setItem(CACHE_PREFIX + userId, JSON.stringify(paced)).catch(() => {});
+        if (userId) {
+            petSeeds.set(userId, restoreSaved(paced));
+            AsyncStorage.setItem(CACHE_PREFIX + userId, JSON.stringify(paced)).catch(() => {});
+        }
     }, [userId]);
 
     // Paint from cache straight away.
     useEffect(() => {
         let alive = true;
-        stateRef.current = null;
-        setState(null); setPrevious(null); setLoading(true); setGoals(null); goalsRef.current = null;
+        const seed = userId ? petSeeds.get(userId) ?? null : null;
+        const seededGoals = seedGoals(userId);
+        stateRef.current = seed;
+        setState(seed); setPrevious(null); setLoading(true); setGoalsState(seededGoals); goalsRef.current = seededGoals;
         if (!userId) { setLoading(false); return; }
+        if (seed) { cacheReady.current = Promise.resolve(); return; }
         cacheReady.current = AsyncStorage.getItem(CACHE_PREFIX + userId)
             .then((raw) => {
                 if (!alive || !raw) return;
@@ -91,8 +134,7 @@ export function useStashPet() {
                     const cached = JSON.parse(raw) as StashPetState;
                     // A cached payout was already celebrated.
                     if (!stateRef.current) {
-                        const bodySize = readBodySize(cached.bodySize) ?? (cached.habits ? advanceBodySize(undefined, bodySizeTarget(cached.habits), bodySizeDay()) : undefined);
-                        const restored = { ...cached, bodySize, earned: 0, events: [], created: false };
+                        const restored = restoreSaved(cached);
                         stateRef.current = restored;
                         setState(restored);
                     }
@@ -128,7 +170,7 @@ export function useStashPet() {
             if (inFlight.current === userId) inFlight.current = null;
             if (owner.current === userId) setLoading(false);
         }
-    }, [userId, commit, isPro]);
+    }, [userId, commit, isPro, setGoals]);
 
     useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
 
@@ -138,7 +180,10 @@ export function useStashPet() {
         if (!current?.bodySize || current.bodySize.stage !== size || owner.current !== userId) return;
         const seen = { ...current, earned: 0, events: [], created: false, bodySize: { ...current.bodySize, seenStage: current.bodySize.stage } };
         stateRef.current = seen; setPrevious(seen); setState(seen);
-        if (userId) AsyncStorage.setItem(CACHE_PREFIX + userId, JSON.stringify(seen)).catch(() => {});
+        if (userId) {
+            petSeeds.set(userId, seen);
+            AsyncStorage.setItem(CACHE_PREFIX + userId, JSON.stringify(seen)).catch(() => {});
+        }
     }, [userId]);
 
     /** After something the server can see (a workout), so its goal ticks off at once. */
@@ -148,7 +193,7 @@ export function useStashPet() {
         goalsRef.current = g; setGoals(g);
         const cur = stateRef.current;
         if (cur && g.earned > 0) commit(withGoalPayout(cur, g, 0, []));
-    }, [userId, commit]);
+    }, [userId, commit, setGoals]);
     // A goal only the phone can see (a pat, a new outfit), when it is today's and not done yet.
     const claimGoal = useCallback(async (goal: ClaimableGoal) => {
         const cur = goalsRef.current;

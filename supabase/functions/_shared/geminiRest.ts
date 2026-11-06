@@ -121,7 +121,7 @@ function blockMessage(json: any): string {
     return `Response was blocked${reason ? ` due to ${reason}` : ''}`;
 }
 
-function withHelpers(json: any): GeminiRestResponse {
+export function withHelpers(json: any): GeminiRestResponse {
     const res = (json && typeof json === 'object' ? json : {}) as GeminiRestResponse;
     const checked = (): any[] | null => {
         const candidates = Array.isArray(res.candidates) ? res.candidates : [];

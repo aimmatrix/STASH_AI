@@ -27,7 +27,7 @@ jest.mock('../lib/stashPet/api', () => ({
     fetchStashGoals: async () => null, // goals not live: the screen shows the old earn rows
     stashGym: () => mockGym(),
 }));
-import { useStashPet } from '../hooks/useStashPet';
+import { __resetStashPetSeedsForTests, useStashPet } from '../hooks/useStashPet';
 
 const state = (extra: Partial<StashPetState> = {}): StashPetState => ({
     balance: 100, lifetime: 1200, stage: 'teen', look: DEFAULT_LOOK, dead: false,
@@ -37,7 +37,7 @@ const state = (extra: Partial<StashPetState> = {}): StashPetState => ({
 });
 
 beforeEach(() => {
-    mockUserId = 'a'; mockStore.clear(); mockRead.mockReset();
+    mockUserId = 'a'; mockStore.clear(); mockRead.mockReset(); __resetStashPetSeedsForTests();
     mockRead.mockImplementation(async key => mockStore.get(key) ?? null);
     mockSync.mockReset(); mockSync.mockResolvedValue({ ok: true, value: state() });
     mockGym.mockReset();

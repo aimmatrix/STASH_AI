@@ -86,6 +86,17 @@ export function getWalletDisplayName(
  * source rather than throwing.
  */
 export async function loadWalletName(userId: string): Promise<string | null> {
+    // This phone's copy first, so the label is right from the first paint: waiting
+    // for the network showed "Wallet" and then shoved the balance beside it sideways.
+    // The profile below still has the last word.
+    let localName: string | null = null;
+    try {
+        localName = normalizeWalletName(await AsyncStorage.getItem(nameStorageKey(userId)));
+    } catch {
+        localName = null;
+    }
+    if (localName !== null) setCache(userId, localName);
+
     let profileName: string | null = null;
     try {
         const { data, error } = await supabase
@@ -99,13 +110,8 @@ export async function loadWalletName(userId: string): Promise<string | null> {
     }
     if (profileName !== null) {
         setCache(userId, profileName);
+        if (profileName !== localName) AsyncStorage.setItem(nameStorageKey(userId), profileName).catch(() => {});
         return profileName;
-    }
-    let localName: string | null = null;
-    try {
-        localName = normalizeWalletName(await AsyncStorage.getItem(nameStorageKey(userId)));
-    } catch {
-        localName = null;
     }
     setCache(userId, localName);
     return localName;

@@ -13,10 +13,11 @@ import { useRouter, type Href, type Tabs } from 'expo-router';
 import React from 'react';
 import { StyleSheet, View, type StyleProp, type TextStyle } from 'react-native';
 import { useProStatus } from '../context/ProStatusContext';
-import { canUseStashBot } from '../lib/stashBot/access';
+import { showStashBotEntry } from '../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { useAppTheme } from '../lib/theme/appTheme';
 import { StashBotMark } from './stashBot/StashBotFace';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
@@ -26,14 +27,17 @@ export const DOCK_TABS = ['index', 'goals', 'chat', 'profile'] as const;
 const BOT_AFTER = 'goals';
 
 const ACTIVE = '#10B981';
+/** On the White theme the active tab is black, and white here is drawn as black. */
+const ACTIVE_PLAIN = '#FFFFFF';
 const INACTIVE = '#9CA3AF';
 /** The tab screens' own background, so the dock floats over the same colour. */
 const SCREEN_BG = '#111827';
 
 export function StashDockTabBar({ state, descriptors, navigation, insets }: TabBarProps) {
     const router = useRouter();
-    const { viewerIsPro, proStatusLoading } = useProStatus();
-    const showBot = canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO });
+    const active = useAppTheme() === 'white' ? ACTIVE_PLAIN : ACTIVE;
+    const { viewerIsPro, proStatusLoading, proHint } = useProStatus();
+    const showBot = showStashBotEntry({ isPro: viewerIsPro, proStatusLoading, proHint, isDemo: STASH_PET_DEMO });
     const focusedKey = state.routes[state.index]?.key;
     // Wide screens (app/(tabs)/_layout.tsx): a rail down the right edge, centred top to bottom, under the right thumb.
     const rail = focusedKey ? descriptors[focusedKey]?.options.tabBarPosition === 'right' : false;
@@ -55,7 +59,7 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                 {routes.map((route) => {
                     const { options } = descriptors[route.key];
                     const focused = route.key === focusedKey;
-                    const color = focused ? ACTIVE : INACTIVE;
+                    const color = focused ? active : INACTIVE;
                     const label = typeof options.title === 'string' ? options.title : route.name;
                     const badge = options.tabBarBadge;
                     const onPress = () => {

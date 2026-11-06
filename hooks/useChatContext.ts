@@ -7,12 +7,14 @@ import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
+import { getDeclaredNoSpendDays } from '../lib/catchUpNoSpendDays';
 import { weeklyAiFigures, weeklyAiLine, type WeeklyAiFigures } from '../lib/weeklySafeToSpend';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { fetchKeptAside } from '../lib/keptAside';
 import { loadCommitmentInventory } from '../lib/commitmentInventory';
 import { getExchangeRate } from '../lib/exchangeRates';
 import { manualWalletFromProfile } from '../lib/wallet';
+import { resolveStretchEnd } from '../lib/stretchHorizon';
 import { formatBalance } from '../lib/banking/trueLayer';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 
@@ -230,7 +232,7 @@ export function useChatContext(): ChatContext {
                     setCurrencySymbol(profile.currency_symbol || '$');
                     setIsIrregularIncome(isIrregularFrequency((profile as any).pay_frequency));
                     setHasEstimate(hasIncomeEstimate(profile));
-                    setStretchHorizonDays(Number((profile as any).stretch_horizon_days) || 30);
+                    setStretchHorizonDays(resolveStretchEnd(profile as any, new Date()).daysLeft);
                 }
 
                 // Fetch pots (savings only — debt pots have goal_type='debt_payoff'
@@ -473,6 +475,8 @@ export function useChatContext(): ChatContext {
                     goalPriorityPrefs: goalReserveInputs.prefs,
                     reserveForTargets: goalReserveInputs.reserveForTargets,
                     keptAside,
+                    // Catch-up check-ins: the same declared "nothing spent" days as Home (undefined with the flag off).
+                    noSpendDays: getDeclaredNoSpendDays(user.id),
                 });
                 setSafeToSpend(derivedSafe ? derivedSafe.safeToSpend : null);
                 setSafeWeek(derivedSafe ? weeklyAiFigures(derivedSafe.weekly) : null);

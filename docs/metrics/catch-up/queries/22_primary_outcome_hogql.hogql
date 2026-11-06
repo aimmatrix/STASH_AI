@@ -1,0 +1,71 @@
+-- 22 · Primary outcome + the two "all exposed" companions, catch-up events (HogQL, runs once the catch-up build is live).
+--
+-- Source      PostHog 156279: catchup_shown (exposure) and catchup_completed (completion).
+-- Completion  one DISTINCT operation_id of catchup_completed = one deliberate catch-up (kinds expense_save,
+--             reviewed_import, up_to_date, no_spend; retries and replays repeat the id and count once). Automatic
+--             imports, balance checks, app opens and undone/failed writes do not emit it. Undo is NOT netted out here
+--             (catchup_undone is separate): the table query 20_ is the authority on undone rows.
+-- Local day   the completion event's timestamp + its utc_offset_min, as a date; two completions on one local day
+--             earn one day.
+-- Exposed     a real user with >= 1 catchup_shown in [{{FROM}}, {{TO}}) (first_use true or false; "eligible" = was
+--             actually shown it, which already requires a compatible build and the flag).
+--
+-- PRIMARY      first_completers_repeated_14d / first_completers_full_window
+--              numerator    first completers with a completion on a LATER local day within (first_day, first_day + 14]
+--              denominator  first completers whose window is fully observed (first_day <= today - 15)
+-- COMPANION A  first_completed_mature / exposed_mature            (exposed >= 14 days ago, completed at any time since)
+-- COMPANION B  repeated_14d_of_exposed_mature / exposed_mature_29 (exposed >= 29 days ago; a repeat within 14 days of
+--              the person's first completion. Understates only for people whose first completion came late.)
+-- Exclusions   real users (--ids-file), production, non-emulator, schema >= 2, app events.
+-- Small n      label any cohort under 10 people "tiny"; quote counts, not uplift. Immature cohorts are reported
+--              separately (first_completers_immature), never as failures.
+WITH ev AS (
+  SELECT person_id AS pid, event, timestamp, properties
+  FROM events
+  WHERE event IN ('catchup_shown', 'catchup_completed')
+    AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+    AND properties.$lib = 'posthog-react-native'
+    AND ifNull(toInt(properties.analytics_schema), 0) >= 2
+    AND toString(properties.app_environment) = 'production'
+    AND coalesce(toString(properties.$is_emulator), 'false') != 'true'
+    AND person_id IN (SELECT person_id FROM person_distinct_ids WHERE distinct_id IN ({{REAL_ACCOUNT_IDS}}))
+),
+people AS (
+  SELECT pid,
+         countIf(event = 'catchup_shown' AND timestamp < toDateTime('{{TO}} 00:00:00', 'UTC')) AS shown_n,
+         minIf(toDate(timestamp), event = 'catchup_shown' AND timestamp < toDateTime('{{TO}} 00:00:00', 'UTC')) AS first_shown_day
+  FROM ev GROUP BY pid
+),
+ops AS (
+  SELECT pid, toString(properties.operation_id) AS op,
+         argMin(toDate(addMinutes(timestamp, ifNull(toInt(properties.utc_offset_min), 0))), timestamp) AS d
+  FROM ev WHERE event = 'catchup_completed' AND notEmpty(toString(properties.operation_id))
+  GROUP BY pid, op
+),
+firsts AS (SELECT pid, min(d) AS first_day FROM ops GROUP BY pid),
+per AS (
+  SELECT f.pid AS pid, f.first_day AS first_day,
+         uniqIf(o.d, o.d > f.first_day AND o.d <= f.first_day + 14) AS later_days
+  FROM firsts f JOIN ops o ON o.pid = f.pid
+  GROUP BY f.pid, f.first_day
+),
+-- A LEFT JOIN miss comes back as a default value, not NULL for some types (IS NULL is false): test the date instead.
+joined AS (
+  SELECT p.pid AS pid, p.shown_n AS shown_n, p.first_shown_day AS first_shown_day,
+         q.first_day AS first_day, q.later_days AS later_days, if(q.first_day > toDate('2000-01-01'), 1, 0) AS completed
+  FROM people p LEFT JOIN per q ON q.pid = p.pid
+)
+SELECT
+  countIf(shown_n > 0) AS exposed_persons,
+  countIf(shown_n > 0 AND completed = 1) AS exposed_and_completed,
+  countIf(shown_n = 0 AND completed = 1) AS completers_without_exposure_event,
+  countIf(completed = 1) AS first_completers,
+  countIf(completed = 1 AND first_day <= today() - 15) AS first_completers_full_window,
+  countIf(completed = 1 AND first_day <= today() - 15 AND later_days >= 1) AS first_completers_repeated_14d,
+  countIf(completed = 1 AND first_day > today() - 15) AS first_completers_immature,
+  countIf(shown_n > 0 AND first_shown_day <= today() - 14) AS exposed_mature,
+  countIf(shown_n > 0 AND first_shown_day <= today() - 14 AND completed = 1) AS first_completed_mature,
+  countIf(shown_n > 0 AND first_shown_day <= today() - 29) AS exposed_mature_29,
+  countIf(shown_n > 0 AND first_shown_day <= today() - 29 AND completed = 1 AND later_days >= 1) AS repeated_14d_of_exposed_mature_29
+FROM joined
+LIMIT 10

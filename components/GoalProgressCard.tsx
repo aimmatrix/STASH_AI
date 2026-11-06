@@ -1,4 +1,6 @@
 import { useUiLanguage } from '../lib/i18n/useUiLanguage';
+import { isWhiteTheme } from '../lib/theme/applyTheme';
+import { WHITE_GREEN, WHITE_INK, WHITE_RAISED } from '../lib/theme/themeColors';
 import { useRouter } from 'expo-router';
 /**
  * GoalProgressCard — the goals-list card.
@@ -62,6 +64,8 @@ export interface GoalProgressCardProps {
     accessibilityLabel?: string;
     /** The viewer's accepted plan for this goal (lib/goalPlans), if any. */
     plan?: GoalPlan | null;
+    /** A saving was recorded on this goal today, so the plan line shows the date after it. */
+    recordedToday?: boolean;
 }
 
 /** "24 days" / "Tomorrow" / "Today" / "2 days ago" — the inline countdown. */
@@ -76,7 +80,7 @@ function formatCountdown(daysLeft: number): string {
  * summary and the countdown. Shared by this card and the wide screen's large
  * goal (components/GoalHeroPane), so the two never disagree by a penny.
  */
-export function useGoalCardFacts(goal: Goal, currencyCode: string, plan?: GoalPlan | null) {
+export function useGoalCardFacts(goal: Goal, currencyCode: string, plan?: GoalPlan | null, recordedToday = false) {
     const pct = Math.max(0, Math.min(100, Math.round(goal.percentage)));
     const completed = goal.target_amount > 0 && goal.current_amount >= goal.target_amount;
     const passed = !completed && isGoalPastDue(goal);
@@ -188,8 +192,8 @@ export function useGoalCardFacts(goal: Goal, currencyCode: string, plan?: GoalPl
             target_amount: goal.target_amount,
             current_amount: goal.current_amount,
             currency: goalCurrency,
-        }, localDayKey(new Date()))
-        : null), [plan, passed, goal.id, goal.target_amount, goal.current_amount, goalCurrency]);
+        }, localDayKey(new Date()), undefined, recordedToday)
+        : null), [plan, passed, goal.id, goal.target_amount, goal.current_amount, goalCurrency, recordedToday]);
     const shared = goal.is_shared === true;
 
     const countdown = !completed && !passed && isDated && eventPace && goal.target_date
@@ -210,9 +214,10 @@ export function GoalProgressCard({
     onNewDate,
     accessibilityLabel,
     plan,
+    recordedToday = false,
 }: GoalProgressCardProps) {
     const { pct, completed, passed, endedOn, isTop, goalCurrency, atlasLine, openAtlas, planLine, shared, countdown, canAdd } =
-        useGoalCardFacts(goal, currencyCode, plan);
+        useGoalCardFacts(goal, currencyCode, plan, recordedToday);
 
     const barWidth = useSharedValue(pct);
     useEffect(() => {
@@ -300,7 +305,7 @@ export function GoalProgressCard({
 
             {/* ---- Progress ---- */}
             <View style={styles.barTrack}>
-                <Animated.View style={[styles.barFill, completed && styles.barFillCompleted, passed && styles.barFillPassed, barAnimatedStyle]} />
+                <Animated.View style={[styles.barFill, isWhiteTheme() && { backgroundColor: WHITE_GREEN }, completed && styles.barFillCompleted, passed && styles.barFillPassed, barAnimatedStyle]} />
             </View>
 
             {/* ---- Money · state · add ---- */}
@@ -342,7 +347,7 @@ export function GoalProgressCard({
                     )}
                     {canAdd && (
                         <Pressable
-                            style={({ pressed }) => [styles.addBtn, pressed && styles.addBtnPressed]}
+                            style={({ pressed }) => [styles.addBtn, isWhiteTheme() && { backgroundColor: WHITE_RAISED }, pressed && styles.addBtnPressed]}
                             onPress={(event) => {
                                 event.stopPropagation();
                                 onAdd?.();
@@ -351,7 +356,7 @@ export function GoalProgressCard({
                             accessibilityRole="button"
                             accessibilityLabel={`${translateUiString('Add money to')} ${goal.name}`}
                         >
-                            <Plus color="#04140D" size={18} strokeWidth={2.4} />
+                            <Plus color={isWhiteTheme() ? WHITE_INK : '#04140D'} size={18} strokeWidth={2.4} />
                         </Pressable>
                     )}
                 </View>
@@ -360,7 +365,7 @@ export function GoalProgressCard({
             {/* ---- The accepted plan, read-only (personal goals) ---- */}
             {planLine && !shared ? (
                 <View style={styles.planRow}>
-                    <Text style={styles.atlasText} numberOfLines={1} translate={false}>{planLine}</Text>
+                    <Text style={styles.atlasText} numberOfLines={2} translate={false}>{planLine}</Text>
                 </View>
             ) : null}
 
@@ -627,6 +632,8 @@ const styles = StyleSheet.create({
     planRow: {
         marginTop: 14,
         paddingLeft: 10,
+        // Keeps the words clear of the floating + at the bottom right of the list.
+        paddingRight: 44,
         borderLeftWidth: 2,
         borderLeftColor: C.hairline,
     },
