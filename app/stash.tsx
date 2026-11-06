@@ -15,6 +15,8 @@
 // gets it up (tired and yawning) and Today can put it back to bed.
 
 import * as Haptics from 'expo-haptics';
+import { isWhiteTheme, keepColors } from '../lib/theme/applyTheme';
+import { WHITE_ON_FILL } from '../lib/theme/themeColors';
 import { useRouter } from 'expo-router';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Dumbbell, Gift, Heart, Moon, Shirt, Volume2, VolumeX, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -596,8 +598,8 @@ function StashScreenContent() {
         const meta = s.inviteLocked ? t('Invite a friend') : item.invite && !s.on ? t('Unlocked') : s.proLocked ? t('With Pro') : trying ? t('Trying on') : s.on && kind !== 'wear' ? t('In use') : item.pro ? t(kind === 'wear' ? 'Free with Pro' : 'Free') : s.isOwned ? (s.price === 0 ? t('Free') : t('Owned')) : pts(s.price);
         const priced = !trying && !s.isOwned && !s.proLocked && !s.inviteLocked;
         let art: React.ReactNode = null;
-        if (item.kind === 'shell') art = <View style={[styles.swatch, { backgroundColor: item.hex, borderColor: item.id === 'black' || item.id === 'graphite' ? 'rgba(226,232,240,0.35)' : item.shade }]} />;
-        else if (item.kind === 'led') art = <View style={[styles.ledSwatch, { backgroundColor: item.hex, shadowColor: item.hex }]} />;
+        if (item.kind === 'shell') art = <View style={[styles.swatch, keepColors({ backgroundColor: item.hex, borderColor: item.id === 'black' || item.id === 'graphite' ? 'rgba(226,232,240,0.35)' : item.shade })]} />;
+        else if (item.kind === 'led') art = <View style={[keepColors({ ...styles.ledSwatch, backgroundColor: item.hex, shadowColor: item.hex })]} />;
         else if (item.kind === 'face') {
             const src = faceSources[item.id];
             // The pictures are drawn by the 3D scene, so they arrive once it has loaded; a spinner until then.
@@ -978,15 +980,15 @@ function StashScreenContent() {
                 />
                 <View style={[styles.hud, { top: insets.top + 4 }, wide && { left: 12 + insets.left }]} pointerEvents="box-none">
                     <Pressable onPress={() => (room && tab !== 'today' ? closeSheet() : router.back())} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t('Back')} hitSlop={6}>
-                        <ChevronLeft size={24} color={C.text} />
+                        <ChevronLeft size={24} color={sceneInk()} />
                     </Pressable>
                     <View style={styles.hudRight} pointerEvents="box-none">
                         <Pressable onPress={toggleSound} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={sound ? t('Turn sound off') : t('Turn sound on')}>
-                            {sound ? <Volume2 size={19} color={C.soft} /> : <VolumeX size={19} color={C.soft} />}
+                            {sound ? <Volume2 size={19} color={sceneInk()} /> : <VolumeX size={19} color={sceneInk()} />}
                         </Pressable>
                         <View style={styles.pill} accessible accessibilityLabel={fillTokens(t('{n} Stash Bucks to spend'), { '{n}': pts(state?.balance ?? 0) })}>
                             <CoinIcon />
-                            <Text style={styles.pillStrong} translate={false} maxFontSizeMultiplier={HUD_MAX_SCALE}>{pts(state?.balance ?? 0)}</Text>
+                            <Text style={[styles.pillStrong, { color: sceneInk() }]} translate={false} maxFontSizeMultiplier={HUD_MAX_SCALE}>{pts(state?.balance ?? 0)}</Text>
                         </View>
                     </View>
                 </View>
@@ -1047,7 +1049,7 @@ function StashScreenContent() {
                         {wide ? null : growthLine}
                         <View style={styles.segment} accessibilityRole="tablist">
                             {TABS.map((tb) => (
-                                <Pressable key={tb.id} onPress={() => openTab(tb.id)} style={[styles.segmentBtn, tab === tb.id && styles.segmentOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === tb.id }} ph-label={`stash.tab.${tb.id}`}>
+                                <Pressable key={tb.id} onPress={() => openTab(tb.id)} style={[styles.segmentBtn, tab === tb.id && styles.segmentOn, tab === tb.id && isWhiteTheme() && SEGMENT_ON_WHITE]} accessibilityRole="tab" accessibilityState={{ selected: tab === tb.id }} ph-label={`stash.tab.${tb.id}`}>
                                     <Text style={[styles.segmentText, tab === tb.id && styles.segmentTextOn]} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{tb.label}</Text>
                                 </Pressable>
                             ))}
@@ -1184,6 +1186,12 @@ function StashScreenContent() {
         </View>
     );
 }
+
+// The 3D scene keeps its own night sky, so what sits on it stays light.
+const sceneInk = () => (isWhiteTheme() ? WHITE_ON_FILL : C.text);
+
+// The selected tab needs to lift off its grey track on White.
+const SEGMENT_ON_WHITE = keepColors({ backgroundColor: '#FFFFFE', borderWidth: 1, borderColor: '#E8E8EA' });
 
 const styles = StyleSheet.create({
     screen: { flex: 1, backgroundColor: C.bg },

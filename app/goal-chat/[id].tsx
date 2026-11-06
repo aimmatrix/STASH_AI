@@ -1,4 +1,6 @@
 import { useRouter } from 'expo-router';
+import { WHITE_OWN_BUBBLE, isWhiteTheme, keepColors } from '../../lib/theme/applyTheme';
+import { WHITE_GREEN, WHITE_QUIET } from '../../lib/theme/themeColors';
 import { useChatPane, usePaneParams } from '../../context/ChatPaneContext';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -1502,7 +1504,7 @@ export default function GoalChatScreen() {
                                     style={[
                                         styles.bubble,
                                         bubbleRadius,
-                                        isOwn ? styles.bubbleOwn : isAi ? styles.bubbleAi : styles.bubbleOther,
+                                        isOwn ? (isWhiteTheme() ? WHITE_OWN_BUBBLE : styles.bubbleOwn) : isAi ? styles.bubbleAi : styles.bubbleOther,
                                         flashMessageId === item.id && styles.bubbleFlash,
                                     ]}
                                     testID={isAi ? 'bubble-ai' : isOwn ? 'bubble-own' : 'bubble-other'}
@@ -1540,6 +1542,7 @@ export default function GoalChatScreen() {
                                                 style={[
                                                     styles.inlineQuoteAccent,
                                                     isOwn && styles.inlineQuoteAccentOwn,
+                                                    isWhiteTheme() && QUOTE_ACCENT_WHITE,
                                                     item.reply_to_snapshot?.persona === 'atlas' && styles.inlineQuoteAccentAtlas,
                                                     item.reply_to_snapshot?.persona === 'solon' && styles.inlineQuoteAccentSolon,
                                                     item.reply_to_snapshot?.persona === 'simulator' && styles.inlineQuoteAccentSimulator,
@@ -1549,6 +1552,7 @@ export default function GoalChatScreen() {
                                                 style={[
                                                     styles.inlineQuoteInner,
                                                     isOwn ? styles.inlineQuoteInnerOwn : isAi ? styles.inlineQuoteInnerAi : styles.inlineQuoteInnerOther,
+                                                    isOwn && isWhiteTheme() && QUOTE_INNER_OWN_WHITE,
                                                 ]}
                                             />
                                             <View style={styles.inlineQuoteContent}>
@@ -1556,6 +1560,7 @@ export default function GoalChatScreen() {
                                                     style={[
                                                         styles.inlineQuoteAuthor,
                                                         isOwn && styles.inlineQuoteAuthorOwn,
+                                                        isOwn && isWhiteTheme() && { color: WHITE_GREEN },
                                                         item.reply_to_snapshot.persona === 'atlas' && { color: C.aiAccent },
                                                         item.reply_to_snapshot.persona === 'solon' && { color: C.solonAccent },
                                                         item.reply_to_snapshot.persona === 'simulator' && { color: C.simAccent },
@@ -1565,7 +1570,7 @@ export default function GoalChatScreen() {
                                                     {item.reply_to_snapshot.sender_label}
                                                 </Text>
                                                 <Text
-                                                    style={[styles.inlineQuoteBody, isOwn && styles.inlineQuoteBodyOwn]}
+                                                    style={[styles.inlineQuoteBody, isOwn && styles.inlineQuoteBodyOwn, isOwn && isWhiteTheme() && { color: WHITE_QUIET }]}
                                                     numberOfLines={2}
                                                 >
                                                     {item.reply_to_snapshot.body}
@@ -2036,6 +2041,10 @@ export default function GoalChatScreen() {
         </SafeAreaView>
     );
 }
+
+// Reply quotes on White: the dark-page greens turn into black slabs otherwise.
+const QUOTE_ACCENT_WHITE = keepColors({ backgroundColor: '#03694C' });
+const QUOTE_INNER_OWN_WHITE = keepColors({ backgroundColor: '#F4FBF7' });
 
 const styles = StyleSheet.create({
     safe: { flex: 1, backgroundColor: C.bg },

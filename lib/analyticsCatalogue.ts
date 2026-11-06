@@ -1598,6 +1598,7 @@ export const LEGACY_EVENTS: readonly string[] = Object.freeze([
   'coach_style_prompt_dismissed',
   'coach_style_prompt_shown',
   'coach_style_set',
+  'colour_theme_changed',
   'comeback_finished',
   'comeback_offered',
   'comeback_started',

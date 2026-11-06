@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // passes styles on; callers are already translated
 // App-wide Text that auto-translates static string content to the user's selected
 // language. Used everywhere instead of react-native's Text (screens import it via
 // the i18n codemod). This is a real component the compiled JSX references directly,

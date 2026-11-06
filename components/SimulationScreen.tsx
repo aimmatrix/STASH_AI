@@ -1,4 +1,6 @@
 import BottomSheet from '@gorhom/bottom-sheet';
+import { isWhiteTheme } from '../lib/theme/applyTheme';
+import { WHITE_FAINT } from '../lib/theme/themeColors';
 import { ArrowUp, ChevronLeft, Info } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput as RNTextInput, View } from 'react-native';
@@ -644,7 +646,7 @@ export function SimulationScreen() {
                                 accessibilityState={{ disabled: !canRun }}
                                 accessibilityLabel={translateUiString('Get forecast')}
                             >
-                                <ArrowUp size={18} color={accent.onAccent} strokeWidth={2.5} />
+                                <ArrowUp size={18} color={isWhiteTheme() && !canRun ? WHITE_FAINT : accent.onAccent} strokeWidth={2.5} />
                             </Pressable>
                         </View>
                     </View>

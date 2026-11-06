@@ -119,6 +119,7 @@ import { SIGNUP_BASICS_TRANSLATIONS } from './signupBasicsStrings';
 import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
 import { BILLS_LINE_TRANSLATIONS } from './billsLineStrings';
+import { THEME_TRANSLATIONS } from './themeStrings';
 import { KEPT_ASIDE_TRANSLATIONS } from './keptAsideStrings';
 import { SHOPPING_REFINE_TRANSLATIONS } from './shoppingRefineStrings';
 import { PRODUCT_OFFERS_TRANSLATIONS } from './productOffersStrings';
@@ -451,6 +452,7 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // The bills line under the daily ring and its bill list in "Why this number"
     // (2026-10-26, docs/design/bills-reserve-buffer/BUILD-PLAN.md). Only new sources.
     Object.assign(table, BILLS_LINE_TRANSLATIONS[code]);
+    Object.assign(table, THEME_TRANSLATIONS[code]);
     // The kept-aside amount on the bills line, its sheet row and editor, and the hero's £0
     // reason (2026-11-03, BUILD-PLAN.md step 2). Only new sources.
     Object.assign(table, KEPT_ASIDE_TRANSLATIONS[code]);

@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // already written light
 import { X } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';

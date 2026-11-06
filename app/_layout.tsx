@@ -5,13 +5,13 @@ import '../lib/i18n/alertTranslator';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold, Inter_900Black, useFonts } from '@expo-google-fonts/inter';
 import { JetBrainsMono_500Medium, JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono';
-import { DarkTheme, ThemeProvider } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
 import { Stack, router, useGlobalSearchParams, usePathname, type Href } from 'expo-router';
 import { isSolonCallMounted } from '@/lib/solonCallRoute';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Image, Linking, Platform, View } from 'react-native';
 import { UsernamePromptHost } from '../components/UsernamePromptHost';
 import { InvitesBanner } from '../components/InvitesBanner';
@@ -42,6 +42,7 @@ import {
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { LaunchTakeovers } from '../components/UsernameGateHost';
 import { PendingReferralRedemptionHost } from '../components/referral/PendingReferralRedemptionHost';
+import { useAppTheme, useAppThemeReady } from '../lib/theme/appTheme';
 import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
 import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
@@ -654,6 +655,8 @@ export function VaultGatedEntryModals({
 
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const { isLoading, user, hasCompletedOnboarding } = useAuth();
+  const appTheme = useAppTheme();
+  const appThemeReady = useAppThemeReady();
   // Catch-up pilot reminder: re-evaluates the slots when the check-in facts change. Inert with the flag off.
   useCatchUpReminderSync();
   // The Face ID vault's default lock waits out onboarding and the first 72h
@@ -1043,7 +1046,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     if (referralUserId) void redeemPendingReferral();
   }, [referralUserId]);
 
-  if (isLoading) {
+  if (isLoading || !appThemeReady) {
     // Branded loading state. Continues the splash's final frame (the Stash mark
     // on navy) instead of cutting to a bare spinner, so the handoff reads as
     // intentional when auth restore runs long on a cold/slow start.
@@ -1109,7 +1112,9 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // the server minimum; the dismissable card stays on the dashboard.
   const content = (
     <>
-      {stack}
+      {/* Colours are applied as elements are created, so a theme change has to
+          rebuild the tree. Remounting the navigator keeps the current route. */}
+      <Fragment key={appTheme}>{stack}</Fragment>
       <UpdateAvailableBanner mode="wall" />
     </>
   );
@@ -1173,6 +1178,7 @@ const FONT_WAIT_MS = 1200;
 registerDeviceMarket();
 
 export default function RootLayout() {
+  const appTheme = useAppTheme();
   // Fonts load in parallel behind the native splash, which waits for them (see
   // the hideAsync effect below): text that paints in the system font and then
   // swaps to Inter moves every line on the screen.
@@ -1434,7 +1440,7 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ErrorBoundary>
         <SafeAreaProvider>
-          <ThemeProvider value={DarkTheme}>
+          <ThemeProvider value={appTheme === 'white' ? DefaultTheme : DarkTheme}>
             <PostHogProvider
               client={posthog}
               autocapture={POSTHOG_AUTOCAPTURE_OPTIONS}
@@ -1471,7 +1477,7 @@ export default function RootLayout() {
                     <LaunchTakeovers splashDone={!showSplash} />
                     <InvitesBanner />
                     <GoalInviteCard />
-                    <StatusBar style="light" />
+                    <StatusBar style={appTheme === 'white' ? 'dark' : 'light'} />
                     {splashVisible && <AnimatedSplashScreen mode={splashMode} onFinish={handleSplashFinish} />}
                     </GoalsProvider>
                     </AccessProvider>

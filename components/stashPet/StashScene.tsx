@@ -1,3 +1,4 @@
+/** @jsxImportSource stash-keep-colours */ // own artwork, the same on every theme
 // Stash in 3D: the shared scene (stash-pet/scene.js, bundled offline into
 // lib/stashPet/sceneHtml.generated.ts) inside a WebView, driven by props.
 //
@@ -13,7 +14,19 @@ import { Text } from '../Text';
 import type { StashLife, StashLook, StashMood, StashStage } from '../../lib/stashPet/catalog';
 import type { StashBody } from '../../lib/stashPet/habits';
 import { STASH_SCENE_HTML } from '../../lib/stashPet/sceneHtml.generated';
+import { useAppTheme } from '../../lib/theme/appTheme';
+import { BLACK_CARD, BLACK_PAGE, BLACK_RAISED } from '../../lib/theme/themeColors';
 import { StashFlat } from './StashFlat';
+
+// The WebView paints its own navy stage, out of reach of the JSX theme layer.
+// Built on first use: the page is over 1 MB and only Black needs this copy.
+let blackSceneHtml: string | null = null;
+function getBlackSceneHtml(): string {
+    blackSceneHtml ??= STASH_SCENE_HTML
+        .replace('background:#0b1220;overflow', `background:${BLACK_PAGE};overflow`)
+        .replace('#1c2c4b 0%,#111c31 48%,#0b1220 100%', `${BLACK_RAISED} 0%,${BLACK_CARD} 48%,${BLACK_PAGE} 100%`);
+    return blackSceneHtml;
+}
 
 export interface StashSceneStatus { stage: StashStage; life: StashLife; mood: StashMood }
 
@@ -126,6 +139,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     ref,
 ) {
     const WebView = loadWebView();
+    const onBlack = useAppTheme() === 'black';
     const web = useRef<any>(null);
     const booted = useRef(false);
     const queue = useRef<Record<string, unknown>[]>([]);
@@ -294,18 +308,18 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
 
     if (!WebView || failed) {
         return (
-            <View style={[styles.wrap, widgetOn ? styles.clear : styles.flat, style]} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
+            <View style={[styles.wrap, onBlack && styles.black, widgetOn ? styles.clear : styles.flat, style]} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
                 <StashFlat look={look} status={status} size={widgetOn ? undefined : 260} />
             </View>
         );
     }
 
     return (
-        <View style={[styles.wrap, widgetOn && styles.clear, style]} accessible={false}>
+        <View style={[styles.wrap, onBlack && styles.black, widgetOn && styles.clear, style]} accessible={false}>
             <WebView
                 key={attempt}
                 ref={web}
-                source={{ html: STASH_SCENE_HTML }}
+                source={{ html: onBlack ? getBlackSceneHtml() : STASH_SCENE_HTML }}
                 originWhitelist={['about:*', 'data:*']}
                 // The page is self-contained: nothing may navigate it anywhere else.
                 onShouldStartLoadWithRequest={(req: { url: string }) => req.url.startsWith('about:') || req.url.startsWith('data:')}
@@ -324,13 +338,13 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
                 mediaPlaybackRequiresUserAction={false}
                 androidLayerType="hardware"
                 // In a card the page is see-through; it stays hidden until its first see-through frame.
-                style={[styles.web, widgetOn && styles.clear, widgetOn && !ready && styles.hidden]}
-                containerStyle={[styles.web, widgetOn && styles.clear]}
+                style={[styles.web, onBlack && styles.black, widgetOn && styles.clear, widgetOn && !ready && styles.hidden]}
+                containerStyle={[styles.web, onBlack && styles.black, widgetOn && styles.clear]}
                 accessibilityLabel={accessibilityLabel}
                 webviewDebuggingEnabled={__DEV__}
             />
             {!ready ? (
-                <View style={[styles.loading, widgetOn && styles.clear]} pointerEvents="none">
+                <View style={[styles.loading, onBlack && styles.black, widgetOn && styles.clear]} pointerEvents="none">
                     <StashFlat look={look} status={status} dim />
                     {!widgetOn ? <Text style={styles.loadingText}>Waking Stash Bot up</Text> : null}
                 </View>
@@ -345,6 +359,7 @@ const styles = StyleSheet.create({
     loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0b1220', gap: 10 },
     loadingText: { color: '#94a3b8', fontSize: 14 },
     flat: { alignItems: 'center', justifyContent: 'center' },
+    black: { backgroundColor: BLACK_PAGE },
     clear: { backgroundColor: 'transparent' },
     hidden: { opacity: 0 },
 });

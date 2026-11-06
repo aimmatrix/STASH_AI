@@ -1,4 +1,5 @@
 import { BlurView } from 'expo-blur';
+import { isWhiteTheme, keepColors } from '../../lib/theme/applyTheme';
 import * as Haptics from 'expo-haptics';
 import { Lock } from 'lucide-react-native';
 import React, { useState } from 'react';
@@ -28,7 +29,7 @@ export const BadgeGrid: React.FC<BadgeGridProps> = ({ achievements }) => {
                 style={styles.badgeContainer}
                 onPress={() => handlePressBadge(item)}
             >
-                <View style={[styles.badgeCircle, isEarned ? styles.earnedBadge : styles.lockedBadge]}>
+                <View style={[styles.badgeCircle, isEarned ? (isWhiteTheme() ? WHITE_EARNED : styles.earnedBadge) : [styles.lockedBadge, isWhiteTheme() && WHITE_LOCKED]]}>
                     <Text style={styles.badgeEmoji}>{item.icon}</Text>
                     {!isEarned && (
                         <View style={styles.lockOverlay}>
@@ -74,7 +75,7 @@ export const BadgeGrid: React.FC<BadgeGridProps> = ({ achievements }) => {
                     <BlurView intensity={20} tint="dark" style={StyleSheet.absoluteFill} />
                     <Pressable style={styles.modalContent} onPress={(e) => e.stopPropagation()}>
                         <View style={styles.modalHeader}>
-                            <View style={[styles.modalBadgeCircle, selectedBadge?.unlocked ? styles.earnedBadge : styles.lockedBadge]}>
+                            <View style={[styles.modalBadgeCircle, selectedBadge?.unlocked ? (isWhiteTheme() ? WHITE_EARNED : styles.earnedBadge) : styles.lockedBadge]}>
                                 <Text style={styles.modalEmoji}>{selectedBadge?.icon}</Text>
                             </View>
                         </View>
@@ -111,6 +112,10 @@ export const BadgeGrid: React.FC<BadgeGridProps> = ({ achievements }) => {
         </>
     );
 };
+
+// Earned badges on White: soft mint, so a full grid doesn't read as black discs.
+const WHITE_LOCKED = keepColors({ borderColor: '#949495', opacity: 0.6 });
+const WHITE_EARNED = keepColors({ backgroundColor: 'rgba(16,185,129,0.13)', borderColor: 'rgba(16,185,129,0.35)' });
 
 const styles = StyleSheet.create({
     gridContainer: {
