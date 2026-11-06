@@ -61,9 +61,11 @@
 //   * Page content is UNTRUSTED: it is placed inside a per-request-nonce data
 //     block, the model is told to treat it as text to read, and its output is
 //     schema-bound and re-validated. It cannot change the budget or schema.
-//   * No cache of any kind (Parallel Customer Terms §2(b)/(c)).
+//   * Nothing is kept here. shopping-search can save finished results, off by default:
+//     see _shared/shoppingSaved.ts for the Parallel terms that apply.
 //   * Nothing here logs the query.
 
+import { scopesForQuery } from './shoppingKeywords.ts';
 import { GeminiRestClient, type FetchLike, type GeminiRestResponse } from './geminiRest.ts';
 import { fallbackModelFor, fallbackReasonFor, generationConfigFor } from './geminiModel.ts';
 import {
@@ -201,6 +203,8 @@ export interface ShoppingPipelineDeps {
     /** Let Parallel answer from its cache when the live fetch fails. Default false:
      *  a cached price could be days old. Anything read this way still is never 'verified'. */
     allowCachedPages?: boolean;
+    /** Search these lists instead of choosing by the query's words (the eval's baseline). */
+    searchScopes?: readonly SearchScope[];
     /** Override how long a read about to land may still arrive once there is a choice (tests). */
     graceMs?: number;
     /** Override OPTIONS_RESPONSE_MS (tests). */
@@ -588,6 +592,7 @@ async function verifyPage(
     let rawText = '';
     let fullText = '';
     let observedAt: string | null = null;
+    let copyDay: string | null = null;
     let fromExcerpt = false;
 
     if (isReadBlockedHost(url)) {
@@ -625,6 +630,7 @@ async function verifyPage(
             fullText = page.fullContent ?? '';
             title = page.title ?? title;
             observedAt = page.sourceObservedAt;
+            copyDay = page.acquiredDay;
         } catch (e) {
             // The overall deadline ended the call: nothing left to fall back with.
             if (signal.aborted || deps.useSearchExcerpts !== true) throw e;
@@ -635,6 +641,7 @@ async function verifyPage(
     if (fromExcerpt) {
         rawText = src.text;
         observedAt = null; // a search excerpt has no trustworthy age
+        copyDay = null;
         if (!rawText.trim()) throw new UnreadablePage(timings.readFailure ?? 'no_excerpt');
     }
     timings.source = fromExcerpt ? 'search_excerpt' : 'page';
@@ -709,6 +716,7 @@ async function verifyPage(
         conditionalPrice: o.conditionalPrice,
         // Provider-reported only. Never our clock, never the model's guess.
         sourceObservedAt: observedAt,
+        copyDay,
         fromSearchExcerpt: fromExcerpt,
     };
 }
@@ -771,7 +779,7 @@ export async function runShoppingPipeline(
         // 1. Parallel search, every scope at once. One scope failing costs recall,
         // not the search; all of them failing is an error.
         let t = now();
-        const settled = await Promise.allSettled(SEARCH_SCOPES.map((scope) =>
+        const settled = await Promise.allSettled((deps.searchScopes ?? scopesForQuery(request.query, SEARCH_SCOPES)).map((scope) =>
             parallelSearch(parallel, queryInput, { timeoutMs: budget(SEARCH_TIMEOUT_MS), signal: abort.signal, scope })));
         timings.searchMs = now() - t;
         const answered = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));

@@ -552,6 +552,24 @@ describe('runShoppingPipeline', () => {
             expect(result.offers).toHaveLength(1);
         });
 
+        it('keeps the copy date on the offer, so a saved price knows when it runs out', async () => {
+            const day = new Date().toISOString().slice(0, 10);
+            const { result } = await run(world(`${day}T00:00:00Z`), request(), { pageMaxAgeSeconds: 86_400 });
+            expect(result.offers[0].evidence.copyDay).toBe(day);
+        });
+
+        it('searches only the shop lists that sell the thing', async () => {
+            const domains: (string[] | undefined)[] = [];
+            const f = fakeFetch(world(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`));
+            const spy = (async (input: string, init: RequestInit) => {
+                if (String(input).endsWith('/v1/search')) domains.push(JSON.parse(String(init.body)).advanced_settings?.source_policy?.include_domains);
+                return (f.impl as unknown as (i: string, n: RequestInit) => Promise<Response>)(input, init);
+            }) as unknown as typeof fetch;
+            await runShoppingPipeline(request({ query: 'headphones' }), { parallelKey: 'P', geminiKey: 'G', geminiModel: 'm', fetchImpl: spy });
+            expect(domains).toHaveLength(2);
+            expect(domains.flat()).not.toContain('clarks.com');
+        });
+
         it('tells Parallel the limit and allows no fallback', async () => {
             const bodies: { urls: string[]; advanced_settings: { fetch_policy: Record<string, unknown> } }[] = [];
             const w = world(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
