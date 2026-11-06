@@ -43,8 +43,6 @@ const GOAL_NAME_MAX = 20;
 const RING_SIZE = 210;
 const RING_RADIUS = 68;
 const RING_STROKE = 12;
-/** A solid ring reads heavier on white than a gradient does on navy. */
-const RING_STROKE_WHITE = 6;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 // Usable width inside the stroke for centred content (pager pages, amount).
 const RING_INNER_WIDTH = 150;
@@ -169,14 +167,14 @@ function SafeToSpendRing({
                         </SvgLinearGradient>
                     </Defs>
                 )}
-                <Circle cx="80" cy="80" r={RING_RADIUS} fill="none" stroke="#1F2937" strokeWidth={isWhiteTheme() ? RING_STROKE_WHITE : RING_STROKE} />
+                <Circle cx="80" cy="80" r={RING_RADIUS} fill="none" stroke="#1F2937" strokeWidth={RING_STROKE} />
                 <AnimatedCircle
                     cx="80"
                     cy="80"
                     r={RING_RADIUS}
                     fill="none"
                     stroke={stroke}
-                    strokeWidth={isWhiteTheme() ? RING_STROKE_WHITE : RING_STROKE}
+                    strokeWidth={RING_STROKE}
                     strokeLinecap="round"
                     strokeDasharray={`${RING_CIRCUMFERENCE}`}
                     strokeDashoffset={dashOffset}

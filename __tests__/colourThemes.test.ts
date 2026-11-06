@@ -178,11 +178,6 @@ describe('themeProps', () => {
         expect((out.colors as string[])[0]).toBe((out.colors as string[])[1]);
     });
 
-    it('leaves a list of choices named options alone', () => {
-        const options = ['Weekly', 'Monthly'];
-        expect(themeProps('black', { options }).options).toBe(options);
-    });
-
     it('keeps a soft grey shadow on White', () => {
         const soft = themeStyle('white', { shadowColor: '#000', shadowOpacity: 0.45 }) as Record<string, unknown>;
         expect(soft.shadowOpacity).toBe(0.08);
@@ -201,6 +196,23 @@ describe('themeProps', () => {
         const child = button.children as unknown as { props: { style: { color: string } } }[];
         expect((Array.isArray(child) ? child[0] : (child as never as { props: { style: { color: string } } })).props.style.color).toBe(WHITE_ON_FILL);
     });
+
+    it('keeps a nested status bar and blur readable on White', () => {
+        expect(themeProps('white', { style: 'light' }).style).toBe('dark');
+        expect(themeProps('black', { style: 'light' }).style).toBe('light');
+        expect(themeProps('white', { tint: 'dark' }).tint).toBe('light');
+    });
+
+    it('themes slider colours', () => {
+        const out = themeProps('white', { thumbTintColor: '#F9FAFB', maximumTrackTintColor: '#374151' });
+        expect(out.thumbTintColor).toBe(WHITE_INK);
+        expect(out.maximumTrackTintColor).toBe(WHITE_LINE);
+    });
+
+    it('leaves a plain options list as a list', () => {
+        const options = ['a', 'b'];
+        expect(themeProps('white', { options }).options).toBe(options);
+    });
 });
 
 describe('wiring', () => {
@@ -215,5 +227,21 @@ describe('wiring', () => {
         // Metro caches resolutions per folder, so an opt-out by file path would
         // silently un-theme a whole folder. Opt-outs must use the pragma.
         expect(metro).not.toMatch(/originModulePath\.includes\('\/components/);
+    });
+});
+
+describe('loading the stored theme', () => {
+    it('does not hold first paint when the read stalls', async () => {
+        const AsyncStorage = require('@react-native-async-storage/async-storage');
+        const { __resetAppTheme, loadAppTheme } = require('../lib/theme/appTheme');
+        __resetAppTheme();
+        const read = jest.spyOn(AsyncStorage, 'getItem').mockReturnValue(new Promise(() => {}));
+        jest.useFakeTimers();
+        const loaded = loadAppTheme();
+        jest.advanceTimersByTime(1000);
+        jest.useRealTimers();
+        await expect(loaded).resolves.toBe('stash');
+        read.mockRestore();
+        __resetAppTheme();
     });
 });

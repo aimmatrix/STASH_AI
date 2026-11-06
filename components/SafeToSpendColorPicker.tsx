@@ -40,7 +40,8 @@ export function SafeToSpendColorPicker({ value, onChange }: SafeToSpendColorPick
             >
                 {emeraldActive ? <Check size={14} color="#0B1220" strokeWidth={3} /> : null}
             </Pressable>
-            {SAFE_TO_SPEND_COLOR_SWATCHES.map((s) => {
+            {/* Stash keeps the swatches it always had; plain is for White and Black. */}
+            {SAFE_TO_SPEND_COLOR_SWATCHES.filter((s) => theme !== 'stash' || s.hex !== PLAIN_SAFE_TO_SPEND_COLOR).map((s) => {
                 const active = shown === s.hex;
                 const plainOnWhite = onWhite && s.hex === PLAIN_SAFE_TO_SPEND_COLOR;
                 return (
