@@ -6,4 +6,5 @@ export const FEATURE_FLAGS = {
   sponsoredProducts: false,    // Thrad sponsored slot — OFF; when ON, free-tier only
   complaintAssistant: true,    // AI Complaint Assistant (Pro; 1 free draft/user)
   potLocking: true,            // Phase 2 — lock a pot until a date (FREE)
+  stashBotRoomForEveryone: false, // Stash Bot room layout for existing bots too; off = only bots first opened on this build
 } as const;

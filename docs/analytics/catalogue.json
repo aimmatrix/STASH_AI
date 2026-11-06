@@ -3759,7 +3759,10 @@
             "wear",
             "colour",
             "face",
-            "light"
+            "light",
+            "earn",
+            "gym",
+            "about"
           ]
         }
       },
