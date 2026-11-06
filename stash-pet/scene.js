@@ -3499,7 +3499,7 @@ let down = null;
 let patting = null;
 canvas.addEventListener('pointerdown', (e) => {
   down = { x: e.clientX, y: e.clientY, t: performance.now() }; firstTouch(); setLookFromPointer(e);
-  const hit = partAt(e); patting = hit && hit.part === 'head' && state.life === 'ok' ? { x: e.clientX, y: e.clientY, dist: 0 } : null;
+  const hit = partAt(e), waiting = curSeq() && curSeq().respond && act.waiting; patting = hit && hit.part === 'head' && state.life === 'ok' && !waiting ? { x: e.clientX, y: e.clientY, dist: 0 } : null;
   if (patting) controls.enabled = false;
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -3513,7 +3513,7 @@ const endPointer = (e) => {
   if (down && !patting && !widget.on) { // a quick upward swipe on the stage throws the ball (the 'throwBall' command does the same)
     const dx = e.clientX - down.x, dy = e.clientY - down.y;
     if (-dy > 70 && -dy > Math.abs(dx) * 0.9 && performance.now() - down.t < 600) {
-      const dir = clamp(dx / -dy, -1, 1); emitHost('throw', { dir: +dir.toFixed(2) }); if (act.name === 'throwBall' ? seqRespond() : false) { down = null; patting = null; controls.enabled = true; return; } play('throwBall', { id: 'swipe-' + Math.round(performance.now()), dir }); if (lastFocus === 'all') focusOn('all');
+      const dir = clamp(dx / -dy, -1, 1); emitHost('throw', { dir: +dir.toFixed(2) }); if (act.name === 'throwBall' && seqRespond()) { down = null; patting = null; controls.enabled = true; return; } play('throwBall', { id: 'swipe-' + Math.round(performance.now()), dir }); if (lastFocus === 'all') focusOn('all');
       down = null; patting = null; controls.enabled = true; return;
     }
   }
@@ -3907,13 +3907,14 @@ function defSeq(name, cfg) {
   ACTIONS[name] = {
     seq: true, care: !!cfg.care, baby: cfg.baby !== false, offOk: !!cfg.offOk, prio: SEQ_PRIO[cfg.prio || 'outcome'],
     dur: cfg.dur, keys: cfg.keys, lock: cfg.lock, needs: cfg.needs, alt: cfg.alt, coalesce: !!cfg.coalesce, respond: !!cfg.respond,
-    setup: (o) => { Object.keys(act).forEach((k) => { if (/^w[A-Z]/.test(k)) act[k] = 0; }); act.ls = undefined; act.bonked = null; act.hang = null; act.turn = 0; if (cfg.setup) cfg.setup(o); },
+    setup: (o) => { Object.keys(act).forEach((k) => { if (/^w[A-Z]/.test(k)) act[k] = 0; }); act.ls = undefined; act.tl = undefined; act.pulse = null; act.bonked = null; act.hang = null; act.turn = 0; if (cfg.setup) cfg.setup(o); },
     live: !!cfg.live,
     pose: (u, p, t) => {
       act.headY = 0;
       cfg.seq(seqTime(ACTIONS[name]), p, t, stageOf() === 'baby');
       // the head follows the eyes, a beat behind, so it reads as looking at things
-      act.turn = (act.turn || 0) + (clamp(anim.lookTarget.x, -1, 1) * 0.34 - (act.turn || 0)) * 0.12; if (!act.rm && !power.off) act.headY += act.turn;
+      const dt = clamp(anim.t - (act.tl ?? anim.t), 0, 0.05); act.tl = anim.t;
+      act.turn = (act.turn || 0) + (clamp(anim.lookTarget.x, -1, 1) * 0.34 - (act.turn || 0)) * (1 - Math.exp(-7.5 * dt)); if (!act.rm && !power.off) act.headY += act.turn;
     },
     cleanup: () => { if (cfg.cleanup) cfg.cleanup(); seqCleanup(); },
   };
@@ -4292,7 +4293,7 @@ defSeq('paperPlane', {
     }
     if (s >= 3.2 && s < 4.2) { lookAtWorld(paper.visible ? paper.getWorldPosition(tmpV) : binTop()); }
     act.face = s < 0.4 ? null : s < 1.6 ? 'big' : s < 2.8 ? 'content' : s < 3.2 ? 'squint' : s < 4.1 ? 'surprised' : s < 4.8 ? 'wink' : 'sunny';
-    if (morningBin.userData.wob > 0) { morningBin.userData.wob = Math.max(0, morningBin.userData.wob - 1 / 40); morningBin.rotation.z = Math.sin(t * 28) * 0.1 * morningBin.userData.wob; }
+    const binDt = seqDt(s); if (morningBin.userData.wob > 0) { morningBin.userData.wob = Math.max(0, morningBin.userData.wob - binDt * 1.5); morningBin.rotation.z = fxOk() ? Math.sin(t * 28) * 0.1 * morningBin.userData.wob : 0; }
     const pump = act.landAt != null ? envelope(clamp((act.t - act.landAt) / 1.1, 0, 1), 0.15, 0.35) : 0; // yes!
     mixPose(p, freeArms({ lz: -2.2, lx: -0.2, lez: -0.3, lex: 0, rz: 2.2, rx: -0.2, rez: 0.3, rex: 0, headX: tipBack(-0.08) }), pump);
     if (act.landAt != null) act.face = act.t < act.landAt + 0.8 ? 'cheer' : 'sunny';
@@ -4346,7 +4347,7 @@ defSeq('catch', {
 /* ---- Baby and Kid ---- */
 // Smoothed weights: a pose eases towards where the moment wants it, so phases never snap.
 function seqW(key, want, rate, dt) { act[key] = (act[key] || 0) + (want - (act[key] || 0)) * (1 - Math.exp(-rate * dt)); return act[key]; }
-function seqDt(s) { const d = clamp(s - (act.ls ?? s), 0, 0.05); act.ls = s; return d; }
+function seqDt(s) { const d = act.rm ? 1 / 60 : clamp(s - (act.ls ?? s), 0, 0.05); act.ls = s; return d; } // held key poses don't advance s, so reduced motion eases on a steady step
 const setBeat = (name, open) => { act.waiting = open; if (act.inviteOpen !== open) { act.inviteOpen = open; emitHost('invite', { name, open }); } };
 
 // Peekaboo: hands up over its eyes (a Baby has paws on its screen). It can't resist a peep round the
@@ -4361,7 +4362,7 @@ defSeq('peekaboo', {
     if (r == null && s >= PEEK_WINDOW && act.waiting) setBeat('peekaboo', false);
     const hide = k01(s, 0, 0.45) * (r != null ? 1 - k01(s, r, r + 0.12) : 1 - k01(s, PEEK_WINDOW, PEEK_WINDOW + 0.6));
     const reveal = r != null ? envelope(clamp((s - r) / 1.5, 0, 1), 0.06, 0.35) : 0;
-    const peep = r == null && !act.rm ? Math.max(...PEEPS.map((a, i) => k01(s, a, a + 0.18) * (1 - k01(s, a + 0.75, a + 0.95)) * (i % 2 ? -1 : 1)).map(Math.abs)) : 0;
+    const peep = r == null && !act.rm ? Math.max(...PEEPS.map((a) => k01(s, a, a + 0.18) * (1 - k01(s, a + 0.75, a + 0.95)))) : 0;
     const side = s > PEEPS[1] - 0.2 ? -1 : 1;
     if (!baby) {
       mixPose(p, freeArms({ lz: -0.2, lx: -1.72, lez: 0.5, lex: -0.68, rz: 0.2, rx: -1.72, rez: -0.5, rex: -0.68, headX: 0.26 }), hide);

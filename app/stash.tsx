@@ -463,26 +463,25 @@ function StashScreenContent() {
     }, [router]);
 
     const onSceneEvent = useCallback((e: StashSceneEvent) => {
-        if (e.type === 'ready') scene.current?.invites(room);
+        if (e.type === 'ready') scene.current?.invites(room && tabRef.current === 'today');
         else if (e.type === 'tap') {
             if (!asleep && !dead && e.part !== 'play') countTap(); // a tap while asleep wakes it: that one is remembered on its own
             if (!asleep && !dead && (e.part === 'pat' || e.part === 'head')) void claimGoal('pat');
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
             track('stash_tapped', { part: ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'].includes(e.part) ? e.part : 'body' });
         } else if (e.type === 'invite') {
-            if (!e.open || promptedGame.current) { if (!e.open && e.name !== 'throwBall') promptedGame.current = false; return; }
-            promptedGame.current = true;
-            showToast(e.name === 'highFive' ? t('Tap to high five') : e.name === 'peekaboo' ? t('Tap to say boo') : t('Tap the ball to send it back'));
+            if (!e.open) return;
+            const fresh = Date.now() - lastInvite.current > 6000;
+            lastInvite.current = Date.now();
+            if (fresh) showToast(e.name === 'highFive' ? t('Tap to high five') : e.name === 'peekaboo' ? t('Tap to say boo') : t('Tap the ball to send it back'));
         } else if (e.type === 'rally') {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
             if (e.n >= 2) showToast(fillTokens(t('{n} in a row!'), { '{n}': String(e.n) }));
         } else if (e.type === 'combo') {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-            promptedGame.current = false;
             if (e.name === 'highFive') { highFives.current += 1; AsyncStorage.setItem(HIGH_FIVES_KEY, String(highFives.current)).catch(() => {}); }
         } else if (e.type === 'sequenceDone') {
-            if (e.name === 'throwBall') promptedGame.current = false;
-            if (!e.completed && (e.reason === 'battery' || e.reason === 'asleep') && (e.name === 'highFive' || e.name === 'throwBall' || e.name === 'peekaboo')) showToast(t('Stash Bot is too tired to play.'));
+            if (!e.completed && (e.reason === 'battery' || e.reason === 'asleep') && ['highFive', 'throwBall', 'ballBonk', 'peekaboo'].includes(e.name)) showToast(t('Stash Bot is too tired to play.'));
         } else if (e.type === 'error') { track('stash_scene_error', { reason: e.reason || 'unknown' }); void finishWorkout(false);
         } else if (e.type === 'sizeComplete') {
             if (e.id === sizeReveal?.id) acknowledgeSize(bodySize);
@@ -548,16 +547,16 @@ function StashScreenContent() {
 
     // ── games: you start one from Play, or Stash Bot offers one ──────────────────
     const highFives = useRef(0);
-    const promptedGame = useRef(false);
+    const lastInvite = useRef(0); // one prompt per game: its later turns follow within seconds
     useEffect(() => { AsyncStorage.getItem(HIGH_FIVES_KEY).then((v) => { highFives.current = Number(v) || 0; }).catch(() => {}); }, []);
-    useEffect(() => { scene.current?.invites(room); }, [room]);
+    useEffect(() => { scene.current?.invites(room && tab === 'today'); }, [room, tab]); // not while you're busy in a sheet
     const startGame = useCallback((name: 'highFive' | 'throwBall' | 'peekaboo') => {
         Haptics.selectionAsync().catch(() => {});
-        track('stash_tab_opened', { tab: 'play' });
-        promptedGame.current = false;
-        openTab('today');
+        lastInvite.current = 0;
+        setTab('today');
+        scene.current?.focus('all');
         setTimeout(() => scene.current?.fx(name, { id: `${name}-${Date.now()}`, familiar: name === 'highFive' && highFives.current >= 3 }), 260);
-    }, [openTab]);
+    }, []);
 
     const openCat = useCallback((next: Cat) => {
         if (next === cat) return;
@@ -908,7 +907,7 @@ function StashScreenContent() {
                 {doors.map(({ id, label, Icon }) => (
                     <Pressable key={id} onPress={() => openTab(id)} style={({ pressed }) => [styles.door, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={label} ph-label={`stash.door.${id}`}>
                         <Icon size={24} color={C.goldText} />
-                        <Text style={styles.doorText} translate={false} numberOfLines={1} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{label}</Text>
+                        <Text style={styles.doorText} translate={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{label}</Text>
                     </Pressable>
                 ))}
             </View>
