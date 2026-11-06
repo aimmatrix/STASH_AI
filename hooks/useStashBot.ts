@@ -42,6 +42,20 @@ const MIN_GAP_MS = 10_000; // between two calls
 const DAILY_CALLS = 40;
 const THINK_DELAY_MS = 1_200; // let a burst of things settle into one call
 
+// What this phone last knew of each bot, in memory (lib/screenSeeds.ts). The screen
+// shows it while the server answers: the speech bubble used to wait for that answer
+// and then land on top of the list, pushing everything down. Display only; nothing
+// here is treated as loaded until the server has answered (see `saved` below).
+const mindSeeds = new Map<string, Saved>();
+
+export async function primeStashBotMind(userId: string): Promise<void> {
+    if (mindSeeds.has(userId)) return;
+    try {
+        const raw = await AsyncStorage.getItem(KEY + userId);
+        if (raw && !mindSeeds.has(userId)) mindSeeds.set(userId, JSON.parse(raw) as Saved);
+    } catch { /* it only means the bubble arrives with the server's answer */ }
+}
+
 export interface BotSay { text: string; move: BotMove; sceneMood: 'happy' | 'worried' | 'angry'; at: number }
 
 export interface BotTomb {
@@ -86,6 +100,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
     const { user } = useAuth();
     const userId = user?.id ?? (STASH_PET_DEMO ? 'demo' : null);
     const [saved, setSaved] = useState<Saved | null>(null);
+    const [seen, setSeen] = useState<Saved | null>(() => (userId ? mindSeeds.get(userId) ?? null : null));
     const [thinking, setThinking] = useState(false);
     const [serverGrave, setServerGrave] = useState<BotGrave | null>(null);
     const ref = useRef<Saved | null>(null);
@@ -102,13 +117,23 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
     const commit = useCallback((next: Saved) => {
         ref.current = next;
         setSaved(next);
-        if (userId) AsyncStorage.setItem(KEY + userId, JSON.stringify(next)).catch(() => {});
+        if (userId) {
+            mindSeeds.set(userId, next);
+            AsyncStorage.setItem(KEY + userId, JSON.stringify(next)).catch(() => {});
+        }
     }, [userId]);
 
     // ── which bot is this? ───────────────────────────────────────────────────
     const reboots = pet?.reboots ?? 0;
     const dead = pet?.dead === true;
     const ready = !!pet;
+    // A new life is a different bot: never show the last one's words.
+    const seenLife = useRef(reboots);
+    if (seenLife.current !== reboots) {
+        seenLife.current = reboots;
+        if (userId) mindSeeds.delete(userId);
+        if (seen) setSeen(null);
+    }
     useEffect(() => {
         let alive = true;
         proDenied.current = false;
@@ -118,6 +143,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
             const now = Date.now();
             let local: Saved | null = null;
             try { const raw = await AsyncStorage.getItem(KEY + userId); if (raw) local = JSON.parse(raw) as Saved; } catch { local = null; }
+            if (alive && local) setSeen((s) => s ?? local);
             const server = await fetchBotSoul();
             if (!alive || owner.current !== userId) return;
             if (server.ok) {
@@ -280,12 +306,15 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
         };
     }, [dead, serverGrave, saved?.seed, saved?.bornAt, saved?.memories, saved?.feelings, userId, graveLife, eulogy]);
 
+    const shown = saved ?? seen;
+    const shownSoul = useMemo(() => soul ?? (seen ? soulFor(seen.seed, seen.feelings) : null), [soul, seen]);
+
     return {
-        soul,
+        soul: shownSoul,
         lifeNo: saved?.lifeNo ?? reboots + 1,
-        feelings: saved?.feelings ?? null,
-        memories: saved?.memories ?? [],
-        say: saved?.say ?? null,
+        feelings: shown?.feelings ?? null,
+        memories: shown?.memories ?? [],
+        say: shown?.say ?? null,
         thinking,
         tomb,
         record,

@@ -194,6 +194,8 @@ export interface UseMoneyStretchOffer {
     reviewBills: () => void;
     reviewKeptAside: () => void;
     pressRow: () => void;
+    /** Whether the quiet row shows is decided: Home waits for it before lifting its cover. */
+    rowSettled: boolean;
 }
 
 interface Held {
@@ -683,5 +685,6 @@ export function useMoneyStretchOffer(args: UseMoneyStretchOfferArgs): UseMoneySt
         }
         : null;
 
-    return { enabled, sheet, row, accept: () => { void accept(); }, notNow, reviewBills, reviewKeptAside, pressRow };
+    const rowSettled = !enabled || !userId || !online || !snapshot || (history !== null && extras !== null);
+    return { enabled, sheet, row, accept: () => { void accept(); }, notNow, reviewBills, reviewKeptAside, pressRow, rowSettled };
 }

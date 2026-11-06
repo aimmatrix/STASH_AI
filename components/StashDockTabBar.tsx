@@ -13,7 +13,7 @@ import { useRouter, type Href, type Tabs } from 'expo-router';
 import React from 'react';
 import { StyleSheet, View, type StyleProp, type TextStyle } from 'react-native';
 import { useProStatus } from '../context/ProStatusContext';
-import { canUseStashBot } from '../lib/stashBot/access';
+import { showStashBotEntry } from '../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -32,8 +32,8 @@ const SCREEN_BG = '#111827';
 
 export function StashDockTabBar({ state, descriptors, navigation, insets }: TabBarProps) {
     const router = useRouter();
-    const { viewerIsPro, proStatusLoading } = useProStatus();
-    const showBot = canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO });
+    const { viewerIsPro, proStatusLoading, proHint } = useProStatus();
+    const showBot = showStashBotEntry({ isPro: viewerIsPro, proStatusLoading, proHint, isDemo: STASH_PET_DEMO });
     const focusedKey = state.routes[state.index]?.key;
     // Wide screens (app/(tabs)/_layout.tsx): a rail down the right edge, centred top to bottom, under the right thumb.
     const rail = focusedKey ? descriptors[focusedKey]?.options.tabBarPosition === 'right' : false;

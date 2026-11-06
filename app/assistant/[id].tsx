@@ -12,7 +12,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronUp, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target } from 'lucide-react-native';
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronUp, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Square, Target } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { useChatPane, usePaneParams } from '../../context/ChatPaneContext';
@@ -771,6 +771,20 @@ export default function Chat() {
     const composerRef = useRef<TextInput | null>(null);
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
+    // Which thread is on screen is only known once the conversation list is in and
+    // that thread's history has been read. Until then the first-chat home (title and
+    // starters) must not show: it flashed on every open, then history replaced it.
+    const [conversationsLoaded, setConversationsLoaded] = useState(false);
+    // `sending` stays true while the reply is post-processed. The reply takes the
+    // thinking bubble's place the moment it lands: with both on screen the thread
+    // rose by the bubble's height, then dropped back when `sending` cleared.
+    const [replyLanded, setReplyLanded] = useState(false);
+    const [threadLoadedFor, setThreadLoadedFor] = useState<string | null | undefined>(undefined);
+    // The composer stays usable during a send, so a draft restored after a failed
+    // one joins whatever has been typed since instead of replacing it.
+    const restoreDraft = useCallback((draft: string) => {
+        setInputText((typed) => (typed.trim() ? `${draft} ${typed.trim()}` : draft));
+    }, []);
     // "Stop waiting": the controller of the one Atlas/Solon reply in flight.
     // Set only once the AI request itself is under way (not during the
     // conversation / user-message saves before it: those settle on their own),
@@ -2360,6 +2374,7 @@ export default function Chat() {
                 }
             }
         }
+        setConversationsLoaded(true);
     }, [user, currentConversationId, persona]);
 
     // Load chat history for current conversation
@@ -2377,6 +2392,7 @@ export default function Chat() {
         if (shouldSkipAdoptionReload(currentConversationId, skipReloadConversationIdRef.current)) {
             skipReloadConversationIdRef.current = null;
             setLoading(false);
+            setThreadLoadedFor(currentConversationId);
             return;
         }
 
@@ -2424,6 +2440,7 @@ export default function Chat() {
 
         if (gen !== loadGenRef.current) return;
         setLoading(false);
+        setThreadLoadedFor(currentConversationId);
     }, [user, currentConversationId, applyClientMeta]);
 
     // B1 — fetch the next 40 older messages once the user scrolls to the top
@@ -2480,6 +2497,7 @@ export default function Chat() {
         setCurrentConversationId(null);
         setMessages([]);
         setConversations([]);
+        setConversationsLoaded(false);
         hasFetchedOpener.current = false;
         setOpenerResolved(false);
         // New persona → re-evaluate staleness fresh for that persona's chat.
@@ -2824,6 +2842,7 @@ export default function Chat() {
         const requestController = new AbortController();
         activeRequestRef.current = requestController;
         setSending(true);
+        setReplyLanded(false);
         setCancelledRequestConversationId(null);
         setInputText('');
 
@@ -2904,7 +2923,7 @@ export default function Chat() {
             });
 
             if (prep.status === 'conversation_failed') {
-                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); setInputText(userMessage); }
+                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); restoreDraft(userMessage); }
                 return;
             }
             convId = prep.convId ?? convId;
@@ -2914,7 +2933,7 @@ export default function Chat() {
                     setMessages(prev => prev.map(m =>
                         m.id === optimisticId ? { ...m, sendFailed: true } : m,
                     ));
-                    setInputText(userMessage);
+                    restoreDraft(userMessage);
                 }
                 return;
             }
@@ -2926,7 +2945,7 @@ export default function Chat() {
                 } else if (stillCurrent()) {
                     // Never saved: the message goes back in the box, not into limbo.
                     setMessages(prev => prev.filter(m => m.id !== optimisticId));
-                    setInputText(userMessage);
+                    restoreDraft(userMessage);
                 }
                 handleStoppedWait();
                 return;
@@ -3267,6 +3286,7 @@ export default function Chat() {
             // pure read, or a re-render mid-animation could flip the row
             // onto the static renderer and snap the words into place.
             revealIdsRef.current.add(savedAssistantMsg.id);
+            setReplyLanded(true);
             if (stillCurrent()) {
                 setMessages(prev => {
                     if (prev.some(m => m.id === savedAssistantMsg.id)) {
@@ -4607,11 +4627,23 @@ export default function Chat() {
     // shows the list directly. Later in a thread the same list sits behind a
     // quiet "Suggested questions" disclosure (R6), so users never have to
     // start a new chat just to see the questions again.
-    const showStarters = !queuedAsk && messages.length <= 1 && !sending && !inputText.trim();
-    const showSuggestionsToggle = !queuedAsk && messages.length > 1 && !sending && !inputText.trim();
+    const threadPending = !conversationsLoaded || threadLoadedFor !== currentConversationId;
+    const showStarters = !queuedAsk && messages.length <= 1 && !sending && !threadPending;
+    const showSuggestionsToggle = !queuedAsk && messages.length > 1;
+    // These sit at the foot of the inverted thread, so taking one away moves every
+    // message on screen: the first letter typed dropped the thread, a send moved it
+    // again and the reply a third time. While typing or waiting they keep their place,
+    // unseen and untappable.
+    const suggestionsAtRest = !sending && !inputText.trim();
     useEffect(() => { setSuggestionsOpen(false); }, [currentConversationId, persona]);
     useEffect(() => { if (sending || queuedAsk || inputText.trim()) setSuggestionsOpen(false); }, [sending, queuedAsk, inputText]);
-    const suggestionsExpanded = showSuggestionsToggle && suggestionsOpen;
+    const suggestionsExpanded = showSuggestionsToggle && suggestionsAtRest && suggestionsOpen;
+    const suggestionsSlotHidden = suggestionsAtRest ? undefined : ({
+        style: styles.suggestionsAway,
+        pointerEvents: 'none',
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+    } as const);
 
     // tap -> first visible feedback (the queued bubble, or the prefilled
     // composer). Ids and milliseconds only, never text. Marks older than 2 s
@@ -5406,14 +5438,6 @@ export default function Chat() {
         );
     };
 
-    if (loading && !currentConversationId) {
-        return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#10B981" />
-            </View>
-        );
-    }
-
     // Free user out of daily Atlas messages → composer locked. An armed
     // check-in interview is the one exception: that answer never reaches the
     // chat quota, so the lock would only stop the user replying to Atlas.
@@ -5430,13 +5454,16 @@ export default function Chat() {
         cancelledRequestConversationId,
         currentConversationId,
     });
+    const stoppedNotice = showStoppedNotice ? (
+        <Text style={styles.stopWaitingNotice} accessibilityLiveRegion="polite" testID="atlas-stop-waiting-notice">
+            {translateUiString('Stopped. You can ask again.')}
+        </Text>
+    ) : null;
+    // The quota panel's version. In the composer, stopping is the send button's job
+    // (below): a row that came and went above the field moved the thread twice a send.
     const stopWaitingControls = (
         <>
-            {showStoppedNotice && (
-                <Text style={styles.stopWaitingNotice} accessibilityLiveRegion="polite" testID="atlas-stop-waiting-notice">
-                    {translateUiString('Stopped. You can ask again.')}
-                </Text>
-            )}
+            {stoppedNotice}
             {showStopWaiting && cancellableRequest && (
                 <Pressable
                     style={styles.stopWaitingButton}
@@ -5647,6 +5674,8 @@ export default function Chat() {
                 showsVerticalScrollIndicator={false}
                 inverted
                 keyboardShouldPersistTaps="handled"
+                // A send keeps the keyboard up, so a swipe down the thread puts it away.
+                keyboardDismissMode="on-drag"
                 removeClippedSubviews
                 initialNumToRender={12}
                 maxToRenderPerBatch={8}
@@ -5673,7 +5702,7 @@ export default function Chat() {
                     // A4 — hold off on the persona-intro card until we know a
                     // fresh conversation's opener message isn't about to land;
                     // otherwise the intro flashes for one frame first.
-                    !sending && openerResolved ? (
+                    !sending && openerResolved && !threadPending ? (
                         <View style={styles.emptyState}>
                             <Text style={styles.emptyTitle}>{personaMeta.name}</Text>
                             <Text style={styles.emptySubtitle}>
@@ -5683,11 +5712,27 @@ export default function Chat() {
                     ) : null
                 }
                 ListHeaderComponent={
-                    showStarters ? (
-                        <View style={styles.starterList} testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}>
-                            {starterRows.map((row, i) => renderStarterRow(row, i))}
+                    <>
+                    {sending && !replyLanded ? (
+                        <View style={styles.typingIndicator} testID="assistant-typing-indicator">
+                            {/* The waiting state is the reply bubble at its smallest: same
+                                surface, same hairline, same bottom-left tail. It used to be a
+                                pill with a top-left tail sitting beside loose text — two
+                                objects, pointing the wrong way, where the answer will be one. */}
+                            <View style={styles.thinkingBubble}>
+                                <AiThinkingDots persona={persona} tint={SOLO_THINKING_TINT} bare />
+                                <ThinkingLabel labels={personaMeta.thinkingLabels} />
+                            </View>
+                        </View>
+                    ) : null}
+                    {showStarters ? (
+                        <View {...suggestionsSlotHidden}>
+                            <View style={styles.starterList} testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}>
+                                {starterRows.map((row, i) => renderStarterRow(row, i))}
+                            </View>
                         </View>
                     ) : showSuggestionsToggle ? (
+                        <View {...suggestionsSlotHidden}>
                         <View style={styles.suggestionsWrap}>
                             <Pressable
                                 ph-label="atlas.suggested-questions-toggle"
@@ -5712,18 +5757,9 @@ export default function Chat() {
                                 </View>
                             ) : null}
                         </View>
-                    ) : sending ? (
-                        <View style={styles.typingIndicator} testID="assistant-typing-indicator">
-                            {/* The waiting state is the reply bubble at its smallest: same
-                                surface, same hairline, same bottom-left tail. It used to be a
-                                pill with a top-left tail sitting beside loose text — two
-                                objects, pointing the wrong way, where the answer will be one. */}
-                            <View style={styles.thinkingBubble}>
-                                <AiThinkingDots persona={persona} tint={SOLO_THINKING_TINT} bare />
-                                <ThinkingLabel labels={personaMeta.thinkingLabels} />
-                            </View>
                         </View>
-                    ) : null
+                    ) : null}
+                    </>
                 }
             />
 
@@ -5845,7 +5881,7 @@ export default function Chat() {
                 <MemoryFocusChip fact={focusMemory.fact} onClear={clearFocusMemory} />
             ) : null}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
-            {stopWaitingControls}
+            {stoppedNotice}
             <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
                     live-location on/off; free users see a locked pin that opens
@@ -5897,7 +5933,10 @@ export default function Chat() {
                     multiline
                     maxLength={500}
                     textAlignVertical="center"
-                    editable={!sending && !!context}
+                    // Not off while sending: a field that stops being editable loses focus, and
+                    // the keyboard dropping on every send moved the whole screen. The send
+                    // button is what's blocked, so the next message can be typed meanwhile.
+                    editable={!!context}
                     accessible={true}
                     accessibilityLabel={translateUiString(persona === 'solon' ? 'Type a message to Solon' : 'Type a message to Atlas')}
                     onFocus={async () => {
@@ -5919,7 +5958,19 @@ export default function Chat() {
                     }}
                 />
                 <View style={styles.composerAction}>
-                    {!inputText.trim() && !sending ? (
+                    {showStopWaiting && cancellableRequest ? (
+                        <Pressable
+                            style={styles.sendButton}
+                            hitSlop={8}
+                            onPress={() => cancellableRequest.abort()}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Stop waiting')}
+                            accessibilityHint={translateUiString('Stop waiting for this reply')}
+                            testID="atlas-stop-waiting-send"
+                        >
+                            <Square size={13} color={accentTok.onAccent} fill={accentTok.onAccent} strokeWidth={2.5} />
+                        </Pressable>
+                    ) : !inputText.trim() && !sending ? (
                         <VoiceInputButton
                             ph-label="atlas.voice-input"
                             onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
@@ -6763,6 +6814,9 @@ const styles = StyleSheet.create({
     sendButtonDisabled: {
         backgroundColor: surface.track,
         opacity: 0.5,
+    },
+    suggestionsAway: {
+        opacity: 0,
     },
 
     // Out of free chats — the composer's place, docked to the bottom.

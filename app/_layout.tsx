@@ -1167,13 +1167,16 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
 
 // Before any screen mounts, so the first onboarding event already carries
 // market_device (lib/analyticsTraits). Never throws.
+/** The longest the native splash waits for fonts on a cold start. */
+const FONT_WAIT_MS = 1200;
+
 registerDeviceMarket();
 
 export default function RootLayout() {
-  // Fonts load in parallel behind the animated splash; we no longer gate any
-  // effect on `loaded` (the weekly-summary scheduling that used it moved to a
-  // user-gated effect), so the return value is intentionally unused.
-  useFonts({
+  // Fonts load in parallel behind the native splash, which waits for them (see
+  // the hideAsync effect below): text that paints in the system font and then
+  // swaps to Inter moves every line on the screen.
+  const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
@@ -1367,14 +1370,23 @@ export default function RootLayout() {
     return () => subscription.remove();
   }, []);
 
-  // Hide the native splash as soon as possible — our animated splash covers
-  // the UI while fonts continue loading in the background. This removes the
-  // font-load delay from the cold-start critical path.
+  // Hide the native splash once the fonts are in, or after FONT_WAIT_MS at the
+  // latest: the quick splash is only 450 ms, so without this a slower font load
+  // ran past it and the whole first screen reflowed as Inter swapped in.
+  const fontsSettled = fontsLoaded || !!fontError;
   useEffect(() => {
-    try {
-      SplashScreen.hideAsync().catch(() => {});
-    } catch { /* noop */ }
-  }, []);
+    const hide = () => {
+      try {
+        SplashScreen.hideAsync().catch(() => {});
+      } catch { /* noop */ }
+    };
+    if (fontsSettled) {
+      hide();
+      return undefined;
+    }
+    const timer = setTimeout(hide, FONT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [fontsSettled]);
 
   // We deliberately do NOT request notification permissions on startup. iOS
   // denies are permanent; cold-start prompts get denied by ~60% of users.
@@ -1411,10 +1423,9 @@ export default function RootLayout() {
     return () => clearTimeout(fallbackId);
   }, [showSplash, splashMode]);
 
-  // FIX (BUG-26-1): splash only waits for its own animation to finish — it
-  // no longer holds the UI back on font loading. The Inter fonts load in
-  // parallel and swap in once ready; the brief system-font flash is
-  // infinitely better than an extra 1.5–3s of splash on first install.
+  // FIX (BUG-26-1): the animated splash only waits for its own animation. The
+  // native splash in front of it waits for the fonts, capped at FONT_WAIT_MS, so
+  // a slow first install can't hold the launch for seconds.
   // Auth, dashboard fetch, and biometric hardware detection now warm up
   // behind the splash, so the first paint is already usable when it fades.
   const splashVisible = showSplash;

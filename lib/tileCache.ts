@@ -66,6 +66,21 @@ export async function getCachedTile<T>(
   return unwrap<T>(disk.data);
 }
 
+/**
+ * The same read, but synchronous and memory-only: what a screen can use for its
+ * very first paint. Anything that wants it must have been primed first.
+ */
+export function peekCachedTile<T>(tileKey: string, userId: string | null | undefined): { data: T; ageMs: number } | null {
+  if (!userId) return null;
+  const memHit = getCache<TileEnvelope<T>>(tileKeyFor(tileKey, userId), UNBOUNDED_TTL_MS);
+  return memHit ? unwrap<T>(memHit.data) : null;
+}
+
+/** Loads tiles from disk into memory, so peekCachedTile finds them. Never rejects. */
+export async function primeCachedTiles(tileKeys: string[], userId: string): Promise<void> {
+  await Promise.all(tileKeys.map((key) => getCachedTile(key, userId).catch(() => null)));
+}
+
 /** Persists the last-successful response for a tile, overwriting any prior entry. */
 export function setCachedTile<T>(tileKey: string, userId: string, data: T): void {
   if (!userId) return;

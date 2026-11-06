@@ -12,10 +12,14 @@
 // - refreshProStatus(): re-read entitlement (e.g. after a purchase).
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAuth } from './AuthContext';
 import { useSubscription } from '../hooks/useSubscription';
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { paywallTriggerOrUnspecified, UNSPECIFIED_PAYWALL_TRIGGER, type PaywallTrigger } from '../lib/paywallTrigger';
 import { openAccessFor, paywallRedirectsToAccess } from '../lib/access/accessGateRegistry';
+import { getCachedTile, setCachedTile } from '../lib/tileCache';
+
+const PRO_HINT_TILE = 'pro_hint';
 
 interface ProStatusValue {
   viewerIsPro: boolean;
@@ -27,6 +31,12 @@ interface ProStatusValue {
    * Gates that merely hide a Pro affordance can ignore it.
    */
   proStatusLoading: boolean;
+  /**
+   * What this device last knew about Pro, for LAYOUT only: so something a Pro user
+   * always sees is drawn on the first paint instead of popping in once entitlement
+   * lands. null = nothing known. Never gate a feature or a payload on this.
+   */
+  proHint: boolean | null;
   /** Show the shared Stash Pro paywall. `trigger` (the feature or door that surfaced it) is required: it is the paywall funnel's only "where". */
   openPaywall: (trigger: PaywallTrigger) => void;
   /** Re-read entitlement from RevenueCat/Supabase. */
@@ -36,6 +46,7 @@ interface ProStatusValue {
 const ProStatusContext = createContext<ProStatusValue>({
   viewerIsPro: false,
   proStatusLoading: false,
+  proHint: null,
   openPaywall: () => {},
   refreshProStatus: () => {},
 });
@@ -51,6 +62,21 @@ export function openGlobalPaywall(trigger: PaywallTrigger): boolean {
 
 export function ProStatusProvider({ children }: { children: React.ReactNode }) {
   const { isPro, loading: proStatusLoading, refresh } = useSubscription();
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const [proHint, setProHint] = useState<boolean | null>(null);
+  useEffect(() => {
+    setProHint(null);
+    if (!userId) return undefined;
+    let live = true;
+    void getCachedTile<boolean>(PRO_HINT_TILE, userId).then((hit) => {
+      if (live && hit) setProHint(hit.data === true);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [userId]);
+  useEffect(() => {
+    if (userId && !proStatusLoading) setCachedTile(PRO_HINT_TILE, userId, isPro);
+  }, [userId, proStatusLoading, isPro]);
   const [paywallVisible, setPaywallVisible] = useState(false);
   const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger>(UNSPECIFIED_PAYWALL_TRIGGER);
 
@@ -85,8 +111,8 @@ export function ProStatusProvider({ children }: { children: React.ReactNode }) {
   }, [refresh]);
 
   const value = useMemo<ProStatusValue>(
-    () => ({ viewerIsPro: isPro, proStatusLoading, openPaywall, refreshProStatus }),
-    [isPro, proStatusLoading, openPaywall, refreshProStatus],
+    () => ({ viewerIsPro: isPro, proStatusLoading, proHint, openPaywall, refreshProStatus }),
+    [isPro, proStatusLoading, proHint, openPaywall, refreshProStatus],
   );
 
   return (
