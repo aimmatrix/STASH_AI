@@ -18,9 +18,9 @@ import * as Haptics from 'expo-haptics';
 import { isWhiteTheme, keepColors } from '../lib/theme/applyTheme';
 import { WHITE_ON_FILL } from '../lib/theme/themeColors';
 import { useRouter } from 'expo-router';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Gift, Heart, Moon, Volume2, VolumeX } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Dumbbell, Gift, Heart, Moon, Shirt, Volume2, VolumeX, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, BackHandler, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SvgXml } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -31,6 +31,7 @@ import { canShowStash3D, StashScene, type StashSceneHandle, type StashSceneEvent
 import { useStashBot, type BotSay } from '../hooks/useStashBot';
 import { useStashPet } from '../hooks/useStashPet';
 import { useBotName } from '../hooks/useBotName';
+import { useStashBotRoom } from '../hooks/useStashBotRoom';
 import { useWideLayout } from '../hooks/useWideLayout';
 import { useProStatus } from '../context/ProStatusContext';
 import { canUseStashBot } from '../lib/stashBot/access';
@@ -70,7 +71,8 @@ import { memoryLabel, moodName, personalityName, roman } from '../lib/stashBot/w
 
 // Two tabs: how Stash is doing, and dressing it up. Everything to wear, plus its colour,
 // face and light, sits in one row of categories under Dress up.
-type Tab = 'today' | 'dress';
+// The room layout (hooks/useStashBotRoom.ts) also opens Earn, Gym and About over the panel.
+type Tab = 'today' | 'dress' | 'earn' | 'gym' | 'about';
 const TABS: { id: Tab; label: string }[] = [
     { id: 'today', label: 'Today' },
     { id: 'dress', label: 'Dress up' },
@@ -91,6 +93,8 @@ const catTab = (c: Cat) => (isSlot(c) ? 'wear' : c);
 const itemThumbs = new Map<string, { uri: string }>();
 /** Space between shop tiles; the tile widths are worked out from it. */
 const GRID_GAP = 12;
+/** How far the room's panel rises over the scene, so its round corners show. */
+const ROOM_OVERLAP = 24;
 
 const C = {
     bg: '#0b1220', card: '#121b2c', card2: '#18233a', line: 'rgba(148,163,184,0.14)', line2: 'rgba(148,163,184,0.24)',
@@ -166,6 +170,8 @@ function StashScreenContent() {
     const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh, goals, claimGoal, refreshGoals } = useStashPet();
     const { viewerIsPro, openPaywall } = useProStatus();
     const isPro = viewerIsPro || STASH_PET_DEMO;
+    // The room: Stash Bot stays on screen and everything else opens under it. Phones only.
+    const room = useStashBotRoom(state?.created) && !wide;
     // The name given at sign-up (botOnboarding); "Stash Bot" for a bot never named.
     const botName = useBotName(state?.name);
     const scene = useRef<StashSceneHandle>(null);
@@ -508,9 +514,21 @@ function StashScreenContent() {
     const openTab = useCallback((next: Tab) => {
         setTab(next);
         Haptics.selectionAsync().catch(() => {});
-        track('stash_tab_opened', { tab: next === 'today' ? 'today' : catTab(cat) });
+        track('stash_tab_opened', { tab: next === 'dress' ? catTab(cat) : next });
         scene.current?.focus(next === 'dress' ? catFocus(cat) : 'all');
     }, [cat]);
+
+    // Leaving a sheet drops anything only tried on: it was never bought.
+    const closeSheet = useCallback(() => {
+        if (pending.length) setDraft(null);
+        openTab('today');
+    }, [pending.length, openTab]);
+    useEffect(() => {
+        if (!room || tab === 'today') return;
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => { closeSheet(); return true; });
+        return () => sub.remove();
+    }, [room, tab, closeSheet]);
+    useEffect(() => { if (dead) setTab('today'); }, [dead]);
 
     const openCat = useCallback((next: Cat) => {
         if (next === cat) return;
@@ -532,7 +550,7 @@ function StashScreenContent() {
     // ── layout ─────────────────────────────────────────────────────────────────
     // Dressing up shrinks the stage a little (the camera is close on the part being dressed),
     // so the shop below gets the room.
-    const sceneH = tab === 'dress'
+    const sceneH = tab !== 'today'
         ? Math.max(250, Math.min(height * 0.34, width * 0.9))
         : Math.max(300, Math.min(height * 0.44, width * 1.1));
     // A moment (a cheer) wins, then how Stash Bot feels about you, then your habits.
@@ -663,7 +681,7 @@ function StashScreenContent() {
     };
 
     // ── the one primary action ──────────────────────────────────────────────────
-    let primary: { label: string; onPress: () => void; disabled?: boolean; tone?: 'light' } | null = null;
+    let primary: { label: string; onPress: () => void; disabled?: boolean; tone?: 'light'; reward?: number } | null = null;
     if (state && dead) primary = { label: t('Start a new Stash Bot'), onPress: onReboot, tone: 'light' };
     else if (state && pendingItem) {
         const price = priceOf(itemKey(pendingItem));
@@ -675,15 +693,16 @@ function StashScreenContent() {
     // What each of today's goals asks you to do (a pat is done on Stash Bot itself).
     const openGoals = useCallback(() => router.navigate('/(tabs)/goals' as never), [router]);
     const goalAction: Record<string, (() => void) | undefined> = {
-        pat: undefined, log: logToday, dress: () => openTab('dress'), gym: () => setOpen('gym'), goal: openGoals,
+        pat: undefined, log: logToday, dress: () => openTab('dress'), gym: () => (room ? openTab('gym') : setOpen('gym')), goal: openGoals,
     };
     const todayGoal = goals?.today ?? null;
     if (!primary && state && tab === 'today') {
         // Keeping Stash Bot charged comes first; then today's goal; then dressing it up. Not every day
         // has spending in it, so logging is no longer the button every day.
         const act = todayGoal && !todayGoal.done ? goalAction[todayGoal.goal] : undefined;
-        primary = life !== 'ok' || (!goals && !state.loggedToday) ? { label: t('Log today’s spending'), onPress: logToday }
-            : act && todayGoal ? { label: t(DAILY_GOAL_LABELS[todayGoal.goal].label), onPress: act }
+        primary = life !== 'ok' || (!goals && !state.loggedToday) ? { label: t('Log today’s spending'), onPress: logToday, reward: state.loggedToday ? undefined : 10 }
+            : room && night && !asleep ? { label: t('Put Stash Bot to bed'), onPress: tuckIn }
+            : act && todayGoal ? { label: t(DAILY_GOAL_LABELS[todayGoal.goal].label), onPress: act, reward: todayGoal.points }
             : { label: t('Dress up Stash Bot'), onPress: () => openTab('dress') };
     }
 
@@ -708,6 +727,64 @@ function StashScreenContent() {
     ] : [{ title: null, rows: [...anyDayRows.slice(0, 2), { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday') }, ...anyDayRows.slice(2)] }];
     const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash Bot needs arms first. They grow at 300 Stash Bucks.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
     const gymOff = busy || workingOut || !!sizeReveal || !!gymBlock;
+
+    const earnList = earnGroups.map((group) => (
+        <View key={group.title ?? 'earn'} style={styles.card}>
+            {group.title ? <Text style={styles.cardHead} translate={false} accessibilityRole="header">{group.title}</Text> : null}
+            {group.rows.map((row, i, earnRows) => {
+                const inner = (
+                    <>
+                        <View style={[styles.check, row.done && styles.checkDone]}>{row.done ? <Check size={13} color={C.onAccent} strokeWidth={3.2} /> : null}</View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={[styles.rowText, row.done && { color: C.muted }]} translate={false}>{row.label}</Text>
+                            {row.note ? <Text style={styles.rowNote} translate={false}>{row.note}</Text> : null}
+                        </View>
+                        <Text style={[styles.rowPts, row.done && { color: C.muted }]} translate={false}>+{row.points}</Text>
+                        {row.onPress && !row.done ? <ChevronRight size={18} color={C.muted} /> : null}
+                    </>
+                );
+                const rowStyle = [styles.earnRow, i < earnRows.length - 1 && styles.divider];
+                return row.onPress && !row.done ? (
+                    <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}`}>{inner}</Pressable>
+                ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
+            })}
+        </View>
+    ));
+    const shareRow = (
+        <View style={styles.card}>
+            <Pressable onPress={() => { void shareBot(); }} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={t('Share Stash Bot')} ph-label="stash.share">
+                <View style={styles.rowIcon}><Gift size={14} color={C.gold} /></View>
+                <View style={{ flex: 1 }}>
+                    <Text style={styles.rowText} translate={false}>{t('Share Stash Bot')}</Text>
+                    <Text style={styles.rowNote} translate={false}>{owned.has(INVITE_ITEM_KEY) ? t('You unlocked the Propeller cap. Thanks for bringing a friend!') : t('When a friend signs up with your link, you unlock the Propeller cap.')}</Text>
+                </View>
+                <ChevronRight size={18} color={C.muted} />
+            </Pressable>
+        </View>
+    );
+    const gymControls = (
+        <>
+        {newWorkoutRules && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Fitness progress: {n}/12 · Daily streak: {days}'), { '{n}': String((habits?.gymEffort ?? 0) % FITNESS_STEP), '{days}': String(habits?.gymStreak ?? 0) })}</Text> : null}
+        <View style={styles.workouts}>
+            {WORKOUTS.map((w) => (
+                <Pressable
+                    key={w.id}
+                    onPress={() => { onGym(w); }}
+                    disabled={gymOff}
+                    accessibilityState={{ disabled: gymOff }}
+                    style={({ pressed }) => [styles.workout, gymOff && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t(w.label)}, ${t('Take Stash Bot to the gym')}`}
+                    ph-label={`stash.gym.${w.id}`}
+                >
+                    <Text style={styles.workoutEmoji} translate={false}>{w.emoji}</Text>
+                    <Text style={styles.workoutText} numberOfLines={1} translate={false}>{t(w.label)}</Text>
+                </Pressable>
+            ))}
+        </View>
+        {newWorkoutRules && stage !== 'baby' ? <Disclosure title="How workouts count"><Text style={styles.rowNote}>12 fitness points offset one body size. First daily workout: +4; consecutive-day bonus: +2; extras: +1. Progress counts for 14 days. Daily limit: 12 fitness points.</Text></Disclosure> : null}
+        </>
+    );
 
     // The name and growth line, and Stash Bot's speech bubble: under the tabs on a phone,
     // under Stash Bot on a wide screen.
@@ -747,9 +824,144 @@ function StashScreenContent() {
         </View>
     ) : null;
 
+    // ── the room: says one thing, offers three doors, one button ─────────────────
+    const roomSay = asleep || !sayText ? (asleep || ml?.tone === 'ok' ? ml?.text ?? '…' : '…') : sayText;
+    const sheetHead = (title: string) => (
+        <View style={styles.sheetHead}>
+            {note ? (
+                <View style={styles.sheetTitleWrap} accessibilityLiveRegion="polite"><Text style={styles.sheetNote} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{note}</Text></View>
+            ) : (
+                <View style={styles.sheetTitleWrap}><Text style={styles.sheetTitle} translate={false} accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{title}</Text></View>
+            )}
+            <Pressable onPress={closeSheet} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel={t('Close')} ph-label="stash.sheet.close">
+                <X size={22} color={C.muted} />
+            </Pressable>
+        </View>
+    );
+    const doors: { id: Tab; label: string; Icon: typeof Coins }[] = [
+        { id: 'earn', label: t('Earn'), Icon: Coins },
+        { id: 'dress', label: t('Dress up'), Icon: Shirt },
+        { id: 'gym', label: t('Gym'), Icon: Dumbbell },
+    ];
+    const roomHome = () => (state ? (
+        <ScrollView key="today" contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+            <View style={styles.roomBubble} accessible accessibilityLabel={`${t('Stash Bot says')}: ${roomSay}`}>
+                <View style={styles.roomBubbleTail} />
+                <Text style={styles.bubbleText} translate={false}>{roomSay}</Text>
+            </View>
+            {ml && ml.tone !== 'ok' ? (
+                <View style={styles.statusRow} accessible accessibilityLabel={`${fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}. ${ml.text}`}>
+                    <Battery level={batteryLevel(life, state.daysSinceLog)} />
+                    <Text style={[styles.statusText, { color: ml.tone === 'warn' ? C.amber : C.red }]} translate={false}>{ml.text}</Text>
+                </View>
+            ) : null}
+            {note ? (
+                <View style={[styles.growthToast, { minHeight: growthH }]} accessibilityLiveRegion="polite">
+                    <Text style={styles.growthToastText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{note}</Text>
+                </View>
+            ) : (
+                <Pressable onPress={() => openTab('about')} onLayout={(e) => setGrowthH(e.nativeEvent.layout.height)} style={({ pressed }) => [styles.roomGrowth, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${botName ?? 'Stash Bot'}, ${t(STAGE_NAMES[stage])}`} ph-label="stash.about">
+                    <View style={styles.roomGrowthBody}>
+                        <View style={styles.growthTop}>
+                            <View style={styles.nameRow}>
+                                <Text style={styles.roomName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE} numberOfLines={1}>{botName ?? 'Stash Bot'}</Text>
+                                <Text style={styles.stageName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{t(STAGE_NAMES[stage])}</Text>
+                            </View>
+                            {grow ? <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{fillTokens(t('{n} Stash Bucks to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) })}</Text> : null}
+                        </View>
+                        <View style={styles.track}><View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} /></View>
+                    </View>
+                    <ChevronRight size={18} color={C.muted} />
+                </Pressable>
+            )}
+            <View style={styles.doors} testID="stash-room-doors">
+                {doors.map(({ id, label, Icon }) => (
+                    <Pressable key={id} onPress={() => openTab(id)} style={({ pressed }) => [styles.door, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={label} ph-label={`stash.door.${id}`}>
+                        <Icon size={24} color={C.goldText} />
+                        <Text style={styles.doorText} translate={false} numberOfLines={1} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{label}</Text>
+                    </Pressable>
+                ))}
+            </View>
+        </ScrollView>
+    ) : null);
+    const roomEarn = () => (
+        <>
+            {sheetHead(t('Earn Stash Bucks'))}
+            <ScrollView contentContainerStyle={styles.sheetBody} showsVerticalScrollIndicator={false}>{earnList}</ScrollView>
+        </>
+    );
+    const roomDress = () => (
+        <>
+            {sheetHead(t('Dress up'))}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roomCats} style={styles.catsBar}>
+                {CATS.map((c) => (
+                    <Pressable key={c.id} onPress={() => openCat(c.id)} style={styles.cat} accessibilityRole="tab" accessibilityState={{ selected: cat === c.id }} ph-label={`stash.cat.${c.id}`}>
+                        <Text style={[styles.catText, cat === c.id && styles.catTextOn]} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{c.label}</Text>
+                        <View style={[styles.catLine, cat === c.id && styles.catLineOn]} />
+                    </Pressable>
+                ))}
+            </ScrollView>
+            <ScrollView key={cat} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+                {cat === 'colour' ? renderShop(SHELLS) : cat === 'face' ? renderShop(shopItems(FACES, owned)) : cat === 'light' ? renderShop(LEDS) : renderShop(shopItems(WEAR[cat], owned))}
+            </ScrollView>
+        </>
+    );
+    const roomGym = () => (
+        <>
+            {sheetHead(t('Gym'))}
+            <ScrollView contentContainerStyle={styles.sheetBody} showsVerticalScrollIndicator={false}>
+                <Text style={styles.statusText} translate={false}>{gymNote}</Text>
+                {gymControls}
+            </ScrollView>
+        </>
+    );
+    const roomAbout = () => (state ? (
+        <>
+            {sheetHead(botName ?? 'Stash Bot')}
+            <ScrollView contentContainerStyle={styles.sheetBody} showsVerticalScrollIndicator={false}>
+                {bot.soul ? (
+                    <View style={styles.bubbleMeta} accessible accessibilityLabel={personalityName(bot.soul)}>
+                        <Text style={styles.bubbleWho} numberOfLines={1} translate={false}>{`${personalityName(bot.soul)}${bot.feelings && bot.soul.voice !== 'forming' ? ` · ${moodName(bot.feelings.mood)}` : ''}`}</Text>
+                        <View style={styles.hearts}>
+                            {[0, 1, 2, 3, 4].map((i) => <Heart key={i} size={15} color={C.red} fill={i < Math.round((bot.feelings?.love ?? 50) / 20) ? C.red : 'transparent'} strokeWidth={2} />)}
+                        </View>
+                    </View>
+                ) : null}
+                {battLine ? (
+                    <View style={styles.statusRow} accessible accessibilityLabel={`${fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}. ${battLine.text}`}>
+                        <Battery level={batteryLevel(life, state.daysSinceLog)} />
+                        <Text style={styles.statusText} translate={false}>{battLine.text}</Text>
+                    </View>
+                ) : null}
+                <View style={styles.aboutCard}>
+                    <Text style={styles.rowNote}>What Stash Bot picked up</Text>
+                    {habits && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Body size {n} of 4'), { '{n}': String(bodySize + 1) })}</Text> : null}
+                    {lines.length ? lines.map((l) => (
+                        <View key={l.id} style={styles.habitRow} accessible accessibilityLabel={habitText(l)}>
+                            <Text style={styles.habitEmoji} translate={false}>{l.emoji}</Text>
+                            <Text style={[styles.rowText, styles.habitText, l.tone === 'bad' && { color: '#fca5a5' }, l.tone === 'good' && { color: C.mint }]} translate={false}>{habitText(l)}</Text>
+                        </View>
+                    )) : <Text style={styles.rowText} translate={false}>{t('Stash Bot copies how you spend. Eat out a lot and it gets round; save and it gets strong.')}</Text>}
+                </View>
+                {bot.soul ? (
+                    <View style={styles.aboutCard}>
+                        <Text style={styles.rowNote} translate={false}>{t('What Stash Bot remembers')}</Text>
+                        {bot.memories.length ? bot.memories.slice(-8).reverse().map((m, i) => (
+                            <Text key={`${m.at}:${i}`} style={styles.rowText} translate={false}>{memoryLabel(m)}</Text>
+                        )) : <Text style={styles.rowText} translate={false}>{t('Nothing yet. It’s watching how you treat it.')}</Text>}
+                    </View>
+                ) : null}
+                {shareRow}
+                <Text style={styles.rowNote} translate={false}>{t('Logging charges Stash Bot. After 7 days without a log it dies, and it’s gone for good: its Stash Bucks, clothes and memories go with it.')}</Text>
+            </ScrollView>
+        </>
+    ) : null);
+    // Built only for the sheet on show, and only in the room.
+    const roomPanel = !room ? null : tab === 'earn' ? roomEarn() : tab === 'dress' ? roomDress() : tab === 'gym' ? roomGym() : tab === 'about' ? roomAbout() : roomHome();
+
     return (
         <View style={[styles.screen, wide && styles.screenWide]}>
-            <View style={wide ? { width: stageW } : { height: sceneH + insets.top }} testID="stash-stage">
+            <View style={wide ? { width: stageW } : { height: sceneH + insets.top + (room ? ROOM_OVERLAP : 0) }} testID="stash-stage">
               <View style={wide ? styles.sceneWide : StyleSheet.absoluteFill}>
                 <StashScene
                     ref={scene}
@@ -767,7 +979,7 @@ function StashScreenContent() {
                     accessibilityLabel={fillTokens(t('Stash Bot, your pet. {stage}.'), { '{stage}': t(dead ? 'Shut down' : STAGE_NAMES[stage]) })}
                 />
                 <View style={[styles.hud, { top: insets.top + 4 }, wide && { left: 12 + insets.left }]} pointerEvents="box-none">
-                    <Pressable onPress={() => router.back()} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t('Back')} hitSlop={6}>
+                    <Pressable onPress={() => (room && tab !== 'today' ? closeSheet() : router.back())} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t('Back')} hitSlop={6}>
                         <ChevronLeft size={24} color={sceneInk()} />
                     </Pressable>
                     <View style={styles.hudRight} pointerEvents="box-none">
@@ -790,7 +1002,7 @@ function StashScreenContent() {
               ) : null}
             </View>
 
-            <View style={[styles.panel, wide && [styles.panelWide, { paddingTop: insets.top, paddingRight: insets.right }]]} testID="stash-panel">
+            <View style={[styles.panel, room && styles.panelRoom, wide && [styles.panelWide, { paddingTop: insets.top, paddingRight: insets.right }]]} testID="stash-panel">
                 {!state && loading ? (
                     <View style={styles.center}><ActivityIndicator color={C.mint} /></View>
                 ) : !state ? (
@@ -832,7 +1044,7 @@ function StashScreenContent() {
                         ) : null}
                         <Text style={styles.rowNote} translate={false}>{t('Nothing was logged for 7 days. A Stash Bot can’t be brought back. The next one starts from scratch, with a new personality.')}</Text>
                     </ScrollView>
-                ) : (
+                ) : room ? roomPanel : (
                     <>
                         {wide ? null : growthLine}
                         <View style={styles.segment} accessibilityRole="tablist">
@@ -876,39 +1088,9 @@ function StashScreenContent() {
                                             </Pressable>
                                         </View>
                                     ) : null}
-                                    {earnGroups.map((group) => (
-                                    <View key={group.title ?? 'earn'} style={styles.card}>
-                                        {group.title ? <Text style={styles.cardHead} translate={false} accessibilityRole="header">{group.title}</Text> : null}
-                                        {group.rows.map((row, i, earnRows) => {
-                                            const inner = (
-                                                <>
-                                                    <View style={[styles.check, row.done && styles.checkDone]}>{row.done ? <Check size={13} color={C.onAccent} strokeWidth={3.2} /> : null}</View>
-                                                    <View style={{ flex: 1 }}>
-                                                        <Text style={[styles.rowText, row.done && { color: C.muted }]} translate={false}>{row.label}</Text>
-                                                        {row.note ? <Text style={styles.rowNote} translate={false}>{row.note}</Text> : null}
-                                                    </View>
-                                                    <Text style={[styles.rowPts, row.done && { color: C.muted }]} translate={false}>+{row.points}</Text>
-                                                    {row.onPress && !row.done ? <ChevronRight size={18} color={C.muted} /> : null}
-                                                </>
-                                            );
-                                            const rowStyle = [styles.earnRow, i < earnRows.length - 1 && styles.divider];
-                                            return row.onPress && !row.done ? (
-                                                <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}`}>{inner}</Pressable>
-                                            ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
-                                        })}
-                                    </View>
-                                    ))}
+                                    {earnList}
 
-                                    <View style={styles.card}>
-                                        <Pressable onPress={() => { void shareBot(); }} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={t('Share Stash Bot')} ph-label="stash.share">
-                                            <View style={styles.rowIcon}><Gift size={14} color={C.gold} /></View>
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.rowText} translate={false}>{t('Share Stash Bot')}</Text>
-                                                <Text style={styles.rowNote} translate={false}>{owned.has(INVITE_ITEM_KEY) ? t('You unlocked the Propeller cap. Thanks for bringing a friend!') : t('When a friend signs up with your link, you unlock the Propeller cap.')}</Text>
-                                            </View>
-                                            <ChevronRight size={18} color={C.muted} />
-                                        </Pressable>
-                                    </View>
+                                    {shareRow}
 
                                     <View style={styles.card}>
                                         <Pressable onPress={() => toggle('gym')} style={({ pressed }) => [styles.earnRow, styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'gym' }} accessibilityLabel={`${t('Take Stash Bot to the gym')}, ${gymNote}`} ph-label="stash.gym.open">
@@ -922,25 +1104,7 @@ function StashScreenContent() {
                                         </Pressable>
                                         {open === 'gym' ? (
                                             <View style={styles.expand}>
-                                                {newWorkoutRules && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Fitness progress: {n}/12 · Daily streak: {days}'), { '{n}': String((habits?.gymEffort ?? 0) % FITNESS_STEP), '{days}': String(habits?.gymStreak ?? 0) })}</Text> : null}
-                                                <View style={styles.workouts}>
-                                                    {WORKOUTS.map((w) => (
-                                                        <Pressable
-                                                            key={w.id}
-                                                            onPress={() => { onGym(w); }}
-                                                            disabled={gymOff}
-                                                            accessibilityState={{ disabled: gymOff }}
-                                                            style={({ pressed }) => [styles.workout, gymOff && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}
-                                                            accessibilityRole="button"
-                                                            accessibilityLabel={`${t(w.label)}, ${t('Take Stash Bot to the gym')}`}
-                                                            ph-label={`stash.gym.${w.id}`}
-                                                        >
-                                                            <Text style={styles.workoutEmoji} translate={false}>{w.emoji}</Text>
-                                                            <Text style={styles.workoutText} numberOfLines={1} translate={false}>{t(w.label)}</Text>
-                                                        </Pressable>
-                                                    ))}
-                                                </View>
-                                                {newWorkoutRules && stage !== 'baby' ? <Disclosure title="How workouts count"><Text style={styles.rowNote}>12 fitness points offset one body size. First daily workout: +4; consecutive-day bonus: +2; extras: +1. Progress counts for 14 days. Daily limit: 12 fitness points.</Text></Disclosure> : null}
+                                                    {gymControls}
                                             </View>
                                         ) : null}
                                         <Pressable onPress={() => toggle('habits')} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'habits' }} ph-label="stash.habits.open">
@@ -1003,7 +1167,12 @@ function StashScreenContent() {
                             accessibilityState={{ disabled: !!primary.disabled || busy }}
                             ph-label="stash.primary"
                         >
-                            {busy ? <ActivityIndicator color={C.onAccent} /> : <Text style={[styles.primaryText, primary.disabled && { color: C.muted }]} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{primary.label}</Text>}
+                            {busy ? <ActivityIndicator color={C.onAccent} /> : (
+                                <View style={styles.primaryRow}>
+                                    <Text style={[styles.primaryText, styles.primaryLabel, primary.disabled && { color: C.muted }]} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{primary.label}</Text>
+                                    {room && primary.reward ? <View style={styles.primaryChip}><Text style={styles.primaryChipText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>+{primary.reward}</Text></View> : null}
+                                </View>
+                            )}
                         </Pressable>
                     </View>
                 ) : null}
@@ -1044,6 +1213,23 @@ const styles = StyleSheet.create({
     toast: { maxWidth: 320, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 16, backgroundColor: 'rgba(11,18,32,0.9)', borderWidth: 1, borderColor: C.line2 },
     toastText: { color: C.text, fontSize: 15, lineHeight: 21, textAlign: 'center', fontWeight: '600' },
     panel: { flex: 1, backgroundColor: C.bg },
+    panelRoom: { marginTop: -ROOM_OVERLAP, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden' },
+    roomBubble: { backgroundColor: C.card2, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 12, minHeight: 50, justifyContent: 'center' },
+    roomBubbleTail: { position: 'absolute', top: -6, alignSelf: 'center', width: 14, height: 14, backgroundColor: C.card2, transform: [{ rotate: '45deg' }] },
+    roomGrowth: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10 },
+    roomGrowthBody: { flex: 1, gap: 7 },
+    roomName: { color: C.text, fontSize: 15, fontWeight: '700' },
+    doors: { flexDirection: 'row', gap: 10 },
+    door: { flex: 1, minHeight: 74, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', gap: 6 },
+    doorText: { color: C.text, fontSize: 14, fontWeight: '600' },
+    sheetHead: { minHeight: 56, flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 12, paddingTop: 8, gap: 8 },
+    sheetTitleWrap: { flex: 1 },
+    sheetTitle: { color: C.text, fontSize: 20, fontWeight: '700' },
+    sheetNote: { color: C.goldText, fontSize: 15, lineHeight: 20, fontWeight: '600' },
+    sheetClose: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    sheetBody: { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 40, gap: 12 },
+    roomCats: { paddingHorizontal: 20, gap: 22 },
+    aboutCard: { backgroundColor: C.card, borderRadius: 18, padding: 16, gap: 10 },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 8 },
     emptyTitle: { color: C.text, fontSize: 18, fontWeight: '700', textAlign: 'center' },
     emptyText: { color: C.muted, fontSize: 15, lineHeight: 21, textAlign: 'center' },
@@ -1141,4 +1327,8 @@ const styles = StyleSheet.create({
     primaryLight: { backgroundColor: '#e2e8f0' },
     primaryDisabled: { backgroundColor: C.card2 },
     primaryText: { color: C.onAccent, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+    primaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+    primaryLabel: { flexShrink: 1 },
+    primaryChip: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10, backgroundColor: 'rgba(4,20,14,0.14)' },
+    primaryChipText: { color: C.onAccent, fontSize: 14, fontWeight: '700' },
 });
