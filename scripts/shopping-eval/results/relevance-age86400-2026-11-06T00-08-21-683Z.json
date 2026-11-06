@@ -1,0 +1,314 @@
+{
+  "summary": {
+    "itemRead": "100% (9/9)",
+    "noSearchRight": "100% (2/2)",
+    "relevance": "94% (33/35)",
+    "coverage": "100% (9/9)",
+    "choice": "100% (9/9)",
+    "latencyP50Ms": 6189,
+    "latencyMaxMs": 10114
+  },
+  "rows": [
+    {
+      "id": "r01",
+      "item": "bag",
+      "status": "partial",
+      "ms": 10114,
+      "shops": 4,
+      "options": [
+        {
+          "title": "John Lewis Leon Canvas Messenger Bag, Black",
+          "merchant": "John Lewis",
+          "minor": 6900,
+          "url": "https://www.johnlewis.com/john-lewis-leon-canvas-messenger-bag-black/p115590287"
+        },
+        {
+          "title": "Pouch Bag Cream Patent Cross Body Bag Clutch Bag",
+          "merchant": "Clarks UK",
+          "minor": 1395,
+          "url": "https://www.clarks.com/en-gb/pouch-bag/26187174-p"
+        },
+        {
+          "title": "Men Women 2-position Kiprun 0.5 L Running Bag - black",
+          "merchant": "Decathlon",
+          "minor": 1299,
+          "url": "https://www.decathlon.co.uk/p/men-women-2-position-kiprun-0-5-l-running-bag-black/334246/c382m8648867"
+        },
+        {
+          "title": "Microfibre - Medium Bag",
+          "merchant": "The Healthy Back Bag",
+          "minor": 6900,
+          "url": "https://www.thehealthybackbag.co.uk/products/microfibre-medium"
+        }
+      ]
+    },
+    {
+      "id": "r02",
+      "item": "shoes",
+      "status": "partial",
+      "ms": 6061,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Wide Fit Elasticated Slip-On Shoes- Dark Brown",
+          "merchant": "Pavers",
+          "minor": 3999,
+          "url": "https://www.pavers.co.uk/products/elasticated-casual-slip-on-shoes-jiahu41001-327-497-dark-brown"
+        },
+        {
+          "title": "Smart Leather Slip-On Shoes- Black",
+          "merchant": "Pavers",
+          "minor": 3999,
+          "url": "https://www.pavers.co.uk/products/smart-leather-slip-on-shoes-ddin37005-323-356-black"
+        },
+        {
+          "title": "Wide Fit Leather Zip/Lace Trainers - Brown",
+          "merchant": "Pavers",
+          "minor": 3999,
+          "url": "https://www.pavers.co.uk/products/wide-fit-leather-zip-lace-trainers-wbins40023-325-785-brown"
+        },
+        {
+          "title": "Puma Helsinki Golf Shoes",
+          "merchant": "Express Golf",
+          "minor": 5499,
+          "url": "https://www.expressgolf.co.uk/product/puma-helsinki-golf-shoes/"
+        },
+        {
+          "title": "Puma IGNITE Elevate X Golf Shoes",
+          "merchant": "Express Golf",
+          "minor": 5999,
+          "url": "https://www.expressgolf.co.uk/product/puma-ignite-elevate-x-golf-shoes-2/"
+        }
+      ]
+    },
+    {
+      "id": "r03",
+      "item": "kettle",
+      "status": "partial",
+      "ms": 6189,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Haden Banbury Kettle Berry",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 3499,
+          "url": "https://groceries.morrisons.com/products/haden-banbury-kettle-berry/116302756"
+        },
+        {
+          "title": "Haden Devon Kettle",
+          "merchant": "Dunelm",
+          "minor": 3500,
+          "url": "https://www.dunelm.com/product/haden-devon-kettle-1000251153?defaultSkuId=30958656"
+        },
+        {
+          "title": "TOWER Cavaletto 1.7L Kettle",
+          "merchant": "Dunelm",
+          "minor": 4000,
+          "url": "https://www.dunelm.com/product/tower-cavaletto-17l-kettle-1000249013?defaultSkuId=30938704"
+        }
+      ]
+    },
+    {
+      "id": "r04",
+      "item": "winter coat",
+      "status": "ok",
+      "ms": 7511,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Mens Ice Bird Padded Winter Jacket (Water Repellent & Windproof) (Frost Grey)",
+          "merchant": "Decathlon",
+          "minor": 3799,
+          "url": "https://www.decathlon.co.uk/p/mp/mens-ice-bird-padded-winter-jacket-water-repellent-and-windproof-frost-grey/b9c99f63-f9b0-47f3-af67-5faf67ded455/c99"
+        },
+        {
+          "title": "Mens Premium City Executive Breathable Winter Coat (Black)",
+          "merchant": "Decathlon",
+          "minor": 4699,
+          "url": "https://www.decathlon.co.uk/p/mp/mens-premium-city-executive-breathable-winter-coat-black/2fb338eb-0adf-4d08-861d-29d58caf489a/c1"
+        },
+        {
+          "title": "Black Mid Length Showerproof Puffer Coat",
+          "merchant": "Matalan",
+          "minor": 3450,
+          "url": "https://www.matalan.co.uk/p/clothing/black-mid-length-showerproof-puffer-coat/17839709/"
+        }
+      ]
+    },
+    {
+      "id": "r05",
+      "item": "headphones",
+      "status": "partial",
+      "ms": 4897,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Adult Fitness Training TAT2200 Wireless In Ear Headphones",
+          "merchant": "Decathlon",
+          "minor": 2600,
+          "url": "https://www.decathlon.co.uk/p/mp/adult-fitness-training-tat2200-wireless-in-ear-headphones/891fc8d1-6bc1-41f4-807c-9e5632fe22d3/c1"
+        },
+        {
+          "title": "Adult Fitness Training TAT1300 Wireless In Ear Headphones",
+          "merchant": "Decathlon",
+          "minor": 2475,
+          "url": "https://www.decathlon.co.uk/p/mp/adult-fitness-training-tat1300-wireless-in-ear-headphones/194bdc17-59d6-4dbc-961c-4a67278c8588/c24"
+        },
+        {
+          "title": "Yamaha Headphones HPH-50 In Black",
+          "merchant": "Ackerman Music",
+          "minor": 3499,
+          "url": "https://www.ackermanmusic.co.uk/yamaha-headphones-hph-50-black.html"
+        },
+        {
+          "title": "Yamaha Headphones HPH-50 In White",
+          "merchant": "Ackerman Music",
+          "minor": 3499,
+          "url": "https://www.ackermanmusic.co.uk/yamaha-headphones-hph-50-in-white.html"
+        }
+      ]
+    },
+    {
+      "id": "r06",
+      "item": "watch",
+      "status": "partial",
+      "ms": 8965,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Women's Track Smart Watch",
+          "merchant": "mountainwarehouse.com",
+          "minor": 4430,
+          "url": "https://www.mountainwarehouse.com/p/m20326/sekonda/women-s-track-smart-watch/"
+        },
+        {
+          "title": "Motion Go Smart Watch",
+          "merchant": "mountainwarehouse.com",
+          "minor": 5130,
+          "url": "https://www.mountainwarehouse.com/p/ma931e/sekonda/motion-go-smart-watch/"
+        },
+        {
+          "title": "Fit 100 S GPS Sport Connected Watch",
+          "merchant": "Decathlon",
+          "minor": 5999,
+          "url": "https://www.decathlon.co.uk/p/fit-100-s-gps-sport-connected-watch/363096/c10m8937270"
+        },
+        {
+          "title": "Sport Connected Watch GPS Fit100 M",
+          "merchant": "Decathlon",
+          "minor": 5999,
+          "url": "https://www.decathlon.co.uk/p/sport-connected-watch-gps-fit100-m/363165/c1m8941337"
+        },
+        {
+          "title": "Ice-Watch 020364 Mens ICE Steel Watch",
+          "merchant": "Decathlon",
+          "minor": 5056,
+          "url": "https://www.decathlon.co.uk/p/mp/ice-watch-020364-mens-ice-steel-watch/be5970bd-99e9-496f-9871-85f02c05d3b8/c254"
+        },
+        {
+          "title": "Ice-Watch 024808 Mens Ice Boliday Watch",
+          "merchant": "Decathlon",
+          "minor": 5999,
+          "url": "https://www.decathlon.co.uk/p/mp/ice-watch-024808-mens-ice-boliday-watch/82ddd44f-a36d-42af-8960-a939bbe6aa1b/c250c1"
+        }
+      ]
+    },
+    {
+      "id": "r07",
+      "item": "jeans",
+      "status": "partial",
+      "ms": 5314,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Barrel Leg Denim Jeans",
+          "merchant": "gigi-boutique-uk",
+          "minor": 4000,
+          "url": "https://gigi-boutique.co.uk/collections/jeans/products/barrel-leg-denim-jeans-copy"
+        },
+        {
+          "title": "Flare Denim Crop Jeans",
+          "merchant": "gigi-boutique-uk",
+          "minor": 4000,
+          "url": "https://gigi-boutique.co.uk/collections/jeans/products/flare-denim-jeans"
+        },
+        {
+          "title": "Mid Rise Barrel Jeans",
+          "merchant": "marksandspencer.com",
+          "minor": 3000,
+          "url": "https://www.marksandspencer.com/mid-rise-barrel-jeans/p/clp60728157?color=BLACK=pid_pg1pip48g2r1c2"
+        }
+      ]
+    },
+    {
+      "id": "r08",
+      "item": "desk chair",
+      "status": "partial",
+      "ms": 10049,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Desk Chair BLISSFUL Fabric Grey",
+          "merchant": "B&Q",
+          "minor": 6999,
+          "url": "https://www.diy.com/departments/desk-chair-blissful-fabric-grey/4069605070227_BQ.prd"
+        },
+        {
+          "title": "HOMCOM PU Leather Office Chair Swivel Mid-Back Computer Desk Chair, Black",
+          "merchant": "B&Q",
+          "minor": 5899,
+          "url": "https://www.diy.com/departments/homcom-pu-leather-office-chair-swivel-mid-back-computer-desk-chair-black/5060265997083_BQ.prd"
+        },
+        {
+          "title": "Archie Ergonomic Office Chair",
+          "merchant": "Dunelm",
+          "minor": 6900,
+          "url": "https://www.dunelm.com/product/archie-ergonomic-office-chair-1000294010?defaultSkuId=31038343"
+        }
+      ]
+    },
+    {
+      "id": "r09",
+      "item": "perfume",
+      "status": "partial",
+      "ms": 4875,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Men's August New Releases Mini Fragrance Set",
+          "merchant": "divainparfums.co.uk",
+          "minor": 1000,
+          "url": "https://divainparfums.co.uk/products/divain-g021?variant=67799018340551"
+        },
+        {
+          "title": "Eden Plush Pear | 23 Dupe UK — 100ml Women's Eau de Parfum | divain®",
+          "merchant": "divainparfums.co.uk",
+          "minor": 1450,
+          "url": "https://divainparfums.co.uk/products/divain-1111?variant=67754705060039"
+        },
+        {
+          "title": "Davidoff Cool Water Woman Eau De Toilette",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1500,
+          "url": "https://groceries.morrisons.com/products/davidoff-cool-water-woman-eau-de-toilette/108042878"
+        },
+        {
+          "title": "Sarah Jessica Parker Nyc Edp Spray 150Ml",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1800,
+          "url": "https://groceries.morrisons.com/products/sarah-jessica-parker-nyc-edp-spray-150ml/116403899"
+        }
+      ]
+    },
+    {
+      "id": "r10",
+      "item": "girlfriend something nice",
+      "ok": true
+    },
+    {
+      "id": "r11",
+      "item": "gift",
+      "ok": true
+    }
+  ]
+}

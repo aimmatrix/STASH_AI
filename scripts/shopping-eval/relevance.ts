@@ -28,7 +28,7 @@ declare const Deno: {
 interface Case { id: string; message: string; cap: number; want?: string; never?: string; noSearch?: boolean }
 
 const here = new URL('.', import.meta.url).pathname;
-const { cases } = JSON.parse(await Deno.readTextFile(`${here}relevance-cases.json`)) as { cases: Case[] };
+const { cases } = JSON.parse(await Deno.readTextFile(Deno.env.get('RELEVANCE_CASES') ?? `${here}relevance-cases.json`)) as { cases: Case[] };
 const parallelKey = Deno.env.get('PARALLEL_API_KEY') ?? '';
 const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? 'unset';
 
@@ -58,7 +58,7 @@ for (const c of cases) {
     });
     if (!parsed.ok) { console.log(`${c.id} bad request for "${item}"`); continue; }
     const started = Date.now();
-    const r = await runShoppingPipeline(parsed.request, { parallelKey, geminiKey, geminiModel: DEFAULT_SHOPPING_GEMINI_MODEL, allowCachedPages: true });
+    const r = await runShoppingPipeline(parsed.request, { parallelKey, geminiKey, geminiModel: DEFAULT_SHOPPING_GEMINI_MODEL, pageMaxAgeSeconds: Number(Deno.env.get('PAGE_MAX_AGE_SECONDS') ?? 86_400) });
     const ms = Date.now() - started;
     times.push(ms);
     const options = [...r.offers, ...r.unconfirmedDelivery];
@@ -85,4 +85,4 @@ const summary = {
     latencyMaxMs: times[times.length - 1],
 };
 console.log(JSON.stringify(summary, null, 2));
-await Deno.writeTextFile(`${here}results/relevance-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, JSON.stringify({ summary, rows }, null, 2));
+await Deno.writeTextFile(`${here}results/relevance-age${Deno.env.get('PAGE_MAX_AGE_SECONDS') ?? 86_400}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, JSON.stringify({ summary, rows }, null, 2));

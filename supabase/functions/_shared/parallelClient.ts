@@ -252,6 +252,8 @@ export function buildExtractPayload(
     timeoutSeconds: number,
     /** Default false: never fall back to an older cached copy of a price. */
     allowCacheFallback = false,
+    /** Oldest copy Parallel may answer from. Older than this it must read the page live, or fail. */
+    maxAgeSeconds = EXTRACT_MAX_AGE_SECONDS,
 ): ParallelExtractPayload {
     const i = cleanInput(input);
     const safe: string[] = [];
@@ -270,7 +272,7 @@ export function buildExtractPayload(
         max_chars_total: 12000,
         advanced_settings: {
             fetch_policy: {
-                max_age_seconds: EXTRACT_MAX_AGE_SECONDS,
+                max_age_seconds: Math.max(EXTRACT_MAX_AGE_SECONDS, Math.round(maxAgeSeconds)),
                 // Never silently fall back to an older cached copy of a price,
                 // unless the caller explicitly opted in (then nothing read this
                 // way may be presented as fresh: the pipeline never verifies it).
@@ -382,6 +384,8 @@ export interface ParallelPage {
     excerpts: string[];
     /** Provider-reported full timestamp for when the content was read, if any. */
     sourceObservedAt: string | null;
+    /** Provider-reported day this copy was read, 'YYYY-MM-DD'. The real age of a saved copy. */
+    acquiredDay: string | null;
     /** Whole page as markdown when asked for (Extract only). Untrusted, like excerpts. */
     fullContent: string | null;
 }
@@ -415,6 +419,7 @@ function parsePages(raw: unknown, maxExcerptChars: number): ParallelPage[] {
             publishDate: typeof r.publish_date === 'string' ? r.publish_date : null,
             excerpts,
             sourceObservedAt: parseProviderTimestamp(r.acquired_at),
+            acquiredDay: typeof r.acquired_at === 'string' && /^\d{4}-\d{2}-\d{2}/.test(r.acquired_at) ? r.acquired_at.slice(0, 10) : null,
             fullContent: typeof r.full_content === 'string' && r.full_content
                 ? r.full_content.slice(0, EXTRACT_FULL_CONTENT_CHARS)
                 : null,
@@ -444,6 +449,8 @@ export async function parallelSearch(
 export interface ExtractCallOptions extends CallOptions {
     /** Allow Parallel to answer from its cache when the live fetch fails. Default false. */
     allowCacheFallback?: boolean;
+    /** Oldest copy Parallel may answer from, in seconds. Default EXTRACT_MAX_AGE_SECONDS. */
+    maxAgeSeconds?: number;
 }
 
 export interface ParallelExtractResult {
@@ -459,7 +466,7 @@ export async function parallelExtract(
 ): Promise<ParallelExtractResult> {
     // The live fetch can take up to the call budget; tell Parallel to give up first.
     const payload = buildExtractPayload(
-        urls, input, Math.max(1, Math.floor(call.timeoutMs / 1000) - 1), call.allowCacheFallback === true,
+        urls, input, Math.max(1, Math.floor(call.timeoutMs / 1000) - 1), call.allowCacheFallback === true, call.maxAgeSeconds,
     );
     if (payload.urls.length === 0) return { pages: [], failures: [] };
     const raw = await postJson(opts, '/v1/extract', payload, call);

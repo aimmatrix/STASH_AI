@@ -7,6 +7,7 @@ import { join } from 'path';
 
 import {
     OFFER_SCORE_POINTS,
+    copyIsTooOld,
     harvestListingProducts,
     listingMatchesQuery,
     offerScore,
@@ -1366,5 +1367,19 @@ describe('offer points', () => {
         const unnamed = cand({ url: 'https://b.co.uk/p/1', title: 'Leather Tote', productKey: 'b', itemPrice: 40, priceText: '£40.00' });
         const r = selectOffers([unnamed, named], req({ query: 'bag', priceMax: { minor: 6000, inclusive: true } }), NOW);
         expect(r.offers.map((o) => o.title)).toEqual(['Leather Tote Bag', 'Leather Tote']);
+    });
+});
+
+describe('how old a saved copy may be', () => {
+    const NOW_ISO = '2026-11-06T00:30:00.000Z';
+    it('allows today and yesterday, and refuses anything older', () => {
+        expect(copyIsTooOld('2026-11-06', NOW_ISO, 1)).toBe(false);
+        expect(copyIsTooOld('2026-11-05', NOW_ISO, 1)).toBe(false);
+        expect(copyIsTooOld('2026-11-04', NOW_ISO, 1)).toBe(true);
+        expect(copyIsTooOld('2026-09-14', NOW_ISO, 1)).toBe(true);
+    });
+    it('says nothing when there is no date to judge', () => {
+        expect(copyIsTooOld(null, NOW_ISO, 1)).toBe(false);
+        expect(copyIsTooOld('not a date', NOW_ISO, 1)).toBe(false);
     });
 });

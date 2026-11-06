@@ -402,3 +402,17 @@ Now: rules first, then points. An offer is out if the model does not say it is t
 30-query eval, 22:39: feasible with an option 68% (was 64%), with a full total 18% (was 9%), p50 9.7 s.
 
 These ran with `extractPurchase` from this branch. The item fix only reaches the app through `gemini-proxy`.
+
+## 2026-11-06: no old prices
+
+Owner decision: an out-of-date price must not be shown. Forcing Parallel's fallback on 48 product pages showed `acquired_at` is the real date of the copy, including one from 14 Sep, so the stale Sony price was not a fluke.
+
+Product pages now use `max_age_seconds: 86400` with `disable_cache_fallback: true`, and the pipeline refuses any copy dated more than a day old. Category pages still may use any copy: they only supply links.
+
+| Limit | Run | Options | 3+ options from 2+ shops | Prices matched live | p50 |
+|---|---|---|---|---|---|
+| 1 hour | 9 usual messages, first run | 21 | 4 of 9 | not checked | 11.8 s |
+| 24 hours | same messages, straight after | 35 | 9 of 9 | not checked; warmed by the run above | 6.2 s |
+| 24 hours | 9 untouched items | 20 | 4 of 9 | 20 of 20 | 11.4 s |
+
+The third row is the fair one for a first-time search. Every search found something and no price was wrong, at the cost of fewer options on items nobody has searched recently. A price can still change within the 24 hours.
