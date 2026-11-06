@@ -16,6 +16,29 @@ export const THEMES: readonly { id: ThemeId; label: string }[] = [
     { id: 'black', label: 'Black' },
 ];
 
+/** Themes launch in a store build. An OTA reaching this binary or older stays on Stash. */
+const LAST_VERSION_WITHOUT_THEMES = '2.3.5';
+
+// Not lib/appUpdate's compareVersions: this file loads at startup and that one
+// pulls native modules in with it. Anything unparsable ranks NaN, so stays on Stash.
+const versionRank = (version: string) => {
+    const [major = 0, minor = 0, patch = 0] = version.split('.').map(Number);
+    return major * 1_000_000 + minor * 1_000 + patch;
+};
+
+/** False on older binaries: no picker, and no storage read before first paint. */
+export function themesAvailable(): boolean {
+    if (__DEV__) return true;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const Application = require('expo-application') as typeof import('expo-application');
+        const version = Application.nativeApplicationVersion;
+        return !!version && versionRank(version) > versionRank(LAST_VERSION_WITHOUT_THEMES);
+    } catch {
+        return false;
+    }
+}
+
 const isThemeId = (v: unknown): v is ThemeId => THEMES.some((t) => t.id === v);
 
 let current: ThemeId = 'stash';
@@ -31,6 +54,11 @@ function publish(next: ThemeId) {
 
 export function loadAppTheme(): Promise<ThemeId> {
     if (ready) return Promise.resolve(current);
+    if (!themesAvailable()) {
+        ready = true;
+        listeners.forEach((cb) => cb());
+        return Promise.resolve(current);
+    }
     if (!loading) {
         loading = (async () => {
             let timer: ReturnType<typeof setTimeout> | undefined;
