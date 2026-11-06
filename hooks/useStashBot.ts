@@ -143,7 +143,8 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
             const now = Date.now();
             let local: Saved | null = null;
             try { const raw = await AsyncStorage.getItem(KEY + userId); if (raw) local = JSON.parse(raw) as Saved; } catch { local = null; }
-            if (alive && local) setSeen((s) => s ?? local);
+            // Only this life's: after a reboot the phone still holds the last bot's words.
+            if (alive && local && local.lifeNo === reboots + 1) setSeen((s) => s ?? local);
             const server = await fetchBotSoul();
             if (!alive || owner.current !== userId) return;
             if (server.ok) {

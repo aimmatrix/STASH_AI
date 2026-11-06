@@ -324,11 +324,11 @@ export default function Profile() {
                 const amount = typeof raw === 'number' && raw > 0 ? raw : null;
                 setIncomeAmount(amount);
                 const frequency = d.pay_frequency ? toAppPayFrequency(d.pay_frequency) : null;
-                if (frequency) setPayFrequency(frequency);
-                if (d.pay_day) setPayDay(d.pay_day);
+                setPayFrequency(frequency ?? 'monthly');
+                setPayDay(d.pay_day || 25);
                 const nextPaydayRaw = d.next_payday ? String(d.next_payday) : null;
                 setAnchorPayday(parseStoredDate(nextPaydayRaw));
-                if (d.working_days_only !== null) setWorkingDaysOnly(!!d.working_days_only);
+                setWorkingDaysOnly(!!d.working_days_only);
                 setCachedTile<ProfileSummary>(PROFILE_SUMMARY_TILE, user.id, {
                     region: d.region || '',
                     currencyCode: d.currency_code || '',

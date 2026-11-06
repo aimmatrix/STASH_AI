@@ -1165,11 +1165,11 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   );
 }
 
-// Before any screen mounts, so the first onboarding event already carries
-// market_device (lib/analyticsTraits). Never throws.
 /** The longest the native splash waits for fonts on a cold start. */
 const FONT_WAIT_MS = 1200;
 
+// Before any screen mounts, so the first onboarding event already carries
+// market_device (lib/analyticsTraits). Never throws.
 registerDeviceMarket();
 
 export default function RootLayout() {

@@ -17,6 +17,14 @@ const at = (needle: string) => {
     return index;
 };
 
+describe('assistant chat: thinking bubble', () => {
+    it('clears a landed reply when the send ends, so other sends still show the bubble', () => {
+        const end = at('setCancellableRequest(current => (current === requestController ? null : current));');
+        expect(src.slice(end, end + 400)).toContain('setReplyLanded(false);');
+        expect(src.match(/setReplyLanded\(false\)/g)).toHaveLength(1);
+    });
+});
+
 describe('assistant chat: stop waiting', () => {
     it('replaces the Promise.race timeout with the cancellable request', () => {
         expect(src).not.toContain('atlasTimeoutPromise');

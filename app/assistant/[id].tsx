@@ -2842,7 +2842,6 @@ export default function Chat() {
         const requestController = new AbortController();
         activeRequestRef.current = requestController;
         setSending(true);
-        setReplyLanded(false);
         setCancelledRequestConversationId(null);
         setInputText('');
 
@@ -3583,6 +3582,9 @@ export default function Chat() {
             if (activeRequestRef.current === requestController) activeRequestRef.current = null;
             setCancellableRequest(current => (current === requestController ? null : current));
             setSending(false);
+            // Here, not at the start of a send: check-ins and Find Money set `sending` too,
+            // and a reply left marked as landed would hide their thinking bubble.
+            setReplyLanded(false);
             isSendingRef.current = false; bumpIdle();
             if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
         }

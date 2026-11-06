@@ -52,6 +52,11 @@ describe('SettleCover', () => {
         expect(view.queryByTestId('settle-cover', { includeHiddenElements: true })).toBeNull();
     });
 
+    it('does not come back when it mounts with nothing left to wait for', () => {
+        const view = render(cover(true));
+        expect(view.queryByTestId('settle-cover', { includeHiddenElements: true })).toBeNull();
+    });
+
     it('never hides the screen for longer than the limit', () => {
         const view = render(cover(false));
         finish(1400);

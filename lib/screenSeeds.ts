@@ -6,7 +6,8 @@
 // when it mounts, so each screen can take them synchronously for its first paint
 // and refresh quietly behind them.
 //
-// Stored through lib/tileCache: per user, and swept on sign-out.
+// Tiles live in lib/tileCache: per user, and swept on sign-out. The pet and bot seeds
+// are per-user maps in memory, gone when the app closes.
 import { primeStashBotMind } from '../hooks/useStashBot';
 import { primeStashPet } from '../hooks/useStashPet';
 import { CHAT_PREVIEWS_TILE, PROFILE_SUMMARY_TILE, STASH_GOALS_TILE } from './screenSeedKeys';

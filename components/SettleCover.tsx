@@ -28,8 +28,9 @@ export function SettleCover({
     maxWaitMs?: number;
 }) {
     const opacity = useRef(new Animated.Value(1)).current;
-    const lifted = useRef(false);
-    const [gone, setGone] = useState(false);
+    // Already settled when it mounts (Home leaving edit mode): there is nothing to hide.
+    const lifted = useRef(ready);
+    const [gone, setGone] = useState(ready);
 
     const lift = useCallback(() => {
         if (lifted.current) return;
@@ -52,7 +53,7 @@ export function SettleCover({
     return (
         <Animated.View
             testID="settle-cover"
-            pointerEvents="none"
+            // Takes taps, so nobody presses a card they can't see. The ScrollView still drags.
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
             style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top, backgroundColor: color, opacity }}
