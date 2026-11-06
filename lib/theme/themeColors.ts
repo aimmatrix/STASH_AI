@@ -183,7 +183,7 @@ function readableOnWhite(c: Rgba, target = 4.6): Rgba {
 function richOnWhite(c: Rgba): Rgba {
     const max = Math.max(c.r, c.g, c.b);
     const min = Math.min(c.r, c.g, c.b);
-    const push = (v: number) => (max === min ? v : min * 0.35 + (v - min) * (max / (max - min)) * 0.65 + (min - min * 0.35) * 0);
+    const push = (v: number) => (max === min ? v : min * 0.35 + (v - min) * (max / (max - min)) * 0.65);
     return readableOnWhite({ ...c, r: push(c.r), g: push(c.g), b: push(c.b) }, 5.2);
 }
 
