@@ -13,7 +13,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, Dimensions, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -107,6 +107,7 @@ import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/wh
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
 import { Skeleton } from '../../components/Skeleton';
+import { SettleCover } from '../../components/SettleCover';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { DebtSummaryCard } from '../../components/DebtSummaryCard';
 import { subscribeToDebtChanges } from '../../lib/debtEvents';
@@ -493,6 +494,8 @@ export default function DashboardScreen() {
   // the feed; its how-to sheet is an overlay and must sit at the screen root,
   // so the open state lives here rather than inside the card.
   const [widgetHowToOpen, setWidgetHowToOpen] = useState(false);
+  // Where the hero ends: the cover over what's still settling below it starts here.
+  const [heroBottom, setHeroBottom] = useState<number | null>(null);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const recapVisibleRef = useRef(false);
   // "Roast Me" — one-time invite to the roast (components/RoastMeModal). The ref
@@ -2904,6 +2907,12 @@ export default function DashboardScreen() {
       if (slotEligibility[id] !== false) blocked = true;
     }
   }
+  // Nothing is still on its way to the space under the hero (components/SettleCover).
+  const homeBelowHeroSettled = !!data
+    && runwaySettledOnceRef.current
+    && !moneyStretchLoading
+    && moneyStretchOffer.rowSettled
+    && !(slotEnabled && NEXT_STEP_PRIORITY.some((id) => slotMount[id] && slotEligibility[id] === 'unknown'));
   // Once a card has been shown this mount it holds the slot: a higher card that
   // reports late (after the grace delay) does not displace it.
   const slotHeld = slotShownRef.current !== null && slotEligibility[slotShownRef.current] === true ? slotShownRef.current : null;
@@ -3575,7 +3584,10 @@ export default function DashboardScreen() {
   // expense or scan has just moved the number ("£33.28 → £30.10 a day" on the card under it);
   // the card is not part of the pulse.
   const heroBlock = (
-    <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
+    <View
+      style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}
+      onLayout={(e) => setHeroBottom(e.nativeEvent.layout.y + e.nativeEvent.layout.height)}
+    >
       {/* New Balance Header implementation */}
       <BalanceHeader
         allowanceUnavailable={allowanceUnavailable}
@@ -4370,6 +4382,14 @@ export default function DashboardScreen() {
               </>
             )}
 
+            {/* Cold start: the cards under the hero appear together, once they have stopped moving. */}
+            {wideHome || editMode ? null : (
+              <SettleCover
+                ready={homeBelowHeroSettled}
+                top={heroBottom ?? Dimensions.get('window').height * 0.55}
+                color={styles.container.backgroundColor}
+              />
+            )}
           </ScrollView>
 
           <PlanHomeDateSheet

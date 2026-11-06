@@ -1,14 +1,16 @@
 import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router';
 import { LayoutDashboard, MessageSquare, Target, User } from 'lucide-react-native';
-import React from 'react';
+import React, { useEffect } from 'react';
 import Header from '../../components/ui/Header';
 import { StashDockTabBar } from '../../components/StashDockTabBar';
+import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../context/LanguageContext';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
 import { useStashProDaily } from '../../hooks/useStashProDaily';
 import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
+import { primeScreenSeeds } from '../../lib/screenSeeds';
 
 const renderHeader = () => <Header />;
 // Floating dock with Stash Bot in the middle (components/StashDockTabBar.tsx).
@@ -24,6 +26,10 @@ const screenListeners = {
 };
 
 export default function TabLayout() {
+  const { user } = useAuth();
+  const userId = user?.id;
+  // Before any tab but Home has mounted: each opens on what it last showed.
+  useEffect(() => { if (userId) primeScreenSeeds(userId); }, [userId]);
   const { count: pendingFriendRequests } = usePendingFriendRequestCount();
   const { count: unreadChatGroups } = useUnreadChatGroupCount();
   useStashProDaily(); // Pro: Stash Bot's +5 for opening the app today

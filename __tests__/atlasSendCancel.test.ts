@@ -297,7 +297,7 @@ describe('app/assistant/[id].tsx wiring (source guards: the screen cannot be ren
         const start = executeSendStart();
         const cancelled = src.slice(at("prep.status === 'cancelled'", start), at('const savedUserMsg = prep.savedUserMsg;', start));
         expect(cancelled).toContain('setMessages(prev => prev.filter(m => m.id !== optimisticId));');
-        expect(cancelled).toContain('setInputText(userMessage);');
+        expect(cancelled).toContain('restoreDraft(userMessage);');
     });
 
     it('does not break the arrived-reply rule: the stop control clears before the reply is committed', () => {

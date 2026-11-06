@@ -19,7 +19,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
+import { CHAT_PREVIEWS_TILE } from '../lib/screenSeedKeys';
 import { supabase } from '../lib/supabase';
+import { peekCachedTile, setCachedTile } from '../lib/tileCache';
 
 export type ChatStatus = 'new_chat' | 'new_message' | 'received' | 'read' | 'delivered';
 
@@ -60,13 +62,21 @@ interface GoalChatView {
 
 const EMPTY_PREVIEW: ChatPreview = { status: 'new_chat', lastActivityAt: null };
 
+interface ChatPreviewSeed {
+    assistants: AssistantPreviewMap;
+    groups: Record<string, GroupChatPreview>;
+}
+
 export function useChatPreviews(sharedGoalIds: string[]) {
     const { user } = useAuth();
-    const [assistants, setAssistants] = useState<AssistantPreviewMap>({
+    // Last known statuses for the first paint (lib/screenSeeds.ts): an unread coach
+    // changes the card's text, so starting from "new chat" resized it and moved the list.
+    const [seed] = useState(() => peekCachedTile<ChatPreviewSeed>(CHAT_PREVIEWS_TILE, user?.id)?.data ?? null);
+    const [assistants, setAssistants] = useState<AssistantPreviewMap>(seed?.assistants ?? {
         atlas: EMPTY_PREVIEW,
         solon: EMPTY_PREVIEW,
     });
-    const [groups, setGroups] = useState<Record<string, GroupChatPreview>>({});
+    const [groups, setGroups] = useState<Record<string, GroupChatPreview>>(seed?.groups ?? {});
     const [loading, setLoading] = useState(true);
 
     const goalIdsKey = useMemo(() => sharedGoalIds.slice().sort().join(','), [sharedGoalIds]);
@@ -123,7 +133,8 @@ export function useChatPreviews(sharedGoalIds: string[]) {
             };
         };
 
-        setAssistants({ atlas: assistantPreview('atlas'), solon: assistantPreview('solon') });
+        const nextAssistants = { atlas: assistantPreview('atlas'), solon: assistantPreview('solon') };
+        setAssistants(nextAssistants);
 
         // ── Group chats ─────────────────────────────────────────────────
         const allMessages = (latestRes.data ?? []) as GoalChatRow[];
@@ -202,6 +213,7 @@ export function useChatPreviews(sharedGoalIds: string[]) {
         });
         setGroups(groupMap);
         setLoading(false);
+        setCachedTile<ChatPreviewSeed>(CHAT_PREVIEWS_TILE, user.id, { assistants: nextAssistants, groups: groupMap });
     }, [user, goalIdsKey]);
 
     // Initial + on-focus refresh.

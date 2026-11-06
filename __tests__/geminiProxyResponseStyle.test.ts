@@ -356,7 +356,7 @@ describe('conversational AI response style', () => {
         // for context to load (`queuedAsk`) — it is already rendered as a pending
         // user row — so the starters stay hidden rather than appearing above a
         // question the user has effectively already asked.
-        expect(assistantSource).toContain("const showStarters = !queuedAsk && messages.length <= 1 && !sending && !inputText.trim();");
+        expect(assistantSource).toContain("const showStarters = !queuedAsk && messages.length <= 1 && !sending && !threadPending;");
         expect(assistantSource).toContain("testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}");
         // Starters hand over the keyboard mid-sentence; questions auto-send.
         // The rows now live in lib/atlasStarters.ts under stable ids.

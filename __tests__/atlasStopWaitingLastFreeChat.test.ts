@@ -103,7 +103,7 @@ describe('app/assistant/[id].tsx renders the stop control outside the quota cond
         expect(controls).toBeLessThan(quotaBranchStart());
         const built = src.slice(controls, quotaBranchStart());
         expect(built).toMatch(/\{showStopWaiting && cancellableRequest && \(\s*<Pressable/);
-        expect(built).toMatch(/\{showStoppedNotice && \(\s*<Text/);
+        expect(built).toContain('{stoppedNotice}');
         expect(built).toContain('testID="atlas-stop-waiting"');
         // One definition of the button: it cannot be missing from a branch.
         expect(src.split('testID="atlas-stop-waiting"')).toHaveLength(2);
@@ -114,7 +114,12 @@ describe('app/assistant/[id].tsx renders the stop control outside the quota cond
         expect(quotaBranch).toContain('{stopWaitingControls}');
         expect(quotaBranch).toContain('showStopWaiting || showStoppedNotice');
         const composerBranch = src.slice(composerBranchStart(), at('{/* Conversation Drawer */}'));
-        expect(composerBranch).toContain('{stopWaitingControls}');
+        // In the composer, stopping takes the send button's place: a row that came and
+        // went above the field moved the whole thread on every send.
+        expect(composerBranch).toContain('{stoppedNotice}');
+        expect(composerBranch).toMatch(/showStopWaiting && cancellableRequest \? \(\s*<Pressable/);
+        expect(composerBranch).toContain('testID="atlas-stop-waiting-send"');
+        expect(composerBranch).toContain('onPress={() => cancellableRequest.abort()}');
     });
 
     it('leaves the upsell panel itself alone', () => {
