@@ -19,7 +19,7 @@ const at = (needle: string) => {
 
 describe('assistant chat: thinking bubble', () => {
     it('clears a landed reply when the send ends, so other sends still show the bubble', () => {
-        const end = at('setCancellableRequest(current => (current === requestController ? null : current));');
+        const end = src.lastIndexOf('setCancellableRequest(current => (current === requestController ? null : current));');
         expect(src.slice(end, end + 400)).toContain('setReplyLanded(false);');
         expect(src.match(/setReplyLanded\(false\)/g)).toHaveLength(1);
     });
