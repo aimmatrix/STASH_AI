@@ -451,6 +451,8 @@ export interface RawOfferCandidate {
     isAdultProduct?: unknown;
     /** Provider-reported source age (full ISO timestamp), else null. NEVER our own clock. */
     sourceObservedAt?: unknown;
+    /** The provider's date for the copy read (YYYY-MM-DD), when it gave one. */
+    copyDay?: string | null;
     /** true = the facts were read from a search-result excerpt because the page itself could not be read. */
     fromSearchExcerpt?: boolean;
 }
@@ -795,6 +797,7 @@ export function normalizeOfferCandidate(
                     priceText,
                     sourceObservedAt,
                     retrievedAt: retrievedAtIso,
+                    ...(c.copyDay ? { copyDay: c.copyDay } : {}),
                     ...(c.fromSearchExcerpt === true ? { source: 'search_excerpt' as const } : {}),
                 },
                 // A search excerpt has no trustworthy age, whatever the provider says.

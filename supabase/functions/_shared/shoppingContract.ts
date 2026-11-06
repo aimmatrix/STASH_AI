@@ -86,6 +86,8 @@ export interface ShoppingOfferV1 {
         sourceObservedAt: string | null;
         /** When we retrieved it (ISO). */
         retrievedAt: string;
+        /** Parallel's date for the copy read (YYYY-MM-DD): how long this price may be kept. */
+        copyDay?: string;
         /** Where the evidence came from. Absent = the product page itself was read.
          *  'search_excerpt' = the page could not be read, so price/delivery/stock
          *  come from the search result's text (never shown as 'verified'). */
