@@ -106,7 +106,7 @@ const baseWorld = (): World => ({
             sourceIndex: index, isProductPage: true, title: 'Quest 1.7 Litre Electric Kettle', merchant: 'Kettle Shop',
             productKey: null, condition: 'new', currency: 'GBP', itemPrice: 14.99, priceText: '£14.99',
             deliveryPrice: 3.99, deliveryText: 'Standard delivery £3.99', feesPrice: null, feesIncomplete: false,
-            availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false,
+            availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false, isWantedItem: true, isAdultProduct: false,
             isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
         },
     }),
@@ -201,7 +201,7 @@ describe('runShoppingPipeline', () => {
                 sourceIndex: i, isProductPage: true, title: 'Swan kettle', merchant: 'Homeware', productKey: null, condition: 'new',
                 currency: 'GBP', itemPrice: 19.99, priceText: '£19.99', deliveryPrice: 3.99, deliveryText: 'Delivery £3.99',
                 feesPrice: null, feesIncomplete: false, availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null,
-                isAccessory: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
+                isAccessory: false, isWantedItem: true, isAdultProduct: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
                 url: 'https://evil.example/p',
             },
         });
@@ -310,7 +310,7 @@ describe('runShoppingPipeline', () => {
                 sourceIndex: index, isProductPage: true, title: 'Quest Kettle', merchant: 'Amazon', productKey: null, condition: 'new',
                 currency: 'GBP', itemPrice: 14.99, priceText: '£14.99', deliveryPrice: 0, deliveryText: 'FREE delivery',
                 feesPrice: null, feesIncomplete: false, availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null,
-                isAccessory: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
+                isAccessory: false, isWantedItem: true, isAdultProduct: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
             },
         });
         const { result, calls } = await run(w, request(), { useSearchExcerpts: true });
@@ -395,7 +395,7 @@ describe('runShoppingPipeline', () => {
         expect(result.offers[0].verification).toBe('price_found');
     });
 
-    it('grace window: after the first complete offer stragglers get a short time, then it returns partial', async () => {
+    it('short of a real choice it answers at the limit with what it has, as partial', async () => {
         const w = baseWorld();
         w.searchResults = [
             { url: KETTLE_URL, excerpts: ['Quest kettle £14.99'] },
@@ -409,7 +409,7 @@ describe('runShoppingPipeline', () => {
         };
         w.pages = { [KETTLE_URL]: KETTLE_PAGE, [OTHER_URL]: 'hang' };
         const t0 = Date.now();
-        const { result } = await run(w, request(), { graceMs: 150 });
+        const { result } = await run(w, request(), { optionsResponseMs: 150 });
         expect(Date.now() - t0).toBeLessThan(1500);
         expect(result.status).toBe('partial');
         expect(result.offers.map((o) => o.url)).toEqual([KETTLE_URL]);
@@ -508,7 +508,7 @@ describe('runShoppingPipeline', () => {
             w.searchResults = hosts.map((url) => ({ url, excerpts: ['Kettle £14.99'] }));
             w.pass1 = { candidates: hosts.map((_, i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' })) };
             w.pages = Object.fromEntries(hosts.map((u, i) => [u, i < 6 ? 'hang' as const : page('£14.99')]));
-            const { result } = await run(w, request(), { slotReleaseMs: 30, graceMs: 30 });
+            const { result } = await run(w, request(), { slotReleaseMs: 30, optionsResponseMs: 300 });
             expect(result.offers.map((o) => o.url)).toEqual([hosts[6]]);
             expect(result.status).toBe('partial');
         });
@@ -551,7 +551,7 @@ describe('runShoppingPipeline', () => {
                     sourceIndex: index, isProductPage: true, title: 'Leather Lace Up', merchant: 'Pavers', productKey: null,
                     condition: 'new', currency: 'GBP', itemPrice: 39.99, priceText: '£39.99', deliveryPrice: 3.99,
                     deliveryText: 'Standard delivery £3.99', feesPrice: null, feesText: null, feesIncomplete: false,
-                    availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false,
+                    availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false, isWantedItem: true, isAdultProduct: false,
                     isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
                 },
             }),
@@ -741,20 +741,55 @@ describe('runShoppingPipeline', () => {
             return w;
         };
 
-        it('a complete offer near the 8 s mark does not wait out the full grace', async () => {
+        it('one complete offer is not a choice: it keeps looking until the limit', async () => {
             const t0 = Date.now();
-            const { result } = await run(world(KETTLE_PAGE), request(), { startedAt: t0 - 7_900 });
-            expect(Date.now() - t0).toBeLessThan(1_500);
+            const pending = run(world(KETTLE_PAGE), request(), { optionsResponseMs: 600 });
+            const { result } = await pending;
+            expect(Date.now() - t0).toBeGreaterThanOrEqual(550);
             expect(result.status).toBe('partial');
             expect(result.offers).toHaveLength(1);
         });
 
-        it('with only an unconfirmed-delivery offer it stops waiting at the unconfirmed mark', async () => {
+        it('with only an unconfirmed-delivery offer it answers at the limit too', async () => {
             const t0 = Date.now();
-            const { result } = await run(world('# Kettle\n£14.99\nIn stock\nAdd to basket'), request(), { startedAt: t0 - 10_900 });
+            const { result } = await run(world('# Kettle\n£14.99\nIn stock\nAdd to basket'), request(), { optionsResponseMs: 300 });
             expect(Date.now() - t0).toBeLessThan(1_500);
             expect(result.status).toBe('partial');
             expect(result.unconfirmedDelivery).toHaveLength(1);
+        });
+
+        const shops = (urls: string[], hung: string) => {
+            const w = baseWorld();
+            const all = [...urls, hung];
+            w.searchResults = all.map((url) => ({ url, excerpts: ['Kettle £14.99'] }));
+            w.pass1 = { candidates: all.map((_, i) => ({ sourceIndex: i, looksLikeProductPage: true, price: 14.99, currency: 'GBP', priceText: '£14.99' })) };
+            w.pages = { ...Object.fromEntries(urls.map((u) => [u, KETTLE_PAGE])), [hung]: 'hang' };
+            const pass2 = w.pass2!;
+            w.pass2 = (i) => {
+                const { offer } = pass2(i) as { offer: Record<string, unknown> };
+                return { offer: { ...offer, title: `Kettle ${i}`, productKey: `k${i}` } };
+            };
+            return w;
+        };
+
+        it('three offers from two shops end the search without waiting for a slow read', async () => {
+            const t0 = Date.now();
+            const w = shops([
+                'https://www.a.co.uk/p/1', 'https://www.a.co.uk/p/2', 'https://www.b.co.uk/p/1',
+            ], 'https://www.c.co.uk/p/1');
+            const { result } = await run(w, request(), { optionsResponseMs: 5_000 });
+            expect(Date.now() - t0).toBeLessThan(2_000);
+            expect(result.offers).toHaveLength(3);
+        });
+
+        it('three offers from one shop keep looking for a second shop', async () => {
+            const t0 = Date.now();
+            const w = shops([
+                'https://www.a.co.uk/p/1', 'https://www.a.co.uk/p/2', 'https://www.a.co.uk/p/3',
+            ], 'https://www.c.co.uk/p/1');
+            const { result } = await run(w, request(), { optionsResponseMs: 600 });
+            expect(Date.now() - t0).toBeGreaterThanOrEqual(550);
+            expect(result.offers).toHaveLength(3);
         });
     });
 });

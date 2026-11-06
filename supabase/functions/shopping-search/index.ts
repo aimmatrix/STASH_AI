@@ -29,6 +29,7 @@ import {
 } from '../_shared/shoppingOffers.ts';
 import {
     SHOPPING_CONTRACT_VERSION,
+    isSearchableQuery,
     type RejectionReason,
     type ShoppingOfferV1,
     type ShoppingRequestV1,
@@ -146,6 +147,8 @@ Deno.serve(async (req: Request) => {
             return reply('disabled');
         }
         if (!isSupportedMarket(request.country, request.currency)) return reply('unsupported_market');
+        // "girlfriend" or "a gift" names no product: searching it can only find nonsense, so spend nothing.
+        if (!isSearchableQuery(request.query)) return reply('empty');
 
         // Set once the user's daily count is spent, so a search they got nothing from can give it back.
         let spentDailySearch = false;
@@ -218,8 +221,8 @@ Deno.serve(async (req: Request) => {
                 geminiKey,
                 geminiModel: shoppingModelId(),
                 startedAt,
-                // Live reads time out too often to rely on: 37% worked under load. With Parallel's own copy
-                // to fall back on, 78% did, and 27 of 27 prices matched a slow live read (2026-11-05).
+                // Live reads time out too often to rely on: 37% worked under load, against 78% with Parallel's
+                // own copy to fall back on. That copy can be old: 1 of 60 prices checked was (2026-11-05).
                 allowCachedPages: true,
             });
         } catch (e) {

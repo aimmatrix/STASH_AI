@@ -1,0 +1,302 @@
+{
+  "summary": {
+    "itemRead": "100% (9/9)",
+    "noSearchRight": "100% (2/2)",
+    "relevance": "91% (30/33)",
+    "coverage": "100% (9/9)",
+    "choice": "89% (8/9)",
+    "latencyP50Ms": 10911,
+    "latencyMaxMs": 13003
+  },
+  "rows": [
+    {
+      "id": "r01",
+      "item": "bag",
+      "status": "partial",
+      "ms": 10911,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Multi-Pocket Crossbody Bag- Navy",
+          "merchant": "Pavers",
+          "minor": 2799,
+          "url": "https://www.pavers.co.uk/products/multi-pocket-crossbody-bag-jewn41004-326-892-navy"
+        },
+        {
+          "title": "Cross Body Bag- Black",
+          "merchant": "Pavers",
+          "minor": 2999,
+          "url": "https://www.pavers.co.uk/products/cross-body-bag-waht36005-323-062-black"
+        },
+        {
+          "title": "12.5 L Sports Bag, Linear Duffel",
+          "merchant": "Decathlon",
+          "minor": 1999,
+          "url": "https://www.decathlon.co.uk/p/12-5-l-sports-bag-linear-duffel/366621/c1m8682669"
+        },
+        {
+          "title": "24 L Sports Bag Linear Duffel",
+          "merchant": "Decathlon",
+          "minor": 2999,
+          "url": "https://www.decathlon.co.uk/p/24-l-sports-bag-linear-duffel/366019/m9008006"
+        },
+        {
+          "title": "Backpack 27, 5 L Logo 3 strips",
+          "merchant": "Decathlon",
+          "minor": 2499,
+          "url": "https://www.decathlon.co.uk/p/backpack-27-5-l-logo-3-strips/370708/c1m8682667"
+        }
+      ]
+    },
+    {
+      "id": "r02",
+      "item": "shoes",
+      "status": "partial",
+      "ms": 13003,
+      "shops": 1,
+      "options": [
+        {
+          "title": "Smart Leather Slip-On Shoes - DDIN37005 / 323 356 - Black",
+          "merchant": "Pavers",
+          "minor": 3999,
+          "url": "https://www.pavers.co.uk/products/smart-leather-slip-on-shoes-ddin37005-323-356-black"
+        },
+        {
+          "title": "Wide Fit Leather Zip/Lace Trainers - Brown",
+          "merchant": "Pavers",
+          "minor": 3999,
+          "url": "https://www.pavers.co.uk/products/wide-fit-leather-zip-lace-trainers-wbins40023-325-785-brown"
+        }
+      ]
+    },
+    {
+      "id": "r03",
+      "item": "kettle",
+      "status": "partial",
+      "ms": 12363,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Kettle MyMoment Beige",
+          "merchant": "bosch-home.co.uk",
+          "minor": 2999,
+          "url": "https://www.bosch-home.co.uk/en/product/small-appliances/kettles/TWK4M227GB"
+        },
+        {
+          "title": "Haden Devon Kettle",
+          "merchant": "Dunelm",
+          "minor": 3500,
+          "url": "https://www.dunelm.com/product/haden-devon-kettle-1000251153?defaultSkuId=30958656"
+        },
+        {
+          "title": "TOWER Cavaletto 1.7L Kettle",
+          "merchant": "Dunelm",
+          "minor": 4000,
+          "url": "https://www.dunelm.com/product/tower-cavaletto-17l-kettle-1000249013?defaultSkuId=30938704"
+        }
+      ]
+    },
+    {
+      "id": "r04",
+      "item": "winter coat",
+      "status": "ok",
+      "ms": 11948,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Mens Premium City Executive Breathable Winter Coat (Black)",
+          "merchant": "Decathlon",
+          "minor": 4699,
+          "url": "https://www.decathlon.co.uk/p/mp/mens-premium-city-executive-breathable-winter-coat-black/2fb338eb-0adf-4d08-861d-29d58caf489a/c1"
+        },
+        {
+          "title": "Brown Animal Print Smart Long Coat",
+          "merchant": "Matalan",
+          "minor": 4125,
+          "url": "https://www.matalan.co.uk/p/clothing/brown-animal-print-smart-long-coat/17872557/?rctxt=pers"
+        },
+        {
+          "title": "Black Mid Length Showerproof Puffer Coat",
+          "merchant": "Matalan",
+          "minor": 3450,
+          "url": "https://www.matalan.co.uk/p/clothing/black-mid-length-showerproof-puffer-coat/17839709/"
+        },
+        {
+          "title": "Mens Ice Bird Padded Winter Jacket (Water Repellent & Windproof) (Frost Grey)",
+          "merchant": "decathlon.co.uk",
+          "minor": 3799,
+          "url": "https://www.decathlon.co.uk/p/mp/mens-ice-bird-padded-winter-jacket-water-repellent-and-windproof-frost-grey/b9c99f63-f9b0-47f3-af67-5faf67ded455/c99"
+        }
+      ]
+    },
+    {
+      "id": "r05",
+      "item": "headphones up",
+      "status": "partial",
+      "ms": 9447,
+      "shops": 2,
+      "options": [
+        {
+          "title": "AKG K240 Studio Headphones",
+          "merchant": "Reverb UK",
+          "minor": 5800,
+          "url": "https://reverb.com/uk/p/akg-k240-studio-headphones"
+        },
+        {
+          "title": "Yamaha Headphones HPH-50 In Black",
+          "merchant": "Ackerman Music",
+          "minor": 3499,
+          "url": "https://www.ackermanmusic.co.uk/yamaha-headphones-hph-50-black.html"
+        },
+        {
+          "title": "Yamaha Headphones HPH-50 In White",
+          "merchant": "Ackerman Music",
+          "minor": 3499,
+          "url": "https://www.ackermanmusic.co.uk/yamaha-headphones-hph-50-in-white.html"
+        },
+        {
+          "title": "Yamaha Headphones HPH-100 In Black",
+          "merchant": "Ackerman Music",
+          "minor": 5500,
+          "url": "https://www.ackermanmusic.co.uk/yamaha-headphones-hph-100-in-black.html"
+        }
+      ]
+    },
+    {
+      "id": "r06",
+      "item": "watch",
+      "status": "partial",
+      "ms": 12089,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Women's Track Smart Watch",
+          "merchant": "Mountain Warehouse",
+          "minor": 4430,
+          "url": "https://www.mountainwarehouse.com/p/m20326/sekonda/women-s-track-smart-watch"
+        },
+        {
+          "title": "Ice-Watch 025248 Girls Ice Smart Junior 3 Smartwatch",
+          "merchant": "Decathlon",
+          "minor": 4499,
+          "url": "https://www.decathlon.co.uk/p/mp/ice-watch-025248-girls-ice-smart-junior-3-smartwatch/a522ee61-a64e-4806-9557-3bfb0047ff95/c255c307"
+        },
+        {
+          "title": "Ice-Watch 021623 ICE Digit Watch",
+          "merchant": "Decathlon",
+          "minor": 4999,
+          "url": "https://www.decathlon.co.uk/p/mp/ice-watch-021623-ice-digit-watch/48ec5855-5338-45a3-ba24-c5341af88f4a/c254c251"
+        },
+        {
+          "title": "Montre connectée ICE FIT Rectangulaire Bracelet Silicone Rose gold /",
+          "merchant": "Decathlon",
+          "minor": 5999,
+          "url": "https://www.decathlon.co.uk/p/mp/montre-connectee-ice-fit-rectangulaire-bracelet-silicone-rose-gold/681678cf-b88f-4eee-90c9-ea0de1549bde/c255c316"
+        }
+      ]
+    },
+    {
+      "id": "r07",
+      "item": "jeans",
+      "status": "partial",
+      "ms": 10872,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Black Mid Rise Straight Leg Jeans",
+          "merchant": "Matalan",
+          "minor": 1400,
+          "url": "https://www.matalan.co.uk/p/clothing/black-straight-leg-jeans/16043038"
+        },
+        {
+          "title": "Black Skinny Jeans",
+          "merchant": "Matalan",
+          "minor": 1800,
+          "url": "https://www.matalan.co.uk/p/clothing/black-skinny-jeans/15256741"
+        },
+        {
+          "title": "The Wide-Leg Jeans",
+          "merchant": "marksandspencer.com",
+          "minor": 3000,
+          "url": "https://www.marksandspencer.com/high-waisted-wide-leg-jeans/p/clp60504942?color=MOLE=pid_pg2pip48g2r2c1"
+        },
+        {
+          "title": "Lily Slim Fit Jeans",
+          "merchant": "marksandspencer.com",
+          "minor": 2600,
+          "url": "https://www.marksandspencer.com/lily-slim-fit-jeans-with-stretch/p/clp60463498?color=BLACKMIX=pid_pg2pip48g2r1c1"
+        }
+      ]
+    },
+    {
+      "id": "r08",
+      "item": "desk chair",
+      "status": "partial",
+      "ms": 10502,
+      "shops": 2,
+      "options": [
+        {
+          "title": "HOMCOM PU Leather Office Chair Swivel Mid-Back Computer Desk Chair, Black",
+          "merchant": "B&Q",
+          "minor": 5899,
+          "url": "https://www.diy.com/departments/homcom-pu-leather-office-chair-swivel-mid-back-computer-desk-chair-black/5060265997083_BQ.prd"
+        },
+        {
+          "title": "HOMCOM Swivel Executive Office Chair Mid Back PU Leather Chair w/ Arm, Brown",
+          "merchant": "B&Q",
+          "minor": 7599,
+          "url": "https://www.diy.com/departments/homcom-swivel-executive-office-chair-mid-back-pu-leather-chair-w-arm-brown/5055974850132_BQ.prd"
+        },
+        {
+          "title": "Archie Ergonomic Office Chair",
+          "merchant": "Dunelm",
+          "minor": 5900,
+          "url": "https://www.dunelm.com/product/archie-ergonomic-office-chair-1000294010?defaultSkuId=31038343"
+        }
+      ]
+    },
+    {
+      "id": "r09",
+      "item": "perfume",
+      "status": "partial",
+      "ms": 9300,
+      "shops": 2,
+      "options": [
+        {
+          "title": "Men's August New Releases Mini Fragrance Set",
+          "merchant": "divainparfums.co.uk",
+          "minor": 1000,
+          "url": "https://divainparfums.co.uk/products/divain-g021?variant=67799018340551"
+        },
+        {
+          "title": "Davidoff Cool Water Woman Eau De Toilette",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1500,
+          "url": "https://groceries.morrisons.com/products/davidoff-cool-water-woman-eau-de-toilette/108042878"
+        },
+        {
+          "title": "Sarah Jessica Parker Nyc Edp Spray 150Ml",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1800,
+          "url": "https://groceries.morrisons.com/products/sarah-jessica-parker-nyc-edp-spray-150ml/116403899"
+        },
+        {
+          "title": "Ck In2U Eau De Toilette 100ml",
+          "merchant": "Morrisons Online Groceries & Offers",
+          "minor": 1750,
+          "url": "https://groceries.morrisons.com/products/ck-in2u-eau-de-toilette-100ml/112576311"
+        }
+      ]
+    },
+    {
+      "id": "r10",
+      "item": "girlfriend something nice",
+      "ok": true
+    },
+    {
+      "id": "r11",
+      "item": "gift",
+      "ok": true
+    }
+  ]
+}

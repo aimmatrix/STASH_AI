@@ -35,6 +35,7 @@ import type { AffordabilityResultV1 } from './affordabilityResult';
 import type { OfferImpact, OfferImpactScope } from './shoppingCardState';
 import {
     SHOPPING_CONTRACT_VERSION,
+    isSearchableQuery,
 } from '../supabase/functions/_shared/shoppingContract';
 import type {
     BudgetSource,
@@ -449,7 +450,7 @@ export function shoppingRequestFromResult(
     if (result.split_ways != null && result.split_ways > 1) return null;
 
     const query = sanitizeShoppingQuery(result.item);
-    if (!query) return null;
+    if (!query || !isSearchableQuery(query)) return null;
 
     const ceiling = positiveOrNull(result.ceiling);
     if (ceiling === null) return null;

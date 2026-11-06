@@ -359,6 +359,46 @@ Changes: a `retail_fashion` scope (only shops Parallel could read); category pag
 | Harvest, live reads only (19:37) | 9% | 41% | 12 | 37% | 11.5 / 14.2 s | 8.1 s |
 | Harvest, cached fallback (19:41) | 9% | 55% | 27 | 78% | 9.9 / 13.6 s | 5.0 s |
 
-Price check on the 19:41 run: all 27 offers re-read live with a 25 s limit, 27 of 27 prices still on the page (the script's one mismatch was IKEA printing `£ 35`). One run, one evening: this does not prove cached prices cannot be stale, so `Price found` stays the most the card may claim.
+Price check on the 19:41 run: all 27 offers re-read live with a 25 s limit, 27 of 27 prices still on the page (the script's one mismatch was IKEA printing `£ 35`). The 20:56 run below found one that was not, so `Price found` stays the most the card may claim.
 
 Still failing: delivery is unconfirmed on 89% of offers, so the main list is far below the plan's 90% gate. This eval leans on exact models and accessory traps; it has no broad one-word query, which is where this work helps most.
+
+## 2026-11-05 20:56: more than one option
+
+Device test on build 156: one option. The search stopped at the 10 s limit with 1 of 11 pages finished; pass 1 took 5.8 s, so its picks could not finish in time.
+
+Changes: the response waits for three offers from two shops, up to 13 s; each shop's first link is read before any shop's second; a shop's third offer sits behind every other shop's.
+
+| Run (30 queries, cached fallback, OpenAI failover) | Options | No option | 2+ options | 2+ shops | Feasible with an option | Latency p50 / p95 |
+|---|---|---|---|---|---|---|
+| 19:41 | 27 | 16 | 7 | 5 | 55% | 10.0 / 13.6 s |
+| 20:56 | 36 | 13 | 11 | 8 | 64% | 11.4 / 13.0 s |
+
+Five broad live searches gave 4-5 options from 2-3 shops in 7-13 s.
+
+Price check on all 36: 31 matched, 3 could not be re-read, 2 differed.
+- Sony WH-1000XM5 at John Lewis: shown at £199 under a £200 limit, live £229.99. A stale price most likely from a cached copy (the live re-read has since refreshed Parallel's copy, so this cannot be proved). It should not have passed the limit.
+- Skinny Food air fryer: shown at £24.99, re-read £31.24, but that read landed on the shop's `/en-us/` page, so this is the re-read's fault, not a wrong offer.
+
+Across both runs: 1 stale price in 60 that could be re-read, and it is the harmful kind, passing a limit it should have failed. Parallel returns a date with no time for every read, so a cached read cannot be told from a live one.
+
+## 2026-11-05 22:30: the right thing, not just a thing
+
+Device test: "I want to buy my girlfriend a new bag" searched for "Girlfriend" and showed a Girlfriend Collective bra and a blow-up doll. Two faults: `extractItem` took the recipient as the item, and no rule asked whether an offer was what was wanted.
+
+Now: rules first, then points. An offer is out if the model does not say it is the wanted kind of item (`isWantedItem`), if it is an adult product (model flag and a code list), or on the existing price, stock and page rules. Survivors are ranked by `OFFER_SCORE_POINTS` (100 in all). A query naming only a person or "gift" is not searched.
+
+`scripts/shopping-eval/relevance.ts` runs real messages end to end and scores the words searched and every option shown.
+
+| Relevance test (11 messages) | Result |
+|---|---|
+| Item read correctly | 9 of 9 |
+| No search when no product named | 2 of 2 |
+| Options of the right kind | 31 of 33 by word list; the 2 misses are trainers with "Lace" in the name and walking pumps, both shoes |
+| Product messages with an option | 9 of 9 |
+| 3+ options from 2+ shops | 8 of 9 |
+| Latency p50 / max | 8.7 / 13.0 s |
+
+30-query eval, 22:39: feasible with an option 68% (was 64%), with a full total 18% (was 9%), p50 9.7 s.
+
+These ran with `extractPurchase` from this branch. The item fix only reaches the app through `gemini-proxy`.
