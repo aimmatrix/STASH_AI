@@ -28,9 +28,10 @@ function lastWorkingDayOfMonth(year: number, month: number): IsoDay {
 const NETFLIX_OLD = -1099;
 const NETFLIX_NEW = -1299; // +18%: the amount_changed question
 
-/** J SMITH pays Sam back in 9 of every 12 months; months with monthIndex % 4 === 1 are skipped. */
+/** J SMITH pays Sam back in 9 of every 12 months; months with monthIndex % 4 === 3 are skipped (the
+ * most recent two months before 9 Nov 2026 both pay, so the stream is live). */
 function jSmithPays(seed: number, day: IsoDay): boolean {
-  if (monthIndex(day) % 4 === 1) return false;
+  if (monthIndex(day) % 4 === 3) return false;
   const dom = 9 + Math.floor(rngFor(seed, `jsmith-day|${monthIndex(day)}`)() * 3); // 9th, 10th or 11th
   return onDayOfMonth(day, dom);
 }
@@ -61,7 +62,7 @@ function recurring(ctx: DayCtx): Draft[] {
 
 const categories: EverydayCategory[] = [
   {
-    category: 'Food', weekly: 6800, items: [
+    category: 'Food', weekly: 4800, items: [
       { description: lit('TESCO STORES 3317'), weight: 3, min: 450, max: 3400 },
       { description: lit('SAINSBURYS S/MKTS'), weight: 1.2, min: 500, max: 2600 },
       { description: lit('LIDL GB LONDON'), weight: 1, min: 600, max: 2200 },
@@ -74,7 +75,7 @@ const categories: EverydayCategory[] = [
     ],
   },
   {
-    category: 'Transport', weekly: 3100, items: [
+    category: 'Transport', weekly: 4200, items: [
       { description: lit('TFL TRAVEL CH'), weight: 8, min: 280, max: 780 },
       { description: lit('TRAINLINE.COM'), weight: 0.7, min: 1800, max: 4500 },
       { description: uberTrip(), weight: 1.3, min: 800, max: 1900 },
@@ -89,7 +90,7 @@ const categories: EverydayCategory[] = [
     ],
   },
   {
-    category: 'Entertainment', weekly: 2800, items: [
+    category: 'Entertainment', weekly: 1700, items: [
       { description: lit('ODEON CINEMAS'), weight: 1, min: 1000, max: 1500 },
       { description: lit('STEAM GAMES'), weight: 1, min: 499, max: 2999 },
       { description: lit('WETHERSPOON'), weight: 3, min: 700, max: 2800 },
@@ -102,7 +103,7 @@ const categories: EverydayCategory[] = [
     ],
   },
   {
-    category: 'Other', weekly: 2200, items: [
+    category: 'Other', weekly: 1000, items: [
       { description: lit('CASH WITHDRAWAL'), weight: 1, min: 1000, max: 4000, roundTo: 1000, type: 'atm' },
     ],
   },

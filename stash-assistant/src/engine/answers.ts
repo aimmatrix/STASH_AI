@@ -238,7 +238,7 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
     case 'amount_changed': {
       const latest = obligation ? formatExact(obligation.amount) : 'the new price';
       return meaning === 'price_went_up'
-        ? { rules: [rule('bill')], note: `Got it. I'll plan on ${name} at ${latest} from now on.` }
+        ? { rules: [rule('bill')], note: `I'll plan on ${name} at ${latest} from now on.` }
         : { rules: [rule('bill')], note: `OK. I'll keep setting ${latest} aside for ${name} to be safe.` };
     }
 
@@ -246,7 +246,7 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const credit = a.txns.filter((t) => t.amount > 0 && t.type === 'card' && slugKey(normaliseKey(t)) === slugKey(key)).pop();
       const amt = credit ? formatMoney(credit.amount) : 'that credit';
       return meaning === 'refund'
-        ? { rules: [rule('ignore')], note: `Got it. I won't count the ${amt} as income.` }
+        ? { rules: [rule('ignore')], note: `I won't count the ${amt} as income.` }
         : { rules: [rule('income')], note: `Noted. One payment on its own won't change your week.` };
     }
 
@@ -263,21 +263,21 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
     case 'few_sightings': {
       if (meaning === 'regular') {
         return income && !obligation
-          ? { rules: [rule('income')], note: `Got it. I'll treat ${key} as regular income.` }
-          : { rules: [rule('bill')], note: `Got it. I'll treat ${name} as a regular payment and set it aside.` };
+          ? { rules: [rule('income')], note: `I'll treat ${key} as regular income.` }
+          : { rules: [rule('bill')], note: `I'll treat ${name} as a regular payment and set it aside.` };
       }
-      return { rules: [rule('one_off')], note: `Got it. I'll treat ${name} as a one-off and leave it out.` };
+      return { rules: [rule('one_off')], note: `I'll treat ${name} as a one-off and leave it out.` };
     }
 
     case 'missing_payment':
       return meaning === 'cancelled'
-        ? { rules: [rule('ignore')], note: `Got it. I've stopped setting money aside for ${name}.` }
-        : { rules: [rule('bill')], note: `Got it. I'll keep setting ${obligation ? formatExact(obligation.amount) : 'money'} aside for ${name}.` };
+        ? { rules: [rule('ignore')], note: `I've stopped setting money aside for ${name}.` }
+        : { rules: [rule('bill')], note: `I'll keep setting ${obligation ? formatExact(obligation.amount) : 'money'} aside for ${name}.` };
 
     case 'duplicate_sub': {
       const keys = q.subjectId.split('+');
       if (meaning === 'keep_both') {
-        return { rules: keys.map((k) => rule('bill', {}, k)), note: `Got it. I'll keep counting both.` };
+        return { rules: keys.map((k) => rule('bill', {}, k)), note: `I'll keep counting both.` };
       }
       return { rules: [], note: `OK. I'll keep setting money aside for both until a payment stops showing up.` };
     }
@@ -285,15 +285,15 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
     case 'unknown_merchant': {
       const category = categoryOf(meaning);
       const t = debitsFor(a, key).reduce<Txn | undefined>((m, x) => (!m || x.date >= m.date ? x : m), undefined);
-      return { rules: [rule('category', { category })], note: `Got it. I'll put ${t ? bankName(t) : key} under ${category}.` };
+      return { rules: [rule('category', { category })], note: `I'll put ${t ? bankName(t) : key} under ${category}.` };
     }
 
     case 'large_one_off': {
       const big = debitsFor(a, key).reduce<Txn | undefined>((m, x) => (!m || x.amount < m.amount ? x : m), undefined);
       const what = big ? `the ${formatMoney(-big.amount)} ${big.type === 'card' ? 'at' : 'to'} ${bankName(big)}` : `the ${key} payment`;
       return meaning === 'one_off'
-        ? { rules: [rule('one_off')], note: `Got it. I'll leave ${what} out of your usual spending.` }
-        : { rules: [], note: `Got it. I'll treat ${big ? bankName(big) : key} as part of your usual spending.` };
+        ? { rules: [rule('one_off')], note: `I'll leave ${what} out of your usual spending.` }
+        : { rules: [], note: `I'll treat ${big ? bankName(big) : key} as part of your usual spending.` };
     }
   }
 }

@@ -88,13 +88,13 @@ describe('answers -> rules (every kind and option)', () => {
       const r = ok(answer(a, 'amount_changed', 'NETFLIX', k));
       expect(r.rules).toEqual([{ key: 'NETFLIX', meaning: 'bill' }]);
     }
-    expect(ok(answer(a, 'amount_changed', 'NETFLIX', '1')).note).toBe("Got it. I'll plan on Netflix at £12.99 from now on.");
+    expect(ok(answer(a, 'amount_changed', 'NETFLIX', '1')).note).toBe("I'll plan on Netflix at £12.99 from now on.");
   });
 
   it('maybe_refund: refund -> ignore, income -> income', () => {
     const a = run('jay');
     expect(ok(answer(a, 'maybe_refund', 'ASOS', '1')).rules).toEqual([{ key: 'ASOS', meaning: 'ignore' }]);
-    expect(ok(answer(a, 'maybe_refund', 'ASOS', '1')).note).toBe("Got it. I won't count the £45 as income.");
+    expect(ok(answer(a, 'maybe_refund', 'ASOS', '1')).note).toBe("I won't count the £45 as income.");
     expect(ok(answer(a, 'maybe_refund', 'ASOS', '2')).rules).toEqual([{ key: 'ASOS', meaning: 'income' }]);
   });
 
@@ -130,7 +130,7 @@ describe('answers -> rules (every kind and option)', () => {
     const a = run('alex');
     expect(ok(answer(a, 'missing_payment', 'DISNEY', '1')).rules).toEqual([{ key: 'DISNEY PLUS', meaning: 'ignore' }]);
     expect(ok(answer(a, 'missing_payment', 'DISNEY', '2')).rules).toEqual([{ key: 'DISNEY PLUS', meaning: 'bill' }]);
-    expect(ok(answer(a, 'missing_payment', 'DISNEY', '2')).note).toBe("Got it. I'll keep setting £7.99 aside for Disney+.");
+    expect(ok(answer(a, 'missing_payment', 'DISNEY', '2')).note).toBe("I'll keep setting £7.99 aside for Disney+.");
   });
 
   it('duplicate_sub: keep both -> a bill rule for each, cancelling one -> no rule', () => {
@@ -153,14 +153,14 @@ describe('answers -> rules (every kind and option)', () => {
       const r = ok(applyAnswer({ analysis: a, questionId: q.id, optionKey: String(i + 1), at: AT }));
       expect(r.rules).toEqual([{ key: q.subjectId, meaning: 'category', category: c }]);
     });
-    expect(ok(applyAnswer({ analysis: a, questionId: q.id, optionKey: '1', at: AT })).note).toBe("Got it. I'll put QXZ WIDGETWORKS under Food.");
+    expect(ok(applyAnswer({ analysis: a, questionId: q.id, optionKey: '1', at: AT })).note).toBe("I'll put QXZ WIDGETWORKS under Food.");
   });
 
   it('large_one_off: one-off -> one_off, regular -> no rule', () => {
     const a = run('alex');
     const r1 = ok(answer(a, 'large_one_off', 'CURRYS', '1'));
     expect(r1.rules).toEqual([{ key: 'CURRYS', meaning: 'one_off' }]);
-    expect(r1.note).toBe("Got it. I'll leave the £900 at CURRYS ONLINE out of your usual spending.");
+    expect(r1.note).toBe("I'll leave the £900 at CURRYS ONLINE out of your usual spending.");
     expect(ok(answer(a, 'large_one_off', 'CURRYS', '2')).rules).toEqual([]);
   });
 
