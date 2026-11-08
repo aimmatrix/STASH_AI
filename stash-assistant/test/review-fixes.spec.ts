@@ -83,3 +83,28 @@ describe('two month-end paydays read as monthly, not four-weekly', () => {
     expect(detectCadence(['2026-01-02', '2026-01-30', '2026-02-27', '2026-03-27']).cadence).toBe('four_weekly');
   });
 });
+
+// Found in the browser pass (8 Nov): a long jump with Jay.
+import { releaseStaleQuestion } from '../src/brain/context';
+import { PERSONAS } from '../src/fixtures/personas';
+import type { Question, UserState } from '../src/types';
+
+describe('an ignored question never blocks new ones and is never asked twice', () => {
+  it('asked over a day ago -> skipped; asked recently -> still pending', () => {
+    const q = (id: string, askedAt: string) => ({ id, status: 'asked', askedAt }) as Question;
+    const state = { questions: [q('old', '2026-11-09T09:00:00Z'), q('new', '2026-11-11T08:00:00Z')] } as unknown as UserState;
+    expect(releaseStaleQuestion(state, new Date('2026-11-11T09:00:00Z'))).toBe(true);
+    expect(state.questions.map((x) => x.status)).toEqual(['skipped', 'asked']);
+  });
+});
+
+describe('"yes, plan on that" pins the amount they agreed to', () => {
+  it('Jay accepts £194 for Deliveroo: the rule carries that weekly figure', () => {
+    const a = analyse({ txns: PERSONAS.jay.history('2026-11-09'), asOf: '2026-11-09' });
+    const q = a.questions.find((x) => x.kind === 'variable_income' && x.subjectId.includes('ROOFOODS'))!;
+    const stream = a.incomes.find((s) => s.key === q.subjectId)!;
+    const r = applyAnswer({ analysis: a, questionId: q.id, optionKey: '1', at: '2026-11-09T09:00:00Z' });
+    if (!r.ok) throw new Error('answer failed');
+    expect(r.rules.at(-1)).toMatchObject({ meaning: 'income', weeklyEstimate: stream.weeklyEstimate, direction: 'in' });
+  });
+});

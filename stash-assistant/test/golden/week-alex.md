@@ -162,7 +162,7 @@ _Under-budget week, then Sunday 18:00_
 > Transport was £82, £15 more than usual.
 >
 > Next week: £258, about £36 a day.
-> Holiday: £0 of £400 saved.
+> Holiday: £25 of £400 saved.
 >
 > Move the £80 you didn't spend into Holiday?
 > 1 Yes

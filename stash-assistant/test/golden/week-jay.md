@@ -164,7 +164,7 @@ _Under-budget week, then Sunday 18:00_
 > Transport was £68, £24 more than usual.
 >
 > Next week: £222, about £31 a day. Vodafone £25 goes out Sun 22 Nov.
-> Holiday: £0 of £400 saved.
+> Holiday: £25 of £400 saved.
 >
 > Move the £87 you didn't spend into Holiday?
 > 1 Yes

@@ -6,7 +6,7 @@ import { newThingLead } from '../copy/afford';
 import { tomorrowDaily } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
 import { isQuietHours, toIsoDay } from '../clock';
-import { recomputePlan, refresh } from './context';
+import { recomputePlan, refresh, releaseStaleQuestion } from './context';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -86,6 +86,7 @@ export async function afterNewTxns(
 
   // 3. Something new worth asking about: one question, one message
   const fresh = state.questions.filter((q) => q.status === 'queued' && !priorQuestionIds.has(q.id));
+  if (fresh.length > 0) releaseStaleQuestion(state, now);
   if (!silent && !quiet && !overSent && !incomeSent && fresh.length > 0
     && flags.lastQueuedQuestionDay !== today && !state.questions.some((q) => q.status === 'asked')) {
     const q = nextQuestion(fresh);

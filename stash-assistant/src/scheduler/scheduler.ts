@@ -14,10 +14,11 @@
 import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Snapshot, UserState } from '../types';
 import * as copy from '../copy/messages';
 import { billAmount, checkMessage, dueWhen } from '../copy/format';
-import { refresh } from '../brain/context';
+import { refresh, releaseStaleQuestion } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
 import { obligationTxnIds } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
+import { addToGoal } from '../engine/goals';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
 import { occurrencesBetween, weekReview } from '../engine/week';
@@ -189,6 +190,7 @@ function capUsed(c: Ctx): boolean {
 function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
   const { state } = c;
   if (state.flags.lastQueuedQuestionDay === c.day) return text;
+  releaseStaleQuestion(state, c.at);
   if (state.questions.some((q) => q.status === 'asked')) return text;
   if (text.includes('?')) return text;
   const q = nextQuestion(state.questions);
@@ -343,6 +345,9 @@ async function weeklyReview(c: Ctx): Promise<void> {
   const snap = refresh(state, c.at);
   const { plan, analysis } = snap;
   if (flags.reviewSentWeek === plan.weekStart) return;
+
+  // The week's goal money was set aside from this week's budget: it's now saved.
+  state.goals = state.goals.map((g) => (g.status === 'active' && g.weeklyContribution > 0 ? addToGoal(g, g.weeklyContribution) : g));
 
   const nextPlan = planWeek({
     incomes: analysis.incomes, obligations: analysis.obligations, goals: state.goals,

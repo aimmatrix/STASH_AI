@@ -257,7 +257,8 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const label = (income?.label ?? key).replace(/^(?:salary|wages|pay|money|payouts?) from /i, "");
       if (meaning === 'accept_estimate') {
         const w = income ? formatMoney(income.weeklyEstimate) : 'the quieter weeks';
-        return { rules: [rule('income')], note: `I'll plan on ${w} a week from ${label}.` };
+        // Pin the figure they agreed to, so later re-estimates never move it silently.
+        return { rules: [rule('income', income ? { weeklyEstimate: income.weeklyEstimate } : {})], note: `I'll plan on ${w} a week from ${label}.` };
       }
       const w = amount ?? 0;
       return { rules: [rule('income', { weeklyEstimate: w })], note: `I'll plan on ${formatMoney(w)} a week from ${label}.` };

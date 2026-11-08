@@ -142,3 +142,22 @@ export function buildView(state: UserState, now: Date): Omit<UserView, 'whatsapp
     ...(state.flow ? { flow: state.flow } : {}),
   };
 }
+
+/**
+ * A question asked more than a day ago and never answered is marked skipped: it
+ * can't block every new question forever (one question pending at a time), and
+ * it is never asked again (no nagging). Returns true when it released one.
+ */
+export function releaseStaleQuestion(state: UserState, now: Date, maxHours = 24): boolean {
+  let released = false;
+  for (const q of state.questions) {
+    if (q.status !== 'asked' || !q.askedAt) continue;
+    if (now.getTime() - new Date(q.askedAt).getTime() > maxHours * 3_600_000) {
+      q.status = 'skipped';
+      q.answeredAt = now.toISOString();
+      released = true;
+    }
+  }
+  if (released && state.flow?.type === 'free_text_answer') state.flow = undefined;
+  return released;
+}

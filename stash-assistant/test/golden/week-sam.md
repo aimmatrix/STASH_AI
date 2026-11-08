@@ -148,7 +148,7 @@ _Under-budget week, then Sunday 18:00_
 > Transport was £63, £30 more than usual.
 >
 > Next week: £205, about £29 a day. Netflix £12.99 goes out Fri 20 Nov.
-> Holiday: £0 of £400 saved.
+> Holiday: £25 of £400 saved.
 >
 > Move the £47 you didn't spend into Holiday?
 > 1 Yes
