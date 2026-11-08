@@ -8,6 +8,8 @@ import { createLlm } from '../brain/llm';
 import { onboardUser } from '../brain/onboard';
 import { handleInbound } from '../brain/router';
 import { createClock } from '../clock';
+import { runScenario } from '../scheduler/scenarios';
+import { advance, setTime } from '../scheduler/scheduler';
 import { createStore, normalisePhone } from '../store/store';
 import { createSender, whatsappStatus } from '../transport';
 import { allowList, twilioConfig } from '../transport/twilio';
@@ -35,13 +37,6 @@ const log = (line: string) => {
 const send = createSender({ store, clock, env, log });
 const deps: Deps = { store, clock, llm, send, log };
 
-/** Persist the virtual time and tell the chat page. */
-function clockMoved() {
-  const at = clock.now().toISOString();
-  store.setMeta({ clockIso: at });
-  store.emit({ type: 'clock', at });
-}
-
 const handlers: AppHandlers = {
   onboard: (i) => onboardUser(deps, {
     ...i,
@@ -53,12 +48,10 @@ const handlers: AppHandlers = {
     const now = clock.now();
     return { ...buildView(state, now), whatsapp: whatsappStatus(state, env, now) };
   },
-  // TODO(WP9): replace with the scheduler-backed scenarios.
-  scenario: async () => { throw new Error('Scenarios arrive in the next build step.'); },
-  // TODO(WP9): moving the clock must also fire whatever is due in the window.
-  setClock: async (iso) => { clock.set(iso); clockMoved(); },
-  // TODO(WP9): as above.
-  advanceClock: async (minutes) => { clock.advanceMinutes(minutes); clockMoved(); },
+  scenario: (userId, id) => runScenario(deps, userId, id),
+  // The scheduler fires whatever is due in the window, saves the virtual time and tells the chat page.
+  setClock: async (iso) => { await setTime(deps, iso); },
+  advanceClock: async (minutes) => { await advance(deps, minutes); },
   reset: async (userId) => { if (userId) store.remove(userId); else store.clear(); },
   setWhatsApp: (userId, on) => {
     const state = store.require(userId);
