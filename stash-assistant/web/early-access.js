@@ -1,13 +1,20 @@
 // stashai.co.uk/early-access: the static version of the waitlist page. The site
-// has no server, so "Pay £4.99 and join" is a Stripe Payment Link: Stripe asks
-// for their mobile number and email, takes the payment, keeps the receipt, and
-// sends them back here with ?paid=… . Who paid lives in the Stripe dashboard.
+// has no server, so "Pay £4.99 and join" goes to a Stripe Payment Link. The
+// mobile number (country code + number, UK/EU/Canada/US) is checked here and
+// travels to Stripe as the payment's client reference, with the app they had on
+// screen: "whatsapp_447700900123". Stripe takes the payment and the email, keeps
+// the receipt and sends them back with ?paid=… . Who paid lives in Stripe
+// (scripts/early-access-buyers.ts reads it back).
 // Built into marketing-site/early-access/ by scripts/build-early-access.mjs.
+import { mountCountryPicker, toE164 } from './phone.js';
 
 const $ = (id) => document.getElementById(id);
-const payLink = $('pay-link');
+const form = $('join');
+const input = $('phone');
+const errorEl = $('phone-error');
 const log = $('chat-log');
-const BASE_LINK = payLink.href;
+const BASE_LINK = form.action;
+const country = mountCountryPicker($('country'), $('cc-face'), input);
 
 let scene = null; // set once the 3D phone is up
 let pendingCelebration = false;
@@ -32,21 +39,34 @@ function startingApp() {
 }
 let app = startingApp();
 
-/** Tell Stripe which app they had on screen (shows as the payment's client reference). */
-function updatePayLink() {
-  const url = new URL(BASE_LINK);
-  url.searchParams.set('client_reference_id', app);
-  url.searchParams.set('locale', 'en-GB');
-  payLink.href = url.toString();
+// ---- the form: check the number, then on to Stripe ---------------------------
+function showError(message) {
+  errorEl.textContent = message;
+  errorEl.hidden = false;
+  input.setAttribute('aria-invalid', 'true');
+  input.focus();
 }
+function clearError() {
+  errorEl.hidden = true;
+  input.removeAttribute('aria-invalid');
+}
+input.addEventListener('input', () => { if (!errorEl.hidden) clearError(); });
 
-payLink.addEventListener('click', () => {
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const { e164, error } = toE164(country(), input.value);
+  if (error) return showError(error);
+  clearError();
+  const url = new URL(BASE_LINK);
+  // Stripe allows letters, digits, - and _ here: "whatsapp_447700900123".
+  url.searchParams.set('client_reference_id', `${app}_${e164.slice(1)}`);
   try { sessionStorage.setItem('stash-early-access-app', app); } catch { /* private mode */ }
+  window.location.assign(url.toString());
 });
 
 // ---- back from Stripe --------------------------------------------------------
 function showPaid() {
-  $('offer-action').hidden = true;
+  form.hidden = true;
   sticky.hidden = true;
   stickyDone = true;
   const joined = $('joined');
@@ -95,7 +115,6 @@ function selectApp(next, focus = false) {
     b.tabIndex = on ? 0 : -1;
     if (on && focus) b.focus();
   }
-  updatePayLink();
   scene?.setApp(next);
 }
 selectApp(app);

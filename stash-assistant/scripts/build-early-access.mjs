@@ -4,8 +4,8 @@
 //   node scripts/build-early-access.mjs https://buy.stripe.com/<link> [outDir]
 //
 // outDir defaults to ../marketing-site/early-access. Differences from /waitlist:
-// no phone field or checkout server; the button is a Stripe Payment Link
-// (Stripe collects the number), and there's no "#N in line".
+// no checkout server; the form goes to a Stripe Payment Link with the number
+// in the client reference, and there's no "#N in line".
 import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,29 +55,27 @@ swap('<a class="logo" href="/waitlist">', '<a class="logo" href="/">');
 swapAll('/assets/vendor/', '/early-access/vendor/');
 swapAll('/assets/img/', '/img/'); // the live site already serves the app icon there
 swap('<link rel="modulepreload" href="/assets/waitlist-scene.js">', '<link rel="modulepreload" href="/early-access/scene.js">');
+swap('<link rel="modulepreload" href="/assets/phone-countries.js">', '<link rel="modulepreload" href="/early-access/phone.js">');
 swap('<script type="module" src="/assets/waitlist.js"></script>', '<script type="module" src="/early-access/page.js"></script>');
 swap('    .note { margin-top: 8px;', '    a.btn-primary { text-decoration: none; }\n    .note { margin-top: 8px;');
 
-// The form and the "confirming" line become one Payment Link button.
-swapBetween('<form id="join" novalidate>', '<p class="note confirming" id="confirming" role="status" hidden>Confirming your payment…</p>', `<div id="offer-action">
-              <a class="btn-primary" id="pay-link" href="${link}">
-                <span>Pay £4.99 and join</span>
-                <span class="btn-orb" aria-hidden="true">
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5l7-7M5.5 4.5h6v6"/></svg>
-                </span>
-              </a>
-              <p class="fine">Secure checkout by Stripe, where you'll add the mobile number we'll text. One-time payment: it doesn't start a subscription. Full refund within 14 days, or if Stash doesn't launch. <a href="#terms">Terms</a> · <a href="/privacy">Privacy</a></p>
-            </div>`);
+// The form stays (country code + number, checked in page.js) but submits to the
+// Payment Link, so it still reaches Stripe if the script fails; no "confirming" line.
+swap('<form id="join" novalidate>', `<form id="join" novalidate action="${link}" method="get">`);
+swap(`<p class="fine" id="fine">Secure payment by Stripe. Full refund within 14 days, or if Stash doesn't launch. <a href="#terms">Terms</a> · <a href="https://stashai.co.uk/privacy">Privacy</a></p>`,
+  `<p class="fine" id="fine">Secure payment by Stripe, charged in pounds (GBP). One-time payment: it doesn't start a subscription. Full refund within 14 days, or if Stash doesn't launch. <a href="#terms">Terms</a> · <a href="/privacy">Privacy</a></p>`);
+swap('<p class="note confirming" id="confirming" role="status" hidden>Confirming your payment…</p>', '');
 swap(`<p class="joined-place" id="joined-title" tabindex="-1">You're in. <span id="joined-number"></span></p>`,
   `<p class="joined-place" id="joined-title" tabindex="-1">You're <span>in.</span></p>`);
 
-for (const leftover of ['/api/', '/assets/', 'id="phone"']) {
+for (const leftover of ['/api/', '/assets/', 'id="confirming"', 'joined-number']) {
   if (html.includes(leftover)) throw new Error(`static page still mentions ${leftover}`);
 }
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'index.html'), html);
 copyFileSync(join(root, 'web', 'early-access.js'), join(out, 'page.js'));
+copyFileSync(join(root, 'web', 'phone-countries.js'), join(out, 'phone.js'));
 copyFileSync(join(root, 'web', 'waitlist-scene.js'), join(out, 'scene.js'));
 cpSync(join(root, 'web', 'vendor'), join(out, 'vendor'), { recursive: true }); // three.js r170, MIT
-console.log(`wrote ${out}/{index.html,page.js,scene.js,vendor/} with ${link}`);
+console.log(`wrote ${out}/{index.html,page.js,phone.js,scene.js,vendor/} with ${link}`);

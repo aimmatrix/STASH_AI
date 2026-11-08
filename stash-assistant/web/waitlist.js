@@ -2,9 +2,12 @@
 // 3D phone in waitlist-scene.js. The scene is optional: if WebGL or the CDN
 // fails, the page is still a working sign-up and the phone column goes away.
 
+import { mountCountryPicker, toE164 } from './phone-countries.js';
+
 const $ = (id) => document.getElementById(id);
 const form = $('join');
 const input = $('phone');
+const country = mountCountryPicker($('country'), $('cc-face'), input);
 const errorEl = $('phone-error');
 const button = $('join-btn');
 const label = $('join-label');
@@ -68,8 +71,8 @@ const friendly = (err) => (err instanceof TypeError ? 'You look offline. Check y
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const phone = input.value.trim();
-  if (phone.replace(/\D/g, '').length < 9) return showError('Enter your mobile number, like 07700 900123.');
+  const { e164: phone, error } = toE164(country(), input.value);
+  if (error) return showError(error);
 
   clearMessages();
   setBusy(true, 'Opening checkout…');
