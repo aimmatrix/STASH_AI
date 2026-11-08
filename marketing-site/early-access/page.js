@@ -150,6 +150,14 @@ if (webglWorks()) {
   without3d();
 }
 
+// ---- "Terms" links open the early access terms -------------------------------
+function openTerms() {
+  const el = location.hash === '#terms' && document.getElementById('terms');
+  if (el && !el.open) { el.open = true; el.scrollIntoView({ block: 'start' }); }
+}
+window.addEventListener('hashchange', openTerms);
+openTerms();
+
 // Last, so everything it touches is set up.
 if (new URLSearchParams(location.search).has('paid')) {
   history.replaceState(null, '', location.pathname);

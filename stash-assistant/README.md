@@ -58,3 +58,24 @@ directly. Who paid is in `data/waitlist.json` (gitignored): number, email, place
 payment id. A full refund in Stripe takes them off the list. The price lives in
 `src/server/stripe.ts` (`EARLY_ACCESS_PENCE`); a test fails if the page shows a
 different one.
+
+## Early access buyers (stashai.co.uk/early-access)
+The live page sells early access through a Stripe Payment Link, so the list of
+who paid lives in Stripe. To pull it (read-only):
+
+`npx tsx scripts/early-access-buyers.ts` → prints e.g. "12 paid, 1 refunded, 11
+owed beta access + 3 free months (WhatsApp 8, iMessage 3, unknown 0)" and writes
+`data/early-access-buyers.csv` (gitignored: it holds numbers and emails). Needs
+`STRIPE_SECRET_KEY`; a restricted key with read access to Payment Links,
+Checkout Sessions and Charges is enough.
+
+What each buyer is owed (the page's terms, `/early-access#terms`):
+1. **Beta invite** by text to the number they gave Stripe, before public launch.
+2. **3 months of Stash AI by text free**, starting the day their account is
+   switched on; tell them that day.
+3. **Before the 3 months end**, tell them the price; they opt in to continue.
+   Nothing is ever charged by the £4.99 payment.
+4. **Refunds**: any reason within 14 days of paying (Stripe dashboard → payment →
+   Refund); everyone gets a full refund if Stash AI by text doesn't launch, and
+   iMessage buyers can choose a refund if iMessage isn't available when their
+   access starts. Refunded buyers drop out of the list automatically.

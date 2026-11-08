@@ -250,6 +250,24 @@
       background: rgba(16, 185, 129, .16) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2343e5a0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.2l2.3 2.3L9.5 3.8'/%3E%3C/svg%3E") center / 12px no-repeat;
     }
 
+    /* ---- early access terms (a disclosure under the offer) -------------- */
+    .terms { margin-top: 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--glass); scroll-margin: 24px; }
+    .terms summary {
+      cursor: pointer; list-style: none; padding: 14px 18px; min-height: 48px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      font-weight: 500; color: var(--ink);
+    }
+    .terms summary::-webkit-details-marker { display: none; }
+    .terms summary::after {
+      content: ""; width: 8px; height: 8px; border-right: 1.6px solid var(--ink-2); border-bottom: 1.6px solid var(--ink-2);
+      transform: rotate(45deg) translateY(-2px); transition: transform .3s var(--ease);
+    }
+    .terms[open] summary::after { transform: rotate(-135deg) translateY(-2px); }
+    .terms-body { padding: 0 18px 18px; font-size: .9rem; color: var(--ink-2); }
+    .terms-body dl { margin: 12px 0 0; }
+    .terms-body dt { color: var(--ink); font-weight: 600; margin-top: 12px; }
+    .terms-body dd { margin: 4px 0 0; }
+
     /* ---- joined -------------------------------------------------------- */
     .joined { text-align: left; }
     .joined-place {
@@ -359,7 +377,7 @@
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5l7-7M5.5 4.5h6v6"/></svg>
                 </span>
               </button>
-              <p class="fine" id="fine">Secure payment by Stripe. Full refund within 14 days, or if Stash doesn't launch. <a href="https://stashai.co.uk/privacy">Privacy</a></p>
+              <p class="fine" id="fine">Secure payment by Stripe. Full refund within 14 days, or if Stash doesn't launch. <a href="#terms">Terms</a> · <a href="https://stashai.co.uk/privacy">Privacy</a></p>
             </form>
 
             <p class="note confirming" id="confirming" role="status" hidden>Confirming your payment…</p>
@@ -371,6 +389,34 @@
             </div>
           </div>
         </div>
+        <details class="terms" id="terms">
+          <summary>Early access terms</summary>
+          <div class="terms-body">
+            <p>These terms cover the Stash AI early access payment only. Our <a href="/terms">general terms</a> cover the Stash AI app.</p>
+            <dl>
+              <dt>Seller</dt>
+              <dd>STASH AI LTD, registered in England and Wales, company number 17428170.</dd>
+              <dt>What you buy</dt>
+              <dd>A one-time early access payment of £4.99 (tax included), paid through Stripe. It is not a subscription, and it doesn't save your card for future charges.</dd>
+              <dt>Product status</dt>
+              <dd>Stash AI by text is in development. Planned features may change before launch.</dd>
+              <dt>What's included</dt>
+              <dd>An invitation to beta test Stash AI by text before it launches publicly, sent to the mobile number you give at checkout. Then three months of Stash AI by text at no charge once it launches. Your three months start on the day we switch on your account, and we'll tell you that day.</dd>
+              <dt>WhatsApp and iMessage</dt>
+              <dd>Stash AI is being built for WhatsApp first. iMessage depends on Apple approving our business messaging. If iMessage isn't available when your access starts, you can use WhatsApp or ask for a full refund.</dd>
+              <dt>Not included</dt>
+              <dd>Lifetime access, a locked future price, guaranteed features or guaranteed savings. Stash AI doesn't give financial advice.</dd>
+              <dt>After your three free months</dt>
+              <dd>Before they end, we'll tell you the price to continue. You choose whether to continue. If you don't, your access ends and you aren't charged. Nothing is charged automatically by this payment.</dd>
+              <dt>Refunds</dt>
+              <dd>You can ask for a full refund within 14 days of paying, for any reason, by emailing <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a>. If we decide not to launch Stash AI by text, we'll refund your £4.99 in full. Refunds go back to your original payment method through Stripe, usually within 5 to 10 working days. This doesn't affect your statutory rights.</dd>
+              <dt>Your data</dt>
+              <dd>Stripe processes your payment and shares your email address, mobile number and which app you were viewing with us, so we can manage your early access, message you about it and handle refunds. We don't see your card details. See our <a href="/privacy">privacy notice</a>.</dd>
+              <dt>Contact</dt>
+              <dd><a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a></dd>
+            </dl>
+          </div>
+        </details>
       </div>
 
       <div class="phone-col" id="phone-col">

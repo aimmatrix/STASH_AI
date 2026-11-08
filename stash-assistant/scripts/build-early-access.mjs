@@ -66,7 +66,7 @@ swapBetween('<form id="join" novalidate>', '<p class="note confirming" id="confi
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5l7-7M5.5 4.5h6v6"/></svg>
                 </span>
               </a>
-              <p class="fine">Secure checkout by Stripe, where you'll add the mobile number we'll text. One-time payment: it doesn't start a subscription. Full refund within 14 days, or if Stash doesn't launch. <a href="/privacy">Privacy</a></p>
+              <p class="fine">Secure checkout by Stripe, where you'll add the mobile number we'll text. One-time payment: it doesn't start a subscription. Full refund within 14 days, or if Stash doesn't launch. <a href="#terms">Terms</a> · <a href="/privacy">Privacy</a></p>
             </div>`);
 swap(`<p class="joined-place" id="joined-title" tabindex="-1">You're in. <span id="joined-number"></span></p>`,
   `<p class="joined-place" id="joined-title" tabindex="-1">You're <span>in.</span></p>`);
