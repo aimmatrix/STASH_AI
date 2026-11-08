@@ -1,0 +1,74 @@
+// Builds the static stashai.co.uk/early-access page from the prototype's
+// waitlist page, so the two never drift apart.
+//
+//   node scripts/build-early-access.mjs https://buy.stripe.com/<link> [outDir]
+//
+// outDir defaults to ../marketing-site/early-access. Differences from /waitlist:
+// no phone field or checkout server; the button is a Stripe Payment Link
+// (Stripe collects the number), and there's no "#N in line".
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const link = process.argv[2] ?? '';
+const out = resolve(process.argv[3] ?? join(root, '..', 'marketing-site', 'early-access'));
+if (!/^https:\/\/buy\.stripe\.com\/[A-Za-z0-9_]+$/.test(link)) {
+  console.error('Pass the Stripe Payment Link, like https://buy.stripe.com/abc123');
+  process.exit(1);
+}
+
+let html = readFileSync(join(root, 'web', 'waitlist.html'), 'utf8');
+
+/** Replace exactly one occurrence, or stop: a silent miss would ship the wrong page. */
+function swap(from, to) {
+  const n = html.split(from).length - 1;
+  if (n !== 1) throw new Error(`expected 1 match, found ${n}: ${from.slice(0, 70)}`);
+  html = html.replace(from, () => to);
+}
+function swapBetween(start, end, to) {
+  const a = html.indexOf(start);
+  const b = html.indexOf(end, a);
+  if (a < 0 || b < 0) throw new Error(`block not found: ${start.slice(0, 50)}`);
+  html = html.slice(0, a) + to + html.slice(b + end.length);
+}
+
+swap('<title>Stash Assistant waitlist</title>', '<title>Stash early access</title>');
+swap(
+  '<meta name="theme-color" content="#04070c">',
+  `<meta name="theme-color" content="#04070c">
+  <link rel="canonical" href="https://stashai.co.uk/early-access">
+  <link rel="icon" href="/favicon.ico">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://stashai.co.uk/early-access">
+  <meta property="og:title" content="Stash early access: your budget, by text">
+  <meta property="og:description" content="Stash reads your bank, then texts you what you can spend. Beta test it before launch and get 3 months free. £4.99 once.">
+  <meta property="og:image" content="https://stashai.co.uk/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">`,
+);
+swap('<a class="logo" href="/waitlist" aria-label="Stash">', '<a class="logo" href="/" aria-label="Stash">');
+swap('<script type="module" src="/assets/waitlist.js"></script>', '<script type="module" src="/early-access/page.js"></script>');
+swap('    .note { margin-top: 8px;', '    a.btn-primary { text-decoration: none; }\n    .note { margin-top: 8px;');
+
+// The form and the "confirming" line become one Payment Link button.
+swapBetween('<form id="join" novalidate>', '<p class="note confirming" id="confirming" role="status" hidden>Confirming your payment…</p>', `<div id="offer-action">
+              <a class="btn-primary" id="pay-link" href="${link}">
+                <span>Pay £4.99 and join</span>
+                <span class="btn-orb" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5l7-7M5.5 4.5h6v6"/></svg>
+                </span>
+              </a>
+              <p class="fine">Secure checkout by Stripe, where you'll add the mobile number we'll text. One-time payment: it doesn't start a subscription. Full refund within 14 days, or if Stash doesn't launch. <a href="/privacy">Privacy</a></p>
+            </div>`);
+swap(`<p class="joined-place" id="joined-title" tabindex="-1">You're in. <span id="joined-number"></span></p>`,
+  `<p class="joined-place" id="joined-title" tabindex="-1">You're <span>in.</span></p>`);
+
+for (const leftover of ['/api/', '/assets/', 'id="phone"']) {
+  if (html.includes(leftover)) throw new Error(`static page still mentions ${leftover}`);
+}
+
+mkdirSync(out, { recursive: true });
+writeFileSync(join(out, 'index.html'), html);
+copyFileSync(join(root, 'web', 'early-access.js'), join(out, 'page.js'));
+copyFileSync(join(root, 'web', 'waitlist-scene.js'), join(out, 'scene.js'));
+console.log(`wrote ${out}/{index.html,page.js,scene.js} with ${link}`);

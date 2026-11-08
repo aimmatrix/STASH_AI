@@ -69,6 +69,10 @@
     {
       "source": "/terms",
       "destination": "/terms/index.html"
+    },
+    {
+      "source": "/early-access",
+      "destination": "/early-access/index.html"
     }
   ],
   "headers": [

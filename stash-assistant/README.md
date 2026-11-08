@@ -30,3 +30,31 @@ free-form WhatsApp messages (error 21654). Everything else runs locally.
 `cd stash-assistant && npm install && npm run dev` → open http://localhost:4400.
 For real WhatsApp: `npm run tunnel`, paste the printed URL + `/webhooks/twilio`
 into the sandbox's "When a message comes in" field. Full walkthrough in REPORT.md.
+
+## Paid waitlist (early access, £4.99)
+http://localhost:4400/waitlist: a 3D phone with an example chat, shown as WhatsApp
+or iMessage (switch under the phone; `?app=imessage` opens on iMessage), and one
+action, **Pay £4.99 and join**. Each entry keeps which app they had on screen
+(`channel`), a hint for which to build first. Paying gets beta access before launch and 3 months
+of Stash free at launch. Payment is a Stripe Checkout one-off (cards, Apple Pay,
+Google Pay); Stripe emails the receipt.
+
+Set up (Stripe dashboard, test mode first):
+1. Developers → API keys → copy the **secret key** into `.env` as
+   `STRIPE_SECRET_KEY` (`sk_test_...`). A restricted key with *Checkout Sessions:
+   write* is enough.
+2. Webhook (records payments even if someone closes the tab before returning):
+   - Local: `stripe listen --forward-to localhost:4400/webhooks/stripe`, then put
+     the printed `whsec_...` in `.env` as `STRIPE_WEBHOOK_SECRET`.
+   - Live: Developers → Webhooks → add `https://<your domain>/webhooks/stripe`
+     with events `checkout.session.completed`,
+     `checkout.session.async_payment_succeeded` and `charge.refunded`; copy its
+     signing secret into `STRIPE_WEBHOOK_SECRET`.
+3. Set `PUBLIC_BASE_URL` to the address people open (Stripe sends them back there).
+4. Restart, then pay with test card `4242 4242 4242 4242`, any future date, any CVC.
+
+Without the webhook the success page still confirms the payment by asking Stripe
+directly. Who paid is in `data/waitlist.json` (gitignored): number, email, place,
+payment id. A full refund in Stripe takes them off the list. The price lives in
+`src/server/stripe.ts` (`EARLY_ACCESS_PENCE`); a test fails if the page shows a
+different one.

@@ -1,0 +1,102 @@
+// Stripe Checkout for the paid waitlist, over the REST API with fetch (no SDK,
+// same as the Twilio transport). Only three calls: create a Checkout Session,
+// read one back, and verify a webhook's signature.
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+/** What early access costs, in pence. web/waitlist.html shows the same figure (a test checks they match). */
+export const EARLY_ACCESS_PENCE = 499;
+export const EARLY_ACCESS_CURRENCY = 'gbp';
+
+export interface StripeConfig { secretKey: string; webhookSecret?: string }
+
+export function stripeConfig(env: Record<string, string | undefined>): StripeConfig | null {
+  const secretKey = env.STRIPE_SECRET_KEY?.trim();
+  if (!secretKey) return null;
+  return { secretKey, webhookSecret: env.STRIPE_WEBHOOK_SECRET?.trim() || undefined };
+}
+
+/** The parts of a Checkout Session we read. */
+export interface CheckoutSession {
+  id: string;
+  url?: string | null;
+  status?: string | null;          // 'open' | 'complete' | 'expired'
+  payment_status?: string | null;  // 'paid' | 'unpaid' | 'no_payment_required'
+  amount_total?: number | null;
+  currency?: string | null;
+  payment_intent?: string | null;
+  client_reference_id?: string | null;
+  customer_details?: { email?: string | null } | null;
+}
+
+export type Fetch = typeof fetch;
+
+export class StripeError extends Error {}
+
+const API = 'https://api.stripe.com/v1';
+
+async function call<T>(cfg: StripeConfig, f: Fetch, method: 'GET' | 'POST', path: string, form?: Record<string, string>, idempotencyKey?: string): Promise<T> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${cfg.secretKey}` };
+  if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  const res = await f(`${API}${path}`, { method, headers, body: form ? new URLSearchParams(form).toString() : undefined });
+  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } } & T;
+  if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}`);
+  return body;
+}
+
+export function createCheckoutSession(
+  cfg: StripeConfig,
+  i: { entryId: string; baseUrl: string; attempt: number },
+  f: Fetch = fetch,
+): Promise<CheckoutSession> {
+  return call<CheckoutSession>(cfg, f, 'POST', '/checkout/sessions', {
+    mode: 'payment',
+    'line_items[0][quantity]': '1',
+    'line_items[0][price_data][currency]': EARLY_ACCESS_CURRENCY,
+    'line_items[0][price_data][unit_amount]': String(EARLY_ACCESS_PENCE),
+    'line_items[0][price_data][product_data][name]': 'Stash early access',
+    'line_items[0][price_data][product_data][description]': 'Beta test Stash before launch, plus 3 months free when it launches.',
+    // A customer record lets the 3 free months be attached to them at launch.
+    customer_creation: 'always',
+    client_reference_id: i.entryId,
+    'metadata[waitlist_entry]': i.entryId,
+    'payment_intent_data[metadata][waitlist_entry]': i.entryId,
+    submit_type: 'pay',
+    locale: 'en-GB',
+    'custom_text[submit][message]': "You'll get beta access before launch and 3 months free when Stash launches.",
+    success_url: `${i.baseUrl}/waitlist?paid={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${i.baseUrl}/waitlist?cancelled=1`,
+  }, `waitlist-${i.entryId}-${i.attempt}`);
+}
+
+export function retrieveCheckoutSession(cfg: StripeConfig, sessionId: string, f: Fetch = fetch): Promise<CheckoutSession> {
+  return call<CheckoutSession>(cfg, f, 'GET', `/checkout/sessions/${encodeURIComponent(sessionId)}`);
+}
+
+export const CHECKOUT_SESSION_ID = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
+
+/**
+ * Stripe-Signature: "t=<unix>,v1=<hex>[,v1=<hex>]". The signed payload is
+ * `${t}.${rawBody}`, HMAC-SHA256 with the endpoint's whsec_ secret.
+ */
+export function verifyStripeSignature(rawBody: string, header: string | undefined, secret: string, nowMs = Date.now(), toleranceS = 300): boolean {
+  if (!header) return false;
+  let t: string | undefined;
+  const sigs: string[] = [];
+  for (const part of header.split(',')) {
+    const [k, v] = part.split('=', 2).map((s) => s.trim());
+    if (k === 't') t = v;
+    else if (k === 'v1' && v) sigs.push(v);
+  }
+  if (!t || !/^\d+$/.test(t) || sigs.length === 0) return false;
+  if (Math.abs(nowMs / 1000 - Number(t)) > toleranceS) return false;
+  const want = Buffer.from(createHmac('sha256', secret).update(`${t}.${rawBody}`).digest('hex'));
+  return sigs.some((s) => {
+    const got = Buffer.from(s);
+    return got.length === want.length && timingSafeEqual(got, want);
+  });
+}
+
+export function signStripePayload(rawBody: string, secret: string, t: number): string {
+  return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${rawBody}`).digest('hex')}`;
+}

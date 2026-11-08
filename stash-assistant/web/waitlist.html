@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Stash Assistant waitlist</title>
+  <meta name="description" content="Stash reads your bank, then texts you what you can spend. Get early access for £4.99.">
+  <meta name="theme-color" content="#04070c">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+  <link href="https://api.fontshare.com/v2/css?f[]=clash-display@500,600&display=swap" rel="stylesheet">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg: #04070c;
+      --ink: #f2f6fb;
+      --ink-2: #a4b0c0;
+      --ink-3: #667183;
+      --line: rgba(255, 255, 255, .08);
+      --line-2: rgba(255, 255, 255, .14);
+      --glass: rgba(255, 255, 255, .035);
+      --glass-2: rgba(255, 255, 255, .06);
+      --em: #10b981;
+      --em-bright: #43e5a0;
+      --em-ink: #03291c;
+      --red: #f87171;
+      --ease: cubic-bezier(.22, 1, .36, 1);
+      --ease-snap: cubic-bezier(.32, .72, 0, 1);
+      color-scheme: dark;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.5 Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    h1, p { margin: 0; }
+    button, input { font: inherit; color: inherit; }
+    a { color: var(--em-bright); text-underline-offset: 3px; }
+    :focus-visible { outline: 2px solid var(--em-bright); outline-offset: 3px; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+    }
+
+    /* ---- backdrop ------------------------------------------------------ */
+    .hero {
+      position: relative;
+      min-height: 100svh;
+      isolation: isolate;
+      overflow: hidden;
+    }
+    .aurora, .grain { position: absolute; inset: 0; pointer-events: none; z-index: -2; }
+    .aurora::before, .aurora::after {
+      content: ""; position: absolute; border-radius: 50%; filter: blur(80px);
+    }
+    .aurora::before {
+      width: 62vmax; height: 62vmax; right: -14vmax; top: -18vmax;
+      background: radial-gradient(circle, rgba(16, 185, 129, .30), transparent 62%);
+      animation: drift 18s var(--ease) infinite alternate;
+    }
+    .aurora::after {
+      width: 48vmax; height: 48vmax; left: -16vmax; bottom: -20vmax;
+      background: radial-gradient(circle, rgba(67, 229, 160, .14), transparent 64%);
+      animation: drift 22s var(--ease) infinite alternate-reverse;
+    }
+    @keyframes drift { to { transform: translate3d(-4vmax, 3vmax, 0) scale(1.08); } }
+    .grain {
+      z-index: -1; opacity: .06; mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* The canvas covers the whole hero so coins never clip at a column edge.
+       It sits under the copy; drags land on it wherever the copy isn't. */
+    #scene {
+      position: absolute; inset: 0; z-index: 0;
+      width: 100%; height: 100%; display: block;
+      touch-action: pan-y;
+      opacity: 0; transition: opacity 1.2s var(--ease);
+    }
+    #scene.is-ready { opacity: 1; }
+
+    /* ---- layout -------------------------------------------------------- */
+    .layout {
+      position: relative; z-index: 1;
+      min-height: 100svh;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: center;
+      gap: 24px;
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 96px max(24px, env(safe-area-inset-right)) 40px max(24px, env(safe-area-inset-left));
+      pointer-events: none; /* let drags through to the canvas … */
+    }
+    .copy > *, .logo, .try { pointer-events: auto; } /* … except on the copy and controls */
+    .phone-col { height: min(88svh, 800px); display: flex; flex-direction: column; align-items: center; min-width: 0; }
+    .stage { flex: 1; min-height: 0; width: 100%; }
+    .no-3d .phone-col { display: none; }
+    .no-3d .layout { grid-template-columns: minmax(0, 520px); justify-content: center; }
+
+    .logo {
+      position: absolute; top: 28px; left: max(24px, env(safe-area-inset-left));
+      display: inline-flex; align-items: center; gap: 10px;
+      font: 600 17px/1 "Clash Display", Geist, sans-serif; letter-spacing: .01em;
+      color: var(--ink); text-decoration: none;
+    }
+    .logo-mark {
+      width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+      background: linear-gradient(145deg, var(--em-bright), var(--em));
+      color: var(--em-ink); font-size: 16px; box-shadow: 0 6px 24px -6px rgba(16, 185, 129, .7);
+    }
+
+    .copy { max-width: 470px; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 14px 7px 12px; border-radius: 999px;
+      border: 1px solid var(--line-2); background: var(--glass);
+      font-size: .68rem; letter-spacing: .22em; text-transform: uppercase; color: var(--ink-2);
+    }
+    .eyebrow::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--em-bright); box-shadow: 0 0 12px var(--em-bright);
+    }
+    h1 {
+      margin-top: 22px;
+      font: 600 clamp(2.6rem, 5.4vw, 4.4rem)/1.02 "Clash Display", Geist, sans-serif;
+      letter-spacing: -.02em; text-wrap: balance;
+    }
+    .serif-accent {
+      font-family: "Instrument Serif", Georgia, serif; font-style: italic; font-weight: 400;
+      color: var(--em-bright); letter-spacing: -.01em;
+    }
+    .lede { margin-top: 18px; font-size: 1.12rem; color: var(--ink-2); max-width: 30em; text-wrap: pretty; }
+
+    /* ---- under the phone: app switch + try-it chips (secondary) -------- */
+    .try { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 6px; }
+    .try.is-waiting { visibility: hidden; }
+    .try-label { font-size: .8rem; color: var(--ink-2); }
+    .seg {
+      display: inline-flex; padding: 4px; gap: 2px; border-radius: 999px;
+      border: 1px solid var(--line-2); background: rgba(12, 17, 24, .82);
+      -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    }
+    .seg button {
+      appearance: none; border: 0; cursor: pointer; min-height: 38px; padding: 0 18px; border-radius: 999px;
+      background: transparent; color: var(--ink-2); font-size: .92rem; font-weight: 500;
+      transition: background .3s var(--ease-snap), color .3s;
+    }
+    .seg button:hover { color: var(--ink); }
+    .seg button[aria-checked="true"] { background: var(--ink); color: var(--bg); }
+    .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+    .chip {
+      appearance: none; cursor: pointer; flex: none;
+      min-height: 40px; padding: 0 14px; border-radius: 999px;
+      border: 1px solid var(--line-2); background: rgba(12, 17, 24, .82);
+      -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+      font-size: .9rem; color: var(--ink);
+      transition: transform .35s var(--ease-snap), border-color .35s, background .35s;
+    }
+    .chip:hover { transform: translateY(-2px); border-color: rgba(67, 229, 160, .45); background: rgba(16, 185, 129, .10); }
+    .chip:active { transform: translateY(0) scale(.97); }
+    .chip:disabled { cursor: default; opacity: .45; transform: none; }
+
+    .sticky-cta { display: none; }
+
+    /* ---- the one primary action --------------------------------------- */
+    .shell {
+      margin-top: 32px; padding: 7px; border-radius: 26px;
+      background: var(--glass); border: 1px solid var(--line);
+    }
+    .core {
+      padding: 20px; border-radius: 20px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .02));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+    }
+    .label { display: block; font-weight: 500; margin-bottom: 8px; }
+    .hint { margin-top: 8px; font-size: .85rem; color: var(--ink-2); }
+    input[type="tel"] {
+      width: 100%; height: 54px; padding: 0 18px;
+      border-radius: 16px; border: 1px solid var(--line-2);
+      background: rgba(0, 0, 0, .35);
+      font-size: 1.05rem; font-variant-numeric: tabular-nums; letter-spacing: .02em;
+      transition: border-color .25s, box-shadow .25s;
+    }
+    input[type="tel"]::placeholder { color: var(--ink-3); }
+    input[type="tel"]:focus { outline: none; border-color: var(--em); box-shadow: 0 0 0 4px rgba(16, 185, 129, .18); }
+    input[aria-invalid="true"] { border-color: var(--red); }
+    .error { margin-top: 8px; font-size: .9rem; color: var(--red); }
+
+    .btn-primary {
+      position: relative; overflow: hidden;
+      margin-top: 16px; width: 100%; height: 56px;
+      display: inline-flex; align-items: center; justify-content: space-between;
+      padding: 0 8px 0 24px; border: 0; border-radius: 999px; cursor: pointer;
+      background: var(--em); color: var(--em-ink);
+      font-weight: 600; font-size: 1.02rem;
+      box-shadow: 0 14px 40px -14px rgba(16, 185, 129, .8);
+      transition: transform .45s var(--ease-snap), box-shadow .45s;
+    }
+    .btn-primary::before {
+      content: ""; position: absolute; inset: 0;
+      background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .45) 50%, transparent 70%);
+      transform: translateX(-120%); transition: transform .9s var(--ease);
+    }
+    .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 20px 50px -14px rgba(16, 185, 129, .9); }
+    .btn-primary:hover::before { transform: translateX(120%); }
+    .btn-primary:active { transform: translateY(0) scale(.985); }
+    .btn-primary:disabled { cursor: progress; opacity: .8; }
+    .btn-orb {
+      width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+      background: rgba(3, 41, 28, .14); transition: transform .45s var(--ease-snap);
+    }
+    .btn-primary:hover .btn-orb { transform: translate(2px, -2px); }
+    .btn-primary[aria-busy="true"] .btn-orb svg { animation: spin .9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .fine { margin-top: 14px; font-size: .8rem; color: var(--ink-2); }
+    .note { margin-top: 8px; font-size: .9rem; color: var(--ink-2); }
+    .confirming { margin: 4px 0; font-size: 1rem; color: var(--ink); }
+
+    /* ---- the offer ----------------------------------------------------- */
+    .offer-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .offer-title { margin: 0; font: 600 1.35rem/1.1 "Clash Display", Geist, sans-serif; letter-spacing: -.01em; }
+    .offer-price {
+      font: 600 1.35rem/1.1 "Clash Display", Geist, sans-serif; color: var(--em-bright);
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .offer-price span { font: 400 .8rem/1 Geist, sans-serif; color: var(--ink-2); margin-left: 4px; }
+    .perks { list-style: none; margin: 14px 0 20px; padding: 0 0 18px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
+    .perks li { display: flex; gap: 10px; align-items: flex-start; color: var(--ink); }
+    .perks li::before {
+      content: ""; flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%;
+      background: rgba(16, 185, 129, .16) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2343e5a0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.2l2.3 2.3L9.5 3.8'/%3E%3C/svg%3E") center / 12px no-repeat;
+    }
+
+    /* ---- joined -------------------------------------------------------- */
+    .joined { text-align: left; }
+    .joined-place {
+      font: 600 clamp(2.4rem, 4.6vw, 3.2rem)/1 "Clash Display", Geist, sans-serif;
+      letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+    }
+    .joined-place span { color: var(--em-bright); }
+    .joined p + p { margin-top: 10px; color: var(--ink-2); }
+    .joined p + p + p { margin-top: 6px; font-size: .85rem; }
+    .joined.is-in { animation: rise .8s var(--ease) both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(16px); filter: blur(8px); } }
+
+    /* ---- entrance ------------------------------------------------------ */
+    .copy > * { animation: rise 1s var(--ease) both; }
+    .copy > :nth-child(2) { animation-delay: .08s; }
+    .copy > :nth-child(3) { animation-delay: .16s; }
+    .copy > :nth-child(4) { animation-delay: .24s; }
+    .copy > :nth-child(5) { animation-delay: .32s; }
+
+    /* ---- phone width --------------------------------------------------- */
+    @media (max-width: 860px) {
+      .layout {
+        grid-template-columns: minmax(0, 1fr);
+        align-items: start;
+        gap: 0;
+        padding: 64px max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left));
+      }
+      .logo { top: 20px; left: max(16px, env(safe-area-inset-left)); }
+      .phone-col { order: -1; height: auto; }
+      .stage { flex: none; height: 54svh; min-height: 360px; max-height: 560px; }
+      /* one swipeable row instead of a wrapping stack */
+      .chips {
+        flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain;
+        width: calc(100% + 32px); margin: 0 -16px; padding: 2px 16px 4px;
+        scrollbar-width: none; scroll-snap-type: x proximity;
+      }
+      .chips::-webkit-scrollbar { display: none; }
+      .chip { scroll-snap-align: start; }
+      .copy { max-width: none; padding-top: 28px; }
+      h1 { margin-top: 14px; font-size: clamp(2.4rem, 11vw, 3.2rem); }
+      .lede { font-size: 1.02rem; }
+      .shell { margin-top: 24px; scroll-margin: 24px; }
+
+      .sticky-cta {
+        display: block; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0;
+        padding: 12px max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+        background: linear-gradient(to top, rgba(4, 7, 12, .96) 55%, rgba(4, 7, 12, 0));
+        transition: transform .4s var(--ease), opacity .4s;
+      }
+      .sticky-cta[hidden] {
+        display: block !important; transform: translateY(110%); opacity: 0; pointer-events: none; visibility: hidden;
+        transition: transform .4s var(--ease), opacity .4s, visibility 0s .4s;
+      }
+      .sticky-cta .btn-primary { margin-top: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="hero">
+    <div class="aurora" aria-hidden="true"></div>
+    <div class="grain" aria-hidden="true"></div>
+    <canvas id="scene" aria-hidden="true"></canvas>
+
+    <a class="logo" href="/waitlist" aria-label="Stash">
+      <span class="logo-mark" aria-hidden="true">S</span>Stash
+    </a>
+
+    <main class="layout">
+      <div class="copy">
+        <span class="eyebrow">Stash Assistant · early access</span>
+        <h1>Your budget, <span class="serif-accent">by text.</span></h1>
+        <p class="lede">Stash reads your bank, then texts you what you can spend each week, on WhatsApp or iMessage. No app to open.</p>
+
+        <div class="shell">
+          <div class="core">
+            <div class="offer-head">
+              <h2 class="offer-title">Early access</h2>
+              <p class="offer-price">£4.99 <span>one-off</span></p>
+            </div>
+            <ul class="perks">
+              <li>Beta test Stash before it launches</li>
+              <li>3 months of Stash free when it launches</li>
+            </ul>
+
+            <form id="join" novalidate>
+              <label class="label" for="phone">Your mobile number</label>
+              <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel"
+                placeholder="07700 900123" maxlength="40" aria-describedby="phone-error phone-note fine">
+              <p class="error" id="phone-error" role="alert" hidden></p>
+              <p class="note" id="phone-note" role="status" hidden></p>
+              <button class="btn-primary" id="join-btn" type="submit">
+                <span id="join-label">Pay £4.99 and join</span>
+                <span class="btn-orb" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5l7-7M5.5 4.5h6v6"/></svg>
+                </span>
+              </button>
+              <p class="fine" id="fine">Secure payment by Stripe. Full refund within 14 days, or if Stash doesn't launch. <a href="https://stashai.co.uk/privacy">Privacy</a></p>
+            </form>
+
+            <p class="note confirming" id="confirming" role="status" hidden>Confirming your payment…</p>
+
+            <div class="joined" id="joined" hidden>
+              <p class="joined-place" id="joined-title" tabindex="-1">You're in. <span id="joined-number"></span></p>
+              <p>We'll text you when the beta opens. Your 3 months free start when Stash launches.</p>
+              <p>Your receipt is on its way to your email.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone-col" id="phone-col">
+        <div class="stage" id="stage" aria-hidden="true"></div>
+        <!-- Invisible until the 3D phone is running, so a tap always does something. -->
+        <div class="try is-waiting" id="try">
+          <div class="seg" role="radiogroup" aria-label="Show the example chat in">
+            <button type="button" role="radio" aria-checked="true" data-app="whatsapp">WhatsApp</button>
+            <button type="button" role="radio" aria-checked="false" data-app="imessage" tabindex="-1">iMessage</button>
+          </div>
+          <p class="try-label" id="try-label">Example chat. Tap one to try it:</p>
+          <div class="chips" role="group" aria-labelledby="try-label">
+            <button class="chip" type="button" data-ask="today">What can I spend today?</button>
+            <button class="chip" type="button" data-ask="lunch">I spent £12 on lunch</button>
+            <button class="chip" type="button" data-ask="goal">Save £400 for a holiday</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Phones only: the offer sits below the phone, so this brings it up. Hidden while the offer is on screen. -->
+    <div class="sticky-cta" id="sticky-cta" hidden>
+      <button type="button" class="btn-primary" id="sticky-btn">
+        <span>Get early access · £4.99</span>
+        <span class="btn-orb" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5v9M3.5 8 8 12.5 12.5 8"/></svg>
+        </span>
+      </button>
+    </div>
+  </div>
+
+  <!-- What the phone says, for screen readers. -->
+  <div class="sr-only" aria-live="polite" id="chat-log"></div>
+
+  <script type="module" src="/assets/waitlist.js"></script>
+</body>
+</html>
