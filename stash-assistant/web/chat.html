@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stash: simulator</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <h1 class="sr-only">Stash assistant simulator</h1>
+
+  <div id="empty" class="empty" hidden>
+    <p id="empty-text">No one here yet.</p>
+    <a href="/">Sign someone up</a>
+  </div>
+
+  <div id="app" class="layout" hidden>
+    <!-- Column 1: the phone -->
+    <section class="col phone-col" aria-label="Phone">
+      <div class="phone">
+        <header class="phone-head">
+          <div class="avatar" aria-hidden="true">S</div>
+          <div class="who">
+            <div class="who-title">Stash</div>
+            <div class="who-sub" id="who-name"></div>
+            <div class="reconnect" id="reconnect" role="status" hidden>Reconnecting…</div>
+          </div>
+        </header>
+
+        <div class="thread" id="thread" role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" tabindex="0"></div>
+
+        <p class="error send-error" id="send-error" role="alert" hidden></p>
+
+        <form class="composer" id="composer" autocomplete="off">
+          <label class="sr-only" for="message" id="message-label">Message</label>
+          <input id="message" type="text" placeholder="Type a message" enterkeyhint="send" autocomplete="off">
+          <button class="send" id="send" type="submit" aria-label="Send">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10.2 15 12 3.4 13.8z"/></svg>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Column 2: scenarios -->
+    <section class="col side-col" aria-labelledby="h-scen">
+      <h2 class="col-title" id="h-scen">Scenarios</h2>
+
+      <div class="panel">
+        <div class="clock-label">Stash's clock</div>
+        <div class="clock-time" id="clock-time">…</div>
+        <div class="badge" id="clock-quiet" hidden>Quiet hours</div>
+      </div>
+
+      <div class="panel picker">
+        <label class="label" for="user-pick">Who you're playing</label>
+        <div class="picker-row">
+          <select id="user-pick"></select>
+          <a href="/">Sign someone up</a>
+        </div>
+      </div>
+
+      <div class="panel">
+        <label class="switch" for="wa-toggle">
+          <input type="checkbox" id="wa-toggle" role="switch" disabled>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="switch-label">Send to my real WhatsApp</span>
+        </label>
+        <p class="wa-status" id="wa-status"></p>
+      </div>
+
+      <div id="scenarios"></div>
+      <p class="error scenario-error" id="scenario-error" role="alert" hidden></p>
+    </section>
+
+    <!-- Column 3: under the hood -->
+    <section class="col hood-col" aria-labelledby="h-hood">
+      <h2 class="col-title" id="h-hood">Under the hood</h2>
+      <div id="hood"></div>
+    </section>
+  </div>
+
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>
