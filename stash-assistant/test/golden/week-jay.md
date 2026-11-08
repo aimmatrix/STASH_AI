@@ -77,7 +77,7 @@ _Go over today_
 _End of day_
 
 **13:00 Stash · income_landed**
-> Your Deliveroo pay landed: £143, less than the £349 I planned on. Your week stays *£247*.
+> Your Deliveroo pay landed: £143, less than usual (about £349). I'd already planned on your quieter weeks, so your week stays *£247*.
 
 _Daily reminders on_
 
@@ -128,7 +128,7 @@ _Ask a question_
 _Under-budget week, then Sunday 18:00_
 
 **13:00 Stash · income_landed**
-> Your Uber pay landed: £347, more than the £258 I planned on. I've left your week at *£222* so the extra stays with you.
+> Your Uber pay landed: £347, more than usual (about £258). I've left your week at *£222* so the extra stays with you.
 
 ## Thu 12 Nov 2026
 

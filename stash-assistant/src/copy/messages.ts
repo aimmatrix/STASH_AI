@@ -3,7 +3,7 @@
 import type {
   CategorySpend, DayState, Goal, GoalProposal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan, WeekReview,
 } from '../types';
-import { floorToPound } from '../money';
+import { ceilToPound, floorToPound } from '../money';
 import { formatDayMonth } from '../clock';
 import {
   CATEGORY_EMOJI, LIMITS, billAmount, bold, dueWhen, money, optionLines, ordinal, shortWeekday,
@@ -241,8 +241,12 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   if (r.budget <= 0) {
     head = `Your week: ${bold(`${money(r.spent)} spent`)}.`;
   } else if (r.underBudget) {
+    // Spent rounds up and left rounds down, so the two add up to the budget and the
+    // 'left' figure matches the leftover offer (which moves whole pounds only).
+    const spentShown = r.spent >= 1000 ? ceilToPound(r.spent) : r.spent;
+    const leftShown = r.leftoverOffer ? r.leftoverOffer.amount : r.left >= 1000 ? floorToPound(r.left) : r.left;
     head = r.left > 0
-      ? `Your week: ${bold(`${money(r.spent)} of ${money(r.budget)}`)} 🎉 ${money(r.left)} left${streak}.`
+      ? `Your week: ${bold(`${money(spentShown)} of ${money(r.budget)}`)} 🎉 ${money(leftShown)} left${streak}.`
       : `Your week: ${bold(`${money(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
   } else {
     head = `Your week: ${bold(`${money(r.spent)} of ${money(r.budget)}`)}. ${money(-r.left)} over, no stress.`;
@@ -358,14 +362,19 @@ export function incomeLanded(i: { label: string; amount: Pence; estimate: Pence;
   const clean = cleanIncomeLabel(i.label);
   const what = /\bpay\b/i.test(clean) ? `Your ${clean}` : `Your ${clean} pay`;
   const landed = `${what} landed: ${money(i.amount)}`;
+  // `estimate` is a usual single payment; the week was planned on the quieter weeks, so
+  // say 'than usual', never 'than I planned on' (that would contradict the welcome).
   if (i.amount < i.estimate) {
-    return `${landed}, less than the ${money(i.estimate)} I planned on. ${weekChange(i.before, i.after)}`;
+    if (i.after === i.before) {
+      return `${landed}, less than usual (about ${money(i.estimate)}). I'd already planned on your quieter weeks, so your week stays ${bold(money(i.after))}.`;
+    }
+    return `${landed}, less than usual (about ${money(i.estimate)}). ${weekChange(i.before, i.after)}`;
   }
   if (i.amount > i.estimate) {
     if (i.after === i.before) {
-      return `${landed}, more than the ${money(i.estimate)} I planned on. I've left your week at ${bold(money(i.after))} so the extra stays with you.`;
+      return `${landed}, more than usual (about ${money(i.estimate)}). I've left your week at ${bold(money(i.after))} so the extra stays with you.`;
     }
-    return `${landed}, more than the ${money(i.estimate)} I planned on. ${weekChange(i.before, i.after)}`;
+    return `${landed}, more than usual (about ${money(i.estimate)}). ${weekChange(i.before, i.after)}`;
   }
   return `${landed}, just what I planned on. ${weekChange(i.before, i.after)}`;
 }

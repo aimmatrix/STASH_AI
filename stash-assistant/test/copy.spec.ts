@@ -537,12 +537,15 @@ describe('bills and income', () => {
 
   it('incomeLanded lower, higher and the same', () => {
     expect(copy.incomeLanded({ label: 'Deliveroo', amount: 10800, estimate: 18000, before: 18000, after: 15000 })).toBe(
-      'Your Deliveroo pay landed: £108, less than the £180 I planned on. Your week is now *£150*, down £30.',
+      'Your Deliveroo pay landed: £108, less than usual (about £180). Your week is now *£150*, down £30.',
     );
     expect(copy.incomeLanded({ label: 'Deliveroo', amount: 25000, estimate: 18000, before: 15000, after: 15000 })).toBe(
-      "Your Deliveroo pay landed: £250, more than the £180 I planned on. I've left your week at *£150* so the extra stays with you.",
+      "Your Deliveroo pay landed: £250, more than usual (about £180). I've left your week at *£150* so the extra stays with you.",
     );
     expect(copy.incomeLanded({ label: 'Deliveroo', amount: 25000, estimate: 18000, before: 15000, after: 19000 })).toContain('Your week is now *£190*, up £40.');
+    expect(copy.incomeLanded({ label: 'Deliveroo', amount: 10800, estimate: 18000, before: 15000, after: 15000 })).toBe(
+      "Your Deliveroo pay landed: £108, less than usual (about £180). I'd already planned on your quieter weeks, so your week stays *£150*.",
+    );
     expect(copy.incomeLanded({ label: 'Gig pay', amount: 18000, estimate: 18000, before: 15000, after: 15000 })).toContain('Your Gig pay landed');
   });
 });
