@@ -2,7 +2,7 @@
 // it injects transactions, moves the clock or sends a text as the user, and the normal
 // engine, brain and scheduler produce whatever follows. Nothing here writes Stash's
 // words. When a scenario does not apply it throws one plain sentence for the panel.
-import type { Deps, IsoDay, Obligation, Pence, Persona, ScenarioId, Snapshot, Txn, UserState } from '../types';
+import type { Deps, IsoDay, Obligation, Pence, Persona, QuestionKind, ScenarioId, Snapshot, Txn, UserState } from '../types';
 import { refresh } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
 import { onboardUser } from '../brain/onboard';
@@ -92,6 +92,12 @@ async function say(deps: Deps, userId: string, text: string): Promise<void> {
  * Runs a scenario. Returns a one-line note for the panel when the world changed but
  * Stash rightly said nothing yet (e.g. a new question waits behind one already asked).
  */
+/** For a question the persona didn't script, the answer that never adds money to the week. */
+const SAFE_ANSWER: Record<QuestionKind, string> = {
+  p2p_in: '2', p2p_out: '1', amount_changed: '1', maybe_refund: '1', variable_income: '1',
+  few_sightings: '1', missing_payment: '2', duplicate_sub: '1', unknown_merchant: '4', large_one_off: '2',
+};
+
 export async function runScenario(deps: Deps, userId: string, id: ScenarioId): Promise<string | void> {
   if (id === 'new_subscription' || id === 'price_rise' || id === 'mystery_money') {
     const sentBefore = deps.store.get(userId)?.outbox.length ?? 0;
@@ -178,7 +184,7 @@ async function answerForMe(deps: Deps, userId: string): Promise<void> {
     const match = persona.expected.answers.find(
       (a) => a.kind === q.kind && (subject.includes(a.subjectIncludes.toUpperCase()) || subject.includes(slugKey(a.subjectIncludes).toUpperCase())),
     );
-    await say(deps, userId, match?.optionKey ?? '1');
+    await say(deps, userId, match?.optionKey ?? SAFE_ANSWER[q.kind]);
   }
 }
 
