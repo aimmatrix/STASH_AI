@@ -12,7 +12,7 @@ export interface Buyer {
   sessionId: string;
   paidAt: string;               // ISO
   email: string | null;
-  phone: string | null;         // as Stripe collected it (E.164)
+  phone: string | null;         // E.164: from the page, else as Stripe collected it
   app: 'whatsapp' | 'imessage' | null; // which app they had on screen
   amount: number;               // pence
   currency: string;
@@ -60,6 +60,17 @@ export async function findPaymentLinkId(key: string, f: Fetch, url = EARLY_ACCES
   return link.id;
 }
 
+/**
+ * The page sends "<app>_<digits>" ("whatsapp_447700900123": the number they
+ * typed, with its country code, already checked on the page). Older payments
+ * carry only the app, and Stripe's own phone field is the fallback.
+ */
+export function parseReference(ref: string | null): { app: Buyer['app']; phone: string | null } {
+  const m = /^(whatsapp|imessage)(?:_([1-9]\d{7,14}))?$/.exec(ref ?? '');
+  if (!m) return { app: null, phone: null };
+  return { app: m[1] as 'whatsapp' | 'imessage', phone: m[2] ? `+${m[2]}` : null };
+}
+
 export async function listBuyers(key: string, f: Fetch = fetch, url = EARLY_ACCESS_LINK_URL): Promise<Buyer[]> {
   const linkId = await findPaymentLinkId(key, f, url);
   const sessions = await all<Session>(
@@ -70,13 +81,13 @@ export async function listBuyers(key: string, f: Fetch = fetch, url = EARLY_ACCE
     .map((s): Buyer => {
       const pi = typeof s.payment_intent === 'object' && s.payment_intent ? s.payment_intent : null;
       const charge = pi && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
-      const ref = s.client_reference_id;
+      const ref = parseReference(s.client_reference_id);
       return {
         sessionId: s.id,
         paidAt: new Date(s.created * 1000).toISOString(),
         email: s.customer_details?.email ?? null,
-        phone: s.customer_details?.phone ?? null,
-        app: ref === 'whatsapp' || ref === 'imessage' ? ref : null,
+        phone: ref.phone ?? s.customer_details?.phone ?? null,
+        app: ref.app,
         amount: s.amount_total ?? 0,
         currency: s.currency ?? '',
         refunded: charge?.refunded === true,

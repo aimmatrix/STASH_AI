@@ -22,6 +22,7 @@
   <link rel="modulepreload" href="/assets/vendor/three.module.min.js">
   <link rel="modulepreload" href="/assets/vendor/addons/environments/RoomEnvironment.js">
   <link rel="modulepreload" href="/assets/waitlist-scene.js">
+  <link rel="modulepreload" href="/assets/phone-countries.js">
   <style>
     :root {
       --bg: #04070c;
@@ -202,6 +203,25 @@
     input[type="tel"]::placeholder { color: var(--ink-3); }
     input[type="tel"]:focus { outline: none; border-color: var(--em); box-shadow: 0 0 0 4px rgba(16, 185, 129, .18); }
     input[aria-invalid="true"] { border-color: var(--red); }
+    /* Country code: a real <select> laid invisibly over a compact "flag +44" face. */
+    .tel-row { display: flex; gap: 8px; }
+    .tel-row input[type="tel"] { flex: 1; min-width: 0; }
+    .cc { position: relative; flex: none; }
+    .cc-face {
+      display: flex; align-items: center; gap: 6px; height: 54px; padding: 0 30px 0 14px;
+      border-radius: 16px; border: 1px solid var(--line-2); background: rgba(0, 0, 0, .35);
+      font-size: 1.05rem; font-variant-numeric: tabular-nums; white-space: nowrap;
+      transition: border-color .25s, box-shadow .25s;
+    }
+    .cc-face::after {
+      content: ""; position: absolute; right: 13px; top: 50%; width: 7px; height: 7px; margin-top: -6px;
+      border-right: 1.6px solid var(--ink-2); border-bottom: 1.6px solid var(--ink-2); transform: rotate(45deg);
+    }
+    .cc select {
+      position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+      font-size: 16px; /* no iOS zoom on focus */
+    }
+    .cc:focus-within .cc-face { border-color: var(--em); box-shadow: 0 0 0 4px rgba(16, 185, 129, .18); }
     .error { margin-top: 8px; font-size: .9rem; color: var(--red); }
 
     .btn-primary {
@@ -352,7 +372,7 @@
       <div class="copy">
         <span class="eyebrow">Stash AI · early access</span>
         <h1>Your budget, <span class="serif-accent">by text.</span></h1>
-        <p class="lede">Stash reads your bank, then texts you what you can spend each week, on WhatsApp or iMessage. No app to open.</p>
+        <p class="lede">Stash reads your bank, then texts you what you can spend each week, on WhatsApp or iMessage. Spend too fast and Solon, your money coach, calls you. No app to open.</p>
 
         <div class="shell">
           <div class="core">
@@ -367,8 +387,15 @@
 
             <form id="join" novalidate>
               <label class="label" for="phone">Your mobile number</label>
-              <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel"
-                placeholder="07700 900123" maxlength="40" aria-describedby="phone-error phone-note fine">
+              <div class="tel-row">
+                <div class="cc">
+                  <span class="cc-face" id="cc-face" aria-hidden="true">🇬🇧 +44</span>
+                  <select id="country" name="country" autocomplete="tel-country-code" aria-label="Country"></select>
+                </div>
+                <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national"
+                  placeholder="07700 900123" maxlength="40" aria-describedby="phone-hint phone-error phone-note fine">
+              </div>
+              <p class="hint" id="phone-hint">For UK, Canadian and US numbers.</p>
               <p class="error" id="phone-error" role="alert" hidden></p>
               <p class="note" id="phone-note" role="status" hidden></p>
               <button class="btn-primary" id="join-btn" type="submit">
@@ -396,8 +423,10 @@
             <dl>
               <dt>Seller</dt>
               <dd>STASH AI LTD, registered in England and Wales, company number 17428170.</dd>
+              <dt>Who can buy</dt>
+              <dd>Anyone with a mobile number in the UK, Canada or the United States.</dd>
               <dt>What you buy</dt>
-              <dd>A one-time early access payment of £4.99 (tax included), paid through Stripe. It is not a subscription, and it doesn't save your card for future charges.</dd>
+              <dd>A one-time early access payment of £4.99 (tax included), paid through Stripe and charged in pounds sterling (GBP); outside the UK your bank converts it and may add a fee. It is not a subscription, and it doesn't save your card for future charges.</dd>
               <dt>Product status</dt>
               <dd>Stash AI by text is in development. Planned features may change before launch.</dd>
               <dt>What's included</dt>
@@ -409,9 +438,9 @@
               <dt>After your three free months</dt>
               <dd>Before they end, we'll tell you the price to continue. You choose whether to continue. If you don't, your access ends and you aren't charged. Nothing is charged automatically by this payment.</dd>
               <dt>Refunds</dt>
-              <dd>You can ask for a full refund within 14 days of paying, for any reason, by emailing <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a>. If we decide not to launch Stash AI by text, we'll refund your £4.99 in full. Refunds go back to your original payment method through Stripe, usually within 5 to 10 working days. This doesn't affect your statutory rights.</dd>
+              <dd>You can ask for a full refund within 14 days of paying, for any reason, by emailing <a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a>. If we decide not to launch Stash AI by text, or it isn't available in your country when it launches, we'll refund your £4.99 in full. Refunds go back to your original payment method through Stripe, usually within 5 to 10 working days. This doesn't affect your statutory rights.</dd>
               <dt>Your data</dt>
-              <dd>Stripe processes your payment and shares your email address, mobile number and which app you were viewing with us, so we can manage your early access, message you about it and handle refunds. We don't see your card details. See our <a href="/privacy">privacy notice</a>.</dd>
+              <dd>You give us your mobile number on this page; it goes to Stripe with your payment, together with which app you were viewing. Stripe processes your payment and shares your email address, that number and that app with us, so we can manage your early access, message you about it and handle refunds. We don't see your card details. See our <a href="/privacy">privacy notice</a>.</dd>
               <dt>Contact</dt>
               <dd><a href="mailto:support@stashai.co.uk">support@stashai.co.uk</a></dd>
             </dl>

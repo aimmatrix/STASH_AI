@@ -69,6 +69,18 @@ describe('early access buyers (read from Stripe)', () => {
     expect(csv[2]).toContain('"a,b@example.com",,,499,gbp,cs_live_3');
   });
 
+  it('takes the number typed on the page (any of UK, EU, Canada, US) over Stripe\'s field', async () => {
+    const s = fakeStripe([
+      session(1, { client_reference_id: 'whatsapp_33612345678', customer_details: { email: 'fr@example.com', phone: null } }),
+      session(2, { client_reference_id: 'imessage_12015550123' }),
+      session(3, { client_reference_id: 'whatsapp_0123' }), // malformed: no app, Stripe's number
+    ]);
+    const buyers = await listBuyers('rk_live_read', s.f);
+    expect(buyers.map((b) => [b.app, b.phone])).toEqual([
+      ['whatsapp', '+33612345678'], ['imessage', '+12015550123'], [null, '+447700900103'],
+    ]);
+  });
+
   it('says plainly when the link is missing from the account', async () => {
     const f: Fetch = async () => new Response(JSON.stringify({ data: [OTHER_LINK], has_more: false }), { status: 200 });
     await expect(listBuyers('rk_live_read', f)).rejects.toThrow(`No Payment Link with the URL ${EARLY_ACCESS_LINK_URL}`);
