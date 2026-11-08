@@ -102,10 +102,10 @@ describe('answers -> rules (every kind and option)', () => {
     const a = run('jay');
     const r1 = ok(answer(a, 'variable_income', 'ROOFOODS', '1'));
     expect(r1.rules).toMatchObject([{ key: 'ROOFOODS LTD', meaning: 'income' }]);
-    expect(r1.note).toBe("Great. I'll plan on £194 a week from Deliveroo.");
+    expect(r1.note).toBe("I'll plan on £194 a week from Deliveroo.");
     const r2 = ok(answer(a, 'variable_income', 'ROOFOODS', '2', '£120'));
     expect(r2.rules).toMatchObject([{ key: 'ROOFOODS LTD', meaning: 'income', weeklyEstimate: 12000 }]);
-    expect(r2.note).toBe("OK. I'll plan on £120 a week from Deliveroo.");
+    expect(r2.note).toBe("I'll plan on £120 a week from Deliveroo.");
   });
 
   it('few_sightings: regular -> bill (or income for a credit), one-off -> one_off', () => {

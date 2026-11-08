@@ -35,7 +35,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. Great. I'll plan on £194 a week from Deliveroo. Your week stays *£247*.
+> Got it. I'll plan on £194 a week from Deliveroo. Your week stays *£247*.
 
 **09:00 Stash · question**
 > One thing so I get this right (2 of 3):
@@ -47,7 +47,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. Great. I'll plan on £107 a week from Uber. Your week stays *£247*.
+> Got it. I'll plan on £107 a week from Uber. Your week stays *£247*.
 
 **09:00 Stash · question**
 > One thing so I get this right (3 of 3):

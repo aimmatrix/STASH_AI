@@ -242,7 +242,7 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const latest = obligation ? formatExact(obligation.amount) : 'the new price';
       return meaning === 'price_went_up'
         ? { rules: [rule('bill')], note: `I'll plan on ${name} at ${latest} from now on.` }
-        : { rules: [rule('bill')], note: `OK. I'll keep setting ${latest} aside for ${name} to be safe.` };
+        : { rules: [rule('bill')], note: `I'll keep setting ${latest} aside for ${name} to be safe.` };
     }
 
     case 'maybe_refund': {
@@ -250,17 +250,17 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const amt = credit ? formatMoney(credit.amount) : 'that credit';
       return meaning === 'refund'
         ? { rules: [rule('ignore')], note: `I won't count the ${amt} as income.` }
-        : { rules: [rule('income')], note: `Noted. One payment on its own won't change your week.` };
+        : { rules: [rule('income')], note: `One payment on its own won't change your week.` };
     }
 
     case 'variable_income': {
       const label = (income?.label ?? key).replace(/^(?:salary|wages|pay|money|payouts?) from /i, "");
       if (meaning === 'accept_estimate') {
         const w = income ? formatMoney(income.weeklyEstimate) : 'the quieter weeks';
-        return { rules: [rule('income')], note: `Great. I'll plan on ${w} a week from ${label}.` };
+        return { rules: [rule('income')], note: `I'll plan on ${w} a week from ${label}.` };
       }
       const w = amount ?? 0;
-      return { rules: [rule('income', { weeklyEstimate: w })], note: `OK. I'll plan on ${formatMoney(w)} a week from ${label}.` };
+      return { rules: [rule('income', { weeklyEstimate: w })], note: `I'll plan on ${formatMoney(w)} a week from ${label}.` };
     }
 
     case 'few_sightings': {
@@ -282,7 +282,7 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       if (meaning === 'keep_both') {
         return { rules: keys.map((k) => rule('bill', {}, k)), note: `I'll keep counting both.` };
       }
-      return { rules: [], note: `OK. I'll keep setting money aside for both until a payment stops showing up.` };
+      return { rules: [], note: `I'll keep setting money aside for both until a payment stops showing up.` };
     }
 
     case 'unknown_merchant': {

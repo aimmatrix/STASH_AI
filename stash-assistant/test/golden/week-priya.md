@@ -35,7 +35,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. Great. I'll plan on £83 a week from BEAN THERE CAFE LTD. Your week stays *£187*.
+> Got it. I'll plan on £83 a week from BEAN THERE CAFE LTD. Your week stays *£187*.
 
 **09:00 Stash · question**
 > One thing so I get this right (2 of 2):
