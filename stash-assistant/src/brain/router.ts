@@ -238,7 +238,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'goals_list':
       return say(c, 'reply', copy.goalsList({ goals: state.goals }));
     case 'log_spend':
-      return logSpend(c, intent);
+      return logSpend(c, intent, raw);
     case 'set_goal':
       return startGoal(c, snap, { name: intent.name, target: intent.target, targetDate: intent.targetDate });
     case 'goal_add_money':
@@ -540,7 +540,7 @@ async function moveLeftover(c: Ctx, amount: Pence, goalId: string): Promise<void
 // Cash spends
 // ---------------------------------------------------------------------------
 
-async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; category?: Category }): Promise<void> {
+async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; category?: Category }, raw = ''): Promise<void> {
   const { state, deps } = c;
   const label = intent.label?.trim() || undefined;
   const txn: Txn = {
@@ -555,7 +555,10 @@ async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; categor
   await afterNewTxns(deps, c.userId, [txn], { source: 'cash' });
   const after = refresh(state, c.now);
   const tomorrow = tomorrowDaily(after.plan, after.day);
-  await say(c, 'reply', copy.spendLogged({ amount: intent.amount, ...(label ? { label } : {}), day: after.day, tomorrow }));
+  // Echo their own words ('on a haircut', not 'on haircut') when the label ends their message.
+  const onPhrase = raw.toLowerCase().trim().replace(/[.!]+$/, '').match(/\bon ((?:an? |the |some |my )?[a-z][a-z' ]{0,28})$/)?.[1]?.trim();
+  const shown = label && onPhrase && onPhrase.endsWith(label.toLowerCase()) ? onPhrase : label;
+  await say(c, 'reply', copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow }));
   if (after.day.overToday) {
     state.flags.overAlertDay = after.today;
     if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
