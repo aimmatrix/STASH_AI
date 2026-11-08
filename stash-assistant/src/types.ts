@@ -372,3 +372,61 @@ export interface Snapshot {
   day: DayState;
   usualWeek: Pence;               // usual discretionary spend per week
 }
+
+/** Control-panel scenarios (PLAN.md 10.3). scheduler/scenarios.ts implements each id. */
+export const SCENARIOS = [
+  { id: 'welcome', label: 'Welcome', hint: 'Fresh onboarding: analyse, welcome, first question' },
+  { id: 'answer_for_me', label: 'Answer questions for me', hint: 'Sends the expected answer to the pending question' },
+  { id: 'normal_day', label: 'Normal day', hint: '2-3 typical spends under today\'s amount, then 20:30' },
+  { id: 'go_over_today', label: 'Go over today', hint: 'A spend that takes today over' },
+  { id: 'blow_the_week', label: 'Blow the week', hint: 'Spends past the weekly budget' },
+  { id: 'end_of_day', label: 'End of day', hint: 'Jump to 20:30 today' },
+  { id: 'morning', label: 'Morning', hint: 'Jump to 08:30 tomorrow' },
+  { id: 'daily_on', label: 'Daily reminders on', hint: 'Texts "daily on"' },
+  { id: 'daily_off', label: 'Daily reminders off', hint: 'Texts "daily off"' },
+  { id: 'under_budget_week', label: 'Under-budget week', hint: 'Light spending, then Sunday 18:00' },
+  { id: 'over_budget_week', label: 'Over-budget week', hint: 'Heavy spending, then Sunday 18:00' },
+  { id: 'end_of_week', label: 'End of week', hint: 'Jump to Sunday 18:00' },
+  { id: 'payday', label: 'Payday', hint: 'The next expected pay lands' },
+  { id: 'pay_lower', label: 'Pay lower than usual', hint: 'Variable pay lands 40% low' },
+  { id: 'bill_coming_up', label: 'Bill coming up', hint: 'Two days before the biggest bill' },
+  { id: 'new_subscription', label: 'New subscription', hint: 'A new recurring charge (2nd sighting)' },
+  { id: 'price_rise', label: 'Price rise', hint: 'A subscription goes up 20%' },
+  { id: 'mystery_money', label: 'Mystery money', hint: 'An unknown payment from a person' },
+  { id: 'set_goal', label: 'Set a goal', hint: 'Texts "I want to save £400 for a holiday by March"' },
+  { id: 'log_cash', label: 'Log cash', hint: 'Texts "spent £8 cash on a haircut"' },
+  { id: 'ask_question', label: 'Ask a question', hint: 'Texts "can I afford a £60 jacket this week?"' },
+  { id: 'pause', label: 'Pause', hint: 'Texts STOP' },
+  { id: 'resume', label: 'Resume', hint: 'Texts RESUME' },
+  { id: 'plus_day', label: '+1 day', hint: 'Advance the clock a day, firing what is due' },
+  { id: 'plus_week', label: '+1 week', hint: 'Advance the clock a week, firing what is due' },
+  { id: 'reset', label: 'Reset', hint: 'Wipe this user' },
+] as const;
+export type ScenarioId = (typeof SCENARIOS)[number]['id'];
+
+/** What the control panel's "Under the hood" column shows (GET /api/users/:id/state). */
+export interface UserView {
+  profile: Profile;
+  flags: UserFlags;
+  now: IsoTime;
+  today: IsoDay;
+  plan: WeekPlan;
+  day: DayState;
+  tomorrow: { amount: Pence; days: number } | null;
+  usualWeek: Pence;
+  incomes: IncomeStream[];
+  obligations: Obligation[];
+  spending: CategorySpend[];
+  questions: Question[];
+  goals: Goal[];
+  rules: AnswerRule[];
+  guardLog: UserState['guardLog'];
+  flow?: FlowState;
+  whatsapp: { configured: boolean; allowed: boolean; enabled: boolean; sessionOpen: boolean; lastInboundAt?: IsoTime };
+}
+
+/** One line of the chat thread (GET /api/users/:id/thread and SSE). */
+export interface ThreadItem {
+  id: string; from: 'user' | 'stash'; text: string; at: IsoTime;
+  kind?: OutboundKind; channel?: InboundMessage['channel']; delivery?: OutboundMessage['delivery'];
+}
