@@ -6,7 +6,7 @@ a local chat simulator and a control panel that simulates any moment of the week
 
 - `PLAN.md`: the full spec and build plan.
 - `ORCHESTRATOR_PROMPT.md`: paste into a fresh Opus session to build it overnight.
-- `REPORT.md`: written by that session when the build is done.
+- `REPORT.md`: what was built, how it was verified, open blockers and a 5-minute walkthrough. **Read this first.**
 
 ## Before the overnight run (optional, ~10 minutes, for real WhatsApp)
 Without these the build still finishes and works in the local simulator.
@@ -23,7 +23,10 @@ Without these the build still finishes and works in the local simulator.
    ```
 4. `brew install cloudflared` (for the public webhook URL).
 
-## Morning (once built)
+## Run it
+Real WhatsApp needs a **paid (upgraded) Twilio account**: trial accounts refuse
+free-form WhatsApp messages (error 21654). Everything else runs locally.
+
 `cd stash-assistant && npm install && npm run dev` → open http://localhost:4400.
 For real WhatsApp: `npm run tunnel`, paste the printed URL + `/webhooks/twilio`
 into the sandbox's "When a message comes in" field. Full walkthrough in REPORT.md.
