@@ -6,6 +6,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
+const NAME = 'Stash AI';
+
 // ---- the example chat --------------------------------------------------------
 // Illustrative figures only (the page labels it "an example chat").
 // Already in the thread when the page opens, so the phone looks lived-in.
@@ -80,7 +82,8 @@ function canvasTexture(size, draw) {
 
 // ---- the chat screen (2D canvas → texture) ------------------------------------
 // One conversation, drawn as either WhatsApp or iMessage on an iPhone. Drawn in
-// iOS points (393 wide, like an iPhone 15) so proportions match a real
+// iOS points (360 wide: an iPhone with Display Zoom on, so text reads larger
+// on a small 3D screen) so proportions match a real
 // screenshot. Everything is live text, so the try-it buttons can add to it.
 const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
 const BLUE = '#007aff';
@@ -121,6 +124,14 @@ function statusBar(c, ink = '#000') {
 
 function stashAvatar(c, x, y, r) {
   const { ctx } = c;
+  if (c.logo) {
+    // The real app icon, as a round contact photo.
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
+    ctx.drawImage(c.logo, x - r, y - r, r * 2, r * 2);
+    ctx.restore();
+    return;
+  }
   const g = ctx.createLinearGradient(x - r, y - r, x + r, y + r);
   g.addColorStop(0, EM_BRIGHT);
   g.addColorStop(1, EM);
@@ -222,12 +233,12 @@ const WHATSAPP = {
   },
   measure(c, m) {
     if (m.from === 'day') return { h: 26 };
-    const size = 16;
-    const lineH = 21;
+    const size = 17;
+    const lineH = 22.5;
     const padX = 8;
     const maxText = c.W * 0.8 - padX * 2;
     const lines = c.wrap(m.text, maxText, size);
-    const timeW = m.from === 'me' ? 54 : 36;
+    const timeW = m.from === 'me' ? 56 : 38;
     const last = lines[lines.length - 1];
     const inline = last.w + timeW <= maxText;
     const textW = Math.max(...lines.map((l) => l.w), inline ? last.w + timeW : timeW);
@@ -314,7 +325,7 @@ const WHATSAPP = {
     stashAvatar(c, 62, cy, 18);
     ctx.fillStyle = WA.ink;
     ctx.font = c.font(16.5, 600);
-    ctx.fillText('Stash', 89, cy - 2);
+    ctx.fillText(NAME, 89, cy - 2);
     ctx.fillStyle = WA.meta;
     ctx.font = c.font(12.5);
     // WhatsApp shows typing only in the header, never as a bubble.
@@ -398,8 +409,8 @@ const IMESSAGE = {
   },
   measure(c, m, i) {
     if (m.from === 'day') return { h: c.messages.findIndex((x) => x.from === 'day') === i ? 32 : 16 };
-    const size = 17;
-    const lineH = 22;
+    const size = 18;
+    const lineH = 23.5;
     const padX = 12;
     const lines = c.wrap(m.text, c.W * 0.72 - padX * 2, size);
     const textW = Math.max(...lines.map((l) => l.w));
@@ -489,7 +500,7 @@ const IMESSAGE = {
     stashAvatar(c, W / 2, cy, 27);
     ctx.fillStyle = '#000';
     ctx.font = c.font(12);
-    const name = 'Stash';
+    const name = NAME;
     const nw = ctx.measureText(name).width;
     ctx.fillText(name, W / 2 - 4, cy + 46);
     ctx.textAlign = 'left';
@@ -541,9 +552,10 @@ export const APPS = { whatsapp: WHATSAPP, imessage: IMESSAGE };
 
 class ChatScreen {
   constructor(maxAniso, app = 'whatsapp') {
-    this.W = 393;
-    this.H = Math.round(393 * (SCREEN_H / SCREEN_W));
-    this.k = 2.2;
+    this.W = 360;
+    this.H = Math.round(360 * (SCREEN_H / SCREEN_W));
+    this.k = 2.4;
+    this.logo = null; // the app icon, once loaded
     this.canvas = document.createElement('canvas');
     this.canvas.width = Math.round(this.W * this.k);
     this.canvas.height = Math.round(this.H * this.k);
@@ -676,15 +688,11 @@ class ChatScreen {
 }
 
 // ---- the scene -----------------------------------------------------------------
-export async function startScene({ canvas, stage, onMessage = () => {}, reducedMotion = false, app = 'whatsapp' }) {
-  // The coin and logo textures use Geist; wait briefly so they don't draw in the fallback.
-  if (document.fonts?.load) {
-    await Promise.race([document.fonts.load('700 64px Geist'), sleep(1500)]).catch(() => {});
-  }
-
+export async function startScene({ canvas, stage, onMessage = () => {}, reducedMotion = false, app = 'whatsapp', logoUrl = '' }) {
+  // Nothing waits on fonts or images: the phone draws at once and fills in the logo when it lands.
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  // Phones get a lighter render: the canvas there is tall and the GPU small.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 700 ? 1.5 : 2));
+  // Full sharpness on phones too (the canvas there only covers the phone area, see the page CSS).
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -789,24 +797,24 @@ export async function startScene({ canvas, stage, onMessage = () => {}, reducedM
     lens.position.set(-0.68 + lx, PHONE_H / 2 - 0.86 + ly, -PHONE_D / 2 - 0.1);
     bob.add(lens);
   }
-  const logo = new THREE.Mesh(
-    roundedPlane(0.9, 0.9, 0.26),
-    new THREE.MeshPhysicalMaterial({
-      map: canvasTexture(256, (g, s) => {
-        const grad = g.createLinearGradient(0, 0, s, s);
-        grad.addColorStop(0, '#43e5a0');
-        grad.addColorStop(1, '#10b981');
-        g.fillStyle = grad;
-        g.fillRect(0, 0, s, s);
-        g.fillStyle = '#03291c';
-        g.font = `700 ${s * 0.62}px Geist, -apple-system, sans-serif`;
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.fillText('S', s / 2, s * 0.54);
-      }),
-      metalness: 0.3, roughness: 0.3, clearcoat: 1,
-    }),
-  );
+  // The app icon on the back of the phone (and as the chat's contact photo).
+  const logoMat = new THREE.MeshPhysicalMaterial({ color: 0x0b1611, metalness: 0.3, roughness: 0.3, clearcoat: 1 });
+  const logo = new THREE.Mesh(roundedPlane(1.05, 1.05, 0.26), logoMat);
+  if (logoUrl) {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      chat.logo = img;
+      chat.touch();
+      const t = new THREE.Texture(img);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.needsUpdate = true;
+      logoMat.map = t;
+      logoMat.color.set(0xffffff);
+      logoMat.needsUpdate = true;
+    };
+    img.src = logoUrl;
+  }
   logo.position.set(0, -0.2, -PHONE_D / 2 - 0.002);
   logo.rotation.y = Math.PI;
   bob.add(logo);
@@ -858,13 +866,9 @@ export async function startScene({ canvas, stage, onMessage = () => {}, reducedM
   const coinGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.1, 56);
   coinGeo.rotateX(Math.PI / 2);
   const coinMats = coinKinds.map((k) => {
-    // The two caps' UVs mirror each other; flip one copy so the £ reads right on both sides.
-    const mirrored = k.face.clone();
-    mirrored.wrapS = THREE.RepeatWrapping;
-    mirrored.repeat.x = -1;
+    // Both caps take the same upright texture (checked from the front and the back).
     const face = new THREE.MeshStandardMaterial({ map: k.face, metalness: 1, roughness: 0.3, envMapIntensity: 1.4 });
-    const back = face.clone();
-    back.map = mirrored;
+    const back = face;
     const edge = new THREE.MeshStandardMaterial({ color: k.edge, metalness: 1, roughness: 0.38 });
     return [edge, face, back];
   });
@@ -891,7 +895,9 @@ export async function startScene({ canvas, stage, onMessage = () => {}, reducedM
       home: new THREE.Vector3(),
     };
     mesh.scale.setScalar(c.size);
-    mesh.rotation.set(Math.random() * TAU, Math.random() * TAU, 0);
+    // Upright-ish, spinning on their vertical axis, so the £ reads the right way up.
+    c.tiltX = (Math.random() - 0.5) * 0.7;
+    mesh.rotation.set(c.tiltX, Math.random() * TAU, 0);
     anchor.add(mesh);
     coins.push(c);
   }
@@ -935,7 +941,8 @@ export async function startScene({ canvas, stage, onMessage = () => {}, reducedM
     const ny = -(((s.top + s.height / 2 - r.top) / r.height) * 2 - 1);
     anchor.position.set(nx * halfW, ny * halfH, 0);
     const perPx = (2 * halfH) / r.height;
-    const scale = Math.min((s.height * 0.86 * perPx) / PHONE_H, (s.width * 0.62 * perPx) / PHONE_W);
+    const fill = s.width < 560 ? 0.92 : 0.86; // phones: let the phone take more of its space
+    const scale = Math.min((s.height * fill * perPx) / PHONE_H, (s.width * 0.66 * perPx) / PHONE_W);
     anchor.scale.setScalar(scale);
     baseYaw = -nx * 0.32; // turn slightly toward the middle of the page
     chat.touch();
@@ -1045,7 +1052,8 @@ export async function startScene({ canvas, stage, onMessage = () => {}, reducedM
       const rz = Math.sin(c.angle) * c.radius * 0.44;
       c.home.set(
         rx * Math.cos(c.yaw) + rz * Math.sin(c.yaw),
-        c.flip * Math.sin(c.angle) * c.radius * 0.9 + c.lift + Math.sin(t * 0.8 + c.radius) * 0.12 * motion,
+        // In front of the phone, lift a little further so coins clear its top and bottom edges.
+        c.flip * (Math.sin(c.angle) * c.radius * 0.9 + 0.6 * Math.max(0, Math.sin(c.angle))) + c.lift + Math.sin(t * 0.8 + c.radius) * 0.12 * motion,
         -rx * Math.sin(c.yaw) + rz * Math.cos(c.yaw),
       );
       // pointer pushes coins out of the way
@@ -1075,7 +1083,7 @@ export async function startScene({ canvas, stage, onMessage = () => {}, reducedM
       c.mesh.position.copy(tmp);
       c.mesh.scale.setScalar(s);
       c.mesh.rotation.y += (c.spin + c.boost) * dt * (motion || 0);
-      c.mesh.rotation.x += c.spin * 0.3 * dt * motion;
+      c.mesh.rotation.x = c.tiltX + Math.sin(t * 0.7 + c.radius) * 0.18 * motion;
     }
     dust.rotation.y += dt * 0.02 * motion;
 

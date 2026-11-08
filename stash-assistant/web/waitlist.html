@@ -3,21 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Stash Assistant waitlist</title>
+  <title>Stash AI early access</title>
   <meta name="description" content="Stash reads your bank, then texts you what you can spend. Get early access for £4.99.">
   <meta name="theme-color" content="#04070c">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Geist:wght@400;500;600&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
   <link href="https://api.fontshare.com/v2/css?f[]=clash-display@500,600&display=swap" rel="stylesheet">
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three": "/assets/vendor/three.module.min.js",
+        "three/addons/": "/assets/vendor/addons/"
       }
     }
   </script>
+  <!-- Start every 3D download now, side by side, instead of one after another. -->
+  <link rel="modulepreload" href="/assets/vendor/three.module.min.js">
+  <link rel="modulepreload" href="/assets/vendor/addons/environments/RoomEnvironment.js">
+  <link rel="modulepreload" href="/assets/waitlist-scene.js">
   <style>
     :root {
       --bg: #04070c;
@@ -91,7 +95,7 @@
       position: absolute; inset: 0; z-index: 0;
       width: 100%; height: 100%; display: block;
       touch-action: pan-y;
-      opacity: 0; transition: opacity 1.2s var(--ease);
+      opacity: 0; transition: opacity .5s var(--ease);
     }
     #scene.is-ready { opacity: 1; }
 
@@ -114,17 +118,14 @@
     .no-3d .phone-col { display: none; }
     .no-3d .layout { grid-template-columns: minmax(0, 520px); justify-content: center; }
 
+    /* Same brand lockup as the stashai.co.uk homepage: app icon + "Stash AI". */
     .logo {
-      position: absolute; top: 28px; left: max(24px, env(safe-area-inset-left));
+      position: absolute; top: 26px; left: max(24px, env(safe-area-inset-left));
       display: inline-flex; align-items: center; gap: 10px;
-      font: 600 17px/1 "Clash Display", Geist, sans-serif; letter-spacing: .01em;
-      color: var(--ink); text-decoration: none;
+      font: 800 19px/1 "Bricolage Grotesque", Geist, ui-sans-serif, system-ui, sans-serif; letter-spacing: -.02em;
+      color: var(--ink); text-decoration: none; z-index: 2;
     }
-    .logo-mark {
-      width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
-      background: linear-gradient(145deg, var(--em-bright), var(--em));
-      color: var(--em-ink); font-size: 16px; box-shadow: 0 6px 24px -6px rgba(16, 185, 129, .7);
-    }
+    .logo img { width: 34px; height: 34px; border-radius: 10px; }
 
     .copy { max-width: 470px; }
     .eyebrow {
@@ -276,9 +277,12 @@
         gap: 0;
         padding: 64px max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left));
       }
-      .logo { top: 20px; left: max(16px, env(safe-area-inset-left)); }
+      .logo { top: 18px; left: max(16px, env(safe-area-inset-left)); font-size: 17px; }
+      .logo img { width: 30px; height: 30px; }
+      /* Phones: the 3D canvas covers only the phone area, so it can render at full sharpness. */
+      #scene { bottom: auto; height: calc(64px + clamp(380px, 60svh, 600px) + 80px); }
       .phone-col { order: -1; height: auto; }
-      .stage { flex: none; height: 54svh; min-height: 360px; max-height: 560px; }
+      .stage { flex: none; height: clamp(380px, 60svh, 600px); }
       /* one swipeable row instead of a wrapping stack */
       .chips {
         flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain;
@@ -295,8 +299,14 @@
       .sticky-cta {
         display: block; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0;
         padding: 12px max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-        background: linear-gradient(to top, rgba(4, 7, 12, .96) 55%, rgba(4, 7, 12, 0));
+        /* Solid page colour, not a gradient: iPhone Safari tints its toolbar from whatever is
+           pinned to the bottom edge, and with a see-through bar it picked up the green button. */
+        background-color: var(--bg);
         transition: transform .4s var(--ease), opacity .4s;
+      }
+      .sticky-cta::before { /* the soft fade into the page, above the solid bar */
+        content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 28px; pointer-events: none;
+        background: linear-gradient(to top, var(--bg), rgba(4, 7, 12, 0));
       }
       .sticky-cta[hidden] {
         display: block !important; transform: translateY(110%); opacity: 0; pointer-events: none; visibility: hidden;
@@ -316,13 +326,13 @@
     <div class="grain" aria-hidden="true"></div>
     <canvas id="scene" aria-hidden="true"></canvas>
 
-    <a class="logo" href="/waitlist" aria-label="Stash">
-      <span class="logo-mark" aria-hidden="true">S</span>Stash
+    <a class="logo" href="/waitlist">
+      <img src="/assets/img/logo-128.png" width="34" height="34" alt="">Stash AI
     </a>
 
     <main class="layout">
       <div class="copy">
-        <span class="eyebrow">Stash Assistant · early access</span>
+        <span class="eyebrow">Stash AI · early access</span>
         <h1>Your budget, <span class="serif-accent">by text.</span></h1>
         <p class="lede">Stash reads your bank, then texts you what you can spend each week, on WhatsApp or iMessage. No app to open.</p>
 

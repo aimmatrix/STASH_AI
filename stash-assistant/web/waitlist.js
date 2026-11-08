@@ -225,8 +225,10 @@ if (webglWorks()) {
         onMessage: announce,
         reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
         app,
+        logoUrl: document.querySelector('.logo img')?.currentSrc ?? '',
       });
       $('try').classList.remove('is-waiting');
+      performance.mark('stash-phone-ready');
       if (pendingCelebration !== null) scene.celebrate(pendingCelebration);
       setChipsBusy(true);
       await scene.ready; // the opening message

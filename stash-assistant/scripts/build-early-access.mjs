@@ -6,7 +6,7 @@
 // outDir defaults to ../marketing-site/early-access. Differences from /waitlist:
 // no phone field or checkout server; the button is a Stripe Payment Link
 // (Stripe collects the number), and there's no "#N in line".
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +26,11 @@ function swap(from, to) {
   if (n !== 1) throw new Error(`expected 1 match, found ${n}: ${from.slice(0, 70)}`);
   html = html.replace(from, () => to);
 }
+/** Replace every occurrence (at least one). */
+function swapAll(from, to) {
+  if (!html.includes(from)) throw new Error(`not found: ${from}`);
+  html = html.split(from).join(to);
+}
 function swapBetween(start, end, to) {
   const a = html.indexOf(start);
   const b = html.indexOf(end, a);
@@ -33,7 +38,7 @@ function swapBetween(start, end, to) {
   html = html.slice(0, a) + to + html.slice(b + end.length);
 }
 
-swap('<title>Stash Assistant waitlist</title>', '<title>Stash early access</title>');
+swap('<title>Stash AI early access</title>', '<title>Stash AI early access</title>');
 swap(
   '<meta name="theme-color" content="#04070c">',
   `<meta name="theme-color" content="#04070c">
@@ -41,12 +46,15 @@ swap(
   <link rel="icon" href="/favicon.ico">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://stashai.co.uk/early-access">
-  <meta property="og:title" content="Stash early access: your budget, by text">
+  <meta property="og:title" content="Stash AI early access: your budget, by text">
   <meta property="og:description" content="Stash reads your bank, then texts you what you can spend. Beta test it before launch and get 3 months free. £4.99 once.">
   <meta property="og:image" content="https://stashai.co.uk/og-image.png">
   <meta name="twitter:card" content="summary_large_image">`,
 );
-swap('<a class="logo" href="/waitlist" aria-label="Stash">', '<a class="logo" href="/" aria-label="Stash">');
+swap('<a class="logo" href="/waitlist">', '<a class="logo" href="/">');
+swapAll('/assets/vendor/', '/early-access/vendor/');
+swapAll('/assets/img/', '/img/'); // the live site already serves the app icon there
+swap('<link rel="modulepreload" href="/assets/waitlist-scene.js">', '<link rel="modulepreload" href="/early-access/scene.js">');
 swap('<script type="module" src="/assets/waitlist.js"></script>', '<script type="module" src="/early-access/page.js"></script>');
 swap('    .note { margin-top: 8px;', '    a.btn-primary { text-decoration: none; }\n    .note { margin-top: 8px;');
 
@@ -71,4 +79,5 @@ mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'index.html'), html);
 copyFileSync(join(root, 'web', 'early-access.js'), join(out, 'page.js'));
 copyFileSync(join(root, 'web', 'waitlist-scene.js'), join(out, 'scene.js'));
-console.log(`wrote ${out}/{index.html,page.js,scene.js} with ${link}`);
+cpSync(join(root, 'web', 'vendor'), join(out, 'vendor'), { recursive: true }); // three.js r170, MIT
+console.log(`wrote ${out}/{index.html,page.js,scene.js,vendor/} with ${link}`);
