@@ -1,49 +1,22 @@
-// Where early access is open (the UK, the EU, Canada and the US) and how to
+// Where early access is open (the UK, Canada and the US; not the EU yet: it
+// needs EU VAT registration first) and how to
 // turn "country + the number as people type it" into one E.164 number.
 // Shared by the prototype page (waitlist.js) and the live static page
 // (early-access.js); the build copies it to marketing-site/early-access/phone.js.
 
-/** iso, name, dial code. The UK, US and Canada first, then the EU A to Z. */
+/** iso, name, dial code. */
 export const COUNTRIES = [
   ['GB', 'United Kingdom', '44'],
   ['US', 'United States', '1'],
   ['CA', 'Canada', '1'],
-  ['AT', 'Austria', '43'],
-  ['BE', 'Belgium', '32'],
-  ['BG', 'Bulgaria', '359'],
-  ['HR', 'Croatia', '385'],
-  ['CY', 'Cyprus', '357'],
-  ['CZ', 'Czechia', '420'],
-  ['DK', 'Denmark', '45'],
-  ['EE', 'Estonia', '372'],
-  ['FI', 'Finland', '358'],
-  ['FR', 'France', '33'],
-  ['DE', 'Germany', '49'],
-  ['GR', 'Greece', '30'],
-  ['HU', 'Hungary', '36'],
-  ['IE', 'Ireland', '353'],
-  ['IT', 'Italy', '39'],
-  ['LV', 'Latvia', '371'],
-  ['LT', 'Lithuania', '370'],
-  ['LU', 'Luxembourg', '352'],
-  ['MT', 'Malta', '356'],
-  ['NL', 'Netherlands', '31'],
-  ['PL', 'Poland', '48'],
-  ['PT', 'Portugal', '351'],
-  ['RO', 'Romania', '40'],
-  ['SK', 'Slovakia', '421'],
-  ['SI', 'Slovenia', '386'],
-  ['ES', 'Spain', '34'],
-  ['SE', 'Sweden', '46'],
 ].map(([iso, name, dial]) => ({ iso, name, dial }));
 
 const byIso = new Map(COUNTRIES.map((c) => [c.iso, c]));
-// Longest dial codes first, so +353 (Ireland) isn't read as +35…
-const byDial = [...new Set(COUNTRIES.map((c) => c.dial))].sort((a, b) => b.length - a.length);
+const byDial = [...new Set(COUNTRIES.map((c) => c.dial))];
 
 /** Example number to show as the placeholder. */
 export function example(iso) {
-  return { GB: '07700 900123', US: '(201) 555-0123', CA: '(416) 555-0123', FR: '06 12 34 56 78', DE: '0151 23456789', IE: '085 012 3456', ES: '612 34 56 78', IT: '312 345 6789', NL: '06 12345678' }[iso] ?? 'Your mobile number';
+  return { GB: '07700 900123', US: '(201) 555-0123', CA: '(416) 555-0123' }[iso] ?? 'Your mobile number';
 }
 
 /** The visitor's likely country from their browser languages (en-US → US), else the UK. */
@@ -63,7 +36,7 @@ export function flag(iso) {
 /**
  * The number as E.164 ("+447700900123"), or { error } in plain words.
  * Accepts the national form ("07700 900123", "(201) 555-0123") or a full
- * international one ("+33 6 12 34 56 78", "0033…") typed into the box.
+ * international one ("+44 7700 900123", "0044…") typed into the box.
  */
 export function toE164(iso, typed) {
   const country = byIso.get(iso);
@@ -76,18 +49,18 @@ export function toE164(iso, typed) {
   if (raw.startsWith('+') || digits.startsWith('00')) {
     if (digits.startsWith('00')) digits = digits.slice(2);
     const found = byDial.find((d) => digits.startsWith(d));
-    if (!found) return { error: 'Early access is for UK, EU, Canadian and US numbers.' };
+    if (!found) return { error: 'Early access is for UK, Canadian and US numbers.' };
     dial = found;
     digits = digits.slice(found.length);
   } else if (dial === '1' && digits.length === 11 && digits.startsWith('1')) {
     digits = digits.slice(1); // 1 201 555 0123
   }
-  // The trunk 0 ("07700", "+44 (0)7700", "06 12…") isn't dialled from abroad; Italian numbers keep theirs.
-  if (dial !== '39' && digits.startsWith('0')) digits = digits.slice(1);
+  // The trunk 0 ("07700", "+44 (0)7700") isn't dialled from abroad.
+  if (digits.startsWith('0')) digits = digits.slice(1);
 
   const ok = dial === '44' ? /^7\d{9}$/.test(digits)        // UK mobiles: 07xxx xxxxxx
     : dial === '1' ? /^[2-9]\d{9}$/.test(digits)            // US and Canada: 10 digits
-    : /^\d{6,12}$/.test(digits) && dial.length + digits.length <= 15;
+    : false;
   if (!ok) {
     const like = dial === country.dial && example(iso) !== 'Your mobile number' ? ` Try it like ${example(iso)}.` : '';
     return { error: `That doesn't look like a mobile number.${like}` };
