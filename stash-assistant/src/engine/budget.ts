@@ -48,11 +48,10 @@ export function planWeek(i: {
       notCounted.push({ label: s.label, amount: s.typicalAmount, why: s.reasons[0] ?? 'not sure what it is yet' });
     }
   }
-  for (const o of i.obligations) {
-    if (!o.counted && o.status === 'needs_answer') {
-      notCounted.push({ label: o.label, amount: o.amount, why: o.reasons[0] ?? 'not sure what it is yet' });
-    }
-  }
+  // Orchestrator decision: notCounted is money IN we left out (the welcome's
+  // "I haven't counted the £200 from J SMITH yet" line). Uncertain bill-like
+  // outgoings are counted (set aside); a stopped payment that isn't counted is
+  // raised by its missing_payment question instead of this line.
 
   const billsThisWeek: WeekPlan['billsThisWeek'] = [];
   for (const o of i.obligations) {

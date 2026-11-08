@@ -139,7 +139,7 @@ describe('planWeek', () => {
     expect(plan.available).toBe(0);
   });
 
-  it('lists uncounted incomes and needs_answer obligations, never excluded or confirmed ones', () => {
+  it('lists uncounted money in only (not excluded ones, not outgoings)', () => {
     const plan = planWeek({
       ...base, today: '2026-11-09',
       incomes: [
@@ -157,7 +157,6 @@ describe('planWeek', () => {
     expect(plan.notCounted).toEqual([
       { label: 'J SMITH', amount: 20000, why: 'person to person' },
       { label: 'Odd', amount: 3000, why: 'not sure what it is yet' },
-      { label: 'J SMITH out', amount: 65000, why: 'monthly payment to a person' },
     ]);
   });
 
