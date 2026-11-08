@@ -1,0 +1,126 @@
+// Paid waitlist for the assistant (web/waitlist.html). People pay £4.99 through
+// Stripe Checkout for early access: beta testing before launch, then 3 months
+// free when it launches. One entry per mobile number, kept in a JSON file next
+// to the prototype's state (data/, gitignored). Nothing here texts anyone.
+//
+// An entry is 'pending' from the moment checkout opens; it only gets a place in
+// line once Stripe says it's paid (the webhook, or the success page asking
+// Stripe directly). A full refund takes it back off the list.
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { normalisePhone } from '../store/store';
+
+export type EntryStatus = 'pending' | 'paid' | 'refunded';
+export type Channel = 'whatsapp' | 'imessage';
+
+export interface WaitlistEntry {
+  id: string;
+  phone: string;          // E.164
+  status: EntryStatus;
+  createdAt: string;      // real time, not the virtual clock
+  sessionIds: string[];   // every Checkout Session opened for this entry
+  position?: number;      // 1-based, given at payment, never reused
+  paidAt?: string;
+  refundedAt?: string;
+  email?: string;         // from Stripe, to reach them at launch
+  amount?: number;        // pence actually paid
+  currency?: string;
+  paymentIntent?: string;
+  channel?: Channel;      // the app they had on screen when they paid
+}
+
+export interface PaidDetails { email?: string | null; amount?: number | null; currency?: string | null; paymentIntent?: string | null }
+
+export interface Waitlist {
+  /** The entry checkout should be opened for. `alreadyPaid` means don't charge again. */
+  start(phone: string, now?: Date, channel?: Channel): { entry: WaitlistEntry; alreadyPaid: boolean };
+  attachSession(entryId: string, sessionId: string): void;
+  bySession(sessionId: string): WaitlistEntry | undefined;
+  byId(entryId: string): WaitlistEntry | undefined;
+  /** Mark paid (idempotent: a second call keeps the first position). */
+  markPaid(entryId: string, details: PaidDetails, now?: Date): WaitlistEntry | undefined;
+  markRefunded(paymentIntent: string, now?: Date): WaitlistEntry | undefined;
+  paidCount(): number;
+}
+
+const E164 = /^\+[1-9]\d{7,14}$/;
+
+/** A typed-in number as E.164, or null if it can't be a mobile number. */
+export function toWaitlistPhone(raw: string): string | null {
+  const p = normalisePhone(raw.trim()).replace(/\./g, '').replace(/^\+440/, '+44');
+  return E164.test(p) ? p : null;
+}
+
+export function createWaitlist(opts: { file?: string; onWarn?: (m: string) => void } = {}): Waitlist {
+  const file = opts.file ?? null;
+  let entries: WaitlistEntry[] = [];
+
+  if (file && existsSync(file)) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as { entries?: WaitlistEntry[] };
+      // Entries from the free waitlist (no status) are dropped: they never paid.
+      if (Array.isArray(parsed.entries)) entries = parsed.entries.filter((e) => e && typeof e.status === 'string');
+    } catch {
+      // Keep the unreadable file for a human to look at rather than overwrite it.
+      const aside = `${file}.unreadable-${Date.now()}`;
+      renameSync(file, aside);
+      opts.onWarn?.(`waitlist: could not read ${file}, moved it to ${aside}`);
+    }
+  }
+
+  const save = () => {
+    if (!file) return;
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ entries }, null, 2));
+    renameSync(tmp, file);
+  };
+  const byId = (id: string) => entries.find((e) => e.id === id);
+
+  return {
+    start(phone, now = new Date(), channel) {
+      const found = entries.find((e) => e.phone === phone && e.status !== 'refunded');
+      if (found) {
+        if (found.status === 'pending' && channel && found.channel !== channel) { found.channel = channel; save(); }
+        return { entry: found, alreadyPaid: found.status === 'paid' };
+      }
+      const entry: WaitlistEntry = { id: randomUUID(), phone, status: 'pending', createdAt: now.toISOString(), sessionIds: [] };
+      if (channel) entry.channel = channel;
+      entries.push(entry);
+      save();
+      return { entry, alreadyPaid: false };
+    },
+    attachSession(entryId, sessionId) {
+      const e = byId(entryId);
+      if (!e || e.sessionIds.includes(sessionId)) return;
+      e.sessionIds.push(sessionId);
+      save();
+    },
+    bySession: (sessionId) => entries.find((e) => e.sessionIds.includes(sessionId)),
+    byId,
+    markPaid(entryId, d, now = new Date()) {
+      const e = byId(entryId);
+      if (!e) return undefined;
+      if (e.status === 'paid') return e;
+      e.status = 'paid';
+      e.paidAt = now.toISOString();
+      e.position = entries.reduce((max, x) => Math.max(max, x.position ?? 0), 0) + 1;
+      if (d.email) e.email = d.email;
+      if (typeof d.amount === 'number') e.amount = d.amount;
+      if (d.currency) e.currency = d.currency;
+      if (d.paymentIntent) e.paymentIntent = d.paymentIntent;
+      save();
+      return e;
+    },
+    markRefunded(paymentIntent, now = new Date()) {
+      const e = entries.find((x) => x.paymentIntent === paymentIntent);
+      if (!e || e.status === 'refunded') return e;
+      e.status = 'refunded';
+      e.refundedAt = now.toISOString();
+      save();
+      return e;
+    },
+    paidCount: () => entries.filter((e) => e.status === 'paid').length,
+  };
+}

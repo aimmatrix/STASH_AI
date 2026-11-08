@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stash: sign up</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <main class="onboard">
+    <div class="card">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">S</div>
+        <h1 id="title" tabindex="-1">Meet Stash</h1>
+      </div>
+
+      <!-- Step 1: who you are -->
+      <form id="details" novalidate>
+        <p class="lede">Your weekly budget, by text.</p>
+
+        <div class="stack">
+          <div class="field">
+            <label class="label" for="name">What should I call you?</label>
+            <input id="name" name="name" type="text" autocomplete="given-name" maxlength="60" autocapitalize="words" aria-describedby="name-error">
+            <p class="error field-error" id="name-error" role="alert" hidden></p>
+          </div>
+
+          <div class="field">
+            <label class="label" for="phone">Your mobile number</label>
+            <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" aria-describedby="phone-hint phone-error">
+            <p class="hint" id="phone-hint">Like +44 7700 900123</p>
+            <p class="error field-error" id="phone-error" role="alert" hidden></p>
+          </div>
+
+          <div class="field">
+            <label class="consent" for="consent">
+              <input id="consent" name="consent" type="checkbox" aria-describedby="consent-note consent-error">
+              <span>Send my messages on WhatsApp</span>
+            </label>
+            <p class="consent-note" id="consent-note">We'll text you your weekly budget and the odd heads-up. Reply STOP anytime.</p>
+            <p class="error field-error consent-note" id="consent-error" role="alert" hidden></p>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="primary" type="submit">Link your bank</button>
+        </div>
+      </form>
+
+      <!-- Step 2: pick a demo bank / persona -->
+      <form id="bank" novalidate hidden>
+        <h2 id="bank-title" tabindex="-1">Demo bank (test data)</h2>
+        <p class="bank-intro">Pick who you are for this demo.</p>
+
+        <fieldset class="personas" id="personas" aria-describedby="personas-note">
+          <legend class="sr-only">Choose a person</legend>
+          <p class="hint" id="personas-note" hidden></p>
+        </fieldset>
+
+        <div class="actions">
+          <p class="error" id="bank-error" role="alert" hidden></p>
+          <button class="primary" id="start" type="submit" disabled>Start</button>
+          <button class="link-button" id="back" type="button">Back</button>
+        </div>
+      </form>
+    </div>
+
+    <p class="fine">Prototype: bank data is made up.</p>
+  </main>
+
+  <script type="module" src="/assets/onboard.js"></script>
+</body>
+</html>

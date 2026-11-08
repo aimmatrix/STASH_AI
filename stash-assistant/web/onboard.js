@@ -1,0 +1,244 @@
+// Stash Assistant prototype: sign-up page (/).
+// Step 1: name, phone, WhatsApp consent -> "Link your bank".
+// Step 2: demo bank personas -> "Start" -> POST /api/onboard -> /chat?user=<id>.
+// Every piece of server text is rendered with textContent / createTextNode, never as HTML.
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  title: $('title'),
+  details: $('details'),
+  bank: $('bank'),
+  bankTitle: $('bank-title'),
+  name: $('name'),
+  phone: $('phone'),
+  consent: $('consent'),
+  personas: $('personas'),
+  personasNote: $('personas-note'),
+  bankError: $('bank-error'),
+  start: $('start'),
+  back: $('back'),
+};
+
+const FIELD_ERRORS = {
+  name: $('name-error'),
+  phone: $('phone-error'),
+  consent: $('consent-error'),
+};
+
+let personas = null;        // loaded list, or null when not loaded yet
+let personasState = 'idle'; // idle | loading | ready | failed
+let busy = false;
+
+// ---------------------------------------------------------------- helpers
+
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else node.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const kid of kids) {
+    if (kid == null || kid === false) continue;
+    node.append(kid);
+  }
+  return node;
+}
+
+async function api(method, path, body) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body ? { 'content-type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    const err = new Error("Can't reach Stash. Check the server is running, then try again.");
+    err.status = 0;
+    throw err;
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* not JSON */ }
+  if (!res.ok) {
+    const err = new Error((data && typeof data.error === 'string' && data.error) || 'Something went wrong. Try again.');
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/** '+44 7700 900123' / '07700 900123' / '0044 7700 900123' -> '+447700900123', or null. */
+function normalisePhone(raw) {
+  let s = String(raw || '').replace(/[\s\-().]/g, '');
+  if (/^00\d/.test(s)) s = '+' + s.slice(2);
+  else if (/^07\d{9}$/.test(s)) s = '+44' + s.slice(1);
+  return /^\+[1-9]\d{7,14}$/.test(s) ? s : null;
+}
+
+// ------------------------------------------------------- step 1 validation
+
+function clearFieldErrors() {
+  for (const [key, node] of Object.entries(FIELD_ERRORS)) {
+    node.hidden = true;
+    node.textContent = '';
+    if (key !== 'consent') els[key].removeAttribute('aria-invalid');
+  }
+  els.consent.removeAttribute('aria-invalid');
+}
+
+/** Shows ONE problem, under the field that has it, and moves focus there. */
+function fail(key, message) {
+  clearFieldErrors();
+  FIELD_ERRORS[key].textContent = message;
+  FIELD_ERRORS[key].hidden = false;
+  els[key].setAttribute('aria-invalid', 'true');
+  els[key].focus();
+  return null;
+}
+
+function validateDetails() {
+  const name = els.name.value.trim();
+  if (!name) return fail('name', 'Tell me what to call you.');
+  const phone = normalisePhone(els.phone.value);
+  if (!phone) return fail('phone', 'Enter your number like +44 7700 900123.');
+  if (!els.consent.checked) return fail('consent', 'Tick the box so I can text you on WhatsApp.');
+  clearFieldErrors();
+  return { name, phone };
+}
+
+for (const key of ['name', 'phone']) {
+  els[key].addEventListener('input', () => {
+    FIELD_ERRORS[key].hidden = true;
+    els[key].removeAttribute('aria-invalid');
+  });
+}
+els.consent.addEventListener('change', () => {
+  FIELD_ERRORS.consent.hidden = true;
+  els.consent.removeAttribute('aria-invalid');
+});
+
+// --------------------------------------------------------------- step 2
+
+function showStep(step) {
+  const toBank = step === 'bank';
+  els.details.hidden = toBank;
+  els.bank.hidden = !toBank;
+  (toBank ? els.bankTitle : els.name).focus();
+}
+
+function setBankError(message) {
+  els.bankError.textContent = message || '';
+  els.bankError.hidden = !message;
+}
+
+function selectedPersona() {
+  const checked = els.personas.querySelector('input[name="persona"]:checked');
+  return checked ? checked.value : null;
+}
+
+function updateStart() {
+  els.start.disabled = busy || !selectedPersona();
+}
+
+function renderPersonas() {
+  els.personas.querySelectorAll('.persona, .persona-retry').forEach((n) => n.remove());
+  els.personasNote.hidden = true;
+
+  if (personasState === 'loading') {
+    els.personasNote.textContent = 'Loading the demo banks…';
+    els.personasNote.hidden = false;
+  } else if (personasState === 'failed') {
+    els.personasNote.textContent = "Couldn't load the demo banks.";
+    els.personasNote.hidden = false;
+    els.personas.append(el('button', { class: 'link-button persona-retry', type: 'button' }, 'Try again'));
+    els.personas.querySelector('.persona-retry').addEventListener('click', loadPersonas);
+  } else if (personasState === 'ready' && personas.length === 0) {
+    els.personasNote.textContent = 'No demo banks yet.';
+    els.personasNote.hidden = false;
+  } else if (personasState === 'ready') {
+    for (const p of personas) {
+      const input = el('input', { type: 'radio', name: 'persona', value: p.id, required: true });
+      input.addEventListener('change', () => { setBankError(''); updateStart(); });
+      els.personas.append(
+        el('label', { class: 'persona' },
+          input,
+          el('div', { class: 'persona-card' },
+            el('div', { class: 'persona-text' },
+              el('div', { class: 'persona-name' }, String(p.name), ' ', el('span', { class: 'persona-age' }, `${p.age}`)),
+              el('div', { class: 'persona-blurb' }, String(p.blurb || ''))),
+            el('span', { class: 'persona-dot', 'aria-hidden': 'true' }))));
+    }
+  }
+  updateStart();
+}
+
+async function loadPersonas() {
+  personasState = 'loading';
+  renderPersonas();
+  try {
+    const data = await api('GET', '/api/personas');
+    personas = Array.isArray(data && data.personas) ? data.personas : [];
+    personasState = 'ready';
+  } catch {
+    personasState = 'failed';
+  }
+  renderPersonas();
+}
+
+// ---------------------------------------------------------------- events
+
+let details = null;
+
+els.details.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const valid = validateDetails();
+  if (!valid) return;
+  details = valid;
+  setBankError('');
+  showStep('bank');
+  if (personasState !== 'ready' && personasState !== 'loading') loadPersonas();
+});
+
+els.back.addEventListener('click', () => {
+  if (busy) return;
+  showStep('details');
+});
+
+els.bank.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const personaId = selectedPersona();
+  if (busy || !details || !personaId) return;
+
+  busy = true;
+  setBankError('');
+  els.start.setAttribute('aria-busy', 'true');
+  els.start.replaceChildren(el('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Starting…');
+  els.start.disabled = true;
+  els.back.hidden = true; // secondary actions hide while the primary one is pending
+
+  try {
+    const data = await api('POST', '/api/onboard', {
+      name: details.name,
+      phone: details.phone,
+      personaId,
+      consent: true,
+    });
+    if (!data || !data.userId) throw new Error('Something went wrong. Try again.');
+    window.location.href = `/chat?user=${encodeURIComponent(data.userId)}`;
+    return; // leave the loading state on while the browser navigates
+  } catch (err) {
+    setBankError(err.message);
+  }
+
+  busy = false;
+  els.start.removeAttribute('aria-busy');
+  els.start.replaceChildren('Start');
+  els.back.hidden = false;
+  updateStart();
+});
+
+// Warm the persona list so the bank step opens instantly.
+loadPersonas();
+els.name.focus();

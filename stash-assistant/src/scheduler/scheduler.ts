@@ -1,0 +1,403 @@
+// The scheduler (PLAN.md 8.4): walks the virtual clock forward and fires whatever
+// would have fired in that window. Everything that is "due" is decided here from
+// engine and copy outputs; no wording or number is made up in this file.
+//
+// Due instants per London day (nothing else ever fires on its own):
+//   08:00  held over-alert (raised in quiet hours) goes out, if daily reminders are off
+//   08:30  daily reminder (opt-in; carries a held over-alert when there is one)
+//   13:00  bank feed: that day's persona transactions land
+//   18:00  bill heads-up (2 days ahead) or, on Sunday, the weekly review
+//   20:30  end-of-day rebalance (not on Sunday)
+// Caps: quiet hours 21:30 to 08:00 (no slot falls inside them), at most one
+// proactive message a day besides over alerts and the opted-in reminder, at most
+// one queued question a day riding on a message that was going out anyway.
+import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Snapshot, UserState } from '../types';
+import * as copy from '../copy/messages';
+import { billAmount, checkMessage, dueWhen } from '../copy/format';
+import { refresh, releaseStaleQuestion } from '../brain/context';
+import { afterNewTxns } from '../brain/events';
+import { obligationTxnIds } from '../engine/analyse';
+import { planWeek } from '../engine/budget';
+import { addToGoal } from '../engine/goals';
+import { dayState, tomorrowDaily } from '../engine/day';
+import { nextQuestion } from '../engine/questions';
+import { occurrencesBetween, weekReview } from '../engine/week';
+import { generateDay, isEverydayDescription } from '../fixtures/generate';
+import { getPersona } from '../fixtures/personas';
+import { addDays, diffDays, londonAt, londonParts, toIsoDay, weekdayOf } from '../clock';
+
+export interface AdvanceOptions {
+  /** false: the bank feed only brings bills and pay, not the generated everyday spending. Default true. */
+  everyday?: boolean;
+}
+
+/** A bill heads-up is worth sending when the bill is at least this share of the week's budget. */
+const HEADS_UP_SHARE = 0.25;
+/** The longest jump the clock may take in one go. */
+const MAX_JUMP_DAYS = 400;
+/** Heads-ups folded or sent in a single message. */
+const MAX_HEADS_UPS = 3;
+
+const HELD = '08:00';
+const REMINDER = '08:30';
+const FEED = '13:00';
+const EVENING = '18:00';
+const EOD = '20:30';
+const SLOTS = [HELD, REMINDER, FEED, EVENING, EOD];
+
+// ---------------------------------------------------------------------------
+// Moving the clock
+// ---------------------------------------------------------------------------
+
+/** Every due instant in (from, to], in time order. */
+function dueInstants(from: Date, to: Date): Date[] {
+  const first = toIsoDay(from);
+  const last = toIsoDay(to);
+  if (diffDays(first, last) > MAX_JUMP_DAYS) {
+    throw new Error('That is too far ahead. Jump up to a year at a time.');
+  }
+  const out: Date[] = [];
+  for (let d = first; d <= last; d = addDays(d, 1)) {
+    for (const hhmm of SLOTS) {
+      const at = londonAt(d, hhmm);
+      if (at.getTime() > from.getTime() && at.getTime() <= to.getTime()) out.push(at);
+    }
+  }
+  return out;
+}
+
+/** Save the virtual time and tell the chat page (the clock itself already moved). */
+function clockMoved(deps: Deps): void {
+  const at = deps.clock.now().toISOString();
+  deps.store.setMeta({ clockIso: at });
+  deps.store.emit({ type: 'clock', at });
+}
+
+/**
+ * Moves the clock forward to `to`, firing every due instant in between for every user,
+ * in time order. A time that is not later than now just sets the clock (nothing fires).
+ * Returns every message sent on the way.
+ */
+export async function advanceTo(deps: Deps, to: Date, opts: AdvanceOptions = {}): Promise<OutboundMessage[]> {
+  if (!Number.isFinite(to.getTime())) throw new Error('That time is not valid.');
+  const sent: OutboundMessage[] = [];
+  const from = deps.clock.now();
+  if (to.getTime() > from.getTime()) {
+    for (const at of dueInstants(from, to)) {
+      for (const user of deps.store.list()) {
+        sent.push(...(await fireDue(deps, user.profile.userId, at, opts)));
+      }
+    }
+  }
+  deps.clock.set(to.toISOString());
+  clockMoved(deps);
+  return sent;
+}
+
+/** Moves the clock forward by some minutes, firing what is due on the way. */
+export async function advance(deps: Deps, minutes: number, opts: AdvanceOptions = {}): Promise<OutboundMessage[]> {
+  if (!Number.isFinite(minutes)) throw new Error('Minutes must be a number.');
+  return advanceTo(deps, new Date(deps.clock.now().getTime() + minutes * 60_000), opts);
+}
+
+/** Sets the clock to an exact time. Forward fires what is due on the way; backward just sets it. */
+export async function setTime(deps: Deps, iso: IsoTime): Promise<OutboundMessage[]> {
+  const to = new Date(iso);
+  if (!Number.isFinite(to.getTime())) throw new Error('That time is not valid.');
+  return advanceTo(deps, to, {});
+}
+
+// ---------------------------------------------------------------------------
+// One user, one instant
+// ---------------------------------------------------------------------------
+
+interface Ctx {
+  deps: Deps;
+  state: UserState;
+  userId: string;
+  at: Date;
+  day: IsoDay;
+  sent: OutboundMessage[];
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Everything one user is due at exactly this instant (a slot time such as 08:30 London).
+ * Sets the clock to `at` so messages carry that time. Any other instant does nothing.
+ */
+export async function fireDue(deps: Deps, userId: string, at: Date, opts: AdvanceOptions = {}): Promise<OutboundMessage[]> {
+  const state = deps.store.get(userId);
+  if (!state) return [];
+  deps.clock.set(at.toISOString());
+  const parts = londonParts(at);
+  const hhmm = `${pad(parts.hour)}:${pad(parts.minute)}`;
+  if (!SLOTS.includes(hhmm)) return [];
+
+  const c: Ctx = { deps, state, userId, at, day: toIsoDay(at), sent: [] };
+  // The bank feed keeps landing while paused (the world goes on); nothing is sent.
+  if (hhmm === FEED) await bankFeed(c, opts);
+  else if (state.profile.paused) {
+    if (hhmm === HELD) state.flags.heldOverAlert = false;
+  } else if (hhmm === HELD) await heldOver(c);
+  else if (hhmm === REMINDER) await dailyReminder(c);
+  else if (hhmm === EVENING) {
+    if (weekdayOf(c.day) === 7) await weeklyReview(c);
+    else await evening(c);
+  } else if (hhmm === EOD) await endOfDay(c);
+  deps.store.put(state);
+  return c.sent;
+}
+
+async function send(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
+  c.sent.push(await c.deps.send(c.userId, kind, text));
+}
+
+// ---------------------------------------------------------------------------
+// 13:00 bank feed
+// ---------------------------------------------------------------------------
+
+async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
+  const { state } = c;
+  const persona = getPersona(state.profile.personaId);
+  const joinDay = toIsoDay(new Date(state.profile.joinedAt));
+  if (!persona || c.day <= joinDay) return;
+  const known = new Set(state.txns.map((t) => t.id));
+  // The history ends the day before sign-up, so the first feed also brings the sign-up day's bills
+  // and pay (never its everyday spending: the demo buttons add that). Without this, a bill due on
+  // sign-up day would later look like a payment that stopped.
+  const fresh = (day: IsoDay, everyday: boolean) => generateDay(persona, day, joinDay).filter(
+    (t) => !known.has(t.id) && (everyday || !isEverydayDescription(t.description)),
+  );
+  const txns = [...fresh(joinDay, false), ...fresh(c.day, opts.everyday !== false)];
+  if (txns.length === 0) return;
+  c.sent.push(...(await afterNewTxns(c.deps, c.userId, txns, { source: 'bank' })));
+}
+
+// ---------------------------------------------------------------------------
+// Shared pieces: cap, queued question, heads-ups
+// ---------------------------------------------------------------------------
+
+/** One proactive message a day (over alerts and the opted-in reminder do not count). */
+function capUsed(c: Ctx): boolean {
+  return c.state.flags.lastProactiveDay === c.day;
+}
+
+/**
+ * Adds today's queued question to a message that is going out anyway: at most one a day,
+ * only when nothing is waiting for an answer and the message does not already ask something.
+ */
+function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
+  const { state } = c;
+  if (state.flags.lastQueuedQuestionDay === c.day) return text;
+  releaseStaleQuestion(state, c.at);
+  if (state.questions.some((q) => q.status === 'asked')) return text;
+  if (text.includes('?')) return text;
+  const q = nextQuestion(state.questions);
+  if (!q) return text;
+  const withIt = copy.appendQuestion(text, q);
+  if (checkMessage(withIt, kind).length > 0) return text;
+  q.status = 'asked';
+  q.askedAt = c.at.toISOString();
+  state.flags.lastQueuedQuestionDay = c.day;
+  return withIt;
+}
+
+interface HeadsUp { key: string; label: string; amount: Pence; due: IsoDay }
+
+/** Counted bills going out in two days that are big next to the week (and not yet mentioned). */
+function headsUps(c: Ctx, snap: Snapshot): HeadsUp[] {
+  const { plan, analysis } = snap;
+  if (plan.budget <= 0) return [];
+  const target = addDays(c.day, 2);
+  const out: HeadsUp[] = [];
+  for (const o of analysis.obligations) {
+    if (!o.counted || o.amount < HEADS_UP_SHARE * plan.budget) continue;
+    for (const due of occurrencesBetween(o, target, target)) {
+      const key = `${o.id}:${due}`;
+      if (c.state.flags.headsUpSent.includes(key)) continue;
+      out.push({ key, label: o.label, amount: o.amount, due });
+    }
+  }
+  return out.sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label)).slice(0, MAX_HEADS_UPS);
+}
+
+/**
+ * Folds heads-ups into a message as extra lines. A bill the message already names counts as told
+ * (no duplicate line); a line that would break the message's limits is left out and stays unsent.
+ */
+function foldHeadsUps(c: Ctx, kind: OutboundKind, text: string, list: HeadsUp[]): string {
+  let out = text;
+  for (const h of list) {
+    if (out.includes(`${h.label} ${billAmount(h.amount)}`)) {
+      c.state.flags.headsUpSent.push(h.key);
+      continue;
+    }
+    const line = copy.billHeadsUp({ label: h.label, amount: h.amount, due: h.due, today: c.day });
+    const withLine = `${out}\n\n${line}`;
+    if (checkMessage(withLine, kind).length > 0) continue;
+    out = withLine;
+    c.state.flags.headsUpSent.push(h.key);
+  }
+  return out;
+}
+
+/** Will the 20:30 message go out today? (Used at 18:00 to decide whether heads-ups ride on it.) */
+function eodExpected(c: Ctx, snap: Snapshot): boolean {
+  if (weekdayOf(c.day) === 7 || c.state.flags.eodSentDay === c.day) return false;
+  if (c.state.profile.dailyReminders) return true;
+  // Already told the week is over: an evening 'you went over' each day would only nag.
+  if (snap.day.overWeek && c.state.flags.overWeekAlertWeek === snap.plan.weekStart) return false;
+  return snap.day.overToday;
+}
+
+// ---------------------------------------------------------------------------
+// 08:00 and 08:30: the morning
+// ---------------------------------------------------------------------------
+
+/** What yesterday looked like when an over-alert was held back overnight (undefined when it was not over). */
+function yesterdayOver(snap: Snapshot, priorPlan: UserState['plan'], today: IsoDay) {
+  if (!priorPlan) return undefined;
+  const yesterday = addDays(today, -1);
+  if (yesterday < priorPlan.weekStart || yesterday > priorPlan.weekEnd) return undefined;
+  const y = dayState({
+    plan: priorPlan, txns: snap.analysis.txns, obligationTxnIds: obligationTxnIds(snap.analysis), today: yesterday,
+  });
+  return y.overToday ? { spent: y.spentToday, allowance: y.allowanceToday, overWeek: y.overWeek, weekStart: priorPlan.weekStart } : undefined;
+}
+
+/** 08:00: an over-alert held in quiet hours goes out now (when reminders are on, the 08:30 message carries it). */
+async function heldOver(c: Ctx): Promise<void> {
+  const { state } = c;
+  const flags = state.flags;
+  if (!flags.heldOverAlert) return;
+  if (state.profile.dailyReminders) return;
+  const priorPlan = state.plan;
+  const snap = refresh(state, c.at);
+  const held = yesterdayOver(snap, priorPlan, c.day);
+  flags.heldOverAlert = false;
+  if (held) {
+    await send(c, 'over_alert', copy.dailyReminder({
+      name: state.profile.name, day: snap.day, billsSoon: [], today: c.day, heldOver: { spent: held.spent, allowance: held.allowance },
+    }));
+    flags.overAlertDay = addDays(c.day, -1);
+    if (held.overWeek) flags.overWeekAlertWeek = held.weekStart;
+  } else if (snap.day.overToday) {
+    // It happened after midnight: today's own figures tell it.
+    await send(c, 'over_alert', copy.overAlert({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) }));
+    flags.overAlertDay = c.day;
+    if (snap.day.overWeek) flags.overWeekAlertWeek = snap.plan.weekStart;
+  }
+}
+
+/** 08:30: the opt-in daily reminder, with bills due today or tomorrow and any held over-alert. */
+async function dailyReminder(c: Ctx): Promise<void> {
+  const { state } = c;
+  const flags = state.flags;
+  if (!state.profile.dailyReminders || flags.reminderSentDay === c.day) return;
+  const priorPlan = state.plan;
+  const snap = refresh(state, c.at);
+  const held = flags.heldOverAlert ? yesterdayOver(snap, priorPlan, c.day) : undefined;
+
+  const billsSoon = snap.analysis.obligations
+    .filter((o) => o.counted)
+    .flatMap((o) => occurrencesBetween(o, c.day, addDays(c.day, 1)).map((due) => ({ label: o.label, amount: o.amount, due })));
+  const base = copy.dailyReminder({
+    name: state.profile.name, day: snap.day, billsSoon, today: c.day,
+    ...(held ? { heldOver: { spent: held.spent, allowance: held.allowance } } : {}),
+  });
+  await send(c, 'daily_reminder', withQuestion(c, 'daily_reminder', base));
+  flags.reminderSentDay = c.day;
+  if (flags.heldOverAlert) {
+    flags.heldOverAlert = false;
+    if (held) {
+      flags.overAlertDay = addDays(c.day, -1);
+      if (held.overWeek) flags.overWeekAlertWeek = held.weekStart;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 18:00: bill heads-up (Mon to Sat) or the Sunday review
+// ---------------------------------------------------------------------------
+
+async function evening(c: Ctx): Promise<void> {
+  const { state } = c;
+  const snap = refresh(state, c.at);
+  const list = headsUps(c, snap);
+  if (list.length === 0 || capUsed(c)) return;
+  // The 20:30 message is coming: the heads-up rides on it instead of pinging twice.
+  if (eodExpected(c, snap)) return;
+  await sendHeadsUps(c, list);
+}
+
+async function sendHeadsUps(c: Ctx, list: HeadsUp[]): Promise<void> {
+  const [first, ...rest] = list;
+  const lines = [copy.billHeadsUp({ label: first.label, amount: first.amount, due: first.due, today: c.day })];
+  for (const h of rest) lines.push(`And ${h.label} ${billAmount(h.amount)} goes out ${dueWhen(h.due, c.day)}.`);
+  const text = withQuestion(c, 'bill_heads_up', lines.join('\n'));
+  await send(c, 'bill_heads_up', text);
+  for (const h of list) c.state.flags.headsUpSent.push(h.key);
+  c.state.flags.lastProactiveDay = c.day;
+}
+
+/** Sunday 18:00: the weekly review (always, unless paused), which also plans next week. */
+async function weeklyReview(c: Ctx): Promise<void> {
+  const { state } = c;
+  const flags = state.flags;
+  const snap = refresh(state, c.at);
+  const { plan, analysis } = snap;
+  if (flags.reviewSentWeek === plan.weekStart) return;
+
+  // The week's goal money was set aside from this week's budget: it's now saved.
+  state.goals = state.goals.map((g) => (g.status === 'active' && g.weeklyContribution > 0 ? addToGoal(g, g.weeklyContribution) : g));
+
+  const nextPlan = planWeek({
+    incomes: analysis.incomes, obligations: analysis.obligations, goals: state.goals,
+    today: addDays(plan.weekStart, 7), usualWeek: snap.usualWeek,
+  });
+  const review = weekReview({
+    plan, txns: analysis.txns, obligationTxnIds: obligationTxnIds(analysis),
+    usualByCategory: Object.fromEntries(analysis.spending.map((s) => [s.category, s.weeklyAverage])),
+    priorStreak: flags.streak, nextPlan, goals: state.goals,
+  });
+
+  let text = copy.weeklyReview(review);
+  text = foldHeadsUps(c, 'weekly_review', text, headsUps(c, snap));
+  if (!review.leftoverOffer) text = withQuestion(c, 'weekly_review', text);
+  await send(c, 'weekly_review', text);
+
+  flags.streak = review.streak;
+  flags.reviewSentWeek = plan.weekStart;
+  flags.lastProactiveDay = c.day;
+  if (review.leftoverOffer) {
+    state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 20:30: end-of-day rebalance
+// ---------------------------------------------------------------------------
+
+async function endOfDay(c: Ctx): Promise<void> {
+  const { state } = c;
+  const flags = state.flags;
+  if (state.profile.paused) return;
+  const snap = refresh(state, c.at);
+  const list = headsUps(c, snap);
+
+  if (eodExpected(c, snap) && !capUsed(c)) {
+    const { plan, day } = snap;
+    let text = copy.eodRebalance({
+      spentToday: day.spentToday, tomorrow: tomorrowDaily(plan, day), remainingWeek: day.remainingWeek, overWeek: day.overWeek,
+    });
+    text = foldHeadsUps(c, 'eod_rebalance', text, list);
+    text = withQuestion(c, 'eod_rebalance', text);
+    await send(c, 'eod_rebalance', text);
+    flags.eodSentDay = c.day;
+    flags.lastProactiveDay = c.day;
+    return;
+  }
+  // No rebalance today: a heads-up that was waiting for it must not be lost.
+  if (list.length > 0 && !capUsed(c) && weekdayOf(c.day) !== 7) await sendHeadsUps(c, list);
+}

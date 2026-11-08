@@ -1,0 +1,87 @@
+// Reply wording the main copy files lack: "can I afford", the follow-up asks, and
+// a few small acknowledgements. Same rules as the rest of copy: pure functions,
+// every figure comes in as an argument, one '?' at most, kind tone, no shame words.
+import type { Pence } from '../types';
+import { floorToPound } from '../money';
+import { bold, money } from './format';
+
+const NEXT_WEEK = 'Next week starts fresh on Monday.';
+
+/** 'A £60 jacket' / 'An £80 jacket' / '£60' when there is no label. */
+function thing(amount: Pence, label?: string): string {
+  const price = money(amount);
+  if (!label) return price;
+  const pounds = String(Math.round(amount / 100));
+  const article = /^(?:8|11|18)/.test(pounds) && amount % 100 === 0 ? 'An' : 'A';
+  return `${article} ${price} ${label}`;
+}
+
+/**
+ * The deterministic answer to "can I afford a £60 jacket this week?".
+ * Works from what is left this week and the days left (today included).
+ */
+export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence; daysLeft: number }): string {
+  const left = i.remainingWeek - i.amount;
+  const item = thing(i.amount, i.label);
+  if (i.remainingWeek <= 0) {
+    return `You've already used this week's amount, so ${i.label ? `${item.charAt(0).toLowerCase()}${item.slice(1)}` : item} would be on top. ${NEXT_WEEK}`;
+  }
+  if (left < 0) {
+    return `That's more than the ${money(i.remainingWeek)} you've got left this week. It's your call. ${NEXT_WEEK}`;
+  }
+  if (left === 0) {
+    return `${i.label ? item : `Spending ${item}`} would use up everything you've got left this week.`;
+  }
+  const perDay = i.daysLeft > 1 ? floorToPound(Math.floor(left / i.daysLeft)) : 0;
+  const lead = i.label ? item : `Spending ${item}`;
+  if (perDay > 0) {
+    return `${lead} would leave you ${bold(money(left))} for the rest of the week, about ${money(perDay)} a day.`;
+  }
+  return `${lead} would leave you ${bold(money(left))} for the rest of the week.`;
+}
+
+/** Ask for the weekly amount (a variable-income question answered with "a different amount"). */
+export function askWeeklyAmount(): string {
+  return 'How much a week should I plan on?';
+}
+
+export function amountAgain(): string {
+  return 'I need an amount, like £150. How much a week should I plan on?';
+}
+
+export function goalTargetAgain(): string {
+  return 'I need an amount, like £400. How much do you want to save?';
+}
+
+/** No '?' anywhere. */
+export function goalDateAgain(): string {
+  return `I didn't catch a date. Try a month like "March", or reply SKIP.`;
+}
+
+/** The lead line when a new question piggybacks on something that just happened. */
+export function newThingLead(): string {
+  return 'I spotted something new.';
+}
+
+export function thanks(): string {
+  return "Any time 😊 I'm here whenever you need me.";
+}
+
+/** A stray "yes", "no" or number with nothing waiting for it. */
+export function noted(): string {
+  return 'Okay. Text "help" any time to see what I can do.';
+}
+
+export function noGoalYet(): string {
+  return 'You don\'t have a goal yet. Text something like "save £400 for a holiday by March" to start one.';
+}
+
+export function goalNotFound(i: { names: string[] }): string {
+  const list = i.names.slice(0, 4).join(', ');
+  return `I can't find that goal. You've got ${list}.`;
+}
+
+/** The goal was already complete. */
+export function goalAlreadyDone(i: { name: string }): string {
+  return `${i.name} is already fully saved 🎉`;
+}

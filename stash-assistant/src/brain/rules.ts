@@ -1,0 +1,417 @@
+// The deterministic rules parser (PLAN.md 7.1 step 2): covers the bulk of real
+// traffic with no LLM. Pure functions only: the date comes in through ctx.today.
+import type { Category, FlowState, Intent, IntentResult, IsoDay, Pence, Question } from '../types';
+import { daysInMonth, addDays } from '../clock';
+import { parseMoney } from '../money';
+import { guessCategory, intentKey } from './intents';
+
+// ---------------------------------------------------------------------------
+// Text helpers
+// ---------------------------------------------------------------------------
+
+/** Lower-case, tidy punctuation. Keeps £, decimals, thousands commas and apostrophes. */
+export function normaliseText(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/[^\p{L}\p{N}£$€.,'%/:\s-]/gu, ' ')
+    .replace(/[.,]+(?=\s|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const LEADING_FILLER = /^(?:hey|hi|hello|hiya|yo|ok|okay|so|um|erm|well|stash|please|pls|just|quick question|can you tell me|could you tell me|can you|could you|tell me|i want to know|i'?d like to know|id like to know)\s+/;
+const TRAILING_FILLER = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
+
+function stripFiller(t: string): string {
+  let out = t;
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(LEADING_FILLER, '').replace(TRAILING_FILLER, '');
+    if (next === out || next.length === 0) break;
+    out = next;
+  }
+  return out;
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+};
+
+const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|may|might|any)\b/;
+
+/** True when the text reads as a question rather than a statement or command. */
+export function isOpenQuestion(raw: string): boolean {
+  const t = stripFiller(normaliseText(raw));
+  if (t.split(' ').length < 2) return false;
+  return raw.includes('?') || QUESTION_START.test(t);
+}
+
+// ---------------------------------------------------------------------------
+// Money in text
+// ---------------------------------------------------------------------------
+
+const BARE_FOLLOW = '(?=\\s+(?:on|for|at|in|into|to|towards?|cash|card|today|earlier|yesterday|this|last|and|just|so)\\b|$)';
+const NOT_AMOUNT_AFTER = '(?!\\s*(?:st|nd|rd|th|am|pm|%|days?|weeks?|months?|years?|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))';
+
+/** First money amount in text: '£12', '4.50', '12 quid', or a bare number after 'spent/paid/...'. */
+export function amountOf(raw: string): Pence | null {
+  const direct = parseMoney(raw);
+  if (direct !== null) return direct;
+  const t = normaliseText(raw);
+  const m = t.match(new RegExp(`\\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\\s+(?:up\\s+)?(?:about |around |roughly |only |just )?(\\d{1,6}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
+  if (!m) return null;
+  const p = Math.round(Number(m[1]) * 100);
+  return p > 0 ? p : null;
+}
+
+/** A reply that is just an amount ('£400', '400', '12.50', '£2k'). */
+export function parseBareAmount(raw: string): Pence | null {
+  const t = normaliseText(raw).replace(/^(?:about|around|roughly|like|it'?s|its|maybe)\s+/, '');
+  if (!/^(?:£\s?)?\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp)?(?:\s+(?:a|per)\s+week)?$/.test(t)) return null;
+  const direct = parseMoney(t);
+  if (direct !== null) return direct;
+  const m = t.match(/^(\d[\d,]*)(?:\.(\d{1,2}))?/);
+  if (!m) return null;
+  const p = Number(m[1].replace(/,/g, '')) * 100 + (m[2] ? Number(m[2].padEnd(2, '0')) : 0);
+  return p > 0 ? p : null;
+}
+
+const AMOUNT_TOKEN = /£\s?\d[\d,]*(?:\.\d{1,2})?\s*k?\b|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp)\b|\b\d+(?:\.\d{1,2})?\b/g;
+
+const LABEL_STOP = new Set([
+  'i', "i've", 'ive', "i'd", 'just', 'spent', 'spend', 'spending', 'paid', 'pay', 'bought', 'buy', 'got', 'had', 'cost', 'costs', 'me',
+  'cash', 'card', 'on', 'for', 'at', 'a', 'an', 'some', 'the', 'my', 'about', 'around', 'roughly', 'today', 'earlier', 'this',
+  'morning', 'afternoon', 'tonight', 'only', 'it', 'was', 'that', 'in', 'of', 'to', 'and', 'with', 'quid', 'pounds', 'pound', 'gbp', 'k',
+  'picked', 'up', 'grabbed', 'treated', 'myself', 'log', 'add', 'put', 'down',
+]);
+
+function labelFrom(t: string): string | undefined {
+  const words = t.replace(AMOUNT_TOKEN, ' ').replace(/£/g, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+  if (words.length === 0) return undefined;
+  const label = words.join(' ').slice(0, 30).trim();
+  return label.length > 0 ? label : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Dates for goals
+// ---------------------------------------------------------------------------
+
+const MONTHS: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+  aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+const MONTH_RE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+
+function iso(y: number, m: number, d: number): IsoDay {
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function parts(day: IsoDay): [number, number, number] {
+  const [y, m, d] = day.split('-').map(Number);
+  return [y, m, d];
+}
+
+/** Calendar months added to a day, clamping the day of month. */
+export function addMonthsTo(day: IsoDay, n: number): IsoDay {
+  const [y, m, d] = parts(day);
+  const idx = y * 12 + (m - 1) + n;
+  const year = Math.floor(idx / 12);
+  const month = (idx % 12) + 1;
+  return iso(year, month, Math.min(d, daysInMonth(year, month)));
+}
+
+/** The next time a month/day comes round strictly after today (or a given year). */
+function nextOccurrence(month: number, dayOfMonth: number, today: IsoDay, year?: number): IsoDay | undefined {
+  const [ty] = parts(today);
+  const tryYear = (y: number): IsoDay | undefined => (dayOfMonth <= daysInMonth(y, month) ? iso(y, month, dayOfMonth) : undefined);
+  if (year !== undefined) return tryYear(year);
+  const thisYear = tryYear(ty);
+  if (thisYear && thisYear > today) return thisYear;
+  return tryYear(ty + 1);
+}
+
+/**
+ * A goal date from words. 'by March' = before March starts (the 1st of the next March after today);
+ * '14 March' = that day; 'christmas' = 25 Dec; 'in 3 months' = today + 3 months; 'summer' = 1 Jun;
+ * 'next year' = 1 Jan. Undefined when nothing date-like is there or the date isn't in the future.
+ */
+export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined {
+  const t = normaliseText(raw);
+  const [ty] = parts(today);
+  let result: IsoDay | undefined;
+  let m: RegExpMatchArray | null;
+
+  if ((m = t.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+of)?\\s+${MONTH_RE}\\b(?:\\s+(\\d{4}))?`)))) {
+    result = nextOccurrence(MONTHS[m[2]], Number(m[1]), today, m[3] ? Number(m[3]) : undefined);
+  } else if ((m = t.match(new RegExp(`\\b${MONTH_RE}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*\\d)(?:\\s+(\\d{4}))?`)))) {
+    result = nextOccurrence(MONTHS[m[1]], Number(m[2]), today, m[3] ? Number(m[3]) : undefined);
+  } else if ((m = t.match(/\bin\s+(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(day|week|month|year)s?\b/))) {
+    const n = /^\d+$/.test(m[1]) ? Number(m[1]) : NUMBER_WORDS[m[1]];
+    if (m[2] === 'day') result = addDays(today, n);
+    else if (m[2] === 'week') result = addDays(today, n * 7);
+    else if (m[2] === 'month') result = addMonthsTo(today, n);
+    else result = addMonthsTo(today, n * 12);
+  } else if (/\bchristmas\b|\bxmas\b/.test(t)) {
+    result = nextOccurrence(12, 25, today);
+  } else if (/\bnext year\b|\bnew year\b/.test(t)) {
+    result = iso(ty + 1, 1, 1);
+  } else if (/\bend of (?:the )?year\b|\byear end\b/.test(t)) {
+    result = iso(ty, 12, 31);
+  } else if (/\bsummer\b/.test(t)) {
+    result = nextOccurrence(6, 1, today);
+  } else if ((m = t.match(new RegExp(`(?:\\b(?:by|before|until|till|in|for|from|around|early|late|end of|of)\\s+(?:the\\s+)?|^)${MONTH_RE}\\b(?:\\s+(\\d{4}))?(?:\\s|$)`)))) {
+    const month = MONTHS[m[1]];
+    if (m[2]) result = iso(Number(m[2]), month, 1);
+    else result = nextOccurrence(month, 1, today);
+  }
+  return result && result > today ? result : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Goals in text
+// ---------------------------------------------------------------------------
+
+export function cleanGoalName(raw: string): string | undefined {
+  let n = raw.toLowerCase().replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
+  n = n.replace(/^(?:it'?s |its |that'?s |for |a |an |my |the |our |some )+/, '');
+  n = n.replace(/\s+(?:goal|fund|pot|savings?)$/, '').trim();
+  if (!/\p{L}/u.test(n) || n.length === 0) return undefined;
+  if (['it', 'goal', 'goals', 'savings', 'saving', 'that', 'this'].includes(n)) return undefined;
+  n = n.slice(0, 30).trim();
+  return n.charAt(0).toUpperCase() + n.slice(1);
+}
+
+/** Pulls name / target / date out of a goal phrase. Each part is undefined when not said. */
+export function parseGoalPhrase(raw: string, today: IsoDay): { name?: string; target?: Pence; targetDate?: IsoDay } {
+  const t = normaliseText(raw);
+  const out: { name?: string; target?: Pence; targetDate?: IsoDay } = {};
+  let target = parseMoney(t);
+  if (target === null) {
+    const m = t.match(new RegExp(`\\b(?:save|saving|aside|goal(?: of)?|target(?: of)?|need|want)\\s+(?:up\\s+)?(?:about |around |roughly )?(\\d{2,6}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}`));
+    if (m) target = Math.round(Number(m[1]) * 100);
+  }
+  if (target !== null && target > 0) out.target = target;
+  const nm = t.match(/\b(?:for|towards?)\s+(?:a |an |my |the |our |some )?(.+?)(?=\s+(?:by|before|until|till|in\s+\d|in\s+(?:a|an|one|two|three|four|five|six)\b|on|from|next|this|for|that|and|so)\b|$)/);
+  if (nm) {
+    const name = cleanGoalName(nm[1].replace(AMOUNT_TOKEN, ' '));
+    if (name) out.name = name;
+  }
+  const date = parseTargetDate(t, today);
+  if (date) out.targetDate = date;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Topics that are not intents: advice, "can I afford", other open questions
+// ---------------------------------------------------------------------------
+
+const ADVICE_RE = /\b(invest\w*|crypto\w*|bitcoin|btc|ethereum|loans?|credit cards?|mortgages?|pensions?|tax(?:es)?|isas?|stocks?|shares|etfs?|trading|forex|savings accounts?|interest rates?|remortgag\w*)\b/;
+
+/** True when the text asks about investing, borrowing, tax and the like. Council tax and student loan bills are not advice. */
+export function isAdviceRequest(raw: string): boolean {
+  const t = normaliseText(raw).replace(/\bcouncil tax\b/g, ' ').replace(/\bstudent loan\b/g, ' ');
+  return ADVICE_RE.test(t);
+}
+
+const AFFORD_RE = /\b(afford|can i (?:buy|get|spend|have|treat)|could i (?:buy|get|spend)|should i (?:buy|get|spend)|is it (?:ok|okay|alright|fine) to (?:buy|spend|get)|am i (?:ok|okay) to (?:buy|spend|get)|enough (?:for|to buy)|worth buying)\b/;
+const TIME_WORD = /^(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\b/;
+const LABEL_END = '(?=\\s+(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\\b|$)';
+
+export type Topic =
+  | { kind: 'advice' }
+  | { kind: 'afford'; amount: Pence; label?: string }
+  | { kind: 'open' };
+
+/** What a low-confidence message is really about, so the router never needs the LLM to guess. */
+export function detectTopic(raw: string): Topic | null {
+  if (isAdviceRequest(raw)) return { kind: 'advice' };
+  const t = normaliseText(raw);
+  const amount = parseMoney(t) ?? amountOf(t);
+  if (AFFORD_RE.test(t) && amount !== null) {
+    let label: string | undefined;
+    const after = t.slice(t.search(AMOUNT_TOKEN) >= 0 ? t.search(AMOUNT_TOKEN) : 0)
+      .replace(AMOUNT_TOKEN, ' ').replace(/^[\s£]+/, '');
+    const m = after.match(new RegExp(`^(?:on |for )?(?:a |an |the |some )?([a-z][a-z' -]{1,30}?)${LABEL_END}`));
+    if (m && !LABEL_STOP.has(m[1].trim()) && !TIME_WORD.test(m[1].trim())) label = m[1].trim();
+    if (!label) {
+      const b = t.match(/afford\s+(?:a |an |the |some |to buy |to get )?([a-z][a-z' -]{1,30}?)\s+(?:for|at|costing|that costs|which costs)\b/);
+      if (b && !LABEL_STOP.has(b[1].trim())) label = b[1].trim();
+    }
+    return { kind: 'afford', amount, ...(label ? { label } : {}) };
+  }
+  if (isOpenQuestion(raw)) return { kind: 'open' };
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// The parser
+// ---------------------------------------------------------------------------
+
+export interface RulesContext { pendingQuestion?: Question; flow?: FlowState; today: IsoDay }
+
+type Res = IntentResult & { alternatives?: Intent[] };
+
+function res(intent: Intent, confidence: number, alternatives?: Intent[]): Res {
+  return { intent, confidence, source: 'rules', ...(alternatives && alternatives.length ? { alternatives } : {}) };
+}
+
+const PAUSE_RE = /^(?:stop|pause|unsubscribe|mute|quit|opt out|stop it)(?:\s+(?:it|all|messages?|texts?|texting|texting me|messaging|messaging me|everything|please|now|for now|the messages|the texts))*$|^(?:stop|leave me alone|stop messaging me|stop texting me)$/;
+const RESUME_RE = /^(?:resume|start|unpause|restart|start again|start up again|unmute|turn me back on|carry on|unstop|start messages?|resume messages?|un pause)$/;
+const YES_RE = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|kk|yes please|do it|go ahead|go for it|confirm|confirmed|sounds good|that'?s right|thats right|correct|right|absolutely|definitely|of course|fine|alright|agreed|start it|yes start it|yes,? start it|yes start|let'?s do it|lets do it|please do|yes i do|yeah sure|sure thing|that works|works for me)$/;
+const NO_RE = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|never mind|nevermind|dont|don't|not now|keep it|leave it|nope thanks|no way|not really|i'?m good)$/;
+const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|good (?:morning|afternoon|evening)|morning|evening|afternoon|sup|howdy|heya)(?: stash)?$/;
+const THANKS_RE = /^(?:thanks|thank you|thx|ta|cheers|ta very much|many thanks|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|got it|noted|cheers stash|great thanks|nice one|legend|love it)(?: stash| so much| a lot| very much| mate| a lot stash)?$/;
+const HELP_RE = /^(?:help|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
+const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: please| thanks)?$/;
+const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
+const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
+
+const INCOME_STORY = /\b(got paid|paid me|paying me|pay ?day|salary|wage|wages|received|earned|owes? me|owed me|gave me|sent me|transferred me|refund(?:ed)?|paid back|paying back)\b/;
+const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed)\b/;
+
+/** Likely meanings of a message the rules were not sure about (best first). */
+function weakSignals(t: string, amount: Pence | null): Intent[] {
+  const out: Intent[] = [];
+  const add = (i: Intent) => { if (!out.some((o) => intentKey(o) === intentKey(i))) out.push(i); };
+  if (amount !== null) add({ type: 'log_spend', amount });
+  if (/\b(spend|afford|allow|allowed|today|daily|much|budget)\b/.test(t)) add({ type: 'spend_today' });
+  if (/\b(week|left|doing|status|so far|spent|remaining|track)\b/.test(t)) add({ type: 'week_status' });
+  if (/\b(bill|bills|due|pay|paying|coming|going out|rent|subscription|subscriptions)\b/.test(t)) add({ type: 'upcoming_bills' });
+  if (/\b(goal|goals|save|saving|savings|target)\b/.test(t)) add({ type: 'goals_list' });
+  if (/\b(remind|reminder|reminders|morning)\b/.test(t)) add({ type: 'daily_on' });
+  if (/\b(how|why|work|worked)\b/.test(t)) add({ type: 'explain' });
+  if (/\b(help|what can|menu)\b/.test(t)) add({ type: 'help' });
+  return out;
+}
+
+/** Does this text clearly ask for one of the "other" intents (not an answer to a question)? */
+export function parseRules(raw: string, ctx: RulesContext): Res {
+  const base = normaliseText(raw ?? '');
+  if (!base) return res({ type: 'unknown' }, 0);
+  const hasQ = (raw ?? '').includes('?');
+  const t = stripFiller(base);
+  const amount = amountOf(t);
+  const hasContext = Boolean(ctx.pendingQuestion || ctx.flow);
+
+  // Exact short forms
+  if (/^(?:skip|skip it|skip this|skip that|pass|not sure|dont know|don't know|no idea|no rush|none|not bothered|no date)$/.test(t)) {
+    return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, freeText: 'skip' }, 0.95);
+  }
+  if (PAUSE_RE.test(t)) return res({ type: 'pause' }, 0.97);
+  if (RESUME_RE.test(t)) return res({ type: 'resume' }, 0.97);
+
+  // Daily reminders: needs the word daily/morning plus an on or off word.
+  if (/\b(daily|every morning|each morning|morning (?:text|texts|reminder|reminders|message|messages|nudge|update))\b/.test(t)
+    && !/\b(amount|allowance|budget|spend|limit|figure|number|how much|what)\b/.test(t)) {
+    if (/\b(off|disable|stop|cancel|no more|don'?t|dont|unsubscribe|quit|switch off|turn off|not)\b/.test(t)) return res({ type: 'daily_off' }, 0.95);
+    if (/\b(on|enable|start|yes|switch on|turn on|please|send|want|give)\b/.test(t)) return res({ type: 'daily_on' }, 0.95);
+    return res({ type: 'unknown' }, 0.35, [{ type: 'daily_on' }, { type: 'daily_off' }]);
+  }
+
+  // Numbered replies and yes/no
+  const num = t.match(NUMBER_RE);
+  if (num) return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, optionKey: num[1] }, hasContext ? 0.97 : 0.9);
+  if (NUMBER_WORD_RE.test(t) && hasContext) {
+    return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, optionKey: NUMBER_WORD_KEY[t] }, 0.9);
+  }
+  if (YES_RE.test(t)) return res({ type: 'confirm' }, 0.95);
+  if (NO_RE.test(t)) return res({ type: 'decline' }, 0.95);
+
+  // Small talk, help, explain
+  if (GREETING_RE.test(base)) return res({ type: 'smalltalk' }, 0.9);
+  if (THANKS_RE.test(base) || THANKS_RE.test(t)) return res({ type: 'smalltalk' }, 0.9);
+  if (HELP_RE.test(t)) return res({ type: 'help' }, 0.95);
+  if (/\bwhy\b/.test(t) || /\bhow did you (?:work|get|calculate|come up|figure|know)/.test(t)
+    || /\bhow (?:is|was|'?s) (?:that|it|this) (?:worked|calculated|figured|worked out)/.test(t)
+    || /\bhow do you (?:know|work (?:it|that) out|calculate)/.test(t) || /^(?:explain|explain that|explain please|show (?:me )?(?:the )?(?:maths|math|working|workings))$/.test(t)) {
+    return res({ type: 'explain' }, 0.92);
+  }
+
+  // Putting money into a goal (before goal creation: 'put £20 in holiday')
+  if (amount !== null) {
+    const amt = '(?:£\\s?\\d[\\d,]*(?:\\.\\d{1,2})?\\s*k?|\\d[\\d,]*(?:\\.\\d{1,2})?\\s*(?:k|quid|pounds?|gbp)?)';
+    const put = t.match(new RegExp(`\\b(?:put|add|move|pop|stick|transfer|chuck|throw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
+      ?? t.match(new RegExp(`\\b(?:save|set aside|put aside|stash)\\s+${amt}\\s+(?:into|towards?)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
+      ?? t.match(new RegExp(`^${amt}\\s+(?:in|into|to|towards?)\\s+(?:my\\s+|the\\s+)?(.+?)(?:\\s+(?:goal|pot|fund))?$`));
+    if (put && !hasQ) {
+      const goalName = cleanGoalName(put[1]);
+      return res({ type: 'goal_add_money', ...(goalName ? { goalName } : {}), amount }, 0.9);
+    }
+  }
+
+  // Goals
+  if (/^(?:my )?goals?$|^(?:show|list|see|check|view|what are|how are|how'?s|hows|how is)(?: me)?(?: all)?(?: of)? (?:my )?(?:savings? )?goals?(?: going| doing)?$/.test(t)
+    || /\bhow much (?:have i|did i|i'?ve) (?:saved|put (?:away|aside))\b/.test(t) || /^(?:my )?savings$/.test(t)) {
+    return res({ type: 'goals_list' }, t === 'goal' ? 0.6 : 0.92, t === 'goal' ? [{ type: 'set_goal' }] : undefined);
+  }
+
+  // Questions about today / the week / bills
+  const dayWords = /\b(today|tonight|a day|per day|each day|daily|now)\b/.test(t);
+  if (/\bwhat can i spend\b/.test(t) || /\bhow much (?:can|could|may) i spend\b/.test(t) || /\bhow much (?:do i have|have i got|am i (?:allowed|able) to spend|can i have)\b/.test(t)
+    || /\b(?:today'?s?|daily|my day'?s?|per day|a day) (?:amount|allowance|budget|spend|limit|figure|number)\b/.test(t)
+    || /^(?:today|spend today|what today|my daily|daily amount|daily budget|todays amount|today'?s amount)$/.test(t)
+    || /\bwhat'?s my (?:daily|day)\b/.test(t) || (/^(?:what|how much)\b/.test(t) && /\btoday\b/.test(t) && /\b(spend|have|got|left|allowed|budget|allowance)\b/.test(t))) {
+    if (/\bweek\b/.test(t) && !dayWords) return res({ type: 'week_status' }, 0.85);
+    return res({ type: 'spend_today' }, 0.93);
+  }
+  if (/\bhow(?:'?s| is| am i| are we| was)\b.*\b(?:doing|going|week|looking|tracking)\b/.test(t)
+    || /\bhow much (?:have i|did i|i'?ve|i have) (?:spent|spend|used)\b/.test(t)
+    || /\bhow much\b.*\b(?:left|remaining|spare)\b/.test(t)
+    || /^(?:status|my week|this week|week|my status|summary|balance|my balance|progress|how much left|what'?s left|whats left)$/.test(t)
+    || /\bwhat'?s (?:left|remaining)\b/.test(t) || /\bam i (?:on track|ok|okay|over|under|doing ok|overspending)\b/.test(t) || /\bweek so far\b/.test(t)) {
+    if (/\btoday\b/.test(t) && /\b(left|remaining|spare)\b/.test(t)) return res({ type: 'spend_today' }, 0.85);
+    return res({ type: 'week_status' }, 0.92);
+  }
+  if (amount === null && (/\b(?:bills?|coming out|going out|upcoming|direct debits?|standing orders?)\b/.test(t)
+    || /\bwhat'?s due\b|\bwhat do i (?:owe|have to pay)\b|\b(?:due|payments?) (?:this|next|today|tomorrow)\b|\bwhen (?:is|are) (?:my|the)\b.*\bdue\b/.test(t))) {
+    return res({ type: 'upcoming_bills' }, 0.9);
+  }
+
+  // Starting a goal
+  const questionish = hasQ || QUESTION_START.test(t);
+  if (/^(?:new|start|set|create|add|make)(?: me)?(?: a| another| my)?(?: new)?(?: savings?)? goal$|^(?:i )?(?:want|need|would like|'?d like) (?:to )?(?:set|start|make|create) (?:a )?(?:new )?(?:savings? )?goal$/.test(t)) {
+    return res({ type: 'set_goal' }, 0.92);
+  }
+  if (!questionish && /\b(?:save|saving|savings goal|put aside|set aside|stash away|squirrel away|save up)\b/.test(t) && !INCOME_STORY.test(t)) {
+    const g = parseGoalPhrase(t, ctx.today);
+    const intent: Intent = {
+      type: 'set_goal',
+      ...(g.name ? { name: g.name } : {}),
+      ...(g.target ? { target: g.target } : {}),
+      ...(g.targetDate ? { targetDate: g.targetDate } : {}),
+    };
+    const known = Number(Boolean(g.name)) + Number(Boolean(g.target));
+    return res(intent, known >= 1 ? 0.9 : 0.75);
+  }
+
+  // A bare amount while a question is waiting is most likely the answer to it
+  if (ctx.pendingQuestion && parseBareAmount(t) !== null) {
+    return res({ type: 'answer', questionId: ctx.pendingQuestion.id, freeText: raw.trim() }, 0.75);
+  }
+
+  // Logging a spend
+  if (amount !== null && !questionish) {
+    if (INCOME_STORY.test(t)) return res({ type: 'unknown' }, 0.3, weakSignals(t, amount));
+    const label = labelFrom(t);
+    const labelWords = label ? label.split(' ').length : 0;
+    const intent: Intent = { type: 'log_spend', amount, ...(label ? { label, category: guessCategory(label) as Category } : {}) };
+    if (SPEND_VERB.test(t)) return res(intent, 0.9);
+    if (labelWords >= 1 && labelWords <= 3) return res(intent, 0.85);
+    if (labelWords === 0) {
+      const others = weakSignals(t, amount).filter((i) => i.type !== 'log_spend');
+      const alts: Intent[] = [{ type: 'goal_add_money', amount }, ...others];
+      return res(intent, 0.55, alts.slice(0, 2));
+    }
+    return res({ type: 'unknown' }, 0.4, weakSignals(t, amount));
+  }
+
+  // Free text answering a question or flow
+  const open = questionish && t.split(' ').length >= 2;
+  if (!open && (ctx.pendingQuestion || ctx.flow?.type === 'free_text_answer'
+    || (ctx.flow?.type === 'goal' && ctx.flow.awaiting !== 'confirm'))) {
+    return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, freeText: raw.trim() }, 0.7);
+  }
+
+  const alternatives = weakSignals(t, amount);
+  return res({ type: 'unknown' }, alternatives.length ? 0.3 : 0.15, alternatives);
+}

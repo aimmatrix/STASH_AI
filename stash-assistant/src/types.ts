@@ -1,0 +1,434 @@
+// THE contracts for the Stash Assistant prototype (PLAN.md section 5).
+// Only the orchestrator edits this file. Every other module imports from it.
+// All money is integer pence. Days are 'YYYY-MM-DD' in Europe/London.
+// Times (IsoTime) are UTC ISO strings, e.g. Date#toISOString().
+
+export type Pence = number;
+export type IsoDay = string;   // 'YYYY-MM-DD'
+export type IsoTime = string;  // full ISO timestamp
+
+export type Category = 'Food' | 'Transport' | 'Housing' | 'Bills' | 'Shopping'
+  | 'Entertainment' | 'Health' | 'Subscriptions' | 'Savings' | 'Other';
+
+export type Cadence = 'weekly' | 'fortnightly' | 'four_weekly' | 'monthly'
+  | 'quarterly' | 'termly' | 'yearly' | 'irregular';
+
+export const OCCURRENCES_PER_YEAR: Record<Exclude<Cadence, 'irregular'>, number> = {
+  weekly: 52, fortnightly: 26, four_weekly: 13, monthly: 12, quarterly: 4, termly: 3, yearly: 1,
+};
+
+export type TxnType = 'card' | 'direct_debit' | 'standing_order' | 'faster_payment'
+  | 'bacs' | 'transfer_own' | 'refund' | 'atm' | 'cash_manual';
+
+export interface Txn {
+  id: string;
+  date: IsoDay;
+  amount: Pence;            // + money in, - money out
+  description: string;      // raw bank text, e.g. 'TFL TRAVEL CH 4821'
+  counterparty?: string;    // cleaned name if the bank gives one
+  type: TxnType;
+  category?: Category;      // set by engine/categorise
+}
+
+export type ItemStatus = 'confirmed' | 'assumed' | 'needs_answer' | 'excluded';
+
+export interface IncomeStream {
+  id: string;
+  key: string;              // normalised payer key
+  label: string;            // 'Salary from ACME LTD'
+  kind: 'salary' | 'wages' | 'allowance' | 'benefit' | 'student_loan' | 'gig' | 'person' | 'other';
+  cadence: Cadence;
+  pattern: 'fixed' | 'variable' | 'irregular';
+  typicalAmount: Pence;     // median per payment
+  weeklyEstimate: Pence;    // conservative weekly figure (section 8.1)
+  dayOfMonth?: number;
+  nextExpected?: IsoDay;
+  txnIds: string[];
+  confidence: number;
+  status: ItemStatus;
+  counted: boolean;         // true only when status is confirmed or assumed
+  reasons: string[];
+}
+
+export interface Obligation {
+  id: string;
+  key: string;
+  label: string;            // 'Apple Music'
+  kind: 'housing' | 'bill' | 'subscription' | 'debt' | 'savings' | 'other';
+  category: Category;
+  cadence: Cadence;
+  amount: Pence;            // per payment (positive)
+  weeklyEquivalent: Pence;
+  dayOfMonth?: number;
+  nextDue?: IsoDay;
+  txnIds: string[];
+  confidence: number;
+  status: ItemStatus;
+  counted: boolean;         // uncertain bill-like items ARE counted (conservative)
+  reasons: string[];
+}
+
+export interface CategorySpend {
+  category: Category;
+  weeklyAverage: Pence;
+  share: number;            // 0..1 of discretionary spend
+  topMerchants: { label: string; weeklyAverage: Pence }[];
+}
+
+export type QuestionKind = 'p2p_in' | 'p2p_out' | 'amount_changed' | 'maybe_refund'
+  | 'variable_income' | 'few_sightings' | 'missing_payment' | 'duplicate_sub'
+  | 'unknown_merchant' | 'large_one_off';
+
+export type AnswerEffect =
+  | { type: 'set_income_status'; streamId: string; status: ItemStatus; counted: boolean }
+  | { type: 'set_income_weekly'; streamId: string; weeklyEstimate: Pence }
+  | { type: 'set_obligation_status'; obligationId: string; status: ItemStatus; counted: boolean }
+  | { type: 'recategorise'; key: string; category: Category }
+  | { type: 'mark_one_off'; txnIds: string[] }
+  | { type: 'ask_free_text' }
+  | { type: 'none' };
+
+export interface Question {
+  id: string;
+  kind: QuestionKind;
+  subjectId: string;        // stream / obligation / merchant key
+  prompt: string;           // plain words, ends with '?'
+  options: { key: string; label: string; effect: AnswerEffect }[]; // keys '1'..'4'
+  allowFreeText: boolean;
+  impactWeekly: Pence;      // how far the answer could move the weekly budget
+  status: 'queued' | 'asked' | 'answered' | 'skipped';
+  askedAt?: IsoTime;
+  answeredAt?: IsoTime;
+  answer?: string;
+}
+
+export interface Analysis {
+  asOf: IsoDay;
+  historyDays: number;
+  txns: Txn[];              // categorised
+  incomes: IncomeStream[];
+  obligations: Obligation[];
+  spending: CategorySpend[]; // discretionary only, sorted desc
+  questions: Question[];    // sorted by priority
+  rules: AnswerRule[];      // learned from answers, re-applied on every analyse()
+}
+
+export interface AnswerRule {
+  key: string;              // counterparty/merchant key
+  meaning: 'income' | 'payback' | 'gift' | 'rent' | 'bill' | 'savings' | 'one_off' | 'ignore' | 'category';
+  category?: Category;
+  weeklyEstimate?: Pence;
+  direction?: 'in' | 'out'; // [orchestrator addition] money in or out: an answer about J SMITH's credits never touches payments TO J SMITH
+  txnIds?: string[];        // [orchestrator addition] the exact txns a 'one_off' answer was about (not every purchase at that shop)
+}
+
+export interface Goal {
+  id: string;
+  name: string;             // 'Holiday'
+  target: Pence;
+  saved: Pence;
+  targetDate?: IsoDay;
+  weeklyContribution: Pence;
+  status: 'pending_confirm' | 'active' | 'paused' | 'done';
+  createdAt: IsoTime;
+}
+
+export interface WeekPlan {
+  weekStart: IsoDay;        // Monday
+  weekEnd: IsoDay;          // Sunday
+  incomeWeekly: Pence;
+  obligationsWeekly: Pence;
+  goalsWeekly: Pence;
+  buffer: Pence;
+  budget: Pence;            // what they can spend this week (full week)
+  available: Pence;         // budget, prorated if they joined mid-week
+  prorated: boolean;
+  countFrom: IsoDay;        // [orchestrator addition] first day whose spending counts: weekStart, or the join day when prorated
+  notCounted: { label: string; amount: Pence; why: string }[];
+  billsThisWeek: { label: string; amount: Pence; due: IsoDay }[];
+  tight: boolean;           // budget < 60% of their usual discretionary week
+  shortfall: boolean;       // obligations + goals exceed income
+}
+
+export interface DayState {
+  date: IsoDay;
+  spentBeforeToday: Pence;  // this week, discretionary
+  spentToday: Pence;
+  allowanceToday: Pence;    // set at start of day, not moved by today's spending
+  remainingWeek: Pence;     // can go negative
+  daysLeftIncludingToday: number;
+  overToday: boolean;
+  overWeek: boolean;
+}
+
+export interface Profile {
+  userId: string;
+  name: string;
+  phone: string;            // E.164
+  personaId: string;
+  tz: 'Europe/London';
+  dailyReminders: boolean;  // default false
+  paused: boolean;          // STOP/PAUSE
+  consentAt: IsoTime;
+  joinedAt: IsoTime;
+}
+
+export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_reminder'
+  | 'over_alert' | 'eod_rebalance' | 'weekly_review' | 'goal_confirm' | 'goal_update'
+  | 'bill_heads_up' | 'income_landed' | 'reply' | 'system';
+
+export interface OutboundMessage {
+  id: string; userId: string; kind: OutboundKind; text: string;
+  at: IsoTime;              // virtual clock time
+  delivery?: { channel: 'whatsapp' | 'simulator'; ok: boolean; providerId?: string; error?: string };
+}
+
+export interface InboundMessage {
+  id: string; userId: string; text: string; at: IsoTime; channel: 'whatsapp' | 'simulator';
+}
+
+export type Intent =
+  | { type: 'answer'; questionId?: string; optionKey?: string; freeText?: string }
+  | { type: 'spend_today' } | { type: 'week_status' } | { type: 'upcoming_bills' }
+  | { type: 'log_spend'; amount: Pence; label?: string; category?: Category }
+  | { type: 'set_goal'; name?: string; target?: Pence; targetDate?: IsoDay }
+  | { type: 'confirm' } | { type: 'decline' }
+  | { type: 'goals_list' } | { type: 'goal_add_money'; goalName?: string; amount: Pence }
+  | { type: 'daily_on' } | { type: 'daily_off' } | { type: 'pause' } | { type: 'resume' }
+  | { type: 'explain' } | { type: 'help' } | { type: 'smalltalk' } | { type: 'unknown' };
+
+export interface IntentResult { intent: Intent; confidence: number; source: 'rules' | 'llm' }
+
+export interface Clock { now(): Date; set(iso: IsoTime): void; advanceMinutes(n: number): void }
+export interface Transport { send(msg: OutboundMessage, to: Profile): Promise<OutboundMessage['delivery']> }
+export interface LlmClient {
+  classify(text: string, ctx: ChatContext): Promise<IntentResult | null>;
+  reply(text: string, ctx: ChatContext): Promise<string | null>; // free-form answers, guarded
+}
+
+export interface ChatContext {
+  profile: Profile;
+  week: WeekPlan;
+  day: DayState;
+  goals: Goal[];
+  pendingQuestion?: Question;
+  allowedNumbers: string[]; // every formatted figure the reply may mention
+  recent: { from: 'user' | 'stash'; text: string }[]; // last 8 turns
+}
+
+// ===========================================================================
+// Orchestrator additions: cross-module contracts so parallel work packages
+// agree. Not in PLAN.md section 5; same rule applies (orchestrator edits only).
+// ===========================================================================
+
+/** Weekly review data (engine/week.ts -> copy weeklyReview). */
+export interface WeekReview {
+  weekStart: IsoDay;
+  weekEnd: IsoDay;
+  budget: Pence;            // the week's available amount
+  spent: Pence;             // discretionary spend counted this week
+  left: Pence;              // budget - spent (negative when over)
+  underBudget: boolean;     // spent <= budget
+  streak: number;           // consecutive weeks under budget including this one (0 when over)
+  topCategory?: { category: Category; spent: Pence; usual: Pence; diff: Pence }; // diff = spent - usual
+  next: WeekPlan;           // next week's plan
+  billsNextWeek: { label: string; amount: Pence; due: IsoDay }[];
+  goalProgress: { goalId: string; name: string; saved: Pence; target: Pence }[];
+  leftoverOffer?: { amount: Pence; goalId: string; goalName: string }; // only when under budget and an active goal exists
+}
+
+/** A goal worked out but not yet confirmed (engine/goals.ts -> copy goalConfirm). */
+export interface GoalProposal {
+  name: string;
+  target: Pence;
+  saved: Pence;
+  targetDate?: IsoDay;
+  weeklyContribution: Pence;
+  weeks: number;            // weeks until the target date, or until done at the suggested rate
+  suggested: boolean;       // true when no date was given and we suggested 10% of the budget
+  budgetBefore: Pence;      // this week's full budget now
+  budgetAfter: Pence;       // full budget with this goal added
+  tooTight: boolean;        // budgetAfter < 50% of the usual discretionary week
+  laterDate?: IsoDay;       // when tooTight: a date that keeps budgetAfter >= 50% of usual
+  laterWeekly?: Pence;      // weekly amount for laterDate
+}
+
+/** Canonical numbered options per question kind (engine/questions.ts must use these keys). */
+export const QUESTION_OPTION_KEYS: Record<QuestionKind, { key: string; meaning: string }[]> = {
+  p2p_in:          [{ key: '1', meaning: 'income' }, { key: '2', meaning: 'payback' }, { key: '3', meaning: 'something_else' }],
+  p2p_out:         [{ key: '1', meaning: 'rent_or_bills' }, { key: '2', meaning: 'payback' }, { key: '3', meaning: 'savings' }, { key: '4', meaning: 'something_else' }],
+  amount_changed:  [{ key: '1', meaning: 'price_went_up' }, { key: '2', meaning: 'something_else' }],
+  maybe_refund:    [{ key: '1', meaning: 'refund' }, { key: '2', meaning: 'income' }],
+  variable_income: [{ key: '1', meaning: 'accept_estimate' }, { key: '2', meaning: 'different_amount' }],
+  few_sightings:   [{ key: '1', meaning: 'regular' }, { key: '2', meaning: 'one_off' }],
+  missing_payment: [{ key: '1', meaning: 'cancelled' }, { key: '2', meaning: 'still_going' }],
+  duplicate_sub:   [{ key: '1', meaning: 'keep_both' }, { key: '2', meaning: 'cancelling_one' }],
+  unknown_merchant:[{ key: '1', meaning: 'Food' }, { key: '2', meaning: 'Shopping' }, { key: '3', meaning: 'Bills' }, { key: '4', meaning: 'Other' }],
+  large_one_off:   [{ key: '1', meaning: 'one_off' }, { key: '2', meaning: 'regular' }],
+};
+
+export type PersonaId = 'sam' | 'priya' | 'jay' | 'alex';
+
+/** What the analysis of a persona must find (fixtures -> tests, scenarios). */
+export interface PersonaExpected {
+  incomes: { keyIncludes: string; cadence: Cadence; pattern: IncomeStream['pattern']; kind: IncomeStream['kind']; counted: boolean }[];
+  obligations: { keyIncludes: string; cadence: Cadence; kind: Obligation['kind']; amount: Pence }[];
+  questionKinds: QuestionKind[];          // the exact set of kinds analyse() must raise
+  answers: { kind: QuestionKind; subjectIncludes: string; optionKey: string; note: string }[]; // "Answer questions for me"
+  welcome?: { incomeWeekly: Pence; obligationsWeekly: Pence; budget: Pence }; // when fixed by PLAN.md (Sam)
+}
+
+export interface Persona {
+  id: PersonaId;
+  name: string;              // first name, e.g. 'Sam'
+  age: number;
+  blurb: string;             // one line for the persona picker, e.g. 'Salaried, pays rent'
+  seed: number;
+  /** 12 months of history: every txn dated from endDay minus 365 days up to and including endDay - 1. Deterministic. */
+  history(endDay: IsoDay): Txn[];
+  /** Typical everyday card spends for scenarios (Normal day, Go over today). Amount is negative pence. */
+  everyday: { description: string; category: Category; amount: Pence }[];
+  expected: PersonaExpected;
+}
+
+/** Multi-turn conversation state kept per user (brain). */
+export type FlowState =
+  | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal }
+  | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number }
+  | { type: 'leftover'; amount: Pence; goalId: string }
+  | { type: 'free_text_answer'; questionId: string; attempts: number };
+
+export interface UserFlags {
+  sendToWhatsApp: boolean;        // control panel toggle; WhatsApp still needs the allow-list
+  lastInboundAt?: IsoTime;        // for the 24h WhatsApp session window
+  onboardingQuestionsAsked: number; // up to 3 sent during onboarding, one per answer
+  overAlertDay?: IsoDay;          // day an over_alert was sent (once per day)
+  overWeekAlertWeek?: IsoDay;     // weekStart for which the over-the-week alert was sent
+  heldOverAlert?: boolean;        // over_alert raised in quiet hours, merged into the 08:00 message
+  lastProactiveDay?: IsoDay;      // day a proactive message (not over_alert) was sent
+  lastQueuedQuestionDay?: IsoDay; // day a queued question piggybacked
+  eodSentDay?: IsoDay;
+  reminderSentDay?: IsoDay;
+  reviewSentWeek?: IsoDay;        // weekStart of the reviewed week
+  headsUpSent: string[];          // `${obligationId}:${due}`
+  streak: number;                 // weeks in a row under budget
+  pausedNoticeSent?: boolean;     // "I'm paused" sent once while paused
+}
+
+/** Everything the store keeps for one user. */
+export interface UserState {
+  profile: Profile;
+  txns: Txn[];                    // bank feed (persona history + injected) and cash logs
+  rules: AnswerRule[];
+  questions: Question[];          // persisted question state, merged into each analyse()
+  goals: Goal[];
+  plan?: WeekPlan;                // this week's plan, fixed at the start of the week
+  analysis?: Analysis;            // last analyse() result (cache for the panel)
+  outbox: OutboundMessage[];
+  inbox: InboundMessage[];
+  flow?: FlowState;
+  flags: UserFlags;
+  guardLog: { at: IsoTime; reply: string; reason: string }[];
+}
+
+export interface StoreMeta { clockIso?: IsoTime }
+
+export type StoreEvent =
+  | { type: 'message'; userId: string; message: OutboundMessage }
+  | { type: 'inbound'; userId: string; message: InboundMessage }
+  | { type: 'state'; userId: string }
+  | { type: 'clock'; at: IsoTime }
+  | { type: 'reset'; userId?: string };
+
+export interface Store {
+  get(userId: string): UserState | undefined;
+  require(userId: string): UserState;           // throws when missing
+  put(state: UserState): void;                  // saves and emits { type: 'state' }
+  list(): UserState[];
+  findByPhone(phone: string): UserState | undefined;
+  remove(userId: string): void;
+  clear(): void;
+  getMeta(): StoreMeta;
+  setMeta(patch: Partial<StoreMeta>): void;
+  emit(event: StoreEvent): void;
+  onChange(cb: (event: StoreEvent) => void): () => void; // returns unsubscribe
+}
+
+/** Sends one message: stamps it with the virtual time, appends to the outbox, mirrors to the simulator, and to WhatsApp when allowed. */
+export type SendFn = (userId: string, kind: OutboundKind, text: string) => Promise<OutboundMessage>;
+
+/** Everything brain/scheduler/server code needs, injected (tests use fakes). */
+export interface Deps {
+  store: Store;
+  clock: Clock;
+  llm: LlmClient | null;
+  send: SendFn;
+  log?: (line: string) => void;  // e.g. appends to out/guard.log
+}
+
+/** Current numbers for a user at a moment (brain/context.ts snapshot()). */
+export interface Snapshot {
+  today: IsoDay;
+  analysis: Analysis;
+  plan: WeekPlan;
+  day: DayState;
+  usualWeek: Pence;               // usual discretionary spend per week
+}
+
+/** Control-panel scenarios (PLAN.md 10.3). scheduler/scenarios.ts implements each id. */
+export const SCENARIOS = [
+  { id: 'welcome', label: 'Welcome', hint: 'Fresh onboarding: analyse, welcome, first question' },
+  { id: 'answer_for_me', label: 'Answer questions for me', hint: 'Sends the expected answer to the pending question' },
+  { id: 'normal_day', label: 'Normal day', hint: '2-3 typical spends under today\'s amount, then 20:30' },
+  { id: 'go_over_today', label: 'Go over today', hint: 'A spend that takes today over' },
+  { id: 'blow_the_week', label: 'Blow the week', hint: 'Spends past the weekly budget' },
+  { id: 'end_of_day', label: 'End of day', hint: 'Jump to 20:30 today' },
+  { id: 'morning', label: 'Morning', hint: 'Jump to 08:30 tomorrow' },
+  { id: 'daily_on', label: 'Daily reminders on', hint: 'Texts "daily on"' },
+  { id: 'daily_off', label: 'Daily reminders off', hint: 'Texts "daily off"' },
+  { id: 'under_budget_week', label: 'Under-budget week', hint: 'Light spending, then Sunday 18:00' },
+  { id: 'over_budget_week', label: 'Over-budget week', hint: 'Heavy spending, then Sunday 18:00' },
+  { id: 'end_of_week', label: 'End of week', hint: 'Jump to Sunday 18:00' },
+  { id: 'payday', label: 'Payday', hint: 'The next expected pay lands' },
+  { id: 'pay_lower', label: 'Pay lower than usual', hint: 'Variable pay lands 40% low' },
+  { id: 'bill_coming_up', label: 'Bill coming up', hint: 'Two days before the biggest bill' },
+  { id: 'new_subscription', label: 'New subscription', hint: 'A new recurring charge (2nd sighting)' },
+  { id: 'price_rise', label: 'Price rise', hint: 'A subscription goes up 20%' },
+  { id: 'mystery_money', label: 'Mystery money', hint: 'An unknown payment from a person' },
+  { id: 'set_goal', label: 'Set a goal', hint: 'Texts "I want to save £400 for a holiday by March"' },
+  { id: 'log_cash', label: 'Log cash', hint: 'Texts "spent £8 cash on a haircut"' },
+  { id: 'ask_question', label: 'Ask a question', hint: 'Texts "can I afford a £60 jacket this week?"' },
+  { id: 'pause', label: 'Pause', hint: 'Texts STOP' },
+  { id: 'resume', label: 'Resume', hint: 'Texts RESUME' },
+  { id: 'plus_day', label: '+1 day', hint: 'Advance the clock a day, firing what is due' },
+  { id: 'plus_week', label: '+1 week', hint: 'Advance the clock a week, firing what is due' },
+  { id: 'reset', label: 'Reset', hint: 'Wipe this user' },
+] as const;
+export type ScenarioId = (typeof SCENARIOS)[number]['id'];
+
+/** What the control panel's "Under the hood" column shows (GET /api/users/:id/state). */
+export interface UserView {
+  profile: Profile;
+  flags: UserFlags;
+  now: IsoTime;
+  today: IsoDay;
+  plan: WeekPlan;
+  day: DayState;
+  tomorrow: { amount: Pence; days: number } | null;
+  usualWeek: Pence;
+  incomes: IncomeStream[];
+  obligations: Obligation[];
+  spending: CategorySpend[];
+  questions: Question[];
+  goals: Goal[];
+  rules: AnswerRule[];
+  guardLog: UserState['guardLog'];
+  flow?: FlowState;
+  whatsapp: { configured: boolean; allowed: boolean; enabled: boolean; sessionOpen: boolean; lastInboundAt?: IsoTime };
+}
+
+/** One line of the chat thread (GET /api/users/:id/thread and SSE). */
+export interface ThreadItem {
+  id: string; from: 'user' | 'stash'; text: string; at: IsoTime;
+  kind?: OutboundKind; channel?: InboundMessage['channel']; delivery?: OutboundMessage['delivery'];
+}
