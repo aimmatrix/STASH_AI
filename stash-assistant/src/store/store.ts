@@ -1,0 +1,103 @@
+// JSON-file store with an in-memory cache. One file (data/state.json) holds
+// every user plus store meta (the virtual clock). Writes are synchronous and
+// atomic (tmp file + rename): this is a single-process prototype.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { Profile, Store, StoreEvent, StoreMeta, Txn, UserState } from '../types';
+
+interface FileShape { version: 1; meta: StoreMeta; users: Record<string, UserState> }
+
+export interface StoreOptions {
+  /** Path to the JSON file. null or undefined keeps everything in memory (tests). */
+  file?: string | null;
+}
+
+export function createStore(opts: StoreOptions = {}): Store {
+  const file = opts.file ?? null;
+  let meta: StoreMeta = {};
+  const users = new Map<string, UserState>();
+  const listeners = new Set<(e: StoreEvent) => void>();
+
+  if (file && existsSync(file)) {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as FileShape;
+    meta = parsed.meta ?? {};
+    for (const [id, u] of Object.entries(parsed.users ?? {})) users.set(id, u);
+  }
+
+  function persist() {
+    if (!file) return;
+    mkdirSync(dirname(file), { recursive: true });
+    const body: FileShape = { version: 1, meta, users: Object.fromEntries(users) };
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(body));
+    renameSync(tmp, file);
+  }
+
+  function emit(e: StoreEvent) {
+    for (const cb of listeners) {
+      try { cb(e); } catch { /* a bad listener never breaks a write */ }
+    }
+  }
+
+  return {
+    get: (id) => users.get(id),
+    require(id) {
+      const u = users.get(id);
+      if (!u) throw new Error(`Unknown user ${id}`);
+      return u;
+    },
+    put(state) {
+      users.set(state.profile.userId, state);
+      persist();
+      emit({ type: 'state', userId: state.profile.userId });
+    },
+    list: () => [...users.values()],
+    findByPhone(phone) {
+      const want = normalisePhone(phone);
+      return [...users.values()].find((u) => normalisePhone(u.profile.phone) === want);
+    },
+    remove(id) {
+      users.delete(id);
+      persist();
+      emit({ type: 'reset', userId: id });
+    },
+    clear() {
+      users.clear();
+      persist();
+      emit({ type: 'reset' });
+    },
+    getMeta: () => ({ ...meta }),
+    setMeta(patch) {
+      meta = { ...meta, ...patch };
+      persist();
+    },
+    emit,
+    onChange(cb) {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+  };
+}
+
+/** '+44 7700 900123' / 'whatsapp:+447700900123' -> '+447700900123'. */
+export function normalisePhone(phone: string): string {
+  const s = phone.replace(/^whatsapp:/i, '').replace(/[\s()-]/g, '');
+  if (s.startsWith('00')) return `+${s.slice(2)}`;
+  if (s.startsWith('07') && s.length === 11) return `+44${s.slice(1)}`;
+  return s;
+}
+
+/** A fresh user record with default flags. */
+export function newUserState(profile: Profile, txns: Txn[]): UserState {
+  return {
+    profile,
+    txns,
+    rules: [],
+    questions: [],
+    goals: [],
+    outbox: [],
+    inbox: [],
+    flags: { sendToWhatsApp: false, onboardingQuestionsAsked: 0, headsUpSent: [], streak: 0 },
+    guardLog: [],
+  };
+}
