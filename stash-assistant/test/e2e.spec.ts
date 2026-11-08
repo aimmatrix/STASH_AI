@@ -170,7 +170,7 @@ describe('through the HTTP API (the handlers server/index.ts wires up)', () => {
       const res = await app.inject({ method: 'POST', url: '/api/scenario', payload: { userId, scenario: id } });
       if (res.statusCode === 200) {
         worked++;
-        expect(res.json()).toEqual({ ok: true });
+        expect(res.json()).toMatchObject({ ok: true });
       } else {
         expect(res.statusCode, id).toBe(400);
         expect(res.json().error, id).toMatch(/^[A-Z].*[.]$/);

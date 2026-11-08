@@ -53,7 +53,9 @@ export async function afterNewTxns(
   if (!silent && opts.source !== 'cash' && txns.some((t) => t.amount < 0) && after.day.overToday) {
     const firstToday = flags.overAlertDay !== today;
     const weekFlipped = after.day.overWeek && !before.day.overWeek && flags.overWeekAlertWeek !== after.plan.weekStart;
-    if (firstToday || weekFlipped) {
+    // Once they've been told the week is over, more alerts that week only nag: stay quiet till Sunday's review.
+    const weekAlreadyOver = before.day.overWeek && flags.overWeekAlertWeek === after.plan.weekStart;
+    if ((firstToday && !weekAlreadyOver) || weekFlipped) {
       if (quiet) {
         flags.heldOverAlert = true; // the scheduler folds it into the 08:00 message
       } else {

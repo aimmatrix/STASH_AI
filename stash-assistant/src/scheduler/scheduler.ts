@@ -245,7 +245,10 @@ function foldHeadsUps(c: Ctx, kind: OutboundKind, text: string, list: HeadsUp[])
 /** Will the 20:30 message go out today? (Used at 18:00 to decide whether heads-ups ride on it.) */
 function eodExpected(c: Ctx, snap: Snapshot): boolean {
   if (weekdayOf(c.day) === 7 || c.state.flags.eodSentDay === c.day) return false;
-  return snap.day.overToday || c.state.profile.dailyReminders;
+  if (c.state.profile.dailyReminders) return true;
+  // Already told the week is over: an evening 'you went over' each day would only nag.
+  if (snap.day.overWeek && c.state.flags.overWeekAlertWeek === snap.plan.weekStart) return false;
+  return snap.day.overToday;
 }
 
 // ---------------------------------------------------------------------------

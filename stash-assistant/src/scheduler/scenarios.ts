@@ -88,7 +88,26 @@ async function say(deps: Deps, userId: string, text: string): Promise<void> {
 // Scenarios
 // ---------------------------------------------------------------------------
 
-export async function runScenario(deps: Deps, userId: string, id: ScenarioId): Promise<void> {
+/**
+ * Runs a scenario. Returns a one-line note for the panel when the world changed but
+ * Stash rightly said nothing yet (e.g. a new question waits behind one already asked).
+ */
+export async function runScenario(deps: Deps, userId: string, id: ScenarioId): Promise<string | void> {
+  if (id === 'new_subscription' || id === 'price_rise' || id === 'mystery_money') {
+    const sentBefore = deps.store.get(userId)?.outbox.length ?? 0;
+    await runScenarioInner(deps, userId, id);
+    const after = deps.store.get(userId);
+    if (after && after.outbox.length === sentBefore) {
+      if (after.questions.some((q) => q.status === 'asked')) return 'Added. Stash will ask about it once the question it already asked is answered (or after a day).';
+      if (after.profile.paused) return 'Added. Stash is paused, so it stays quiet.';
+      return 'Added. Stash will ask about it with its next message (one question a day, never in quiet hours).';
+    }
+    return;
+  }
+  return runScenarioInner(deps, userId, id);
+}
+
+async function runScenarioInner(deps: Deps, userId: string, id: ScenarioId): Promise<void> {
   switch (id) {
     case 'reset':
       deps.store.remove(userId);

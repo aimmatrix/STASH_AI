@@ -474,7 +474,8 @@ async function runScenario(id) {
       await api('POST', '/api/reset', { userId });
       wiped = true;
     } else {
-      await api('POST', '/api/scenario', { userId, scenario: id });
+      const res = await api('POST', '/api/scenario', { userId, scenario: id });
+      if (res && res.note) setLine(els.scenarioError, res.note);
     }
   } catch (err) {
     setLine(els.scenarioError, err.message);

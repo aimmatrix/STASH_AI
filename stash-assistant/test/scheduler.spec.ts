@@ -465,12 +465,24 @@ describe('20:30 end-of-day rebalance', () => {
     expect(w.ofKind('eod_rebalance')).toHaveLength(0);
   });
 
-  it('says it plainly when they are past the week', async () => {
+  it('after the over-the-week alert, no extra evening message (unless they asked for daily texts)', async () => {
     const w = await world();
     await advanceTo(w.deps, at('2026-11-10', '12:00'), NO_FEED);
     await afterNewTxns(w.deps, w.userId, [spend('huge', '2026-11-10', 30000)], { source: 'bank' });
+    await advanceTo(w.deps, at('2026-11-12', '21:00'), NO_FEED);
+    await afterNewTxns(w.deps, w.userId, [spend('more', '2026-11-12', 2000)], { source: 'bank' });
+    await advanceTo(w.deps, at('2026-11-13', '21:00'), NO_FEED);
+    expect(w.ofKind('over_alert')).toHaveLength(1);
+    expect(w.ofKind('eod_rebalance')).toHaveLength(0);
+  });
+
+  it('says it plainly when they are past the week (daily texts on)', async () => {
+    const w = await world();
+    await w.say('daily on');
+    await advanceTo(w.deps, at('2026-11-10', '12:00'), NO_FEED);
+    await afterNewTxns(w.deps, w.userId, [spend('huge', '2026-11-10', 30000)], { source: 'bank' });
     await advanceTo(w.deps, at('2026-11-10', '21:00'), NO_FEED);
-    expect(w.ofKind('eod_rebalance')[0].text).toMatch(/You're \*£\d+\* past this week's amount\. Next week starts fresh on Monday\./);
+    expect(w.ofKind('eod_rebalance').at(-1)!.text).toMatch(/You're \*£\d+\* past this week's amount\. Next week starts fresh on Monday\./);
   });
 
   it('a paused user gets nothing', async () => {

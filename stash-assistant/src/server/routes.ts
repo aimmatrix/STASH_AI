@@ -18,7 +18,7 @@ export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean }): Promise<{ userId: string }>;
   inbound(i: { userId?: string; phone?: string; text: string; channel: 'whatsapp' | 'simulator' }): Promise<void>;
   view(userId: string): UserView;
-  scenario(userId: string, id: ScenarioId): Promise<void>;
+  scenario(userId: string, id: ScenarioId): Promise<string | void>; // optional one-line note for the panel
   setClock(iso: IsoTime): Promise<void>;
   advanceClock(minutes: number): Promise<void>;
   reset(userId?: string): Promise<void>;
@@ -210,8 +210,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   app.post('/api/scenario', async (req) => {
     const b = parse(scenarioBody, req.body);
     userOr404(b.userId);
-    await run(() => handlers.scenario(b.userId, b.scenario));
-    return { ok: true };
+    const note = await run(() => handlers.scenario(b.userId, b.scenario));
+    return note ? { ok: true, note } : { ok: true };
   });
 
   app.get('/api/clock', async () => clockState());

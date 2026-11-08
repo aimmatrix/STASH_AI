@@ -538,3 +538,13 @@ describe('scenarios do not fake anything', () => {
     expect(w.simTxns().every((t) => /^[A-Z0-9 .*\/]+$/.test(t.description))).toBe(true);
   });
 });
+
+describe('a scenario that rightly stays quiet says why on the panel', () => {
+  it('mystery money while a question is pending returns a note, and no message', async () => {
+    const w = await world({ settle: false });
+    const before = w.state().outbox.length;
+    const note = await runScenario(w.deps, w.userId, 'mystery_money');
+    expect(w.state().outbox.length).toBe(before);
+    expect(note).toMatch(/once the question it already asked is answered/);
+  });
+});
