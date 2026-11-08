@@ -10,6 +10,8 @@ interface FileShape { version: 1; meta: StoreMeta; users: Record<string, UserSta
 export interface StoreOptions {
   /** Path to the JSON file. null or undefined keeps everything in memory (tests). */
   file?: string | null;
+  /** Called with a plain sentence when something unexpected happens (e.g. a corrupt file was set aside). */
+  onWarn?: (message: string) => void;
 }
 
 export function createStore(opts: StoreOptions = {}): Store {
@@ -19,9 +21,19 @@ export function createStore(opts: StoreOptions = {}): Store {
   const listeners = new Set<(e: StoreEvent) => void>();
 
   if (file && existsSync(file)) {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as FileShape;
-    meta = parsed.meta ?? {};
-    for (const [id, u] of Object.entries(parsed.users ?? {})) users.set(id, u);
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as FileShape;
+      meta = parsed.meta ?? {};
+      for (const [id, u] of Object.entries(parsed.users ?? {})) users.set(id, u);
+    } catch {
+      // A half-written or hand-edited file must not stop the server booting:
+      // keep it beside the original for inspection and start empty.
+      meta = {};
+      users.clear();
+      const aside = `${file}.corrupt`;
+      try { renameSync(file, aside); } catch { /* best effort */ }
+      opts.onWarn?.(`The saved state could not be read, so it was moved to ${aside} and Stash started empty.`);
+    }
   }
 
   function persist() {
