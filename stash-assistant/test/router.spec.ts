@@ -90,7 +90,7 @@ describe('answering questions', () => {
     expect(out[0].text).toMatch(/Your week is now \*£\d+\*, up £\d+/);
     expect(out[1].text).toContain('(2 of 2)');
     expect(out[1].text).toContain('Netflix');
-    expect(state.rules).toContainEqual({ key: 'J SMITH', meaning: 'income' });
+    expect(state.rules).toContainEqual(expect.objectContaining({ key: 'J SMITH', meaning: 'income' }));
     expect(state.plan!.budget).toBeGreaterThan(23000);
     expect(out[0].text).toContain(`£${Math.round(state.plan!.available / 100)}`);
     expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('answered');
@@ -117,7 +117,7 @@ describe('answering questions', () => {
     const { say, state } = await setup();
     const out = await say("it's my mum paying me back");
     expect(out[0].kind).toBe('answer_ack');
-    expect(state.rules).toContainEqual({ key: 'J SMITH', meaning: 'payback' });
+    expect(state.rules).toContainEqual(expect.objectContaining({ key: 'J SMITH', meaning: 'payback' }));
   });
 
   it('yes and no answer yes/no questions', async () => {
@@ -190,7 +190,7 @@ describe('answering questions', () => {
     expect(state.flow).toMatchObject({ type: 'free_text_answer', attempts: 0 });
     const done = await say('150');
     expect(done[0].kind).toBe('answer_ack');
-    expect(state.rules).toContainEqual({ key: expect.stringMatching(/BEAN/i), meaning: 'income', weeklyEstimate: 15000 });
+    expect(state.rules).toContainEqual(expect.objectContaining({ key: expect.stringMatching(/BEAN/i), meaning: 'income', weeklyEstimate: 15000 }));
     expect(state.flow).toBeUndefined();
     expect(done[0].text).toContain('£150 a week');
   });

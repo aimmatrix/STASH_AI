@@ -29,7 +29,7 @@ function ruleFor(key: string, rules: AnswerRule[]): AnswerRule | undefined {
   const slug = slugKey(key);
   let found: AnswerRule | undefined;
   for (const r of rules) {
-    if (slugKey(r.key) !== slug) continue;
+    if (slugKey(r.key) !== slug || r.direction === 'in') continue;
     if (KEEP_RULES.has(r.meaning) || AWAY_RULES.has(r.meaning)) found = r;
   }
   return found;

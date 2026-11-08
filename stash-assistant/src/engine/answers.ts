@@ -215,11 +215,14 @@ export function applyAnswer(i: {
   };
 }
 
+const IN_KINDS = new Set<QuestionKind>(['p2p_in', 'maybe_refund', 'variable_income']);
+
 function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | null): Outcome {
   const key = q.subjectId;
-  const rule = (m: AnswerRule['meaning'], extra: Partial<AnswerRule> = {}, k = key): AnswerRule => ({ key: k, meaning: m, ...extra });
   const obligation = a.obligations.find((o) => o.key === key);
   const income = a.incomes.find((s) => s.key === key);
+  const direction: 'in' | 'out' = IN_KINDS.has(q.kind) || (q.kind === 'few_sightings' && income && !obligation) ? 'in' : 'out';
+  const rule = (m: AnswerRule['meaning'], extra: Partial<AnswerRule> = {}, k = key): AnswerRule => ({ key: k, meaning: m, direction, ...extra });
   const name = obligation?.label ?? income?.label ?? key;
 
   switch (q.kind) {
@@ -266,7 +269,7 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
           ? { rules: [rule('income')], note: `I'll treat ${key} as regular income.` }
           : { rules: [rule('bill')], note: `I'll treat ${name} as a regular payment and set it aside.` };
       }
-      return { rules: [rule('one_off')], note: `I'll treat ${name} as a one-off and leave it out.` };
+      return { rules: [rule('one_off', { txnIds: oneOffIds(q) })], note: `I'll treat ${name} as a one-off and leave it out.` };
     }
 
     case 'missing_payment':
@@ -292,8 +295,14 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const big = debitsFor(a, key).reduce<Txn | undefined>((m, x) => (!m || x.amount < m.amount ? x : m), undefined);
       const what = big ? `the ${formatMoney(-big.amount)} ${big.type === 'card' ? 'at' : 'to'} ${bankName(big)}` : `the ${key} payment`;
       return meaning === 'one_off'
-        ? { rules: [rule('one_off')], note: `I'll leave ${what} out of your usual spending.` }
+        ? { rules: [rule('one_off', { txnIds: oneOffIds(q, big) })], note: `I'll leave ${what} out of your usual spending.` }
         : { rules: [], note: `I'll treat ${big ? bankName(big) : key} as part of your usual spending.` };
     }
   }
+}
+
+/** The txns a one-off answer is about: the option's mark_one_off effect, else the biggest debit. */
+function oneOffIds(q: Question, fallback?: Txn): string[] | undefined {
+  for (const o of q.options) if (o.effect.type === 'mark_one_off' && o.effect.txnIds.length) return o.effect.txnIds;
+  return fallback ? [fallback.id] : undefined;
 }

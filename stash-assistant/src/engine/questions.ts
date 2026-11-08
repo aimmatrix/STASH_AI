@@ -61,9 +61,10 @@ export function nextQuestion(questions: Question[]): Question | undefined {
 // Small helpers
 // ---------------------------------------------------------------------------
 
-function hasRule(rules: AnswerRule[], key: string): boolean {
+/** A rule only settles questions about money moving the same way (undefined = legacy, both). */
+function hasRule(rules: AnswerRule[], key: string, direction?: 'in' | 'out'): boolean {
   const slug = slugKey(key);
-  return rules.some((r) => slugKey(r.key) === slug);
+  return rules.some((r) => slugKey(r.key) === slug && (!direction || !r.direction || r.direction === direction));
 }
 
 function inLast(date: IsoDay, asOf: IsoDay, days: number): boolean {
@@ -161,7 +162,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
 
   // --- 1. p2p_in: money in from a person that we cannot place ---
   for (const s of incomes) {
-    if (s.kind !== 'person' || s.status !== 'needs_answer' || hasRule(rules, s.key)) continue;
+    if (s.kind !== 'person' || s.status !== 'needs_answer' || hasRule(rules, s.key, 'in')) continue;
     const n = s.txnIds.length;
     const about = s.pattern === 'fixed' ? '' : 'about ';
     const amount = formatMoney(s.typicalAmount);
@@ -178,7 +179,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
 
   // --- 2. p2p_out: a payment to a person on a cycle ---
   for (const o of obligations) {
-    if (o.status !== 'needs_answer' || hasRule(rules, o.key) || !isP2pObligation(o)) continue;
+    if (o.status !== 'needs_answer' || hasRule(rules, o.key, 'out') || !isP2pObligation(o)) continue;
     const prompt = `What's the ${formatMoney(o.amount)} to ${o.key} ${cadencePhrase(o.cadence)}?`;
     const keep = obligationEffect(o, 'confirmed', true);
     out.push(ask('p2p_out', o.key, prompt,
@@ -189,7 +190,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
 
   // --- 3. amount_changed: latest payment differs > 15% from the earlier median ---
   for (const o of obligations) {
-    if (!o.counted || o.status === 'excluded' || hasRule(rules, o.key)) continue;
+    if (!o.counted || o.status === 'excluded' || hasRule(rules, o.key, 'out')) continue;
     if (raised.has(`p2p_out:${slugKey(o.key)}`)) continue;
     const ts = txnsOf(o.txnIds);
     if (ts.length < 3) continue;
@@ -223,7 +224,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       }
     }
     for (const [key, credit] of latestCredit) {
-      if (!key || hasRule(rules, key)) continue;
+      if (!key || hasRule(rules, key, 'in')) continue;
       const paid = (debitsByKey.get(key) ?? []).some((d) => d.date < credit.date && diffDays(d.date, credit.date) <= REFUND_LOOKBACK_DAYS);
       if (!paid) continue;
       const mark: AnswerEffect = { type: 'mark_one_off', txnIds: [credit.id] };
@@ -235,7 +236,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
 
   // --- 5. variable_income: a counted income that changes a lot ---
   for (const s of incomes) {
-    if (!s.counted || s.kind === 'person' || s.pattern === 'fixed' || hasRule(rules, s.key)) continue;
+    if (!s.counted || s.kind === 'person' || s.pattern === 'fixed' || hasRule(rules, s.key, 'in')) continue;
     const name = s.kind === 'gig' ? `Your ${s.label} pay` : `Your pay from ${s.key}`;
     out.push(ask('variable_income', s.key,
       `${name} changes a lot. I'll plan on ${formatMoney(s.weeklyEstimate)} a week, your quieter weeks. OK?`,
@@ -245,7 +246,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
 
   // --- 6. few_sightings: only two sightings of a possible cycle (not a person) ---
   for (const o of obligations) {
-    if (o.txnIds.length !== 2 || o.cadence === 'irregular' || hasRule(rules, o.key)) continue;
+    if (o.txnIds.length !== 2 || o.cadence === 'irregular' || hasRule(rules, o.key, 'out')) continue;
     if (raised.has(`p2p_out:${slugKey(o.key)}`) || isP2pObligation(o)) continue;
     if (o.status === 'needs_answer' && !o.counted) continue; // stopped: missing_payment asks instead
     out.push(ask('few_sightings', o.key,
@@ -254,7 +255,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       [obligationEffect(o, 'confirmed', true), obligationEffect(o, 'excluded', false)], o.weeklyEquivalent));
   }
   for (const s of incomes) {
-    if (s.txnIds.length !== 2 || s.cadence === 'irregular' || s.kind === 'person' || hasRule(rules, s.key)) continue;
+    if (s.txnIds.length !== 2 || s.cadence === 'irregular' || s.kind === 'person' || hasRule(rules, s.key, 'in')) continue;
     out.push(ask('few_sightings', s.key,
       `I've only seen the ${formatMoney(s.typicalAmount)} from ${s.key} twice. Is it a regular payment?`,
       ["Yes, it's regular", 'No, a one-off'],
@@ -263,7 +264,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
 
   // --- 7. missing_payment: an expected payment did not show up ---
   for (const o of obligations) {
-    if (o.status !== 'needs_answer' || o.counted || hasRule(rules, o.key)) continue;
+    if (o.status !== 'needs_answer' || o.counted || hasRule(rules, o.key, 'out')) continue;
     if (!o.reasons.some((r) => /stopped/i.test(r)) || isP2pObligation(o)) continue;
     const ts = txnsOf(o.txnIds);
     const last = ts.length ? ts[ts.length - 1].date : undefined;
@@ -286,7 +287,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
     }
     for (const list of groups.values()) {
       const open = list
-        .filter((o) => !hasRule(rules, o.key))
+        .filter((o) => !hasRule(rules, o.key, 'out'))
         .sort((a, b) => b.weeklyEquivalent - a.weeklyEquivalent || a.key.localeCompare(b.key));
       if (open.length < 2) continue;
       const pair = open.slice(0, 2).sort((a, b) => a.key.localeCompare(b.key));
@@ -329,7 +330,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       }
     }
     for (const [key, e] of unknown) {
-      if (!key || hasRule(rules, key) || discretionary <= 0 || e.total / discretionary < UNKNOWN_SHARE) continue;
+      if (!key || hasRule(rules, key, 'out') || discretionary <= 0 || e.total / discretionary < UNKNOWN_SHARE) continue;
       const weekly = e.total / weeks;
       const eff = (category: Category): AnswerEffect => ({ type: 'recategorise', key, category });
       out.push(ask('unknown_merchant', key,
@@ -351,7 +352,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
         if (list) list.push(t); else big.set(key, [t]);
       }
       for (const [key, list] of big) {
-        if (!key || hasRule(rules, key)) continue;
+        if (!key || hasRule(rules, key, 'out')) continue;
         const biggest = list.reduce((m, t) => (-t.amount > -m.amount ? t : m), list[0]);
         const where = biggest.type === 'card' ? 'at' : 'to';
         out.push(ask('large_one_off', key,

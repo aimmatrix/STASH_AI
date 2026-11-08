@@ -23,9 +23,12 @@ export interface AnalyseInput {
 
 /** Money-out txns whose payee the user has called a one-off. */
 function withoutOneOffs(txns: Txn[], rules: AnswerRule[]): Txn[] {
-  const keys = new Set(rules.filter((r) => r.meaning === 'one_off').map((r) => slugKey(r.key)));
-  if (!keys.size) return txns;
-  return txns.filter((t) => t.amount >= 0 || !keys.has(slugKey(normaliseKey(t))));
+  const oneOffs = rules.filter((r) => r.meaning === 'one_off' && r.direction !== 'in');
+  if (!oneOffs.length) return txns;
+  // A rule that names its txns removes exactly those; a legacy rule (no ids) removes the payee.
+  const ids = new Set(oneOffs.flatMap((r) => r.txnIds ?? []));
+  const keys = new Set(oneOffs.filter((r) => !r.txnIds?.length).map((r) => slugKey(r.key)));
+  return txns.filter((t) => t.amount >= 0 || (!ids.has(t.id) && !keys.has(slugKey(normaliseKey(t)))));
 }
 
 export function analyse(i: AnalyseInput): Analysis {
@@ -49,9 +52,13 @@ export function analyse(i: AnalyseInput): Analysis {
   };
 }
 
-/** Txn ids of every detected obligation payment (they never count as everyday spending). */
+/**
+ * Txn ids of obligation payments that are set aside or still in question (they
+ * never count as everyday spending). An obligation the user has taken out
+ * ('excluded') no longer hides its payments: they count as spending again.
+ */
 export function obligationTxnIds(a: Analysis): Set<string> {
-  return new Set(a.obligations.flatMap((o) => o.txnIds));
+  return new Set(a.obligations.filter((o) => o.status !== 'excluded').flatMap((o) => o.txnIds));
 }
 
 /** Usual everyday spend per week, as used for `tight` and goal checks. One-offs are left out. */

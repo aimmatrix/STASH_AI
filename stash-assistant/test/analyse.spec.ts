@@ -43,7 +43,7 @@ describe('analyse', () => {
     const b = analyse({ txns, asOf: ASOF, rules });
     expect(a).toEqual(b);
     expect(JSON.stringify(txns)).toBe(frozen);
-    expect(rules).toEqual([{ key: 'K AHMED', meaning: 'payback' }]);
+    expect(rules).toMatchObject([{ key: 'K AHMED', meaning: 'payback' }]);
   });
 
   it('ignores transactions after asOf', () => {

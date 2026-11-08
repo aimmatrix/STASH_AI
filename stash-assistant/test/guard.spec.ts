@@ -136,6 +136,35 @@ describe('extractNumbers', () => {
     expect(t.map((x) => x.value)).toEqual([12, 12.5, 12, 3, 1200, 1200]);
     expect(t.map((x) => x.percent)).toEqual([false, false, true, false, false, false]);
     expect(t.map((x) => x.money)).toEqual([true, true, false, false, false, true]);
-    expect(t.map((x) => x.plainCount)).toEqual([false, false, false, true, true, false]);
+    expect(t.map((x) => x.plainCount)).toEqual([false, false, false, false, true, false]);
+    expect(t[3].unit).toBe('day');
   });
+});
+
+describe('guard: adversarial formats (fresh review, 8 Nov)', () => {
+  const ctx = { allowedNumbers: ['£230', '£32', '£12', '£4.50', '12'] } as unknown as Parameters<typeof guardReply>[1];
+  const rejected = [
+    'You could spend fifty pounds on that.',
+    'Twenty-five quid is fine.',
+    'That leaves _250_ for the week.',
+    'You have GBP300 left.',
+    'Try x300 next time.',
+    'You have ٣٠٠ left.',
+    'Spending 500 may be too much.',
+    'That is 7 pounds a day.',
+    'You have 1 000 left.',
+    'About 32% of your week.',
+    'That covers 230 days.',
+    'You have £12m.',
+    'A tenner a day is plenty.',
+    'You could save 40 next week.',
+  ];
+  for (const r of rejected) it(`rejects: ${r}`, () => expect(guardReply(r, ctx).ok).toBe(false));
+  const accepted = [
+    'You have *£230* this week, about £32 a day.',
+    'Lunch at £4.50 fits. You have £12 left today.',
+    'That leaves 12 for today and 3 days to go.',
+    'Rent goes out on Mon 1 Dec, the 1st.',
+  ];
+  for (const r of accepted) it(`accepts: ${r}`, () => expect(guardReply(r, ctx)).toMatchObject({ ok: true }));
 });

@@ -118,6 +118,8 @@ export interface AnswerRule {
   meaning: 'income' | 'payback' | 'gift' | 'rent' | 'bill' | 'savings' | 'one_off' | 'ignore' | 'category';
   category?: Category;
   weeklyEstimate?: Pence;
+  direction?: 'in' | 'out'; // [orchestrator addition] money in or out: an answer about J SMITH's credits never touches payments TO J SMITH
+  txnIds?: string[];        // [orchestrator addition] the exact txns a 'one_off' answer was about (not every purchase at that shop)
 }
 
 export interface Goal {

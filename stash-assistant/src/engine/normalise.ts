@@ -44,6 +44,10 @@ export function normaliseKey(t: Pick<Txn, 'description' | 'counterparty'>): stri
   const cp = t.counterparty?.trim();
   if (cp && (PROCESSOR.test(source.trim()) || !source.trim())) source = cp;
   const cleaned = clean(source);
+  // A bank transfer to or from someone whose name happens to contain a shop's
+  // name ('LEON SMITH', 'R COSTA') is a person, never the shop.
+  const type = (t as Partial<Txn>).type;
+  if ((type === 'faster_payment' || type === 'standing_order') && (isFamilyKey(cleaned) || looksLikePersonName(cleaned))) return cleaned;
   const info = lookupMerchant(cleaned);
   // Everyday merchants and subscriptions get their canonical key so card refs
   // ('AMAZON.CO.UK*2K4LM', 'SHELL 4412') never split one merchant into many.
@@ -103,9 +107,8 @@ function looksLikePersonName(key: string): boolean {
  */
 export function isPersonToPerson(t: Txn): boolean {
   if (t.type !== 'faster_payment' && t.type !== 'standing_order') return false;
-  const text = `${t.description ?? ''} ${t.counterparty ?? ''}`;
-  if (lookupMerchant(text)) return false;
   const key = normaliseKey(t);
   if (!key) return false;
-  return isFamilyKey(key) || looksLikePersonName(key);
+  if (isFamilyKey(key) || looksLikePersonName(key)) return true; // a name wins over a shop match ('R COSTA')
+  return false;
 }

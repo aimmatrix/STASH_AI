@@ -165,7 +165,12 @@ export function detectCadence(
 
   if (med >= 27 && med <= 29 && share(27, 29) >= 0.7) {
     const sameDom = new Set(days.map(dayOfMonthOf)).size === 1;
-    return sameDom ? result('monthly', 1) : result('four_weekly', share(27, 29));
+    // Two sightings a month apart (e.g. 30 Jan and 27 Feb, last working day) can't
+    // tell four-weekly from monthly: take monthly, the conservative x12, unless
+    // both landed in one calendar month. Four-weekly needs 3+ sightings to show drift.
+    const sameMonth = n === 2 && days[0].slice(0, 7) === days[1].slice(0, 7);
+    if (sameDom || (n === 2 && !sameMonth)) return result('monthly', sameDom ? 1 : share(27, 29));
+    return result('four_weekly', share(27, 29));
   }
   let monthlyHits = 0;
   for (let i = 1; i < days.length; i++) if (monthlyMatch(days[i - 1], days[i])) monthlyHits++;

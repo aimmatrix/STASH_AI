@@ -63,48 +63,48 @@ describe('answers -> rules (every kind and option)', () => {
   it('p2p_in: income / payback / something else', () => {
     const a = run('sam');
     const r1 = ok(answer(a, 'p2p_in', 'J SMITH', '1'));
-    expect(r1.rules).toEqual([{ key: 'J SMITH', meaning: 'income' }]);
+    expect(r1.rules).toMatchObject([{ key: 'J SMITH', meaning: 'income' }]);
     expect(r1.note).toBe("I'll count J SMITH as income.");
     const r2 = ok(answer(a, 'p2p_in', 'J SMITH', '2'));
-    expect(r2.rules).toEqual([{ key: 'J SMITH', meaning: 'payback' }]);
+    expect(r2.rules).toMatchObject([{ key: 'J SMITH', meaning: 'payback' }]);
     expect(r2.note).toBe("I won't count J SMITH as income.");
     const r3 = ok(answer(a, 'p2p_in', 'J SMITH', '3'));
-    expect(r3.rules).toEqual([{ key: 'J SMITH', meaning: 'ignore' }]);
+    expect(r3.rules).toMatchObject([{ key: 'J SMITH', meaning: 'ignore' }]);
     expect(r3.note).toBe("I won't count J SMITH as income.");
   });
 
   it('p2p_out: rent / payback / savings / something else', () => {
     const a = run('alex');
-    expect(ok(answer(a, 'p2p_out', 'R JONES', '1')).rules).toEqual([{ key: 'R JONES', meaning: 'rent' }]);
+    expect(ok(answer(a, 'p2p_out', 'R JONES', '1')).rules).toMatchObject([{ key: 'R JONES', meaning: 'rent' }]);
     expect(ok(answer(a, 'p2p_out', 'R JONES', '1')).note).toBe("I'll keep setting £650 aside for R JONES.");
-    expect(ok(answer(a, 'p2p_out', 'R JONES', '2')).rules).toEqual([{ key: 'R JONES', meaning: 'bill' }]);
-    expect(ok(answer(a, 'p2p_out', 'R JONES', '3')).rules).toEqual([{ key: 'R JONES', meaning: 'savings' }]);
-    expect(ok(answer(a, 'p2p_out', 'R JONES', '4')).rules).toEqual([{ key: 'R JONES', meaning: 'bill' }]);
+    expect(ok(answer(a, 'p2p_out', 'R JONES', '2')).rules).toMatchObject([{ key: 'R JONES', meaning: 'bill' }]);
+    expect(ok(answer(a, 'p2p_out', 'R JONES', '3')).rules).toMatchObject([{ key: 'R JONES', meaning: 'savings' }]);
+    expect(ok(answer(a, 'p2p_out', 'R JONES', '4')).rules).toMatchObject([{ key: 'R JONES', meaning: 'bill' }]);
   });
 
   it('amount_changed: both answers keep counting it', () => {
     const a = run('sam');
     for (const k of ['1', '2']) {
       const r = ok(answer(a, 'amount_changed', 'NETFLIX', k));
-      expect(r.rules).toEqual([{ key: 'NETFLIX', meaning: 'bill' }]);
+      expect(r.rules).toMatchObject([{ key: 'NETFLIX', meaning: 'bill' }]);
     }
     expect(ok(answer(a, 'amount_changed', 'NETFLIX', '1')).note).toBe("I'll plan on Netflix at £12.99 from now on.");
   });
 
   it('maybe_refund: refund -> ignore, income -> income', () => {
     const a = run('jay');
-    expect(ok(answer(a, 'maybe_refund', 'ASOS', '1')).rules).toEqual([{ key: 'ASOS', meaning: 'ignore' }]);
+    expect(ok(answer(a, 'maybe_refund', 'ASOS', '1')).rules).toMatchObject([{ key: 'ASOS', meaning: 'ignore' }]);
     expect(ok(answer(a, 'maybe_refund', 'ASOS', '1')).note).toBe("I won't count the £45 as income.");
-    expect(ok(answer(a, 'maybe_refund', 'ASOS', '2')).rules).toEqual([{ key: 'ASOS', meaning: 'income' }]);
+    expect(ok(answer(a, 'maybe_refund', 'ASOS', '2')).rules).toMatchObject([{ key: 'ASOS', meaning: 'income' }]);
   });
 
   it('variable_income: accept keeps the estimate, a different amount sets it', () => {
     const a = run('jay');
     const r1 = ok(answer(a, 'variable_income', 'ROOFOODS', '1'));
-    expect(r1.rules).toEqual([{ key: 'ROOFOODS LTD', meaning: 'income' }]);
+    expect(r1.rules).toMatchObject([{ key: 'ROOFOODS LTD', meaning: 'income' }]);
     expect(r1.note).toBe("Great. I'll plan on £194 a week from Deliveroo.");
     const r2 = ok(answer(a, 'variable_income', 'ROOFOODS', '2', '£120'));
-    expect(r2.rules).toEqual([{ key: 'ROOFOODS LTD', meaning: 'income', weeklyEstimate: 12000 }]);
+    expect(r2.rules).toMatchObject([{ key: 'ROOFOODS LTD', meaning: 'income', weeklyEstimate: 12000 }]);
     expect(r2.note).toBe("OK. I'll plan on £120 a week from Deliveroo.");
   });
 
@@ -115,27 +115,27 @@ describe('answers -> rules (every kind and option)', () => {
     ]);
     const qb = bill.questions.find((q) => q.kind === 'few_sightings')!;
     const key = qb.subjectId;
-    expect(ok(applyAnswer({ analysis: bill, questionId: qb.id, optionKey: '1', at: AT })).rules).toEqual([{ key, meaning: 'bill' }]);
-    expect(ok(applyAnswer({ analysis: bill, questionId: qb.id, optionKey: '2', at: AT })).rules).toEqual([{ key, meaning: 'one_off' }]);
+    expect(ok(applyAnswer({ analysis: bill, questionId: qb.id, optionKey: '1', at: AT })).rules).toMatchObject([{ key, meaning: 'bill' }]);
+    expect(ok(applyAnswer({ analysis: bill, questionId: qb.id, optionKey: '2', at: AT })).rules).toMatchObject([{ key, meaning: 'one_off' }]);
 
     const credit = synth([
       tx('2026-09-12', 15000, 'BACS CREDIT MARLOW TUTORING LTD', 'bacs'),
       tx('2026-10-12', 15000, 'BACS CREDIT MARLOW TUTORING LTD', 'bacs'),
     ]);
     const qc = credit.questions.find((q) => q.kind === 'few_sightings')!;
-    expect(ok(applyAnswer({ analysis: credit, questionId: qc.id, optionKey: '1', at: AT })).rules).toEqual([{ key: qc.subjectId, meaning: 'income' }]);
+    expect(ok(applyAnswer({ analysis: credit, questionId: qc.id, optionKey: '1', at: AT })).rules).toMatchObject([{ key: qc.subjectId, meaning: 'income' }]);
   });
 
   it('missing_payment: cancelled -> ignore, still going -> bill', () => {
     const a = run('alex');
-    expect(ok(answer(a, 'missing_payment', 'DISNEY', '1')).rules).toEqual([{ key: 'DISNEY PLUS', meaning: 'ignore' }]);
-    expect(ok(answer(a, 'missing_payment', 'DISNEY', '2')).rules).toEqual([{ key: 'DISNEY PLUS', meaning: 'bill' }]);
+    expect(ok(answer(a, 'missing_payment', 'DISNEY', '1')).rules).toMatchObject([{ key: 'DISNEY PLUS', meaning: 'ignore' }]);
+    expect(ok(answer(a, 'missing_payment', 'DISNEY', '2')).rules).toMatchObject([{ key: 'DISNEY PLUS', meaning: 'bill' }]);
     expect(ok(answer(a, 'missing_payment', 'DISNEY', '2')).note).toBe("I'll keep setting £7.99 aside for Disney+.");
   });
 
   it('duplicate_sub: keep both -> a bill rule for each, cancelling one -> no rule', () => {
     const a = run('priya');
-    expect(ok(answer(a, 'duplicate_sub', 'SPOTIFY', '1')).rules).toEqual([
+    expect(ok(answer(a, 'duplicate_sub', 'SPOTIFY', '1')).rules).toMatchObject([
       { key: 'APPLE MUSIC', meaning: 'bill' }, { key: 'SPOTIFY', meaning: 'bill' },
     ]);
     const r = ok(answer(a, 'duplicate_sub', 'SPOTIFY', '2'));
@@ -151,7 +151,7 @@ describe('answers -> rules (every kind and option)', () => {
     const cats = ['Food', 'Shopping', 'Bills', 'Other'];
     cats.forEach((c, i) => {
       const r = ok(applyAnswer({ analysis: a, questionId: q.id, optionKey: String(i + 1), at: AT }));
-      expect(r.rules).toEqual([{ key: q.subjectId, meaning: 'category', category: c }]);
+      expect(r.rules).toMatchObject([{ key: q.subjectId, meaning: 'category', category: c }]);
     });
     expect(ok(applyAnswer({ analysis: a, questionId: q.id, optionKey: '1', at: AT })).note).toBe("I'll put QXZ WIDGETWORKS under Food.");
   });
@@ -159,7 +159,7 @@ describe('answers -> rules (every kind and option)', () => {
   it('large_one_off: one-off -> one_off, regular -> no rule', () => {
     const a = run('alex');
     const r1 = ok(answer(a, 'large_one_off', 'CURRYS', '1'));
-    expect(r1.rules).toEqual([{ key: 'CURRYS', meaning: 'one_off' }]);
+    expect(r1.rules).toMatchObject([{ key: 'CURRYS', meaning: 'one_off' }]);
     expect(r1.note).toBe("I'll leave the £900 at CURRYS ONLINE out of your usual spending.");
     expect(ok(answer(a, 'large_one_off', 'CURRYS', '2')).rules).toEqual([]);
   });
@@ -186,7 +186,7 @@ describe('rules list handling', () => {
   it('returns the FULL list: old rules plus the new ones', () => {
     const old: AnswerRule[] = [{ key: 'TESCO', meaning: 'category', category: 'Food' }];
     const a = run('sam', old);
-    expect(ok(answer(a, 'p2p_in', 'J SMITH', '1')).rules).toEqual([...old, { key: 'J SMITH', meaning: 'income' }]);
+    expect(ok(answer(a, 'p2p_in', 'J SMITH', '1')).rules).toMatchObject([...old, { key: 'J SMITH', meaning: 'income' }]);
   });
 
   it('does not duplicate a rule with the same key and meaning', () => {
@@ -194,7 +194,7 @@ describe('rules list handling', () => {
     const first = ok(answer(a, 'p2p_in', 'J SMITH', '2'));
     const b = { ...a, rules: first.rules };
     const again = ok(applyAnswer({ analysis: b, questionId: find(a, 'p2p_in', 'J SMITH').id, optionKey: '2', at: AT }));
-    expect(again.rules).toEqual([{ key: 'J SMITH', meaning: 'payback' }]);
+    expect(again.rules).toMatchObject([{ key: 'J SMITH', meaning: 'payback' }]);
   });
 
   it('does not touch the analysis it was given', () => {
@@ -235,11 +235,11 @@ describe('failure results', () => {
     const first = applyAnswer({ analysis: a, questionId: q.id, optionKey: '2', at: AT });
     expect(first).toEqual({ ok: false, reason: 'need_amount', question: q });
     const second = applyAnswer({ analysis: a, questionId: q.id, optionKey: '2', freeText: 'about 150 a week', at: AT });
-    expect(ok(second).rules).toEqual([{ key: 'ROOFOODS LTD', meaning: 'income', weeklyEstimate: 15000 }]);
+    expect(ok(second).rules).toMatchObject([{ key: 'ROOFOODS LTD', meaning: 'income', weeklyEstimate: 15000 }]);
     // Free text without a key: the amount alone is option 2.
     const third = applyAnswer({ analysis: a, questionId: q.id, freeText: '£150', at: AT });
     expect(ok(third).question.answer).toBe('2');
-    expect(ok(third).rules).toEqual([{ key: 'ROOFOODS LTD', meaning: 'income', weeklyEstimate: 15000 }]);
+    expect(ok(third).rules).toMatchObject([{ key: 'ROOFOODS LTD', meaning: 'income', weeklyEstimate: 15000 }]);
     // Words that say "different" with no figure still need one.
     expect(applyAnswer({ analysis: a, questionId: q.id, freeText: 'a different amount', at: AT })).toMatchObject({ ok: false, reason: 'need_amount' });
   });
@@ -253,7 +253,7 @@ describe('failure results', () => {
   it('free text works for a normal question', () => {
     const a = run('alex');
     const r = ok(answer(a, 'p2p_out', 'R JONES', undefined, "it's my rent"));
-    expect(r.rules).toEqual([{ key: 'R JONES', meaning: 'rent' }]);
+    expect(r.rules).toMatchObject([{ key: 'R JONES', meaning: 'rent' }]);
     expect(r.question.answer).toBe('1');
   });
 

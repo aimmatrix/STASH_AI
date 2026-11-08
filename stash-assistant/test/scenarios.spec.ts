@@ -108,7 +108,7 @@ describe('answer for me', () => {
     expect(w.state().inbox.map((m) => m.text)).toEqual(['2', '1']);
     expect(w.state().inbox.every((m) => m.channel === 'simulator')).toBe(true);
     expect(w.state().questions.some((q) => q.status === 'asked')).toBe(false);
-    expect(w.state().rules).toContainEqual({ key: 'J SMITH', meaning: 'payback' });
+    expect(w.state().rules).toContainEqual(expect.objectContaining({ key: 'J SMITH', meaning: 'payback' }));
   });
 
   for (const persona of ['priya', 'jay', 'alex'] as PersonaId[]) {
