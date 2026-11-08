@@ -254,7 +254,7 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
     }
 
     case 'variable_income': {
-      const label = income?.label ?? key;
+      const label = (income?.label ?? key).replace(/^(?:salary|wages|pay|money|payouts?) from /i, "");
       if (meaning === 'accept_estimate') {
         const w = income ? formatMoney(income.weeklyEstimate) : 'the quieter weeks';
         return { rules: [rule('income')], note: `Great. I'll plan on ${w} a week from ${label}.` };
