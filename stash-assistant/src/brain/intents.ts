@@ -1,0 +1,116 @@
+// Intent helpers shared by the rules parser, the LLM client and the router:
+// a zod schema for the Intent union (LLM JSON is validated against it), a category
+// guesser for logged cash, and the plain-words labels used by "Did you mean...".
+import { z } from 'zod';
+import type { Category, Intent } from '../types';
+import { money } from '../copy/format';
+
+const CATEGORIES = [
+  'Food', 'Transport', 'Housing', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Other',
+] as const;
+
+/** Optional text field that tolerates null from a model and drops it. */
+const optText = z.string().nullish().transform((v) => v ?? undefined);
+const pence = z.number().int().positive().max(100_000_000);
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+export const IntentSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('answer'), questionId: optText, optionKey: optText, freeText: optText }),
+  z.object({ type: z.literal('spend_today') }),
+  z.object({ type: z.literal('week_status') }),
+  z.object({ type: z.literal('upcoming_bills') }),
+  z.object({
+    type: z.literal('log_spend'),
+    amount: pence,
+    label: optText,
+    category: z.enum(CATEGORIES).nullish().transform((v) => v ?? undefined),
+  }),
+  z.object({
+    type: z.literal('set_goal'),
+    name: optText,
+    target: pence.nullish().transform((v) => v ?? undefined),
+    targetDate: day.nullish().transform((v) => v ?? undefined),
+  }),
+  z.object({ type: z.literal('confirm') }),
+  z.object({ type: z.literal('decline') }),
+  z.object({ type: z.literal('goals_list') }),
+  z.object({ type: z.literal('goal_add_money'), goalName: optText, amount: pence }),
+  z.object({ type: z.literal('daily_on') }),
+  z.object({ type: z.literal('daily_off') }),
+  z.object({ type: z.literal('pause') }),
+  z.object({ type: z.literal('resume') }),
+  z.object({ type: z.literal('explain') }),
+  z.object({ type: z.literal('help') }),
+  z.object({ type: z.literal('smalltalk') }),
+  z.object({ type: z.literal('unknown') }),
+]);
+
+/** Validate untrusted JSON as an Intent. Anything else is null: never act on a guess. */
+export function parseIntent(value: unknown): Intent | null {
+  const r = IntentSchema.safeParse(value);
+  return r.success ? (r.data as Intent) : null;
+}
+
+export const INTENT_TYPES: Intent['type'][] = IntentSchema.options.map((o) => o.shape.type.value);
+
+// ---------------------------------------------------------------------------
+// Category guess for cash the user logs by text
+// ---------------------------------------------------------------------------
+
+const CATEGORY_WORDS: [Category, RegExp][] = [
+  ['Transport', /\b(taxi|uber|bolt|cab|bus|train|tube|tram|fuel|petrol|diesel|parking|ticket|fare|oyster|travel|flight|ferry|toll)\b/],
+  ['Food', /\b(lunch|dinner|breakfast|brunch|coffee|latte|tea|food|snack|snacks|pub|drink|drinks|beer|wine|pizza|takeaway|meal|groceries|grocery|sandwich|cafe|café|restaurant|burger|kebab|chippy|chips|ice cream|bakery|shop|shopping)\b/],
+  ['Health', /\b(haircut|hair|barber|salon|nails|gym|pharmacy|chemist|medicine|prescription|doctor|dentist|dental|optician|massage|physio)\b/],
+  ['Entertainment', /\b(cinema|film|movie|movies|concert|gig|game|games|ticket|tickets|bowling|club|theatre|museum|festival)\b/],
+  ['Shopping', /\b(clothes|shoes|trainers|jacket|coat|shirt|dress|jeans|gift|present|book|books|amazon|ebay|toy|toys|makeup|perfume|bag|watch|phone case)\b/],
+  ['Bills', /\b(bill|electric|electricity|gas|water|broadband|internet|insurance)\b/],
+];
+
+/** Best guess at a spending category from a short label. Never confident, so only used to file cash. */
+export function guessCategory(label: string | undefined): Category {
+  if (!label) return 'Other';
+  const text = label.toLowerCase();
+  // 'ticket' is in two lists; transport words win only when travel-ish context exists.
+  for (const [category, re] of CATEGORY_WORDS) if (re.test(text)) return category;
+  return 'Other';
+}
+
+// ---------------------------------------------------------------------------
+// Plain-words label for each intent (used by "Did you mean..." options)
+// ---------------------------------------------------------------------------
+
+export function intentLabel(intent: Intent): string {
+  switch (intent.type) {
+    case 'spend_today': return 'What you can spend today';
+    case 'week_status': return 'How your week is going';
+    case 'upcoming_bills': return "What's coming out this week";
+    case 'log_spend': return intent.label
+      ? `Log ${money(intent.amount)} on ${intent.label}`
+      : `Log ${money(intent.amount)} you spent`;
+    case 'set_goal': return 'Start a savings goal';
+    case 'goals_list': return 'See your goals';
+    case 'goal_add_money': return intent.goalName
+      ? `Add ${money(intent.amount)} to ${intent.goalName}`
+      : `Add ${money(intent.amount)} to a goal`;
+    case 'daily_on': return 'Turn on morning texts';
+    case 'daily_off': return 'Turn off morning texts';
+    case 'pause': return 'Pause my messages';
+    case 'resume': return 'Start my messages again';
+    case 'explain': return 'How I worked your week out';
+    case 'help': return 'What I can do';
+    case 'confirm': return 'Yes';
+    case 'decline': return 'No';
+    case 'smalltalk': return 'Just saying hi';
+    case 'answer': return 'Answer my last question';
+    case 'unknown': return 'Something else';
+  }
+}
+
+/** Stable key for de-duplicating alternatives. */
+export function intentKey(intent: Intent): string {
+  switch (intent.type) {
+    case 'log_spend': return `log_spend:${intent.amount}`;
+    case 'goal_add_money': return `goal_add_money:${intent.goalName ?? ''}:${intent.amount}`;
+    default: return intent.type;
+  }
+}

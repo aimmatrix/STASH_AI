@@ -1,0 +1,563 @@
+// Routes one inbound text (PLAN.md 7.1 and 7.2). Order: paused, active flow,
+// rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
+// Numbers come from the engine, words from copy/ (or a guarded LLM reply).
+import type {
+  Category, Deps, FlowState, Goal, GoalProposal, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
+  Txn, UserState,
+} from '../types';
+import * as copy from '../copy/messages';
+import * as afford from '../copy/afford';
+import { tomorrowDaily } from '../engine/day';
+import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
+import { applyAnswer, skipQuestion } from '../engine/answers';
+import { nextQuestion } from '../engine/questions';
+import { floorToPound, formatExact, formatMoney } from '../money';
+import { toIsoDay } from '../clock';
+import { recordInbound } from '../transport/outbox';
+import { buildChatContext, recomputePlan, refresh } from './context';
+import { afterNewTxns } from './events';
+import { guardReply } from './guard';
+import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
+import {
+  amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseRules, parseTargetDate, type Topic,
+} from './rules';
+
+type Rules = ReturnType<typeof parseRules>;
+
+interface Ctx {
+  deps: Deps;
+  state: UserState;
+  userId: string;
+  now: Date;
+  sent: OutboundMessage[];
+}
+
+/** The best-guess threshold below which Stash asks instead of acting (PLAN.md 7.1). */
+const ACT_ABOVE = 0.6;
+const RULES_SURE = 0.7;
+/** Intents that mean "something else" even in the middle of a flow. */
+const SIDE_REQUESTS = new Set<Intent['type']>([
+  'pause', 'resume', 'daily_on', 'daily_off', 'help', 'explain', 'spend_today', 'week_status', 'upcoming_bills', 'goals_list', 'smalltalk',
+]);
+
+// ---------------------------------------------------------------------------
+// Entry
+// ---------------------------------------------------------------------------
+
+export async function handleInbound(
+  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: 'whatsapp' | 'simulator' },
+): Promise<OutboundMessage[]> {
+  const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
+  if (!found) return [];
+  const userId = found.profile.userId;
+  recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
+  const state = deps.store.require(userId);
+  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [] };
+  try {
+    await route(c, String(i.text ?? '').trim());
+  } finally {
+    deps.store.put(state);
+  }
+  return c.sent;
+}
+
+async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
+  c.sent.push(await c.deps.send(c.userId, kind, text));
+}
+
+function nowIso(c: Ctx): string {
+  return c.now.toISOString();
+}
+
+function askedQuestion(state: UserState): Question | undefined {
+  return state.questions.find((q) => q.status === 'asked');
+}
+
+async function route(c: Ctx, raw: string): Promise<void> {
+  if (!raw) return;
+  const { state } = c;
+  const snap = refresh(state, c.now);
+  const rr = parseRules(raw, { pendingQuestion: askedQuestion(state), flow: state.flow, today: snap.today });
+
+  // 1. Paused: only RESUME / START gets through.
+  if (state.profile.paused) {
+    if (rr.intent.type === 'resume') {
+      state.profile.paused = false;
+      state.flags.pausedNoticeSent = false;
+      await say(c, 'reply', copy.resumed({ day: snap.day }));
+    } else if (!state.flags.pausedNoticeSent) {
+      state.flags.pausedNoticeSent = true;
+      await say(c, 'system', copy.pausedNotice());
+    }
+    return;
+  }
+
+  // 2. An active flow gets first go.
+  if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
+
+  // 3 to 6.
+  await dispatch(c, raw, rr, snap);
+}
+
+// ---------------------------------------------------------------------------
+// Steps 3 to 6: rules, LLM, "did you mean", execute
+// ---------------------------------------------------------------------------
+
+async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Promise<void> {
+  const { deps, state } = c;
+  let rr: Rules = first;
+
+  if (rr.confidence < RULES_SURE) {
+    // Advice and "can I afford" are recognised by rules and never guessed at by a model.
+    const topic = detectTopic(raw);
+    if (topic && topic.kind !== 'open') return handleTopic(c, raw, topic, snap);
+
+    if (deps.llm && normaliseText(raw)) {
+      const result = await deps.llm.classify(raw, buildChatContext(state, snap));
+      const verified = result ? verifyLlm(result, raw) : null;
+      if (verified && verified.intent.type !== 'unknown' && verified.confidence > rr.confidence) {
+        rr = { ...verified, alternatives: first.alternatives };
+      }
+    }
+    // Still unsure and it reads as a question: answer it from the context (LLM) or with what we know.
+    if (topic && (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown')) return handleTopic(c, raw, topic, snap);
+  }
+
+  if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') return clarify(c, raw, rr);
+  return execute(c, rr.intent, raw, snap);
+}
+
+/** An LLM intent is only trusted when it is valid and its figures are ones the user actually typed. */
+function verifyLlm(r: IntentResult, raw: string): IntentResult | null {
+  const intent = parseIntent(r.intent);
+  if (!intent) return null;
+  const typed = amountOf(raw);
+  if ((intent.type === 'log_spend' || intent.type === 'goal_add_money') && intent.amount !== typed) return null;
+  if (intent.type === 'set_goal' && intent.target !== undefined && intent.target !== typed) return null;
+  let confidence = Math.max(0, Math.min(1, r.confidence));
+  // Pausing someone's messages on a guess would be a bad surprise.
+  if (intent.type === 'pause' && confidence < 0.9) confidence = Math.min(confidence, 0.55);
+  return { intent, confidence, source: 'llm' };
+}
+
+const DEFAULT_OPTIONS: Intent[] = [{ type: 'spend_today' }, { type: 'week_status' }, { type: 'upcoming_bills' }];
+
+/** Not sure: offer the two most likely meanings and never act on a guess. */
+async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
+  const seen = new Set<string>();
+  const options: Intent[] = [];
+  const hasGoal = c.state.goals.some((g) => g.status === 'active' || g.status === 'paused');
+  for (const intent of [rr.intent, ...(rr.alternatives ?? []), ...DEFAULT_OPTIONS]) {
+    if (intent.type === 'unknown' || intent.type === 'answer' || intent.type === 'confirm' || intent.type === 'decline') continue;
+    if (intent.type === 'goal_add_money' && !hasGoal) continue;
+    const key = intentKey(intent);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    options.push(intent);
+    if (options.length === 2) break;
+  }
+  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0 };
+  await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
+}
+
+// ---------------------------------------------------------------------------
+// Topics: advice, "can I afford", other open questions
+// ---------------------------------------------------------------------------
+
+function figures(...pence: Pence[]): string[] {
+  return pence.flatMap((p) => [formatMoney(p), formatExact(p)]);
+}
+
+async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): Promise<void> {
+  if (topic.kind === 'advice') return say(c, 'reply', copy.cantAdvise());
+
+  if (topic.kind === 'afford') {
+    const remaining = snap.day.remainingWeek;
+    const left = remaining - topic.amount;
+    const days = snap.day.daysLeftIncludingToday;
+    const perDay = left > 0 && days > 1 ? floorToPound(Math.floor(left / days)) : 0;
+    const template = afford.afford({ amount: topic.amount, label: topic.label, remainingWeek: remaining, daysLeft: days });
+    return llmOrTemplate(c, raw, snap, figures(topic.amount, Math.abs(left), perDay, Math.max(0, remaining)), template);
+  }
+
+  // Any other open question: the LLM may answer from the context, otherwise what we know.
+  return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }));
+}
+
+/** Ask the LLM (guarded). A missing, failed or rejected reply falls back to the deterministic template. */
+async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string): Promise<void> {
+  const { deps, state } = c;
+  if (deps.llm) {
+    const ctx = buildChatContext(state, snap, extra);
+    const reply = await deps.llm.reply(raw, ctx);
+    if (reply !== null) {
+      const verdict = guardReply(reply, ctx);
+      if (verdict.ok) return say(c, 'reply', verdict.text);
+      const at = nowIso(c);
+      state.guardLog.push({ at, reply, reason: verdict.reason });
+      deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
+    }
+  }
+  return say(c, 'reply', template);
+}
+
+// ---------------------------------------------------------------------------
+// Execute an intent
+// ---------------------------------------------------------------------------
+
+async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Promise<void> {
+  const { state } = c;
+  switch (intent.type) {
+    case 'spend_today':
+      return say(c, 'reply', copy.spendToday({ day: snap.day }));
+    case 'week_status':
+      return say(c, 'reply', copy.weekStatus({ day: snap.day, plan: snap.plan }));
+    case 'upcoming_bills':
+      return say(c, 'reply', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }));
+    case 'help':
+      return say(c, 'reply', copy.help());
+    case 'explain':
+      return say(c, 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
+    case 'daily_on':
+      state.profile.dailyReminders = true;
+      return say(c, 'reply', copy.dailyOn());
+    case 'daily_off':
+      state.profile.dailyReminders = false;
+      return say(c, 'reply', copy.dailyOff());
+    case 'pause':
+      state.profile.paused = true;
+      state.flags.pausedNoticeSent = false;
+      state.flow = undefined;
+      return say(c, 'system', copy.paused());
+    case 'resume':
+      return say(c, 'reply', copy.spendToday({ day: snap.day }));
+    case 'smalltalk':
+      return say(c, 'reply', /\b(thanks?|thx|cheers|ta|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|noted|got it|legend|love)\b/.test(normaliseText(raw))
+        ? afford.thanks()
+        : copy.smalltalk({ name: state.profile.name }));
+    case 'goals_list':
+      return say(c, 'reply', copy.goalsList({ goals: state.goals }));
+    case 'log_spend':
+      return logSpend(c, intent);
+    case 'set_goal':
+      return startGoal(c, snap, { name: intent.name, target: intent.target, targetDate: intent.targetDate });
+    case 'goal_add_money':
+      return addMoneyToGoal(c, intent.goalName, intent.amount);
+    case 'answer':
+    case 'confirm':
+    case 'decline':
+      return answerOrStray(c, intent);
+    case 'unknown':
+      return clarify(c, raw, { intent, confidence: 0, source: 'rules' });
+  }
+}
+
+/** A number, yes, no or free text with a question waiting. With nothing waiting it is just acknowledged. */
+async function answerOrStray(c: Ctx, intent: Intent): Promise<void> {
+  const q = askedQuestion(c.state);
+  if (!q) return say(c, 'reply', afford.noted());
+  if (intent.type === 'answer') {
+    const skip = !intent.optionKey && intent.freeText !== undefined && /^skip$/i.test(intent.freeText.trim());
+    if (skip) return skipPending(c, q);
+    return answerPending(c, q, { optionKey: intent.optionKey, freeText: intent.freeText }, { attempts: 0, amountAsked: false });
+  }
+  return answerPending(c, q, { freeText: intent.type === 'confirm' ? 'yes' : 'no' }, { attempts: 0, amountAsked: false });
+}
+
+// ---------------------------------------------------------------------------
+// Questions
+// ---------------------------------------------------------------------------
+
+async function skipPending(c: Ctx, q: Question): Promise<void> {
+  const { state } = c;
+  const skipped = skipQuestion(q, nowIso(c));
+  state.questions = state.questions.map((x) => (x.id === q.id ? skipped : x));
+  state.flow = undefined;
+  await say(c, 'reply', copy.skipped());
+  await askNextDuringOnboarding(c);
+}
+
+async function answerPending(
+  c: Ctx, q: Question, input: { optionKey?: string; freeText?: string }, mode: { attempts: number; amountAsked: boolean },
+): Promise<void> {
+  const { state } = c;
+  const analysis = state.analysis;
+  if (!analysis || !analysis.questions.some((x) => x.id === q.id)) {
+    state.flow = undefined;
+    return say(c, 'reply', afford.noted());
+  }
+  const r = applyAnswer({ analysis, questionId: q.id, optionKey: input.optionKey, freeText: input.freeText, at: nowIso(c) });
+
+  if (r.ok) {
+    state.rules = r.rules;
+    state.questions = state.questions.map((x) => (x.id === r.question.id ? r.question : x));
+    state.flow = undefined;
+    const change = recomputePlan(state, c.now);
+    await say(c, 'answer_ack', copy.answerAck({ before: change.before, after: change.after, note: r.note }));
+    return askNextDuringOnboarding(c);
+  }
+
+  // Asking for the amount for the first time. Once asked, "need an amount" is just "not understood".
+  if (r.reason === 'need_amount' && !mode.amountAsked && mode.attempts < 1) {
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 0 };
+    return say(c, 'question', afford.askWeeklyAmount());
+  }
+
+  // Not understood: ask once more in simpler words, then let it go.
+  if (mode.attempts < 1) {
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1 };
+    return say(c, 'question', mode.amountAsked || r.reason === 'need_amount' ? afford.amountAgain() : copy.askAgainSimpler(q));
+  }
+  return skipPending(c, q);
+}
+
+/** During the first chat (up to 3 questions) the next question follows each answer as its own message. */
+async function askNextDuringOnboarding(c: Ctx): Promise<void> {
+  const { state } = c;
+  const asked = state.flags.onboardingQuestionsAsked;
+  if (asked >= 3 || askedQuestion(state)) return;
+  const q = nextQuestion(state.questions);
+  if (!q) return;
+  const queued = state.questions.filter((x) => x.status === 'queued').length;
+  const total = Math.min(3, asked + queued);
+  await say(c, 'question', copy.question(q, asked + 1, total));
+  q.status = 'asked';
+  q.askedAt = nowIso(c);
+  state.flags.onboardingQuestionsAsked = asked + 1;
+}
+
+// ---------------------------------------------------------------------------
+// Flows
+// ---------------------------------------------------------------------------
+
+/** Returns true when the flow used the message. */
+async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const flow = state.flow as FlowState;
+  const side = rr.confidence >= 0.85 && SIDE_REQUESTS.has(rr.intent.type);
+  const optionKey = rr.intent.type === 'answer' ? rr.intent.optionKey : undefined;
+  const yes = rr.intent.type === 'confirm';
+  const no = rr.intent.type === 'decline';
+
+  switch (flow.type) {
+    case 'clarify': {
+      const n = optionKey ? Number(optionKey) : 0;
+      state.flow = undefined;
+      if (n >= 1 && n <= flow.options.length) {
+        await execute(c, flow.options[n - 1], flow.originalText, snap);
+        return true;
+      }
+      return false; // anything else: treat it as a fresh message
+    }
+
+    case 'leftover': {
+      if (yes || optionKey === '1') {
+        state.flow = undefined;
+        await moveLeftover(c, flow.amount, flow.goalId);
+        return true;
+      }
+      if (no || optionKey === '2') {
+        state.flow = undefined;
+        await say(c, 'reply', copy.leftoverKept({ amount: flow.amount }));
+        return true;
+      }
+      return false;
+    }
+
+    case 'goal': {
+      if (flow.awaiting === 'confirm') {
+        if (yes || optionKey === '1') return confirmGoal(c, snap, 'start');
+        if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
+        if (no || optionKey === '3') return confirmGoal(c, snap, 'cancel');
+        if (side) return false;
+        if (flow.proposal) await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal));
+        return true;
+      }
+      if (side) return false;
+      if (no) return cancelGoalFlow(c);
+      await goalInput(c, raw, flow, snap);
+      return true;
+    }
+
+    case 'free_text_answer': {
+      const q = state.questions.find((x) => x.id === flow.questionId);
+      if (!q || q.status !== 'asked') { state.flow = undefined; return false; }
+      if (side) return false;
+      const skip = !optionKey && rr.intent.type === 'answer' && /^skip$/i.test((rr.intent.freeText ?? '').trim());
+      if (skip) { await skipPending(c, q); return true; }
+      const input = yes ? { freeText: 'yes' } : no ? { freeText: 'no' } : { optionKey, freeText: optionKey ? undefined : raw };
+      await answerPending(c, q, input, { attempts: flow.attempts, amountAsked: flow.attempts === 0 });
+      return true;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Goals (PLAN.md 7.2)
+// ---------------------------------------------------------------------------
+
+type GoalFlow = Extract<FlowState, { type: 'goal' }>;
+
+async function startGoal(
+  c: Ctx, snap: Snapshot, seed: { name?: string; target?: Pence; targetDate?: IsoDay },
+): Promise<void> {
+  c.state.flow = {
+    type: 'goal', awaiting: 'name',
+    draft: { name: seed.name, target: seed.target, ...(seed.targetDate ? { targetDate: seed.targetDate } : {}) },
+  };
+  await advanceGoal(c, snap);
+}
+
+/** Ask for the next missing piece (name, then amount, then date), or show the plan once there is enough. */
+async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
+  const flow = c.state.flow as GoalFlow;
+  const d = flow.draft;
+  if (!d.name) { flow.awaiting = 'name'; return say(c, 'reply', copy.goalAsk('name')); }
+  if (!d.target) { flow.awaiting = 'target'; return say(c, 'reply', copy.goalAsk('target')); }
+  if (d.targetDate === undefined) { flow.awaiting = 'date'; return say(c, 'reply', copy.goalAsk('date')); }
+
+  const proposal = proposeGoal({
+    name: d.name, target: d.target, ...(d.targetDate ? { targetDate: d.targetDate } : {}), today: snap.today,
+    incomes: snap.analysis.incomes, obligations: snap.analysis.obligations, goals: c.state.goals, usualWeek: snap.usualWeek,
+  });
+  flow.awaiting = 'confirm';
+  flow.proposal = proposal;
+  return say(c, 'goal_confirm', copy.goalConfirm(proposal));
+}
+
+async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): Promise<void> {
+  const norm = normaliseText(raw);
+  if (flow.awaiting === 'name') {
+    const name = cleanGoalName(raw);
+    if (!name) return say(c, 'reply', copy.goalAsk('name'));
+    flow.draft.name = name;
+  } else if (flow.awaiting === 'target') {
+    const target = parseBareAmount(raw) ?? amountOf(raw);
+    if (!target || target > 100_000_000) return say(c, 'reply', afford.goalTargetAgain());
+    flow.draft.target = target;
+  } else if (flow.awaiting === 'date') {
+    if (/^(?:skip|no rush|none|no date|not sure|dont know|don't know|later|whenever|no|nope|n\/a)$/.test(norm)) {
+      flow.draft.targetDate = null;
+    } else {
+      const asSpan = /^(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:day|week|month|year)s?$/.test(norm);
+      const date = parseTargetDate(asSpan ? `in ${norm}` : raw, snap.today);
+      if (!date) return say(c, 'reply', afford.goalDateAgain());
+      flow.draft.targetDate = date;
+    }
+  }
+  return advanceGoal(c, snap);
+}
+
+async function cancelGoalFlow(c: Ctx): Promise<boolean> {
+  c.state.flow = undefined;
+  await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled' }));
+  return true;
+}
+
+async function confirmGoal(c: Ctx, snap: Snapshot, choice: 'start' | 'smaller' | 'cancel'): Promise<boolean> {
+  const { state } = c;
+  const flow = state.flow as GoalFlow;
+  const proposal = flow.proposal;
+  if (choice === 'cancel' || !proposal) return cancelGoalFlow(c);
+
+  if (choice === 'start') {
+    await activate(c, proposal);
+    return true;
+  }
+  // 'Make it smaller' / 'Use a later date'
+  if (proposal.tooTight && proposal.laterDate) {
+    const later = proposeGoal({
+      name: proposal.name, target: proposal.target, saved: proposal.saved, targetDate: proposal.laterDate, today: snap.today,
+      incomes: snap.analysis.incomes, obligations: snap.analysis.obligations, goals: state.goals, usualWeek: snap.usualWeek,
+    });
+    await activate(c, later);
+    return true;
+  }
+  flow.draft.target = undefined;
+  flow.proposal = undefined;
+  flow.awaiting = 'target';
+  await say(c, 'reply', copy.goalAsk('target'));
+  return true;
+}
+
+async function activate(c: Ctx, proposal: GoalProposal): Promise<void> {
+  const { state } = c;
+  const goal = activateGoal(proposal, `g_${c.now.getTime().toString(36)}_${state.goals.length}`, nowIso(c));
+  state.goals.push(goal);
+  state.flow = undefined;
+  const change = recomputePlan(state, c.now);
+  await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget }));
+}
+
+async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Pence): Promise<void> {
+  const { state } = c;
+  const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+  if (open.length === 0) {
+    const done = state.goals.find((g) => g.status === 'done' && (!goalName || nameMatches(g, goalName)));
+    return say(c, 'reply', done ? afford.goalAlreadyDone({ name: done.name }) : afford.noGoalYet());
+  }
+  let goal: Goal | undefined;
+  if (goalName) {
+    goal = open.find((g) => nameMatches(g, goalName));
+    if (!goal) return say(c, 'reply', afford.goalNotFound({ names: open.map((g) => g.name) }));
+  } else if (open.length === 1) {
+    goal = open[0];
+  } else {
+    // More than one goal and none named: ask which, never pick one.
+    const options: Intent[] = open.slice(0, 4).map((g) => ({ type: 'goal_add_money', goalName: g.name, amount }));
+    state.flow = { type: 'clarify', originalText: '', options, attempts: 0 };
+    return say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
+  }
+  const updated = addToGoal(goal, amount);
+  state.goals = state.goals.map((g) => (g.id === goal.id ? updated : g));
+  if (updated.status === 'done') {
+    const change = recomputePlan(state, c.now);
+    return say(c, 'goal_update', copy.goalUpdate({ kind: 'done', goal: updated, budgetNow: change.snapshot.plan.budget }));
+  }
+  return say(c, 'goal_update', copy.goalUpdate({ kind: 'added', goal: updated, amount }));
+}
+
+function nameMatches(g: Goal, wanted: string): boolean {
+  const a = g.name.toLowerCase();
+  const b = wanted.toLowerCase();
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+async function moveLeftover(c: Ctx, amount: Pence, goalId: string): Promise<void> {
+  const { state } = c;
+  const goal = state.goals.find((g) => g.id === goalId);
+  if (!goal) return say(c, 'reply', copy.leftoverKept({ amount }));
+  const updated = addToGoal(goal, amount);
+  state.goals = state.goals.map((g) => (g.id === goal.id ? updated : g));
+  if (updated.status === 'done') {
+    const change = recomputePlan(state, c.now);
+    return say(c, 'goal_update', copy.goalUpdate({ kind: 'done', goal: updated, budgetNow: change.snapshot.plan.budget }));
+  }
+  return say(c, 'reply', copy.leftoverMoved({ amount, goal: updated }));
+}
+
+// ---------------------------------------------------------------------------
+// Cash spends
+// ---------------------------------------------------------------------------
+
+async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; category?: Category }): Promise<void> {
+  const { state, deps } = c;
+  const label = intent.label?.trim() || undefined;
+  const txn: Txn = {
+    id: `cash_${c.now.getTime().toString(36)}_${state.txns.length}`,
+    date: toIsoDay(c.now),
+    amount: -Math.abs(intent.amount),
+    description: (label ?? 'cash spend').toUpperCase(),
+    type: 'cash_manual',
+    category: intent.category ?? guessCategory(label),
+  };
+  // Source 'cash': events sends no separate over alert, this reply says it.
+  await afterNewTxns(deps, c.userId, [txn], { source: 'cash' });
+  const after = refresh(state, c.now);
+  const tomorrow = tomorrowDaily(after.plan, after.day);
+  await say(c, 'reply', copy.spendLogged({ amount: intent.amount, ...(label ? { label } : {}), day: after.day, tomorrow }));
+  if (after.day.overToday) {
+    state.flags.overAlertDay = after.today;
+    if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
+  }
+}

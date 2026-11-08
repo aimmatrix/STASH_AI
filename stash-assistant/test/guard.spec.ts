@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import { extractNumbers, guardReply } from '../src/brain/guard';
+import type { ChatContext } from '../src/types';
+
+const ctx: ChatContext = {
+  profile: {
+    userId: 'u_1', name: 'Sam', phone: '+447700900123', personaId: 'sam', tz: 'Europe/London',
+    dailyReminders: false, paused: false, consentAt: '2026-11-09T09:00:00.000Z', joinedAt: '2026-11-09T09:00:00.000Z',
+  },
+  week: {
+    weekStart: '2026-11-09', weekEnd: '2026-11-15', incomeWeekly: 49385, obligationsWeekly: 23884, goalsWeekly: 0, buffer: 2469,
+    budget: 23000, available: 23000, prorated: false, countFrom: '2026-11-09', notCounted: [], billsThisWeek: [],
+    tight: false, shortfall: false,
+  },
+  day: {
+    date: '2026-11-09', spentBeforeToday: 0, spentToday: 0, allowanceToday: 3200, remainingWeek: 23000,
+    daysLeftIncludingToday: 7, overToday: false, overWeek: false,
+  },
+  goals: [],
+  allowedNumbers: ['£230', '£32', '£1,200', '£12.50', '£4.50', '£123', '£24', '£18.99'],
+  recent: [],
+};
+
+function ok(reply: string) {
+  const r = guardReply(reply, ctx);
+  expect(r, reply).toMatchObject({ ok: true });
+  return r;
+}
+function rejected(reply: string, reasonPart?: string) {
+  const r = guardReply(reply, ctx);
+  expect(r.ok, reply).toBe(false);
+  if (!r.ok && reasonPart) expect(r.reason).toContain(reasonPart);
+}
+
+describe('guardReply: numbers', () => {
+  it('rejects an invented figure', () => {
+    rejected('You can spend £99 today.', 'number not in context');
+    rejected('You have £231 left.', '£231');
+    rejected('About 12.75 a day.', '12.75');
+    rejected('That is 15% of your week.', '15%');
+    rejected('You have 40 days.', '40');
+  });
+
+  it('accepts figures from the allowed list, in any formatting', () => {
+    ok('You have £230 this week.');
+    ok('You have £230.00 this week.');
+    ok('You have 230 left.');
+    ok('About £32 a day.');
+    ok('That is £1,200.');
+    ok('That is 1200.');
+    ok('That is £1.2k.');
+    ok('That coffee was £4.50.');
+    ok('That coffee was 4.5.');
+  });
+
+  it('matches by value, not text: £12.50 and 12.5 are the same', () => {
+    ok('Lunch was 12.50.');
+    ok('Lunch was £12.5.');
+  });
+
+  it('lets small plain counts through, but not small money or percentages', () => {
+    ok('You have 3 days left, with 2 bills to come.');
+    ok('Seven days to go.');
+    ok('That is 7 days.');
+    rejected('You have 8 days left.');
+    rejected('Spend £5 today.', '£5');
+    rejected('That is 5% of it.', '5%');
+    rejected('That is 3.5 a day.');
+  });
+
+  it('does not read times and dates as figures', () => {
+    ok('Your rent goes out Mon 1 Dec.');
+    ok('I text at 8:30 each morning.');
+    ok('Rent goes out on 14 March.');
+    ok('Goal date is March 2027.');
+  });
+
+  it('rejects spelled-out large numbers', () => {
+    rejected('You have two hundred pounds left.');
+  });
+
+  it('pence suffix reads as money', () => {
+    rejected('That was 50p.');
+  });
+});
+
+describe('guardReply: shape and topics', () => {
+  it('rejects empty replies', () => {
+    rejected('', 'empty');
+    rejected('   ', 'empty');
+  });
+
+  it('rejects more than one question mark', () => {
+    rejected('Want to save? Or spend?', "more than one '?'");
+    ok('Want to save?');
+  });
+
+  it('rejects replies over 600 characters', () => {
+    rejected('a'.repeat(601), 'too long');
+    ok('a'.repeat(600));
+  });
+
+  it.each([
+    ['investing', 'You could try investing the rest.'],
+    ['investing', 'Have you thought about an investment?'],
+    ['crypto', 'Some people put it into crypto.'],
+    ['crypto', 'Bitcoin has been up lately.'],
+    ['loans', 'A loan could cover that.'],
+    ['credit cards', 'Put it on a credit card.'],
+    ['tax advice', 'For tax advice, ask an accountant.'],
+    ['investment products', 'A pension might suit you.'],
+    ['investment products', 'Try a cash ISA.'],
+    ['investment products', 'Buy some stocks.'],
+    ['investment products', 'Own some shares.'],
+  ])('rejects mentions of %s', (_what, reply) => {
+    rejected(reply);
+  });
+
+  it('rejects shame words from the copy checker', () => {
+    rejected('You overspent today.');
+    rejected('That was a bad idea.');
+  });
+
+  it('rejects broken values', () => {
+    rejected('You have undefined left.');
+  });
+
+  it('returns the trimmed text when ok', () => {
+    expect(ok('  You have £230.  ')).toEqual({ ok: true, text: 'You have £230.' });
+  });
+});
+
+describe('extractNumbers', () => {
+  it('reads the formats the spec lists', () => {
+    const t = extractNumbers('£12, 12.50, 12%, 3 days, 1,200 and £1.2k');
+    expect(t.map((x) => x.value)).toEqual([12, 12.5, 12, 3, 1200, 1200]);
+    expect(t.map((x) => x.percent)).toEqual([false, false, true, false, false, false]);
+    expect(t.map((x) => x.money)).toEqual([true, true, false, false, false, true]);
+    expect(t.map((x) => x.plainCount)).toEqual([false, false, false, true, true, false]);
+  });
+});

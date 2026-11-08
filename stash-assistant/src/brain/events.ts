@@ -1,0 +1,102 @@
+// Reactive rules (PLAN.md 8.4): what happens right after new transactions land.
+// Bank feeds and the scenario buttons call afterNewTxns; so does logging cash by text.
+import type { Deps, OutboundKind, OutboundMessage, Txn } from '../types';
+import * as copy from '../copy/messages';
+import { newThingLead } from '../copy/afford';
+import { tomorrowDaily } from '../engine/day';
+import { nextQuestion } from '../engine/questions';
+import { isQuietHours, toIsoDay } from '../clock';
+import { recomputePlan, refresh } from './context';
+
+/** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
+const INCOME_DIFFERENCE = 0.2;
+
+/**
+ * Adds the transactions to the user's feed and applies the reactive rules:
+ * an over-budget alert (once a day, again only if the whole week flips), a note when a
+ * variable pay lands unusually, and one queued question for anything new Stash spotted.
+ * source 'cash' (logged by text) sends no separate over alert: the reply to that text says it.
+ */
+export async function afterNewTxns(
+  deps: Deps, userId: string, txns: Txn[], opts: { source?: 'bank' | 'cash' } = {},
+): Promise<OutboundMessage[]> {
+  const { store, clock } = deps;
+  const state = store.require(userId);
+  const now = clock.now();
+  const today = toIsoDay(now);
+  const quiet = isQuietHours(now);
+  const sent: OutboundMessage[] = [];
+  const send = async (kind: OutboundKind, text: string) => {
+    const m = await deps.send(userId, kind, text);
+    sent.push(m);
+    return m;
+  };
+
+  const before = refresh(state, now);
+  const priorIncomes = before.analysis.incomes;
+  const priorQuestionIds = new Set(state.questions.map((q) => q.id));
+
+  const known = new Set(state.txns.map((t) => t.id));
+  for (const t of txns) {
+    if (known.has(t.id)) continue;
+    known.add(t.id);
+    state.txns.push(t);
+  }
+  const after = refresh(state, now);
+
+  const silent = state.profile.paused;
+  const flags = state.flags;
+  let overSent = false;
+  let incomeSent = false;
+
+  // 1. Over budget
+  if (!silent && opts.source !== 'cash' && txns.some((t) => t.amount < 0) && after.day.overToday) {
+    const firstToday = flags.overAlertDay !== today;
+    const weekFlipped = after.day.overWeek && !before.day.overWeek && flags.overWeekAlertWeek !== after.plan.weekStart;
+    if (firstToday || weekFlipped) {
+      if (quiet) {
+        flags.heldOverAlert = true; // the scheduler folds it into the 08:00 message
+      } else {
+        await send('over_alert', copy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) }));
+        flags.overAlertDay = today;
+        if (after.day.overWeek) flags.overWeekAlertWeek = after.plan.weekStart;
+        flags.heldOverAlert = false;
+        overSent = true;
+      }
+    }
+  }
+
+  // 2. Pay landed that is not what we planned on
+  if (!silent && !quiet && flags.lastProactiveDay !== today) {
+    for (const t of txns) {
+      if (t.amount <= 0) continue;
+      const stream = after.analysis.incomes.find((s) => s.counted && s.txnIds.includes(t.id));
+      const prior = stream ? priorIncomes.find((s) => s.key === stream.key) : undefined;
+      if (!stream || !prior || prior.pattern === 'fixed' || prior.typicalAmount <= 0) continue;
+      if (Math.abs(t.amount - prior.typicalAmount) / prior.typicalAmount <= INCOME_DIFFERENCE) continue;
+      const change = recomputePlan(state, now);
+      await send('income_landed', copy.incomeLanded({
+        label: stream.label, amount: t.amount, estimate: prior.typicalAmount, before: change.before, after: change.after,
+      }));
+      flags.lastProactiveDay = today;
+      incomeSent = true;
+      break;
+    }
+  }
+
+  // 3. Something new worth asking about: one question, one message
+  const fresh = state.questions.filter((q) => q.status === 'queued' && !priorQuestionIds.has(q.id));
+  if (!silent && !quiet && !overSent && !incomeSent && fresh.length > 0
+    && flags.lastQueuedQuestionDay !== today && !state.questions.some((q) => q.status === 'asked')) {
+    const q = nextQuestion(fresh);
+    if (q) {
+      await send('question', copy.appendQuestion(newThingLead(), q));
+      q.status = 'asked';
+      q.askedAt = now.toISOString();
+      flags.lastQueuedQuestionDay = today;
+    }
+  }
+
+  store.put(state);
+  return sent;
+}

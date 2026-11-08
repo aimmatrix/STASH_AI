@@ -1,0 +1,776 @@
+import { describe, expect, it } from 'vitest';
+import { createStore } from '../src/store/store';
+import { createClock } from '../src/clock';
+import { createRecordingSender } from '../src/transport/outbox';
+import { checkMessage } from '../src/copy/format';
+import { onboardUser } from '../src/brain/onboard';
+import { handleInbound } from '../src/brain/router';
+import { FakeLlm } from '../src/brain/llm';
+import * as afford from '../src/copy/afford';
+import type { Deps, IntentResult, LlmClient, OutboundMessage } from '../src/types';
+
+type PersonaId = 'sam' | 'priya' | 'jay' | 'alex';
+
+async function setup(opts: { persona?: PersonaId; llm?: LlmClient | null; startIso?: string; settled?: boolean } = {}) {
+  const store = createStore();
+  const clock = createClock(opts.startIso ?? '2026-11-09T09:00:00Z');
+  const logs: string[] = [];
+  const deps: Deps = { store, clock, llm: opts.llm ?? null, send: createRecordingSender(store, clock), log: (l) => logs.push(l) };
+  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: opts.persona ?? 'sam', consent: true });
+  const state = store.require(userId);
+  // 'settled': no question waiting, so unclear text is not read as an answer to one.
+  if (opts.settled) for (const q of state.questions) q.status = 'skipped';
+  const say = async (text: string) => {
+    const out = await handleInbound(deps, { userId, text, channel: 'simulator' });
+    for (const m of out) {
+      expect(checkMessage(m.text, m.kind), `${m.kind}: ${m.text}`).toEqual([]);
+      expect((m.text.match(/\?/g) ?? []).length, m.text).toBeLessThanOrEqual(1);
+    }
+    return out;
+  };
+  return { store, clock, deps, userId, state, logs, say };
+}
+
+const kinds = (out: OutboundMessage[]) => out.map((m) => m.kind);
+const texts = (out: OutboundMessage[]) => out.map((m) => m.text).join('\n---\n');
+
+describe('inbound plumbing', () => {
+  it('records the inbound and replies, finding the user by id or phone', async () => {
+    const { deps, state, userId } = await setup();
+    const byId = await handleInbound(deps, { userId, text: 'what can I spend today?', channel: 'simulator' });
+    expect(byId).toHaveLength(1);
+    expect(byId[0].text).toContain('£32 to spend today');
+    const byPhone = await handleInbound(deps, { phone: 'whatsapp:+447700900123', text: 'how am I doing', channel: 'whatsapp' });
+    expect(byPhone).toHaveLength(1);
+    expect(state.inbox.map((m) => m.text)).toEqual(['what can I spend today?', 'how am I doing']);
+    expect(state.inbox[1].channel).toBe('whatsapp');
+    expect(state.flags.lastInboundAt).toBeDefined();
+  });
+
+  it('an unknown user gets no reply', async () => {
+    const { deps } = await setup();
+    expect(await handleInbound(deps, { userId: 'u_nope', text: 'hi', channel: 'simulator' })).toEqual([]);
+    expect(await handleInbound(deps, { phone: '+447999000111', text: 'hi', channel: 'whatsapp' })).toEqual([]);
+    expect(await handleInbound(deps, { text: 'hi', channel: 'whatsapp' })).toEqual([]);
+  });
+
+  it('returns exactly what was sent', async () => {
+    const { say, state } = await setup();
+    const before = state.outbox.length;
+    const out = await say('bills');
+    expect(state.outbox.slice(before)).toEqual(out);
+  });
+
+  it('answers the simple questions from the engine', async () => {
+    const { say } = await setup();
+    expect(texts(await say('how am I doing'))).toContain('£0 of £230 spent');
+    expect(texts(await say("what's coming out"))).toContain('Coming out this week');
+    expect(texts(await say('help'))).toContain('what you can text me');
+    expect(texts(await say('why'))).toContain('how I got');
+    expect(texts(await say('hi'))).toContain('Hi Sam');
+    expect(texts(await say('thanks'))).toContain('Any time');
+    expect(await say('   ')).toEqual([]);
+  });
+
+  it('daily on and off flip the setting', async () => {
+    const { say, state } = await setup();
+    expect(texts(await say('daily on'))).toContain('8:30');
+    expect(state.profile.dailyReminders).toBe(true);
+    await say('daily off');
+    expect(state.profile.dailyReminders).toBe(false);
+  });
+});
+
+describe('answering questions', () => {
+  it('a numbered reply updates the budget, says what changed, then asks the next question', async () => {
+    const { say, state } = await setup();
+    const out = await say('1'); // 'Part of my income'
+    expect(kinds(out)).toEqual(['answer_ack', 'question']);
+    expect(out[0].text).toContain('J SMITH');
+    expect(out[0].text).toMatch(/Your week is now \*£\d+\*, up £\d+/);
+    expect(out[1].text).toContain('(2 of 2)');
+    expect(out[1].text).toContain('Netflix');
+    expect(state.rules).toContainEqual({ key: 'J SMITH', meaning: 'income' });
+    expect(state.plan!.budget).toBeGreaterThan(23000);
+    expect(out[0].text).toContain(`£${Math.round(state.plan!.available / 100)}`);
+    expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('answered');
+    expect(state.questions.find((q) => q.id === 'q_amount_changed_netflix')?.status).toBe('asked');
+    expect(state.flags.onboardingQuestionsAsked).toBe(2);
+  });
+
+  it('the last onboarding answer sends no further question', async () => {
+    const { say, state } = await setup();
+    await say('1');
+    const out = await say('1');
+    expect(kinds(out)).toEqual(['answer_ack']);
+    expect(state.questions.every((q) => q.status === 'answered')).toBe(true);
+  });
+
+  it('"someone paying me back" leaves the week alone', async () => {
+    const { say, state } = await setup();
+    const out = await say('2');
+    expect(out[0].text).toContain('Your week stays *£230*');
+    expect(state.plan!.budget).toBe(23000);
+  });
+
+  it('free text it understands answers the question', async () => {
+    const { say, state } = await setup();
+    const out = await say("it's my mum paying me back");
+    expect(out[0].kind).toBe('answer_ack');
+    expect(state.rules).toContainEqual({ key: 'J SMITH', meaning: 'payback' });
+  });
+
+  it('yes and no answer yes/no questions', async () => {
+    const { say, state } = await setup({ persona: 'priya' });
+    const out = await say('yes'); // variable pay: "Yes, that works"
+    expect(out[0].kind).toBe('answer_ack');
+    expect(state.questions.find((q) => q.kind === 'variable_income')?.status).toBe('answered');
+  });
+
+  it('three questions during onboarding, one per message, and the rest stay queued', async () => {
+    const { say, state } = await setup({ persona: 'jay' }); // Jay has four
+    expect(state.questions.filter((q) => q.status !== 'answered')).toHaveLength(4);
+    const second = await say('1');
+    expect(kinds(second)).toEqual(['answer_ack', 'question']);
+    expect(second[1].text).toContain('(2 of 3)');
+    const third = await say('1');
+    expect(kinds(third)).toEqual(['answer_ack', 'question']);
+    expect(third[1].text).toContain('(3 of 3)');
+    const last = await say('1');
+    expect(kinds(last)).toEqual(['answer_ack']); // the fourth is left for the scheduler to piggyback
+    expect(state.flags.onboardingQuestionsAsked).toBe(3);
+    expect(state.questions.filter((q) => q.status === 'queued')).toHaveLength(1);
+    expect(state.questions.filter((q) => q.status === 'asked')).toHaveLength(0);
+  });
+
+  it('free text it does not understand: asks again simply once, then skips', async () => {
+    const { say, state } = await setup();
+    const first = await say('blah blah');
+    expect(kinds(first)).toEqual(['question']);
+    expect(first[0].text).toContain("I'll ask that another way");
+    expect(first[0].text).toContain('1 Part of my income');
+    expect(state.flow).toEqual({ type: 'free_text_answer', questionId: 'q_p2p_in_j_smith', attempts: 1 });
+    const second = await say('blah again');
+    expect(second[0].text).toContain("I'll leave that out for now");
+    expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('skipped');
+    expect(state.flow).toBeUndefined();
+    expect(second[1].kind).toBe('question'); // onboarding goes on to the next one
+  });
+
+  it('skip skips', async () => {
+    const { say, state } = await setup();
+    const out = await say('skip');
+    expect(out[0].text).toContain("I'll leave that out for now");
+    expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('skipped');
+    expect(state.rules).toEqual([]);
+  });
+
+  it('a number that is not an option is asked again, not guessed', async () => {
+    const { say, state } = await setup();
+    const out = await say('7');
+    expect(out[0].text).toContain("I'll ask that another way");
+    expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('asked');
+  });
+
+  it('a clear other request while a question waits is handled, and the question stays', async () => {
+    const { say, state } = await setup();
+    const out = await say('what can I spend today?');
+    expect(kinds(out)).toEqual(['reply']);
+    expect(out[0].text).toContain('to spend today');
+    expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('asked');
+    const next = await say('1');
+    expect(next[0].kind).toBe('answer_ack');
+  });
+
+  it('a different amount: asks how much, then plans on it', async () => {
+    const { say, state } = await setup({ persona: 'priya' });
+    const ask = await say('2'); // 'Use a different amount'
+    expect(kinds(ask)).toEqual(['question']);
+    expect(ask[0].text).toBe('How much a week should I plan on?');
+    expect(state.flow).toMatchObject({ type: 'free_text_answer', attempts: 0 });
+    const done = await say('150');
+    expect(done[0].kind).toBe('answer_ack');
+    expect(state.rules).toContainEqual({ key: expect.stringMatching(/BEAN/i), meaning: 'income', weeklyEstimate: 15000 });
+    expect(state.flow).toBeUndefined();
+    expect(done[0].text).toContain('£150 a week');
+  });
+
+  it('a different amount: an unclear reply asks for a number once, then lets it go', async () => {
+    const { say, state } = await setup({ persona: 'priya' });
+    await say('2');
+    const again = await say('lots');
+    expect(again[0].text).toContain('I need an amount');
+    expect(state.flow).toMatchObject({ attempts: 1 });
+    const out = await say('no idea really');
+    expect(out[0].text).toContain("I'll leave that out for now");
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('a stray number, yes or no with nothing waiting is just noted', async () => {
+    const { say } = await setup();
+    await say('1');
+    await say('1');
+    expect(texts(await say('2'))).toContain('Okay.');
+    expect(texts(await say('yes'))).toContain('Okay.');
+  });
+});
+
+describe('did you mean', () => {
+  it('asks instead of guessing on an ambiguous message, and picking an option runs it', async () => {
+    const { say, state } = await setup({ settled: true });
+    const txns = state.txns.length;
+    const out = await say('£12');
+    expect(kinds(out)).toEqual(['reply']);
+    expect(out[0].text).toContain('Did you mean');
+    expect(out[0].text).toContain('1 Log £12 you spent');
+    expect(state.txns.length).toBe(txns); // nothing logged on a guess
+    expect(state.flow).toMatchObject({ type: 'clarify', originalText: '£12' });
+
+    const picked = await say('1');
+    expect(picked[0].text).toContain('Got it, £12.');
+    expect(state.txns.length).toBe(txns + 1);
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('gibberish offers the two most useful things', async () => {
+    const { say, state } = await setup({ settled: true });
+    const out = await say('asdfgh');
+    expect(out[0].text).toBe('Did you mean one of these?\n1 What you can spend today\n2 How your week is going');
+    const picked = await say('2');
+    expect(picked[0].text).toContain('spent* this week');
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('a reply that is not a number drops the offer and is read as a fresh message', async () => {
+    const { say, state } = await setup({ settled: true });
+    await say('asdfgh');
+    const out = await say('bills');
+    expect(out[0].text).toContain('Coming out this week');
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('a lone amount offers adding to a goal only when there is a goal', async () => {
+    const { say } = await setup({ settled: true });
+    const noGoal = await say('£12');
+    expect(noGoal[0].text).not.toContain('goal');
+    await say('2');
+    await say('save £400 for a holiday by march');
+    await say('1');
+    const withGoal = await say('£12');
+    expect(withGoal[0].text).toContain('2 Add £12 to a goal');
+  });
+
+  it('LLM: a confident classification is executed', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'week_status' }, confidence: 0.9, source: 'llm' } });
+    const { say } = await setup({ llm, settled: true });
+    const out = await say('whats the damage this week then');
+    expect(out[0].text).toContain('spent* this week');
+    expect(llm.classifyCalls).toHaveLength(1);
+  });
+
+  it('LLM: a hesitant classification becomes one of the options, never an action', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'upcoming_bills' }, confidence: 0.45, source: 'llm' } });
+    const { say, state } = await setup({ llm, settled: true });
+    const out = await say('the usual stuff');
+    expect(out[0].text).toContain('Did you mean');
+    expect(out[0].text).toContain("1 What's coming out this week");
+    expect(state.flow).toMatchObject({ type: 'clarify' });
+  });
+
+  it('LLM: an amount the user never typed is rejected', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'log_spend', amount: 9900 }, confidence: 0.95, source: 'llm' } });
+    const { say, state } = await setup({ llm, settled: true });
+    const txns = state.txns.length;
+    const out = await say('ugh money is a nightmare');
+    expect(out[0].text).toContain('Did you mean');
+    expect(state.txns.length).toBe(txns);
+  });
+
+  it('LLM: invalid intents are ignored', async () => {
+    const bad = { intent: { type: 'wire_money', amount: 100 }, confidence: 0.99, source: 'llm' } as unknown as IntentResult;
+    const { say } = await setup({ llm: new FakeLlm({ classify: bad }), settled: true });
+    const out = await say('asdfgh');
+    expect(out[0].text).toContain('Did you mean');
+  });
+
+  it('LLM: will not pause someone\'s messages on a guess', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'pause' }, confidence: 0.8, source: 'llm' } });
+    const { say, state } = await setup({ llm, settled: true });
+    await say('i am so done with this');
+    expect(state.profile.paused).toBe(false);
+  });
+
+  it('LLM: is not asked when the rules are sure', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'help' }, confidence: 0.99, source: 'llm' } });
+    const { say } = await setup({ llm, settled: true });
+    await say('what can I spend today?');
+    await say('1');
+    expect(llm.classifyCalls).toHaveLength(0);
+  });
+});
+
+describe('pause and resume', () => {
+  it('stop pauses, one notice after that, then quiet until resume', async () => {
+    const { say, state } = await setup();
+    const paused = await say('STOP');
+    expect(kinds(paused)).toEqual(['system']);
+    expect(paused[0].text).toContain('Text RESUME');
+    expect(state.profile.paused).toBe(true);
+
+    const notice = await say('hello?');
+    expect(notice).toHaveLength(1);
+    expect(notice[0].text).toBe("I'm paused. Text RESUME to start again.");
+    expect(state.flags.pausedNoticeSent).toBe(true);
+
+    expect(await say('what can I spend today?')).toEqual([]);
+    expect(await say('anyone there')).toEqual([]);
+
+    const resumed = await say('RESUME');
+    expect(resumed[0].text).toContain('Welcome back');
+    expect(state.profile.paused).toBe(false);
+    expect(state.flags.pausedNoticeSent).toBe(false);
+    expect(texts(await say('how am I doing'))).toContain('spent');
+  });
+
+  it('START resumes too, and a second pause gets a fresh notice', async () => {
+    const { say } = await setup();
+    await say('pause');
+    await say('hi');
+    expect(texts(await say('START'))).toContain('Welcome back');
+    await say('pause');
+    expect(texts(await say('hi'))).toContain("I'm paused");
+  });
+
+  it('the inbound is still recorded while paused', async () => {
+    const { say, state } = await setup();
+    await say('stop');
+    await say('are you there');
+    expect(state.inbox.at(-1)?.text).toBe('are you there');
+  });
+});
+
+describe('goals', () => {
+  it('end to end: ask what is missing one piece at a time, confirm, activate, and the budget changes', async () => {
+    const { say, state } = await setup();
+    await say('1');
+    await say('1'); // clear the onboarding questions
+    const budgetBefore = state.plan!.budget;
+
+    const nameAsk = await say('I want to save up');
+    expect(nameAsk[0].text).toBe("What's it for?");
+    const targetAsk = await say('a holiday');
+    expect(targetAsk[0].text).toBe('How much do you want to save?');
+    const dateAsk = await say('£400');
+    expect(dateAsk[0].text).toBe('By when? Reply with a month, like "March", or SKIP.');
+    const confirm = await say('march');
+    expect(kinds(confirm)).toEqual(['goal_confirm']);
+    expect(confirm[0].text).toContain('£400 by 1 Mar is *£25 a week*');
+    expect(confirm[0].text).toContain(`Your week goes from £${budgetBefore / 100} to £${budgetBefore / 100 - 25}`);
+    expect(confirm[0].text).toContain('1 Yes, start it');
+    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm' });
+    expect(state.goals).toHaveLength(0); // only confirm activates
+
+    const started = await say('1');
+    expect(kinds(started)).toEqual(['goal_update']);
+    expect(started[0].text).toContain('Holiday is on');
+    expect(started[0].text).toContain('*£25 a week*');
+    expect(state.goals).toHaveLength(1);
+    expect(state.goals[0]).toMatchObject({ name: 'Holiday', target: 40000, targetDate: '2027-03-01', weeklyContribution: 2500, status: 'active', saved: 0 });
+    expect(state.plan!.budget).toBe(budgetBefore - 2500);
+    expect(state.plan!.goalsWeekly).toBe(2500);
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('everything in one message goes straight to the confirmation', async () => {
+    const { say, state } = await setup();
+    const out = await say('I want to save £400 for a holiday by March');
+    expect(kinds(out)).toEqual(['goal_confirm']);
+    expect(out[0].text).toContain('£400 by 1 Mar');
+    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm', draft: { name: 'Holiday', target: 40000, targetDate: '2027-03-01' } });
+  });
+
+  it('no date: SKIP, and Stash suggests a pace', async () => {
+    const { say } = await setup();
+    await say('save £400 for a holiday');
+    const out = await say('skip');
+    expect(out[0].kind).toBe('goal_confirm');
+    expect(out[0].text).toMatch(/takes about \d+ weeks/);
+  });
+
+  it('"whenever" means no date', async () => {
+    const { say } = await setup();
+    await say('save £400 for a holiday');
+    const out = await say('whenever');
+    expect(out[0].kind).toBe('goal_confirm');
+    expect(out[0].text).toMatch(/takes about \d+ weeks/);
+  });
+
+  it('a date it cannot read is asked again, without a new question mark', async () => {
+    const { say, state } = await setup();
+    await say('save £400 for a bike');
+    const again = await say('purple');
+    expect(again[0].text).toBe(`I didn't catch a date. Try a month like "March", or reply SKIP.`);
+    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'date' });
+    const ok = await say('in 3 months');
+    expect(ok[0].kind).toBe('goal_confirm');
+    expect(ok[0].text).toContain('£400 by 9 Feb');
+  });
+
+  it('a target that is not an amount is asked again', async () => {
+    const { say } = await setup();
+    await say('save for a holiday');
+    const out = await say('lots');
+    expect(out[0].text).toContain('I need an amount');
+  });
+
+  it('2 "Make it smaller" asks for a new amount, then confirms again', async () => {
+    const { say, state } = await setup();
+    await say('save £400 for a holiday by march');
+    const ask = await say('2');
+    expect(ask[0].text).toBe('How much do you want to save?');
+    const confirm = await say('£200');
+    expect(confirm[0].kind).toBe('goal_confirm');
+    expect(confirm[0].text).toContain('£200 by 1 Mar');
+    expect(state.goals).toHaveLength(0);
+    await say('1');
+    expect(state.goals[0].target).toBe(20000);
+  });
+
+  it('3 cancels, and so does "cancel" at any point', async () => {
+    const { say, state } = await setup();
+    await say('save £400 for a holiday by march');
+    const out = await say('3');
+    expect(out[0].kind).toBe('goal_update');
+    expect(out[0].text).toContain("I've dropped");
+    expect(state.flow).toBeUndefined();
+    expect(state.goals).toHaveLength(0);
+
+    await say('save for a holiday');
+    const out2 = await say('cancel');
+    expect(out2[0].text).toContain("I've dropped");
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('when the goal is too tight, 2 uses the later date', async () => {
+    const { say, state } = await setup();
+    const out = await say('save £5,000 for a house by december');
+    expect(out[0].text).toContain('less than half what you usually spend');
+    expect(out[0].text).toContain('2 Use ');
+    const flow = state.flow as { proposal?: { laterDate?: string; laterWeekly?: number } };
+    expect(flow.proposal?.laterDate).toBeDefined();
+    await say('2');
+    expect(state.goals).toHaveLength(1);
+    expect(state.goals[0].targetDate).toBe(flow.proposal!.laterDate);
+    expect(state.goals[0].weeklyContribution).toBe(flow.proposal!.laterWeekly);
+  });
+
+  it('other requests during a goal flow are answered and the goal flow stays', async () => {
+    const { say, state } = await setup();
+    await say('save for a holiday');
+    const out = await say('what can I spend today?');
+    expect(out[0].text).toContain('to spend today');
+    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'target' });
+    const next = await say('£300');
+    expect(next[0].text).toContain('By when?');
+  });
+
+  it('anything else at the confirmation shows it again', async () => {
+    const { say } = await setup();
+    await say('save £400 for a holiday by march');
+    const out = await say('hmm what');
+    expect(out[0].kind).toBe('goal_confirm');
+  });
+
+  it('putting money in a goal, until it is done', async () => {
+    const { say, state } = await setup();
+    await say('save £100 for a gift by march');
+    await say('1');
+    const budget = state.plan!.budget;
+    const added = await say('put £20 in gift');
+    expect(added[0].kind).toBe('goal_update');
+    expect(added[0].text).toContain('Added £20 to Gift');
+    expect(added[0].text).toContain('£20 of £100');
+    expect(state.goals[0].saved).toBe(2000);
+    const done = await say('add £80 to my gift pot');
+    expect(done[0].text).toContain('You did it!');
+    expect(state.goals[0].status).toBe('done');
+    expect(state.plan!.budget).toBeGreaterThan(budget); // its weekly amount is free again
+  });
+
+  it('a goal name that does not exist, no goals at all, and which goal', async () => {
+    const { say, state } = await setup();
+    expect(texts(await say('put £20 in holiday'))).toContain("don't have a goal yet");
+    await say('save £100 for a gift by march');
+    await say('1');
+    expect(texts(await say('put £20 in holiday'))).toContain("I can't find that goal. You've got Gift.");
+    // One goal and none named: that goal.
+    expect(texts(await say('add £5 to my goal'))).toContain('Added £5 to Gift');
+    // Two goals and none named: ask which, never pick.
+    await say('save £50 for a bike by march');
+    await say('1');
+    expect(state.goals).toHaveLength(2);
+    const ask = await say('add £5 to my goal');
+    expect(ask[0].text).toContain('Did you mean');
+    expect(ask[0].text).toContain('1 Add £5 to Gift');
+    expect(ask[0].text).toContain('2 Add £5 to Bike');
+    const before = state.goals.map((g) => g.saved);
+    expect(state.goals.map((g) => g.saved)).toEqual(before); // nothing moved yet
+    await say('2');
+    expect(state.goals.find((g) => g.name === 'Bike')?.saved).toBe(500);
+  });
+
+  it('lists goals', async () => {
+    const { say } = await setup();
+    expect(texts(await say('my goals'))).toContain('No goals yet');
+    await say('save £400 for a holiday by march');
+    await say('1');
+    const out = await say('my goals');
+    expect(out[0].text).toContain('Holiday: £0 of £400 saved, by 1 Mar, £25 a week');
+  });
+
+  it('the leftover offer from the weekly review: 1 moves it, 2 keeps it', async () => {
+    const { say, state } = await setup();
+    await say('save £400 for a holiday by march');
+    await say('1');
+    const goalId = state.goals[0].id;
+
+    state.flow = { type: 'leftover', amount: 3200, goalId };
+    const moved = await say('1');
+    expect(moved[0].text).toBe('Done, *£32* moved into Holiday.');
+    expect(state.goals[0].saved).toBe(3200);
+    expect(state.flow).toBeUndefined();
+
+    state.flow = { type: 'leftover', amount: 3200, goalId };
+    const kept = await say('no');
+    expect(kept[0].text).toBe('Okay, *£32* stays with you.');
+    expect(state.goals[0].saved).toBe(3200);
+    expect(state.flow).toBeUndefined();
+
+    state.flow = { type: 'leftover', amount: 3200, goalId };
+    const yes = await say('yes');
+    expect(yes[0].text).toContain('moved into Holiday');
+    expect(state.goals[0].saved).toBe(6400);
+  });
+
+  it('leftover: other messages are answered and the offer stays open', async () => {
+    const { say, state } = await setup();
+    await say('save £400 for a holiday by march');
+    await say('1');
+    state.flow = { type: 'leftover', amount: 3200, goalId: state.goals[0].id };
+    const out = await say('how am I doing');
+    expect(out[0].text).toContain('spent');
+    expect(state.flow).toMatchObject({ type: 'leftover' });
+  });
+});
+
+describe('cash spends', () => {
+  it('logs the spend as cash and replies with what is left today', async () => {
+    const { say, state } = await setup();
+    const out = await say('spent £12 on lunch');
+    expect(kinds(out)).toEqual(['reply']);
+    expect(out[0].text).toBe("Got it, £12 on lunch. £20 left for today.");
+    const txn = state.txns.at(-1)!;
+    expect(txn).toMatchObject({ type: 'cash_manual', amount: -1200, date: '2026-11-09', description: 'LUNCH', category: 'Food' });
+    const week = await say('how am I doing');
+    expect(week[0].text).toContain('£12 of £230 spent');
+  });
+
+  it('categories and labels', async () => {
+    const { say, state } = await setup();
+    await say('spent £8 cash on a haircut');
+    expect(state.txns.at(-1)).toMatchObject({ description: 'HAIRCUT', category: 'Health', amount: -800 });
+    await say('12 quid on a taxi');
+    expect(state.txns.at(-1)).toMatchObject({ description: 'TAXI', category: 'Transport', amount: -1200 });
+    await say('paid £30 for shoes');
+    expect(state.txns.at(-1)).toMatchObject({ description: 'SHOES', category: 'Shopping' });
+    await say('£4.50 coffee');
+    expect(state.txns.at(-1)).toMatchObject({ amount: -450, category: 'Food' });
+  });
+
+  it('going over says so in the reply, sets overAlertDay, and sends no separate alert', async () => {
+    const { say, state } = await setup();
+    const out = await say('spent £47 on shoes');
+    expect(out).toHaveLength(1);
+    expect(out[0].kind).toBe('reply');
+    expect(out[0].text).toContain("That's £15 over today's £32");
+    expect(state.flags.overAlertDay).toBe('2026-11-09');
+    expect(state.outbox.some((m) => m.kind === 'over_alert')).toBe(false);
+  });
+
+  it('going past the week says so', async () => {
+    const { say, state } = await setup();
+    const out = await say('spent £300 on a jacket');
+    expect(out[0].text).toContain("past this week's amount");
+    expect(state.flags.overWeekAlertWeek).toBe('2026-11-09');
+    expect(out).toHaveLength(1);
+  });
+
+  it('the logged spend changes tomorrow\'s amount too', async () => {
+    const { say } = await setup();
+    await say('spent £47 on shoes');
+    const out = await say('what can I spend today?');
+    expect(out[0].text).toContain('over today');
+  });
+});
+
+describe('open questions: can I afford...', () => {
+  const LLM_OK = 'A £60 jacket would leave you £170 for the rest of the week.';
+
+  it('via the LLM, accepted: the guarded reply is sent as is', async () => {
+    const llm = new FakeLlm({ reply: LLM_OK });
+    const { say, state } = await setup({ llm });
+    const out = await say('can I afford a £60 jacket this week?');
+    expect(out).toHaveLength(1);
+    expect(out[0].kind).toBe('reply');
+    expect(out[0].text).toBe(LLM_OK);
+    expect(llm.replyCalls).toHaveLength(1);
+    expect(llm.classifyCalls).toHaveLength(0);
+    const ctx = llm.replyCalls[0].ctx;
+    expect(ctx.allowedNumbers).toContain('£60');
+    expect(ctx.allowedNumbers).toContain('£170'); // what it would leave, worked out by the router
+    expect(ctx.allowedNumbers).toContain('£24'); // per day over the 7 days left
+    expect(state.guardLog).toEqual([]);
+  });
+
+  it('via the LLM, rejected by the guard: falls back to the template and logs it', async () => {
+    const llm = new FakeLlm({ reply: 'A £60 jacket would leave you £999 for the rest of the week.' });
+    const { say, state, logs } = await setup({ llm });
+    const out = await say('can I afford a £60 jacket this week?');
+    expect(out[0].text).toBe('A £60 jacket would leave you *£170* for the rest of the week, about £24 a day.');
+    expect(state.guardLog).toHaveLength(1);
+    expect(state.guardLog[0]).toMatchObject({
+      at: '2026-11-09T09:00:00.000Z',
+      reply: 'A £60 jacket would leave you £999 for the rest of the week.',
+    });
+    expect(state.guardLog[0].reason).toContain('£999');
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toBe(`2026-11-09T09:00:00.000Z u_447700900123 ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
+  });
+
+  it('with the LLM giving nothing (timeout): the template, no guard log', async () => {
+    const llm = new FakeLlm({ reply: null });
+    const { say, state } = await setup({ llm });
+    const out = await say('can I afford a £60 jacket this week?');
+    expect(out[0].text).toContain('A £60 jacket would leave you *£170*');
+    expect(state.guardLog).toEqual([]);
+  });
+
+  it('with llm null: the template', async () => {
+    const { say } = await setup({ llm: null });
+    const out = await say('can I afford a £60 jacket this week?');
+    expect(kinds(out)).toEqual(['reply']);
+    expect(out[0].text).toBe('A £60 jacket would leave you *£170* for the rest of the week, about £24 a day.');
+  });
+
+  it('when it does not fit: kind, no shame, says what is left', async () => {
+    const { say } = await setup();
+    await say('spent £195 on a coat'); // £35 left this week
+    const out = await say('can I afford a £60 jacket?');
+    expect(out[0].text).toBe("That's more than the £35 you've got left this week. It's your call. Next week starts fresh on Monday.");
+  });
+
+  it('when the week is already used up', async () => {
+    const { say } = await setup();
+    await say('spent £300 on a coat');
+    const out = await say('can I afford £20 this week?');
+    expect(out[0].text).toContain("You've already used this week's amount");
+  });
+
+  it('uses what is left after today\'s spending, not the full week', async () => {
+    const { say } = await setup();
+    await say('spent £30 on lunch');
+    const out = await say('could I spend £50 on shoes');
+    expect(out[0].text).toContain('£150'); // 230 - 30 - 50
+  });
+
+  it('any other open question: LLM answer when it passes the guard, else what we know', async () => {
+    const good = new FakeLlm({ reply: 'You have £230 this week, so a normal week is fine.' });
+    const a = await setup({ llm: good });
+    expect((await a.say('is it normal to want a takeaway tonight?'))[0].text).toBe('You have £230 this week, so a normal week is fine.');
+
+    const bad = new FakeLlm({ reply: 'You have £777 this week.' });
+    const b = await setup({ llm: bad });
+    const out = await b.say('is it normal to want a takeaway tonight?');
+    expect(out[0].text).toContain("Good question. Here's what I know:");
+    expect(b.state.guardLog).toHaveLength(1);
+
+    const c = await setup({ llm: null });
+    expect((await c.say('is it normal to want a takeaway tonight?'))[0].text).toContain("Good question. Here's what I know:");
+  });
+
+  it('an LLM reply with two questions is rejected', async () => {
+    const llm = new FakeLlm({ reply: 'You have £230. Want to save some? Or spend it?' });
+    const { say, state } = await setup({ llm });
+    const out = await say('is it normal to want a takeaway tonight?');
+    expect(out[0].text).toContain('Good question');
+    expect(state.guardLog[0].reason).toContain("more than one '?'");
+  });
+});
+
+describe('advice topics', () => {
+  it.each([
+    'should I invest my leftover?',
+    'is bitcoin a good idea',
+    'can I get a loan',
+    'which credit card is best',
+    'what should I do about my pension',
+    'should I open an ISA',
+    'how do I pay less tax',
+  ])('%s -> cannot advise, and the LLM is never called', async (text) => {
+    const llm = new FakeLlm({ reply: 'You should put it all in crypto', classify: { intent: { type: 'help' }, confidence: 0.99, source: 'llm' } });
+    const { say } = await setup({ llm });
+    const out = await say(text);
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toBe("I can't advise on that, but I can show you what you've got to spend.");
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(llm.classifyCalls).toHaveLength(0);
+  });
+});
+
+describe('state is saved', () => {
+  it('flows and answers survive in the store between messages', async () => {
+    const { say, store, userId } = await setup();
+    await say('save for a holiday');
+    expect(store.require(userId).flow).toMatchObject({ type: 'goal', awaiting: 'target' });
+    await say('£400');
+    expect(store.require(userId).flow).toMatchObject({ type: 'goal', awaiting: 'date', draft: { name: 'Holiday', target: 40000 } });
+  });
+
+  it('every message sent in a long conversation passes the copy checks', async () => {
+    const { say } = await setup({ persona: 'alex' });
+    for (const text of ['1', '2', '1', 'bills', 'spent £9 on lunch', 'save £500 for a trip by june', '1', 'my goals', 'how am I doing',
+      'put £40 in trip', 'daily on', 'why', 'help', 'can I afford a £30 dinner?', 'asdf', '1', 'stop', 'hi', 'resume']) {
+      await say(text);
+    }
+  });
+});
+
+describe('copy/afford wording', () => {
+  const cases: [string, string][] = [
+    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 18300, daysLeft: 5 }), 'A £60 jacket would leave you *£123* for the rest of the week, about £24 a day.'],
+    [afford.afford({ amount: 8000, label: 'jacket', remainingWeek: 18300, daysLeft: 5 }), 'An £80 jacket would leave you *£103* for the rest of the week, about £20 a day.'],
+    [afford.afford({ amount: 6000, remainingWeek: 18300, daysLeft: 5 }), 'Spending £60 would leave you *£123* for the rest of the week, about £24 a day.'],
+    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 18300, daysLeft: 1 }), 'A £60 jacket would leave you *£123* for the rest of the week.'],
+    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 6000, daysLeft: 3 }), "A £60 jacket would use up everything you've got left this week."],
+    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 4500, daysLeft: 3 }), "That's more than the £45 you've got left this week. It's your call. Next week starts fresh on Monday."],
+    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 0, daysLeft: 3 }), "You've already used this week's amount, so a £60 jacket would be on top. Next week starts fresh on Monday."],
+    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: -500, daysLeft: 3 }), "You've already used this week's amount, so a £60 jacket would be on top. Next week starts fresh on Monday."],
+    [afford.afford({ amount: 450, label: 'coffee', remainingWeek: 18300, daysLeft: 5 }), 'A £4.50 coffee would leave you *£179* for the rest of the week, about £35 a day.'],
+    [afford.askWeeklyAmount(), 'How much a week should I plan on?'],
+    [afford.amountAgain(), 'I need an amount, like £150. How much a week should I plan on?'],
+    [afford.goalTargetAgain(), 'I need an amount, like £400. How much do you want to save?'],
+    [afford.goalDateAgain(), `I didn't catch a date. Try a month like "March", or reply SKIP.`],
+    [afford.newThingLead(), 'I spotted something new.'],
+    [afford.thanks(), "Any time 😊 I'm here whenever you need me."],
+    [afford.noted(), 'Okay. Text "help" any time to see what I can do.'],
+    [afford.noGoalYet(), 'You don\'t have a goal yet. Text something like "save £400 for a holiday by March" to start one.'],
+    [afford.goalNotFound({ names: ['Holiday', 'Bike'] }), "I can't find that goal. You've got Holiday, Bike."],
+    [afford.goalAlreadyDone({ name: 'Holiday' }), 'Holiday is already fully saved 🎉'],
+  ];
+
+  it.each(cases)('%s', (text, expected) => {
+    expect(text).toBe(expected);
+    expect(checkMessage(text, 'reply'), text).toEqual([]);
+    expect((text.match(/\?/g) ?? []).length).toBeLessThanOrEqual(1);
+  });
+});
