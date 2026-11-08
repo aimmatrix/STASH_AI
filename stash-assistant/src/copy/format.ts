@@ -1,0 +1,139 @@
+// Formatting helpers and the message checker for chat copy (PLAN.md section 9).
+// Pure functions only: no I/O, no clock reads, no randomness.
+import type { Category, IsoDay, OutboundKind, Pence, Question } from '../types';
+import { diffDays, formatDayShort } from '../clock';
+import { formatExact, formatMoney } from '../money';
+
+/** House money format: '£260', '£4.50'. */
+export function money(p: Pence): string {
+  return formatMoney(p);
+}
+
+/** Bills under £20 show their pence ('Netflix £12.99'); £20 and over use the house format ('PureGym £25'). */
+export function billAmount(p: Pence): string {
+  return p < 2000 ? formatExact(p) : formatMoney(p);
+}
+
+/** 'Fri 14 Nov' */
+export function day(d: IsoDay): string {
+  return formatDayShort(d);
+}
+
+/** 'Fri' from a day. */
+export function shortWeekday(d: IsoDay): string {
+  return formatDayShort(d).split(' ')[0];
+}
+
+// Ported from constants/Categories.ts @ 33eef132
+export const CATEGORY_EMOJI: Record<Category, string> = {
+  Food: '🍔',
+  Transport: '🚆',
+  Housing: '🏠',
+  Bills: '💡',
+  Shopping: '🛍️',
+  Entertainment: '🎬',
+  Health: '💊',
+  Subscriptions: '🔁',
+  Savings: '💰',
+  Other: '📦',
+};
+
+export const LIMITS = { welcome: 1000, weekly_review: 700, default: 600 } as const;
+
+/** Shame and jargon. Whole-word, case-insensitive. */
+export const BANNED_WORDS: string[] = [
+  'overspent', 'overspend', 'overspending', 'overspender',
+  'failed', 'fail', 'fails', 'failure', 'failing',
+  'bad', 'badly', 'naughty', 'irresponsible', 'irresponsibly', 'careless', 'reckless',
+  'waste', 'wasted', 'wasteful', 'blew', 'blown', 'splurge', 'splurged',
+  'should have', "should've", 'shouldn\'t have', 'shouldn’t have',
+  'guilty', 'blame', 'shame', 'ashamed', 'mistake', 'punish',
+  'obligation', 'obligations', 'discretionary', 'provisional', 'provisionally',
+  'allocation', 'allocate', 'allocated', 'exceeded', 'exceed', 'deficit', 'shortfall',
+  'budget breach', 'breach', 'warning', 'overdrawn', 'arrears', 'liability', 'liabilities',
+  'committed', 'disposable', 'cashflow', 'cash flow', 'burn rate', 'threshold', 'variance',
+  'algorithm', 'non-essential', 'unaffordable', 'insufficient',
+];
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const BANNED_REGEXES: { word: string; re: RegExp }[] = BANNED_WORDS.map((word) => ({
+  word,
+  re: new RegExp(`(?<![a-z'’])${escapeRegex(word.toLowerCase()).replace(/ /g, '\\s+')}(?![a-z'’])`, 'i'),
+}));
+
+export function limitFor(kind: OutboundKind): number {
+  if (kind === 'welcome') return LIMITS.welcome;
+  if (kind === 'weekly_review') return LIMITS.weekly_review;
+  return LIMITS.default;
+}
+
+/** Problems with a message: empty, too long, more than one '?', a banned word, or formatting that would look broken. [] means fine. */
+export function checkMessage(text: string, kind: OutboundKind): string[] {
+  if (typeof text !== 'string' || text.trim().length === 0) return ['empty message'];
+  const problems: string[] = [];
+  const limit = limitFor(kind);
+  if (text.length > limit) problems.push(`too long: ${text.length} > ${limit}`);
+  const questionMarks = (text.match(/\?/g) ?? []).length;
+  if (questionMarks > 1) problems.push(`more than one '?': ${questionMarks}`);
+  for (const { word, re } of BANNED_REGEXES) {
+    if (re.test(text)) problems.push(`banned word: ${word}`);
+  }
+  if (/\bundefined\b|\bNaN\b|\[object |\bnull\b|Infinity/.test(text)) problems.push('broken value in text');
+  if (text.includes('**')) problems.push('double asterisk');
+  if (/^#{1,6}\s/m.test(text)) problems.push('markdown header');
+  if (/^\s*\|.*\|\s*$/m.test(text)) problems.push('table');
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
+// Small text helpers shared by messages.ts and replies.ts
+// ---------------------------------------------------------------------------
+
+export function ordinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1: return `${n}st`;
+    case 2: return `${n}nd`;
+    case 3: return `${n}rd`;
+    default: return `${n}th`;
+  }
+}
+
+export function plural(n: number, one: string, many: string): string {
+  return n === 1 ? `1 ${one}` : `${n} ${many}`;
+}
+
+export function bold(s: string): string {
+  return `*${s}*`;
+}
+
+/** 'today', 'tomorrow', or 'on Mon 1 Dec' (as a clause) / 'Mon 1 Dec' (as a list label). */
+export function dueWhen(due: IsoDay, today: IsoDay, asClause = true): string {
+  const d = diffDays(today, due);
+  if (d === 0) return 'today';
+  if (d === 1) return 'tomorrow';
+  return asClause ? `on ${day(due)}` : day(due);
+}
+
+/** Numbered option lines: '1 Part of my income'. */
+export function optionLines(q: Question): string {
+  return q.options.map((o) => `${o.key} ${o.label}`).join('\n');
+}
+
+/** Keep only the last '?' so a prompt never adds a second question mark. */
+export function singleQuestionMark(text: string): string {
+  const last = text.lastIndexOf('?');
+  if (last === -1) return text;
+  return text.slice(0, last).replace(/\?/g, '.') + text.slice(last);
+}
+
+/** 'Your week is now *£214*, up £46.' / '..., down £12.' / 'Your week stays *£230*.' */
+export function weekChange(before: Pence, after: Pence): string {
+  if (after > before) return `Your week is now ${bold(money(after))}, up ${money(after - before)}.`;
+  if (after < before) return `Your week is now ${bold(money(after))}, down ${money(before - after)}.`;
+  return `Your week stays ${bold(money(after))}.`;
+}
