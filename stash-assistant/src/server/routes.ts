@@ -1,7 +1,7 @@
 // HTTP API + pages (PLAN.md 10.2 / 10.4). All JSON in/out; every error is
 // `{ error: '<one plain sentence>' }`. Business logic lives behind AppHandlers.
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import formbody from '@fastify/formbody';
@@ -13,6 +13,11 @@ import { allowList, twilioConfig, verifySignature } from '../transport/twilio';
 import { SCENARIOS } from '../types';
 import type { Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
 import { attachSse, inboundToItem, outboundToItem } from './sse';
+import {
+  CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, StripeError, createCheckoutSession, retrieveCheckoutSession,
+  stripeConfig, verifyStripeSignature, type CheckoutSession, type Fetch,
+} from './stripe';
+import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean }): Promise<{ userId: string }>;
@@ -36,6 +41,10 @@ export interface BuildServerOptions {
   /** Longest the Twilio webhook waits for the brain before answering (Twilio gives up at 15s). */
   webhookWaitMs?: number;
   log?: (line: string) => void;
+  /** Waitlist store; defaults to data/waitlist.json beside webDir. */
+  waitlist?: Waitlist;
+  /** fetch used for Stripe calls (tests pass a fake; nothing in tests reaches the network). */
+  stripeFetch?: Fetch;
 }
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
@@ -64,6 +73,11 @@ const whatsappBody = z.object({ on: z.boolean({ error: need('on as true or false
 const scenarioBody = z.object({
   userId: id('a user'),
   scenario: z.enum(SCENARIOS.map((s) => s.id) as [ScenarioId, ...ScenarioId[]], { error: 'That scenario does not exist.' }),
+});
+const waitlistBody = z.object({
+  phone: text('your mobile number', 40),
+  // Which app they were looking at on the page: a hint for which to build first, not a promise.
+  channel: z.enum(['whatsapp', 'imessage']).optional().catch(undefined),
 });
 const resetBody = z.object({ userId: id('a user').optional() });
 const clockBody = z.object({
@@ -108,6 +122,7 @@ export function mergeThread(inbox: InboundMessage[], outbox: Parameters<typeof o
 export async function buildServer(o: BuildServerOptions): Promise<FastifyInstance> {
   const { store, clock, handlers, env, webDir } = o;
   const log = o.log ?? (() => {});
+  const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
   const app = fastify({ logger: false, bodyLimit: 256 * 1024 });
 
   await app.register(formbody);
@@ -147,6 +162,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     };
     app.get('/', page('onboard.html'));
     app.get('/chat', page('chat.html'));
+    app.get('/waitlist', page('waitlist.html'));
   }
 
   // ---- API ------------------------------------------------------------------
@@ -170,6 +186,91 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     personas: PERSONA_LIST.map((p) => ({ id: p.id, name: p.name, age: p.age, blurb: p.blurb })),
   }));
   app.get('/api/scenarios', async () => ({ scenarios: SCENARIOS }));
+
+  // ---- paid waitlist (Stripe Checkout) ---------------------------------------
+  // The number and email are never sent back: the page only needs the place in line.
+  const stripeFetch = o.stripeFetch ?? fetch;
+  const paymentsDown = () => new HttpError(502, "Payments aren't working right now. Try again in a minute.");
+  const stripeCall = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try { return await fn(); } catch (err) {
+      log(`stripe: ${err instanceof StripeError ? err.message : String(err)}`);
+      throw paymentsDown();
+    }
+  };
+  const baseUrlOf = (req: FastifyRequest) => env.PUBLIC_BASE_URL?.trim()
+    ? env.PUBLIC_BASE_URL.trim().replace(/\/+$/, '')
+    : `${String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim()}://${req.headers.host ?? 'localhost'}`;
+  /** Record a paid session against its entry. Only the full early-access price counts. */
+  const settle = (s: CheckoutSession): WaitlistEntry | undefined => {
+    const entry = waitlist.bySession(s.id) ?? (s.client_reference_id ? waitlist.byId(s.client_reference_id) : undefined);
+    if (!entry) { log(`stripe: paid session ${s.id} matches no waitlist entry`); return undefined; }
+    if (s.payment_status !== 'paid' || (s.amount_total ?? 0) < EARLY_ACCESS_PENCE || s.currency !== EARLY_ACCESS_CURRENCY) {
+      log(`stripe: session ${s.id} not counted (${s.payment_status}, ${s.amount_total} ${s.currency})`);
+      return undefined;
+    }
+    waitlist.attachSession(entry.id, s.id);
+    return waitlist.markPaid(entry.id, {
+      email: s.customer_details?.email, amount: s.amount_total, currency: s.currency, paymentIntent: s.payment_intent,
+    });
+  };
+  const noPayment = () => new HttpError(404, "We couldn't find that payment.");
+
+  app.post('/api/waitlist/checkout', async (req) => {
+    const cfg = stripeConfig(env);
+    if (!cfg) throw new HttpError(503, "Payments aren't switched on yet.");
+    const b = parse(waitlistBody, req.body);
+    const phone = toWaitlistPhone(b.phone);
+    if (!phone) throw new HttpError(400, 'Enter your mobile number, like 07700 900123.');
+    const { entry, alreadyPaid } = waitlist.start(phone, new Date(), b.channel);
+    if (alreadyPaid) return { already: true };
+    const session = await stripeCall(() =>
+      createCheckoutSession(cfg, { entryId: entry.id, baseUrl: baseUrlOf(req), attempt: entry.sessionIds.length }, stripeFetch));
+    if (!session.url) throw paymentsDown();
+    waitlist.attachSession(entry.id, session.id);
+    return { url: session.url };
+  });
+
+  // The success page asks this, so a missed webhook (e.g. no tunnel) never loses a payment.
+  app.get('/api/waitlist/checkout/:sessionId', async (req) => {
+    const { sessionId } = req.params as { sessionId: string };
+    if (!CHECKOUT_SESSION_ID.test(sessionId)) throw noPayment();
+    const entry = waitlist.bySession(sessionId);
+    if (!entry) throw noPayment();
+    if (entry.status === 'paid') return { status: 'paid', position: entry.position };
+    if (entry.status === 'refunded') return { status: 'refunded' };
+    const cfg = stripeConfig(env);
+    if (!cfg) throw new HttpError(503, "Payments aren't switched on yet.");
+    const s = await stripeCall(() => retrieveCheckoutSession(cfg, sessionId, stripeFetch));
+    const paid = settle(s);
+    if (paid?.status === 'paid') return { status: 'paid', position: paid.position };
+    return { status: s.status === 'expired' ? 'expired' : 'pending' };
+  });
+
+  // Stripe signs the exact bytes it sends, so this route reads the body raw.
+  await app.register(async (sub) => {
+    sub.removeContentTypeParser('application/json');
+    sub.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));
+    sub.post('/webhooks/stripe', async (req, reply) => {
+      const cfg = stripeConfig(env);
+      if (!cfg?.webhookSecret) return reply.code(503).send({ error: 'Stripe webhooks are not set up.' });
+      const raw = typeof req.body === 'string' ? req.body : '';
+      const sig = req.headers['stripe-signature'];
+      if (!verifyStripeSignature(raw, typeof sig === 'string' ? sig : undefined, cfg.webhookSecret)) {
+        return reply.code(400).send({ error: 'This request was not signed by Stripe.' });
+      }
+      let event: { type?: string; data?: { object?: Record<string, unknown> } };
+      try { event = JSON.parse(raw); } catch { return reply.code(400).send({ error: 'That request was not valid JSON.' }); }
+      const obj = event.data?.object ?? {};
+      if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+        const e = settle(obj as unknown as CheckoutSession);
+        if (e) log(`stripe: waitlist entry ${e.id} paid, place ${e.position}`);
+      } else if (event.type === 'charge.refunded' && obj.refunded === true && typeof obj.payment_intent === 'string') {
+        const e = waitlist.markRefunded(obj.payment_intent);
+        if (e) log(`stripe: waitlist entry ${e.id} refunded`);
+      }
+      return { received: true };
+    });
+  });
 
   app.post('/api/onboard', async (req) => {
     const b = parse(onboardBody, req.body);
