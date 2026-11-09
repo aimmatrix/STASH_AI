@@ -12,10 +12,12 @@ import { z } from 'zod';
 export const DEFAULT_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_TIMEOUT_MS = 8000;
 
-/** PLAN.md 7.4, word for word. */
+/** PLAN.md 7.4, word for word (shortened 9 Nov 2026: texts must be very short). */
 export const SYSTEM_PROMPT =
   'You are Stash, a friendly money assistant inside WhatsApp. British English, £. '
-  + 'Use ONLY the figures in CONTEXT; never calculate new ones. One idea per message, under 80 words, at most one question. '
+  + 'Use ONLY the figures in CONTEXT; never calculate new ones. Answer first in 1-2 short sentences, under 35 words, '
+  + 'like a text from a mate: no lists, no recap, no sign-off, at most one question. '
+  + 'knownAboutUser is what they told you before: use it only when it helps, in a few words, never "I remember". '
   + "Never give investment, credit or tax advice. If you're unsure what the user means, ask them.";
 
 const money = (p: number): string => formatMoney(p);
@@ -57,6 +59,7 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
       : null,
     allowedNumbers: ctx.allowedNumbers,
     recent: ctx.recent.slice(-8),
+    knownAboutUser: ctx.memory ?? [],
   };
 }
 

@@ -3,6 +3,8 @@
 // All money is integer pence. Days are 'YYYY-MM-DD' in Europe/London.
 // Times (IsoTime) are UTC ISO strings, e.g. Date#toISOString().
 
+import type { MemoryItem } from './brain/memory';
+
 export type Pence = number;
 export type IsoDay = string;   // 'YYYY-MM-DD'
 export type IsoTime = string;  // full ISO timestamp
@@ -175,7 +177,8 @@ export interface Profile {
 
 export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_reminder'
   | 'over_alert' | 'eod_rebalance' | 'weekly_review' | 'goal_confirm' | 'goal_update'
-  | 'bill_heads_up' | 'income_landed' | 'reply' | 'system';
+  | 'bill_heads_up' | 'income_landed' | 'reply' | 'system'
+  | 'event_eve';            // 18:00 the day before a plan they told Stash about (brain/memory.ts)
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -214,6 +217,7 @@ export interface ChatContext {
   pendingQuestion?: Question;
   allowedNumbers: string[]; // every formatted figure the reply may mention
   recent: { from: 'user' | 'stash'; text: string }[]; // last 8 turns
+  memory?: string[];        // what they told Stash ('University student', 'Night out on 2026-11-13'); words only, never figures
 }
 
 // ===========================================================================
@@ -329,6 +333,8 @@ export interface UserState {
   flow?: FlowState;
   flags: UserFlags;
   guardLog: { at: IsoTime; reply: string; reason: string }[];
+  /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
+  memories?: MemoryItem[];
 }
 
 export interface StoreMeta { clockIso?: IsoTime }

@@ -501,9 +501,30 @@ Log every rejection to `out/guard.log` for the review.
 
 ### 7.4 LLM system prompt (in `gemini.ts`, kept short)
 "You are Stash, a friendly money assistant inside WhatsApp. British English, £.
-Use ONLY the figures in CONTEXT; never calculate new ones. One idea per message,
-under 80 words, at most one question. Never give investment, credit or tax
-advice. If you're unsure what the user means, ask them." Temperature 0.3.
+Use ONLY the figures in CONTEXT; never calculate new ones. Answer first in 1-2
+short sentences, under 35 words, like a text from a mate: no lists, no recap, no
+sign-off, at most one question. knownAboutUser is what they told you before: use
+it only when it helps, in a few words, never "I remember". Never give investment,
+credit or tax advice. If you're unsure what the user means, ask them."
+Temperature 0.3. (Shortened 9 Nov 2026: the owner wants very short texts. The
+guard also keeps whole sentences up to 40 words and drops the rest.)
+
+### 7.5 Memory (added 9 Nov 2026, `brain/memory.ts`)
+Every text is read, with no model call, for two things only:
+- **Plans with a day** that will cost money ("going out Friday", "drinks tmrw",
+  "gig this weekend"). Stash says when it will be back ("I'll text you Thu
+  evening"), then at 18:00 the day before sends the usual amount for that day
+  and a one-off stretch paid for by the other days (each keeps at least 60% of
+  a normal day; bills and goals are never touched). A plan for today, or for
+  tomorrow after 18:00, gets the figures straight away. A Monday plan rides on
+  the Sunday review. "Not going anymore" takes it off.
+- **Lasting facts** from a short whitelist (student, works shifts, has a job,
+  drives, has a pet, lives at home / rents). "Just got back from uni" saves
+  "University student", not the trip. Nothing sensitive can be stored: there
+  is no pattern for it. Other people's plans, questions, habits and past
+  spending are skipped.
+"what do you remember?" lists it; "forget that" / "forget the party" /
+"forget everything" removes it. The LLM sees the list as `knownAboutUser`.
 Timeouts 8s; on timeout use the template. Tests never call the network.
 
 ---

@@ -8,6 +8,7 @@ import { dayState, tomorrowDaily } from '../engine/day';
 import { weeksUntil } from '../engine/goals';
 import { toIsoDay, weekStartOf } from '../clock';
 import { floorToPound, formatExact, formatMoney } from '../money';
+import { memoryLines } from './memory';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
   const today = toIsoDay(now);
@@ -116,6 +117,7 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     ...(pendingQuestion ? { pendingQuestion } : {}),
     allowedNumbers: allowedNumbers(snap, state.goals, extraNumbers),
     recent: recentTurns(state),
+    memory: memoryLines(state.memories ?? [], snap.today),
   };
 }
 

@@ -6,7 +6,8 @@
 //   08:00  held over-alert (raised in quiet hours) goes out, if daily reminders are off
 //   08:30  daily reminder (opt-in; carries a held over-alert when there is one)
 //   13:00  bank feed: that day's persona transactions land
-//   18:00  bill heads-up (2 days ahead) or, on Sunday, the weekly review
+//   18:00  a plan they told Stash about is tomorrow (brain/memory.ts), else a bill heads-up
+//          (2 days ahead); on Sunday, the weekly review (which mentions a Monday plan)
 //   20:30  end-of-day rebalance (not on Sunday)
 // Caps: quiet hours 21:30 to 08:00 (no slot falls inside them), at most one
 // proactive message a day besides over alerts and the opted-in reminder, at most
@@ -25,6 +26,9 @@ import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
 import { getPersona } from '../fixtures/personas';
 import { addDays, diffDays, londonAt, londonParts, toIsoDay, weekdayOf } from '../clock';
+import * as memoryCopy from '../copy/memory';
+import { eventRoom, eventsOn } from '../brain/memory';
+import { memoriesOf, roomForDay } from '../brain/memoryTurn';
 
 export interface AdvanceOptions {
   /** false: the bank feed only brings bills and pay, not the generated everyday spending. Default true. */
@@ -143,7 +147,7 @@ export async function fireDue(deps: Deps, userId: string, at: Date, opts: Advanc
   else if (hhmm === REMINDER) await dailyReminder(c);
   else if (hhmm === EVENING) {
     if (weekdayOf(c.day) === 7) await weeklyReview(c);
-    else await evening(c);
+    else if (!(await eventEve(c))) await evening(c);
   } else if (hhmm === EOD) await endOfDay(c);
   deps.store.put(state);
   return c.sent;
@@ -331,6 +335,27 @@ async function evening(c: Ctx): Promise<void> {
   await sendHeadsUps(c, list);
 }
 
+/**
+ * 18:00 the day before a plan they told Stash about ('going out Friday'): what that day can take,
+ * with a one-off stretch paid for by the other days (never bills or goals). It is the day's one
+ * proactive message: heads-ups ride on it, and its figures already include today's spending, so
+ * the 20:30 rebalance is not sent as well. Returns true when it sent.
+ */
+async function eventEve(c: Ctx): Promise<boolean> {
+  const { state } = c;
+  const events = eventsOn(memoriesOf(state), addDays(c.day, 1));
+  if (events.length === 0 || capUsed(c)) return false;
+  const snap = refresh(state, c.at);
+  const room = roomForDay(snap, addDays(c.day, 1));
+  let text = memoryCopy.eventEve({ label: events[0].label, room: room === 'outside' ? null : room });
+  text = foldHeadsUps(c, 'event_eve', text, headsUps(c, snap));
+  await send(c, 'event_eve', text);
+  for (const e of events) e.nudgedAt = c.at.toISOString();
+  state.flags.lastProactiveDay = c.day;
+  state.flags.eodSentDay = c.day;
+  return true;
+}
+
 async function sendHeadsUps(c: Ctx, list: HeadsUp[]): Promise<void> {
   const [first, ...rest] = list;
   const lines = [copy.billHeadsUp({ label: first.label, amount: first.amount, due: first.due, today: c.day })];
@@ -363,6 +388,15 @@ async function weeklyReview(c: Ctx): Promise<void> {
   });
 
   let text = copy.weeklyReview(review);
+  // A plan they told Stash about for Monday: priced from next week's money, which starts fresh.
+  const monday = eventsOn(memoriesOf(state), addDays(c.day, 1));
+  if (monday.length > 0) {
+    const line = memoryCopy.eventReviewLine({ label: monday[0].label, room: eventRoom(nextPlan.available, 7) });
+    if (checkMessage(`${text}\n\n${line}`, 'weekly_review').length === 0) {
+      text = `${text}\n\n${line}`;
+      for (const e of monday) e.nudgedAt = c.at.toISOString();
+    }
+  }
   text = foldHeadsUps(c, 'weekly_review', text, headsUps(c, snap));
   if (!review.leftoverOffer) text = withQuestion(c, 'weekly_review', text);
   await send(c, 'weekly_review', text);

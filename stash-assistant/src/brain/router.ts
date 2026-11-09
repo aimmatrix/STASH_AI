@@ -16,6 +16,7 @@ import { toIsoDay } from '../clock';
 import { recordInbound } from '../transport/outbox';
 import { buildChatContext, recomputePlan, refresh } from './context';
 import { afterNewTxns } from './events';
+import { memoryTurn } from './memoryTurn';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
@@ -92,10 +93,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
     return;
   }
 
-  // 2. An active flow gets first go.
+  // 2. Memory: every text is read for plans and lasting facts (brain/memory.ts). It answers only
+  //    when the text was about memory itself or just told Stash about a plan.
+  const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type });
+  if (remembered) return say(c, 'reply', remembered);
+
+  // 3. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
 
-  // 3 to 6.
+  // 4 to 7.
   await dispatch(c, raw, rr, snap);
 }
 
