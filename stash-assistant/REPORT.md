@@ -144,8 +144,10 @@ signatures verify, restart, and sign up with your own number.
 - **Twilio:** upgrade, or move to a WhatsApp Business sender with approved
   utility templates. Production needs templates anyway for the Sunday review and
   morning texts, which start outside the 24-hour window (PLAN.md section 12).
-- **Gemini key:** top up the project, or point the prototype at a different
-  key. Until then, free-text questions use templates.
+- **LLM keys:** add `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` to
+  `stash-assistant/.env`. Stash tries Claude (`claude-opus-5-5`, low effort)
+  first, then OpenAI (`gpt-5-mini`), then Gemini, and uses templates if all fail.
+  `LLM_PROVIDERS` sets the order; the server logs which providers are on.
 - **Known limits:**
   - A single payment from a person answered "income" is spread as weekly income.
   - A subscription confirmed once stays set aside even if it later stops.

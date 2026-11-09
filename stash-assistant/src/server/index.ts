@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildView } from '../brain/context';
-import { createLlm } from '../brain/llm';
+import { configuredProviders, createLlm } from '../brain/llm';
 import { onboardUser } from '../brain/onboard';
 import { handleInbound } from '../brain/router';
 import { createClock } from '../clock';
@@ -25,6 +25,7 @@ const store = createStore({
 });
 const clock = createClock(store.getMeta().clockIso || env.START_AT || undefined);
 const llm = createLlm(env);
+console.log(`LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
 
 const logFile = join(ROOT, 'out', 'guard.log');
 const log = (line: string) => {
