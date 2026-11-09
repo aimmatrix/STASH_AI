@@ -169,7 +169,11 @@ function nextSundayReview(now: Date): Date {
 async function welcome(deps: Deps, userId: string): Promise<void> {
   const { state } = load(deps, userId);
   const { name, phone, personaId } = state.profile;
-  await onboardUser(deps, { name, phone, personaId, consent: true, sendToWhatsApp: state.flags.sendToWhatsApp });
+  await onboardUser(deps, {
+    name, phone, personaId, consent: true, ...(state.profile.email ? { email: state.profile.email } : {}),
+    channel: state.flags.channel, sendToWhatsApp: state.flags.sendToWhatsApp, sendToIMessage: state.flags.sendToIMessage,
+    lastIMessageAt: state.flags.lastIMessageAt,
+  });
 }
 
 async function answerForMe(deps: Deps, userId: string): Promise<void> {

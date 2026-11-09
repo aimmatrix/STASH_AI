@@ -119,8 +119,8 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
   };
 }
 
-/** The control panel's "under the hood" view. The server adds the whatsapp block. */
-export function buildView(state: UserState, now: Date): Omit<UserView, 'whatsapp'> {
+/** The control panel's "under the hood" view. The server adds the channel blocks. */
+export function buildView(state: UserState, now: Date): Omit<UserView, 'whatsapp' | 'imessage' | 'channel'> {
   const snap = refresh(state, now);
   const today: IsoDay = snap.today;
   return {

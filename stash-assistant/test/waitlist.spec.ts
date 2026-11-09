@@ -19,7 +19,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const noop = async () => { throw new Error('not used'); };
 const handlers = {
   onboard: noop, inbound: noop, view: () => { throw new Error('not used'); }, scenario: noop,
-  setClock: noop, advanceClock: noop, reset: noop, setWhatsApp: () => {},
+  setClock: noop, advanceClock: noop, reset: noop, setWhatsApp: () => {}, setIMessage: () => {},
 } as unknown as AppHandlers;
 
 const WHSEC = 'whsec_test_secret';

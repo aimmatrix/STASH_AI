@@ -2,7 +2,7 @@
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import type {
-  Category, Deps, FlowState, Goal, GoalProposal, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
+  Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
   Txn, UserState,
 } from '../types';
 import * as copy from '../copy/messages';
@@ -11,11 +11,14 @@ import { tomorrowDaily } from '../engine/day';
 import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
 import { applyAnswer, skipQuestion } from '../engine/answers';
 import { nextQuestion } from '../engine/questions';
-import { floorToPound, formatExact, formatMoney } from '../money';
+import { floorToPound, formatExact, formatMoney, withCurrency } from '../money';
 import { toIsoDay } from '../clock';
 import { recordInbound } from '../transport/outbox';
 import { buildChatContext, recomputePlan, refresh } from './context';
 import { afterNewTxns } from './events';
+import { continueAfterGoal, isLinking, linkingReply, reminderToggle, type Say } from './linking';
+import { trialReply } from './trial';
+import { learnFromUser } from '../engine/categoryLibrary';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
@@ -45,7 +48,7 @@ const SIDE_REQUESTS = new Set<Intent['type']>([
 // ---------------------------------------------------------------------------
 
 export async function handleInbound(
-  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: 'whatsapp' | 'simulator' },
+  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] },
 ): Promise<OutboundMessage[]> {
   const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
   if (!found) return [];
@@ -54,11 +57,32 @@ export async function handleInbound(
   const state = deps.store.require(userId);
   const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [] };
   try {
-    await route(c, String(i.text ?? '').trim());
+    await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
   } finally {
     deps.store.put(state);
   }
   return c.sent;
+}
+
+/**
+ * Before the usual routing: the ended trial, bank linking in the chat, and the
+ * reminder switch. After it: a goal set during linking hands back to linking.
+ */
+async function routeAll(c: Ctx, raw: string): Promise<void> {
+  if (!raw) return;
+  const { deps, state } = c;
+  const sayIt: Say = (kind, text) => say(c, kind, text);
+  if (await trialReply(deps, state, raw, c.now, sayIt)) return;
+  if (isLinking(state)) {
+    const used = await linkingReply(deps, state, raw, c.now, {
+      say: sayIt,
+      startGoal: (seed) => startGoal(c, refresh(state, c.now), seed),
+    });
+    if (!used) await route(c, raw);
+  } else if (!(await reminderToggle(state, raw, sayIt))) {
+    await route(c, raw);
+  }
+  if (state.onboarding?.step === 'goal_flow' && !state.flow) await continueAfterGoal(deps, state, c.now, sayIt);
 }
 
 async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
@@ -289,6 +313,12 @@ async function answerPending(
   const r = applyAnswer({ analysis, questionId: q.id, optionKey: input.optionKey, freeText: input.freeText, at: nowIso(c) });
 
   if (r.ok) {
+    // "That's food": the user's answer teaches the shared category library (merchant questions only).
+    if (c.deps.library && q.kind === 'unknown_merchant') {
+      for (const rule of r.rules) {
+        if (rule.meaning === 'category' && rule.category && !state.rules.includes(rule)) learnFromUser(c.deps.library, rule.key, rule.category, c.now);
+      }
+    }
     state.rules = r.rules;
     state.questions = state.questions.map((x) => (x.id === r.question.id ? r.question : x));
     state.flow = undefined;

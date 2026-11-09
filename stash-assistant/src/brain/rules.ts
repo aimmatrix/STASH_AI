@@ -14,7 +14,7 @@ export function normaliseText(s: string): string {
   return s
     .toLowerCase()
     .replace(/[’‘`]/g, "'")
-    .replace(/[^\p{L}\p{N}£$€.,'%/:\s-]/gu, ' ')
+    .replace(/[^\p{L}\p{N}£₦$€.,'%/:\s-]/gu, ' ')
     .replace(/[.,]+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -67,7 +67,7 @@ export function amountOf(raw: string): Pence | null {
 /** A reply that is just an amount ('£400', '400', '12.50', '£2k'). */
 export function parseBareAmount(raw: string): Pence | null {
   const t = normaliseText(raw).replace(/^(?:about|around|roughly|like|it'?s|its|maybe)\s+/, '');
-  if (!/^(?:£\s?)?\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp)?(?:\s+(?:a|per)\s+week)?$/.test(t)) return null;
+  if (!/^(?:[£₦]\s?)?\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp|naira|ngn)?(?:\s+(?:a|per)\s+week)?$/.test(t)) return null;
   const direct = parseMoney(t);
   if (direct !== null) return direct;
   const m = t.match(/^(\d[\d,]*)(?:\.(\d{1,2}))?/);
@@ -76,7 +76,7 @@ export function parseBareAmount(raw: string): Pence | null {
   return p > 0 ? p : null;
 }
 
-const AMOUNT_TOKEN = /£\s?\d[\d,]*(?:\.\d{1,2})?\s*k?\b|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp)\b|\b\d+(?:\.\d{1,2})?\b/g;
+const AMOUNT_TOKEN = /[£₦]\s?\d[\d,]*(?:\.\d{1,2})?\s*k?\b|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp|naira|ngn)\b|\b\d+(?:\.\d{1,2})?\b/g;
 
 const LABEL_STOP = new Set([
   'i', "i've", 'ive', "i'd", 'just', 'spent', 'spend', 'spending', 'paid', 'pay', 'bought', 'buy', 'got', 'had', 'cost', 'costs', 'me',
@@ -86,7 +86,7 @@ const LABEL_STOP = new Set([
 ]);
 
 function labelFrom(t: string): string | undefined {
-  const words = t.replace(AMOUNT_TOKEN, ' ').replace(/£/g, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+  const words = t.replace(AMOUNT_TOKEN, ' ').replace(/[£₦]/g, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
   if (words.length === 0) return undefined;
   const label = words.join(' ').slice(0, 30).trim();
   return label.length > 0 ? label : undefined;
@@ -230,7 +230,7 @@ export function detectTopic(raw: string): Topic | null {
   if (AFFORD_RE.test(t) && amount !== null) {
     let label: string | undefined;
     const after = t.slice(t.search(AMOUNT_TOKEN) >= 0 ? t.search(AMOUNT_TOKEN) : 0)
-      .replace(AMOUNT_TOKEN, ' ').replace(/^[\s£]+/, '');
+      .replace(AMOUNT_TOKEN, ' ').replace(/^[\s£₦]+/, '');
     const m = after.match(new RegExp(`^(?:on |for )?(?:a |an |the |some )?([a-z][a-z' -]{1,30}?)${LABEL_END}`));
     if (m && !LABEL_STOP.has(m[1].trim()) && !TIME_WORD.test(m[1].trim())) label = m[1].trim();
     if (!label) {
@@ -329,7 +329,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   // Putting money into a goal (before goal creation: 'put £20 in holiday')
   if (amount !== null) {
-    const amt = '(?:£\\s?\\d[\\d,]*(?:\\.\\d{1,2})?\\s*k?|\\d[\\d,]*(?:\\.\\d{1,2})?\\s*(?:k|quid|pounds?|gbp)?)';
+    const amt = '(?:[£₦]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?\\s*k?|\\d[\\d,]*(?:\\.\\d{1,2})?\\s*(?:k|quid|pounds?|gbp|naira|ngn)?)';
     const put = t.match(new RegExp(`\\b(?:put|add|move|pop|stick|transfer|chuck|throw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`\\b(?:save|set aside|put aside|stash)\\s+${amt}\\s+(?:into|towards?)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`^${amt}\\s+(?:in|into|to|towards?)\\s+(?:my\\s+|the\\s+)?(.+?)(?:\\s+(?:goal|pot|fund))?$`));

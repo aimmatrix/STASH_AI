@@ -25,6 +25,10 @@ import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
 import { getPersona } from '../fixtures/personas';
 import { addDays, diffDays, londonAt, londonParts, toIsoDay, weekdayOf } from '../clock';
+import * as copy2 from '../copy/linking';
+import { dueTomorrow, isLinking } from '../brain/linking';
+import { trialTick, updatesStopped } from '../brain/trial';
+import { withCurrency } from '../money';
 
 export interface AdvanceOptions {
   /** false: the bank feed only brings bills and pay, not the generated everyday spending. Default true. */
@@ -135,6 +139,21 @@ export async function fireDue(deps: Deps, userId: string, at: Date, opts: Advanc
   if (!SLOTS.includes(hhmm)) return [];
 
   const c: Ctx = { deps, state, userId, at, day: toIsoDay(at), sent: [] };
+  await withCurrency(state.profile.currency, () => fireSlot(c, hhmm, opts));
+  deps.store.put(state);
+  return c.sent;
+}
+
+async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<void> {
+  const { state } = c;
+  // Website sign-ups: the trial messages go out at 18:00 whatever else is happening.
+  if (hhmm === EVENING && state.profile.trialEndsAt && !state.profile.paused) {
+    const before = c.state.outbox.length;
+    await trialTick(c.deps, state, c.at);
+    c.sent.push(...state.outbox.slice(before));
+  }
+  // Still linking their bank, or the trial ended unpaid: nothing else is due.
+  if (isLinking(state) || updatesStopped(state.profile, c.at)) return;
   // The bank feed keeps landing while paused (the world goes on); nothing is sent.
   if (hhmm === FEED) await bankFeed(c, opts);
   else if (state.profile.paused) {
@@ -145,8 +164,18 @@ export async function fireDue(deps: Deps, userId: string, at: Date, opts: Advanc
     if (weekdayOf(c.day) === 7) await weeklyReview(c);
     else await evening(c);
   } else if (hhmm === EOD) await endOfDay(c);
-  deps.store.put(state);
-  return c.sent;
+  if (hhmm === EVENING && !state.profile.paused) await subscriptionReminders(c);
+}
+
+/** 18:00: the day-before reminder for each subscription, when they said yes to reminders. */
+async function subscriptionReminders(c: Ctx): Promise<void> {
+  const { state } = c;
+  if (!state.flags.subReminders) return;
+  const snap = refresh(state, c.at);
+  const due = dueTomorrow(state, c.day, snap.analysis.obligations);
+  if (due.length === 0) return;
+  await send(c, 'sub_reminder', copy2.subReminder(due));
+  state.flags.subRemindersSent = [...(state.flags.subRemindersSent ?? []), ...due.map((d) => d.key)].slice(-200);
 }
 
 async function send(c: Ctx, kind: OutboundKind, text: string): Promise<void> {

@@ -3,7 +3,11 @@
 // All money is integer pence. Days are 'YYYY-MM-DD' in Europe/London.
 // Times (IsoTime) are UTC ISO strings, e.g. Date#toISOString().
 
-export type Pence = number;
+export type Pence = number;     // minor units: pence for GBP, kobo for NGN
+export type CurrencyCode = 'GBP' | 'NGN';
+export type CountryCode = 'GB' | 'NG';
+/** Who links a bank: real providers by country, or 'demo' (the test personas). */
+export type BankProviderId = 'truelayer' | 'mono' | 'plaid' | 'demo';
 export type IsoDay = string;   // 'YYYY-MM-DD'
 export type IsoTime = string;  // full ISO timestamp
 
@@ -28,6 +32,8 @@ export interface Txn {
   counterparty?: string;    // cleaned name if the bank gives one
   type: TxnType;
   category?: Category;      // set by engine/categorise
+  /** 'library': the category came from the category library (AI or another user's answer), so no "what is this?" question. */
+  categoryFrom?: 'library';
 }
 
 export type ItemStatus = 'confirmed' | 'assumed' | 'needs_answer' | 'excluded';
@@ -171,20 +177,58 @@ export interface Profile {
   paused: boolean;          // STOP/PAUSE
   consentAt: IsoTime;
   joinedAt: IsoTime;
+  /** For receipts, the account and the bank provider (Mono needs one). Required for website sign-ups. */
+  email?: string;
+  /** Where they bank; decides the bank provider and the currency. Undefined = GB (personas). */
+  country?: CountryCode;
+  currency?: CurrencyCode;
+  /** Free trial: ends 7 days after joining. */
+  trialEndsAt?: IsoTime;
+  /** Set when the £4.99/month subscription payment completes. */
+  paidAt?: IsoTime;
+  /** Unguessable token in their payment link (/pay/<token>). */
+  payToken?: string;
 }
+
+/**
+ * Bank linking inside the chat (users who sign up without a demo bank):
+ * country -> link -> (bank approves) reading -> goal -> reminders -> done.
+ */
+export interface OnboardingState {
+  step: 'country' | 'link' | 'reading' | 'goal' | 'goal_flow' | 'reminders' | 'done';
+  country?: CountryCode;
+  provider?: BankProviderId;
+  /** One-time token in the link URL and the provider's state/ref. */
+  linkToken: string;
+  linkTokenAt: IsoTime;
+  /** Whatever the provider needs between start and finish (e.g. Mono's customer id). */
+  linkMeta?: Record<string, string>;
+  institution?: string;
+  accounts?: number;
+  linkedAt?: IsoTime;
+  linkAttempts: number;
+}
+
+/** A real messaging app Stash can text on. The simulator is always on beside it. */
+export type Channel = 'whatsapp' | 'imessage';
 
 export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_reminder'
   | 'over_alert' | 'eod_rebalance' | 'weekly_review' | 'goal_confirm' | 'goal_update'
-  | 'bill_heads_up' | 'income_landed' | 'reply' | 'system';
+  | 'bill_heads_up' | 'income_landed' | 'reply' | 'system'
+  | 'intro' | 'link' | 'bank_linked' | 'digest' | 'budget' | 'subscriptions' | 'sub_reminder' | 'trial';
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
   at: IsoTime;              // virtual clock time
-  delivery?: { channel: 'whatsapp' | 'simulator'; ok: boolean; providerId?: string; error?: string };
+  delivery?: {
+    channel: Channel | 'simulator'; ok: boolean; providerId?: string; error?: string;
+    /** held: waiting for the person to text Stash first; queued: spaced out to respect the iMessage provider's limits. */
+    status?: 'held' | 'queued';
+  };
 }
 
 export interface InboundMessage {
-  id: string; userId: string; text: string; at: IsoTime; channel: 'whatsapp' | 'simulator';
+  id: string; userId: string; text: string; at: IsoTime; channel: Channel | 'simulator';
 }
 
 export type Intent =
@@ -204,7 +248,13 @@ export interface Transport { send(msg: OutboundMessage, to: Profile): Promise<Ou
 export interface LlmClient {
   classify(text: string, ctx: ChatContext): Promise<IntentResult | null>;
   reply(text: string, ctx: ChatContext): Promise<string | null>; // free-form answers, guarded
+  /** Categorises bank descriptions the rules and the library don't know. Null on any failure. */
+  categorise?(items: CategoriseItem[]): Promise<CategoriseResult[] | null>;
 }
+
+export interface CategoriseItem { key: string; example: string; direction: 'in' | 'out'; country: CountryCode }
+export type DescriptionKind = 'merchant' | 'person' | 'own_transfer' | 'fee' | 'cash' | 'other';
+export interface CategoriseResult { key: string; category: Category; kind: DescriptionKind; confidence: number }
 
 export interface ChatContext {
   profile: Profile;
@@ -301,6 +351,9 @@ export type FlowState =
 export interface UserFlags {
   sendToWhatsApp: boolean;        // control panel toggle; WhatsApp still needs the allow-list
   lastInboundAt?: IsoTime;        // for the 24h WhatsApp session window
+  channel?: Channel;              // the app they text Stash on (last one used wins); undefined = WhatsApp
+  sendToIMessage?: boolean;       // control panel toggle; iMessage still needs the allow-list
+  lastIMessageAt?: IsoTime;       // their last iMessage to us; undefined = they haven't texted yet
   onboardingQuestionsAsked: number; // up to 3 sent during onboarding, one per answer
   overAlertDay?: IsoDay;          // day an over_alert was sent (once per day)
   overWeekAlertWeek?: IsoDay;     // weekStart for which the over-the-week alert was sent
@@ -313,6 +366,11 @@ export interface UserFlags {
   headsUpSent: string[];          // `${obligationId}:${due}`
   streak: number;                 // weeks in a row under budget
   pausedNoticeSent?: boolean;     // "I'm paused" sent once while paused
+  subReminders?: boolean;         // a reminder the day before each subscription (asked after linking)
+  subRemindersSent?: string[];    // `${obligationId}:${due}`
+  trialNoticeSent?: boolean;      // "your trial ends tomorrow"
+  trialLinkSent?: boolean;        // the payment link on the last day
+  trialFollowUpSent?: boolean;    // the day-after follow-up when it isn't paid
 }
 
 /** Everything the store keeps for one user. */
@@ -327,6 +385,8 @@ export interface UserState {
   outbox: OutboundMessage[];
   inbox: InboundMessage[];
   flow?: FlowState;
+  /** Present for users linking a real bank in the chat; absent for demo personas. */
+  onboarding?: OnboardingState;
   flags: UserFlags;
   guardLog: { at: IsoTime; reply: string; reason: string }[];
 }
@@ -364,6 +424,10 @@ export interface Deps {
   llm: LlmClient | null;
   send: SendFn;
   log?: (line: string) => void;  // e.g. appends to out/guard.log
+  /** The shared description -> category library (AI results cached, user answers win). */
+  library?: import('./engine/categoryLibrary').CategoryLibrary;
+  /** Where links in messages point, e.g. http://localhost:4400 or the public tunnel. */
+  baseUrl?: string;
 }
 
 /** Current numbers for a user at a moment (brain/context.ts snapshot()). */
@@ -425,6 +489,8 @@ export interface UserView {
   guardLog: UserState['guardLog'];
   flow?: FlowState;
   whatsapp: { configured: boolean; allowed: boolean; enabled: boolean; sessionOpen: boolean; lastInboundAt?: IsoTime };
+  imessage: { configured: boolean; allowed: boolean; enabled: boolean; started: boolean; lastInboundAt?: IsoTime };
+  channel: Channel;
 }
 
 /** One line of the chat thread (GET /api/users/:id/thread and SSE). */
