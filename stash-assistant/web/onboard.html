@@ -32,10 +32,23 @@
             <p class="error field-error" id="phone-error" role="alert" hidden></p>
           </div>
 
+          <fieldset class="field channels" aria-describedby="channel-error">
+            <legend class="label">Where should I text you?</legend>
+            <label class="persona channel">
+              <input type="radio" name="channel" value="imessage">
+              <span class="persona-card"><span class="persona-name">iMessage</span><span class="persona-dot" aria-hidden="true"></span></span>
+            </label>
+            <label class="persona channel">
+              <input type="radio" name="channel" value="whatsapp">
+              <span class="persona-card"><span class="persona-name">WhatsApp</span><span class="persona-dot" aria-hidden="true"></span></span>
+            </label>
+            <p class="error field-error" id="channel-error" role="alert" hidden></p>
+          </fieldset>
+
           <div class="field">
             <label class="consent" for="consent">
               <input id="consent" name="consent" type="checkbox" aria-describedby="consent-note consent-error">
-              <span>Send my messages on WhatsApp</span>
+              <span id="consent-label">Send my messages on WhatsApp</span>
             </label>
             <p class="consent-note" id="consent-note">We'll text you your weekly budget and the odd heads-up. Reply STOP anytime.</p>
             <p class="error field-error consent-note" id="consent-error" role="alert" hidden></p>
@@ -63,6 +76,17 @@
           <button class="link-button" id="back" type="button">Back</button>
         </div>
       </form>
+
+      <!-- Step 3: text Stash to start (only when the chosen app is set up) -->
+      <section id="start-step" hidden aria-labelledby="start-title">
+        <h2 id="start-title" tabindex="-1">Text Stash to start</h2>
+        <p class="bank-intro">Send the first message and your weekly budget arrives in the chat.</p>
+        <p class="hint" id="start-hint"></p>
+        <div class="actions">
+          <a class="primary" id="start-open" href="#">Open iMessage</a>
+          <a class="link-button" id="start-demo" href="/chat">See the demo chat</a>
+        </div>
+      </section>
     </div>
 
     <p class="fine">Prototype: bank data is made up.</p>

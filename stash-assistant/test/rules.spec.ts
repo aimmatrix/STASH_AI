@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  detectTopic, isAdviceRequest, parseBareAmount, parseGoalPhrase, parseRules, parseTargetDate,
+  detectTopic, isAdviceRequest, parseBareAmount, parseGoalPhrase, parseRules, parseTargetDate, splitLeadingReply,
 } from '../src/brain/rules';
 import type { Intent, Question } from '../src/types';
 
@@ -301,5 +301,28 @@ describe('topics', () => {
   it('other open questions', () => {
     expect(detectTopic('is it normal to spend this much on food?')?.kind).toBe('open');
     expect(detectTopic('asdfgh')).toBeNull();
+  });
+});
+
+describe('goal phrases and yes-plus-more (iMessage test, 9 Nov)', () => {
+  const today = '2026-11-09';
+  it('finds the goal name in "so I can go to…" and "to buy…"', () => {
+    expect(parseGoalPhrase('save £500 so I can go to Italy', today)).toEqual({ name: 'Italy', target: 50000 });
+    expect(parseGoalPhrase('save £300 so we can buy a car', today)).toMatchObject({ name: 'Car' });
+    expect(parseGoalPhrase('goal for £500 next summer to go Italy', today)).toEqual({ name: 'Italy', target: 50000, targetDate: '2027-06-01' });
+    expect(parseGoalPhrase('£500 for a holiday so I can relax', today)).toMatchObject({ name: 'Holiday' });
+  });
+  it('reads "next summary" as next summer only after a time word', () => {
+    expect(parseTargetDate('next summary', today)).toBe('2027-06-01');
+    expect(parseTargetDate('send me a summary', today)).toBeUndefined();
+  });
+  it('"set a goal" anywhere in the text starts one', () => {
+    expect(parseRules('I want set a goal for £500 to go Italy', { today }).intent).toMatchObject({ type: 'set_goal', name: 'Italy', target: 50000 });
+  });
+  it('splits a leading yes or no from the rest', () => {
+    expect(splitLeadingReply('Yeah that works I want set a goal')).toEqual({ reply: 'confirm', rest: 'I want set a goal' });
+    expect(splitLeadingReply('no, and show my goals please')).toEqual({ reply: 'decline', rest: 'show my goals please' });
+    expect(splitLeadingReply('yes please')).toBeNull();
+    expect(splitLeadingReply('yesterday I spent £5 on lunch')).toBeNull();
   });
 });

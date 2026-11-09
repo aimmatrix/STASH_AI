@@ -98,7 +98,7 @@ _Set a goal_
 > I want to save £400 for a holiday by March
 
 **08:30 Stash · goal_confirm**
-> £400 by 1 Mar is *£25 a week*. Your week goes from £283 to £258.
+> Holiday: £400 by 1 Mar is *£25 a week*. Your week goes from £283 to £258.
 > 1 Yes, start it
 > 2 Make it smaller
 > 3 Cancel

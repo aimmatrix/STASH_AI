@@ -304,12 +304,13 @@ export function weeklyReview(r: WeekReview): string {
 export function goalConfirm(p: GoalProposal): string {
   const change = `Your week goes from ${money(p.budgetBefore)} to ${money(p.budgetAfter)}.`;
   const already = p.saved > 0 ? ` You've already got ${money(p.saved)}.` : '';
+  const named = `${p.name}: `; // say which goal, so "£500 by 1 Jun" isn't a mystery in a busy chat
   let first: string;
   if (p.suggested || !p.targetDate) {
     const weeks = p.weeks === 1 ? 'about 1 week' : `about ${p.weeks} weeks`;
-    first = `${money(p.target)} at ${bold(`${money(p.weeklyContribution)} a week`)} takes ${weeks}. ${change}${already}`;
+    first = `${named}${money(p.target)} at ${bold(`${money(p.weeklyContribution)} a week`)} takes ${weeks}. ${change}${already}`;
   } else {
-    first = `${money(p.target)} by ${formatDayMonth(p.targetDate)} is ${bold(`${money(p.weeklyContribution)} a week`)}. ${change}${already}`;
+    first = `${named}${money(p.target)} by ${formatDayMonth(p.targetDate)} is ${bold(`${money(p.weeklyContribution)} a week`)}. ${change}${already}`;
   }
   if (p.tooTight && p.laterDate && p.laterWeekly !== undefined) {
     const later = formatDayMonth(p.laterDate);

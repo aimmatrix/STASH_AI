@@ -68,6 +68,7 @@ async function boot(extra: { webhookWaitMs?: number; env?: Record<string, string
     advanceClock: async (m) => { rec('advanceClock', m); clock.advanceMinutes(m); },
     reset: async (userId) => { rec('reset', userId); },
     setWhatsApp: (userId, on) => { rec('setWhatsApp', userId, on); },
+    setIMessage: (userId, on) => { rec('setIMessage', userId, on); },
   };
   app = await buildServer({ store, clock, handlers, env: extra.env ?? env, webDir, llm: true, webhookWaitMs: extra.webhookWaitMs });
 }
@@ -105,7 +106,7 @@ describe('pages and assets', () => {
 describe('read-only routes', () => {
   it('health shows no secrets', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/health' });
-    expect(r.json()).toEqual({ ok: true, whatsapp: { configured: true }, llm: true });
+    expect(r.json()).toEqual({ ok: true, whatsapp: { configured: true }, imessage: { configured: false }, llm: true });
     expect(r.body).not.toContain(TOKEN);
   });
   it('personas and scenarios', async () => {
@@ -169,7 +170,7 @@ describe('POST /api/onboard', () => {
     const r = await post('/api/onboard', good);
     expect(r.statusCode).toBe(200);
     expect(r.json()).toEqual({ userId: 'u9' });
-    expect(calls.onboard[0][0]).toEqual({ name: 'Sam', phone: '07700 900123', personaId: 'sam', consent: true });
+    expect(calls.onboard[0][0]).toEqual({ name: 'Sam', phone: '07700 900123', personaId: 'sam', consent: true, channel: 'whatsapp' });
   });
   it('rejects bad bodies with one plain sentence', async () => {
     for (const bad of [

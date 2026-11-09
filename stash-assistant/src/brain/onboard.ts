@@ -1,6 +1,6 @@
 // Sign-up: validates the form, loads a persona's history, and sends the welcome
 // message followed by the first question (PLAN.md section 1, steps 2 to 4).
-import type { Deps, Profile } from '../types';
+import type { Channel, Deps, Profile } from '../types';
 import * as copy from '../copy/messages';
 import { nextQuestion } from '../engine/questions';
 import { toIsoDay } from '../clock';
@@ -18,7 +18,15 @@ export const ONBOARDING_QUESTIONS = 3;
 
 export async function onboardUser(
   deps: Deps,
-  i: { name: string; phone: string; personaId: string; consent: boolean; sendToWhatsApp?: boolean },
+  i: {
+    name: string; phone: string; personaId: string; consent: boolean;
+    /** The app they chose to text Stash on (WhatsApp when left out). */
+    channel?: Channel;
+    sendToWhatsApp?: boolean;
+    sendToIMessage?: boolean;
+    /** Kept when the welcome is replayed for someone who has already texted Stash on iMessage. */
+    lastIMessageAt?: string;
+  },
 ): Promise<{ userId: string }> {
   const name = (i.name ?? '').trim().replace(/\s+/g, ' ');
   if (name.length === 0) throw new Error('Add the name you would like me to use.');
@@ -27,7 +35,10 @@ export async function onboardUser(
   if (!/^\+\d{8,15}$/.test(phone)) throw new Error('Enter your number with the country code, like +447700900123.');
   const persona = getPersona(i.personaId);
   if (!persona) throw new Error('Pick one of the demo banks to continue.');
-  if (i.consent !== true) throw new Error('Tick the box so I can message you on WhatsApp.');
+  const channel: Channel = i.channel ?? 'whatsapp';
+  if (i.consent !== true) {
+    throw new Error(`Tick the box so I can message you on ${channel === 'imessage' ? 'iMessage' : 'WhatsApp'}.`);
+  }
 
   const { store, clock } = deps;
   const now = clock.now();
@@ -44,6 +55,9 @@ export async function onboardUser(
   };
   const state = newUserState(profile, persona.history(today));
   state.flags.sendToWhatsApp = i.sendToWhatsApp ?? false;
+  if (i.channel) state.flags.channel = i.channel;
+  if (i.sendToIMessage !== undefined) state.flags.sendToIMessage = i.sendToIMessage;
+  if (i.lastIMessageAt) state.flags.lastIMessageAt = i.lastIMessageAt;
   store.put(state);
 
   const snap = refresh(state, now);

@@ -103,11 +103,17 @@ export function goalsList(i: { goals: Goal[] }): string {
   return `Your goals:\n${lines.join('\n')}`;
 }
 
-/** The one question each missing goal piece needs. */
-export function goalAsk(field: 'name' | 'target' | 'date'): string {
-  if (field === 'name') return "What's it for?";
-  if (field === 'target') return 'How much do you want to save?';
-  return 'By when? Reply with a month, like "March", or SKIP.';
+/**
+ * The one question each missing goal piece needs. With `known`, it first says back
+ * what was understood ("£500 for Italy, got it."), so the user can see they were heard.
+ */
+export function goalAsk(field: 'name' | 'target' | 'date', known: { name?: string; target?: number } = {}): string {
+  const heard = known.name && known.target ? `${money(known.target)} for ${known.name}`
+    : known.target ? money(known.target) : known.name ?? '';
+  const lead = heard ? `${heard}, got it. ` : '';
+  if (field === 'name') return `${lead}What's it for?`;
+  if (field === 'target') return `${lead}How much do you want to save?`;
+  return `${lead}By when? Reply with a month, like "March", or SKIP.`;
 }
 
 export function dailyOn(): string {
@@ -171,7 +177,8 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
 }
 
 export function smalltalk(i: { name: string }): string {
-  return `Hi ${i.name} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
+  const name = i.name.trim().replace(/^\p{Ll}/u, (ch) => ch.toUpperCase());
+  return `Hi ${name} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
 }
 
 /** Exactly one '?'. */

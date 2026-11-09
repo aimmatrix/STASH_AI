@@ -5,6 +5,7 @@
 import type { ChatContext, IntentResult, LlmClient } from '../types';
 import { formatMoney } from '../money';
 import { formatDayMonth } from '../clock';
+import { BANNED_WORDS } from '../copy/format';
 import { IntentSchema } from './intents';
 import { z } from 'zod';
 
@@ -12,9 +13,9 @@ import { z } from 'zod';
 export const DEFAULT_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_TIMEOUT_MS = 8000;
 
-/** PLAN.md 7.4, word for word. */
+/** PLAN.md 7.4, with "inside WhatsApp" widened now Stash is on iMessage too. */
 export const SYSTEM_PROMPT =
-  'You are Stash, a friendly money assistant inside WhatsApp. British English, £. '
+  'You are Stash, a friendly money assistant people text on WhatsApp or iMessage. British English, £. '
   + 'Use ONLY the figures in CONTEXT; never calculate new ones. One idea per message, under 80 words, at most one question. '
   + "Never give investment, credit or tax advice. If you're unsure what the user means, ask them.";
 
@@ -60,12 +61,15 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   };
 }
 
+/** Words the guard rejects (copy/format.ts). Saying so up front means fewer replies thrown away. */
+const AVOID_WORDS = `Never use these words: ${BANNED_WORDS.join(', ')}.`;
+
 export function buildReplySystemPrompt(ctx: ChatContext): string {
-  return `${SYSTEM_PROMPT}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
+  return `${SYSTEM_PROMPT} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
 }
 
-const CLASSIFY_PROMPT = [
-  'You sort one WhatsApp message sent to Stash, a money assistant, into an intent.',
+export const CLASSIFY_PROMPT = [
+  'You sort one text message sent to Stash, a money assistant, into an intent.',
   'Reply with JSON only, in the shape {"intent": {...}, "confidence": 0 to 1}.',
   'Intent types and their fields:',
   '- answer {questionId?, optionKey?, freeText?}: the user is replying to the pending question in CONTEXT',

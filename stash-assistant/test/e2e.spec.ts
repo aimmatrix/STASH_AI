@@ -149,6 +149,7 @@ describe('through the HTTP API (the handlers server/index.ts wires up)', () => {
       advanceClock: async (minutes) => { await advance(deps, minutes); },
       reset: async (userId) => { if (userId) store.remove(userId); else store.clear(); },
       setWhatsApp: () => {},
+      setIMessage: () => {},
     };
     const app = await buildServer({ store, clock, handlers, env: {}, webDir });
     const onboard = async (personaId = 'sam') => {

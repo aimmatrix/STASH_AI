@@ -481,14 +481,14 @@ describe('questions', () => {
 describe('goals', () => {
   it('goalConfirm with a date', () => {
     expect(copy.goalConfirm(proposal())).toBe(
-      '£400 by 1 Mar is *£25 a week*. Your week goes from £230 to £205.\n1 Yes, start it\n2 Make it smaller\n3 Cancel',
+      'Holiday: £400 by 1 Mar is *£25 a week*. Your week goes from £230 to £205.\n1 Yes, start it\n2 Make it smaller\n3 Cancel',
     );
   });
 
   it('goalConfirm suggested', () => {
     const text = copy.goalConfirm(proposal({ suggested: true, targetDate: undefined, weeklyContribution: 2300, weeks: 18, budgetAfter: 20700 }));
     expect(text).toBe(
-      "£400 at *£23 a week* takes about 18 weeks. Your week goes from £230 to £207.\n1 Yes, start it\n2 Make it smaller\n3 Cancel",
+      "Holiday: £400 at *£23 a week* takes about 18 weeks. Your week goes from £230 to £207.\n1 Yes, start it\n2 Make it smaller\n3 Cancel",
     );
     expect(copy.goalConfirm(proposal({ suggested: true, targetDate: undefined, weeks: 1 }))).toContain('takes about 1 week.');
   });

@@ -9,9 +9,13 @@ import { ZodError, z } from 'zod';
 import { isQuietHours, toIsoDay } from '../clock';
 import { PERSONA_LIST } from '../fixtures/personas';
 import { normalisePhone } from '../store/store';
+import {
+  createSeenIds, imessageAllowList, imessageStartHref, loopConfig, parseLoopWebhook, verifyLoopWebhook,
+} from '../transport/loopmessage';
+import { recordFailureByProviderId } from '../transport/outbox';
 import { allowList, twilioConfig, verifySignature } from '../transport/twilio';
 import { SCENARIOS } from '../types';
-import type { Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
+import type { Channel, Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
 import { attachSse, inboundToItem, outboundToItem } from './sse';
 import {
   CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, StripeError, createCheckoutSession, retrieveCheckoutSession,
@@ -20,14 +24,15 @@ import {
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
 
 export interface AppHandlers {
-  onboard(i: { name: string; phone: string; personaId: string; consent: boolean }): Promise<{ userId: string }>;
-  inbound(i: { userId?: string; phone?: string; text: string; channel: 'whatsapp' | 'simulator' }): Promise<void>;
+  onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel }): Promise<{ userId: string }>;
+  inbound(i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] }): Promise<void>;
   view(userId: string): UserView;
   scenario(userId: string, id: ScenarioId): Promise<string | void>; // optional one-line note for the panel
   setClock(iso: IsoTime): Promise<void>;
   advanceClock(minutes: number): Promise<void>;
   reset(userId?: string): Promise<void>;
   setWhatsApp(userId: string, on: boolean): void;
+  setIMessage(userId: string, on: boolean): void;
 }
 
 export interface BuildServerOptions {
@@ -38,7 +43,7 @@ export interface BuildServerOptions {
   webDir: string;
   /** Whether an LLM is configured; only shown on /api/health. */
   llm?: boolean;
-  /** Longest the Twilio webhook waits for the brain before answering (Twilio gives up at 15s). */
+  /** Longest a messaging webhook waits for the brain before answering (Twilio and LoopMessage give up at 15s). */
   webhookWaitMs?: number;
   log?: (line: string) => void;
   /** Waitlist store; defaults to data/waitlist.json beside webDir. */
@@ -49,6 +54,9 @@ export interface BuildServerOptions {
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 const WEBHOOK_PATH = '/webhooks/twilio';
+const LOOP_WEBHOOK_PATH = '/webhooks/loopmessage';
+/** What a new person sends to start, unless the WhatsApp sandbox needs its join code. */
+const START_TEXT = 'Hi Stash';
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -66,7 +74,8 @@ const onboardBody = z.object({
   name: text('your name', 80),
   phone: text('your phone number', 40),
   personaId: id('which bank to link'),
-  consent: z.boolean({ error: need('whether you agree to WhatsApp messages') }),
+  consent: z.boolean({ error: need('whether you agree to text messages from Stash') }),
+  channel: z.enum(['whatsapp', 'imessage'], { error: 'Choose iMessage or WhatsApp.' }).default('whatsapp'),
 });
 const simInboundBody = z.object({ userId: id('a user'), text: text('a message', 1600) });
 const whatsappBody = z.object({ on: z.boolean({ error: need('on as true or false') }) });
@@ -179,8 +188,22 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   app.get('/api/health', async () => ({
     ok: true,
     whatsapp: { configured: twilioConfig(env) !== null },
+    imessage: { configured: loopConfig(env) !== null },
     llm: o.llm === true,
   }));
+
+  // The "Text Stash to start" buttons on the sign-up page: one per app that is set up.
+  app.get('/api/start-links', async () => {
+    const wa = twilioConfig(env);
+    const loop = loopConfig(env);
+    const join = env.TWILIO_WHATSAPP_JOIN_TEXT?.trim() || START_TEXT;
+    return {
+      whatsapp: wa
+        ? { href: `https://wa.me/${wa.from.replace(/\D/g, '')}?text=${encodeURIComponent(join)}`, to: wa.from, text: join }
+        : null,
+      imessage: loop?.handle ? { href: imessageStartHref(loop.handle, START_TEXT), to: loop.handle, text: START_TEXT } : null,
+    };
+  });
 
   app.get('/api/personas', async () => ({
     personas: PERSONA_LIST.map((p) => ({ id: p.id, name: p.name, age: p.age, blurb: p.blurb })),
@@ -308,6 +331,13 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     return { ok: true, enabled: b.on };
   });
 
+  app.post<{ Params: { id: string } }>('/api/users/:id/imessage', async (req) => {
+    const b = parse(whatsappBody, req.body);
+    userOr404(req.params.id);
+    await run(() => handlers.setIMessage(req.params.id, b.on));
+    return { ok: true, enabled: b.on };
+  });
+
   app.post('/api/scenario', async (req) => {
     const b = parse(scenarioBody, req.body);
     userOr404(b.userId);
@@ -388,6 +418,36 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     await Promise.race([work, cap]);
     clearTimeout(timer);
     return xml(reply);
+  });
+
+  // ---- LoopMessage (iMessage) webhook ----------------------------------------
+  // LoopMessage sends the Authorization header set in its dashboard; it must equal
+  // LOOPMESSAGE_WEBHOOK_SECRET. Anything that isn't for Stash still gets a 200,
+  // or LoopMessage retries it up to 30 times.
+  const seen = createSeenIds();
+  app.post(LOOP_WEBHOOK_PATH, async (req, reply) => {
+    const cfg = loopConfig(env);
+    if (!cfg || !verifyLoopWebhook(cfg.webhookSecret, req.headers.authorization)) {
+      return reply.code(403).send({ error: 'This request was not sent by LoopMessage.' });
+    }
+    const ev = parseLoopWebhook(req.body);
+    if (!seen.first(ev.webhookId)) return { ok: true };
+    if (ev.type === 'failed') {
+      recordFailureByProviderId(store, ev.messageId, `iMessage didn't deliver this${ev.errorCode ? ` (code ${ev.errorCode})` : ''}.`);
+      log(`imessage delivery failed for ${ev.messageId}${ev.errorCode ? ` (code ${ev.errorCode})` : ''}`);
+      return { ok: true };
+    }
+    if (ev.type === 'ignore') return { ok: true };
+    if (!imessageAllowList(env).includes(ev.phone)) return { ok: true }; // not on the allow-list: ignored
+
+    const work = Promise.resolve()
+      .then(() => handlers.inbound({ phone: ev.phone, text: ev.text, channel: 'imessage' }))
+      .catch((err) => { log(`imessage inbound failed: ${err instanceof Error ? err.message : String(err)}`); });
+    let timer: NodeJS.Timeout | undefined;
+    const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
+    await Promise.race([work, cap]);
+    clearTimeout(timer);
+    return { ok: true };
   });
 
   return app;

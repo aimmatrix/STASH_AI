@@ -24,12 +24,42 @@ Without these the build still finishes and works in the local simulator.
 4. `brew install cloudflared` (for the public webhook URL).
 
 ## Run it
+Real iMessage needs LoopMessage (free sandbox is enough to try it; see below).
 Real WhatsApp needs a **paid (upgraded) Twilio account**: trial accounts refuse
 free-form WhatsApp messages (error 21654). Everything else runs locally.
 
 `cd stash-assistant && npm install && npm run dev` → open http://localhost:4400.
 For real WhatsApp: `npm run tunnel`, paste the printed URL + `/webhooks/twilio`
 into the sandbox's "When a message comes in" field. Full walkthrough in REPORT.md.
+
+## iMessage (LoopMessage)
+Stash answers on whichever app the person last texted it on: WhatsApp (Twilio) or
+iMessage (LoopMessage). Sign-up asks which one ("Where should I text you?") and then
+shows **Text Stash to start**: an "Open iMessage" / "Open WhatsApp" button with the
+first message ready, plus the number for people signing up on a laptop.
+
+iMessage can't be texted first, so Stash **holds** the welcome and first question
+until the person sends "Hi Stash", then sends them in order. Replies to someone who
+texted in the last 24 hours go at once; messages to someone quieter than that are
+spaced 2 minutes apart (LoopMessage's limit), so the scheduler never waits on them.
+
+Set up (free sandbox, up to 5 contacts):
+1. Sign up at dashboard.loopmessage.com → API → Settings: copy the API key into
+   `.env` as `LOOPMESSAGE_API_KEY`.
+2. Sandbox: add your own mobile number as a sandbox contact, and put it in
+   `ALLOWED_IMESSAGE_NUMBERS`. Put the sandbox sender's address (or a paid sender's
+   number) in `LOOPMESSAGE_HANDLE`.
+3. Webhooks: `npm run tunnel`, then set the inbound webhook to
+   `<tunnel URL>/webhooks/loopmessage` and give it an Authorization header of your
+   choosing; put the same value in `LOOPMESSAGE_WEBHOOK_SECRET`.
+4. Restart, sign up at http://localhost:4400 choosing iMessage, tap **Open iMessage**
+   (or text "Hi Stash" from your iPhone). The welcome arrives in Messages.
+
+Limits to know: the sandbox only lets Stash reply within 24 hours of your last
+message (a paid sender doesn't have that window). For the beta, a shared sender for
+AI assistants is about $20/month for 50 contacts; check current prices. LoopMessage
+is not an Apple product: it runs real Apple devices, and people tapping "Report Junk"
+can stop delivery, so only text people who signed up.
 
 ## Paid waitlist (early access, £4.99)
 http://localhost:4400/waitlist: a 3D phone with an example chat, shown as WhatsApp

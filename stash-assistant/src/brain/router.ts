@@ -2,14 +2,14 @@
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import type {
-  Category, Deps, FlowState, Goal, GoalProposal, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
+  Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
   Txn, UserState,
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { tomorrowDaily } from '../engine/day';
 import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
-import { applyAnswer, skipQuestion } from '../engine/answers';
+import { YES_NO_KINDS, applyAnswer, skipQuestion } from '../engine/answers';
 import { nextQuestion } from '../engine/questions';
 import { floorToPound, formatExact, formatMoney } from '../money';
 import { toIsoDay } from '../clock';
@@ -19,7 +19,7 @@ import { afterNewTxns } from './events';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseRules, parseTargetDate, type Topic,
+  amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseGoalPhrase, parseRules, parseTargetDate, splitLeadingReply, type Topic,
 } from './rules';
 
 type Rules = ReturnType<typeof parseRules>;
@@ -30,6 +30,8 @@ interface Ctx {
   userId: string;
   now: Date;
   sent: OutboundMessage[];
+  /** Set while answering the "yes" of "yes, and also…", so the next question waits until the rest is handled. */
+  holdNextQuestion?: boolean;
 }
 
 /** The best-guess threshold below which Stash asks instead of acting (PLAN.md 7.1). */
@@ -45,7 +47,7 @@ const SIDE_REQUESTS = new Set<Intent['type']>([
 // ---------------------------------------------------------------------------
 
 export async function handleInbound(
-  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: 'whatsapp' | 'simulator' },
+  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] },
 ): Promise<OutboundMessage[]> {
   const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
   if (!found) return [];
@@ -94,6 +96,23 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // 2. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
+
+  // 2b. "Yes that works, and I want to…": answer the waiting question, then do the rest
+  // when the rest is clearly a request of its own. The next question waits its turn.
+  // Only for yes/no questions: a "yes" to "what is this payment?" would just be asked again.
+  const pending = askedQuestion(state);
+  const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline'
+    ? splitLeadingReply(raw) : null;
+  if (split) {
+    const rest = parseRules(split.rest, { flow: state.flow, today: snap.today });
+    const own = rest.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(rest.intent.type);
+    if (own) {
+      c.holdNextQuestion = true;
+      await answerOrStray(c, { type: split.reply });
+      c.holdNextQuestion = false;
+      return dispatch(c, split.rest, rest, refresh(state, c.now));
+    }
+  }
 
   // 3 to 6.
   await dispatch(c, raw, rr, snap);
@@ -315,7 +334,7 @@ async function answerPending(
 async function askNextDuringOnboarding(c: Ctx): Promise<void> {
   const { state } = c;
   const asked = state.flags.onboardingQuestionsAsked;
-  if (asked >= 3 || askedQuestion(state)) return;
+  if (c.holdNextQuestion || asked >= 3 || askedQuestion(state)) return;
   const q = nextQuestion(state.questions);
   if (!q) return;
   const queued = state.questions.filter((x) => x.status === 'queued').length;
@@ -365,6 +384,23 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     }
 
     case 'goal': {
+      // A fresh goal request ("make me a goal for £1500 Abu Dhabi") is not the answer to
+      // "What's it for?": a named goal with an amount replaces the half-finished one, and
+      // a single new piece (just a name, just an amount) fills in the draft.
+      if (rr.intent.type === 'set_goal' && rr.confidence >= 0.85 && (rr.intent.name || rr.intent.target !== undefined)) {
+        const i = rr.intent;
+        flow.draft = i.name && i.target !== undefined
+          ? { name: i.name, target: i.target, ...(i.targetDate ? { targetDate: i.targetDate } : {}) }
+          : {
+            ...flow.draft,
+            ...(i.name ? { name: i.name } : {}),
+            ...(i.target !== undefined ? { target: i.target } : {}),
+            ...(i.targetDate ? { targetDate: i.targetDate } : {}),
+          };
+        flow.proposal = undefined;
+        await advanceGoal(c, snap);
+        return true;
+      }
       if (flow.awaiting === 'confirm') {
         if (yes || optionKey === '1') return confirmGoal(c, snap, 'start');
         if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
@@ -412,9 +448,10 @@ async function startGoal(
 async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
   const flow = c.state.flow as GoalFlow;
   const d = flow.draft;
-  if (!d.name) { flow.awaiting = 'name'; return say(c, 'reply', copy.goalAsk('name')); }
-  if (!d.target) { flow.awaiting = 'target'; return say(c, 'reply', copy.goalAsk('target')); }
-  if (d.targetDate === undefined) { flow.awaiting = 'date'; return say(c, 'reply', copy.goalAsk('date')); }
+  const known = { name: d.name, target: d.target };
+  if (!d.name) { flow.awaiting = 'name'; return say(c, 'reply', copy.goalAsk('name', known)); }
+  if (!d.target) { flow.awaiting = 'target'; return say(c, 'reply', copy.goalAsk('target', known)); }
+  if (d.targetDate === undefined) { flow.awaiting = 'date'; return say(c, 'reply', copy.goalAsk('date', known)); }
 
   const proposal = proposeGoal({
     name: d.name, target: d.target, ...(d.targetDate ? { targetDate: d.targetDate } : {}), today: snap.today,
@@ -428,7 +465,9 @@ async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
 async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): Promise<void> {
   const norm = normaliseText(raw);
   if (flow.awaiting === 'name') {
-    const name = cleanGoalName(raw);
+    // "it's for Abu Dhabi", "a trip to Italy": the phrase parser finds the name inside a
+    // sentence; a bare reply ("Abu Dhabi") is the name as typed.
+    const name = parseGoalPhrase(raw, snap.today).name ?? cleanGoalName(raw);
     if (!name) return say(c, 'reply', copy.goalAsk('name'));
     flow.draft.name = name;
   } else if (flow.awaiting === 'target') {

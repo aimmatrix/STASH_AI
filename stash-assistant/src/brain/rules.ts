@@ -20,7 +20,7 @@ export function normaliseText(s: string): string {
     .trim();
 }
 
-const LEADING_FILLER = /^(?:hey|hi|hello|hiya|yo|ok|okay|so|um|erm|well|stash|please|pls|just|quick question|can you tell me|could you tell me|can you|could you|tell me|i want to know|i'?d like to know|id like to know)\s+/;
+const LEADING_FILLER = /^(?:hey|hi|hello|hiya|yo|ok|okay|so|um|erm|well|stash|please|pls|just|lol|haha+|lmao|right so|quick question|help me(?: to)?|can you tell me|could you tell me|can you|could you|tell me|i want to know|i'?d like to know|id like to know)\s+/;
 const TRAILING_FILLER = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
 
 function stripFiller(t: string): string {
@@ -157,7 +157,7 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
     result = iso(ty + 1, 1, 1);
   } else if (/\bend of (?:the )?year\b|\byear end\b/.test(t)) {
     result = iso(ty, 12, 31);
-  } else if (/\bsummer\b/.test(t)) {
+  } else if (/\bsummer\b/.test(t) || /\b(?:next|this|by|for|in)\s+summ(?:ary|ery)\b/.test(t)) {
     result = nextOccurrence(6, 1, today);
   } else if ((m = t.match(new RegExp(`(?:\\b(?:by|before|until|till|in|for|from|around|early|late|end of|of)\\s+(?:the\\s+)?|^)${MONTH_RE}\\b(?:\\s+(\\d{4}))?(?:\\s|$)`)))) {
     const month = MONTHS[m[1]];
@@ -171,18 +171,33 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
 // Goals in text
 // ---------------------------------------------------------------------------
 
-export function cleanGoalName(raw: string): string | undefined {
-  let n = raw.toLowerCase().replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * A short goal name from the words given. Amounts are dropped, it is cut at a whole word
+ * (never mid-number), and the user's own capitals are kept ("Abu Dhabi", "iPhone").
+ * `original` is the text as typed, for the capitals when `raw` was already lower-cased.
+ */
+export function cleanGoalName(raw: string, original: string = raw): string | undefined {
+  let n = raw.toLowerCase()
+    .replace(/(?:£|\$|€)\s*\d[\d,]*(?:\.\d+)?\s*k?\b|\b\d[\d,]*(?:\.\d+)?\s*(?:k|quid|pounds?)\b/g, ' ')
+    .replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/^(?:it'?s |its |that'?s |for |a |an |my |the |our |some )+/, '');
   n = n.replace(/\s+(?:goal|fund|pot|savings?)$/, '').trim();
   if (!/\p{L}/u.test(n) || n.length === 0) return undefined;
   if (['it', 'goal', 'goals', 'savings', 'saving', 'that', 'this'].includes(n)) return undefined;
-  n = n.slice(0, 30).trim();
-  return n.charAt(0).toUpperCase() + n.slice(1);
+  if (n.length > 30) {
+    const cut = n.slice(0, 31);
+    n = (cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut.slice(0, 30)).trim();
+  }
+  const words = n.split(' ').map((w) => {
+    const typed = original.match(new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu'));
+    return typed && /\p{Lu}/u.test(typed[0]) ? typed[0] : w;
+  });
+  const out = words.join(' ');
+  return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
 /** Pulls name / target / date out of a goal phrase. Each part is undefined when not said. */
-export function parseGoalPhrase(raw: string, today: IsoDay): { name?: string; target?: Pence; targetDate?: IsoDay } {
+export function parseGoalPhrase(raw: string, today: IsoDay, original: string = raw): { name?: string; target?: Pence; targetDate?: IsoDay } {
   const t = normaliseText(raw);
   const out: { name?: string; target?: Pence; targetDate?: IsoDay } = {};
   let target = parseMoney(t);
@@ -190,11 +205,34 @@ export function parseGoalPhrase(raw: string, today: IsoDay): { name?: string; ta
     const m = t.match(new RegExp(`\\b(?:save|saving|aside|goal(?: of)?|target(?: of)?|need|want)\\s+(?:up\\s+)?(?:about |around |roughly )?(\\d{2,6}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}`));
     if (m) target = Math.round(Number(m[1]) * 100);
   }
-  if (target !== null && target > 0) out.target = target;
-  const nm = t.match(/\b(?:for|towards?)\s+(?:a |an |my |the |our |some )?(.+?)(?=\s+(?:by|before|until|till|in\s+\d|in\s+(?:a|an|one|two|three|four|five|six)\b|on|from|next|this|for|that|and|so)\b|$)/);
-  if (nm) {
-    const name = cleanGoalName(nm[1].replace(AMOUNT_TOKEN, ' '));
+  // "£50 a week for a wedding" is how fast, not how much: leave the target to be asked.
+  const perPeriod = new RegExp(`(?:${AMOUNT_TOKEN.source})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight)\\b|\\b(?:weekly|monthly)\\b`).test(t);
+  if (target !== null && target > 0 && !perPeriod) out.target = target;
+  const stop = '(?=\\s+(?:by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|on|from|next|this|for|that|and|so)\\b|$)';
+  // "so I can go to Italy", "to go Italy", "so we can buy a car"
+  {
+    const lead = '\\b(?:so (?:that )?(?:i|we) can|so i could|in order to|to)\\s+';
+    const purpose = t.match(new RegExp(`${lead}(?:go|travel|fly|head|get away)\\s+(?:to |on |for )?(?:a |an |my |the |our )?(.+?)${stop}`))
+      ?? t.match(new RegExp(`${lead}(?:buy|get|afford|pay for|treat (?:myself|me|us) to)\\s+(?:a |an |my |the |our |some )?(.+?)${stop}`));
+    const name = purpose ? cleanGoalName(purpose[1].replace(AMOUNT_TOKEN, ' '), original) : undefined;
     if (name) out.name = name;
+  }
+  const nm = t.match(new RegExp(`\\b(?:for|towards?)\\s+(?:a |an |my |the |our |some )?(.+?)${stop}`));
+  if (nm && !out.name) {
+    const name = cleanGoalName(nm[1].replace(AMOUNT_TOKEN, ' '), original);
+    if (name) out.name = name;
+  }
+  // "goal: £800 holiday", "new pot £300 christmas": the words left over are the name.
+  if (!out.name) {
+    const bare = t.match(/^(?:new |start (?:a )?|set (?:a )?)?(?:savings? )?(?:goal|pot|fund)\b:?\s*(.+)$/);
+    if (bare) {
+      const words = bare[1].replace(AMOUNT_TOKEN, ' ').replace(/£/g, ' ').split(/\s+/)
+        .filter((w) => w && !['for', 'of', 'to', 'a', 'an', 'my', 'the', 'by', 'in'].includes(w) && !MONTHS[w]);
+      if (words.length >= 1 && words.length <= 3) {
+        const name = cleanGoalName(words.join(' '), original);
+        if (name) out.name = name;
+      }
+    }
   }
   const date = parseTargetDate(t, today);
   if (date) out.targetDate = date;
@@ -268,6 +306,26 @@ const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3'
 
 const INCOME_STORY = /\b(got paid|paid me|paying me|pay ?day|salary|wage|wages|received|earned|owes? me|owed me|gave me|sent me|transferred me|refund(?:ed)?|paid back|paying back)\b/;
 const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed)\b/;
+
+/**
+ * "Yeah that works, and I want to set a goal…": a yes or no to the waiting
+ * question followed by something else. Returns the reply and the rest (raw), or
+ * null when the message isn't shaped like that.
+ */
+export function splitLeadingReply(raw: string): { reply: 'confirm' | 'decline'; rest: string } | null {
+  const words = String(raw ?? '').trim().split(/\s+/);
+  for (let k = Math.min(4, words.length - 2); k >= 1; k--) {
+    const head = normaliseText(words.slice(0, k).join(' '));
+    const rest = words.slice(k).join(' ').replace(/^[\s,.;:!-]+/, '').replace(/^(?:and|also|plus|but|then|oh and)\s+/i, '');
+    if (rest.split(/\s+/).filter(Boolean).length < 2) continue;
+    const reply = YES_RE.test(head) ? 'confirm' : NO_RE.test(head) ? 'decline' : null;
+    if (!reply) continue;
+    // "yeah that works": both words are a yes, so drop any further yes (or no) words too.
+    const more = splitLeadingReply(rest);
+    return { reply, rest: more && more.reply === reply ? more.rest : rest };
+  }
+  return null;
+}
 
 /** Likely meanings of a message the rules were not sure about (best first). */
 function weakSignals(t: string, amount: Pence | null): Intent[] {
@@ -372,8 +430,14 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (/^(?:new|start|set|create|add|make)(?: me)?(?: a| another| my)?(?: new)?(?: savings?)? goal$|^(?:i )?(?:want|need|would like|'?d like) (?:to )?(?:set|start|make|create) (?:a )?(?:new )?(?:savings? )?goal$/.test(t)) {
     return res({ type: 'set_goal' }, 0.92);
   }
-  if (!questionish && /\b(?:save|saving|savings goal|put aside|set aside|stash away|squirrel away|save up)\b/.test(t) && !INCOME_STORY.test(t)) {
-    const g = parseGoalPhrase(t, ctx.today);
+  const startsGoal = /\b(?:set|start|make|create|open)\s+(?:me\s+)?(?:up\s+)?(?:a\s+|an\s+|another\s+|my\s+)?(?:new\s+)?(?:savings?\s+)?(?:goal|pot|fund)\b/.test(t)
+    || (amount !== null && /^(?:new\s+)?(?:savings?\s+)?(?:goal|pot)\b/.test(t));
+  // "I need £200 for my mum's birthday", "want to go to Italy, need about £500": money wanted, not spent.
+  const wantsMoneyFor = (parseMoney(t) ?? amount) !== null && /\b(?:need|needs|want|wanna|hoping|trying|gotta)\b/.test(t)
+    && /\b(?:for|towards?|to (?:go|travel|fly|visit|get away))\b/.test(t) && !SPEND_VERB.test(t);
+  const saveWords = /\b(?:save|saving|savings goal|put aside|set aside|put away|putting away|stash away|squirrel away|save up)\b/.test(t);
+  if (!questionish && (startsGoal || saveWords || wantsMoneyFor) && !INCOME_STORY.test(t)) {
+    const g = parseGoalPhrase(t, ctx.today, raw);
     const intent: Intent = {
       type: 'set_goal',
       ...(g.name ? { name: g.name } : {}),

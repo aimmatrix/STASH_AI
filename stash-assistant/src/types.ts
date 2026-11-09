@@ -173,6 +173,9 @@ export interface Profile {
   joinedAt: IsoTime;
 }
 
+/** A real messaging app Stash can text on. The simulator is always on beside it. */
+export type Channel = 'whatsapp' | 'imessage';
+
 export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_reminder'
   | 'over_alert' | 'eod_rebalance' | 'weekly_review' | 'goal_confirm' | 'goal_update'
   | 'bill_heads_up' | 'income_landed' | 'reply' | 'system';
@@ -180,11 +183,15 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
   at: IsoTime;              // virtual clock time
-  delivery?: { channel: 'whatsapp' | 'simulator'; ok: boolean; providerId?: string; error?: string };
+  delivery?: {
+    channel: Channel | 'simulator'; ok: boolean; providerId?: string; error?: string;
+    /** held: waiting for the person to text Stash first; queued: spaced out to respect the iMessage provider's limits. */
+    status?: 'held' | 'queued';
+  };
 }
 
 export interface InboundMessage {
-  id: string; userId: string; text: string; at: IsoTime; channel: 'whatsapp' | 'simulator';
+  id: string; userId: string; text: string; at: IsoTime; channel: Channel | 'simulator';
 }
 
 export type Intent =
@@ -301,6 +308,9 @@ export type FlowState =
 export interface UserFlags {
   sendToWhatsApp: boolean;        // control panel toggle; WhatsApp still needs the allow-list
   lastInboundAt?: IsoTime;        // for the 24h WhatsApp session window
+  channel?: Channel;              // the app they text Stash on (last one used wins); undefined = WhatsApp
+  sendToIMessage?: boolean;       // control panel toggle; iMessage still needs the allow-list
+  lastIMessageAt?: IsoTime;       // their last iMessage to us; undefined = they haven't texted yet
   onboardingQuestionsAsked: number; // up to 3 sent during onboarding, one per answer
   overAlertDay?: IsoDay;          // day an over_alert was sent (once per day)
   overWeekAlertWeek?: IsoDay;     // weekStart for which the over-the-week alert was sent
@@ -425,6 +435,8 @@ export interface UserView {
   guardLog: UserState['guardLog'];
   flow?: FlowState;
   whatsapp: { configured: boolean; allowed: boolean; enabled: boolean; sessionOpen: boolean; lastInboundAt?: IsoTime };
+  imessage: { configured: boolean; allowed: boolean; enabled: boolean; started: boolean; lastInboundAt?: IsoTime };
+  channel: Channel;
 }
 
 /** One line of the chat thread (GET /api/users/:id/thread and SSE). */

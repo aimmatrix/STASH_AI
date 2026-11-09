@@ -19,7 +19,7 @@ export type AnswerResult =
 const GENERIC_YES = /^(?:yes|yeah|yea|yep|yup|ya|y|sure|ok|okay|correct|right|definitely|absolutely|of course|fine|that'?s (?:right|fine|ok|okay|correct)|sounds good|go ahead|please do)\b/;
 const GENERIC_NO = /^(?:no|nope|nah|n|not really|not quite|negative)\b/;
 /** Kinds whose prompt is a yes/no question (the open "what is it?" ones are not). */
-const YES_NO_KINDS = new Set<QuestionKind>([
+export const YES_NO_KINDS = new Set<QuestionKind>([
   'amount_changed', 'maybe_refund', 'variable_income', 'few_sightings', 'missing_payment', 'duplicate_sub', 'large_one_off',
 ]);
 
