@@ -272,7 +272,7 @@ els.bank.addEventListener('submit', async (event) => {
     const chat = `/chat?user=${encodeURIComponent(data.userId)}`;
     const link = startLinks && startLinks[details.channel];
     if (link && link.href) {
-      showStart(details.channel, link, chat);
+      showStart(details.channel, link, chat, data.textFirst);
       return;
     }
     window.location.href = chat;
@@ -290,14 +290,16 @@ els.bank.addEventListener('submit', async (event) => {
 
 // ---------------------------------------------------------------- step 3
 
-function showStart(channel, link, chatHref) {
+function showStart(channel, link, chatHref, textFirst) {
   els.details.hidden = true;
   els.bank.hidden = true;
   startEls.section.hidden = false;
   startEls.open.href = link.href;
   startEls.open.textContent = `Open ${APP_NAME[channel]}`;
   // On a laptop the button may do nothing, so say exactly what to send and where.
-  startEls.hint.textContent = `Or send “${link.text}” to ${link.to} on ${APP_NAME[channel]} from your phone.`;
+  const how = `Or send “${link.text}” to ${link.to} on ${APP_NAME[channel]} from your phone.`;
+  // The server's one line: Stash only texts a number after that number has texted it first.
+  startEls.hint.textContent = textFirst ? `${textFirst} ${how}` : how;
   startEls.demo.href = chatHref;
   startEls.title.focus();
 }

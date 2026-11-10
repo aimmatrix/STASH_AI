@@ -3,7 +3,7 @@ import { createStore } from '../src/store/store';
 import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
-import { onboardUser, userIdForPhone } from '../src/brain/onboard';
+import { onboardUser } from '../src/brain/onboard';
 import type { Deps, OutboundMessage } from '../src/types';
 
 function setup(startIso: string) {
@@ -22,11 +22,16 @@ function clean(messages: OutboundMessage[]) {
   }
 }
 
-describe('userIdForPhone', () => {
-  it('is u_ plus the digits, however the number is written', () => {
-    expect(userIdForPhone('+44 7700 900123')).toBe('u_447700900123');
-    expect(userIdForPhone('07700 900123')).toBe('u_447700900123');
-    expect(userIdForPhone('whatsapp:+447700900123')).toBe('u_447700900123');
+// Replaces the old `userIdForPhone` test ("u_ plus the digits, however the number is written"): task 3.2 made ids random.
+describe('user ids', () => {
+  it('are never built from the number, however it is written, and the number still finds the user', async () => {
+    for (const phone of ['+44 7700 900123', '07700 900123', 'whatsapp:+447700900123']) {
+      const { store, deps } = setup('2026-11-09T09:00:00Z');
+      const { userId } = await onboardUser(deps, { ...sam, phone });
+      expect(userId).toMatch(/^u_[A-Za-z0-9_-]{22}$/);
+      expect(userId).not.toContain('7700900123');
+      expect(store.findByPhone(phone)?.profile.userId).toBe(userId);
+    }
   });
 });
 
@@ -34,7 +39,7 @@ describe('onboardUser: Sam on Monday 9 Nov 2026, 09:00 London', () => {
   it('sends the welcome, then the first question as its own message', async () => {
     const { store, deps } = setup('2026-11-09T09:00:00Z');
     const { userId } = await onboardUser(deps, sam);
-    expect(userId).toBe('u_447700900123');
+    expect(userId).toMatch(/^u_[A-Za-z0-9_-]{22}$/); // random, never built from the number (test/identity.spec.ts)
 
     const state = store.require(userId);
     expect(state.outbox.map((m) => m.kind)).toEqual(['welcome', 'question']);
@@ -128,11 +133,12 @@ describe('onboardUser: validation and replacing', () => {
   it('accepts a UK local number', async () => {
     const { store, deps } = setup('2026-11-09T09:00:00Z');
     const { userId } = await onboardUser(deps, { ...sam, phone: '07700 900123' });
-    expect(userId).toBe('u_447700900123');
     expect(store.require(userId).profile.phone).toBe('+447700900123');
   });
 
-  it('the same phone again replaces the old user', async () => {
+  // Task 3.2 changed this. It used to read "the same phone again replaces the old user" (name, streak and welcome all started again),
+  // which let anyone who typed a number wipe that person's trial, payment and bank link. Now a known number is left exactly as it is.
+  it('the same phone again leaves the old user as it was (no new name, no reset, no second welcome)', async () => {
     const { store, deps } = setup('2026-11-09T09:00:00Z');
     const first = await onboardUser(deps, sam);
     store.require(first.userId).flags.streak = 4;
@@ -140,8 +146,9 @@ describe('onboardUser: validation and replacing', () => {
     expect(second.userId).toBe(first.userId);
     expect(store.list()).toHaveLength(1);
     const state = store.require(second.userId);
-    expect(state.profile.name).toBe('Samantha');
-    expect(state.flags.streak).toBe(0);
+    expect(state.profile.name).toBe('Sam');
+    expect(state.profile.personaId).toBe('sam');
+    expect(state.flags.streak).toBe(4);
     expect(state.outbox.map((m) => m.kind)).toEqual(['welcome', 'question']);
   });
 });

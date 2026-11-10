@@ -1,22 +1,21 @@
 // Sign-up: validates the form, loads a persona's history, and sends the welcome
 // message followed by the first question (PLAN.md section 1, steps 2 to 4).
-import type { Channel, Deps, Profile } from '../types';
+import type { Channel, Deps, Profile, UserState } from '../types';
 import * as copy from '../copy/messages';
+import { alreadySetUp } from '../copy/linking';
 import { nextQuestion } from '../engine/questions';
-import { toLocalIsoDay } from '../clock';
+import { isQuietHours, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { getPersona } from '../fixtures/personas';
 import { newUserState, normaliseEmail, normalisePhone } from '../store/store';
 import { refresh } from './context';
 import { startBankOnboarding } from './linking';
+import { newUserId } from './identity';
+import { channelOf } from '../transport';
+import { hasTextedFirst } from '../transport/trust';
 
 /** personaId for the launch flow: no demo bank, they link a real one in the chat. */
 export const BANK_IN_CHAT = 'bank';
-
-/** 'u_' + the digits of the normalised number, so the same phone is always the same user. */
-export function userIdForPhone(phone: string): string {
-  return `u_${normalisePhone(phone).replace(/\D/g, '')}`;
-}
 
 /** How many questions the first chat may ask, one per message. */
 export const ONBOARDING_QUESTIONS = 3;
@@ -31,10 +30,17 @@ export async function onboardUser(
     channel?: Channel;
     sendToWhatsApp?: boolean;
     sendToIMessage?: boolean;
-    /** Kept when the welcome is replayed for someone who has already texted Stash on iMessage. */
+    /** Kept when the welcome is replayed for someone who has already texted Stash on iMessage (the control panel's replay; never from a form). */
     lastIMessageAt?: string;
+    /** The same for WhatsApp. */
+    lastInboundAt?: string;
   },
-): Promise<{ userId: string }> {
+  /**
+   * CODE ONLY, never read from a request: the id to give a NEW user. The demo script and the control panel's "Welcome" replay
+   * pass one so their id stays the same from run to run; a sign-up from a form always gets a random one.
+   */
+  o: { userId?: string } = {},
+): Promise<{ userId: string; existing?: true }> {
   const name = (i.name ?? '').trim().replace(/\s+/g, ' ');
   if (name.length === 0) throw new Error('Add the name you would like me to use.');
   if (name.length > 40) throw new Error('Use a shorter name, up to 40 letters.');
@@ -51,11 +57,19 @@ export async function onboardUser(
   if (i.consent !== true) {
     throw new Error(`Tick the box so I can message you on ${channel === 'imessage' ? 'iMessage' : 'WhatsApp'}.`);
   }
+  if (linkInChat && !email) throw new Error('Add your email so I can send your receipts.');
+
+  // A number that already has a Stash is NEVER replaced, reset or re-welcomed by a sign-up form: anyone can type anyone's
+  // number. (The old behaviour removed the user and started again, which wiped their trial, payment and bank link.)
+  const known = deps.store.findByPhone(phone);
+  if (known) return signUpAgain(deps, known, i);
+  if (o.userId && deps.store.get(o.userId)) throw new Error('That user id is already in use.');
+  const newId = o.userId ?? newUserId();
+
   if (linkInChat) {
-    if (!email) throw new Error('Add your email so I can send your receipts.');
     return startBankOnboarding(deps, {
-      name, phone, email, channel, userId: userIdForPhone(phone),
-      sendToWhatsApp: i.sendToWhatsApp, sendToIMessage: i.sendToIMessage, lastIMessageAt: i.lastIMessageAt,
+      name, phone, email: email as string, channel, userId: newId,
+      sendToWhatsApp: i.sendToWhatsApp, sendToIMessage: i.sendToIMessage, lastIMessageAt: i.lastIMessageAt, lastInboundAt: i.lastInboundAt,
     });
   }
   if (!persona) throw new Error('Pick one of the demo banks to continue.');
@@ -64,10 +78,7 @@ export async function onboardUser(
   const now = clock.now();
   const nowIso = now.toISOString();
   const today = toLocalIsoDay(now, timeZoneFor({ phone }));
-  const userId = userIdForPhone(phone);
-
-  // Signing up again with the same number starts fresh.
-  if (store.get(userId)) store.remove(userId);
+  const userId = newId;
 
   const profile: Profile = {
     userId, name, phone, personaId: persona.id, tz: 'Europe/London',
@@ -79,6 +90,7 @@ export async function onboardUser(
   if (i.channel) state.flags.channel = i.channel;
   if (i.sendToIMessage !== undefined) state.flags.sendToIMessage = i.sendToIMessage;
   if (i.lastIMessageAt) state.flags.lastIMessageAt = i.lastIMessageAt;
+  if (i.lastInboundAt) state.flags.lastInboundAt = i.lastInboundAt;
   store.put(state);
 
   const snap = refresh(state, now);
@@ -105,4 +117,38 @@ export async function onboardUser(
   }
   store.put(state);
   return { userId };
+}
+
+/**
+ * A sign-up for a number that already has a Stash. FAIL-SAFE: it cannot be known who typed the number, so
+ *  - a person who has texted Stash (a trusted number) keeps everything exactly as it is. Nothing is updated, not even the
+ *    consent time or the app. They get ONE short "You're already set up" line, never in their quiet hours, never while
+ *    they are paused, and not again within a day (so typing their number cannot make Stash text them over and over);
+ *  - an account nobody has texted from yet (pending) takes the new consent time and app choice only (so someone who picked
+ *    the wrong app can fix it). Its name, email, bank, trial and the welcome it is waiting to send stay as they were, and
+ *    nothing is sent: a number that has not texted first is never messaged.
+ * Never a second welcome, never a second trial.
+ */
+async function signUpAgain(
+  deps: Deps, state: UserState,
+  i: { channel?: Channel; sendToWhatsApp?: boolean; sendToIMessage?: boolean },
+): Promise<{ userId: string; existing: true }> {
+  const { store, clock } = deps;
+  const now = clock.now();
+  const userId = state.profile.userId;
+  if (!hasTextedFirst(state, channelOf(state))) {
+    state.profile.consentAt = now.toISOString();
+    if (i.channel) state.flags.channel = i.channel;
+    state.flags.sendToWhatsApp = i.sendToWhatsApp ?? false;
+    if (i.sendToIMessage !== undefined) state.flags.sendToIMessage = i.sendToIMessage;
+    store.put(state);
+    return { userId, existing: true };
+  }
+  const line = alreadySetUp();
+  const recently = state.outbox.some((m) => m.text === line && now.getTime() - new Date(m.at).getTime() < 24 * 60 * 60 * 1000);
+  if (!state.profile.paused && !isQuietHours(now, timeZoneFor(state.profile)) && !recently) {
+    await deps.send(userId, 'reply', line);
+    store.put(state);
+  }
+  return { userId, existing: true };
 }

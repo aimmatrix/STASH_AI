@@ -26,12 +26,12 @@
 // (brain/linking.ts completeRelink) starts syncing again without touching their cash logs.
 //
 // Tokens are never logged: this file logs a user id, a provider and a status, nothing else.
-import { randomBytes } from 'node:crypto';
 import type { Deps, IsoDay, OutboundMessage, Txn, UserState } from '../types';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { merchantName, normaliseKey } from '../engine/normalise';
 import { afterNewTxns } from '../brain/events';
+import { newToken } from '../brain/identity';
 import { timeZoneFor } from './countries';
 import * as lc from '../copy/linking';
 import { bankStateFrom } from './state';
@@ -314,11 +314,12 @@ function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T>
 }
 
 /** The bank ended the consent: stop syncing and owe the user ONE re-link text. */
-export function consentEnded(state: UserState): void {
+export function consentEnded(state: UserState, now: Date): void {
   const bank = state.bank;
   if (!bank || bank.status === 'needs_relink') return;
   bank.status = 'needs_relink';
-  bank.relinkToken = randomBytes(12).toString('base64url');
+  bank.relinkToken = newToken();
+  bank.relinkTokenAt = now.toISOString();
   bank.relinkOwed = true;
   bank.relinkSentAt = undefined;
 }
@@ -427,7 +428,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
         return NOTHING('failed');
       }
       if (!sameRecord()) return discarded();
-      consentEnded(state);
+      consentEnded(state, now);
       deps.store.put(state);
       log('the bank consent has ended; waiting for the user to link again');
       return NOTHING('needs_relink');
@@ -452,7 +453,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
     if (failed.every((st) => st === 404)) {
       bank.accountsGoneSince ??= today;
       if (diffDays(bank.accountsGoneSince, today) >= ACCOUNTS_GONE_DAYS) {
-        consentEnded(state);
+        consentEnded(state, now);
         deps.store.put(state);
         log('every account has been "not found" for days; waiting for the user to link again');
         return NOTHING('needs_relink');

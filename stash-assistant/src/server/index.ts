@@ -19,7 +19,8 @@ import { receiveInbound } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
 import { createProviders } from '../bank';
 import { createVault, KEY_ENV } from '../bank/vault';
-import { findByPayToken } from '../brain/linking';
+import { findPayer } from '../brain/linking';
+import { removeAllUsers, removeUser } from '../brain/identity';
 import { markPaid } from '../brain/trial';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
 import { registerLinkRoutes } from './linkRoutes';
@@ -92,7 +93,7 @@ const handlers: AppHandlers = {
   // The scheduler fires whatever is due in the window, saves the virtual time and tells the chat page.
   setClock: async (iso) => { await setTime(deps, iso); },
   advanceClock: async (minutes) => { await advance(deps, minutes); },
-  reset: async (userId) => { if (userId) store.remove(userId); else store.clear(); },
+  reset: async (userId) => { if (userId) removeUser(deps, userId); else removeAllUsers(deps); },
   setWhatsApp: (userId, on) => {
     const state = store.require(userId);
     state.flags.sendToWhatsApp = on;
@@ -108,8 +109,8 @@ const handlers: AppHandlers = {
 const app = await buildServer({
   store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
   register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log }),
-  onSubscriptionPaid: async (token) => {
-    const state = findByPayToken(deps, token);
+  onSubscriptionPaid: async (token, userId) => {
+    const state = findPayer(deps, token, userId);
     if (state) await markPaid(deps, state);
   },
 });

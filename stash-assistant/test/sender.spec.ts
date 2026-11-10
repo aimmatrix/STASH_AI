@@ -14,6 +14,7 @@ const env = {
   ALLOWED_WHATSAPP_NUMBERS: ALLOWED,
 };
 
+// These tests are about delivery, so the person has already texted Stash (a number is only sent to once it has: task 3.2, test/identity.spec.ts).
 function setup(phone: string, opts: { sendToWhatsApp: boolean; env?: Record<string, string | undefined>; respond?: () => Response }) {
   const store: Store = createStore();
   const clock = createClock('2026-11-09T10:00:00.000Z');
@@ -22,6 +23,7 @@ function setup(phone: string, opts: { sendToWhatsApp: boolean; env?: Record<stri
     dailyReminders: false, paused: false, consentAt: '', joinedAt: '',
   }, []);
   state.flags.sendToWhatsApp = opts.sendToWhatsApp;
+  state.flags.lastInboundAt = '2026-11-09T09:00:00.000Z';
   store.put(state);
   const calls: { url: string; body: URLSearchParams }[] = [];
   const fetchImpl = (async (url: string, init: RequestInit) => {

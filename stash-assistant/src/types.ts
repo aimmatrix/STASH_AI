@@ -220,6 +220,8 @@ export interface Profile {
   paidAt?: IsoTime;
   /** Unguessable token in their payment link (/pay/<token>). */
   payToken?: string;
+  /** When payToken was made. The page refuses a token older than PAY_TOKEN_TTL_MS (brain/identity.ts); with no time it counts as expired. */
+  payTokenAt?: IsoTime;
 }
 
 /**
@@ -261,8 +263,10 @@ export interface BankSync {
   /** The re-link text is still to be sent (the day's one message had gone, or it is quiet hours). Cleared when sent: it goes once. */
   relinkOwed?: boolean;
   relinkSentAt?: IsoTime;
-  /** The unguessable token in the re-link URL (/link/<token>); valid until it is used. */
+  /** The unguessable token in the re-link URL (/link/<token>); valid until it is used or RELINK_TTL_MS passes. */
   relinkToken?: string;
+  /** When relinkToken was made; with no time the token counts as expired (a new one is made when the re-link text is sent or asked for). */
+  relinkTokenAt?: IsoTime;
   /** What the provider needs between start and finish of the re-link (e.g. Mono's customer id). */
   relinkMeta?: Record<string, string>;
   /** Payments the last sync could not safely merge with a cash log (two candidates). Kept as a count for the panel. */
@@ -287,8 +291,12 @@ export interface OutboundMessage {
   at: IsoTime;              // virtual clock time
   delivery?: {
     channel: Channel | 'simulator'; ok: boolean; providerId?: string; error?: string;
-    /** held: waiting for the person to text Stash first; queued: spaced out to respect the iMessage provider's limits. */
-    status?: 'held' | 'queued';
+    /**
+     * held: a sign-up message waiting for the person to text Stash first (sent the moment they do);
+     * queued: spaced out to respect the iMessage provider's limits;
+     * unverified: not sent, because the number has never texted Stash on this app (proactive texts, replies and links never go to it).
+     */
+    status?: 'held' | 'queued' | 'unverified';
   };
 }
 

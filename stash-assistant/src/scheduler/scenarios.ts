@@ -5,6 +5,7 @@
 import type { Deps, IsoDay, TimeZone, Obligation, Pence, Persona, QuestionKind, ScenarioId, Snapshot, Txn, UserState } from '../types';
 import { refresh } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
+import { removeUser } from '../brain/identity';
 import { onboardUser } from '../brain/onboard';
 import { handleInbound } from '../brain/router';
 import { addDays, diffDays, isQuietHours, localAt, localMinutes, toLocalIsoDay, weekEndOf } from '../clock';
@@ -121,7 +122,7 @@ export async function runScenario(deps: Deps, userId: string, id: ScenarioId): P
 async function runScenarioInner(deps: Deps, userId: string, id: ScenarioId): Promise<void> {
   switch (id) {
     case 'reset':
-      deps.store.remove(userId);
+      removeUser(deps, userId);
       return;
     case 'welcome': return welcome(deps, userId);
     case 'answer_for_me': return answerForMe(deps, userId);
@@ -173,14 +174,20 @@ function nextSundayReview(now: Date, tz: TimeZone): Date {
 
 // --- Fresh start and answers ------------------------------------------------
 
+// The control panel's "Welcome" button: an ADMIN reset and replay of one demo user (behind SIMULATOR=1 and the admin secret).
+// It is the only place a user is removed and signed up again, and it keeps the same id so the panel keeps pointing at them.
+// A sign-up form can never do this (onboardUser leaves a known number alone).
 async function welcome(deps: Deps, userId: string): Promise<void> {
   const { state } = load(deps, userId);
   const { name, phone, personaId } = state.profile;
-  await onboardUser(deps, {
+  const input = {
     name, phone, personaId, consent: true, ...(state.profile.email ? { email: state.profile.email } : {}),
     channel: state.flags.channel, sendToWhatsApp: state.flags.sendToWhatsApp, sendToIMessage: state.flags.sendToIMessage,
-    lastIMessageAt: state.flags.lastIMessageAt,
-  });
+    // Someone who had already texted still has: the replay is for the demo, it does not make them a stranger again.
+    lastIMessageAt: state.flags.lastIMessageAt, lastInboundAt: state.flags.lastInboundAt,
+  };
+  removeUser(deps, userId);
+  await onboardUser(deps, input, { userId });
 }
 
 async function answerForMe(deps: Deps, userId: string): Promise<void> {

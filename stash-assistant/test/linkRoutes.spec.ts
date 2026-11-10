@@ -22,7 +22,8 @@ async function boot(env: Record<string, string | undefined> = {}, f?: typeof fet
   const app: FastifyInstance = asAdmin(fastify());
   await app.register(formbody);
   registerLinkRoutes(app, {
-    deps, providers: createProviders(env, f ?? (globalThis.fetch as typeof fetch), () => clock.now()), env: { ...ADMIN_ENV, ...env }, baseUrl: BASE,
+    // The demo bank is built only when SIMULATOR=1 (task 3.2), so the providers see the same env as the routes.
+    deps, providers: createProviders({ ...ADMIN_ENV, ...env }, f ?? (globalThis.fetch as typeof fetch), () => clock.now()), env: { ...ADMIN_ENV, ...env }, baseUrl: BASE,
     onBackground: (p) => { pending.push(p); }, stripeFetch,
   });
   return { store, deps, app, pending };

@@ -12,6 +12,7 @@ import { createClock, isQuietHours, localAt, localMinutes, localParts, londonAt,
 import { createRecordingSender } from '../src/transport/outbox';
 import { onboardUser } from '../src/brain/onboard';
 import { signUp } from './support/signUp';
+import { ADMIN_ENV } from './support/admin';
 import { handleInbound } from '../src/brain/router';
 import { afterNewTxns } from '../src/brain/events';
 import { refresh } from '../src/brain/context';
@@ -367,7 +368,8 @@ describe('the demo bank history ends on the user\'s own yesterday', () => {
     const app = fastify();
     await app.register(formbody);
     registerLinkRoutes(app, {
-      deps, providers: createProviders({}, globalThis.fetch as typeof fetch, () => clock.now()), env: {}, baseUrl: 'https://stash.test',
+      // The demo bank (?persona=) exists only in the simulator (task 3.2), so this test runs the pages as the simulator.
+      deps, providers: createProviders(ADMIN_ENV, globalThis.fetch as typeof fetch, () => clock.now()), env: ADMIN_ENV, baseUrl: 'https://stash.test',
       onBackground: (p) => { pending.push(p); },
     });
     const { userId } = await onboardUser(deps, { name: 'Ade', phone, personaId: 'bank', consent: true, email: 'ade@example.com' });

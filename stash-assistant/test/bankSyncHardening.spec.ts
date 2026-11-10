@@ -341,7 +341,7 @@ describe('provider errors in logs carry a provider and a status, never an accoun
     });
     const s = store.require(userId);
     s.onboarding!.step = 'done';
-    consentEnded(s);
+    consentEnded(s, clock.now());
     s.bank!.relinkMeta = { customer: 'c1' };
     const server = fastify();
     await server.register(formbody);

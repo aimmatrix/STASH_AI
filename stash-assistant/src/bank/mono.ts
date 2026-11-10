@@ -167,10 +167,13 @@ export function createMono(
         }
       } else if (status === 'linked') {
         const rows = unwrap<MonoAccountRow[]>(await fetchJson(f, `${API}/v2/accounts`, { headers: headers() }));
+        // WHOSE account is only known from the customer id Mono gave when THIS link was started. Without it the newest account of
+        // anyone would be taken, so a callback that was never started (or whose customer is missing) attaches nothing.
         const customer = i.meta?.customer;
+        if (!customer) throw new LinkError("I couldn't tell which account is yours. Use the link again from the start.");
         const mine = (Array.isArray(rows) ? rows : []).filter((r) => {
           const c = typeof r.customer === 'string' ? r.customer : r.customer?.id;
-          return !customer || c === customer;
+          return c === customer;
         });
         // Mono ids are time-ordered, so the largest is the newest link.
         accountId = mine.map((r) => r.id).sort().at(-1);

@@ -97,7 +97,8 @@ describe('a user record removed or replaced while a sync is out at the bank', ()
     const w = await bankWorld({ clock: 'virtual', start: at(MON, '09:00') });
     const { release, run } = await stalled(w);
     w.store.remove(w.userId);
-    const { userId } = await onboardUser(w.deps, { name: 'Sam', phone: '+447700900123', personaId: 'bank', consent: true, email: 'sam@example.com' });
+    // The same id again is only possible from code (the control panel's Welcome replay): a sign-up form gets a new random id.
+    const { userId } = await onboardUser(w.deps, { name: 'Sam', phone: '+447700900123', personaId: 'bank', consent: true, email: 'sam@example.com' }, { userId: w.userId });
     expect(userId).toBe(w.userId);
     const fresh = w.store.require(userId);
     release();

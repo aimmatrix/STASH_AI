@@ -509,7 +509,7 @@ function feedTxns(state: UserState, day: IsoDay, everyday: boolean): Txn[] {
 
 async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
   // Linked a real bank before live sync existed: owed one text asking them to link once more (then the sync below takes over).
-  if (adoptEarlyLink(c.state)) {
+  if (adoptEarlyLink(c.state, c.at)) {
     c.deps.store.put(c.state);
     if (!opts.silent && liveFor(c)) await sendOwed(c, ['relink']);
     return;

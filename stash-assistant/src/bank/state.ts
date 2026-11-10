@@ -1,7 +1,7 @@
 // What the store keeps about a user's live bank link (BankSync, types.ts), made from a finished link.
 // Kept apart from sync.ts and brain/linking.ts so both can use it without importing each other.
-import { randomBytes } from 'node:crypto';
 import type { BankSync, IsoDay, UserState } from '../types';
+import { newToken } from '../brain/identity';
 import { VaultError, type Vault } from './vault';
 import type { LinkedBank } from './types';
 
@@ -39,12 +39,12 @@ export function bankStateFrom(
  * so their spending stopped at the link. They are owed ONE re-link text (through the daily rule, like a consent that ended),
  * and linking again (bank/sync.ts completeRelink) starts a working sync. True when the state was changed. Demo banks are left alone.
  */
-export function adoptEarlyLink(state: UserState): boolean {
+export function adoptEarlyLink(state: UserState, now: Date): boolean {
   const ob = state.onboarding;
   if (state.bank || !ob?.linkedAt || (ob.provider !== 'truelayer' && ob.provider !== 'mono')) return false;
   state.bank = {
     provider: ob.provider, accounts: [], ownNames: [], status: 'needs_relink',
-    relinkToken: randomBytes(12).toString('base64url'), relinkOwed: true, relinkReason: 'upgrade',
+    relinkToken: newToken(), relinkTokenAt: now.toISOString(), relinkOwed: true, relinkReason: 'upgrade',
   };
   return true;
 }

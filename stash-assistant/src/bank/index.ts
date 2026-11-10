@@ -11,16 +11,23 @@ import { LinkError, SyncError, type BankProvider, type Fetch } from './types';
 
 export type Providers = Record<BankProviderId, BankProvider>;
 
-/** The test personas as a "bank": the link page lists them and finish() loads one's history. */
-export function createDemoBank(now: () => Date = () => new Date()): BankProvider {
+/**
+ * The test personas as a "bank": the link page lists them and finish() loads one's history. It is the SIMULATOR's: with
+ * `enabled` false (createProviders turns it off unless SIMULATOR=1) it is not configured and refuses to start or finish, so
+ * a `?demo=1` or `?persona=` on a link can never load made-up money into a real person's account.
+ */
+export function createDemoBank(now: () => Date = () => new Date(), enabled = true): BankProvider {
+  const off = (): never => { throw new LinkError('The demo bank is only for the simulator.', false); };
   return {
     id: 'demo',
     label: 'Demo bank',
-    configured: true,
+    configured: enabled,
     async start(i) {
+      if (!enabled) return off();
       return { url: `${i.callbackUrl}?demo=1` };
     },
     async finish(i) {
+      if (!enabled) return off();
       const persona = getPersona(i.query.persona ?? '');
       if (!persona) throw new LinkError('Pick one of the demo banks.');
       return {
@@ -48,7 +55,7 @@ export function createProviders(env: Record<string, string | undefined>, f: Fetc
     truelayer: createTrueLayer(trueLayerConfig(env), f, now),
     mono: createMono(monoConfig(env), f),
     plaid: notYet('plaid', 'Plaid'),
-    demo: createDemoBank(now),
+    demo: createDemoBank(now, env.SIMULATOR === '1'),
   };
 }
 

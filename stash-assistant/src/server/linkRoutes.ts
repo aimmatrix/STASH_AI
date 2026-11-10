@@ -11,6 +11,7 @@ import { demoChoices, providerForCountry } from '../bank';
 import { describeFailure, LinkError } from '../bank/types';
 import { timeZoneFor } from '../bank/countries';
 import { completeLink, failLink, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
+import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink } from '../bank/sync';
 import { markPaid } from '../brain/trial';
 import { channelOf } from '../transport';
@@ -89,19 +90,29 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
   }
 
-  /** The user is back from the bank after the re-link: their cash logs stay, nothing is counted twice. */
+  /**
+   * The user is back from the bank after the re-link: their cash logs stay, nothing is counted twice. The token is CLAIMED first
+   * (replaced by a new one before the bank is asked), so a second callback with the same link, even one that arrives while this
+   * one is still reading, finds nothing and changes nothing.
+   */
   async function relinkBack(state: UserState, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
     const bank = state.bank!;
     const token = bank.relinkToken!;
+    const meta = bank.relinkMeta;
     const provider = providers[bank.provider];
+    bank.relinkToken = newToken();
+    bank.relinkTokenAt = deps.clock.now().toISOString();
+    bank.relinkMeta = undefined;
+    deps.store.put(state);
     try {
-      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: bank.relinkMeta, tz: timeZoneFor(state.profile) });
+      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
       await completeRelink(deps, state, linked);
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`relink finish failed, ${describeFailure(provider.id, err)}`);
-      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><a class="btn" href="/link/${esc(token)}">Try again</a>`);
+      const again = deps.store.get(state.profile.userId)?.bank?.relinkToken;
+      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p>${again ? `<a class="btn" href="/link/${esc(again)}">Try again</a>` : ''}`);
     }
   }
 
@@ -114,7 +125,12 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (ob.step !== 'link' && ob.step !== 'country') {
       return page(reply, 200, 'Already linked', `<h1>You're already linked</h1><p>Head back to ${appName(state)}, Stash is there.</p>`);
     }
-    const provider = req.query.demo === '1' || !ob.country ? providers.demo : providerForCountry(providers, ob.country, env);
+    // The demo bank (?demo=1, or no country yet) exists only with SIMULATOR=1. Anywhere else the provider follows the user's country,
+    // whatever the query says.
+    if (!simulator && !ob.country) {
+      return page(reply, 200, 'One more step', "<h1>One more step</h1><p>Tell Stash which country you bank in. Reply in the chat and you'll get a new link.</p>");
+    }
+    const provider = simulator && (req.query.demo === '1' || !ob.country) ? providers.demo : providerForCountry(providers, ob.country!, env);
     if (provider.id === 'demo') {
       const list = demoChoices().map((p) => `<a class="choice" href="${esc(backUrl(ob.linkToken))}?persona=${esc(p.id)}">${esc(p.name)}<span>${esc(p.blurb)}</span></a>`).join('');
       return page(reply, 200, 'Pick a demo bank', `<h1>Pick a demo bank</h1><p>Test accounts with made-up money.</p>${list}`);
@@ -138,7 +154,15 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
   });
 
-  async function back(token: string, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
+  /**
+   * The way back from the bank. It writes only to the one user whose link this is: the token must be an exact match for the one
+   * texted to them, not expired, and not used. It is CLAIMED (replaced by a new one) before the bank is asked, so a second
+   * callback with it, even a simultaneous one, finds nothing. A wrong, missing or old token changes nothing.
+   */
+  async function back(rawToken: unknown, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
+    const token = cleanToken(rawToken);
+    // A provider that echoes `state` must echo THIS link's token: a callback carrying another link's state is not this link's.
+    if (typeof query.state === 'string' && query.state !== '' && query.state !== token) return expired(reply);
     const renew = findByRelinkToken(deps, token);
     if (renew) return relinkBack(renew, query, reply);
     const state = findByLinkToken(deps, token);
@@ -147,9 +171,17 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (ob.step !== 'link' && ob.step !== 'country') {
       return page(reply, 200, 'Already linked', `<h1>You're already linked</h1><p>Head back to ${appName(state)}.</p>`);
     }
-    const provider = query.persona ? providers.demo : providers[ob.provider ?? 'demo'];
+    // The demo bank (?persona=) exists only with SIMULATOR=1. Outside it the provider is the one this link was started with
+    // (which followed their country): a link that was never started cannot be finished.
+    const provider = simulator && query.persona ? providers.demo : ob.provider ? providers[ob.provider] : simulator ? providers.demo : null;
+    if (!provider || (provider.id === 'demo' && !simulator)) return expired(reply);
+    const meta = ob.linkMeta;
+    ob.linkToken = newToken();
+    ob.linkTokenAt = deps.clock.now().toISOString();
+    ob.linkMeta = undefined;
+    deps.store.put(state);
     try {
-      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: ob.linkMeta, tz: timeZoneFor(state.profile) });
+      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
       background(completeLink(deps, state, linked, provider.id === 'demo' ? { personaId: query.persona } : {}));
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>`);
     } catch (err) {
@@ -176,8 +208,12 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const stripeFetch = o.stripeFetch ?? fetch;
 
   app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/pay/:token', async (req, reply) => {
-    const state = findByPayToken(deps, req.params.token);
-    if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1><p>Use the link Stash texted you.</p>");
+    // A pay link expires (PAY_TOKEN_TTL_MS). The one exception is the way back from Stripe: a customer who opened the page in time
+    // may finish paying after it, and Stripe itself (not the token) vouches for that session below.
+    const returning = typeof req.query.session_id === 'string' && req.query.session_id !== '';
+    const live = findByPayToken(deps, req.params.token);
+    const state = live ?? (returning ? findByPayToken(deps, req.params.token, { anyAge: true }) : undefined);
+    if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1><p>Use the link Stash texted you. If it has expired, text Stash and I'll send you a new one.</p>");
     if (state.profile.paidAt) return page(reply, 200, 'All set', `<h1>You're all set</h1><p>Head back to ${appName(state)}.</p>`);
     const cfg = stripeConfig(env);
 
@@ -190,6 +226,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
         }
       } catch (err) { log(`stripe pay check: ${err instanceof Error ? err.message : String(err)}`); }
     }
+    if (!live) return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text Stash and I'll send you a new one.</p>");
 
     if (!cfg) {
       const testPay = admin !== null;

@@ -22,6 +22,8 @@ import type { Deps, LlmClient, OutboundKind, OutboundMessage, ScenarioId, Store,
 /** Monday 9 November 2026, 09:00 London (GMT). */
 export const WEEK_START = '2026-11-09T09:00:00.000Z';
 export const DEMO_PHONE = '+447700900123';
+/** A fixed id for the scripted demo, so out/ is the same on every run (a real sign-up gets a random id). The number is a made-up Ofcom drama number. */
+export const DEMO_USER_ID = 'u_447700900123';
 
 export interface WeekRun {
   personaId: string;
@@ -65,7 +67,7 @@ export async function runWeek(
     await handleInbound(deps, { userId, text, channel: 'simulator' });
   };
 
-  const userId = (await onboardUser(deps, { name: persona.name, phone: DEMO_PHONE, personaId: persona.id, consent: true })).userId;
+  const userId = (await onboardUser(deps, { name: persona.name, phone: DEMO_PHONE, personaId: persona.id, consent: true }, { userId: DEMO_USER_ID })).userId;
   mark('Sign-up: welcome and first question');
 
   await scenario('answer_for_me', 'Answer the questions');

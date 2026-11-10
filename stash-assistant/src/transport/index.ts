@@ -4,6 +4,10 @@
 // is configured, AND their number is on that app's allow-list. Anyone else is
 // never texted.
 //
+// A number is only trusted once its owner has texted Stash first on that app (transport/trust.ts, task 3.2).
+// Until then nothing is sent to it on either app: a sign-up's welcome and first question (or intro and bank link) are
+// HELD and go the moment the person texts (flushHeld); every other message is recorded but never sent.
+//
 // WhatsApp (Twilio sandbox): the person must text the join code first; free-form
 // messages only go out within 24h of their last message.
 // iMessage (LoopMessage): the person must text Stash first, so messages before
@@ -14,6 +18,7 @@ import { normalisePhone } from '../store/store';
 import { createPacer, imessageAllowList, loopConfig, sendIMessage } from './loopmessage';
 import { recordDelivery, recordOutbound } from './outbox';
 import { allowList, sendWhatsApp, twilioConfig } from './twilio';
+import { SIGN_UP_KINDS, hasTextedFirst } from './trust';
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
 /** LoopMessage's spacing for messages to people who haven't texted recently. */
@@ -27,9 +32,9 @@ export interface Sender extends SendFn {
   flushHeld(userId: string): Promise<number>;
 }
 
-/** True when some iMessages are waiting for this person to text Stash first. */
+/** True when some sign-up messages are waiting for this person to text Stash first (on either app). */
 export function hasHeld(state: UserState): boolean {
-  return state.outbox.some((m) => m.delivery?.channel === 'imessage' && m.delivery.status === 'held');
+  return state.outbox.some((m) => m.delivery?.status === 'held' && (m.delivery.channel === 'imessage' || m.delivery.channel === 'whatsapp'));
 }
 
 export function channelOf(state: UserState): Channel {
@@ -66,12 +71,31 @@ export function createSender(o: {
     return d;
   };
 
+  const deliverWhatsApp = async (userId: string, kind: string, messageId: string, phone: string, text: string): Promise<Delivery> => {
+    const cfg = twilioConfig(env);
+    if (!cfg) return { channel: 'simulator', ok: true };
+    const r = await sendWhatsApp(cfg, phone, text, fetchImpl);
+    const d: Delivery = { channel: 'whatsapp', ok: r.ok };
+    if (r.providerId) d.providerId = r.providerId;
+    if (r.error) d.error = r.error;
+    log?.(`whatsapp ${kind} to ${userId}: ${r.ok ? 'sent' : `failed (${r.error})`}`);
+    recordDelivery(store, userId, messageId, d);
+    return d;
+  };
+
+  /** The number has not texted Stash on this app: a sign-up message waits (held), anything else is not sent at all. */
+  const untrusted = (userId: string, channel: Channel, kind: OutboundKind): Delivery => {
+    if (SIGN_UP_KINDS.has(kind)) {
+      log?.(`${channel} ${kind} to ${userId}: held until they text Stash`);
+      return { channel, ok: false, status: 'held' };
+    }
+    log?.(`${channel} ${kind} to ${userId}: not sent, the number has not texted Stash first`);
+    return { channel, ok: false, status: 'unverified' };
+  };
+
   const viaIMessage = async (state: UserState, message: OutboundMessage, phone: string): Promise<Delivery> => {
     const { userId } = state.profile;
-    if (!state.flags.lastIMessageAt) {
-      log?.(`imessage ${message.kind} to ${userId}: held until they text Stash`);
-      return { channel: 'imessage', ok: false, status: 'held' };
-    }
+    if (!hasTextedFirst(state, 'imessage')) return untrusted(userId, 'imessage', message.kind);
     if (within24h(state.flags.lastIMessageAt, clock.now())) {
       return deliverIMessage(userId, message.kind, message.id, phone, message.text);
     }
@@ -101,11 +125,7 @@ export function createSender(o: {
       const cfg = twilioConfig(env);
       const allowed = allowList(env).includes(phone);
       if (state.flags.sendToWhatsApp && cfg && allowed) {
-        const r = await sendWhatsApp(cfg, phone, text, fetchImpl);
-        delivery = { channel: 'whatsapp', ok: r.ok };
-        if (r.providerId) delivery.providerId = r.providerId;
-        if (r.error) delivery.error = r.error;
-        log?.(`whatsapp ${kind} to ${userId}: ${r.ok ? 'sent' : `failed (${r.error})`}`);
+        delivery = hasTextedFirst(state, 'whatsapp') ? await deliverWhatsApp(userId, kind, message.id, phone, text) : untrusted(userId, 'whatsapp', kind);
       } else if (state.flags.sendToWhatsApp) {
         log?.(`whatsapp ${kind} to ${userId}: suppressed (${cfg ? 'number not in allow-list' : 'Twilio not configured'})`);
       }
@@ -118,12 +138,19 @@ export function createSender(o: {
 
   send.flushHeld = async (userId: string) => {
     const state = store.require(userId);
-    const held = state.outbox.filter((m) => m.delivery?.channel === 'imessage' && m.delivery.status === 'held');
+    const held = state.outbox.filter((m) => m.delivery?.status === 'held' && (m.delivery.channel === 'imessage' || m.delivery.channel === 'whatsapp'));
     if (held.length === 0) return 0;
     const phone = normalisePhone(state.profile.phone);
-    const cfg = loopConfig(env);
-    if (!cfg || !state.flags.sendToIMessage || !imessageAllowList(env).includes(phone)) return 0;
-    for (const m of held) await deliverIMessage(userId, m.kind, m.id, phone, m.text);
+    // They go on the app the person is on NOW (the last one they texted on), and only once they have texted on it.
+    const channel = channelOf(state);
+    if (!hasTextedFirst(state, channel)) return 0;
+    if (channel === 'imessage') {
+      if (!loopConfig(env) || !state.flags.sendToIMessage || !imessageAllowList(env).includes(phone)) return 0;
+      for (const m of held) await deliverIMessage(userId, m.kind, m.id, phone, m.text);
+    } else {
+      if (!twilioConfig(env) || !state.flags.sendToWhatsApp || !allowList(env).includes(phone)) return 0;
+      for (const m of held) await deliverWhatsApp(userId, m.kind, m.id, phone, m.text);
+    }
     return held.length;
   };
 

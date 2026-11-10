@@ -13,6 +13,17 @@ import { isRefundCredit } from '../engine/filters';
 export const TRIAL_DAYS = 7;
 export const PRICE_LINE = '£4.99 a month';
 
+/**
+ * What the sign-up page tells a new person (owner question: the exact words). Stash sends nothing to a number until that number
+ * has texted it first, on the app they picked (task 3.2).
+ */
+export const TEXT_FIRST_LINE = 'Text Stash "Hi Stash" first: I can only reply once you have messaged me.';
+
+/** Someone signs up again with a number that already has a Stash (the one line they get, once the number is trusted). */
+export function alreadySetUp(): string {
+  return "You're already set up. Just text me anytime.";
+}
+
 export function intro(name: string): string {
   return [
     `Hey ${name} 👋 I'm Stash.`,

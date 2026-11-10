@@ -56,12 +56,12 @@ const SIDE_REQUESTS = new Set<Intent['type']>([
 // ---------------------------------------------------------------------------
 
 export async function handleInbound(
-  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] },
+  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel']; /** receiveInbound already put it in the thread. */ alreadyRecorded?: boolean },
 ): Promise<OutboundMessage[]> {
   const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
   if (!found) return [];
   const userId = found.profile.userId;
-  recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
+  if (!i.alreadyRecorded) recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
   const state = deps.store.require(userId);
   const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [] };
   try {
@@ -103,7 +103,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
 /** Their bank link has ended and they ask for the link again ("link", "reconnect"): it is sent, and the unprompted text is no longer owed. */
 async function relinkRequest(c: Ctx, raw: string): Promise<boolean> {
   if (!/^(?:link|re-?link|reconnect|new link|send (?:it|the link) again|resend|again)$/.test(normaliseText(raw))) return false;
-  adoptEarlyLink(c.state); // linked before live sync existed: this is their way to it
+  adoptEarlyLink(c.state, c.now); // linked before live sync existed: this is their way to it
   const bank = c.state.bank;
   if (!bank || bank.status !== 'needs_relink' || !bank.relinkToken) return false;
   bank.relinkOwed = false;

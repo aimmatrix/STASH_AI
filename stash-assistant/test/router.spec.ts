@@ -644,7 +644,7 @@ describe('open questions: can I afford...', () => {
     });
     expect(state.guardLog[0].reason).toContain('£999');
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toBe(`2026-11-09T09:00:00.000Z u_447700900123 ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
+    expect(logs[0]).toBe(`2026-11-09T09:00:00.000Z ${state.profile.userId} ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
   });
 
   it('with the LLM giving nothing (timeout): the template, no guard log', async () => {

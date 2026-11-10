@@ -9,6 +9,7 @@ import { createStore, newUserState } from '../src/store/store';
 import { recordInbound, recordOutbound } from '../src/transport/outbox';
 import { computeSignature } from '../src/transport/twilio';
 import { ADMIN_ENV, asAdmin } from './support/admin';
+import { TEXT_FIRST_LINE } from '../src/copy/linking';
 import { SCENARIOS, type Clock, type Store, type UserView } from '../src/types';
 
 const ALLOWED = '+447700900123';
@@ -171,7 +172,7 @@ describe('POST /api/onboard', () => {
   it('passes trimmed values to the handler and returns the userId', async () => {
     const r = await post('/api/onboard', good);
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ userId: 'u9' });
+    expect(r.json()).toEqual({ userId: 'u9', textFirst: TEXT_FIRST_LINE });
     expect(calls.onboard[0][0]).toEqual({ name: 'Sam', phone: '07700 900123', personaId: 'sam', consent: true, channel: 'whatsapp' });
   });
   it('rejects bad bodies with one plain sentence', async () => {

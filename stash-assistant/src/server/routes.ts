@@ -35,6 +35,7 @@ import { ZodError, z } from 'zod';
 import { isQuietHours, toIsoDay } from '../clock';
 import { PERSONA_LIST } from '../fixtures/personas';
 import { normalisePhone } from '../store/store';
+import { TEXT_FIRST_LINE } from '../copy/linking';
 import {
   imessageAllowList, imessageStartHref, loopConfig, parseLoopWebhook, verifyLoopWebhook,
 } from '../transport/loopmessage';
@@ -83,8 +84,8 @@ export interface BuildServerOptions {
   stripeFetch?: Fetch;
   /** Extra routes (bank linking and payment pages, server/linkRoutes.ts). */
   register?: (app: FastifyInstance) => void;
-  /** A Stash subscription checkout completed (webhook), by the pay token in its metadata. */
-  onSubscriptionPaid?: (payToken: string) => Promise<void>;
+  /** A Stash subscription checkout completed (webhook), by the pay token in its metadata (and the user id Stash put in client_reference_id). */
+  onSubscriptionPaid?: (payToken: string, userId?: string) => Promise<void>;
   /** Wall-clock milliseconds for rate limits and the replay memory (tests pass a fake they move by hand). Default Date.now. */
   now?: () => number;
 }
@@ -345,7 +346,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       const obj = event.data?.object ?? {};
       const subToken = (obj.metadata as Record<string, unknown> | undefined)?.stash_pay_token;
       if (event.type === 'checkout.session.completed' && obj.mode === 'subscription' && typeof subToken === 'string') {
-        await o.onSubscriptionPaid?.(subToken);
+        await o.onSubscriptionPaid?.(subToken, typeof obj.client_reference_id === 'string' ? obj.client_reference_id : undefined);
         log('stripe: Stash subscription paid');
       } else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
         const e = settle(obj as unknown as CheckoutSession);
@@ -386,7 +387,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       const b = parse(onboardBody, req.body);
       if (!signupByPhone.take(normalisePhone(b.phone.trim())).ok) throw tooManyTries();
       const { userId } = await run(() => handlers.onboard({ ...b, name: b.name.trim(), phone: b.phone.trim() }));
-      return { userId };
+      // Whether the number already had a Stash is never said here (it would tell a stranger who is a customer). Everyone is told the same thing:
+      // nothing is sent to a number until it has texted Stash first.
+      return { userId, textFirst: TEXT_FIRST_LINE };
     });
 
     sub.post('/api/sim/inbound', async (req) => {

@@ -196,8 +196,12 @@ function showThreadEmptyNote() {
 
 function tickFor(item) {
   const d = item.delivery;
-  if (d && d.channel === 'imessage' && d.status === 'held') {
-    const why = 'Waiting for them to text Stash on iMessage';
+  if (d && d.status === 'unverified') {
+    const why = 'Not sent: this number has not texted Stash first';
+    return h('span', { class: 'tick grey', title: why }, '…', h('span', { class: 'sr-only' }, why));
+  }
+  if (d && (d.channel === 'imessage' || d.channel === 'whatsapp') && d.status === 'held') {
+    const why = `Waiting for them to text Stash on ${d.channel === 'imessage' ? 'iMessage' : 'WhatsApp'}`;
     return h('span', { class: 'tick grey', title: why }, '…', h('span', { class: 'sr-only' }, why));
   }
   if (d && d.channel === 'imessage' && d.status === 'queued') {

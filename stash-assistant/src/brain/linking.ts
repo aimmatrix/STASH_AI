@@ -7,7 +7,6 @@
 //
 // Each step waits for their reply, so it reads as a conversation, never a burst.
 // Every figure comes from the engine; copy/linking.ts holds the words.
-import { randomBytes } from 'node:crypto';
 import type { Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
@@ -22,18 +21,16 @@ import { addDays, toLocalIsoDay } from '../clock';
 import { withCurrency } from '../money';
 import { newUserState, normalisePhone } from '../store/store';
 import { refresh } from './context';
+import {
+  LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
+} from './identity';
 import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
-/** A link older than this is replaced rather than reused. */
-const LINK_TTL_MS = 24 * 60 * 60 * 1000;
+export { LINK_TTL_MS, newToken };
 
 export type Say = (kind: OutboundKind, text: string) => Promise<void>;
-
-export function newToken(): string {
-  return randomBytes(12).toString('base64url');
-}
 
 function base(deps: Deps): string {
   return (deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '');
@@ -43,18 +40,50 @@ export function linkUrl(deps: Deps, token: string): string {
   return `${base(deps)}/link/${token}`;
 }
 
+/**
+ * The pay link for a text. The token it carries always has at least PAY_TOKEN_MIN_LIFE_MS left: when the one on the user is
+ * missing, expired or nearly so, a new one is made (the old page stops working) and saved. The page itself refuses an expired one.
+ */
 export function payUrl(deps: Deps, state: UserState): string {
-  return `${base(deps)}/pay/${state.profile.payToken ?? ''}`;
+  const now = deps.clock.now();
+  const p = state.profile;
+  if (!p.payToken || tokenNeedsRenewal(p.payTokenAt, PAY_TOKEN_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, now)) {
+    p.payToken = newToken();
+    p.payTokenAt = now.toISOString();
+    if (deps.store.get(p.userId) === state) deps.store.put(state);
+  }
+  return `${base(deps)}/pay/${p.payToken}`;
 }
 
+/** The user whose bank-link page this is: an exact match on a token that has not expired (LINK_TTL_MS). */
 export function findByLinkToken(deps: Deps, token: string): UserState | undefined {
-  if (!token) return undefined;
-  return deps.store.list().find((u) => u.onboarding?.linkToken === token);
+  const t = cleanToken(token);
+  if (!t) return undefined;
+  const now = deps.clock.now();
+  return deps.store.list().find((u) => u.onboarding?.linkToken === t && tokenLive(u.onboarding.linkTokenAt, LINK_TTL_MS, now));
 }
 
-/** The link in the one re-link text (/link/<token>): valid until it is used. */
+/** Has this user's link page gone stale (so a text from them should get a new one)? */
+export function linkExpired(state: UserState, now: Date): boolean {
+  const ob = state.onboarding;
+  return !ob || !tokenLive(ob.linkTokenAt, LINK_TTL_MS, now);
+}
+
+/**
+ * The link in the one re-link text (/link/<token>): valid until it is used or RELINK_TTL_MS passes. Making the text
+ * replaces a token that is expired or nearly so, so the link in it always works.
+ */
 export function relinkUrl(deps: Deps, state: UserState): string {
-  return linkUrl(deps, state.bank?.relinkToken ?? '');
+  const bank = state.bank;
+  if (bank) {
+    const now = deps.clock.now();
+    if (!bank.relinkToken || tokenNeedsRenewal(bank.relinkTokenAt, RELINK_TTL_MS, RELINK_MIN_LIFE_MS, now)) {
+      bank.relinkToken = newToken();
+      bank.relinkTokenAt = now.toISOString();
+      bank.relinkMeta = undefined;
+    }
+  }
+  return linkUrl(deps, bank?.relinkToken ?? '');
 }
 
 /** The one re-link text: the bank link ended, or (linked before live sync existed) link once more. */
@@ -63,15 +92,31 @@ export function relinkMessage(deps: Deps, state: UserState): string {
   return state.bank?.relinkReason === 'upgrade' ? lc.relinkUpgrade(url) : lc.relinkAsk(url);
 }
 
-/** The user whose bank consent ended and whose re-link link this is. */
+/** The user whose bank consent ended and whose re-link link this is (an exact match, not expired). */
 export function findByRelinkToken(deps: Deps, token: string): UserState | undefined {
-  if (!token) return undefined;
-  return deps.store.list().find((u) => u.bank?.status === 'needs_relink' && u.bank.relinkToken === token);
+  const t = cleanToken(token);
+  if (!t) return undefined;
+  const now = deps.clock.now();
+  return deps.store.list().find((u) => u.bank?.status === 'needs_relink' && u.bank.relinkToken === t && tokenLive(u.bank.relinkTokenAt, RELINK_TTL_MS, now));
 }
 
-export function findByPayToken(deps: Deps, token: string): UserState | undefined {
-  if (!token) return undefined;
-  return deps.store.list().find((u) => u.profile.payToken === token);
+/**
+ * The user behind a pay token: an exact match. The pay PAGE needs a token that has not expired; the Stripe webhook (already
+ * signed by Stripe) passes `anyAge`, because a customer who opened the page in time may finish paying after it.
+ */
+export function findByPayToken(deps: Deps, token: string, o: { anyAge?: boolean } = {}): UserState | undefined {
+  const t = cleanToken(token);
+  if (!t) return undefined;
+  const now = deps.clock.now();
+  return deps.store.list().find((u) => u.profile.payToken === t && (o.anyAge === true || tokenLive(u.profile.payTokenAt, PAY_TOKEN_TTL_MS, now)));
+}
+
+/**
+ * Who a signed Stripe subscription event is for. Stripe has vouched for it, so the token's age does not matter; a token that was
+ * replaced since the Checkout session was opened falls back to the user id Stash put in the session's client_reference_id.
+ */
+export function findPayer(deps: Deps, token: string, userId?: string): UserState | undefined {
+  return findByPayToken(deps, token, { anyAge: true }) ?? (userId ? deps.store.get(userId) : undefined);
 }
 
 /** True while the user is still linking (the rest of Stash waits until they're done). */
@@ -85,13 +130,6 @@ function freshToken(state: UserState, now: Date): string {
   ob.linkTokenAt = now.toISOString();
   ob.linkMeta = undefined;
   return ob.linkToken;
-}
-
-/** The current link, renewed when it has expired. */
-function currentLink(deps: Deps, state: UserState, now: Date): string {
-  const ob = state.onboarding!;
-  if (now.getTime() - new Date(ob.linkTokenAt).getTime() > LINK_TTL_MS) freshToken(state, now);
-  return linkUrl(deps, ob.linkToken);
 }
 
 function setCountry(state: UserState, country: CountryCode): void {
@@ -109,7 +147,7 @@ export async function startBankOnboarding(
   deps: Deps,
   i: {
     name: string; phone: string; email: string; channel?: Channel;
-    sendToWhatsApp?: boolean; sendToIMessage?: boolean; lastIMessageAt?: string;
+    sendToWhatsApp?: boolean; sendToIMessage?: boolean; lastIMessageAt?: string; lastInboundAt?: string;
     userId: string;
   },
 ): Promise<{ userId: string }> {
@@ -119,18 +157,22 @@ export async function startBankOnboarding(
   const phone = normalisePhone(i.phone);
   const country = countryFromPhone(phone);
 
-  if (store.get(i.userId)) store.remove(i.userId);
+  // A number that already has an account never reaches here (onboardUser answers a known number first), and this never
+  // removes anyone: the id is new, so there is nothing to replace.
+  if (store.get(i.userId)) throw new Error('That user id is already in use.');
   const profile: Profile = {
     userId: i.userId, name: i.name, phone, email: i.email, personaId: 'bank', tz: 'Europe/London',
     dailyReminders: false, paused: false, consentAt: nowIso, joinedAt: nowIso,
     trialEndsAt: new Date(now.getTime() + lc.TRIAL_DAYS * 86_400_000).toISOString(),
     payToken: newToken(),
+    payTokenAt: nowIso,
   };
   const state = newUserState(profile, []);
   state.flags.sendToWhatsApp = i.sendToWhatsApp ?? false;
   if (i.channel) state.flags.channel = i.channel;
   if (i.sendToIMessage !== undefined) state.flags.sendToIMessage = i.sendToIMessage;
   if (i.lastIMessageAt) state.flags.lastIMessageAt = i.lastIMessageAt;
+  if (i.lastInboundAt) state.flags.lastInboundAt = i.lastInboundAt;
   state.onboarding = { step: country ? 'link' : 'country', linkToken: newToken(), linkTokenAt: nowIso, linkAttempts: 0 };
   if (country) setCountry(state, country);
   store.put(state);
@@ -181,7 +223,8 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
         await withCurrency(state.profile.currency, () => h.say('link', lc.linkSwitched(picked, linkUrl(deps, freshToken(state, now)))));
         return true;
       }
-      if (/^(?:link|new link|send (?:it|the link) again|resend|again)$/.test(norm)) {
+      // LINK_TTL_MS is real: once the link has expired, ANY text from them gets a new one (the old page refuses).
+      if (linkExpired(state, now) || /^(?:link|new link|send (?:it|the link) again|resend|again)$/.test(norm)) {
         await h.say('link', lc.linkAsk(ob.country ?? 'GB', linkUrl(deps, freshToken(state, now)), false));
         return true;
       }
@@ -282,6 +325,8 @@ async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<
 export async function completeLink(deps: Deps, state: UserState, linked: LinkedBank, o: { personaId?: string } = {}): Promise<void> {
   const ob = state.onboarding;
   if (!ob) return;
+  // A link that was already used (or is being finished) can never attach a second bank: only a user still at the link step takes one.
+  if (ob.step !== 'link' && ob.step !== 'country') return;
   const now = deps.clock.now();
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   const userId = state.profile.userId;
