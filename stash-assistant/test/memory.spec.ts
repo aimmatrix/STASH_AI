@@ -181,9 +181,9 @@ describe('in the chat', () => {
     await say('just got back from uni');
     await say('drinks tmrw');
     const [list] = await say('what do you remember about me?');
-    expect(list.text).toBe('I know: Drinks tomorrow · University student. Say "forget" and the thing to remove it.');
+    expect(list.text).toBe('I know: Drinks tomorrow · University student. To remove one, say forget and what it is.');
     expect((await say('forget the drinks'))[0].text).toBe('Done, forgotten.');
-    expect((await say('what do you know about me'))[0].text).toBe('I know: University student. Say "forget" and the thing to remove it.');
+    expect((await say('what do you know about me'))[0].text).toBe('I know: University student. To remove one, say forget and what it is.');
     expect((await say('forget everything'))[0].text).toBe('Done, forgotten.');
   });
 

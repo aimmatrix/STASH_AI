@@ -11,8 +11,8 @@
 //     list, or a fuel/hotel/car hire hold settled for another amount); a pending payment that vanished is dropped;
 //   - a cash log ("I spent 12 on lunch") is merged into the bank payment of the same amount that arrives within
 //     MANUAL_MERGE_WINDOW_DAYS of it (either side), when exactly one pairing is possible; with two candidates
-//     both are kept, because Stash never assumes (the existing question machinery has no "same payment?"
-//     question, so it does not ask: the count is kept in BankSync.ambiguousMerges).
+//     both are kept, because Stash never assumes (the safe side: the spend is counted, never dropped). No count of
+//     these is kept: nothing ever read it (task 4.4 removed BankSync.ambiguousMerges).
 // Days before today land silently (no message about old days, as in Phase 1's catch-up); only a payment dated
 // today goes through the usual reactive rules (over-budget alert, pay landed, a question).
 //
@@ -77,13 +77,11 @@ export interface SyncOutcome {
   added: number;
   /** Cash logs merged into a bank payment. */
   merged: number;
-  /** Cash logs left alone because two payments could have been theirs. */
-  ambiguous: number;
   /** Any message the reactive rules sent (an over-budget alert, a pay-landed note, a question). */
   messages: OutboundMessage[];
 }
 
-const NOTHING = (status: SyncStatus): SyncOutcome => ({ status, added: 0, merged: 0, ambiguous: 0, messages: [] });
+const NOTHING = (status: SyncStatus): SyncOutcome => ({ status, added: 0, merged: 0, messages: [] });
 
 // ---------------------------------------------------------------------------
 // Landing fetched payments (pure)
@@ -154,8 +152,6 @@ export interface MergeResult {
   added: Txn[];
   /** Cash logs merged away. */
   merged: number;
-  /** Situations left alone because it was not clear which payment a cash log was: one for each group of logs and payments that could be each other, however many are in it. */
-  ambiguous: number;
 }
 
 export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], o: MergeOptions): MergeResult {
@@ -245,7 +241,6 @@ export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], 
 
   // Cash logs and bank payments: merge only when exactly one pairing is possible.
   let merged = 0;
-  const stuck: [string, string][] = [];
   if (o.mergeCash) {
     const cash = kept.filter((t) => isCash(t) && t.amount < 0);
     const newIds = new Set(added.map((t) => t.id));
@@ -261,7 +256,6 @@ export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], 
       // Two payments could be this log, or two logs could be this payment, or the payment was already here before the
       // log was made: not sure, so both are kept.
       if (hits.length > 1 || cash.filter((x) => fits(x, only)).length > 1) {
-        for (const n of hits) if (newIds.has(n.id)) stuck.push([c.id, n.id]);
         continue;
       }
       gone.add(c.id);
@@ -271,18 +265,7 @@ export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], 
     }
     if (gone.size > 0) kept = kept.filter((t) => !(isCash(t) && gone.has(t.id)));
   }
-  return { kept, added, merged, ambiguous: groupsOf(stuck) };
-}
-
-/** How many separate groups the (cash log, payment) pairs form: two payments for one log, or two logs for one payment, are ONE group. */
-function groupsOf(pairs: readonly [string, string][]): number {
-  const parent = new Map<string, string>();
-  const find = (x: string): string => { let r = x; while (parent.get(r) !== r) r = parent.get(r) ?? r; return r; };
-  for (const [a, b] of pairs) {
-    for (const x of [a, b]) if (!parent.has(x)) parent.set(x, x);
-    parent.set(find(a), find(b));
-  }
-  return new Set([...parent.keys()].map(find)).size;
+  return { kept, added, merged };
 }
 
 /**
@@ -476,7 +459,6 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
   if (!sameRecord()) return discarded();
   if (failed.length === 0) bank.lastSyncDay = today;
   bank.lastSyncAt = now.toISOString();
-  if (m.ambiguous > 0) bank.ambiguousMerges = (bank.ambiguousMerges ?? 0) + m.ambiguous;
   deps.store.put(state);
 
   // Old days land silently; what is dated today goes through the reactive rules (unless the caller wants it quiet).
@@ -485,7 +467,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
   const messages: OutboundMessage[] = [];
   if (old.length > 0) await afterNewTxns(deps, userId, old, { source: 'bank', silent: true });
   if (current.length > 0) messages.push(...await afterNewTxns(deps, userId, current, { source: 'bank', ...(o.silent ? { silent: true } : {}) }));
-  return { status: 'ok', added: fresh.length, merged: m.merged, ambiguous: m.ambiguous, messages };
+  return { status: 'ok', added: fresh.length, merged: m.merged, messages };
 }
 
 // ---------------------------------------------------------------------------
@@ -514,10 +496,7 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
   }
   const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
-  if (next) {
-    const ambiguousMerges = (state.bank?.ambiguousMerges ?? 0) + m.ambiguous;
-    state.bank = { ...next, ...(ambiguousMerges > 0 ? { ambiguousMerges } : {}) };
-  }
+  if (next) state.bank = next;
   if (state.onboarding) {
     state.onboarding.provider = linked.provider;
     state.onboarding.institution = linked.institution;

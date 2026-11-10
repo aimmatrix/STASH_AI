@@ -132,14 +132,71 @@ const OCCASIONS: { re: RegExp; label: string }[] = [
   { re: /\bevent\b/, label: 'Event' },
 ];
 
-/** Not the user's plan, or not a plan at all. */
+/**
+ * Not the user's plan, or not a plan at all.
+ *
+ * FAIL-SAFE (a user's sentence): a plan is saved only when the sentence is, in meaning, "I am going to <occasion> on <day>".
+ * Anything else saves nothing and gets no plan reply. Wrongly dropping a real plan costs one missing evening text (they can
+ * say it again); wrongly keeping one sends an evening text about something that is not happening. So each rule below
+ * reads the MEANING (tense, negation, at home or doing it themselves), not one sentence, and falls to "not a plan" when unsure.
+ */
 const NOT_A_PLAN = [
-  /\b(?:spent|paid|bought|cost me|was)\b/, // logging money already gone, not a plan
   /\b(?:if|in case|might not|unless|maybe not|thinking (?:about|of) not)\b.*\b(?:go|going|out|party|drinks)\b/,
   /\b(?:my|his|her|their) (?:brother|sister|mum|mom|dad|son|daughter|kids?|flatmate|housemate|partner|boyfriend|girlfriend|bf|gf|friend|mate)(?:'?s)? (?:is|are|has|'s) (?:going|having|got)\b/,
-  /\b(?:went|was|were|did|had)\b.*\b(?:last night|yesterday|last week|at the weekend)\b/,
 ];
-const CANCEL_RE = /\b(?:not going(?: out)?|no longer going|isn'?t happening|not happening|cancell?ed|called off|off now|staying in|not going anymore|can'?t go|won'?t go|bailing|skipping)\b/;
+
+const PAST_WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|weds?|thur?s?|fri|sat|sun)';
+/**
+ * About the past, so never a future plan. Past tense (went, was, were, had, did), money already gone (spent, paid, bought,
+ * cost me, ordered), and a time that has gone ("last friday", "yesterday", "a week ago", "earlier"). One of these anywhere in the
+ * clause is enough: "drinks were £25 last friday" must not become a plan for the coming Friday.
+ */
+const PAST_RE = new RegExp(
+  `\\b(?:went|was|were|had|did|got back|came back|spent|paid|bought|ordered|cost(?:s|ed)?|yesterday|ago|earlier|just gone`
+  + `|watched|saw|seen|attended|enjoyed|loved|hated|missed|ate|drank|visited|celebrated|hosted|played|cooked|finished|came|stayed|woke|won|lost|dropped`
+  + `|last (?:night|week|weekend|month|year|time|${PAST_WEEKDAY}))\\b`,
+);
+
+/** Idioms that read as a negative word but are not one. */
+const NEGATION_IDIOMS = /\b(?:can'?t wait|cannot wait|no worries|no problem|no rush|no doubt|not bad|no idea|nothing wrong)\b/g;
+/**
+ * Said "no" to it: not going, skipping, staying in, no drinks for me, can't, won't. Anywhere in the clause is enough (a
+ * "no ..." sentence is not a plan; the one cost is a plan said alongside a "no", which the person can say again).
+ */
+const NEGATION_RE = /\b(?:no|not|never|without|nope|nah|skip(?:ping|ped|s)?|stay(?:ing|ed)? (?:in|home)|cancell?(?:ed|ing)|called off|can'?t|cannot|won'?t|don'?t|doesn'?t|didn'?t|isn'?t|aren'?t|wasn'?t|weren'?t|giving (?:it )?up|cutting (?:it )?out|avoiding|bailing|pass on|no longer)\b/;
+
+/**
+ * Doing it themselves at home, not going to it: cooking, making a meal, watching on a screen, playing in it, hosting.
+ * "watching the game" counts only with a place that is out (pub, stadium, cinema, live); with no place, or a screen or home, it is not a plan.
+ */
+const AT_HOME_RE = /\b(?:at home|from home|at mine|on (?:the )?(?:tv|telly|sofa|couch|laptop|phone|ipad|netflix|stream)|in bed|takeaway|take-?away|ordering in|order in|home alone|netflix|streaming|night in|in front of)\b/;
+const DOING_IT_RE = /\b(?:cook(?:ing|ed|s)?|bak(?:e|es|ing)|hosting|host(?:ed)? (?:a |the )?(?:dinner|lunch|meal|party)|playing|training|coaching|refereeing)\b/;
+const MAKING_MEAL_RE = /\b(?:mak(?:e|es|ing)|prepar(?:e|es|ing)|prepping|rustl(?:e|ing) up|whip(?:ping)? up)\b[^.]{0,30}\b(?:dinner|lunch|brunch|breakfast|meal|food|tea|supper|drinks|cocktails)\b/;
+const WATCHING_RE = /\bwatch(?:ing)?\b/;
+const OUT_VENUE_RE = /\b(?:pub|bar|stadium|ground|arena|cinema|theatre|live|in the (?:crowd|stands)|at the (?:pub|bar|match|stadium))\b/;
+
+/**
+ * Not sure, or not them: "thinking about going", "might", "maybe", "I'd love to", "wanna go" (a wish is not a plan), and a plan that is
+ * someone else's ("they're going out friday", "she's having a party"), plus a greeting ("happy birthday") and food at home ("pasta
+ * for dinner"). The one cost is a real plan said hesitantly, which the person can say again.
+ */
+const UNSURE_RE = /\b(?:maybe|perhaps|might|may (?:go|not|be|come|have)|probably|possibly|thinking (?:about|of)|wondering|considering|not sure|unsure|undecided|depends|hoping|hope to|fancy|wanna|want to|would (?:love|like) to|i'?d (?:love|like) to|should i|could go)\b/;
+const SOMEONE_ELSE_RE = /\b(?:he|she|they)(?:'s|'re|\s+(?:is|are))?\s+(?:going|having|off|heading|planning)\b/;
+const GREETING_RE = /\b(?:happy|merry) (?:birthday|b-?day|wedding|anniversary|christmas|xmas)\b|\b(?:congrats|congratulations)\b/;
+const FOOD_AT_HOME_RE = /\b(?:having|eating|eat|get|got|getting)\b[^.]{0,30}\bfor (?:dinner|lunch|brunch)\b/;
+const BOOKED_OUT_RE = /\b(?:table|reservation|restaurant|book(?:ed|ing)?)\b/;
+
+/** Is this clause the person GOING to the occasion (true), or past, negated, at home or doing it themselves (false)? */
+function isGoingTo(ct: string): boolean {
+  if (PAST_RE.test(ct)) return false;
+  if (NEGATION_RE.test(ct.replace(NEGATION_IDIOMS, ' '))) return false;
+  if (AT_HOME_RE.test(ct) || DOING_IT_RE.test(ct) || MAKING_MEAL_RE.test(ct)) return false;
+  if (WATCHING_RE.test(ct) && !OUT_VENUE_RE.test(ct)) return false;
+  if (UNSURE_RE.test(ct) || SOMEONE_ELSE_RE.test(ct) || GREETING_RE.test(ct)) return false;
+  if (FOOD_AT_HOME_RE.test(ct) && !BOOKED_OUT_RE.test(ct)) return false;
+  return true;
+}
+const CANCEL_RE = /\b(?:not going(?: out)?|no longer going|isn'?t happening|not happening|cancell?ed|called off|off now|staying in|not going anymore|can'?t go|won'?t go|bailing|skipping|no [a-z ]{1,25} for me)\b/;
 
 function occasionOf(t: string): string | null {
   for (const o of OCCASIONS) if (o.re.test(t)) return o.label;
@@ -157,12 +214,15 @@ function eventKey(day: IsoDay, label: string): string {
 const THIRD_PARTY = /\b(?:my|his|her|their|our) (?:brother|sister|mum|mom|dad|son|daughter|kids?|cousin|flatmate|housemate|partner|boyfriend|girlfriend|bf|gf|friend|mate|wife|husband)\b/;
 const PAST = /\b(?:used to|when i was|graduated|dropped out|finished (?:uni|university|college)|left (?:uni|university|college)|quit my job|lost my job)\b/;
 
+const WANTING = /\b(?:need|needs|want|wants|wanna|looking for|could do with|out of|ran out of)\s+(?:\w+\s+){0,2}$/;
+
 const FACTS: { key: string; label: string; re: RegExp }[] = [
   { key: 'student', label: 'University student', re: /\b(?:uni|university|uni lectures?|my lectures?|seminars?|my dissertation|halls|freshers|student loan|my course|campus|my modules?|my exams?|revision week)\b/ },
   { key: 'student', label: 'Student', re: /\b(?:college|sixth form|i'?m a student|as a student)\b/ },
   { key: 'shifts', label: 'Works shifts', re: /\b(?:my shift|on shift|night shifts?|late shift|early shift|double shift|shifts? (?:at|tonight|tomorrow|this week)|clocked (?:in|off))\b/ },
   { key: 'job', label: 'Has a job', re: /\b(?:after work|at work|from work|my job|my boss|my manager|part[- ]time job|payday at work|work tomorrow|work tonight|work today)\b/ },
-  { key: 'car', label: 'Drives', re: /\b(?:my car|petrol|diesel|filled up the car|car insurance|the mot|my mot|parking ticket|car park)\b/ },
+  // Owning a car, not wanting petrol: "i need petrol" says nothing about whether they drive (a lawnmower, a lift, a friend's car).
+  { key: 'car', label: 'Drives', re: /\b(?:my (?:car|van|motor)|filled up (?:the |my )?(?:car|tank)|put (?:petrol|diesel|fuel) in (?:the |my )?car|petrol for (?:the |my )?car|car insurance|my mot|my parking ticket)\b/ },
   { key: 'pet', label: 'Has a pet', re: /\b(?:my (?:dog|cat|puppy|kitten|pet|rabbit|hamster))\b/ },
   { key: 'home', label: 'Lives at home', re: /\b(?:live (?:with|at) (?:my )?(?:parents|mum|mom|dad|home)|living at home)\b/ },
   { key: 'home', label: 'Rents', re: /\b(?:my landlord|my flatmates?|my housemates?|the landlord)\b/ },
@@ -177,6 +237,8 @@ function factsIn(t: string, question: boolean): { key: string; label: string }[]
     // 'my brother's at uni' is about the brother.
     const before = t.slice(Math.max(0, (m.index ?? 0) - 24), m.index ?? 0);
     if (THIRD_PARTY.test(before)) continue;
+    // FAIL-SAFE (a user's sentence): wanting or needing a thing is not having it (a fact is only kept when it is stated, never when it is asked for; this can drop a real fact, which is the safe direction).
+    if (WANTING.test(t.slice(Math.max(0, (m.index ?? 0) - 24), (m.index ?? 0) + m[0].length))) continue;
     out.push({ key: f.key, label: f.label });
   }
   return out;
@@ -204,7 +266,10 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
     .find((part) => occasionOf(normaliseText(part)) !== null) ?? String(raw);
   const ct = normaliseText(clause);
   const occasion = occasionOf(t);
-  const when = occasion ? (parseEventDay(clause, today) ?? parseEventDay(raw, today)) : null;
+  const clauseDay = occasion ? parseEventDay(clause, today) : null;
+  const when = occasion ? (clauseDay ?? parseEventDay(raw, today)) : null;
+  // The day came from another clause: that text has to be a plan too.
+  const scope = clauseDay ? ct : normaliseText(String(raw)).slice(0, 400);
   // normaliseText drops '?', so read it from the raw text: 'are you going out friday?' is not a plan.
   const question = /\?\s*$/.test(clause.trim()) || (clause === String(raw) && /\?\s*$/.test(String(raw).trim()))
     || /^(?:are|is|do|does|can|could|should|would|will|what|when|where|how|why)\b/.test(ct);
@@ -224,7 +289,7 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
 
   // 'what can I spend on my night out tomorrow?' is a question AND their plan.
   const ownSpendQuestion = /\b(?:how much (?:can|should) i|what can i spend|can i afford|what'?s safe|what have i got)\b/.test(t);
-  if (occasion && when && when.day >= today && (!question || ownSpendQuestion) && !NOT_A_PLAN.some((re) => re.test(ct))) {
+  if (occasion && when && when.day >= today && (!question || ownSpendQuestion) && isGoingTo(scope) && !NOT_A_PLAN.some((re) => re.test(scope))) {
     const key = eventKey(when.day, occasion);
     const existing = memories.find((m) => m.key === key && m.status === 'active');
     if (existing) {
@@ -234,6 +299,8 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
       const item: MemoryItem = {
         id: newId(now, memories.length), kind: 'event', key, label: occasion, day: when.day,
         ...(when.endDay ? { endDay: when.endDay } : {}), at, status: 'active',
+        // Quiet until a reply says "I'll text you ..." (brain/memoryTurn.ts sets it true then): no text is owed on the day.
+        promised: false,
       };
       memories.push(item);
       result.saved.push(item);
@@ -257,8 +324,18 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
   return result;
 }
 
+/**
+ * A bare "forget it" / "forget about it" means "never mind", not "delete what you just saved" (owner default, section 8).
+ * FAIL-SAFE (a user's sentence): delete nothing. Naming the thing ("forget the party", "forget that", "forget everything")
+ * is a forget request (forgetRequest).
+ */
+export function isNeverMind(raw: string): boolean {
+  return /^(?:(?:ok(?:ay)?|oh|no|nah|actually|just|please|pls)[ ,]+)*forget (?:about )?it(?:[ ,]+(?:please|pls|thanks|thank you|mate))*$/.test(normaliseText(raw));
+}
+
 /** 'forget that' / 'forget the party' / 'forget everything'. Returns how many were forgotten, or null when it isn't a forget request or nothing saved matches. */
 export function forgetRequest(memories: MemoryItem[], raw: string, now: Date): number | null {
+  if (isNeverMind(raw)) return null;
   const t = normaliseText(raw);
   const m = t.match(/^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering)\s+(.*)$/);
   if (!m) return null;

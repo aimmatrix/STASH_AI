@@ -63,9 +63,14 @@ export function forgotten(n: number): string {
   return n > 0 ? `Done, forgotten.` : `I don't have that saved.`;
 }
 
+/** A bare "forget it": never mind, nothing was removed. */
+export function neverMind(): string {
+  return `No problem, I've left everything as it is.`;
+}
+
 /** 'what do you remember about me?' */
 export function remembered(items: MemoryItem[], today: IsoDay): string {
   if (items.length === 0) return `Nothing yet. I only keep things that help with your money, like plans coming up.`;
   const parts = items.slice(0, 6).map((m) => (m.kind === 'event' && m.day ? `${m.label} ${when(m.day, today)}` : m.label));
-  return `I know: ${parts.join(' · ')}. Say "forget" and the thing to remove it.`;
+  return `I know: ${parts.join(' · ')}. To remove one, say forget and what it is.`;
 }

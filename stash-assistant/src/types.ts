@@ -269,8 +269,6 @@ export interface BankSync {
   relinkTokenAt?: IsoTime;
   /** What the provider needs between start and finish of the re-link (e.g. Mono's customer id). */
   relinkMeta?: Record<string, string>;
-  /** Payments the last sync could not safely merge with a cash log (two candidates). Kept as a count for the panel. */
-  ambiguousMerges?: number;
   /** The first local day on which the bank answered "not found" (404) for every account; cleared by any good read. */
   accountsGoneSince?: IsoDay;
   /** 'upgrade': linked before live sync existed (no credential was kept), so the one re-link text asks them to link once more. */

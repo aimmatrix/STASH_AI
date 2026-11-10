@@ -265,7 +265,8 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
     for (const [key, list] of byPayee) {
       const latest = list.reduce((m, t) => (t.date >= m.date ? t : m), list[0]);
       out.push(ask('own_or_spend', key,
-        `Was the ${formatMoney(-latest.amount)} to ${bankName(latest).replace(/^(?:TO|FROM)\s+/, '')} your own account, or spending?`,
+        // To the penny: the answer is kept for this amount, so the question must show it (£150.50, not £151).
+        `Was the ${formatExact(-latest.amount)} to ${bankName(latest).replace(/^(?:TO|FROM)\s+/, '')} your own account, or spending?`,
         ['My own account', 'Spending'], [{ type: 'none' }, { type: 'none' }], -latest.amount / 52));
     }
   }

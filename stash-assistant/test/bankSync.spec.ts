@@ -299,11 +299,11 @@ describe('mergeFetched: de-duplication and merging (pure)', () => {
   it('when unsure it keeps both: two payments could be the log, two logs could be the payment, or the payment was here before the log', () => {
     const twoBank = mergeFetched([cash('cash_1', D(2), 1200)], [tx('tl_1', D(2), -1200, 'A'), tx('tl_2', D(3), -1200, 'B')], opts);
     expect(twoBank.merged).toBe(0);
-    expect(twoBank.ambiguous).toBe(1);
+    expect(twoBank.added.map((t) => t.id)).toEqual(['tl_1', 'tl_2']); // both payments kept, neither marked as the log
     expect(twoBank.kept.map((t) => t.id)).toEqual(['cash_1']);
     const twoCash = mergeFetched([cash('cash_1', D(2), 1200), cash('cash_2', D(2), 1200)], [tx('tl_1', D(2), -1200, 'A')], opts);
     expect(twoCash.merged).toBe(0);
-    expect(twoCash.ambiguous).toBe(1); // one situation, however many logs are in it
+    expect(twoCash.added.map((t) => t.cashMatched)).toEqual([undefined]); // the payment is not marked as either log
     expect(twoCash.kept).toHaveLength(2);
     // A payment of the same amount that was already stored competes for the log: not sure which it is.
     const earlier = mergeFetched([cash('cash_1', D(2), 1200), tx('tl_0', D(1), -1200, 'EARLIER')], [tx('tl_1', D(2), -1200, 'NEW')], opts);
@@ -311,7 +311,7 @@ describe('mergeFetched: de-duplication and merging (pure)', () => {
     // A payment already stored is never merged into a log made later (it is not "arriving").
     const stored = mergeFetched([cash('cash_1', D(2), 1200), tx('tl_0', D(2), -1200, 'ALREADY')], [], opts);
     expect(stored.merged).toBe(0);
-    expect(stored.ambiguous).toBe(0);
+    expect(stored.kept.map((t) => t.id)).toEqual(['cash_1', 'tl_0']);
   });
 
   it('does not merge when the bank is in another currency', () => {
@@ -543,14 +543,14 @@ describe('the FIRST link keeps cash logs typed before it, and merges them like t
     expect(other.txns.map((t) => t.cashMatched)).toEqual([undefined]);
   });
 
-  it('two imported payments that could be the log: both kept, the log kept, and the count says so', async () => {
+  it('two imported payments that could be the log: both kept, the log kept', async () => {
     const w = await bankWorld({
       clock: 'virtual', start: at(MON, '09:00'),
       beforeLink: logBeforeLink([['lunch', 700]], [buy('m1', D(-1), 'LEON', 7), buy('m2', D(-1), 'GREGGS', 7)]),
     });
     const s = state(w);
     expect(s.txns.filter((t) => t.amount === -700 && t.date >= D(-1)).map((t) => t.id).sort()).toEqual(['cash_pre_0', 'tl_m1', 'tl_m2']);
-    expect(s.bank!.ambiguousMerges).toBe(1);
+    expect(s.bank).not.toHaveProperty('ambiguousMerges'); // task 4.4: the count was never read, so it is gone
   });
 });
 
@@ -664,16 +664,16 @@ describe('manual logs and bank payments, through the chat and the sync', () => {
     const lunch = state(w).txns.filter(recent);
     expect(lunch).toHaveLength(1);
     expect(lunch[0]).toMatchObject({ id: 'tl_l1', date: D(1) });
-    expect(state(w).bank!.ambiguousMerges ?? 0).toBe(0);
+    expect(state(w).bank).not.toHaveProperty('ambiguousMerges');
   });
 
-  it('two bank payments of £12 and one log: both kept, nothing merged, and the count says so', async () => {
+  it('two bank payments of £12 and one log: both kept, nothing merged', async () => {
     const w = await bankWorld({ clock: 'virtual', start: at(MON, '09:00'), extra: [buy('l1', D(1), 'LEON', 12), buy('l2', D(1), 'PRET', 12)] });
     await say(w, 'I spent £12 on lunch');
     await advanceTo(w.deps, localAt(D(1), '13:30'));
     expect(state(w).txns.filter((t) => t.amount === -1200)).toHaveLength(3);
     expect(state(w).txns.filter((t) => t.type === 'cash_manual')).toHaveLength(1);
-    expect(state(w).bank!.ambiguousMerges).toBe(1);
+    expect(state(w).bank).not.toHaveProperty('ambiguousMerges');
   });
 
   it('a log of another amount is left alone', async () => {

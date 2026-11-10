@@ -7,7 +7,7 @@ import { addDays, localParts } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { normaliseText } from './rules';
 import * as copy from '../copy/memory';
-import { activeMemories, asksWhatIRemember, captureMemories, eventRoom, forgetRequest, type EventRoom, type MemoryItem } from './memory';
+import { activeMemories, asksWhatIRemember, captureMemories, eventRoom, forgetRequest, isNeverMind, type Captured, type EventRoom, type MemoryItem } from './memory';
 
 /** The evening-before text goes at 18:00 London; after that a plan for tomorrow gets its figures straight away. */
 export const EVE_HOUR = 18;
@@ -52,14 +52,18 @@ export function memoryTurn(
   // "did you mean" menu is not that: it only offers picks, so "forget the drinks" still works.) A
   // forget that matches nothing saved is not for memory either: routing carries on.
   if (!o.flowActive || (state.flow?.type === 'clarify' && namesATarget(raw))) {
+    // A bare "forget it" is "never mind": nothing is deleted (with a flow open, the gate above keeps it for the flow).
+    if (isNeverMind(raw)) return copy.neverMind();
     const forgot = forgetRequest(memories, raw, o.now);
     if (forgot !== null) return copy.forgotten(forgot);
   }
   if (asksWhatIRemember(raw)) return copy.remembered(activeMemories(memories, today), today);
 
-  const got = captureMemories(memories, raw, today, o.now);
-  // A plan saved without a reply that promises a text is quiet: its text is not owed on the day (the promise below sets it true).
-  for (const e of got.saved) if (e.kind === 'event' && e.promised === undefined) e.promised = false;
+  // FAIL-SAFE (a user's sentence): while a flow is waiting for its answer ("What's it for?"), the text IS that answer, so nothing
+  // in it is saved as a plan or a fact ("party on saturday" names the goal; it is not a Saturday plan). A "did you mean" menu is
+  // not that (it only offers picks), so a new sentence is still read.
+  const answeringAFlow = o.flowActive && state.flow?.type !== 'clarify';
+  const got: Captured = answeringAFlow ? { saved: [], cancelled: [], eventOnly: false } : captureMemories(memories, raw, today, o.now);
   if (o.flowActive) return null;
   const mayAnswer = !o.rulesSure || OVERRIDABLE.has(o.intent);
   if (got.cancelled.length > 0) return mayAnswer ? copy.eventOff() : null;

@@ -358,27 +358,29 @@ describe('provider errors in logs carry a provider and a status, never an accoun
 });
 
 // ---------------------------------------------------------------------------
-describe('how ambiguity is counted', () => {
-  it('one count for each group of logs and payments that could be each other, however many are in it', () => {
+describe('when it is unclear which payment a cash log is', () => {
+  it('nothing is merged and everything is kept, however many logs and payments could be each other', () => {
     // One payment, two logs.
-    expect(mergeFetched([cash('c1', D(1), 1200), cash('c2', D(1), 1200)], [tx('b1', D(1), -1200, 'A')], opts).ambiguous).toBe(1);
+    const onePaymentTwoLogs = mergeFetched([cash('c1', D(1), 1200), cash('c2', D(1), 1200)], [tx('b1', D(1), -1200, 'A')], opts);
+    expect([onePaymentTwoLogs.merged, onePaymentTwoLogs.kept.length, onePaymentTwoLogs.added.length]).toEqual([0, 2, 1]);
     // One log, two payments.
-    expect(mergeFetched([cash('c1', D(1), 1200)], [tx('b1', D(1), -1200, 'A'), tx('b2', D(2), -1200, 'B')], opts).ambiguous).toBe(1);
+    const oneLogTwoPayments = mergeFetched([cash('c1', D(1), 1200)], [tx('b1', D(1), -1200, 'A'), tx('b2', D(2), -1200, 'B')], opts);
+    expect([oneLogTwoPayments.merged, oneLogTwoPayments.kept.length, oneLogTwoPayments.added.length]).toEqual([0, 1, 2]);
     // Two separate situations (different amounts) are two.
     const two = mergeFetched(
       [cash('c1', D(1), 1200), cash('c2', D(1), 1200), cash('c3', D(1), 700), cash('c4', D(1), 700)],
       [tx('b1', D(1), -1200, 'A'), tx('b2', D(1), -700, 'B')], opts,
     );
-    expect(two.ambiguous).toBe(2);
     expect(two.merged).toBe(0);
+    expect([two.kept.length, two.added.length]).toEqual([4, 2]);
   });
 
-  it('linking again keeps the count (it is not dropped when the earlier count was missing)', async () => {
+  it('linking again keeps both cash logs when one payment could be either', async () => {
     const w = await bankWorld({ clock: 'virtual', start: at(MON, '09:00') });
     await advanceTo(w.deps, localAt(MON, '13:30'));
     await say(w, 'I spent £12 on lunch');
     await say(w, 'I spent £12 on coffee beans');
-    expect(state(w).bank!.ambiguousMerges).toBeUndefined();
+    expect(state(w).bank).not.toHaveProperty('ambiguousMerges');
     w.bank.mode = 'revoked';
     await advanceTo(w.deps, localAt(D(1), '13:30'));
     w.bank.mode = 'ok';
@@ -391,7 +393,7 @@ describe('how ambiguity is counted', () => {
     await server.inject({ method: 'GET', url: `/link/${token}/back?code=fresh&state=${token}` });
     expect(state(w).bank!.status).toBe('ok');
     expect(state(w).txns.filter((t) => t.type === 'cash_manual')).toHaveLength(2);
-    expect(state(w).bank!.ambiguousMerges).toBe(1);
+    expect(state(w).bank).not.toHaveProperty('ambiguousMerges');
   });
 });
 

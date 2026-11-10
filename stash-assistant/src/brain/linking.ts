@@ -353,13 +353,13 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   ob.linkToken = newToken(); // the used link can't be replayed
   ob.linkMeta = undefined;
   // The bank's history replaces anything else, but cash logs they made stay (linkedHistory: merged as the sync does).
-  const { txns, cash, ambiguous } = linkedHistory(state.txns, linked.txns.filter((t) => t.date <= today), {
+  const { txns, cash } = linkedHistory(state.txns, linked.txns.filter((t) => t.date <= today), {
     mergeCash: cashCurrency === linked.currency, today,
   });
   state.txns = [...txns, ...cash];
   // A real bank (not the demo): keep what the daily sync needs, with the credential sealed (bank/state.ts).
   const bank = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
-  if (bank) state.bank = { ...bank, ...(ambiguous > 0 ? { ambiguousMerges: ambiguous } : {}) };
+  if (bank) state.bank = bank;
   else delete state.bank;
   deps.store.put(state);
 
@@ -383,16 +383,16 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
 /**
  * The first link: the bank's history, plus the cash logs already in the store (they are never wiped). A cash log is merged
  * into an imported payment of the same amount within MANUAL_MERGE_WINDOW_DAYS when exactly one pairing is possible (the
- * sync's own rule, bank/sync.ts mergeFetched); with two candidates both are kept and counted in `ambiguous`. With no cash
+ * sync's own rule, bank/sync.ts mergeFetched); with two candidates both are kept. With no cash
  * logs the history is exactly what the bank sent. In another currency the logs are kept but never merged.
  */
 export function linkedHistory(
   existing: readonly Txn[], imported: Txn[], o: { mergeCash: boolean; today: IsoDay },
-): { txns: Txn[]; cash: Txn[]; ambiguous: number } {
+): { txns: Txn[]; cash: Txn[] } {
   const logs = existing.filter((t) => t.type === 'cash_manual');
-  if (logs.length === 0) return { txns: imported, cash: [], ambiguous: 0 };
+  if (logs.length === 0) return { txns: imported, cash: [] };
   const m = mergeFetched(logs, imported, { pendingComplete: false, mergeCash: o.mergeCash, today: o.today });
-  return { txns: m.added, cash: m.kept, ambiguous: m.ambiguous };
+  return { txns: m.added, cash: m.kept };
 }
 
 /** The link didn't work: say why in plain words and send a fresh one. */

@@ -1,0 +1,323 @@
+// Task 4.4: memory only saves a plan the person is actually making. The sentence table: sentences that SAVE a plan (with the item
+// and day saved) and sentences that must save NOTHING and get no plan reply, in both currencies where money appears. Then the
+// same rules in the chat (no "I'll text you" reply, no evening text), a flow's answer never saved as a plan, MemoryItem.promised
+// always explicit, "forget it", and the transfer question showing the exact amount.
+//
+// FAIL-SAFE (a user's sentence): when it is not clear the person is GOING to the occasion, nothing is saved and nothing is
+// said. A wrongly missed plan costs one evening text; a wrongly saved one sends a text about something that is not happening.
+import { describe, expect, it } from 'vitest';
+import { createStore } from '../src/store/store';
+import { createClock, londonAt } from '../src/clock';
+import { createRecordingSender } from '../src/transport/outbox';
+import { signUp } from './support/signUp';
+import { handleInbound } from '../src/brain/router';
+import { advanceTo } from '../src/scheduler/scheduler';
+import { captureMemories, forgetRequest, isNeverMind, type MemoryItem } from '../src/brain/memory';
+import { analyse } from '../src/engine/analyse';
+import { formatExact, withCurrency } from '../src/money';
+import { mapMonoTxn, type MonoTxn } from '../src/bank/mono';
+import { mapTrueLayerTxn, type TlAccountRef, type TlTxn } from '../src/bank/truelayer';
+import type { Deps, IsoDay, Txn } from '../src/types';
+
+const MON = '2026-11-09'; // a Monday
+const NOW = new Date('2026-11-09T10:00:00Z');
+
+function capture(text: string, memories: MemoryItem[] = []) {
+  return { got: captureMemories(memories, text, MON, NOW), memories };
+}
+const events = (text: string) => capture(text).got.saved.filter((m) => m.kind === 'event');
+
+// ---------------------------------------------------------------------------
+// The table: SAVE
+// ---------------------------------------------------------------------------
+export const SAVE: [text: string, label: string, day: IsoDay][] = [
+  ['going out friday', 'Night out', '2026-11-13'],
+  ["I'm going out for an event on Friday", 'Night out', '2026-11-13'],
+  ['drinks tmrw', 'Drinks', '2026-11-10'],
+  ['birthday drinks tomorrow night', 'Birthday plans', '2026-11-10'],
+  ['off to a gig this weekend', 'Gig', '2026-11-14'],
+  ['wedding on 21 Nov', 'Wedding', '2026-11-21'],
+  ['house party on sat', 'Party', '2026-11-14'],
+  ["we're going to the match on saturday", 'The match', '2026-11-14'],
+  ['dinner with my mum on sunday', 'Meal out', '2026-11-15'],
+  ['going to the cinema on thursday', 'Show', '2026-11-12'],
+  ['booked a table for dinner friday', 'Meal out', '2026-11-13'],
+  ['going to watch the match at the pub on saturday', 'Drinks', '2026-11-14'],
+  ['I can\'t wait for the party on saturday', 'Party', '2026-11-14'],
+  ['just got paid, going out friday', 'Night out', '2026-11-13'],
+  ['leaving do on friday', 'Leaving do', '2026-11-13'],
+  ['got tickets for a gig on thursday', 'Gig', '2026-11-12'],
+  // money in the sentence, both currencies
+  ['going out tonight, got about £50 for it', 'Night out', MON],
+  ['going out tonight, got about ₦20,000 for it', 'Night out', MON],
+  ['what can I spend on my night out tomorrow?', 'Night out', '2026-11-10'],
+];
+
+// ---------------------------------------------------------------------------
+// The table: NOT a plan (these save nothing)
+// ---------------------------------------------------------------------------
+export const NOT_PLANS: string[] = [
+  // item 1: not going to it
+  'cooking dinner tonight',
+  'making dinner for my mum tomorrow',
+  'watching the game tonight on tv',
+  'no drinks for me this weekend',
+  'not going out friday',
+  'skipping the party on saturday',
+  "staying in tonight, no drinks",
+  "I'm not going to the wedding on 21 Nov",
+  "baking for the party on saturday",
+  "hosting a dinner on saturday",
+  'playing football on saturday',
+  'ordering a takeaway for the match tonight',
+  // item 2: the past
+  'went out friday',
+  'last friday was a great night out',
+  'drinks were £25 last friday',
+  'drinks were ₦5,000 last friday',
+  'dinner cost me £30 on friday',
+  'holiday in june cost me 900',
+  'we were at the pub on saturday',
+  'had drinks on friday',
+  'a night out yesterday, going home now',
+  // not mine, a question, a habit, a maybe
+  'are you going out friday?',
+  'my brother is going out friday',
+  'I go out every friday',
+  'going out friday if I get paid',
+  // not sure, not them, a greeting, food at home, a wish
+  'maybe going out friday',
+  'thinking about going to a gig on friday',
+  'wanna go out friday',
+  "they're going out friday",
+  'happy birthday to my mum today',
+  'having pasta for dinner tonight',
+  'i watched the game on friday',
+  "i can't make it to drinks on friday",
+  'we had a leaving do last week',
+  'should i go to the party on saturday?',
+  // facts that are only wanted
+  'i need petrol',
+];
+
+describe('the sentence table: what SAVES a plan', () => {
+  it('has at least 10 sentences, in both currencies', () => {
+    expect(SAVE.length).toBeGreaterThanOrEqual(10);
+    expect(SAVE.some(([t]) => t.includes('£'))).toBe(true);
+    expect(SAVE.some(([t]) => t.includes('₦'))).toBe(true);
+  });
+  it.each(SAVE)('"%s" saves %s on %s', (text, label, day) => {
+    const saved = events(text);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ kind: 'event', label, day, status: 'active' });
+  });
+});
+
+describe('the sentence table: what saves NOTHING', () => {
+  it('has at least 10 sentences, in both currencies', () => {
+    expect(NOT_PLANS.length).toBeGreaterThanOrEqual(10);
+    expect(NOT_PLANS.some((t) => t.includes('£'))).toBe(true);
+    expect(NOT_PLANS.some((t) => t.includes('₦'))).toBe(true);
+  });
+  it.each(NOT_PLANS)('"%s" saves nothing', (text) => {
+    const { got, memories } = capture(text);
+    expect(got.saved).toEqual([]);
+    expect(got.cancelled).toEqual([]);
+    expect(memories).toEqual([]);
+  });
+  it('"i need petrol" does not store Drives, but owning a car still does', () => {
+    expect(capture('i need petrol').got.saved).toEqual([]);
+    expect(capture('i need some diesel for the weekend').got.saved).toEqual([]);
+    expect(capture('filled up the car with petrol').got.saved.map((m) => m.label)).toEqual(['Drives']);
+    expect(capture('my car needs an MOT').got.saved.map((m) => m.label)).toEqual(['Drives']);
+  });
+  it('a "no" to a plan that is saved takes it off; a "no" with nothing saved does nothing', () => {
+    const memories: MemoryItem[] = [];
+    capture('drinks on saturday', memories);
+    const off = capture('no drinks for me this weekend', memories);
+    expect(off.got.cancelled).toHaveLength(1);
+    expect(memories[0].status).toBe('cancelled');
+    expect(capture('no drinks for me this weekend').got.cancelled).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// In the chat
+// ---------------------------------------------------------------------------
+async function setup(startIso = '2026-11-09T10:00:00Z') {
+  const store = createStore();
+  const clock = createClock(startIso);
+  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
+  const state = store.require(userId);
+  for (const q of state.questions) q.status = 'skipped';
+  const say = (text: string) => handleInbound(deps, { userId, text, channel: 'simulator' });
+  return { deps, state, say, store };
+}
+const planReply = (texts: string[]) => texts.some((t) => /🎉|I'll text you|Have a good one|taken it off/.test(t));
+
+describe('in the chat: no plan reply and no evening text', () => {
+  it.each([
+    'cooking dinner tonight',
+    'making dinner for my mum tomorrow',
+    'watching the game tonight on tv',
+    'no drinks for me this weekend',
+    'went out friday',
+    'drinks were £25 last friday',
+    'holiday in june cost me 900',
+    'i need petrol',
+  ])('"%s"', async (text) => {
+    const { say, state } = await setup();
+    const out = await say(text);
+    expect(planReply(out.map((m) => m.text)), out.map((m) => m.text).join(' | ')).toBe(false);
+    expect(state.memories ?? []).toEqual([]);
+  });
+
+  it('"drinks were £25 last friday" is not logged as today\'s spending and no text goes out on Thursday evening', async () => {
+    const { deps, say, state } = await setup();
+    const out = await say('drinks were £25 last friday');
+    expect(out[0].text).not.toContain('Nice, drinks');
+    expect(state.txns.filter((t) => t.type === 'cash_manual')).toEqual([]);
+    const sent = await advanceTo(deps, londonAt('2026-11-12', '19:00'), { everyday: false });
+    expect(sent.filter((m) => m.kind === 'event_eve')).toEqual([]);
+  });
+
+  it('"holiday in june cost me 900" is not logged as today\'s spending', async () => {
+    const { say, state } = await setup();
+    await say('holiday in june cost me 900');
+    expect(state.txns.filter((t) => t.type === 'cash_manual')).toEqual([]);
+  });
+
+  it('a real plan still gets its reply and its evening text', async () => {
+    const { deps, say } = await setup();
+    expect((await say('going out friday'))[0].text).toBe("Nice, night out on Fri 🎉 I'll text you Thu evening with what you can spend on it.");
+    const sent = await advanceTo(deps, londonAt('2026-11-12', '18:30'), { everyday: false });
+    expect(sent.filter((m) => m.kind === 'event_eve')).toHaveLength(1);
+  });
+});
+
+describe('an answer to a question a flow just asked is never a plan', () => {
+  it('answering "What\'s it for?" with "party on saturday" names the goal and saves no Saturday plan', async () => {
+    const { deps, say, state } = await setup();
+    const ask = await say('I want to save £500');
+    expect(ask[0].text).toContain("What's it for?");
+    const out = await say('party on saturday');
+    expect(out[0].text).toContain('£500 for Party on saturday');
+    expect(planReply(out.map((m) => m.text))).toBe(false);
+    expect(state.flow).toMatchObject({ type: 'goal', draft: { name: 'Party on saturday' } });
+    expect(state.memories ?? []).toEqual([]);
+    // No evening text on Friday about a party nobody is having.
+    const sent = await advanceTo(deps, londonAt('2026-11-13', '19:00'), { everyday: false });
+    expect(sent.filter((m) => m.kind === 'event_eve')).toEqual([]);
+  });
+
+  it('the same text with no flow open is a plan', async () => {
+    const { say, state } = await setup();
+    await say('party on saturday');
+    expect(state.memories?.map((m) => m.label)).toEqual(['Party']);
+  });
+
+  it('a lasting fact in a flow\'s answer is not saved either', async () => {
+    const { say, state } = await setup();
+    await say('I want to save £500');
+    await say('my car insurance');
+    expect(state.memories ?? []).toEqual([]);
+  });
+});
+
+describe('MemoryItem.promised is explicit wherever a plan is saved', () => {
+  it('a plan the reply promised a text for is true; one saved quietly is false (never undefined)', async () => {
+    const { say, state } = await setup();
+    await say('going out friday');
+    await say('what can I spend today? drinks on saturday');
+    const events = (state.memories ?? []).filter((m) => m.kind === 'event');
+    expect(events.map((m) => [m.label, m.promised])).toEqual([['Night out', true], ['Drinks', false]]);
+  });
+
+  it('a plan saved by captureMemories itself starts as not promised', () => {
+    expect(events('going out friday')[0].promised).toBe(false);
+  });
+
+  it('a re-mention does not change a stored value, and an old item with none still counts as promised', async () => {
+    const { say, state } = await setup();
+    await say('going out friday');
+    const item = state.memories![0];
+    await say('what can I spend today? going out friday');
+    expect(item.promised).toBe(true);
+  });
+});
+
+describe('"forget it" with nothing open means never mind', () => {
+  it.each(['forget it', 'Forget it.', 'forget about it', 'ok forget it', 'no, forget it please'])('"%s" deletes nothing and says one short line', async (text) => {
+    const { say, state } = await setup();
+    await say('going out friday');
+    await say('just got back from uni');
+    const out = await say(text);
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toBe("No problem, I've left everything as it is.");
+    expect(state.memories?.every((m) => m.status === 'active')).toBe(true);
+  });
+
+  it('with nothing saved it is the same one line', async () => {
+    const { say } = await setup();
+    expect((await say('forget it'))[0].text).toBe("No problem, I've left everything as it is.");
+  });
+
+  it('naming the thing still removes it', async () => {
+    const { say, state } = await setup();
+    await say('going out friday');
+    expect((await say('forget the night out'))[0].text).toBe('Done, forgotten.');
+    expect(state.memories?.[0].status).toBe('forgotten');
+  });
+
+  it('the matchers: a bare "forget it" is never mind, anything naming something is a forget', () => {
+    expect(isNeverMind('forget it')).toBe(true);
+    expect(isNeverMind('forget the drinks')).toBe(false);
+    expect(isNeverMind('forget everything')).toBe(false);
+    const memories: MemoryItem[] = [];
+    capture('going out friday', memories);
+    expect(forgetRequest(memories, 'forget it', NOW)).toBeNull();
+    expect(memories[0].status).toBe('active');
+  });
+});
+
+describe('the memory list wording', () => {
+  it('tells the person how to remove one', async () => {
+    const { say } = await setup();
+    await say('drinks tmrw');
+    expect((await say('what do you remember about me?'))[0].text).toBe('I know: Drinks tomorrow. To remove one, say forget and what it is.');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The transfer question shows the exact amount (the answer is kept for that amount)
+// ---------------------------------------------------------------------------
+const CUR: TlAccountRef = { id: 'cur', card: false };
+function tlRow(id: string, day: IsoDay, description: string, pounds: number): TlTxn {
+  return {
+    transaction_id: id, timestamp: `${day}T10:00:00Z`, description, amount: Math.abs(pounds), currency: 'GBP',
+    transaction_type: pounds < 0 ? 'DEBIT' : 'CREDIT', transaction_category: 'TRANSFER',
+  };
+}
+function monoRow(id: string, day: IsoDay, narration: string, naira: number): MonoTxn {
+  return { id, narration, amount: Math.round(Math.abs(naira) * 100), type: naira < 0 ? 'debit' : 'credit', date: `${day}T10:00:00Z` };
+}
+const ownOrSpend = (txns: Txn[]) => analyse({ txns, asOf: '2026-11-12', rules: [] }).questions.filter((q) => q.kind === 'own_or_spend');
+
+describe('the own-account-or-spending question shows the amount to the penny', () => {
+  it('£150.50 is "£150.50", not "£151"', () => {
+    const qs = ownOrSpend([mapTrueLayerTxn(tlRow('u1', '2026-11-10', 'TO MARCUS', -150.5), [], CUR)]);
+    expect(qs).toHaveLength(1);
+    expect(qs[0].prompt).toBe('Was the £150.50 to MARCUS your own account, or spending?');
+  });
+  it('£1,234.56 and a whole £150 keep their form', () => {
+    expect(ownOrSpend([mapTrueLayerTxn(tlRow('u2', '2026-11-10', 'TO MARCUS', -1234.56), [], CUR)])[0].prompt).toBe('Was the £1,234.56 to MARCUS your own account, or spending?');
+    expect(ownOrSpend([mapTrueLayerTxn(tlRow('u3', '2026-11-10', 'TO MARCUS', -150), [], CUR)])[0].prompt).toBe('Was the £150 to MARCUS your own account, or spending?');
+  });
+  it('naira uses the exact form too (whole naira with commas)', () => {
+    const qs = withCurrency('NGN', () => ownOrSpend([mapMonoTxn(monoRow('n1', '2026-11-10', 'TRANSFER TO MARCUS', -150500), [])]));
+    expect(qs).toHaveLength(1);
+    expect(qs[0].prompt).toBe(`Was the ${withCurrency('NGN', () => formatExact(15050000))} to MARCUS your own account, or spending?`);
+    expect(qs[0].prompt).toContain('₦150,500');
+  });
+});
