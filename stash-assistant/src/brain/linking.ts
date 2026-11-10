@@ -11,12 +11,12 @@ import { randomBytes } from 'node:crypto';
 import type { Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
-import { COUNTRIES, countryFromPhone, parseCountryReply } from '../bank/countries';
+import { COUNTRIES, countryFromPhone, parseCountryReply, syncTimeZone, timeZoneFor } from '../bank/countries';
 import type { LinkedBank } from '../bank/types';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { nextQuestion } from '../engine/questions';
 import { occurrencesBetween } from '../engine/week';
-import { addDays, toIsoDay } from '../clock';
+import { addDays, toLocalIsoDay } from '../clock';
 import { withCurrency } from '../money';
 import { newUserState, normalisePhone } from '../store/store';
 import { refresh } from './context';
@@ -78,6 +78,7 @@ function currentLink(deps: Deps, state: UserState, now: Date): string {
 function setCountry(state: UserState, country: CountryCode): void {
   state.profile.country = country;
   state.profile.currency = COUNTRIES[country].currency;
+  syncTimeZone(state.profile);
   state.onboarding!.country = country;
 }
 
@@ -179,7 +180,7 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
       }
       ob.step = 'goal_flow';
       // "£400 for a holiday by March" reads as a goal once it starts with "save".
-      const today = toIsoDay(now);
+      const today = toLocalIsoDay(now, timeZoneFor(state.profile));
       let rr = parseRules(raw, { today });
       if (rr.intent.type !== 'set_goal') rr = parseRules(`save ${raw}`, { today });
       if (rr.intent.type === 'set_goal') {
@@ -263,11 +264,12 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   const ob = state.onboarding;
   if (!ob) return;
   const now = deps.clock.now();
-  const today = toIsoDay(now);
+  const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   const userId = state.profile.userId;
   const say: Say = async (kind, text) => { await deps.send(userId, kind, text); };
 
   state.profile.currency = linked.currency;
+  syncTimeZone(state.profile);
   if (o.personaId) state.profile.personaId = o.personaId;
   ob.step = 'reading';
   ob.provider = linked.provider;

@@ -3,6 +3,7 @@
 // atomic (tmp file + rename): this is a single-process prototype.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { syncTimeZone } from '../bank/countries';
 import type { Profile, Store, StoreEvent, StoreMeta, Txn, UserState } from '../types';
 
 interface FileShape { version: 1; meta: StoreMeta; users: Record<string, UserState> }
@@ -24,7 +25,11 @@ export function createStore(opts: StoreOptions = {}): Store {
     try {
       const parsed = JSON.parse(readFileSync(file, 'utf8')) as FileShape;
       meta = parsed.meta ?? {};
-      for (const [id, u] of Object.entries(parsed.users ?? {})) users.set(id, u);
+      for (const [id, u] of Object.entries(parsed.users ?? {})) {
+        // Older records all say Europe/London: re-derive the zone (Nigerian users become Africa/Lagos).
+        if (u?.profile) syncTimeZone(u.profile);
+        users.set(id, u);
+      }
     } catch {
       // A half-written or hand-edited file must not stop the server booting:
       // keep it beside the original for inspection and start empty.
@@ -108,6 +113,7 @@ export function normaliseEmail(raw: string | undefined | null): string | null {
 
 /** A fresh user record with default flags. */
 export function newUserState(profile: Profile, txns: Txn[]): UserState {
+  syncTimeZone(profile);
   return {
     profile,
     txns,

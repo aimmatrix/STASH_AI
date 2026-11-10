@@ -1,6 +1,6 @@
 // One shape for every bank-linking provider, so swapping TrueLayer for Plaid
 // in the UK (or adding a country) is a new file plus one line in index.ts.
-import type { BankProviderId, CountryCode, CurrencyCode, Pence, Txn } from '../types';
+import type { BankProviderId, CountryCode, CurrencyCode, Pence, TimeZone, Txn } from '../types';
 
 export interface LinkedAccount {
   id: string;
@@ -40,6 +40,8 @@ export interface FinishInput {
   query: Record<string, string>;
   /** Saved from start(), e.g. Mono's customer id. */
   meta?: Record<string, string>;
+  /** The user's own time zone (their "today" decides where a demo history ends). London when absent. */
+  tz?: TimeZone;
 }
 
 export interface BankProvider {

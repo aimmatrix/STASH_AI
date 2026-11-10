@@ -2,7 +2,8 @@
 // would have fired in that window. Everything that is "due" is decided here from
 // engine and copy outputs; no wording or number is made up in this file.
 //
-// Due instants per London day (nothing else ever fires on its own):
+// Due instants per local day, in each user's own time zone (London for UK users, Lagos for
+// Nigerian ones; nothing else ever fires on its own):
 //   08:00  held over-alert (raised in quiet hours) goes out, if daily reminders are off
 //   08:30  daily reminder (opt-in; carries a held over-alert when there is one)
 //   13:00  bank feed: that day's persona transactions land
@@ -25,7 +26,8 @@ import { nextQuestion } from '../engine/questions';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
 import { getPersona } from '../fixtures/personas';
-import { addDays, diffDays, londonAt, londonParts, toIsoDay, weekdayOf } from '../clock';
+import { addDays, diffDays, localAt, localParts, toIsoDay, toLocalIsoDay, weekdayOf } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
 import { dueTomorrow, isLinking } from '../brain/linking';
 import { trialTick, updatesStopped } from '../brain/trial';
@@ -57,17 +59,21 @@ const SLOTS = [HELD, REMINDER, FEED, EVENING, EOD];
 // Moving the clock
 // ---------------------------------------------------------------------------
 
-/** Every due instant in (from, to], in time order. */
-function dueInstants(from: Date, to: Date): Date[] {
-  const first = toIsoDay(from);
-  const last = toIsoDay(to);
-  if (diffDays(first, last) > MAX_JUMP_DAYS) {
+/** A jump of more than a year fails, even with nobody signed up. */
+function assertJumpLength(from: Date, to: Date): void {
+  if (diffDays(toIsoDay(from), toIsoDay(to)) > MAX_JUMP_DAYS) {
     throw new Error('That is too far ahead. Jump up to a year at a time.');
   }
+}
+
+/** Every due instant in (from, to] for one time zone, in time order. */
+function dueInstants(from: Date, to: Date, tz: string): Date[] {
+  const first = toLocalIsoDay(from, tz);
+  const last = toLocalIsoDay(to, tz);
   const out: Date[] = [];
   for (let d = first; d <= last; d = addDays(d, 1)) {
     for (const hhmm of SLOTS) {
-      const at = londonAt(d, hhmm);
+      const at = localAt(d, hhmm, tz);
       if (at.getTime() > from.getTime() && at.getTime() <= to.getTime()) out.push(at);
     }
   }
@@ -91,11 +97,12 @@ export async function advanceTo(deps: Deps, to: Date, opts: AdvanceOptions = {})
   const sent: OutboundMessage[] = [];
   const from = deps.clock.now();
   if (to.getTime() > from.getTime()) {
-    for (const at of dueInstants(from, to)) {
-      for (const user of deps.store.list()) {
-        sent.push(...(await fireDue(deps, user.profile.userId, at, opts)));
-      }
-    }
+    assertJumpLength(from, to);
+    // Each user's slots fall at their own local times; fire them all in time order (ties: store order).
+    const users = deps.store.list();
+    const due = users.flatMap((u, order) => dueInstants(from, to, timeZoneFor(u.profile)).map((at) => ({ at, order, userId: u.profile.userId })));
+    due.sort((a, b) => a.at.getTime() - b.at.getTime() || a.order - b.order);
+    for (const d of due) sent.push(...(await fireDue(deps, d.userId, d.at, opts)));
   }
   deps.clock.set(to.toISOString());
   clockMoved(deps);
@@ -131,18 +138,19 @@ interface Ctx {
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /**
- * Everything one user is due at exactly this instant (a slot time such as 08:30 London).
+ * Everything one user is due at exactly this instant (a slot time such as 08:30 in their own time zone).
  * Sets the clock to `at` so messages carry that time. Any other instant does nothing.
  */
 export async function fireDue(deps: Deps, userId: string, at: Date, opts: AdvanceOptions = {}): Promise<OutboundMessage[]> {
   const state = deps.store.get(userId);
   if (!state) return [];
   deps.clock.set(at.toISOString());
-  const parts = londonParts(at);
+  const tz = timeZoneFor(state.profile);
+  const parts = localParts(at, tz);
   const hhmm = `${pad(parts.hour)}:${pad(parts.minute)}`;
   if (!SLOTS.includes(hhmm)) return [];
 
-  const c: Ctx = { deps, state, userId, at, day: toIsoDay(at), sent: [] };
+  const c: Ctx = { deps, state, userId, at, day: toLocalIsoDay(at, tz), sent: [] };
   await withCurrency(state.profile.currency, () => fireSlot(c, hhmm, opts));
   deps.store.put(state);
   return c.sent;
@@ -195,7 +203,7 @@ async function send(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
 async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
   const { state } = c;
   const persona = getPersona(state.profile.personaId);
-  const joinDay = toIsoDay(new Date(state.profile.joinedAt));
+  const joinDay = toLocalIsoDay(new Date(state.profile.joinedAt), timeZoneFor(state.profile));
   if (!persona || c.day <= joinDay) return;
   const known = new Set(state.txns.map((t) => t.id));
   // The history ends the day before sign-up, so the first feed also brings the sign-up day's bills

@@ -3,7 +3,7 @@
 // BANK_PROVIDER_GB=plaid. Nothing else in the assistant changes.
 import type { BankProviderId, CountryCode } from '../types';
 import { getPersona, PERSONAS } from '../fixtures/personas';
-import { toIsoDay } from '../clock';
+import { toLocalIsoDay } from '../clock';
 import { createMono, monoConfig } from './mono';
 import { createTrueLayer, trueLayerConfig } from './truelayer';
 import { providerFor } from './countries';
@@ -28,7 +28,7 @@ export function createDemoBank(now: () => Date = () => new Date()): BankProvider
         institution: `Demo bank (${persona.name})`,
         currency: 'GBP',
         accounts: [{ id: `demo_${persona.id}`, name: `${persona.name}'s current account`, type: 'TRANSACTION', currency: 'GBP', balance: null, used: true }],
-        txns: persona.history(toIsoDay(now())),
+        txns: persona.history(toLocalIsoDay(now(), i.tz)),
       };
     },
   };

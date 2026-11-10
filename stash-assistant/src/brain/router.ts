@@ -12,7 +12,8 @@ import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
 import { YES_NO_KINDS, applyAnswer, skipQuestion } from '../engine/answers';
 import { nextQuestion } from '../engine/questions';
 import { floorToPound, formatExact, formatMoney, withCurrency } from '../money';
-import { toIsoDay } from '../clock';
+import { toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { buildChatContext, recomputePlan, refresh } from './context';
 import { afterNewTxns } from './events';
@@ -628,7 +629,7 @@ async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; categor
   const label = intent.label?.trim() || undefined;
   const txn: Txn = {
     id: `cash_${c.now.getTime().toString(36)}_${state.txns.length}`,
-    date: toIsoDay(c.now),
+    date: toLocalIsoDay(c.now, timeZoneFor(state.profile)),
     amount: -Math.abs(intent.amount),
     description: (label ?? 'cash spend').toUpperCase(),
     type: 'cash_manual',

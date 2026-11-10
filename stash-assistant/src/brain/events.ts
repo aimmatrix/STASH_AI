@@ -5,7 +5,8 @@ import * as copy from '../copy/messages';
 import { newThingLead } from '../copy/afford';
 import { tomorrowDaily } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
-import { isQuietHours, toIsoDay } from '../clock';
+import { isQuietHours, toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { recomputePlan, refresh, releaseStaleQuestion } from './context';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
@@ -23,8 +24,9 @@ export async function afterNewTxns(
   const { store, clock } = deps;
   const state = store.require(userId);
   const now = clock.now();
-  const today = toIsoDay(now);
-  const quiet = isQuietHours(now);
+  const tz = timeZoneFor(state.profile);
+  const today = toLocalIsoDay(now, tz);
+  const quiet = isQuietHours(now, tz);
   const sent: OutboundMessage[] = [];
   const send = async (kind: OutboundKind, text: string) => {
     const m = await deps.send(userId, kind, text);

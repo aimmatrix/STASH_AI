@@ -2,12 +2,13 @@
 // it injects transactions, moves the clock or sends a text as the user, and the normal
 // engine, brain and scheduler produce whatever follows. Nothing here writes Stash's
 // words. When a scenario does not apply it throws one plain sentence for the panel.
-import type { Deps, IsoDay, Obligation, Pence, Persona, QuestionKind, ScenarioId, Snapshot, Txn, UserState } from '../types';
+import type { Deps, IsoDay, TimeZone, Obligation, Pence, Persona, QuestionKind, ScenarioId, Snapshot, Txn, UserState } from '../types';
 import { refresh } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
 import { onboardUser } from '../brain/onboard';
 import { handleInbound } from '../brain/router';
-import { addDays, diffDays, isQuietHours, londonAt, londonMinutes, toIsoDay, weekEndOf } from '../clock';
+import { addDays, diffDays, isQuietHours, localAt, localMinutes, toLocalIsoDay, weekEndOf } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { slugKey } from '../engine/normalise';
 import { occurrencesBetween } from '../engine/week';
 import { getPersona } from '../fixtures/personas';
@@ -23,28 +24,28 @@ const NO_FEED = { everyday: false } as const;
 // Small helpers
 // ---------------------------------------------------------------------------
 
-function load(deps: Deps, userId: string): { state: UserState; persona: Persona } {
+function load(deps: Deps, userId: string): { state: UserState; persona: Persona; tz: TimeZone } {
   const state = deps.store.get(userId);
   if (!state) throw new Error('We could not find that user.');
   const persona = getPersona(state.profile.personaId);
   if (!persona) throw new Error('That demo bank is not available any more.');
-  return { state, persona };
+  return { state, persona, tz: timeZoneFor(state.profile) };
 }
 
 /** Fresh numbers for the user right now (also saves the refreshed analysis). */
-function look(deps: Deps, userId: string): { state: UserState; persona: Persona; snap: Snapshot; now: Date } {
-  const { state, persona } = load(deps, userId);
+function look(deps: Deps, userId: string): { state: UserState; persona: Persona; snap: Snapshot; now: Date; tz: TimeZone } {
+  const { state, persona, tz } = load(deps, userId);
   const now = deps.clock.now();
   const snap = refresh(state, now);
   deps.store.put(state);
-  return { state, persona, snap, now };
+  return { state, persona, snap, now, tz };
 }
 
-/** The next time the London clock shows hhmm: later today, or else tomorrow. */
-function nextAt(now: Date, hhmm: string): Date {
-  const today = toIsoDay(now);
-  const t = londonAt(today, hhmm);
-  return t.getTime() > now.getTime() ? t : londonAt(addDays(today, 1), hhmm);
+/** The next time the user's own clock shows hhmm: later today, or else tomorrow. */
+function nextAt(now: Date, hhmm: string, tz: TimeZone): Date {
+  const today = toLocalIsoDay(now, tz);
+  const t = localAt(today, hhmm, tz);
+  return t.getTime() > now.getTime() ? t : localAt(addDays(today, 1), hhmm, tz);
 }
 
 /** A varied but repeatable pick from the persona's everyday spends. */
@@ -54,9 +55,10 @@ function everydayPick(persona: Persona, today: IsoDay, n: number): Everyday {
 }
 
 function spendTxn(state: UserState, persona: Persona, now: Date, n: number, item: Everyday, amount: Pence): Txn {
+  const tz = timeZoneFor(state.profile);
   return {
     id: `${persona.id}-sim-${now.getTime().toString(36)}-${state.txns.length + n}`,
-    date: toIsoDay(now),
+    date: toLocalIsoDay(now, tz),
     amount: -Math.abs(amount),
     description: item.description,
     type: item.description === 'CASH WITHDRAWAL' ? 'atm' : 'card',
@@ -124,13 +126,13 @@ async function runScenarioInner(deps: Deps, userId: string, id: ScenarioId): Pro
     case 'go_over_today': return goOverToday(deps, userId);
     case 'blow_the_week': return blowTheWeek(deps, userId);
     case 'end_of_day': {
-      load(deps, userId);
-      await advanceTo(deps, nextAt(deps.clock.now(), '20:30'));
+      const { tz } = load(deps, userId);
+      await advanceTo(deps, nextAt(deps.clock.now(), '20:30', tz));
       return;
     }
     case 'morning': {
-      load(deps, userId);
-      await advanceTo(deps, londonAt(addDays(toIsoDay(deps.clock.now()), 1), '08:30'));
+      const { tz } = load(deps, userId);
+      await advanceTo(deps, localAt(addDays(toLocalIsoDay(deps.clock.now(), tz), 1), '08:30', tz));
       return;
     }
     case 'daily_on': load(deps, userId); return say(deps, userId, 'daily on');
@@ -138,8 +140,8 @@ async function runScenarioInner(deps: Deps, userId: string, id: ScenarioId): Pro
     case 'under_budget_week': return weekOfSpending(deps, userId, 0.4);
     case 'over_budget_week': return weekOfSpending(deps, userId, 1.5);
     case 'end_of_week': {
-      load(deps, userId);
-      await advanceTo(deps, nextSundayReview(deps.clock.now()));
+      const { tz } = load(deps, userId);
+      await advanceTo(deps, nextSundayReview(deps.clock.now(), tz));
       return;
     }
     case 'payday': return payday(deps, userId);
@@ -159,9 +161,10 @@ async function runScenarioInner(deps: Deps, userId: string, id: ScenarioId): Pro
 }
 
 /** This week's Sunday 18:00, or next week's when that has already passed. */
-function nextSundayReview(now: Date): Date {
-  const at = londonAt(weekEndOf(toIsoDay(now)), '18:00');
-  return at.getTime() > now.getTime() ? at : londonAt(addDays(weekEndOf(toIsoDay(now)), 7), '18:00');
+function nextSundayReview(now: Date, tz: TimeZone): Date {
+  const sunday = weekEndOf(toLocalIsoDay(now, tz));
+  const at = localAt(sunday, '18:00', tz);
+  return at.getTime() > now.getTime() ? at : localAt(addDays(sunday, 7), '18:00', tz);
 }
 
 // --- Fresh start and answers ------------------------------------------------
@@ -195,9 +198,9 @@ async function answerForMe(deps: Deps, userId: string): Promise<void> {
 // --- Days and weeks ---------------------------------------------------------
 
 async function normalDay(deps: Deps, userId: string): Promise<void> {
-  load(deps, userId);
+  const { tz } = load(deps, userId);
   const start = deps.clock.now();
-  if (isQuietHours(start) || londonMinutes(start) < 9 * 60) await advanceTo(deps, nextAt(start, '09:00'), NO_FEED);
+  if (isQuietHours(start, tz) || localMinutes(start, tz) < 9 * 60) await advanceTo(deps, nextAt(start, '09:00', tz), NO_FEED);
 
   const { state, persona, snap, now } = look(deps, userId);
   const remaining = snap.day.allowanceToday - snap.day.spentToday;
@@ -217,7 +220,7 @@ async function normalDay(deps: Deps, userId: string): Promise<void> {
   });
 
   // Spread them over the rest of the day, then let it run to 20:30.
-  const end = londonAt(snap.today, '20:30');
+  const end = localAt(snap.today, '20:30', tz);
   const window = end.getTime() - now.getTime();
   for (let i = 0; i < count; i++) {
     if (window > 10 * 60_000) await advanceTo(deps, new Date(now.getTime() + Math.floor((window * (i + 1)) / (count + 1))), NO_FEED);
@@ -244,14 +247,14 @@ async function blowTheWeek(deps: Deps, userId: string): Promise<void> {
 
 /** Light (40%) or heavy (150%, ending over the week) spending each day up to Saturday, then Sunday 18:00 and the review. */
 async function weekOfSpending(deps: Deps, userId: string, share: number): Promise<void> {
-  load(deps, userId);
-  const review = nextSundayReview(deps.clock.now());
-  const reviewDay = toIsoDay(review);
+  const { tz } = load(deps, userId);
+  const review = nextSundayReview(deps.clock.now(), tz);
+  const reviewDay = toLocalIsoDay(review, tz);
   const first = deps.clock.now();
-  const today = toIsoDay(first);
+  const today = toLocalIsoDay(first, tz);
   for (let day = today; day < reviewDay; day = addDays(day, 1)) {
-    if (day === today && londonMinutes(first) >= 18 * 60) continue;
-    const noon = londonAt(day, '12:00');
+    if (day === today && localMinutes(first, tz) >= 18 * 60) continue;
+    const noon = localAt(day, '12:00', tz);
     if (noon.getTime() > deps.clock.now().getTime()) await advanceTo(deps, noon, NO_FEED);
 
     const { state, persona, snap, now } = look(deps, userId);
@@ -279,14 +282,14 @@ function latestTxn(state: UserState, ids: string[]): Txn | undefined {
 }
 
 async function payday(deps: Deps, userId: string): Promise<void> {
-  const { snap, state } = look(deps, userId);
+  const { snap, state, tz } = look(deps, userId);
   const stream = snap.analysis.incomes
     .filter((s) => s.counted)
     .sort((a, b) => b.weeklyEstimate - a.weeklyEstimate || a.key.localeCompare(b.key))[0];
   if (!stream?.nextExpected) {
     throw new Error(`I don't know when ${state.profile.name}'s next pay is due, so there is nothing to land.`);
   }
-  const at = londonAt(stream.nextExpected, '13:05');
+  const at = localAt(stream.nextExpected, '13:05', tz);
   if (at.getTime() <= deps.clock.now().getTime()) {
     throw new Error('That pay is due today or already past, so the clock cannot jump to it. Try +1 day.');
   }
@@ -294,7 +297,7 @@ async function payday(deps: Deps, userId: string): Promise<void> {
 }
 
 async function payLower(deps: Deps, userId: string): Promise<void> {
-  const { state, persona, snap, now } = look(deps, userId);
+  const { state, persona, snap, now, tz } = look(deps, userId);
   const stream = snap.analysis.incomes
     .filter((s) => s.counted && (s.pattern === 'variable' || s.pattern === 'irregular'))
     .sort((a, b) => b.weeklyEstimate - a.weeklyEstimate || a.key.localeCompare(b.key))[0];
@@ -302,7 +305,7 @@ async function payLower(deps: Deps, userId: string): Promise<void> {
   if (!stream || !last) throw new Error(`${persona.name}'s pay doesn't vary. Try Priya or Jay.`);
   const credit: Txn = {
     id: `${persona.id}-sim-${now.getTime().toString(36)}-${state.txns.length}`,
-    date: toIsoDay(now),
+    date: toLocalIsoDay(now, tz),
     amount: Math.round(stream.typicalAmount * 0.6),
     description: last.description,
     type: last.type,
@@ -312,7 +315,7 @@ async function payLower(deps: Deps, userId: string): Promise<void> {
 }
 
 async function billComingUp(deps: Deps, userId: string): Promise<void> {
-  const { snap } = look(deps, userId);
+  const { snap, tz } = look(deps, userId);
   const now = deps.clock.now();
   const bills = snap.analysis.obligations
     .filter((o) => o.counted && o.nextDue)
@@ -320,18 +323,18 @@ async function billComingUp(deps: Deps, userId: string): Promise<void> {
   const biggest = bills[0];
   if (!biggest) throw new Error('There is no bill with a known due date yet.');
   // The first due date whose heads-up (18:00, two days before) is still ahead.
-  const from = toIsoDay(now);
+  const from = toLocalIsoDay(now, tz);
   const due = occurrencesBetween(biggest, from, addDays(from, 400))
-    .find((d) => londonAt(addDays(d, -2), '18:00').getTime() > now.getTime());
+    .find((d) => localAt(addDays(d, -2), '18:00', tz).getTime() > now.getTime());
   if (!due) throw new Error('There is no bill with a known due date yet.');
-  await advanceTo(deps, londonAt(addDays(due, -2), '18:00'));
+  await advanceTo(deps, localAt(addDays(due, -2), '18:00', tz));
 }
 
 /** Descriptions the merchant table reads as a subscription, used when the user has never paid that one. */
 const NEW_SUBSCRIPTIONS = ['DUOLINGO PLUS', 'AMAZON PRIME', 'NOW TV', 'PLAYSTATION PLUS', 'AUDIBLE UK', 'DISNEY PLUS', 'NETFLIX.COM', 'SPOTIFY'];
 
 async function newSubscription(deps: Deps, userId: string): Promise<void> {
-  const { state, persona, now } = look(deps, userId);
+  const { state, persona, now, tz } = look(deps, userId);
   const paid = new Set(state.txns.map((t) => lookupMerchant(t.description)?.key).filter((k): k is string => Boolean(k)));
   const known = new Set(MERCHANTS.filter((m) => m.info.kind === 'subscription').map((m) => m.info.key));
   const description = NEW_SUBSCRIPTIONS.find((d) => {
@@ -339,7 +342,7 @@ async function newSubscription(deps: Deps, userId: string): Promise<void> {
     return info !== undefined && known.has(info.key) && !paid.has(info.key);
   });
   if (!description) throw new Error('You already pay for every subscription I know how to add.');
-  const today = toIsoDay(now);
+  const today = toLocalIsoDay(now, tz);
   const charge = (date: IsoDay, n: number): Txn => ({
     id: `${persona.id}-sim-${now.getTime().toString(36)}-${state.txns.length + n}`,
     date, amount: -999, description, type: 'card',
@@ -348,7 +351,7 @@ async function newSubscription(deps: Deps, userId: string): Promise<void> {
 }
 
 async function priceRise(deps: Deps, userId: string): Promise<void> {
-  const { state, persona, snap, now } = look(deps, userId);
+  const { state, persona, snap, now, tz } = look(deps, userId);
   const ruled = new Set(state.rules.map((r) => slugKey(r.key)));
   const asked = new Set(state.questions.filter((q) => q.kind === 'amount_changed').map((q) => slugKey(q.subjectId)));
   const sub: Obligation | undefined = snap.analysis.obligations
@@ -358,7 +361,7 @@ async function priceRise(deps: Deps, userId: string): Promise<void> {
   if (!sub || !last) throw new Error('There is no subscription to put the price up on yet.');
   const raised: Txn = {
     id: `${persona.id}-sim-${now.getTime().toString(36)}-${state.txns.length}`,
-    date: toIsoDay(now),
+    date: toLocalIsoDay(now, tz),
     amount: -Math.round(sub.amount * 1.2),
     description: last.description,
     type: last.type,
@@ -368,9 +371,9 @@ async function priceRise(deps: Deps, userId: string): Promise<void> {
 }
 
 async function mysteryMoney(deps: Deps, userId: string): Promise<void> {
-  const { state, persona, now } = look(deps, userId);
+  const { state, persona, now, tz } = look(deps, userId);
   await inject(deps, userId, [{
     id: `${persona.id}-sim-${now.getTime().toString(36)}-${state.txns.length}`,
-    date: toIsoDay(now), amount: 7500, description: 'A PATEL', counterparty: 'A PATEL', type: 'faster_payment',
+    date: toLocalIsoDay(now, tz), amount: 7500, description: 'A PATEL', counterparty: 'A PATEL', type: 'faster_payment',
   }]);
 }

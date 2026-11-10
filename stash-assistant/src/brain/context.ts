@@ -6,12 +6,14 @@ import { analyse, obligationTxnIds, usualWeekOf } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { weeksUntil } from '../engine/goals';
-import { toIsoDay, weekStartOf } from '../clock';
+import { toLocalIsoDay, weekStartOf } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { floorToPound, formatExact, formatMoney } from '../money';
 import { memoryLines } from './memory';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
-  const today = toIsoDay(now);
+  const tz = timeZoneFor(state.profile);
+  const today = toLocalIsoDay(now, tz);
   const analysis = analyse({ txns: state.txns, asOf: today, rules: state.rules, prior: state.questions });
   state.analysis = analysis;
   state.questions = analysis.questions;
@@ -25,7 +27,7 @@ function build(state: UserState, now: Date, replan: boolean): Snapshot {
       goals: state.goals,
       today,
       // planWeek only prorates when the join day falls inside this week after Monday.
-      joinedOn: toIsoDay(new Date(state.profile.joinedAt)),
+      joinedOn: toLocalIsoDay(new Date(state.profile.joinedAt), tz),
       usualWeek,
     });
     state.plan = plan;
@@ -49,7 +51,7 @@ export function refresh(state: UserState, now: Date): Snapshot {
  * user sees as "your week").
  */
 export function recomputePlan(state: UserState, now: Date): { before: Pence; after: Pence; snapshot: Snapshot } {
-  const sameWeek = state.plan && state.plan.weekStart === weekStartOf(toIsoDay(now));
+  const sameWeek = state.plan && state.plan.weekStart === weekStartOf(toLocalIsoDay(now, timeZoneFor(state.profile)));
   const before = sameWeek && state.plan ? state.plan.available : build(state, now, false).plan.available;
   const snapshot = build(state, now, true);
   return { before, after: snapshot.plan.available, snapshot };

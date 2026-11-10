@@ -3,7 +3,8 @@
 import type { Channel, Deps, Profile } from '../types';
 import * as copy from '../copy/messages';
 import { nextQuestion } from '../engine/questions';
-import { toIsoDay } from '../clock';
+import { toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { getPersona } from '../fixtures/personas';
 import { newUserState, normaliseEmail, normalisePhone } from '../store/store';
 import { refresh } from './context';
@@ -62,7 +63,7 @@ export async function onboardUser(
   const { store, clock } = deps;
   const now = clock.now();
   const nowIso = now.toISOString();
-  const today = toIsoDay(now);
+  const today = toLocalIsoDay(now, timeZoneFor({ phone }));
   const userId = userIdForPhone(phone);
 
   // Signing up again with the same number starts fresh.

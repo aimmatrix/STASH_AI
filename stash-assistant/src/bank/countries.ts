@@ -1,7 +1,7 @@
 // Which country someone banks in, and so which provider links their bank and
 // which currency Stash talks in. The phone number decides by default; the user
 // can correct it in the chat ("Banking in Nigeria instead? Reply 2").
-import type { BankProviderId, CountryCode, CurrencyCode } from '../types';
+import type { BankProviderId, CountryCode, CurrencyCode, Profile, TimeZone } from '../types';
 
 export interface CountryInfo {
   code: CountryCode;
@@ -11,6 +11,8 @@ export interface CountryInfo {
   banks: string;
   currency: CurrencyCode;
   dial: string;
+  /** Where its people live on the clock: quiet hours, "today" and every scheduled time. */
+  tz: TimeZone;
   /** The provider used unless BANK_PROVIDER_<CODE> overrides it (e.g. BANK_PROVIDER_GB=plaid). */
   defaultProvider: BankProviderId;
   /** The number the user replies to pick it. */
@@ -18,8 +20,8 @@ export interface CountryInfo {
 }
 
 export const COUNTRIES: Record<CountryCode, CountryInfo> = {
-  GB: { code: 'GB', name: 'the UK', banks: 'UK banks', currency: 'GBP', dial: '44', defaultProvider: 'truelayer', replyKey: '1' },
-  NG: { code: 'NG', name: 'Nigeria', banks: 'Nigerian banks', currency: 'NGN', dial: '234', defaultProvider: 'mono', replyKey: '2' },
+  GB: { code: 'GB', name: 'the UK', banks: 'UK banks', currency: 'GBP', dial: '44', tz: 'Europe/London', defaultProvider: 'truelayer', replyKey: '1' },
+  NG: { code: 'NG', name: 'Nigeria', banks: 'Nigerian banks', currency: 'NGN', dial: '234', tz: 'Africa/Lagos', defaultProvider: 'mono', replyKey: '2' },
 };
 
 export const COUNTRY_LIST: CountryInfo[] = [COUNTRIES.GB, COUNTRIES.NG];
@@ -28,6 +30,24 @@ export const COUNTRY_LIST: CountryInfo[] = [COUNTRIES.GB, COUNTRIES.NG];
 export function countryFromPhone(phone: string): CountryCode | undefined {
   const digits = phone.replace(/\D/g, '');
   return COUNTRY_LIST.find((c) => digits.startsWith(c.dial))?.code;
+}
+
+/**
+ * The one place that decides a user's time zone. What the profile knows, strongest first:
+ * the country they bank in, the currency (a linked or chosen account), the phone prefix, a
+ * zone already stored. Anything unclear is London.
+ */
+export function timeZoneFor(p: Pick<Profile, 'phone'> & Partial<Pick<Profile, 'country' | 'currency' | 'tz'>>): TimeZone {
+  const country = p.country
+    ?? COUNTRY_LIST.find((c) => c.currency === p.currency)?.code
+    ?? countryFromPhone(p.phone ?? '');
+  if (country) return COUNTRIES[country].tz;
+  return COUNTRY_LIST.find((c) => c.tz === p.tz)?.tz ?? 'Europe/London';
+}
+
+/** Re-derives profile.tz from what the profile now knows (call after the country or currency changes). */
+export function syncTimeZone(profile: Profile): void {
+  profile.tz = timeZoneFor(profile);
 }
 
 const WORDS: Record<CountryCode, RegExp> = {

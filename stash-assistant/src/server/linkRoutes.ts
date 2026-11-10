@@ -9,6 +9,7 @@ import type { Deps, UserState } from '../types';
 import type { Providers } from '../bank';
 import { demoChoices, providerForCountry } from '../bank';
 import { LinkError } from '../bank/types';
+import { timeZoneFor } from '../bank/countries';
 import { completeLink, failLink, findByLinkToken, findByPayToken } from '../brain/linking';
 import { markPaid } from '../brain/trial';
 import { channelOf } from '../transport';
@@ -94,7 +95,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
     const provider = query.persona ? providers.demo : providers[ob.provider ?? 'demo'];
     try {
-      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: ob.linkMeta });
+      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: ob.linkMeta, tz: timeZoneFor(state.profile) });
       background(completeLink(deps, state, linked, provider.id === 'demo' ? { personaId: query.persona } : {}));
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>`);
     } catch (err) {

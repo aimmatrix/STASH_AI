@@ -187,6 +187,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   };
   const clockState = () => {
     const now = clock.now();
+    // LONDON values, for the panel header only (the field names are fixed by the panel and its tests).
+    // Each user's own zone drives what Stash actually sends; see timeZoneFor.
     return { now: now.toISOString(), today: toIsoDay(now), quiet: isQuietHours(now) };
   };
 

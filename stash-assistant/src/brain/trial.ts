@@ -6,7 +6,8 @@
 // Demo-persona users have no trialEndsAt and never see any of this.
 import type { Deps, Profile, UserState } from '../types';
 import * as lc from '../copy/linking';
-import { addDays, toIsoDay } from '../clock';
+import { addDays, toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { normaliseText } from './rules';
 import { payUrl, type Say } from './linking';
 
@@ -15,8 +16,9 @@ export type TrialPhase = 'none' | 'trial' | 'last_day' | 'grace' | 'ended' | 'pa
 export function trialPhase(profile: Profile, now: Date): TrialPhase {
   if (!profile.trialEndsAt) return 'none';
   if (profile.paidAt) return 'paid';
-  const endDay = toIsoDay(new Date(profile.trialEndsAt));
-  const today = toIsoDay(now);
+  const tz = timeZoneFor(profile);
+  const endDay = toLocalIsoDay(new Date(profile.trialEndsAt), tz);
+  const today = toLocalIsoDay(now, tz);
   if (today < endDay) return 'trial';
   if (today === endDay) return 'last_day';
   if (today === addDays(endDay, 1)) return 'grace';
@@ -32,8 +34,9 @@ export function updatesStopped(profile: Profile, now: Date): boolean {
 export async function trialTick(deps: Deps, state: UserState, now: Date): Promise<void> {
   const { profile, flags } = state;
   if (!profile.trialEndsAt || profile.paidAt) return;
-  const endDay = toIsoDay(new Date(profile.trialEndsAt));
-  const today = toIsoDay(now);
+  const tz = timeZoneFor(profile);
+  const endDay = toLocalIsoDay(new Date(profile.trialEndsAt), tz);
+  const today = toLocalIsoDay(now, tz);
   const send = (text: string) => deps.send(profile.userId, 'trial', text);
   if (today === addDays(endDay, -1) && !flags.trialNoticeSent) {
     flags.trialNoticeSent = true;

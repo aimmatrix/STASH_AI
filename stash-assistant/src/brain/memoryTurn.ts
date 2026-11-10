@@ -3,7 +3,8 @@
 // was about it (forget, "what do you remember", or just telling Stash about a plan). Anything
 // else carries on to the normal routing, with the memory saved quietly.
 import type { IsoDay, Snapshot, UserState } from '../types';
-import { addDays, londonParts } from '../clock';
+import { addDays, localParts } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { normaliseText } from './rules';
 import * as copy from '../copy/memory';
 import { activeMemories, asksWhatIRemember, captureMemories, eventRoom, forgetRequest, type EventRoom, type MemoryItem } from './memory';
@@ -64,7 +65,7 @@ export function memoryTurn(
   if (!ev || !ev.day || !got.eventOnly || !mayAnswer) return null;
 
   const tomorrow = addDays(today, 1);
-  const lateForEve = ev.day === tomorrow && londonParts(o.now).hour >= EVE_HOUR;
+  const lateForEve = ev.day === tomorrow && localParts(o.now, timeZoneFor(state.profile)).hour >= EVE_HOUR;
   if (ev.day === today || lateForEve) {
     ev.nudgedAt = o.now.toISOString();
     const room = roomForDay(o.snap, ev.day);

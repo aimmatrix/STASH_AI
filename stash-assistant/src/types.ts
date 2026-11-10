@@ -1,6 +1,6 @@
 // THE contracts for the Stash Assistant prototype (PLAN.md section 5).
 // Only the orchestrator edits this file. Every other module imports from it.
-// All money is integer pence. Days are 'YYYY-MM-DD' in Europe/London.
+// All money is integer pence. Days are 'YYYY-MM-DD' in the user's own time zone (London for UK users).
 // Times (IsoTime) are UTC ISO strings, e.g. Date#toISOString().
 
 import type { MemoryItem } from './brain/memory';
@@ -8,6 +8,8 @@ import type { MemoryItem } from './brain/memory';
 export type Pence = number;     // minor units: pence for GBP, kobo for NGN
 export type CurrencyCode = 'GBP' | 'NGN';
 export type CountryCode = 'GB' | 'NG';
+/** The IANA zones a user can be in (UK: Europe/London, Nigeria: Africa/Lagos). */
+export type TimeZone = 'Europe/London' | 'Africa/Lagos';
 /** Who links a bank: real providers by country, or 'demo' (the test personas). */
 export type BankProviderId = 'truelayer' | 'mono' | 'plaid' | 'demo';
 export type IsoDay = string;   // 'YYYY-MM-DD'
@@ -174,7 +176,8 @@ export interface Profile {
   name: string;
   phone: string;            // E.164
   personaId: string;
-  tz: 'Europe/London';
+  /** The user's own time zone: set from country, currency or phone by timeZoneFor (bank/countries.ts). */
+  tz: TimeZone;
   dailyReminders: boolean;  // default false
   paused: boolean;          // STOP/PAUSE
   consentAt: IsoTime;

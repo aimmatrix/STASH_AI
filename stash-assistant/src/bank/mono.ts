@@ -8,7 +8,8 @@
 // - Mono sends no category (null) unless its paid enrichment API is called; the
 //   category library does that job instead.
 import type { Pence, Txn, TxnType } from '../types';
-import { toIsoDay } from '../clock';
+import { toLocalIsoDay } from '../clock';
+import { COUNTRIES } from './countries';
 import { fetchJson, LinkError, type BankProvider, type Fetch } from './types';
 
 export interface MonoConfig { secretKey: string; live: boolean }
@@ -61,7 +62,7 @@ export function mapMonoTxn(t: MonoTxn): Txn {
   } else if (!out && /\bSALARY\b|\bSAL\b|PAYROLL/.test(upper)) {
     type = 'bacs';
   }
-  return { id: `mono_${t.id ?? t._id}`, date: toIsoDay(new Date(t.date)), amount, description, type };
+  return { id: `mono_${t.id ?? t._id}`, date: toLocalIsoDay(new Date(t.date), COUNTRIES.NG.tz), amount, description, type };
 }
 
 export function createMono(
