@@ -106,6 +106,23 @@ export async function createPortalSession(cfg: StripeConfig, i: { customerId: st
   return s.url;
 }
 
+/**
+ * Which invoice a payment belongs to (task 5.2): GET /v1/invoice_payments?payment[type]=payment_intent&payment[payment_intent]=pi_...&limit=1, read
+ * `data[0].invoice`. Stripe's newer API versions (2025-03-31 "basil" on) no longer put the invoice on a charge or the payment on an invoice, so a
+ * refund can only be tied to the current invoice by asking. UNVERIFIED: the endpoint and its query shape are written from Stripe's documentation
+ * and have not been called live. Returns null when Stripe has no such payment; throws StripeError on a Stripe error or an answer that is not an id.
+ */
+export async function invoiceOfPayment(cfg: StripeConfig, paymentIntentId: string, f: Fetch = fetch): Promise<string | null> {
+  if (!/^[A-Za-z0-9_]{3,100}$/.test(paymentIntentId)) throw new StripeError('bad payment id');
+  const q = new URLSearchParams({ 'payment[type]': 'payment_intent', 'payment[payment_intent]': paymentIntentId, limit: '1' });
+  const s = await call<{ data?: { invoice?: unknown }[] }>(cfg, f, 'GET', `/invoice_payments?${q.toString()}`);
+  const first = Array.isArray(s.data) ? s.data[0] : undefined;
+  if (!first) return null;
+  const inv = typeof first.invoice === 'string' ? first.invoice : (first.invoice as { id?: unknown } | null | undefined)?.id;
+  if (typeof inv !== 'string' || !/^[A-Za-z0-9_]{3,100}$/.test(inv)) throw new StripeError('no invoice id');
+  return inv;
+}
+
 export const CHECKOUT_SESSION_ID = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
 
 /**

@@ -637,7 +637,11 @@ export interface Deps {
   /** Where links in messages point, e.g. http://localhost:4400 or the public tunnel. */
   baseUrl?: string;
   /** Stripe's billing portal for the CANCEL / BILLING texts (billing/portal.ts). Absent = no Stripe: those texts say so. */
-  billing?: { portalUrl(customerId: string): Promise<string> };
+  billing?: {
+    portalUrl(customerId: string): Promise<string>;
+    /** The invoice a payment intent paid, or null when Stripe has none (a refund of a charge that carries no invoice is placed with it). */
+    invoiceOfPayment(paymentIntentId: string): Promise<string | null>;
+  };
   /** Live bank data: the providers and the vault for their credentials. Absent = no sync (demo personas only). */
   bank?: { providers: import('./bank').Providers; vault: import('./bank/vault').Vault };
 }

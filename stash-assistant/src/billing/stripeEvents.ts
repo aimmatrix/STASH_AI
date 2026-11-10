@@ -22,7 +22,8 @@
 //  - A log line carries the event type (a plain word), a masked user id and a fixed outcome phrase. Never an id from Stripe, a token, an
 //    amount, an email, or Stripe's own text.
 import type { Deps, IsoTime, SubscriptionRecord, SubscriptionStatus, UserState } from '../types';
-import { maskUserId } from '../log';
+import { errorName, maskUserId } from '../log';
+import { stripeWhy } from '../server/stripe';
 import { findByPayToken } from '../brain/linking';
 import { markPaid } from '../brain/trial';
 import { stillThere } from '../brain/stop';
@@ -260,7 +261,7 @@ function onInvoice(deps: Deps, type: string, inv: Obj, created: number): { outco
   return { outcome: 'applied', state };
 }
 
-function onRefund(deps: Deps, charge: Obj): { outcome: Outcome; state?: UserState } {
+async function onRefund(deps: Deps, charge: Obj): Promise<{ outcome: Outcome; state?: UserState }> {
   const customerId = idOf(charge.customer);
   const state = customerId ? byCustomer(deps, customerId) : undefined;
   if (!state) return { outcome: 'unknown customer or subscription' };
@@ -270,15 +271,32 @@ function onRefund(deps: Deps, charge: Obj): { outcome: Outcome; state?: UserStat
   // A FULL refund only: Stripe's own `refunded` flag, or the whole amount handed back.
   const full = charge.refunded === true || (amount !== undefined && amount > 0 && refunded !== undefined && refunded >= amount);
   if (!full) return { outcome: 'partial refund', state };
-  // FAIL-SAFE (a payer): access ends only for a refund that is POSITIVELY the current payment: its charge or payment-intent id is one stored from
-  // the checkout / latest paid invoice, or (older API versions) its invoice is the current one. A refund of an older month's charge, or one that
-  // cannot be placed (newer API versions carry no invoice on a charge), leaves access as it is.
-  const invoice = idOf(charge.invoice);
+  // FAIL-SAFE (a payer): access ends only for a refund that is POSITIVELY the current payment. In order:
+  //  1. the charge names its invoice (older API versions): it must be the current one;
+  //  2. its charge or payment-intent id is one stored from the checkout / latest paid invoice;
+  //  3. otherwise (Stripe's newer API versions put no invoice on a charge) Stripe is asked which invoice that payment intent paid
+  //     (deps.billing.invoiceOfPayment, UNVERIFIED endpoint): the current invoice ends access, another one is an older month's charge.
+  // Anything that cannot be placed (no answer, a Stripe error, no payment intent, no current invoice known) leaves access as it is.
+  let invoice = idOf(charge.invoice);
   if (invoice && r.lastInvoiceId && invoice !== r.lastInvoiceId) return { outcome: 'refund of an older invoice', state };
   const mine = new Set(r.paymentIds ?? []);
   const byId = [idOf(charge.id), idOf(charge.payment_intent)].some((x) => x !== undefined && mine.has(x));
-  const byInvoice = invoice !== undefined && invoice === r.lastInvoiceId;
-  if (!byId && !byInvoice) return { outcome: 'refund not placed', state };
+  if (!invoice && !byId) {
+    const intent = idOf(charge.payment_intent);
+    if (!intent || !r.lastInvoiceId || !deps.billing) return { outcome: 'refund not placed', state };
+    let found: string | null = null;
+    try {
+      found = await deps.billing.invoiceOfPayment(intent);
+    } catch (err) {
+      deps.log?.(`stripe invoice lookup failed: ${errorName(err)}${stripeWhy(err)}`); // never Stripe's own words
+    }
+    // The lookup was slow: deleted (or replaced) meanwhile means nothing is saved, and the record may have moved on.
+    if (!stillThere(deps, state) || state.profile.subscription !== r) return { outcome: 'refund not placed' };
+    if (!found) return { outcome: 'refund not placed', state };
+    if (found !== r.lastInvoiceId) return { outcome: 'refund of an older invoice', state };
+    invoice = found;
+  }
+  if (!byId && invoice !== r.lastInvoiceId) return { outcome: 'refund not placed', state };
   if (r.refundedAt) return { outcome: 'applied', state };
   r.refundedAt = deps.clock.now().toISOString();
   r.refundedInvoice = invoice ?? r.lastInvoiceId;
@@ -302,7 +320,7 @@ export async function handleStripeEvent(deps: Deps, env: PriceEnv, event: Stripe
   if (type.startsWith('checkout.session.')) r = await applyCheckoutSession(deps, env, obj, created);
   else if (type.startsWith('customer.subscription.')) r = await onSubscription(deps, env, type, obj, created);
   else if (type.startsWith('invoice.')) r = onInvoice(deps, type, obj, created);
-  else r = onRefund(deps, obj);
+  else r = await onRefund(deps, obj);
   const who = r.state ? ` for ${maskUserId(r.state.profile.userId)}` : '';
   deps.log?.(`stripe ${safeType(type)}${who}: ${r.outcome}`);
   return r.outcome;

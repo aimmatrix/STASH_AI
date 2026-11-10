@@ -74,7 +74,7 @@ function tmpDir(): string {
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 /** A Stripe that answers only what these tests ask it, and remembers every call. */
-function fakeStripe(o: { portal?: 'ok' | 'down'; session?: () => Record<string, unknown> } = {}) {
+function fakeStripe(o: { portal?: 'ok' | 'down'; session?: () => Record<string, unknown>; invoiceOf?: Record<string, unknown>; invoicePayments?: 'down' } = {}) {
   const calls: { method: string; url: string; form: URLSearchParams }[] = [];
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -82,6 +82,12 @@ function fakeStripe(o: { portal?: 'ok' | 'down'; session?: () => Record<string, 
     if (url.endsWith('/billing_portal/sessions')) {
       if (o.portal === 'down') return new Response(JSON.stringify({ error: { message: 'secret detail about cus_leak and sk_test_leaky', code: 'api_error' } }), { status: 500 });
       return new Response(JSON.stringify({ id: 'bps_1', url: 'https://billing.stripe.com/p/session/test_portal_1' }), { status: 200 });
+    }
+    if (url.includes('/invoice_payments')) {
+      if (o.invoicePayments === 'down') return new Response(JSON.stringify({ error: { message: 'secret detail about cus_leak pi_leak', code: 'api_error' } }), { status: 500 });
+      const pi = new URL(url).searchParams.get('payment[payment_intent]') ?? '';
+      const invoice = o.invoiceOf?.[pi];
+      return new Response(JSON.stringify({ object: 'list', data: invoice === undefined ? [] : [{ invoice }] }), { status: 200 });
     }
     if (url.includes('/checkout/sessions/') && o.session) return new Response(JSON.stringify(o.session()), { status: 200 });
     return new Response(JSON.stringify({ error: { message: 'nope' } }), { status: 404 });
@@ -655,6 +661,108 @@ describe('2. charge.refunded', () => {
       await post(ev('charge.refunded', noInvoice({ id: 'ch_unknown' }), T0 + 300));
       expect(w.sub()?.refundedAt).toBeUndefined();
       expect(w.phase()).toBe('paid');
+    });
+  });
+
+  // Stripe's current API (2025-03-31 "basil" on): a subscription Checkout Session has payment_intent null; an invoice names its subscription under
+  // parent.subscription_details and carries no charge, payment_intent or payments in a webhook; a charge carries no invoice. A refund is tied to
+  // the current invoice by asking Stripe (invoice_payments), which these tests mock.
+  describe('on the current API shapes (no ids on the invoice, no invoice on the charge)', () => {
+    const basilSession = (w: World) => session(w, { payment_intent: null });
+    const basilInvoice = (over: Record<string, unknown> = {}) => invoice({ subscription: undefined, parent: { subscription_details: { subscription: 'sub_1' } }, ...over });
+    const basilCharge = (over: Record<string, unknown> = {}) => charge({ invoice: undefined, id: 'ch_1', payment_intent: 'pi_1', ...over });
+    const checkoutOnly = async (w: World) => {
+      const s = await server(w);
+      await s.post(ev('checkout.session.completed', basilSession(w), T0 + 10));
+      await s.post(ev('invoice.paid', basilInvoice({ id: 'in_1' }), T0 + 11));
+      return s;
+    };
+    const lookups = (w: World) => w.stripe.calls.filter((c) => c.url.includes('/invoice_payments'));
+
+    it('(a) a checkout-only payer with a full refund of the current payment: Stripe says it paid the current invoice, access ends now, one line', async () => {
+      const w = await world({ stripe: fakeStripe({ invoiceOf: { pi_1: 'in_1' } }) });
+      const { post } = await checkoutOnly(w);
+      expect(w.sub()?.paymentIds ?? []).toEqual([]); // nothing on the current API tells which charge is current
+      await w.tick('2026-11-09T10:00:00Z');
+      await post(ev('charge.refunded', basilCharge(), unix('2026-11-09T11:00:00Z')));
+      expect(lookups(w)).toHaveLength(1);
+      expect(lookups(w)[0].method).toBe('GET');
+      const q = new URL(lookups(w)[0].url).searchParams;
+      expect(q.get('payment[type]')).toBe('payment_intent');
+      expect(q.get('payment[payment_intent]')).toBe('pi_1');
+      expect(q.get('limit')).toBe('1');
+      expect(w.sub()?.refundedAt).toBeDefined();
+      w.at('2026-11-09T12:00:00Z');
+      expect(w.phase()).toBe('ended');
+      await w.tick('2026-11-09T18:00:00Z');
+      expect(w.containing('was refunded')).toHaveLength(1);
+      await post(ev('charge.refunded', basilCharge(), unix('2026-11-09T19:00:00Z'))); // Stripe sends a second event for the same refund
+      await w.tick('2026-11-10T09:00:00Z');
+      await w.tick('2026-11-10T18:00:00Z');
+      expect(w.containing('was refunded')).toHaveLength(1);
+    });
+
+    it('(b) a renewal paid on in_2: a full refund of the November payment (its payment intent is in_1\'s) leaves access; the renewal\'s own refund ends it', async () => {
+      const w = await world({ stripe: fakeStripe({ invoiceOf: { pi_1: 'in_1', pi_2: 'in_2' } }) });
+      const { post } = await checkoutOnly(w);
+      await post(ev('invoice.paid', basilInvoice({ id: 'in_2' }), unix('2026-12-09T09:00:00Z')));
+      await post(ev('charge.refunded', basilCharge(), unix('2026-12-10T09:00:00Z')));
+      expect(w.sub()?.refundedAt).toBeUndefined();
+      w.at('2026-12-10T10:00:00Z');
+      expect(w.phase()).toBe('paid');
+      expect(w.logs.join('\n')).toContain('refund of an older invoice');
+      await post(ev('charge.refunded', basilCharge({ id: 'ch_2', payment_intent: 'pi_2' }), unix('2026-12-10T11:00:00Z')));
+      expect(w.sub()?.refundedAt).toBeDefined();
+      expect(w.phase()).toBe('ended');
+    });
+
+    it('(c) Stripe answering 500 (or nothing, or something that is not an invoice id): access stays, and the log carries no Stripe text and no ids', async () => {
+      const w = await world({ stripe: fakeStripe({ invoicePayments: 'down' }) });
+      const { post } = await checkoutOnly(w);
+      await post(ev('charge.refunded', basilCharge(), unix('2026-11-09T11:00:00Z')));
+      expect(w.sub()?.refundedAt).toBeUndefined();
+      expect(w.phase()).toBe('paid');
+      const log = w.logs.join('\n');
+      expect(log).toContain('stripe invoice lookup failed: StripeError (code api_error, status 500): Stripe had a problem');
+      expect(log).toContain('refund not placed');
+      for (const leak of ['secret detail', 'cus_leak', 'pi_leak', 'pi_1', 'in_1', 'cus_1', 'ch_1']) expect(log, leak).not.toContain(leak);
+      const none = await world({ stripe: fakeStripe({ invoiceOf: {} }) });
+      const n = await checkoutOnly(none);
+      await n.post(ev('charge.refunded', basilCharge(), unix('2026-11-09T11:00:00Z')));
+      expect(none.sub()?.refundedAt).toBeUndefined();
+      const bad = await world({ stripe: fakeStripe({ invoiceOf: { pi_1: 'not an id!' } }) });
+      const b = await checkoutOnly(bad);
+      await b.post(ev('charge.refunded', basilCharge(), unix('2026-11-09T11:00:00Z')));
+      expect(bad.sub()?.refundedAt).toBeUndefined();
+      expect(bad.phase()).toBe('paid');
+    });
+
+    it('with no Stripe key (no way to ask) a refund that carries no invoice is not placed', async () => {
+      const w = await world({ stripe: fakeStripe({ invoiceOf: { pi_1: 'in_1' } }) });
+      const { post } = await checkoutOnly(w);
+      w.deps.billing = undefined;
+      await post(ev('charge.refunded', basilCharge(), unix('2026-11-09T11:00:00Z')));
+      expect(w.sub()?.refundedAt).toBeUndefined();
+    });
+
+    it('(d) DELETE while Stripe is being asked: nothing is saved, nothing is sent', async () => {
+      const g = gate();
+      const stripe = fakeStripe({ invoiceOf: { pi_1: 'in_1' } });
+      const slow = (async (input: RequestInfo | URL, init?: RequestInit) => { if (String(input).includes('/invoice_payments')) { g.hit(); await g.promise; } return stripe.f(input, init); }) as typeof fetch;
+      const w = await world({ stripe: { ...stripe, f: slow } });
+      const { post } = await checkoutOnly(w);
+      const sentAfter: string[] = [];
+      const res = post(ev('charge.refunded', basilCharge(), unix('2026-11-09T11:00:00Z')));
+      await until(() => g.hits() > 0);
+      await deleteEverything(w);
+      const real = w.deps.send;
+      w.deps.send = (async (...a: Parameters<typeof real>) => { sentAfter.push(a[1]); return real(...a); }) as typeof real;
+      expect(w.store.get(w.userId)).toBeUndefined();
+      g.open();
+      expect((await res).statusCode).toBe(200);
+      expect(w.store.get(w.userId)).toBeUndefined();
+      expect(w.store.list().some((u) => u.profile.userId === w.userId)).toBe(false);
+      expect(sentAfter).toEqual([]);
     });
   });
 

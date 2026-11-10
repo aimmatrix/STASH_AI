@@ -1,6 +1,6 @@
 // The Stripe customer portal for the CANCEL / BILLING texts (task 5.2). Built from the environment; nothing here reads a person's data.
 import type { Deps } from '../types';
-import { createPortalSession, stripeConfig, type Fetch } from '../server/stripe';
+import { createPortalSession, invoiceOfPayment, stripeConfig, type Fetch } from '../server/stripe';
 
 /**
  * Where the portal sends them back to: STRIPE_PORTAL_RETURN_URL when it is a plain http(s) address, otherwise Stash's own
@@ -17,5 +17,8 @@ export function createBilling(o: { env: Record<string, string | undefined>; base
   const cfg = stripeConfig(o.env);
   if (!cfg) return undefined;
   const returnUrl = portalReturnUrl(o.env, o.baseUrl);
-  return { portalUrl: (customerId) => createPortalSession(cfg, { customerId, returnUrl }, o.fetch) };
+  return {
+    portalUrl: (customerId) => createPortalSession(cfg, { customerId, returnUrl }, o.fetch),
+    invoiceOfPayment: (paymentIntentId) => invoiceOfPayment(cfg, paymentIntentId, o.fetch),
+  };
 }
