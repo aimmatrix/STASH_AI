@@ -60,10 +60,11 @@ export function memoryTurn(
   if (asksWhatIRemember(raw)) return copy.remembered(activeMemories(memories, today), today);
 
   // FAIL-SAFE (a user's sentence): while a flow is waiting for its answer ("What's it for?"), the text IS that answer, so nothing
-  // in it is saved as a plan or a fact ("party on saturday" names the goal; it is not a Saturday plan). A "did you mean" menu is
-  // not that (it only offers picks), so a new sentence is still read.
+  // in it is saved as a plan or a fact ("party on saturday" names the goal; it is not a Saturday plan). A call-off still applies
+  // ("not going out friday anymore" must stop the evening text even while a goal flow is open for days). A "did you mean" menu is
+  // not an answer (it only offers picks), so a new sentence is still read in full.
   const answeringAFlow = o.flowActive && state.flow?.type !== 'clarify';
-  const got: Captured = answeringAFlow ? { saved: [], cancelled: [], eventOnly: false } : captureMemories(memories, raw, today, o.now);
+  const got: Captured = captureMemories(memories, raw, today, o.now, { cancelOnly: answeringAFlow });
   if (o.flowActive) return null;
   const mayAnswer = !o.rulesSure || OVERRIDABLE.has(o.intent);
   if (got.cancelled.length > 0) return mayAnswer ? copy.eventOff() : null;

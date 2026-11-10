@@ -46,6 +46,8 @@ export const SAVE: [text: string, label: string, day: IsoDay][] = [
   ['I can\'t wait for the party on saturday', 'Party', '2026-11-14'],
   ['just got paid, going out friday', 'Night out', '2026-11-13'],
   ['leaving do on friday', 'Leaving do', '2026-11-13'],
+  ['Jo and I are going out saturday', 'Night out', '2026-11-14'],
+  ['drinks with Jo on thursday', 'Drinks', '2026-11-12'],
   ['got tickets for a gig on thursday', 'Gig', '2026-11-12'],
   // money in the sentence, both currencies
   ['going out tonight, got about £50 for it', 'Night out', MON],
@@ -90,6 +92,9 @@ export const NOT_PLANS: string[] = [
   'thinking about going to a gig on friday',
   'wanna go out friday',
   "they're going out friday",
+  "Jo's going out saturday",
+  'Sarah is having a party on friday',
+  'Tom and Ana are going out friday',
   'happy birthday to my mum today',
   'having pasta for dinner tonight',
   'i watched the game on friday',
@@ -193,6 +198,75 @@ describe('in the chat: no plan reply and no evening text', () => {
     expect((await say('going out friday'))[0].text).toBe("Nice, night out on Fri 🎉 I'll text you Thu evening with what you can spend on it.");
     const sent = await advanceTo(deps, londonAt('2026-11-12', '18:30'), { everyday: false });
     expect(sent.filter((m) => m.kind === 'event_eve')).toHaveLength(1);
+  });
+});
+
+describe('a call-off still works while a flow is open', () => {
+  const eveSent = async (deps: Deps) => (await advanceTo(deps, londonAt('2026-11-12', '18:30'), { everyday: false })).filter((m) => m.kind === 'event_eve');
+
+  it('goal flow at the name step', async () => {
+    const { deps, say, state } = await setup();
+    await say('going out friday');
+    await say('I want to save £500');
+    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'name' });
+    await say('not going out friday anymore');
+    expect(state.memories?.[0].status).toBe('cancelled');
+    expect(await eveSent(deps)).toEqual([]);
+  });
+
+  it('goal flow at the confirm step', async () => {
+    const { deps, say, state } = await setup();
+    await say('going out friday');
+    state.flow = { type: 'goal', awaiting: 'confirm', draft: { name: 'Holiday', target: 50000, targetDate: null }, at: deps.clock.now().toISOString() };
+    await say('not going out friday anymore');
+    expect(state.memories?.[0].status).toBe('cancelled');
+    expect(await eveSent(deps)).toEqual([]);
+  });
+
+  it('a leftover offer open', async () => {
+    const { deps, say, state } = await setup();
+    await say('going out friday');
+    state.flow = { type: 'leftover', amount: 5000, goalId: 'g1', at: deps.clock.now().toISOString() };
+    await say('not going out friday anymore');
+    expect(state.memories?.[0].status).toBe('cancelled');
+    expect(await eveSent(deps)).toEqual([]);
+  });
+
+  it('but a new plan said inside the flow is still not saved', async () => {
+    const { say, state } = await setup();
+    await say('I want to save £500');
+    await say('going out friday');
+    expect(state.memories ?? []).toEqual([]);
+  });
+});
+
+describe('"no X for me" takes off only the plan it names', () => {
+  it.each([
+    ['dinner with mum on friday', 'no starter for me at dinner friday', '2026-11-13', '2026-11-12'],
+    ['birthday party on saturday', "no drinks for me saturday, I'm driving", '2026-11-14', '2026-11-13'],
+    ['wedding on 21 Nov', 'no drinks for me on 21 Nov', '2026-11-21', '2026-11-20'],
+  ])('"%s" then "%s" leaves the plan and its evening text', async (plan, no, day, eveDay) => {
+    const { deps, say, state } = await setup();
+    await say(plan);
+    const out = await say(no);
+    expect(out.map((m) => m.text).join(' ')).not.toContain('taken it off');
+    expect(state.memories?.[0]).toMatchObject({ status: 'active', day });
+    const eve = (await advanceTo(deps, londonAt(eveDay, '18:30'), { everyday: false })).filter((m) => m.kind === 'event_eve');
+    expect(eve).toHaveLength(1);
+  });
+
+  it('"drinks on saturday" then "no drinks for me this weekend" still takes the drinks off', async () => {
+    const { say, state } = await setup();
+    await say('drinks on saturday');
+    expect((await say('no drinks for me this weekend'))[0].text).toBe("No worries, I've taken it off.");
+    expect(state.memories?.[0].status).toBe('cancelled');
+  });
+
+  it("someone else's \"not going\" does not take off the person's own plan", async () => {
+    const { say, state } = await setup();
+    await say('going out friday');
+    await say("Jo's not going out friday");
+    expect(state.memories?.[0].status).toBe('active');
   });
 });
 

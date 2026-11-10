@@ -184,6 +184,13 @@ const UNSURE_RE = /\b(?:maybe|perhaps|might|may (?:go|not|be|come|have)|probably
 const SOMEONE_ELSE_RE = /\b(?:he|she|they)(?:'s|'re|\s+(?:is|are))?\s+(?:going|having|off|heading|planning)\b/;
 const GREETING_RE = /\b(?:happy|merry) (?:birthday|b-?day|wedding|anniversary|christmas|xmas)\b|\b(?:congrats|congratulations)\b/;
 const FOOD_AT_HOME_RE = /\b(?:having|eating|eat|get|got|getting)\b[^.]{0,30}\bfor (?:dinner|lunch|brunch)\b/;
+/**
+ * A plan named as someone else's: "Jo's going out saturday", "Sarah is having a party on friday", "Tom and Ana are going out friday" (a capitalised
+ * name, or "X and Y", then 's / is / are going / having). "Jo and I are going out" and "drinks with Jo" are the person's own. Read on the text as
+ * typed. A name typed in lower case is not caught (an accepted limit). Said about someone else, it neither saves a plan nor calls one off.
+ */
+const NAMED_OTHER_RE = /\b(?!(?:It|That|This|There|Here|What|Who|We|You|Everything|Everyone|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Tonight|Tomorrow|Today)\b)[A-Z][a-z]+(?:\s+(?:and|&)\s+[A-Z][a-z]+)*(?:'s|\u2019s|\s+is|\s+are)\s+(?:not\s+|n'?t\s+)?(?:going|having|off|heading|planning)\b/;
+const OTHER_PRONOUN_RE = /\b(?:he|she|they)(?:'s|'re|\s+(?:is|are)|\s+(?:isn'?t|aren'?t))\s+(?:not\s+)?(?:going|having|off|heading|planning)\b/;
 const BOOKED_OUT_RE = /\b(?:table|reservation|restaurant|book(?:ed|ing)?)\b/;
 
 /** Is this clause the person GOING to the occasion (true), or past, negated, at home or doing it themselves (false)? */
@@ -196,7 +203,13 @@ function isGoingTo(ct: string): boolean {
   if (FOOD_AT_HOME_RE.test(ct) && !BOOKED_OUT_RE.test(ct)) return false;
   return true;
 }
-const CANCEL_RE = /\b(?:not going(?: out)?|no longer going|isn'?t happening|not happening|cancell?ed|called off|off now|staying in|not going anymore|can'?t go|won'?t go|bailing|skipping|no [a-z ]{1,25} for me)\b/;
+const CANCEL_RE = /\b(?:not going(?: out)?|no longer going|isn'?t happening|not happening|cancell?ed|called off|off now|staying in|not going anymore|can'?t go|won'?t go|bailing|skipping)\b/;
+/**
+ * "no drinks for me": takes off ONE plan, the one for the occasion it names (the words between "no" and "for me" must themselves name
+ * the occasion, and the saved plan must be that occasion). "no starter for me at dinner friday" names no occasion, and "no drinks for me, I'm
+ * driving" is not the birthday party. FAIL-SAFE: when unsure which plan, cancel nothing.
+ */
+const NO_FOR_ME_RE = /\bno ([a-z ]{1,25}) for me\b/;
 
 function occasionOf(t: string): string | null {
   for (const o of OCCASIONS) if (o.re.test(t)) return o.label;
@@ -256,7 +269,7 @@ function newId(now: Date, n: number): string {
  * Reads one inbound text and updates `memories` in place (dedupe by key; a re-mention refreshes
  * it). Returns what changed. Never throws.
  */
-export function captureMemories(memories: MemoryItem[], raw: string, today: IsoDay, now: Date): Captured {
+export function captureMemories(memories: MemoryItem[], raw: string, today: IsoDay, now: Date, o: { cancelOnly?: boolean } = {}): Captured {
   const result: Captured = { saved: [], cancelled: [], eventOnly: false };
   const t = normaliseText(String(raw ?? '')).slice(0, 400);
   if (!t) return result;
@@ -274,10 +287,17 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
   const question = /\?\s*$/.test(clause.trim()) || (clause === String(raw) && /\?\s*$/.test(String(raw).trim()))
     || /^(?:are|is|do|does|can|could|should|would|will|what|when|where|how|why)\b/.test(ct);
 
-  // Called off: 'not going out friday anymore', 'party's cancelled'.
-  if (occasion && CANCEL_RE.test(t)) {
+  // Someone else's plan ("Jo's going out saturday"): not the person's, so it neither saves nor takes one off.
+  const rawScope = clauseDay ? clause : String(raw);
+  if (occasion && (NAMED_OTHER_RE.test(rawScope) || OTHER_PRONOUN_RE.test(normaliseText(rawScope)))) return result;
+
+  // Called off: 'not going out friday anymore', 'party's cancelled', 'no drinks for me this weekend' (that one plan only).
+  const noForMe = occasion && !CANCEL_RE.test(t) ? t.match(NO_FOR_ME_RE) : null;
+  const sameOccasion = (label: string, named: string | null) => named !== null && (label === named || (label === 'Night out' && named === 'Drinks'));
+  if (occasion && (CANCEL_RE.test(t) || (noForMe && sameOccasion(occasion, occasionOf(noForMe[1]))))) {
     for (const m of memories) {
       if (m.kind !== 'event' || m.status !== 'active') continue;
+      if (noForMe && !sameOccasion(m.label, occasion)) continue;
       if (when && m.day !== when.day) continue;
       if (!when && m.label !== occasion && !(m.label === 'Night out' && occasion === 'Drinks')) continue;
       m.status = 'cancelled';
@@ -286,6 +306,9 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
     }
     return result;
   }
+
+  // With a flow open the text is that flow's answer: a call-off above still applies, nothing new is saved.
+  if (o.cancelOnly) return result;
 
   // 'what can I spend on my night out tomorrow?' is a question AND their plan.
   const ownSpendQuestion = /\b(?:how much (?:can|should) i|what can i spend|can i afford|what'?s safe|what have i got)\b/.test(t);
