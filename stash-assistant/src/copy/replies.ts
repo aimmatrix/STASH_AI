@@ -367,3 +367,32 @@ export function whichOne(i: { amount?: Pence; label?: string }): string {
   if (i.amount === undefined) return `I'm not sure which one you mean. Try "the ${exampleMoney('lunch')} was food" with its amount.`;
   return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Say it with the amount, like "the ${exact(i.amount)} was food".`;
 }
+
+// Task 4.2, rework round 1.
+
+/** "undo" when other things have happened since: nothing changes, the likely one is named and the person says it in full. */
+export function didYouMeanUndo(i: { what: string; say: string }): string {
+  return `Do you mean ${i.what}? Say "${i.say}".`;
+}
+/** "undo the £12 lunch" when no change like that is there to undo. */
+export function noSuchChange(): string {
+  return "I can't find that to undo, so I haven't changed anything.";
+}
+/** "that's wrong" for something that cannot be put right by one amount: undone, and the person is asked to say it in full. */
+export function thenTellMe(undone: string): string {
+  return `${undone} Tell me what it should be.`;
+}
+/** The reply to "What should it be?" was not an answer (or came too late): the item stays as it is now. */
+export function staysRemoved(i: { what: string }): string {
+  return `Okay, ${i.what} stays removed.`;
+}
+export function staysOutOfGoal(i: { amount: Pence; name: string }): string {
+  return `Okay, the ${exact(i.amount)} stays out of ${i.name}.`;
+}
+export function staysAt(i: { amount: Pence }): string {
+  return `Okay, it stays at ${exact(i.amount)}.`;
+}
+/** "the £12 was for food, not transport" and no £12 payment is in Transport: nothing is changed, and it is asked. */
+export function noneInCategory(i: { amount: Pence; category: string }): string {
+  return `I can't find a ${exact(i.amount)} payment under ${i.category}. Which one do you mean?`;
+}

@@ -433,7 +433,14 @@ export type FlowState =
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
   /** "Your bills come to more than I can see coming in. Is there money I'm missing? 1 Yes 2 No" asked once at sign-up when bills and goals come to more than the money Stash can see (PLAN.md 8.2). */
-  | { type: 'shortfall'; at: IsoTime };
+  | { type: 'shortfall'; at: IsoTime }
+  /**
+   * After "that's wrong" took a change back and asked "What should it be?" (task 4.2): the next bare amount re-applies to the same item
+   * (a spend is logged again, money goes into the goal again, a payment's amount is set again). `left` is the one line said when the
+   * reply is not an answer or comes too late: the item stays as it is now.
+   */
+  | { type: 'redo'; at: IsoTime; left: string;
+      item: { kind: 'spend'; label?: string; category?: Category } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence } };
 
 /**
  * One thing Stash changed because of the user's own message, kept so "undo" and "that's wrong" can put it back (task 4.2). Only
@@ -514,6 +521,12 @@ export interface UserState {
   guardLog: { at: IsoTime; reply: string; reason: string }[];
   /** What Stash last changed from their texts, oldest first (brain/router.ts: UNDO_KEEP of them, UNDO_WINDOW_MS old at most). Absent on older saves. */
   undo?: UndoRecord[];
+  /**
+   * How long the conversation was (messages in, messages out) at the end of the last turn that added to or used `undo`. "undo" and a bare
+   * correction act directly only while the conversation is exactly that long again (plus the message being read): the change is then the last
+   * thing that happened. Anything since (a text from them, a message from Stash of any kind) and Stash asks which one first.
+   */
+  undoTurn?: { inbox: number; outbox: number };
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */

@@ -781,6 +781,8 @@ export type TxnCorrection =
  */
 export type Correction =
   | { type: 'undo'; older: boolean }
+  /** "undo the £12 lunch", "undo the £20 in Holiday", "undo my answer": names the change, so it need not be the last thing that happened. */
+  | { type: 'undo_ref'; amount?: Pence; words: string[] }
   | { type: 'wrong'; fix?: TxnCorrection }
   | TxnCorrection;
 
@@ -799,6 +801,8 @@ const WRONG_RE = new RegExp(
 
 const AMT_SRC = `(?:[£₦$€]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?[km]?|\\d[\\d,]*(?:\\.\\d{1,2})?(?:\\s?(?:quid|pounds?|naira|gbp|ngn))?)`;
 const AMT = `(${AMT_SRC})`;
+const UNDO_REF_RE = new RegExp(`^(?:undo|delete|remove|scrap|take back)\\s+(?:the\\s+|my\\s+)?(?:${AMT}(?:\\s+(.+))?|(.+\\s+goal)|(answer))$`);
+const REF_STOP = new Set(['on', 'in', 'for', 'to', 'into', 'the', 'a', 'an', 'my', 'some', 'of']);
 const BE = "(?:that|it|this)(?:'?s|\\s+(?:is|was))?";
 
 const amountToken = (tok: string | undefined): Pence | undefined => (tok === undefined ? undefined : (parseBareAmount(tok) ?? undefined));
@@ -923,12 +927,23 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
   if (!t) return null;
   if (UNDO_OLDER_RE.test(t)) return { type: 'undo', older: true };
   if (UNDO_RE.test(t)) return { type: 'undo', older: false };
+  const ref = t.match(UNDO_REF_RE);
+  if (ref) {
+    const amount = amountToken(ref[1]);
+    const words = (ref[2] ?? ref[3] ?? ref[4] ?? '').split(/\s+/).filter((w) => w && !REF_STOP.has(w));
+    if (ref[1] !== undefined && amount === undefined) return null; // an amount we cannot read for certain: nothing is named
+    return { type: 'undo_ref', ...(amount !== undefined ? { amount } : {}), words };
+  }
   const wrong = /^(?:(?:no|nope|nah)\s+)?wrong$/.test(t) ? ([t, ''] as RegExpMatchArray) : t.match(WRONG_RE);
   if (wrong) {
     const rest = stripFiller((wrong[1] ?? '').trim());
-    const fix = rest ? bodyCorrection(rest, today) : null;
+    if (!rest) return { type: 'wrong' };
     // "no that's wrong, it was £15": the sentence says what it should be, so that is applied (and it is explicit by being said as a fix).
-    return { type: 'wrong', ...(fix ? { fix: { ...fix, explicit: true } } : {}) };
+    const fix = bodyCorrection(rest, today);
+    if (fix) return { type: 'wrong', fix: { ...fix, explicit: true } };
+    // "that's wrong, sorry" is just "that's wrong". But "that's wrong of him" / "it's wrong to spend so much" is a remark about something
+    // else, not an undo: it is not a correction at all (FAIL-SAFE: nothing is removed on a sentence that only starts like one).
+    return /^(?:sorry|my bad|i'?m sorry)$/.test(rest) ? { type: 'wrong' } : null;
   }
   return bodyCorrection(t, today);
 }

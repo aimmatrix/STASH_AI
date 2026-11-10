@@ -9,7 +9,8 @@ import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
 import { signUp } from './support/signUp';
-import { handleInbound, UNDO_WINDOW_MS } from '../src/brain/router';
+import { handleInbound, OPEN_QUESTION_MS, UNDO_WINDOW_MS } from '../src/brain/router';
+import { afterNewTxns } from '../src/brain/events';
 import { parseCorrection } from '../src/brain/rules';
 import { refresh } from '../src/brain/context';
 import { obligationTxnIds } from '../src/engine/analyse';
@@ -115,7 +116,7 @@ describe('undo and correct: reading the sentences', () => {
   // FAIL-SAFE: only a WHOLE sentence of this shape is a correction. Anything else is routed as it always was.
   it.each([
     'what can I spend today', 'I spent £12 on lunch', "it's my mum paying me back", 'undo the damage somehow later', 'that was a lovely lunch',
-    'wrong number', 'delete my account', 'remove all my data please now', 'that was a bill I paid yesterday for the flat', 'rent', 'yes', 'no', '2',
+    "that's wrong of him", "it's wrong to spend so much", "that's wrong because I never went", 'wrong number', 'delete my account', 'remove all my data please now', 'that was a bill I paid yesterday for the flat', 'rent', 'yes', 'no', '2',
     '£650 is my rent', '£12 was lunch', '£12 is rent', 'it was for gifts and stuff', 'make that goal bigger', 'it was food', 'that was yesterday I spent £12 on lunch', 'the £12 was for qwertyuiop', 'my mistake',
   ])('%s is not a correction', (s) => expect(parseCorrection(s, T)).toBeNull());
 });
@@ -385,11 +386,11 @@ describe('change an item', () => {
     expect(w.day().spentToday).toBe(1200);
   });
 
-  it('a leftover "did you mean" menu does not stop a correction working', async () => {
+  it('a leftover "did you mean" menu does not stop a correction that names its amount', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     await w.say('qwertyuiop asdfgh'); // not understood: Stash offers a menu (a clarify flow stays open)
-    expect(await w.one('make that £15')).toMatch(/^Changed lunch from £12 to £15\./);
+    expect(await w.one('the £12 should be £15')).toMatch(/^Changed lunch from £12 to £15\./);
   });
 
   it('a naira user is answered in naira', async () => {
@@ -590,11 +591,14 @@ describe('with a flow or a question open', () => {
     expect(w.state.flow?.type).toBe('goal');
   });
 
-  it('undo with a goal flow open takes back the spend and leaves the flow', async () => {
+  it('undo with a goal flow open names the spend (Stash spoke since); saying it in full takes it back and leaves the flow', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     await w.say('I want to save for a holiday');
-    expect(await w.one('undo')).toMatch(/^Removed: £12 on lunch/);
+    expect(await w.one('undo')).toBe('Do you mean the £12 on lunch? Say "undo the £12 on lunch".');
+    expect(w.cash()).toHaveLength(1);
+    expect(w.state.flow?.type).toBe('goal');
+    expect(await w.one('undo the £12 on lunch')).toMatch(/^Removed: £12 on lunch/);
     expect(w.state.flow?.type).toBe('goal');
   });
 
@@ -608,6 +612,252 @@ describe('with a flow or a question open', () => {
     expect(w.state.flow?.type).toBe('same_payment');
     await w.say('undo');
     expect(w.state.flow).toBeUndefined();
+    expect(w.cash()).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Rework round 1
+// ---------------------------------------------------------------------------
+
+const NAMES_LUNCH = 'Do you mean the £12 on lunch? Say "undo the £12 on lunch".';
+
+describe('"that\'s wrong" is only a correction on its own or with a fix', () => {
+  it.each(["that's wrong of him", "it's wrong to spend so much"])('"%s" is not a correction and the lunch stays', async (s) => {
+    expect(parseCorrection(s, TODAY)).toBeNull();
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say(s);
+    expect(w.cash().map((t) => t.amount)).toEqual([-1200]);
+  });
+
+  it('"that\'s wrong, sorry" is still "that\'s wrong"', () => {
+    expect(parseCorrection("that's wrong, sorry", TODAY)).toEqual({ type: 'wrong' });
+  });
+});
+
+describe('only the last thing that happened is undone or corrected without being named', () => {
+  /** The lunch is logged, then `between` happens; then `then` is said: the lunch must be unchanged and named. */
+  const sequence = async (between: (w: World) => Promise<void>, then: string, expectLine = NAMES_LUNCH) => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await between(w);
+    const after = JSON.stringify(w.cash());
+    const spent = w.day().spentToday;
+    const out = await w.say(then);
+    expect(out.map((m) => m.text)).toEqual([expectLine]);
+    expect(JSON.stringify(w.cash())).toBe(after);
+    expect(w.day().spentToday).toBe(spent);
+    return w;
+  };
+
+  it('a plan told to Stash in between', async () => { await sequence(async (w) => { await w.say("I'm going out for drinks on Friday"); }, 'undo'); });
+  it('a setting changed in between', async () => { await sequence(async (w) => { await w.say('daily off'); }, 'undo'); });
+  it('a skipped question in between', async () => { await sequence(async (w) => { await w.say('skip'); }, 'undo'); });
+  it('"that\'s wrong" three hours later after another question', async () => {
+    await sequence(async (w) => { w.clock.advanceMinutes(180); await w.say('what can I spend today?'); }, "that's wrong");
+  });
+  it('"make that £15" after a question about the week', async () => {
+    await sequence(async (w) => { await w.say('how is my week going?'); }, 'make that £15', 'Do you mean the £12 on lunch? Say it with the amount, like "the £12 was food".');
+  });
+  it('"that was rent" after a bank payment and the alert it brought', async () => {
+    const w = await sequence(async (w) => {
+      const before = w.state.outbox.length;
+      await afterNewTxns(w.deps, w.userId, [{ id: 'tl_rent', date: TODAY, amount: -65000, description: 'LANDLORD', type: 'faster_payment', account: 'acc1' }], { source: 'bank' });
+      expect(w.state.outbox.length, 'Stash said something about it').toBeGreaterThan(before);
+    }, 'that was rent', 'Do you mean the £12 on lunch? Say it with the amount, like "the £12 was food".');
+    expect(w.state.txns.find((t) => t.id === 'tl_rent')!.type).toBe('faster_payment');
+  });
+
+  it('a message from Stash of any kind counts (a proactive text)', async () => {
+    await sequence(async (w) => { await w.deps.send(w.userId, 'reply', 'Quick reminder.'); }, 'delete that');
+  });
+
+  it('naming it in full works however much has happened since', async () => {
+    const w = await sequence(async (w) => { await w.say('how is my week going?'); }, 'undo');
+    expect(await w.one('undo the £12 on lunch')).toMatch(/^Removed: £12 on lunch\./);
+    expect(w.cash()).toHaveLength(0);
+  });
+
+  it('"undo the £12 lunch" (without "on") names it too, and a different amount does not match', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say('how is my week going?');
+    expect(await w.one('undo the £13 lunch')).toBe("I can't find that to undo, so I haven't changed anything.");
+    expect(await w.one('undo the £12 lunch')).toMatch(/^Removed: £12 on lunch\./);
+  });
+
+  it('a correction that names its amount works after other things happened', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say('how is my week going?');
+    expect(await w.one('the £12 was rent, not spending')).toMatch(/^Done: the £12 on lunch is rent now/);
+  });
+
+  it('"delete my savings goal" is not an undo of anything: it is routed as it always was', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    const out = await w.say('delete my savings goal');
+    expect(out.map((m) => m.text).join(' ')).not.toMatch(/undo|Removed/);
+    expect(w.cash()).toHaveLength(1);
+  });
+
+  it('a goal top-up and an answer can be named too', async () => {
+    const w = await world({ keepQuestions: true });
+    await w.say('1'); // an answer
+    await w.say('I want to save £400 for a holiday');
+    for (let i = 0; i < 4 && w.state.flow; i++) await w.say(w.state.flow.type === 'goal' && w.state.flow.awaiting === 'date' ? 'skip' : '1');
+    await w.say('put £20 in holiday');
+    await w.say('how is my week going?');
+    expect(await w.one('undo')).toBe('Do you mean the £20 you put in Holiday? Say "undo the £20 in Holiday".');
+    expect(await w.one('undo the £20 in holiday')).toMatch(/^Took £20 back out of /);
+    expect(await w.one('undo my answer')).toMatch(/^Undone: your answer/);
+  });
+
+  it('"undo" right after an undo and "the one before" still go one at a time', async () => {
+    const w = await world();
+    await w.say('I spent £5 on coffee');
+    await w.say('I spent £12 on lunch');
+    await w.say('undo');
+    expect(await w.one('undo')).toMatch(/already undone/);
+    expect(await w.one('undo the one before')).toMatch(/^Removed: £5 on coffee\./);
+  });
+});
+
+describe('"not <category>" decides which payment', () => {
+  it('moves the taxi, never the book with the same amount', async () => {
+    const w = await world();
+    await w.say('I spent £12 on a taxi');
+    await w.say('I spent £12 on a book');
+    const book = w.cash()[1];
+    expect(w.state.analysis ? refresh(w.state, w.clock.now()).analysis.txns.find((t) => t.id === book.id)!.category : '').toBe('Shopping');
+    expect(await w.one('the £12 was for food, not transport')).toBe('Moved the £12 on a taxi from Transport to Food.');
+    const cats = refresh(w.state, w.clock.now()).analysis.txns.filter((t) => t.id.startsWith('cash_')).map((t) => `${t.description}:${t.category}`);
+    expect(cats).toEqual(['A TAXI:Food', 'A BOOK:Shopping'].map((x) => x.replace('A ', '')));
+  });
+
+  it('with none in that category nothing changes and it asks', async () => {
+    const w = await world();
+    await w.say('I spent £12 on a book');
+    expect(await w.one('the £12 was for food, not transport')).toBe("I can't find a £12 payment under Transport. Which one do you mean?");
+    expect(refresh(w.state, w.clock.now()).analysis.txns.find((t) => t.id.startsWith('cash_'))!.category).toBe('Shopping');
+  });
+
+  it('with several in that category the newest moves', async () => {
+    const w = await world();
+    await w.say('I spent £12 on a taxi');
+    await w.say('I spent £12 on a bus');
+    await w.one('the £12 was for food, not transport');
+    const cats = refresh(w.state, w.clock.now()).analysis.txns.filter((t) => t.id.startsWith('cash_')).map((t) => t.category);
+    expect(cats).toEqual(['Transport', 'Food']);
+  });
+});
+
+describe('the window is exact for corrections that name an amount', () => {
+  it('a day past the window: undo, "the £12 was rent" and "the £12 should be £15" are all refused', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    w.clock.advanceMinutes(UNDO_WINDOW_MS / 60_000 + 1);
+    expect(await w.one('undo')).toMatch(/nothing to undo/);
+    expect(await w.one('the £12 was rent, not spending')).toBe("I can't find a £12 payment from the last day, so I haven't changed anything.");
+    expect(await w.one('the £12 should be £15')).toBe("I can't find a £12 payment from the last day, so I haven't changed anything.");
+    expect(await w.one('the £12 was for food, not transport')).toMatch(/^I can't find a £12 payment/);
+    expect(w.cash().map((t) => t.amount)).toEqual([-1200]);
+    expect(w.day().spentToday).toBe(0); // (it is from yesterday's log, but still a spend on its day)
+  });
+
+  it('a minute inside the window they are applied', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    w.clock.advanceMinutes(UNDO_WINDOW_MS / 60_000 - 1);
+    expect(await w.one('the £12 should be £15')).toMatch(/^Changed lunch from £12 to £15\./);
+  });
+
+  it('a bank payment is touched only when its whole day is after the day the window starts', async () => {
+    const w = await world();
+    w.clock.set('2026-11-10T09:00:00Z'); // Tuesday: the window starts Monday 09:00
+    const monday = w.bankPayment(1200, '2026-11-09'); // may be up to 33 hours old: not touched
+    const today = w.bankPayment(1300, '2026-11-10');
+    expect(await w.one('the £12 was for food, not transport')).toMatch(/^I can't find a £12 payment/);
+    expect(await w.one('the £13 was a transfer to my savings')).toMatch(/^Done: the £13/);
+    expect(w.state.txns.find((x) => x.id === monday.id)).toEqual(monday);
+    expect(w.state.txns.find((x) => x.id === today.id)!.type).toBe('transfer_own');
+  });
+});
+
+describe('"that\'s wrong" then the amount', () => {
+  it('"£15" logs £15 on lunch again', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    const ask = await w.one("that's wrong");
+    expect(ask).toMatch(/What should it be\?$/);
+    expect(w.state.flow?.type).toBe('redo');
+    expect(await w.one('£15')).toMatch(/^Got it, £15 on lunch\./);
+    expect(w.cash().map((t) => t.amount)).toEqual([-1500]);
+    expect(w.state.flow).toBeUndefined();
+    // and the new log can be undone like any other
+    expect(await w.one('undo')).toMatch(/^Removed: £15 on lunch\./);
+  });
+
+  it('a goal top-up goes into the goal again', async () => {
+    const w = await world();
+    await w.say('I want to save £400 for a holiday');
+    for (let i = 0; i < 4 && w.state.flow; i++) await w.say(w.state.flow.type === 'goal' && w.state.flow.awaiting === 'date' ? 'skip' : '1');
+    await w.say('put £20 in holiday');
+    const saved = w.state.goals[0].saved;
+    expect(await w.one("that's wrong")).toMatch(/What should it be\?$/);
+    expect(w.state.goals[0].saved).toBe(saved - 2000);
+    expect(await w.one('£30')).toMatch(/Holiday/i);
+    expect(w.state.goals[0].saved).toBe(saved - 2000 + 3000);
+  });
+
+  it('a corrected amount is set again on the same payment', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say('make that £15');
+    expect(await w.one("that's wrong")).toMatch(/^Put the old amount back: £12 on lunch\..*What should it be\?$/);
+    expect(await w.one('£18')).toMatch(/^Changed lunch from £12 to £18\./);
+    expect(w.cash().map((t) => t.amount)).toEqual([-1800]);
+  });
+
+  it('anything that is not an answer leaves it removed, in one line', async () => {
+    for (const reply of ['thanks', 'no', 'it was rent', '1', 'blah blah']) {
+      const w = await world();
+      await w.say('I spent £12 on lunch');
+      await w.say("that's wrong");
+      expect(await w.one(reply), reply).toBe('Okay, the £12 on lunch stays removed.');
+      expect(w.cash()).toHaveLength(0);
+      expect(w.state.flow).toBeUndefined();
+    }
+  });
+
+  it('a request of its own is handled as usual and the item stays removed', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say("that's wrong");
+    expect(await w.one('what can I spend today?')).toMatch(/to spend today/);
+    expect(w.cash()).toHaveLength(0);
+    const w2 = await world();
+    await w2.say('I spent £12 on lunch');
+    await w2.say("that's wrong");
+    expect(await w2.one('I spent £15 on dinner')).toMatch(/^Got it, £15 on dinner\./);
+    expect(w2.cash().map((t) => t.amount)).toEqual([-1500]);
+  });
+
+  it('too late (after OPEN_QUESTION_MS) the amount is not taken, and the person is told', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say("that's wrong");
+    w.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
+    expect(await w.one('£15')).toBe('Okay, the £12 on lunch stays removed.');
+    expect(w.cash()).toHaveLength(0);
+  });
+
+  it('an over-the-cap amount is refused', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say("that's wrong");
+    expect(await w.one('£99999999999')).toMatch(/more than I can log/);
     expect(w.cash()).toHaveLength(0);
   });
 });

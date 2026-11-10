@@ -45,6 +45,8 @@ interface Ctx {
   sent: OutboundMessage[];
   /** Set while answering the "yes" of "yes, and also…", so the next question waits until the rest is handled. */
   holdNextQuestion?: boolean;
+  /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
+  stamp?: boolean;
 }
 
 /**
@@ -86,6 +88,7 @@ export async function handleInbound(
   try {
     await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
   } finally {
+    if (c.stamp) state.undoTurn = { inbox: state.inbox.length, outbox: state.outbox.length };
     deps.store.put(state);
   }
   return c.sent;
@@ -245,6 +248,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
   // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
   const correction = parseCorrection(raw, snap.today);
+  if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
 
   // 1b. "Yes, and I also spent 5 on coffee" to "Is that the £12 Pret from the bank?": the yes is answered, then the rest is handled as its own message.
@@ -656,6 +660,9 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return true;
     }
 
+    case 'redo':
+      return false; // read before any flow (redoFlow); never left open here
+
     case 'free_text_answer': {
       const q = state.questions.find((x) => x.id === flow.questionId);
       if (!q || q.status !== 'asked') { state.flow = undefined; return false; }
@@ -915,6 +922,7 @@ async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; categor
 function remember(c: Ctx, change: UndoChange): void {
   const list = c.state.undo ?? (c.state.undo = []);
   list.push({ at: nowIso(c), change });
+  c.stamp = true;
   if (list.length > UNDO_KEEP) list.splice(0, list.length - UNDO_KEEP);
 }
 
@@ -943,13 +951,34 @@ function recordLimit(c: Ctx, rec: UndoRecord): 'ok' | 'old' | 'review' {
   return review !== undefined && at < review ? 'review' : 'ok';
 }
 
-/** A payment the person may correct: money out, within the window, and not from a reviewed week. */
+/** When a cash log was made, read from its id (`cash_<time in base 36>_<n>`), or undefined when it cannot be read. */
+function loggedAt(t: Txn): number | undefined {
+  const m = t.id.match(/^cash_([0-9a-z]+)_\d+$/);
+  const ms = m ? parseInt(m[1], 36) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
+/**
+ * A payment the person may correct: money out, not from a reviewed week, and inside the window EXACTLY as undo has it
+ * (UNDO_WINDOW_MS): a cash log by the time it was logged. A bank payment has only its day, so it counts only when its whole day is
+ * after the day the window starts (FAIL-SAFE: a payment that may be older than the window is not touched).
+ */
 function correctable(c: Ctx, t: Txn): boolean {
   if (t.amount >= 0) return false;
-  const tz = timeZoneFor(c.state.profile);
-  if (t.date < toLocalIsoDay(new Date(c.now.getTime() - UNDO_WINDOW_MS), tz)) return false;
   const reviewed = lastReviewDay(c);
-  return reviewed === undefined || t.date > reviewed;
+  if (reviewed !== undefined && t.date <= reviewed) return false;
+  const at = isOwnEntry(t) ? loggedAt(t) : undefined;
+  if (at !== undefined) return c.now.getTime() - at <= UNDO_WINDOW_MS;
+  return t.date > toLocalIsoDay(new Date(c.now.getTime() - UNDO_WINDOW_MS), timeZoneFor(c.state.profile));
+}
+
+/**
+ * Is the newest change the LAST thing that happened? Nothing from them and nothing from Stash (of any kind) since the turn that made it
+ * (state.undoTurn), apart from the message being read now. Otherwise "that" is not certain: nothing changes and Stash asks which one.
+ */
+function isLastThing(c: Ctx): boolean {
+  const t = c.state.undoTurn;
+  return !!t && t.inbox === c.state.inbox.length - 1 && t.outbox === c.state.outbox.length;
 }
 
 /** One the person logged themselves by text (cash): its amount and day are theirs to change. A bank payment is not. */
@@ -978,6 +1007,7 @@ function standing(c: Ctx): string {
 async function correct(c: Ctx, cor: Correction, snap: Snapshot): Promise<boolean> {
   const { state } = c;
   if (cor.type === 'undo') { await undoLast(c, { older: cor.older, ask: false }); return true; }
+  if (cor.type === 'undo_ref') return undoNamed(c, cor);
   if (cor.type === 'wrong' && !cor.fix) { await undoLast(c, { older: false, ask: true }); return true; }
   const fix: TxnCorrection = cor.type === 'wrong' ? (cor.fix as TxnCorrection) : cor;
   // A goal is being set up ("make that £1500" is its target) or a weekly amount is being asked for: that flow has the sentence. Any other
@@ -991,6 +1021,26 @@ async function correct(c: Ctx, cor: Correction, snap: Snapshot): Promise<boolean
 
 // ---- undo -------------------------------------------------------------------
 
+/** What a change is called, and the words that name it exactly ("undo the £12 on lunch"): for "Do you mean...?" and for matching a named undo. */
+function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; amount?: Pence; text: string } {
+  const ch = rec.change;
+  const goalLine = (name: string, amount: Pence) => ({ what: `the ${formatExact(amount)} you put in ${name}`, say: `undo the ${formatExact(amount)} in ${name}`, amount, text: `${name} goal`.toLowerCase() });
+  switch (ch.kind) {
+    case 'spend':
+    case 'txn_edit': {
+      const was = ch.kind === 'spend' ? ch.txn : ch.after;
+      const txn = c.state.txns.find((t) => t.id === was.id) ?? was; // as it stands now (a changed amount is the one to name)
+      const label = itemLabel(c, txn);
+      const amount = -txn.amount;
+      const tail = label ? ` on ${label}` : '';
+      return { what: `the ${formatExact(amount)}${tail}`, say: `undo the ${formatExact(amount)}${tail}`, amount, text: `${label ?? ''} ${txn.description}`.toLowerCase() };
+    }
+    case 'goal_add': return goalLine(ch.goalName, ch.amount);
+    case 'goal_new': return { what: `your ${ch.goalName} goal`, say: `undo the ${ch.goalName} goal`, text: `${ch.goalName} goal`.toLowerCase() };
+    case 'answer': return { what: `your answer "${ch.label}"`, say: 'undo my answer', text: `answer ${ch.label}`.toLowerCase() };
+  }
+}
+
 async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<void> {
   const list = c.state.undo ?? [];
   const nothing = () => say(c, 'reply', o.ask ? copy.wrongNothing() : copy.nothingToUndo());
@@ -999,21 +1049,62 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
   let rec: UndoRecord | undefined = newest;
   if (o.older) {
     rec = list.slice(0, -1).reverse().find((r) => !r.undone);
-    if (!rec) return say(c, 'reply', copy.nothingBefore());
+    if (!rec) { c.stamp = true; return say(c, 'reply', copy.nothingBefore()); }
     if (recordLimit(c, rec) === 'old') return nothing();
   } else if (newest.undone) {
+    c.stamp = true; // "undo the one before" may follow this line
     return say(c, 'reply', copy.alreadyUndone());
   }
   if (recordLimit(c, rec) === 'review') return say(c, 'reply', copy.beforeReview());
+  // FAIL-SAFE: only the last thing that happened is undone on "undo" / "that's wrong". With a text or a message of Stash's in between,
+  // "that" may be anything: nothing changes, the likely one is named, and the person says it in full.
+  if (!isLastThing(c)) {
+    const d = describeChange(c, rec);
+    return say(c, 'reply', copy.didYouMeanUndo({ what: d.what, say: d.say }));
+  }
   const out = performUndo(c, rec, o.ask);
   rec.undone = true;
+  c.stamp = true;
   await say(c, out.kind, out.text);
+}
+
+/** "undo the £12 lunch", "undo the £20 in Holiday", "undo my answer": the named change (the newest that fits), wherever it is in the list. */
+async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[] }): Promise<boolean> {
+  const list = c.state.undo ?? [];
+  const rec = [...list].reverse().find((r) => {
+    const d = describeChange(c, r);
+    return (ref.amount === undefined || d.amount === ref.amount) && ref.words.every((w) => d.text.includes(w));
+  });
+  if (!rec) {
+    // "undo the £12 lunch" with no such change says so. Something that only looks like it ("delete my savings goal") is routed as usual.
+    if (ref.amount === undefined) return false;
+    await say(c, 'reply', copy.noSuchChange());
+    return true;
+  }
+  const limit = recordLimit(c, rec);
+  if (limit === 'old') await say(c, 'reply', copy.nothingToUndo());
+  else if (rec.undone) { c.stamp = true; await say(c, 'reply', copy.alreadyUndone()); }
+  else if (limit === 'review') await say(c, 'reply', copy.beforeReview());
+  else {
+    const out = performUndo(c, rec, false);
+    rec.undone = true;
+    c.stamp = true;
+    await say(c, out.kind, out.text);
+  }
+  return true;
 }
 
 /** Put one change back. Returns the one line to say (and, for a re-opened question with `ask`, its kind). */
 function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKind; text: string } {
   const { state } = c;
-  const reply = (undone: string) => ({ kind: 'reply' as const, text: ask ? copy.thenAskWhat(undone) : undone });
+  // "that's wrong": the undone line, then the one question. With an item that can be put right by an amount, the next bare amount does it
+  // (a redo flow, stamped now); otherwise the person is asked to say it in full.
+  const reply = (undone: string, redo?: { item: Extract<FlowState, { type: 'redo' }>['item']; left: string }) => {
+    if (!ask) return { kind: 'reply' as const, text: undone };
+    if (!redo) return { kind: 'reply' as const, text: copy.thenTellMe(undone) };
+    state.flow = { type: 'redo', at: nowIso(c), ...redo };
+    return { kind: 'reply' as const, text: copy.thenAskWhat(undone) };
+  };
   const ch = rec.change;
   switch (ch.kind) {
     case 'spend': {
@@ -1022,7 +1113,12 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       state.txns = state.txns.filter((t) => t.id !== ch.txn.id);
       // "Is that the £12 Pret from the bank?" was about this log: with it gone there is nothing to answer.
       if (state.flow?.type === 'same_payment' && state.flow.cashId === ch.txn.id) state.flow = undefined;
-      return reply(copy.undoneSpend({ amount: -ch.txn.amount, label: itemLabel(c, ch.txn), figure: standing(c) }));
+      const label = itemLabel(c, ch.txn);
+      const d = ch.txn.description.toLowerCase();
+      return reply(copy.undoneSpend({ amount: -ch.txn.amount, label, figure: standing(c) }), {
+        item: { kind: 'spend', ...(d !== 'cash spend' ? { label: d } : {}), ...(ch.txn.category ? { category: ch.txn.category } : {}) },
+        left: copy.staysRemoved({ what: `the ${formatExact(-ch.txn.amount)}${label ? ` on ${label}` : ''}` }),
+      });
     }
     case 'txn_edit': {
       const here = state.txns.find((t) => t.id === ch.before.id);
@@ -1032,7 +1128,8 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       state.txns = state.txns.map((t) => (t.id !== b.id ? t : ch.what === 'amount' ? { ...t, amount: b.amount } : ch.what === 'day' ? { ...t, date: b.date }
         : ch.what === 'category' ? withCategory(t, b.category) : { ...withCategory(t, b.category), type: b.type }));
       if (state.flow?.type === 'same_payment' && state.flow.cashId === ch.before.id) state.flow = undefined;
-      return reply(copy.undoneEdit({ amount: -ch.before.amount, label: itemLabel(c, ch.before), what: ch.what, figure: ch.what === 'category' ? undefined : standing(c) }));
+      return reply(copy.undoneEdit({ amount: -ch.before.amount, label: itemLabel(c, ch.before), what: ch.what, figure: ch.what === 'category' ? undefined : standing(c) }),
+        ch.what === 'amount' ? { item: { kind: 'amount', from: -ch.before.amount }, left: copy.staysAt({ amount: -ch.before.amount }) } : undefined);
     }
     case 'goal_add': {
       const goal = state.goals.find((g) => g.id === ch.goalId);
@@ -1040,7 +1137,9 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       const back = { ...goal, saved: Math.max(0, goal.saved - ch.amount), status: goal.status === 'done' && ch.wasStatus !== 'done' ? ch.wasStatus : goal.status };
       state.goals = state.goals.map((g) => (g.id === goal.id ? back : g));
       if (back.status !== goal.status) recomputePlan(state, c.now); // a goal that was finished had freed its weekly part: it is taken again
-      return reply(copy.undoneGoalAdd({ amount: ch.amount, goal: back }));
+      return reply(copy.undoneGoalAdd({ amount: ch.amount, goal: back }), {
+        item: { kind: 'goal_add', goalName: ch.goalName }, left: copy.staysOutOfGoal({ amount: ch.amount, name: ch.goalName }),
+      });
     }
     case 'goal_new': {
       if (!state.goals.some((g) => g.id === ch.goalId)) return { kind: 'reply', text: copy.alreadyGone() };
@@ -1068,25 +1167,62 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
 
 // ---- correct ----------------------------------------------------------------
 
+/**
+ * The reply to "What should it be?" after "that's wrong" took something back: a bare amount puts it right on the same item (the spend is
+ * logged again, the money goes into the goal again, the payment gets that amount); "it was rent" or anything else that is not an answer
+ * leaves it as it is, with one line. The flow lapses with the next message, or after OPEN_QUESTION_MS (or a newer question from Stash),
+ * and then the person is told too. Returns false when the text is not for this flow and must be routed as usual.
+ */
+async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const flow = state.flow as Extract<FlowState, { type: 'redo' }>;
+  state.flow = undefined; // used up by this message, whatever it is
+  if (cor && (cor.type === 'undo' || cor.type === 'undo_ref' || cor.type === 'wrong')) return false;
+  // A lone digit is a menu number, not an amount ("1" is not £1).
+  const amount = /^\s*(?:option\s*|#)?\d\s*[.)]?\s*$/.test(raw) ? null : parseBareAmount(raw);
+  const answering = amount !== null || cor?.type === 'kind';
+  const fresh = recent(flow.at, c.now) && !state.questions.some((q) => q.status === 'asked' && q.askedAt && q.askedAt > flow.at);
+  if (!fresh || amount === null) {
+    if (answering) { await say(c, 'reply', flow.left); return true; }
+    const own = rr.confidence >= RULES_SURE && !['unknown', 'smalltalk', 'answer', 'confirm', 'decline'].includes(rr.intent.type);
+    if (own || !fresh) return false;
+    await say(c, 'reply', flow.left);
+    return true;
+  }
+  if (amount > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
+  const item = flow.item;
+  if (item.kind === 'spend') await logSpend(c, { amount, ...(item.label ? { label: item.label } : {}), ...(item.category ? { category: item.category } : {}) });
+  else if (item.kind === 'goal_add') await addMoneyToGoal(c, item.goalName, amount);
+  else await fixItem(c, { type: 'amount', to: amount, from: item.from, explicit: true }, snap);
+  return true;
+}
+
 /** The payment with its category set, or with none (a payment that had none gets none back). */
 function withCategory(t: Txn, category: Category | undefined): Txn {
   const { category: _was, ...rest } = t;
   return category ? { ...rest, category } : rest;
 }
 
-type Found = { txn: Txn } | { line: string; pass?: true };
+/** `line` is said when it is not a correction in this place (`pass`: route it as usual instead); `ask`: it is said even for a bare sentence (it names the likely item). */
+type Found = { txn: Txn } | { line: string; pass?: true; ask?: true };
 
 /** Which payment a correction is about: the one named by its amount (the newest such), else the one Stash just changed. */
-function findItem(c: Ctx, fix: TxnCorrection): Found {
+function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Found {
   const { state } = c;
   const ref = fix.type === 'amount' ? fix.from : fix.amount;
+  const categoryNow = (t: Txn): Category | undefined => snap.analysis.txns.find((x) => x.id === t.id)?.category ?? t.category;
+  const from = fix.type === 'category' ? fix.from : undefined;
   if (ref !== undefined) {
     // Newest first: by day, then the later one in the list. FAIL-SAFE: a payment from the reviewed past or older than the window is not
     // touched, even when it is the only one with that amount.
     const same = state.txns.map((t, i) => ({ t, i })).filter((x) => x.t.amount === -ref)
       .sort((a, b) => (a.t.date === b.t.date ? b.i - a.i : a.t.date < b.t.date ? 1 : -1));
-    const ok = same.find((x) => correctable(c, x.t));
-    if (ok) return { txn: ok.t };
+    const ok = same.filter((x) => correctable(c, x.t));
+    // "the £12 was for food, not transport": only a payment that IS in the category it is said not to be can be the one. None: nothing is
+    // changed and the person is asked; several: the newest.
+    const named = from ? ok.filter((x) => categoryNow(x.t) === from) : ok;
+    if (named.length) return { txn: named[0].t };
+    if (ok.length && from) return { line: copy.noneInCategory({ amount: ref, category: from }) };
     const reviewed = lastReviewDay(c);
     if (same.length && reviewed !== undefined && same[0].t.date <= reviewed) return { line: copy.beforeReview() };
     // "the £650 is rent" with no £650 payment at all is a statement or an answer, not a correction of anything: it is routed as it always was.
@@ -1098,14 +1234,21 @@ function findItem(c: Ctx, fix: TxnCorrection): Found {
   if (!newest || recordLimit(c, newest) === 'old') return { line: copy.nothingToChange() };
   if (recordLimit(c, newest) === 'review') return { line: copy.beforeReview() };
   const ch = newest.change;
+  // The likely one, named when "that" is not certain.
+  const likely = (): Found => {
+    const own = [...state.txns].reverse().find((t) => isOwnEntry(t) && correctable(c, t) && t.type === 'cash_manual');
+    return { line: copy.whichOne(own ? { amount: -own.amount, label: itemLabel(c, own) } : {}), ask: true };
+  };
   if (!newest.undone && (ch.kind === 'spend' || ch.kind === 'txn_edit')) {
     const id = ch.kind === 'spend' ? ch.txn.id : ch.after.id;
     const txn = state.txns.find((t) => t.id === id);
-    return txn ? { txn } : { line: copy.alreadyGone() };
+    if (!txn) return { line: copy.alreadyGone() };
+    // FAIL-SAFE: "make that £15" / "that was rent" is about the last thing that happened. With anything since, which one is not certain.
+    if (!isLastThing(c) || (from && categoryNow(txn) !== from)) return { line: copy.whichOne({ amount: -txn.amount, label: itemLabel(c, txn) }), ask: true };
+    return { txn };
   }
   // The last thing was not one payment (an answer, a goal, or it was undone): which one "that" is is not certain. Name the likely one.
-  const likely = [...state.txns].reverse().find((t) => isOwnEntry(t) && correctable(c, t) && t.type === 'cash_manual');
-  return { line: copy.whichOne(likely ? { amount: -likely.amount, label: itemLabel(c, likely) } : {}) };
+  return likely();
 }
 
 const KIND_CATEGORY: Partial<Record<CorrectionKind, Category>> = { rent: 'Housing', bill: 'Bills', savings: 'Savings' };
@@ -1115,9 +1258,9 @@ async function fixItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Promise<bool
   const { state } = c;
   // "make that savings" would take it out of spending without saying so: it is the same as "that was a transfer to my savings".
   if (fix.type === 'category' && fix.to === 'Savings') fix = { type: 'kind', kind: 'savings', ...(fix.amount !== undefined ? { amount: fix.amount } : {}), explicit: fix.explicit };
-  const found = findItem(c, fix);
+  const found = findItem(c, fix, snap);
   if ('line' in found) {
-    if (!fix.explicit || found.pass) return false;
+    if (found.pass || (!fix.explicit && !found.ask)) return false;
     await say(c, 'reply', found.line);
     return true;
   }
