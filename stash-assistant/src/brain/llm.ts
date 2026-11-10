@@ -10,9 +10,9 @@ export type { LlmClient } from '../types';
 
 export type Provider = 'claude' | 'openai' | 'gemini';
 /**
- * Default order when LLM_PROVIDERS is unset. OpenAI stays first because the owner chose
- * gpt-4o-mini for wording and every existing setup already runs on it; Claude and Gemini
- * are the fall-throughs. A lone key always selects its own provider. LLM_PROVIDERS overrides.
+ * Preference order when LLM_PROVIDERS is unset: the FIRST of these with a key is the one provider
+ * used (no fallback). OpenAI is first because the owner chose gpt-4o-mini for wording and every
+ * existing setup already runs on it. A lone key always selects its own provider.
  */
 export const DEFAULT_PROVIDER_ORDER: Provider[] = ['openai', 'claude', 'gemini'];
 type Env = Record<string, string | undefined>;
@@ -47,59 +47,67 @@ function build(p: Provider, env: Env, fetchImpl?: typeof fetch): LlmClient | nul
   return createGeminiClient({ apiKey, model: env.GEMINI_MODEL?.trim() || DEFAULT_MODEL, ...f });
 }
 
-/** LLM_PROVIDERS="claude,openai" picks and orders providers; unknown names are ignored. */
+/**
+ * The providers wanted, in order. LLM_PROVIDERS="claude,openai" picks and orders them (names are
+ * case-insensitive, unknown names ignored). Unset, or with no valid name, it is DEFAULT_PROVIDER_ORDER.
+ */
 export function providerOrder(env: Env): Provider[] {
+  return explicitProviders(env) ?? DEFAULT_PROVIDER_ORDER;
+}
+
+/** The valid names in LLM_PROVIDERS, or null when it is unset or names nothing valid. */
+function explicitProviders(env: Env): Provider[] | null {
   const raw = env.LLM_PROVIDERS?.trim();
-  if (!raw) return DEFAULT_PROVIDER_ORDER;
+  if (!raw) return null;
   const picked = raw.split(',').map((s) => s.trim().toLowerCase())
     .filter((s): s is Provider => (DEFAULT_PROVIDER_ORDER as string[]).includes(s));
-  return [...new Set(picked)];
+  return picked.length > 0 ? [...new Set(picked)] : null;
 }
 
-/** Which providers have a key, in the order they are tried (for start-up logs; no secrets). */
+/**
+ * Which providers will be used, in the order they are tried (for start-up logs; no secrets).
+ * LLM_PROVIDERS set: every listed provider with a key (a fallback chain). Unset: exactly ONE
+ * provider, the first of openai, claude, gemini that has a key, as before the multi-model merge.
+ */
 export function configuredProviders(env: Env): Provider[] {
-  return providerOrder(env).filter((p) => build(p, env) !== null);
+  const keyed = (list: Provider[]) => list.filter((p) => build(p, env) !== null);
+  const explicit = explicitProviders(env);
+  return explicit ? keyed(explicit) : keyed(DEFAULT_PROVIDER_ORDER).slice(0, 1);
 }
 
-/** Tries each client in turn; the first non-null answer wins. categorise is offered only when a client has it. */
+/** Tries each client in turn; the first non-null answer wins. A client that throws counts as null. */
 export function chainLlm(clients: LlmClient[]): LlmClient {
   const categorisers = clients.filter((c) => typeof c.categorise === 'function');
+  const firstAnswer = async <T>(list: LlmClient[], ask: (c: LlmClient) => Promise<T | null>): Promise<T | null> => {
+    for (const c of list) {
+      try {
+        const out = await ask(c);
+        if (out !== null) return out;
+      } catch { /* a provider that throws is a provider that gave nothing */ }
+    }
+    return null;
+  };
   return {
-    async classify(text, ctx) {
-      for (const c of clients) {
-        const out = await c.classify(text, ctx);
-        if (out !== null) return out;
-      }
-      return null;
-    },
-    async reply(text, ctx) {
-      for (const c of clients) {
-        const out = await c.reply(text, ctx);
-        if (out !== null) return out;
-      }
-      return null;
-    },
+    classify: (text, ctx) => firstAnswer(clients, (c) => c.classify(text, ctx)),
+    reply: (text, ctx) => firstAnswer(clients, (c) => c.reply(text, ctx)),
     ...(categorisers.length > 0
-      ? {
-        async categorise(items: CategoriseItem[]) {
-          for (const c of categorisers) {
-            const out = await c.categorise!(items);
-            if (out !== null) return out;
-          }
-          return null;
-        },
-      }
+      ? { categorise: (items: CategoriseItem[]) => firstAnswer(categorisers, (c) => c.categorise!(items)) }
       : {}),
   };
 }
 
 /**
- * Every provider with a key, chained in LLM_PROVIDERS order (default OpenAI, then
- * Claude, then Gemini), or null when none has a key (the router then uses rules and
- * templates only). With one key that provider is used directly, as before.
+ * Unset LLM_PROVIDERS: ONE provider, OpenAI if its key is set, else Claude, else Gemini, with no
+ * fallback (exactly what the product branch did). LLM_PROVIDERS="openai,gemini" (valid names,
+ * in order) turns on the fallback chain. Null when no listed provider has a key (the router then
+ * uses rules and templates only). A set but unusable LLM_PROVIDERS warns once and counts as unset.
  */
-export function createLlm(env: Env, fetchImpl?: typeof fetch): LlmClient | null {
-  const clients = providerOrder(env)
+export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: string) => void = console.warn): LlmClient | null {
+  const raw = env.LLM_PROVIDERS?.trim();
+  if (raw && explicitProviders(env) === null) {
+    warn(`LLM_PROVIDERS="${raw.replace(/\s+/g, ' ').slice(0, 60)}" has no valid provider name (use claude, openai, gemini, comma separated); using the default: one provider, OpenAI first.`);
+  }
+  const clients = configuredProviders(env)
     .map((p) => build(p, env, fetchImpl))
     .filter((c): c is LlmClient => c !== null);
   if (clients.length === 0) return null;

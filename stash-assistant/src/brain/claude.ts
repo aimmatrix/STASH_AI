@@ -64,7 +64,7 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
     },
     async categorise(items: CategoriseItem[]) {
       if (items.length === 0) return [];
-      // Same prompt, token budget and 30s wait as the Gemini and OpenAI clients: a batch runs while the user waits for the digest.
+      // Same prompt and 30s wait as the other clients. Tokens are 2000 (adaptive thinking) plus 60 per item, more than their 60n + 200 because Claude may think first. A batch runs while the user waits for the digest.
       const out = await call(CATEGORISE_PROMPT, JSON.stringify({ items }), 60 * items.length, 30_000);
       return out === null ? null : parseCategorisation(out);
     },

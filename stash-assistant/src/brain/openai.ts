@@ -21,8 +21,9 @@ export interface OpenAiOptions {
   apiKey: string;
   model: string;
   /**
-   * Sent as reasoning_effort. Left out for chat models such as gpt-4o-mini (the API rejects it);
-   * defaults to 'low' for reasoning models. '' always leaves it out.
+   * Sent as reasoning_effort, for reasoning models only (a chat model such as gpt-4o-mini rejects
+   * it, so it is ignored there). Only minimal, low, medium or high are sent; anything else falls
+   * back to 'low'. '' leaves it out.
    */
   reasoningEffort?: string;
   fetchImpl?: typeof fetch;
@@ -31,13 +32,16 @@ export interface OpenAiOptions {
 
 interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[] }
 
+const EFFORTS = ['minimal', 'low', 'medium', 'high'];
+
 /** gpt-5*, o1, o3 ...: models that accept reasoning_effort and reject a custom temperature. */
 const isReasoningModel = (model: string): boolean => /^(gpt-5|o\d)/i.test(model.trim());
 
 export function createOpenAiClient(o: OpenAiOptions): LlmClient {
   const reasoning = isReasoningModel(o.model);
   const timeoutMs = o.timeoutMs ?? (reasoning ? DEFAULT_OPENAI_REASONING_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
-  const effort = o.reasoningEffort ?? (reasoning ? 'low' : '');
+  const asked = o.reasoningEffort?.trim().toLowerCase();
+  const effort = !reasoning || asked === '' ? '' : asked !== undefined && EFFORTS.includes(asked) ? asked : 'low';
 
   async function call(system: string, user: string, json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
     const fetchImpl = o.fetchImpl ?? fetch;

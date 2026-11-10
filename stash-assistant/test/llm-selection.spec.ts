@@ -147,21 +147,21 @@ describe('provider selection', () => {
     expect(createLlm({})).toBeNull();
   });
 
-  it('default order is openai, claude, gemini: OpenAI (+ Gemini) still answers with OpenAI first, as on the product branch', async () => {
+  it('with LLM_PROVIDERS unset the first of openai, claude, gemini that has a key answers alone, as on the product branch', async () => {
     const t = transport({ claude: 'C', openai: 'O', gemini: 'G' });
     const env = { OPENAI_API_KEY: KEY, GEMINI_API_KEY: KEY };
-    expect(configuredProviders(env)).toEqual(['openai', 'gemini']);
+    expect(configuredProviders(env)).toEqual(['openai']);
     expect(await createLlm(env, t.fn)?.reply('hi', ctx)).toBe('O');
     expect(t.calls.map(hostOf)).toEqual(['api.openai.com']);
     expect(t.calls[0].body.model).toBe(DEFAULT_OPENAI_MODEL);
     expect(DEFAULT_OPENAI_MODEL).toBe('gpt-4o-mini');
   });
 
-  it('with all three keys it falls OpenAI -> Claude -> Gemini, and LLM_PROVIDERS reorders or narrows it', async () => {
+  it('an explicit LLM_PROVIDERS list falls OpenAI -> Claude -> Gemini, and can reorder or narrow it', async () => {
     const all = { OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: KEY, GEMINI_API_KEY: KEY };
     const down = () => new Response('{}', { status: 500 });
     const chain = transport(down);
-    expect(await createLlm(all, chain.fn)?.reply('hi', ctx)).toBeNull();
+    expect(await createLlm({ ...all, LLM_PROVIDERS: 'openai,claude,gemini' }, chain.fn)?.reply('hi', ctx)).toBeNull();
     expect(chain.calls.map(hostOf)).toEqual(['api.openai.com', 'api.anthropic.com', 'generativelanguage.googleapis.com']);
 
     const first = transport({ claude: 'C', openai: 'O', gemini: 'G' });
@@ -171,7 +171,6 @@ describe('provider selection', () => {
     const only = transport(down);
     await createLlm({ ...all, LLM_PROVIDERS: 'claude' }, only.fn)?.reply('hi', ctx);
     expect(only.calls.map(hostOf)).toEqual(['api.anthropic.com']);
-    expect(createLlm({ ...all, LLM_PROVIDERS: 'nope' })).toBeNull();
   });
 
   it('categorise follows the same chain and is offered only when a provider has it', async () => {
@@ -181,7 +180,7 @@ describe('provider selection', () => {
       return url.includes('openai') ? new Response('{}', { status: 500 })
         : new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: 'x', stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: itemsJson }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200, headers: { 'content-type': 'application/json' } });
     });
-    const llm = createLlm({ OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: KEY }, t.fn);
+    const llm = createLlm({ OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: KEY, LLM_PROVIDERS: 'openai,claude' }, t.fn);
     expect(await llm?.categorise?.(items)).toEqual([{ key: 'tesco', category: 'Food', kind: 'merchant', confidence: 0.9 }]);
     expect(calls).toEqual(['api.openai.com', 'api.anthropic.com']);
     expect(await llm?.categorise?.([])).toEqual([]);
@@ -224,5 +223,108 @@ describe('openai chat vs reasoning models', () => {
       const t = transport(() => new Response(JSON.stringify({ choices: [choice] }), { status: 200 }));
       expect(await createOpenAiClient({ apiKey: KEY, model: 'm', fetchImpl: t.fn }).reply('hi', ctx)).toBeNull();
     }
+  });
+});
+
+describe('live-setup safety: unset LLM_PROVIDERS behaves like 2bec2e46', () => {
+  const down = () => new Response('{}', { status: 500 });
+
+  it('OpenAI + Gemini keys, LLM_PROVIDERS unset, OpenAI 500: only OpenAI is called and the answer is null', async () => {
+    const t = transport(down);
+    const llm = createLlm({ OPENAI_API_KEY: KEY, GEMINI_API_KEY: KEY }, t.fn);
+    expect(await llm?.reply('hi', ctx)).toBeNull();
+    expect(await llm?.classify('hi', ctx)).toBeNull();
+    expect(await llm?.categorise?.(items)).toBeNull();
+    expect(t.calls.map(hostOf)).toEqual(['api.openai.com', 'api.openai.com', 'api.openai.com']);
+  });
+
+  it('all three keys, LLM_PROVIDERS unset, OpenAI 500: still only OpenAI', async () => {
+    const t = transport(down);
+    await createLlm({ OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: KEY, GEMINI_API_KEY: KEY }, t.fn)?.reply('hi', ctx);
+    expect(t.calls.map(hostOf)).toEqual(['api.openai.com']);
+  });
+
+  it('without an OpenAI key the order is Claude, then Gemini: one provider, no chain', async () => {
+    const t = transport(down);
+    await createLlm({ ANTHROPIC_API_KEY: KEY, GEMINI_API_KEY: KEY }, t.fn)?.reply('hi', ctx);
+    expect(t.calls.map(hostOf)).toEqual(['api.anthropic.com']);
+  });
+
+  it('LLM_PROVIDERS=openai,gemini turns fallback on: the same OpenAI failure falls through to Gemini', async () => {
+    const t = transport((url) => url.includes('openai')
+      ? down()
+      : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'From Gemini' }] } }] }), { status: 200 }));
+    const llm = createLlm({ OPENAI_API_KEY: KEY, GEMINI_API_KEY: KEY, LLM_PROVIDERS: 'openai,gemini' }, t.fn);
+    expect(await llm?.reply('hi', ctx)).toBe('From Gemini');
+    expect(t.calls.map(hostOf)).toEqual(['api.openai.com', 'generativelanguage.googleapis.com']);
+  });
+});
+
+describe('LLM_PROVIDERS with no valid names', () => {
+  it.each(['nope', 'openai;gemini', ',,', '   x  '])('%j warns once and behaves as if unset', (bad) => {
+    const warnings: string[] = [];
+    const t = transport({ claude: 'C', openai: 'O', gemini: 'G' });
+    const llm = createLlm({ OPENAI_API_KEY: KEY, GEMINI_API_KEY: KEY, LLM_PROVIDERS: bad }, t.fn, (m) => warnings.push(m));
+    expect(llm).not.toBeNull();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('LLM_PROVIDERS');
+    expect(warnings[0]).toContain(bad.trim());
+    expect(warnings[0]).not.toContain(KEY);
+    expect(warnings[0]).not.toContain('\n');
+    expect(configuredProviders({ OPENAI_API_KEY: KEY, GEMINI_API_KEY: KEY, LLM_PROVIDERS: bad })).toEqual(['openai']);
+  });
+
+  it('a valid list, or no list, does not warn', () => {
+    const warnings: string[] = [];
+    createLlm({ OPENAI_API_KEY: KEY, LLM_PROVIDERS: 'openai' }, undefined, (m) => warnings.push(m));
+    createLlm({ OPENAI_API_KEY: KEY }, undefined, (m) => warnings.push(m));
+    createLlm({ OPENAI_API_KEY: KEY, LLM_PROVIDERS: '' }, undefined, (m) => warnings.push(m));
+    expect(warnings).toEqual([]);
+  });
+});
+
+describe('chainLlm survives a provider that throws', () => {
+  const boom = new FakeLlm({ classify: () => { throw new Error('boom'); }, reply: () => { throw new Error('boom'); } });
+  const throwingCategorise = { ...boom, classify: boom.classify.bind(boom), reply: boom.reply.bind(boom), categorise: async () => { throw new Error('boom'); } };
+  const good = {
+    classify: async () => ({ intent: { type: 'help' as const }, confidence: 0.9, source: 'llm' as const }),
+    reply: async () => 'works',
+    categorise: async () => [{ key: 'tesco', category: 'Food' as const, kind: 'merchant' as const, confidence: 0.9 }],
+  };
+
+  it('falls through on a throw for reply, classify and categorise', async () => {
+    const chain = chainLlm([throwingCategorise, good]);
+    expect(await chain.reply('x', ctx)).toBe('works');
+    expect(await chain.classify('x', ctx)).toMatchObject({ intent: { type: 'help' } });
+    expect(await chain.categorise?.(items)).toHaveLength(1);
+  });
+
+  it('returns null when every provider throws', async () => {
+    const chain = chainLlm([throwingCategorise, throwingCategorise]);
+    expect(await chain.reply('x', ctx)).toBeNull();
+    expect(await chain.classify('x', ctx)).toBeNull();
+    expect(await chain.categorise?.(items)).toBeNull();
+  });
+});
+
+describe('OPENAI_REASONING_EFFORT', () => {
+  const seen = async (model: string, env: Record<string, string>) => {
+    const t = transport({ claude: '', openai: 'ok', gemini: '' });
+    await createLlm({ OPENAI_API_KEY: KEY, OPENAI_MODEL: model, ...env }, t.fn)?.reply('hi', ctx);
+    return t.calls[0].body;
+  };
+
+  it('is ignored for a chat model: no reasoning_effort, temperature kept', async () => {
+    const body = await seen('gpt-4o-mini', { OPENAI_REASONING_EFFORT: 'low' });
+    expect('reasoning_effort' in body).toBe(false);
+    expect(body.temperature).toBe(0.3);
+  });
+
+  it('only the API values minimal, low, medium, high are sent; anything else falls back to low', async () => {
+    expect((await seen('gpt-5-mini', { OPENAI_REASONING_EFFORT: 'bogus' })).reasoning_effort).toBe('low');
+    expect((await seen('gpt-5-mini', { OPENAI_REASONING_EFFORT: 'xhigh' })).reasoning_effort).toBe('low');
+    expect((await seen('gpt-5-mini', { OPENAI_REASONING_EFFORT: ' High ' })).reasoning_effort).toBe('high');
+    expect((await seen('gpt-5-mini', { OPENAI_REASONING_EFFORT: 'minimal' })).reasoning_effort).toBe('minimal');
+    expect('reasoning_effort' in (await seen('gpt-5-mini', { OPENAI_REASONING_EFFORT: '' }))).toBe(false);
   });
 });

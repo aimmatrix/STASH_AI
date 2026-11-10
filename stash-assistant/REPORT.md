@@ -145,13 +145,17 @@ signatures verify, restart, and sign up with your own number.
   utility templates. Production needs templates anyway for the Sunday review and
   morning texts, which start outside the 24-hour window (PLAN.md section 12).
 - **LLM keys:** add `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` to
-  `stash-assistant/.env`. With one key, that provider answers. With several,
-  Stash tries OpenAI (`gpt-4o-mini`) first, then Claude (`claude-opus-5-5`, low
-  effort), then Gemini, and uses templates if all fail. `LLM_PROVIDERS` sets the
-  order (for example `claude,openai,gemini`); the server logs which providers are on.
-  All three send the same system prompt (`src/brain/prompt.ts`).
-  If Gemini is the only one set and its project is out of credit, top it up or
-  point the prototype at a different key; until then free-text questions use templates.
+  `stash-assistant/.env`. With `LLM_PROVIDERS` unset, ONE provider answers: OpenAI
+  (`gpt-4o-mini`) if its key is set, else Claude (`claude-opus-5-5`, low effort), else
+  Gemini, with no fallback (a failing provider gives a template). Set `LLM_PROVIDERS`
+  (for example `openai,gemini` or `claude,openai,gemini`) to turn fallback on; the listed
+  providers with a key are tried in that order. A value with no valid name logs a
+  warning and counts as unset. `scripts/run.sh` also adds `GEMINI_API_KEY` from the
+  repo root `.env`, so a Gemini key can be present without being in this folder's
+  `.env`. The server logs which providers are on. All three send the same system
+  prompt (`src/brain/prompt.ts`). If Gemini is the only one set and its project is out
+  of credit, top it up or point the prototype at a different key; until then free-text
+  questions use templates.
 - **Known limits:**
   - A single payment from a person answered "income" is spread as weekly income.
   - A subscription confirmed once stays set aside even if it later stops.

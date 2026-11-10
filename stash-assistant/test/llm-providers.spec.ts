@@ -134,7 +134,9 @@ describe('createLlm provider chain', () => {
     // Product branch precedence: OpenAI first by default (prototype default was claude first).
     expect(providerOrder({})).toEqual(['openai', 'claude', 'gemini']);
     expect(providerOrder({ LLM_PROVIDERS: 'Claude, openai, bogus, claude' })).toEqual(['claude', 'openai']);
-    expect(configuredProviders({ OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' })).toEqual(['openai', 'claude']);
+    // LLM_PROVIDERS unset = ONE provider (as at 2bec2e46); only an explicit list chains.
+    expect(configuredProviders({ OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' })).toEqual(['openai']);
+    expect(configuredProviders({ OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', LLM_PROVIDERS: 'openai,claude' })).toEqual(['openai', 'claude']);
     expect(configuredProviders({ OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', LLM_PROVIDERS: 'claude,openai' })).toEqual(['claude', 'openai']);
     expect(configuredProviders({ OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', LLM_PROVIDERS: 'openai' })).toEqual(['openai']);
     expect(createLlm({ ANTHROPIC_API_KEY: ' ', OPENAI_API_KEY: '' })).toBeNull();
