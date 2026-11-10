@@ -27,6 +27,10 @@ import { generateDay } from '../src/fixtures/generate';
 import { getPersona } from '../src/fixtures/personas';
 import type { Deps, OutboundKind, OutboundMessage, Profile } from '../src/types';
 
+// The Lagos trial test below is about the clock, not the price: give Nigeria a price so its trial runs (with no price a Nigerian trial
+// has no pay link and no end: test/price.spec.ts).
+process.env.PRICE_NG_MONTHLY = '300000';
+
 const LAGOS = 'Africa/Lagos';
 const LONDON = 'Europe/London';
 const LAGOS_PHONE = '+2348012345678';

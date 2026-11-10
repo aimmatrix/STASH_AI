@@ -18,6 +18,10 @@ import { checkMessage, limitFor, money } from '../src/copy/format';
 import { refresh } from '../src/brain/context';
 import type { Deps, OutboundMessage, Store, Txn, UserState } from '../src/types';
 
+// The Lagos trial rows below are about the clock, not the price: give Nigeria a price so its trial runs (with no price a Nigerian trial
+// has no pay link and no end: test/price.spec.ts).
+process.env.PRICE_NG_MONTHLY = '300000';
+
 const LONDON = 'Europe/London';
 const LAGOS = 'Africa/Lagos';
 const UK_PHONE = '+447700900123';
@@ -200,7 +204,8 @@ describe('one proactive message a day, whatever is due', () => {
         await row.setup(w);
         await w.goTo(when(w, row.day, '23:00'));
         const msgs = w.capped(row.day);
-        RESULT[mode].set(row.name, msgs.map((m) => `${m.kind}: ${m.text}`));
+        // A pay link carries a random token (a different one on each path): the comparison is of everything but the token.
+        RESULT[mode].set(row.name, msgs.map((m) => `${m.kind}: ${m.text.replace(/\/pay\/[A-Za-z0-9_-]+/g, '/pay/<token>')}`));
         expect(msgs.map((m) => m.kind)).toEqual([row.kind]);
         const [m] = msgs;
         for (const re of row.says) expect(m.text).toMatch(re);

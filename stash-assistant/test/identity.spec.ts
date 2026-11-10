@@ -686,7 +686,7 @@ describe('6. a number is only messaged once it has texted Stash first', () => {
     const { userId } = await onboardUser(w.deps, w.whatsapp);
     const kinds = ['daily_reminder', 'over_alert', 'eod_rebalance', 'weekly_review', 'bill_heads_up', 'income_landed', 'sub_reminder', 'event_eve', 'reply'] as const;
     for (const k of kinds) await w.deps.send(userId, k, `proactive ${k}`);
-    await w.deps.send(userId, 'trial', trialEnded(payUrl(w.deps, w.store.require(userId))));
+    await w.deps.send(userId, 'trial', trialEnded(payUrl(w.deps, w.store.require(userId)), '£4.99 a month'));
     await w.deps.send(userId, 'link', `A link ${linkUrl(w.deps, 'abc')}`);
     expect(w.sent).toHaveLength(0);
     const statuses = w.store.require(userId).outbox.slice(2).map((m) => m.delivery?.status);

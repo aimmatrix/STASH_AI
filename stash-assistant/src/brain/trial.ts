@@ -1,13 +1,20 @@
 // The 7-day free trial for people who sign up on the website.
-//   day 6, 18:00   "your free week ends tomorrow"
-//   day 7, 18:00   the £4.99/month payment link
-//   day 8, 18:00   if not paid: "did the payment go through OK?" with the link again (the link itself, if day 7's never went)
+//   first Sunday   the payment link, riding on that Sunday's weekly review, when the Sunday falls inside the trial before its
+//                  last day (task 5.3; OWNER: confirm). It is part of that day's one message, never a second one.
+//   day 6, 18:00   "your free week ends tomorrow" (says "use the link I sent on Sunday" when the link has gone)
+//   day 7, 18:00   the payment link, when it has not gone yet (the last trial day)
+//   day 8, 18:00   if not paid: "did the payment go through OK?" with the link again (the link itself, if none went before)
 //   from day 9     unpaid: updates stop; any text gets the link (HELP gets support)
+// The price is per country (billing/price.ts). A country with no price set (Nigeria until PRICE_NG_MONTHLY is set) gets one
+// "price coming soon" line the day before the trial ends, no link, and no end: updates carry on (OWNER QUESTION).
 // Demo-persona users have no trialEndsAt and never see any of this.
 import type { Deps, IsoDay, Profile, UserState } from '../types';
 import * as lc from '../copy/linking';
-import { addDays, localMinutes, toLocalIsoDay } from '../clock';
+import { day as dayText } from '../copy/format';
+import { addDays, diffDays, localMinutes, toLocalIsoDay, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
+import { priceForUser } from '../billing/price';
+import { hasTextedFirst } from '../transport/trust';
 import { normaliseText } from './rules';
 import { payUrl, type Say } from './linking';
 
@@ -16,6 +23,8 @@ export type TrialPhase = 'none' | 'trial' | 'last_day' | 'grace' | 'ended' | 'pa
 export function trialPhase(profile: Profile, now: Date): TrialPhase {
   if (!profile.trialEndsAt) return 'none';
   if (profile.paidAt) return 'paid';
+  // No price in their country: nothing to pay, so there is no trial end (updates carry on, no pay link). OWNER QUESTION.
+  if (!priceForUser(profile)) return 'none';
   const tz = timeZoneFor(profile);
   const endDay = toLocalIsoDay(new Date(profile.trialEndsAt), tz);
   const today = toLocalIsoDay(now, tz);
@@ -34,15 +43,49 @@ export function updatesStopped(profile: Profile, now: Date): boolean {
 export const TRIAL_MESSAGE_HOUR = 18;
 
 /**
- * Which trial message belongs to this local day, whatever the time of day: the day-before notice, the last-day pay
- * link, or the day-after follow-up (the first link, when the last day's never went). Null once sent, paid or paused.
+ * The pay link may ride on the first Sunday review that falls after the sign-up day and up to the last trial day: the 7 days
+ * ending on the last day (the last day is the sign-up day plus TRIAL_DAYS). A sign-up day that is itself a Sunday is not
+ * counted (a link hours after signing up helps nobody); that week's link then goes on the last day, as it always did.
  */
-export function trialStepToday(state: UserState, day: IsoDay): TrialDue['step'] | null {
+const PAY_LINK_WINDOW_DAYS = lc.TRIAL_DAYS;
+
+/** The Sunday inside the trial that the pay link goes with: the one Sunday in the 7 days up to and including the last day. */
+export function payLinkSunday(endDay: IsoDay): IsoDay | null {
+  for (let k = 0; k < PAY_LINK_WINDOW_DAYS; k++) {
+    const d = addDays(endDay, -k);
+    if (weekdayOf(d) === 7) return d;
+  }
+  return null;
+}
+
+/**
+ * Would a text to this person really be delivered? A number that has never texted Stash on its app is never sent a proactive
+ * message (transport/trust.ts), so a pay link riding on one would be thrown away and counted as sent. FAIL-SAFE: such a number
+ * gets no early link, and the last trial day still carries it as before. Users who are simulator-only (no real channel on) count as reachable.
+ */
+function reachable(state: UserState): boolean {
+  const channel = state.flags.channel ?? 'whatsapp';
+  const real = channel === 'imessage' ? state.flags.sendToIMessage : state.flags.sendToWhatsApp;
+  return !real || hasTextedFirst(state, channel);
+}
+
+/**
+ * Which trial message belongs to this local day, whatever the time of day: the pay link (on the first Sunday inside the trial,
+ * when that day's weekly review is going out (`opts.review`), else on the last day), the day-before notice, or the day-after follow-up
+ * (the first link, when none went before). Null once sent, paid or paused. A country with no price has only the one "coming soon" notice.
+ */
+export function trialStepToday(state: UserState, day: IsoDay, opts: { review?: boolean } = {}): TrialDue['step'] | null {
   const { profile, flags } = state;
   if (!profile.trialEndsAt || profile.paidAt || profile.paused) return null;
   const endDay = toLocalIsoDay(new Date(profile.trialEndsAt), timeZoneFor(profile));
-  if (day === addDays(endDay, -1) && !flags.trialNoticeSent) return 'notice';
-  if (day === endDay && !flags.trialLinkSent) return 'link';
+  const dayBefore = addDays(endDay, -1);
+  // Never ask anyone to pay a price that is not set: only the notice that it is coming.
+  if (!priceForUser(profile)) return day === dayBefore && !flags.trialNoticeSent ? 'notice' : null;
+  if (!flags.trialLinkSent) {
+    if (day === endDay) return 'link';
+    if (opts.review && day < endDay && day === payLinkSunday(endDay) && reachable(state)) return 'link';
+  }
+  if (day === dayBefore && !flags.trialNoticeSent) return 'notice';
   if (day === addDays(endDay, 1) && !flags.trialFollowUpSent) return flags.trialLinkSent ? 'follow_up' : 'link_late';
   return null;
 }
@@ -63,19 +106,33 @@ export interface TrialDue {
  * day 8 follow-up). It is only built here, never sent: the scheduler puts it into the day's one proactive
  * message (with whatever else is due) and calls done(). Not due before 18:00, once sent, once paid or while paused.
  */
-export function trialDue(deps: Deps, state: UserState, now: Date): TrialDue | null {
+export function trialDue(deps: Deps, state: UserState, now: Date, opts: { review?: boolean } = {}): TrialDue | null {
   const { profile, flags } = state;
   const tz = timeZoneFor(profile);
   if (localMinutes(now, tz) < TRIAL_MESSAGE_HOUR * 60) return null;
-  const step = trialStepToday(state, toLocalIsoDay(now, tz));
+  const today = toLocalIsoDay(now, tz);
+  const step = trialStepToday(state, today, opts);
   if (!step) return null;
+  const price = priceForUser(profile);
+  // No price: only the "coming soon" line, and no link is made at all.
+  if (!price) return { step, text: lc.trialPricePending(), done: () => { flags.trialNoticeSent = true; } };
   const url = payUrl(deps, state);
+  const endDay = toLocalIsoDay(new Date(profile.trialEndsAt!), tz);
   switch (step) {
-    case 'notice': return { step, text: lc.trialEndsTomorrow(), done: () => { flags.trialNoticeSent = true; } };
-    case 'link': return { step, text: lc.trialEndsToday(url), done: () => { flags.trialLinkSent = true; } };
+    case 'notice': return {
+      step,
+      text: flags.trialLinkSent ? lc.trialEndsTomorrowLinkSent(price.line) : lc.trialEndsTomorrow(price.line),
+      done: () => { flags.trialNoticeSent = true; },
+    };
+    case 'link': {
+      const daysLeft = diffDays(today, endDay);
+      const text = daysLeft <= 0 ? lc.trialEndsToday(url, price.line) : lc.trialPayLinkEarly(url, price.line, daysLeft, dayText(endDay));
+      // On the day before the last, the link says the trial ends tomorrow, so it is also the notice.
+      return { step, text, done: () => { flags.trialLinkSent = true; if (daysLeft === 1) flags.trialNoticeSent = true; } };
+    }
     case 'follow_up': return { step, text: lc.trialFollowUp(url), plain: lc.trialFollowUpPlain(url), done: () => { flags.trialFollowUpSent = true; } };
     // The link never went out on the last day (the service was down): this one is the first, so it cannot say "again".
-    case 'link_late': return { step, text: lc.trialLinkLate(url), done: () => { flags.trialFollowUpSent = true; flags.trialLinkSent = true; } };
+    case 'link_late': return { step, text: lc.trialLinkLate(url, price.line), done: () => { flags.trialFollowUpSent = true; flags.trialLinkSent = true; } };
   }
 }
 
@@ -84,7 +141,10 @@ export async function trialReply(deps: Deps, state: UserState, raw: string, now:
   const phase = trialPhase(state.profile, now);
   const help = /^(?:help|it'?s not working|not working|payment (?:failed|not working)|it didn'?t work|didn'?t work)$/.test(normaliseText(raw));
   if (phase === 'ended') {
-    await say('trial', help ? lc.trialHelp(payUrl(deps, state)) : lc.trialEnded(payUrl(deps, state)));
+    const price = priceForUser(state.profile);
+    // trialPhase is 'ended' only when there is a price (see above), but a null here must never reach a text.
+    if (!price) return false;
+    await say('trial', help ? lc.trialHelp(payUrl(deps, state)) : lc.trialEnded(payUrl(deps, state), price.line));
     return true;
   }
   if ((phase === 'grace' || phase === 'last_day') && help && state.flags.trialLinkSent) {
@@ -99,6 +159,6 @@ export async function markPaid(deps: Deps, state: UserState): Promise<void> {
   if (state.profile.paidAt) return;
   state.profile.paidAt = deps.clock.now().toISOString();
   deps.store.put(state);
-  await deps.send(state.profile.userId, 'trial', lc.paid());
+  await deps.send(state.profile.userId, 'trial', lc.paid(priceForUser(state.profile)?.line ?? null));
   deps.store.put(state);
 }

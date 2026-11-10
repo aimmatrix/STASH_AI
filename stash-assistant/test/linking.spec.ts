@@ -423,20 +423,22 @@ describe('subscription reminders and the trial (scheduler)', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it('day 6 notice, day 7 link, day 8 follow-up, then updates stop and texts get the link', async () => {
+  it('first Sunday link (day 6), nothing more on the last day, day 8 follow-up, then updates stop and texts get the link', async () => {
     const { store, deps, userId, clock } = await linkedUser();
-    await setTime(deps, '2026-11-15T18:30:00Z'); // day 6 evening, which is a Sunday: task 1.3, one message, the review carries the trial line
+    // Day 6 evening is a Sunday and the first Sunday inside the trial (task 5.3): the pay link rides on the review, as the day's one message.
+    await setTime(deps, '2026-11-15T18:30:00Z');
     let trial = store.require(userId).outbox.filter((m) => m.kind === 'trial');
     expect(trial).toEqual([]);
     const sunday = store.require(userId).outbox.filter((m) => m.kind === 'weekly_review' && m.at.startsWith('2026-11-15'));
     expect(texts(sunday)).toEqual([expect.stringContaining('ends tomorrow')]);
-    await setTime(deps, '2026-11-16T18:30:00Z');
+    expect(sunday[0].text).toContain('https://stash.test/pay/');
+    expect(sunday[0].text).toContain('£4.99 a month');
+    await setTime(deps, '2026-11-16T18:30:00Z'); // the last day: the link already went, so nothing more
     trial = store.require(userId).outbox.filter((m) => m.kind === 'trial');
-    expect(trial[0].text).toContain('https://stash.test/pay/');
-    expect(trial[0].text).toContain('£4.99 a month');
+    expect(trial).toEqual([]);
     await setTime(deps, '2026-11-17T18:30:00Z');
     trial = store.require(userId).outbox.filter((m) => m.kind === 'trial');
-    expect(trial[1].text).toContain('did the payment go through OK?');
+    expect(trial[0].text).toContain('did the payment go through OK?');
 
     const help = await say(deps, userId, 'help');
     expect(help[0].text).toContain('support@stashai.co.uk');

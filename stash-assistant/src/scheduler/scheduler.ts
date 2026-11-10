@@ -144,6 +144,8 @@ interface Ctx {
   at: Date;
   day: IsoDay;
   sent: OutboundMessage[];
+  /** Set by the 18:00 evening message only: today's Sunday review is going out in it, so the trial pay link may ride on it (brain/trial.ts). */
+  reviewToday?: boolean;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -362,7 +364,7 @@ function liveFor(c: Ctx): boolean {
 
 /** The trial message due now (day-before notice, pay link, day-after follow-up), as a part. */
 function trialPart(c: Ctx): Part | null {
-  const t = trialDue(c.deps, c.state, c.at);
+  const t = trialDue(c.deps, c.state, c.at, { review: c.reviewToday === true });
   if (!t) return null;
   return { kind: 'trial', lead: t.text, ...(t.plain ? { plain: t.plain } : {}), done: t.done };
 }
@@ -705,6 +707,9 @@ async function evening(c: Ctx): Promise<void> {
   if (liveFor(c)) {
     const snap = refresh(state, c.at);
     const sunday = weekdayOf(c.day) === 7;
+    // The pay link goes with the first Sunday review (brain/trial.ts): known here, before the trial part is built, as the same test
+    // weeklyReviewParts uses to decide whether this week's review is still to be sent.
+    c.reviewToday = sunday && state.flags.reviewSentWeek !== snap.plan.weekStart;
     parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay', 'relink']));
     if (sunday) parts.push(...weeklyReviewParts(c, snap));
     const list = headsUps(c, snap);

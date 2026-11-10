@@ -2,19 +2,21 @@
 //   GET /link/:token          -> the country's bank provider (or the demo bank list)
 //   GET /link/:token/back     -> the provider sends them back here; Stash takes over in the chat
 //   GET <TrueLayer redirect>  -> same as /back (TrueLayer only allows its registered redirect URI)
-//   GET /pay/:token           -> Stripe Checkout for £4.99 a month (or a test button without Stripe)
+//   GET /pay/:token           -> Stripe Checkout at the price for their country (billing/price.ts; a test button without Stripe;
+//                                a country with no price set gets a "coming soon" page and no checkout)
 // Small server-rendered pages: one message, one action, nothing to fill in.
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Deps, UserState } from '../types';
 import type { Providers } from '../bank';
 import { demoChoices, providerForCountry } from '../bank';
 import { describeFailure, LinkError } from '../bank/types';
-import { timeZoneFor } from '../bank/countries';
+import { COUNTRIES, countryFor, timeZoneFor } from '../bank/countries';
 import { errorName } from '../log';
 import { completeLink, failLink, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
 import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink } from '../bank/sync';
 import { markPaid } from '../brain/trial';
+import { priceForUser, GB_MONTHLY_PENCE, type Price } from '../billing/price';
 import { channelOf } from '../transport';
 import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
@@ -229,14 +231,18 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
     if (!live) return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text Stash and I'll send you a new one.</p>");
 
+    // The one price for this person's country. None (Nigeria before PRICE_NG_MONTHLY is set): no price on the page, no checkout.
+    const price = priceForUser(state.profile, env);
+    if (!price) return page(reply, 503, 'Price coming soon', `<h1>The price is coming soon</h1><p>Stash's price for ${esc(COUNTRIES[countryFor(state.profile)].name)} isn't set yet, so there is nothing to pay. You can keep using Stash for now.</p>`);
+
     if (!cfg) {
       const testPay = admin !== null;
-      return page(reply, 503, 'Payments', `<h1>Keep Stash for £4.99 a month</h1><p>Payments aren't switched on in this test build.</p>${
+      return page(reply, 503, 'Payments', `<h1>Keep Stash for ${esc(price.line)}</h1><p>Payments aren't switched on in this test build.</p>${
         testPay ? `<form method="post" action="/pay/${esc(req.params.token)}/test"><button class="btn">Pretend I paid (test only)</button></form>` : ''}`);
     }
     try {
       const session = await stripeSubscription(cfg.secretKey, stripeFetch, {
-        token: req.params.token, userId: state.profile.userId, baseUrl: o.baseUrl, email: state.profile.email,
+        token: req.params.token, userId: state.profile.userId, baseUrl: o.baseUrl, email: state.profile.email, price,
       });
       if (!session.url) throw new StripeError('no url');
       return reply.redirect(session.url, 303);
@@ -276,15 +282,16 @@ function stripeGet(key: string, f: Fetch, sessionId: string): Promise<SubSession
   return stripeForm<SubSession>(key, f, 'GET', `/checkout/sessions/${encodeURIComponent(sessionId)}`);
 }
 
-/** £4.99 a month, billed by Stripe (no app store cut). */
-export function stripeSubscription(key: string, f: Fetch, i: { token: string; userId: string; baseUrl: string; email?: string }): Promise<SubSession> {
+/** The monthly price (billing/price.ts, GB £4.99 unless given), billed by Stripe (no app store cut). */
+export function stripeSubscription(key: string, f: Fetch, i: { token: string; userId: string; baseUrl: string; email?: string; price?: Pick<Price, 'currency' | 'amountMinor'> }): Promise<SubSession> {
+  const price = i.price ?? { currency: 'GBP', amountMinor: GB_MONTHLY_PENCE };
   return stripeForm<SubSession>(key, f, 'POST', '/checkout/sessions', {
     // Pre-filled so they don't type it twice; Stripe sends the receipts there.
     ...(i.email ? { customer_email: i.email } : {}),
     mode: 'subscription',
     'line_items[0][quantity]': '1',
-    'line_items[0][price_data][currency]': 'gbp',
-    'line_items[0][price_data][unit_amount]': '499',
+    'line_items[0][price_data][currency]': price.currency.toLowerCase(),
+    'line_items[0][price_data][unit_amount]': String(price.amountMinor),
     'line_items[0][price_data][recurring][interval]': 'month',
     'line_items[0][price_data][product_data][name]': 'Stash',
     client_reference_id: i.userId,

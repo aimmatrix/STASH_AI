@@ -45,6 +45,17 @@ export function timeZoneFor(p: Pick<Profile, 'phone'> & Partial<Pick<Profile, 'c
   return COUNTRY_LIST.find((c) => c.tz === p.tz)?.tz ?? 'Europe/London';
 }
 
+/**
+ * The country a profile belongs to, by the same order as timeZoneFor: the country they bank in, the currency, the phone prefix.
+ * Anything unclear is the UK (GB), as it is for the time zone.
+ */
+export function countryFor(p: Pick<Profile, 'phone'> & Partial<Pick<Profile, 'country' | 'currency'>>): CountryCode {
+  return p.country
+    ?? COUNTRY_LIST.find((c) => c.currency === p.currency)?.code
+    ?? countryFromPhone(p.phone ?? '')
+    ?? 'GB';
+}
+
 /** Re-derives profile.tz from what the profile now knows (call after the country or currency changes). */
 export function syncTimeZone(profile: Profile): void {
   profile.tz = timeZoneFor(profile);

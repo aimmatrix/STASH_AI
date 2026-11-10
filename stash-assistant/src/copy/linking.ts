@@ -11,7 +11,6 @@ import { sym } from '../money';
 import { isRefundCredit } from '../engine/filters';
 
 export const TRIAL_DAYS = 7;
-export const PRICE_LINE = '£4.99 a month';
 
 /**
  * What the sign-up page tells a new person (owner question: the exact words). Stash sends nothing to a number until that number
@@ -234,12 +233,36 @@ export function subReminder(items: { label: string; amount: Pence }[], when: 'to
 // Free trial
 // ---------------------------------------------------------------------------
 
-export function trialEndsTomorrow(): string {
-  return `Your free week ends tomorrow. If Stash is helping, it's ${PRICE_LINE} after that and you can cancel anytime. I'll send the link tomorrow.`;
+/**
+ * `price` is the text from billing/price.ts ('£4.99 a month'): every trial text takes it from the caller and none has a
+ * default, so a text can never show another country's price. A country with no price yet (Nigeria before PRICE_NG_MONTHLY
+ * is set) uses trialPricePending and never gets a pay link.
+ */
+export function trialEndsTomorrow(price: string): string {
+  return `Your free week ends tomorrow. If Stash is helping, it's ${price} after that and you can cancel anytime. I'll send the link tomorrow.`;
 }
 
-export function trialEndsToday(url: string): string {
-  return `Your free week ends today. Keep Stash for ${PRICE_LINE}:\n${url}\nCancel anytime.`;
+/** The day-before notice when the pay link already went (with the first Sunday review): no promise of a link tomorrow. */
+export function trialEndsTomorrowLinkSent(price: string): string {
+  return `Your free week ends tomorrow. If Stash is helping, it's ${price} after that and you can cancel anytime. Use the link I sent on Sunday to keep it.`;
+}
+
+/** The one line for a country with no price yet: no figure, no link, and Stash keeps working. */
+export function trialPricePending(): string {
+  return 'Your free week is nearly over, and the price for Nigeria is coming soon. You can keep using Stash for now.';
+}
+
+export function trialEndsToday(url: string, price: string): string {
+  return `Your free week ends today. Keep Stash for ${price}:\n${url}\nCancel anytime.`;
+}
+
+/**
+ * The pay link, sent with the first Sunday review when that falls before the last trial day. `daysLeft` is how many days
+ * are left (1 = the trial ends tomorrow); `ends` is the last day, as 'Sat 14 Nov'. On the last day itself use trialEndsToday.
+ */
+export function trialPayLinkEarly(url: string, price: string, daysLeft: number, ends: string): string {
+  const when = daysLeft === 1 ? 'tomorrow' : `on ${ends}`;
+  return `Your free week ends ${when}. Keep Stash for ${price}:\n${url}\nCancel anytime.`;
 }
 
 export function trialFollowUp(url: string): string {
@@ -252,18 +275,19 @@ export function trialFollowUpPlain(url: string): string {
 }
 
 /** The day-after follow-up when the last-day link never went out (so it cannot say "again"). */
-export function trialLinkLate(url: string): string {
-  return `Your free week has ended. Keep Stash for ${PRICE_LINE}:\n${url}\nCancel anytime. Reply HELP if it isn't working.`;
+export function trialLinkLate(url: string, price: string): string {
+  return `Your free week has ended. Keep Stash for ${price}:\n${url}\nCancel anytime. Reply HELP if it isn't working.`;
 }
 
-export function trialEnded(url: string): string {
-  return `Your free week has ended, so I've stopped your updates. Keep Stash for ${PRICE_LINE}:\n${url}`;
+export function trialEnded(url: string, price: string): string {
+  return `Your free week has ended, so I've stopped your updates. Keep Stash for ${price}:\n${url}`;
 }
 
 export function trialHelp(url: string): string {
   return `Sorry it's not working. Try the link again:\n${url}\nIf it still won't go through, email support@stashai.co.uk and we'll sort it.`;
 }
 
-export function paid(): string {
-  return `Thanks, you're all set. Stash is ${PRICE_LINE} and you can cancel anytime.`;
+/** `price` null (a country with no price set): no figure is mentioned. */
+export function paid(price: string | null): string {
+  return price ? `Thanks, you're all set. Stash is ${price} and you can cancel anytime.` : "Thanks, you're all set.";
 }
