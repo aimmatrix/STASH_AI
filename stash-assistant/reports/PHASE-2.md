@@ -1,4 +1,95 @@
-# Phase 2 report: live bank data (tasks 2.1 to 2.3 done; 2.4 and 2.5 not started)
+# Phase 2 report: live bank data (DONE)
+Branch and commit: feat/stash-assistant-product @ 1ce45ab5 (this report is committed on top). Phase start 052f9de9 (1,942 passed, 1 skipped).
+Gates on 1ce45ab5 (keys unset, each run alone, no pipe): typecheck exit 0; vitest exit 0, 58 files, 2,670 passed, 1 skipped; e2e exit 0, sam/priya/jay/alex 0 problems each, guard.log 4 rejected replies; `out/` byte-identical to the phase start demo.
+
+Phase 2 took four runs. Tasks 2.1 to 2.3 are described in the run history below; run 4 (this one, 10 Nov 2026, `docs/stash-assistant/BUILD-LOOP-RESUME-2.md`) did 2.4 and 2.5 under the new stop rule (review bar = the unsafe direction; anything else is an accepted limit).
+
+## Failed, parked
+None.
+
+## Tasks
+| Task | Final commit | Rounds | Final verdict |
+|---|---|---|---|
+| 2.1 bank sync | 80232a0e | 2 rework + fixer + 2nd reviewer + 1 extra | PASS (run 1) |
+| 2.2 bank feed mapping | a1508e11 | runs 1–3, see below | PASS (run 3) |
+| 2.3 income edge cases | f321d548 | runs 2–3, see below | PASS on the reviewer's proof (run 3) |
+| 2.4 naira and currency | a672d37e | 2 rework rounds, then Opus fixer, then fresh Opus reviewer | PASS, no findings |
+| 2.5 category library | 1ce45ab5 | 2 rework rounds, same reviewer | PASS, no findings |
+
+### Task 2.4: naira and currency (2293471f, 52fec306, 832d6f35, a672d37e)
+- **Files:** `src/money.ts` (one shared amount reader `MONEY_SOURCE`/`moneyMentions`/`parseMoney`; `THRESHOLDS` + `threshold(name, currency)`; `foreignMoney`, `formatIn`, whole-naira `formatExact`), `src/brain/rules.ts` (uses the shared reader; `normaliseText` keeps "&"; `NOT_CUT` on bare numbers), `src/brain/router.ts` (currency-mismatch check before routing; amount cap on `log_spend`, `goal_add_money`, `set_goal`), `src/brain/context.ts` (analysis built in the user's currency), `src/brain/intents.ts`, `src/brain/memory.ts`, `src/copy/afford.ts` (`currencyMismatch`, `amountTooLarge`, `goalTooLarge`), `src/copy/format.ts` (`exampleMoney`), `src/copy/messages.ts`, `src/copy/replies.ts`, `src/engine/moves.ts` (18 Nigerian banks in `INSTITUTIONS`; NUBAN kept in `transferKey`; NIP rows keyed on the counterparty), `src/engine/income.ts` (OPay, Kuda, PalmPay, Moniepoint money firms), `src/engine/goals.ts`, `src/engine/week.ts`, `src/bank/mono.ts` ("REVERSAL OF X"), `src/scheduler/scenarios.ts`.
+- **Tests:** `test/naira.spec.ts`, 180 tests. On ed33f304 (with throwing stubs for the 6 new exports) 118 fail; the other 62 guard behaviour that was already right.
+- **Review history:** round 1 CHANGES ("spent £12 M&S" logged £12,000,000; "spent £5 100 times" logged £5,100); round 2 CHANGES ("spent £1M&S" logged £1,000,000 because `normaliseText` dropped "&"); round 3 CHANGES (keeping "&" made "spent £2,000&£500 on rent" log £2). Opus fixer: the "&" rule sits only on a lone "m", and a `WHOLE` guard means no pattern can return a shorter version of a written number. Fresh Opus reviewer: PASS, no findings, over 100 probes in both currencies.
+- **Changes a GBP user can see (all the safe direction):** amounts above £1,000,000 are refused with one line (they were logged); "£12.505", "£5,10", "12.11.2026", "2,50" and a goal "need 12,500" now read nothing (they read £12, £5, £12.11, 250, £12); spend labels keep "&" ("fish & chips").
+
+### Task 2.5: category library (cc2c1d35, abcd6b11, 1ce45ab5)
+- **Files:** `src/engine/categoryLibrary.ts` (rewritten), `src/brain/router.ts`, `src/bank/sync.ts`, `src/brain/linking.ts`, `src/bank/mono.ts` and `src/bank/truelayer.ts` (`cardProven: false` on a fallback "card" type), `src/types.ts`, `src/fixtures/merchants.ts` (comment only).
+- **What it does:** entries are kept per country. A user's answer applies to them at once (their own rules) and is a vote with their user id; it reaches others only when `PROMOTION_MIN_USERS` = 3 distinct users in that country agree and the latest vote agrees. A model label is shared per country, only at or above `MIN_AI_CONFIDENCE`, never over a promoted answer. The library refuses person names, family words, account numbers, sort codes, NUBANs, phones, emails, transfer wording and `own` answers; a person-shaped key is shared from a model label only on a provider-proven card payment. `forgetUser` removes a user's votes. Old (v1) files: entries with no country and every user entry are dropped; raw examples are replaced by the key.
+- **Tests:** `test/categoryLibrarySafety.spec.ts`, 66 tests (51 fail on a672d37e on behaviour, plus later rounds' tests failing on their previous commit). One existing test body in `test/linking.spec.ts` (~259, "user answer beats the AI") was rewritten: it asserted that one user's answer is shared at once, which this task forbids. The reviewer judged it follows acceptance item 2 and is not a weakening; the per-user half is covered in the new spec.
+- **Review history:** round 1 CHANGES (a plain Mono debit is typed "card", so a person's name the model called a merchant was shared); round 2 CHANGES (a name starting with POS/WEB/CARD, e.g. "POSI ADEYEMI", counted as card proof); round 3 PASS.
+- `lookupMerchant` is unchanged: matching depends on the text only, so its memo key stays the text; two guard tests pin that.
+
+## Acceptance checklist (Phase 2)
+- Sync, encrypted refresh token, daily and on-demand fetch, de-duplication, re-link text: **done** (2.1, `bankSync*.spec.ts`).
+- Manual logs not double counted: **done** (2.1).
+- Own-account moves, credit cards, refunds, money from a person, month-word bills: **done** (2.2, `bankFeeds.spec.ts`).
+- Relinking keeps cash logs: **done** (2.1).
+- Income edge cases: **done** (2.3).
+- "₦1.5m", "NGN 500000", "₦ 500 000": **done** (2.4, `naira.spec.ts` block 1).
+- Goals above ₦1,000,000: **done** (2.4, block 2).
+- Mono type mapping against realistic fixtures: **done** (2.4, block 3; the narration format is UNVERIFIED).
+- Currency follows the account; a ₦ amount on a £ account is never shown as £: **done** (2.4, block 4; nothing is logged and one line is sent).
+- Per-currency thresholds, including `eventRoom`'s 500: **done** (2.4, block 9; GBP values pinned by a test).
+- Category library safe per user and per country: **done** (2.5).
+- Two-week simulated run where daily sync changes "spent today" and the Sunday review: **done** (2.1 and 2.2).
+
+## Not done or not verified
+- Not verified against live APIs (no live calls by rule): Mono `monoDate`, TrueLayer `to`, Mono re-link signal, and the Mono narration shapes used in `naira.spec.ts`.
+- `forgetUser` is not yet called on reset or delete (Phase 3).
+- `bank.ambiguousMerges` is still recorded and never read (Phase 4).
+
+## Accepted limits in the unsafe direction (run 4; all identical to the commit before the task unless marked)
+Task 2.4:
+1. "spent £1 500 on rent" logs £1 and "£5 000" logs £5 (a pound sign never takes a space-grouped number).
+2. "₦5 thousand" logs ₦5, "₦2 billion" logs ₦2.
+3. `weeklyAmountFrom` (`src/engine/answers.ts:48`) reads "₦150 000 a week" as ₦150 a week.
+4. A detached "m" ("£1.5 m") logs 1.50.
+5. A range ("£10-15") logs the lower figure; "lunch at 12.50 was £8" logs 12.50; a sentence with several amounts logs the first.
+6. NIP rows whose name field is generic ("NIP/GTB/TRANSFER/ADA OBI") share the key "TRANSFER <amount>", for equal amounts only.
+7. *(New, demo panel only)* the scenario buttons (`src/scheduler/scenarios.ts:84-85`) send £ over-budget alerts to a naira user; the real scheduler, router and linking paths are in the user's currency.
+8. "O-PAY" and "OPAY TECHNOLOGY LTD" credits are still counted as pay.
+
+Task 2.5:
+1. A real card payment to a personal name (TrueLayer PURCHASE to "JOHN SMITH", "POS ADA OBI") is shared if the model calls it a merchant (`AI_PERSON_SHAPED_CARD_EXEMPTION`, owner question).
+2. One-word, four-word or prefixed names ("TOLU", "USSD ADA OBI") are not caught by the name check: shareable from a model label or by 3 votes. Before this task they were shared after one answer.
+3. A library file written by cc2c1d35 (never run in production, none exists) could hold a person-shaped entry.
+
+## Dependency changes
+`git diff 052f9de9 -- stash-assistant/package.json stash-assistant/package-lock.json`: none.
+
+## Questions for the owner (new in run 4)
+1. A ₦ amount from a £ user (or £ from a ₦ user): log nothing and reply "Your Stash is in pounds, so I can't add ₦500,000. Send it in £?" (`currencyMismatch`). Or offer to convert?
+2. Naira thresholds (`THRESHOLDS` in `src/money.ts`, about 2,000× the pound value): e.g. "under £5" → ₦10,000, bill-exact cut-off ₦40,000, amount cap ₦2bn. Right values?
+3. Naira rounding step: whole naira today; ₦100 or ₦500?
+4. Amounts under ₦10 still show kobo ("₦4.50"), pinned by `test/linking.spec.ts:84`. Change to whole naira?
+5. "N500" is not read as naira. Should a capital N before a number mean naira for naira users?
+6. OPay, Kuda, PalmPay and Moniepoint credits are held with one question as money firms. OK?
+7. Fidelity, Keystone and Polaris banks are matched only with "BANK" after them. OK?
+8. Naira price: the subscription line still says "£4.99 a month" for Nigerian users (Phase 5 makes it per country).
+9. The amount cap refuses spends and goals above £1,000,000 (they were accepted). OK?
+10. `PROMOTION_MIN_USERS` = 3 users agreeing before a category answer is shared. Right number? Should a bank-verified user count more?
+11. `AI_PERSON_SHAPED_CARD_EXEMPTION` = on: a two-word name on a proven card payment can be shared from a model label (keeps "SHOPRITE LEKKI" shared; risks "JOHN SMITH" at a market stall). Keep on?
+12. Earlier Phase 2 questions (runs 1 and 2) are below and still open.
+
+## Risks the next phase should know about
+- **Phase 3:** besides the store fields listed in the brief, a user's category answers now live on their record (`rules`) and as votes in the shared library with their user id; delete must call `forgetUser`. `Txn.cardProven` is a new stored field.
+- **Phase 4:** amounts now go through one reader (`moneyMentions` in `src/money.ts`) and `normaliseText` keeps "&". The number guard work in Phase 4 should use the same reader, not a new pattern. The amount cap and mismatch checks run in `router.execute` and before routing.
+- **Phase 5:** the price line is GBP for everyone.
+- **Test runtime:** 58 files, about 13s wall; `test/naira.spec.ts` adds 180 tests.
+
+---
+
+# Earlier: run 3 (tasks 2.2 and 2.3 finished)
 
 ## Run 3 (10 Nov 2026, owner-approved targeted round): tasks 2.2 and 2.3 now PASS
 
