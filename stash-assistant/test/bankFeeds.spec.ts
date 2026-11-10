@@ -1300,3 +1300,159 @@ describe('history without account information is read as before', () => {
     expect(resolveMoves(txns, D(1))).toEqual(txns);
   });
 });
+
+// ===========================================================================
+describe('R12. fix round for the four open 2.2 defects', () => {
+  const xfer = (id: string, day: IsoDay, desc: string, pounds: number) => tl(CUR, tlRow(id, day, desc, -pounds, { category: 'TRANSFER' }));
+  const paymentIn = (card: TlAccountRef, id: string, day: IsoDay, pounds: number) => tl(card, tlRow(id, day, 'PAYMENT RECEIVED - THANK YOU', pounds, { category: 'CREDIT' }));
+  const open = (a: Analysis) => a.questions.filter((q) => q.kind === 'own_or_spend' && q.status !== 'answered');
+  /** Answers the open own_or_spend question about `pounds` with option `optionKey` and returns the rules and questions to carry on with. */
+  const answerAbout = (a: Analysis, pounds: number, optionKey: string, day: IsoDay, rules: AnswerRule[]) => {
+    const q = open(a).find((x) => x.prompt.startsWith(`Was the £${pounds} to `));
+    if (!q) throw new Error(`no open own_or_spend question about £${pounds}`);
+    const r = applyAnswer({ analysis: a, questionId: q.id, optionKey, at: at(day, '10:00') });
+    if (!r.ok) throw new Error('answer failed');
+    return { rules: [...rules, ...r.rules], prior: a.questions.map((x) => (x.id === r.question.id ? r.question : x)) };
+  };
+
+  // --- 1. a key left with only bank wording: a remembered answer covers the same amount only ---
+  it.each([
+    ['FASTER PAYMENT 2045 100', 'FASTER PAYMENT 7781 3302', 'FASTER PAYMENT 31 999', 'FASTER PAYMENT 2045 104'],
+    ['ONLINE PAYMENT REF 01/26', 'ONLINE PAYMENT REF 4471', 'ONLINE PAYMENT REF 02/26', 'ONLINE PAYMENT REF 03/26'],
+  ])('1. "own" on £150 "%s": £60 "%s" and £70 "%s" are still asked and still counted; each answer is kept for its own amount', (first, sixty, seventy, nextSixty) => {
+    const base = [...steady(), xfer('wo1', D(1), first, 150)];
+    const a = run(base, D(3));
+    expect(open(a)).toHaveLength(1);
+    const one = answerAbout(a, 150, '1', D(3), []);
+    expect(spent(run(base, D(3), one.rules, one.prior), MON, D(6))).toBe(0);
+    // A week later: two transfers with the same bank wording but other amounts.
+    const rows = [...base, xfer('wo2', D(8), sixty, 60), xfer('wo3', D(9), seventy, 70)];
+    const b = run(rows, D(10), one.rules, one.prior);
+    const amounts = (x: Analysis) => open(x).map((q) => /^Was the £(\d+) to /.exec(q.prompt)?.[1]).sort();
+    expect(amounts(b)).toEqual(['60', '70']); // one question each: the £150 answer does not reach them
+    expect(b.txns.filter((t) => t.unsure).map((t) => t.id).sort()).toEqual(['tl_wo2', 'tl_wo3']);
+    expect(spent(b, D(7), D(13))).toBe(13000); // both counted while their questions wait (the conservative rule)
+    expect(spent(b, MON, D(6))).toBe(0); // the £150 answer still holds
+    // "own" on the £60: remembered for £60 (a later £60 with the same wording is not asked), the £70 still waits and counts.
+    const two = answerAbout(b, 60, '1', D(10), one.rules);
+    const later = [...rows, xfer('wo4', D(12), nextSixty, 60)];
+    const c = run(later, D(13), two.rules, two.prior);
+    expect(amounts(c)).toEqual(['70']);
+    expect(spent(c, D(7), D(13))).toBe(7000);
+  });
+
+  it('1. TRANSFER_ANSWER_KEY: a wording-only key carries the amount; a payee, reference word, sort code or account number does not need it', () => {
+    const k = (description: string, pounds: number) => transferKey({ description, amount: -pounds * 100 });
+    expect(k('FASTER PAYMENT 2045 100', 150)).toBe(k('FASTER PAYMENT 2045 104', 150));
+    expect(k('FASTER PAYMENT 2045 100', 150)).not.toBe(k('FASTER PAYMENT 7781 3302', 60));
+    expect(k('ONLINE PAYMENT REF 01/26', 150)).not.toBe(k('ONLINE PAYMENT REF 4471', 60));
+    expect(k('ONLINE PAYMENT REF RENT', 150)).not.toBe(k('ONLINE PAYMENT REF DINNER', 150));
+    expect(k('ONLINE PAYMENT REF RENT', 150)).toBe(k('ONLINE PAYMENT REF RENT', 600));
+    expect(k('TO MARCUS', 150)).toBe(k('TO MARCUS', 60));
+    expect(k('TRANSFER 31204455 07/26', 150)).toBe(k('TRANSFER 31204455 08/26', 60));
+  });
+
+  // --- 2. a month or date after a named bank or building society is not part of who was paid ---
+  it.each([
+    ['NATIONWIDE JUL', 'NATIONWIDE NOV', 'NATIONWIDE'],
+    ['TO HALIFAX 12345678 JUL', 'TO HALIFAX 12345678 NOV', 'TO HALIFAX 12345678'],
+    ['TO HALIFAX 12345678 07/26', 'TO HALIFAX 12345678 AUG 2026', 'TO HALIFAX 12345678'],
+    ['TO MONZO JULY', 'TO MONZO NOVEMBER', 'TO MONZO'],
+    ['TO BARCLAYS 20-45-45 31204455 10JUL26', 'TO BARCLAYS 20-45-45 31204455 JUL/26', 'TO BARCLAYS 20-45-45 31204455'],
+  ])('2. "%s" and "%s" have the one key "%s": the month or date is dropped, the sort code and account number kept', (one, two, key) => {
+    expect(transferKey({ description: one, amount: -15000 })).toBe(key);
+    expect(transferKey({ description: two, amount: -6000 })).toBe(key);
+  });
+
+  it('2. a named bank\'s account number still tells two accounts apart, and people keep their month-like names', () => {
+    expect(transferKey({ description: 'TO HALIFAX 12345678 JUL' })).not.toBe(transferKey({ description: 'TO HALIFAX 87654321 JUL' }));
+    expect(transferKey({ description: 'SARAH MAY' })).toBe('SARAH MAY');
+    expect(transferKey({ description: 'TO MARCUS JUNE' })).toBe('TO MARCUS JUNE');
+    expect(transferKey({ description: 'TO MARCUS JUNE' })).not.toBe(transferKey({ description: 'TO MARCUS' }));
+    expect(transferKey({ description: 'APRIL JONES' })).toBe('APRIL JONES');
+  });
+
+  it.each([
+    [(m: number) => `NATIONWIDE ${['JUL', 'AUG', 'SEP', 'OCT', 'NOV'][m]}`],
+    [(m: number) => `TO HALIFAX 12345678 ${['JUL', 'AUG', 'SEP', 'OCT', 'NOV'][m]}`],
+    [(m: number) => `TO MONZO ${['JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER'][m]}`],
+  ])('2. a monthly £150 transfer to a named bank answered "my own account" once is asked only in month 0 and counts £0 after (%#)', (desc) => {
+    const months = ['2026-07-03', '2026-08-03', '2026-09-03', '2026-10-03', '2026-11-03'];
+    const rows = [...steady()];
+    let rules: AnswerRule[] = [];
+    let prior: Question[] | undefined;
+    const askedIn: number[] = [];
+    months.forEach((day, m) => {
+      rows.push(xfer(`nb${m}`, day, desc(m), 150));
+      const a = run(rows, addDays(day, 1), rules, prior);
+      if (open(a).length === 0) return;
+      askedIn.push(m);
+      ({ rules, prior } = answerAbout(a, 150, '1', addDays(day, 1), rules));
+    });
+    expect(askedIn).toEqual([0]);
+    const end = run(rows, D(0), rules, prior);
+    expect(open(end)).toEqual([]);
+    for (const day of months) expect(spent(end, day, day), day).toBe(0);
+  });
+
+  // --- 3. a card company's loan, mortgage or insurance counts at once, even with its card linked ---
+  it.each([
+    ['MBNA LOAN', MBNA_CARD, 'mbna'],
+    ['M&S BANK LOAN', { id: 'crd', card: true, name: 'Credit Card M&S Bank' }, 'ms_bank'],
+    ['M&S BANK INSURANCE', { id: 'crd', card: true, name: 'Credit Card M&S Bank' }, 'ms_bank'],
+    ['VANQUIS BANK LOAN', { id: 'crd', card: true, name: 'Classic Vanquis' }, 'vanquis'],
+    ['AMEX MORTGAGE', AMEX_CARD, 'amex'],
+  ] as [string, TlAccountRef, string][])('3. "%s" with that company\'s card linked is a loan or insurance payment: counted at once, never held as the card being paid off', (payee, card, issuer) => {
+    const buys = [tl(card, tlRow('cl1', D(0), 'DELIVEROO', -30, { category: 'PURCHASE' }))];
+    const pay = tl(CUR, tlRow('cp1', D(2), payee, -300, { category: 'DIRECT_DEBIT' }));
+    expect(cardPaymentWaits(pay, new Map([[card.id, issuer]]), D(2))).toBe(false);
+    const a = run([...steady(), ...buys, pay], D(2));
+    expect(typeOf(a, 'tl_cp1')).toBe('direct_debit');
+  });
+
+  it.each([
+    ['JOHN LEWIS FINANCE', { id: 'crd', card: true, name: 'Partnership Card John Lewis Finance' }, 'newday'],
+    ['CAPITAL ONE', { id: 'crd', card: true, name: 'Classic Capital One' }, 'capital_one'],
+    ['MBNA', MBNA_CARD, 'mbna'],
+  ] as [string, TlAccountRef, string][])('3. "%s" (FINANCE alone is not a loan for a card company) is still the card being paid off: it waits for the credit', (payee, card, issuer) => {
+    const pay = tl(CUR, tlRow('cq1', D(2), payee, -300, { category: 'DIRECT_DEBIT' }));
+    expect(cardPaymentWaits(pay, new Map([[card.id, issuer]]), D(2))).toBe(true);
+    const a = run([...steady(), tl(card, tlRow('cq0', D(0), 'DELIVEROO', -30, { category: 'PURCHASE' })), pay], D(2));
+    expect(typeOf(a, 'tl_cq1')).toBe('transfer_own');
+  });
+
+  // --- 4. a lender or bill payment is never the sending side of a card-credit pair ---
+  const HALIFAX_CARD: TlAccountRef = { id: 'crd', card: true, name: 'Clarity Halifax' };
+  const halifaxBuys = () => [tl(HALIFAX_CARD, tlRow('hb0', D(0), 'DELIVEROO', -30, { category: 'PURCHASE' }))];
+
+  it.each(['HALIFAX LOAN', 'HALIFAX MORTGAGE', 'MBNA LOAN'])('4. £300 "%s" and a £300 card credit two days later do not pair: the payment counts, the credit is the card being paid', (payee) => {
+    const card = payee.startsWith('MBNA') ? MBNA_CARD : HALIFAX_CARD;
+    const loan = tl(CUR, tlRow('hl1', D(2), payee, -300, { category: 'DIRECT_DEBIT' }));
+    const a = run([...steady(), tl(card, tlRow('hb0', D(0), 'DELIVEROO', -30, { category: 'PURCHASE' })), loan, paymentIn(card, 'hc1', D(4), 300)], D(5));
+    expect(typeOf(a, 'tl_hl1')).toBe('direct_debit');
+    expect(typeOf(a, 'tl_hc1')).toBe('transfer_own');
+    expect(a.txns.find((t) => t.id === 'tl_hl1')!.unsure).toBeUndefined();
+  });
+
+  it('4. £300 "HALIFAX LOAN" by faster payment with a Halifax card credit two days later: the loan is counted (£300)', () => {
+    const loan = xfer('hf1', D(2), 'HALIFAX LOAN', 300);
+    const a = run([...steady(), ...halifaxBuys(), loan, paymentIn(HALIFAX_CARD, 'hf2', D(4), 300)], D(5));
+    expect(typeOf(a, 'tl_hf1')).toBe('faster_payment');
+    expect(spent(a, D(2), D(2))).toBe(30000);
+  });
+
+  it.each(['HALIFAX', 'HALIFAX DIRECT DEBIT'])('4. "%s" £300 and the Halifax card credit two days later still pair', (payee) => {
+    const pay = tl(CUR, tlRow('hp1', D(2), payee, -300, { category: 'DIRECT_DEBIT' }));
+    const a = run([...steady(), ...halifaxBuys(), pay, paymentIn(HALIFAX_CARD, 'hp2', D(4), 300)], D(5));
+    expect([typeOf(a, 'tl_hp1'), typeOf(a, 'tl_hp2')]).toEqual(['transfer_own', 'transfer_own']);
+    expect(spent(a, D(2), D(2))).toBe(0);
+  });
+
+  it('4. a same-day £300 "HALIFAX CREDIT CARD" payoff and £300 "HALIFAX LOAN": the payoff takes the credit and the loan counts', () => {
+    const loan = tl(CUR, tlRow('hl1', D(2), 'HALIFAX LOAN', -300, { category: 'DIRECT_DEBIT' }));
+    const payoff = tl(CUR, tlRow('hp1', D(2), 'HALIFAX CREDIT CARD', -300, { category: 'DIRECT_DEBIT' }));
+    const a = run([...steady(), ...halifaxBuys(), loan, payoff, paymentIn(HALIFAX_CARD, 'hc1', D(4), 300)], D(5));
+    expect([typeOf(a, 'tl_hp1'), typeOf(a, 'tl_hc1')]).toEqual(['transfer_own', 'transfer_own']);
+    expect(typeOf(a, 'tl_hl1')).toBe('direct_debit');
+  });
+});

@@ -39,7 +39,7 @@
 //    (UNCERTAIN_MONEY_RULE, engine/uncertain.ts), and is corrected when answered.
 import { diffDays } from '../clock';
 import { lookupMerchant } from '../fixtures/merchants';
-import type { AnswerRule, IsoDay, Txn, TxnType } from '../types';
+import type { AnswerRule, IsoDay, Pence, Txn, TxnType } from '../types';
 import { BILL_REFERENCE_WORDS, isCompanyName, isMonth, looksLikePerson, merchantName, REFUND_WORDS, slugKey } from './normalise';
 import { provisionalTreatment } from './uncertain';
 
@@ -165,6 +165,21 @@ const hasBillWord = (t: Txn): boolean => textOf(t).split(/\s+/).some((w) => BILL
  */
 const paysLenderOrBill = (t: Txn): boolean =>
   LENDER_WORDS.test(textOf(t)) || textOf(t).split(/\s+/).some((w) => BILL_REFERENCE_WORDS.has(w) && !GENERIC_PAYEE_WORDS.has(w));
+/**
+ * A card company's own loan, mortgage or insurance ('MBNA LOAN', 'M&S BANK INSURANCE', 'VANQUIS BANK LOAN'). Narrower than
+ * LENDER_WORDS on purpose: FINANCE alone is part of card names ('JOHN LEWIS FINANCE' is the card being paid off).
+ */
+const CARD_COMPANY_LENDING_WORDS = /\b(?:LOANS?|MORTGAGES?|INSURANCE)\b/;
+/**
+ * LENDER_OR_BILL_RULE, the one function for it: a payment to a card company, bank or building society that pays a loan, a
+ * mortgage, insurance or another bill, not a card. It never waits for a card's credit (CARD_PAYMENT_WAITING_RULE) and is never
+ * the sending side of a card-credit pair (CARD_PAYMENT_PAIR_RULE): it counts the day it lands.
+ */
+function paysLenderNotCard(t: Txn): boolean {
+  const kind = paymentKind(t);
+  if (kind === 'card') return CARD_COMPANY_LENDING_WORDS.test(textOf(t));
+  return kind === 'bank' && paysLenderOrBill(t);
+}
 
 /** Neither a shop, nor a person, nor a bill: what an own-account move looks like. A card company's or bank's name wins over a shop or person match ('TESCO BANK', 'M&S BANK', 'HALIFAX CLARITY'). */
 function plain(t: Txn): boolean {
@@ -188,6 +203,8 @@ function fits(d: Txn, c: Txn, cards: ReadonlyMap<string, string | undefined>): b
   if (c.onCard) {
     // A payment to one card company is never the credit on another company's card (CARD_ISSUER_MATCH).
     if (!cardMatches(d, cards.get(c.account as string))) return false;
+    // A loan, mortgage, insurance or other bill to that company is not the card being paid (LENDER_OR_BILL_RULE).
+    if (paysLenderNotCard(d)) return false;
     // Paying a card: the credit lands the same day or up to CARD_CREDIT_LATE_DAYS later (one day earlier is posting noise).
     const gap = diffDays(d.date, c.date);
     return gap >= -1 && gap <= CARD_CREDIT_LATE_DAYS;
@@ -245,10 +262,11 @@ export function cardPaymentWaits(t: Txn, cards: ReadonlyMap<string, string | und
   const kind = paymentKind(t);
   if (!kind || t.amount >= 0 || !SENDING_TYPES.has(t.type) || t.account === undefined || t.onCard) return false;
   if (diffDays(t.date, asOf) > CARD_PAYMENT_WINDOW_DAYS) return false; // no credit came: it counts, on its own day
+  // A mortgage, loan, insurance or other bill ('BARCLAYS MORTGAGE', 'HALIFAX LOAN', 'TESCO BANK CAR INSURANCE', and from a card
+  // company 'MBNA LOAN', 'M&S BANK INSURANCE') is not its card being paid off: it counts at once, even with that card linked
+  // (LENDER_OR_BILL_RULE).
+  if (paysLenderNotCard(t)) return false;
   if (kind === 'card') return [...cards.values()].some((issuer) => cardMatches(t, issuer));
-  // A bank's mortgage, loan, insurance or other bill ('BARCLAYS MORTGAGE', 'HALIFAX LOAN', 'TESCO BANK CAR INSURANCE') is not
-  // its card being paid off: it counts at once, even with that bank's card linked.
-  if (paysLenderOrBill(t)) return false;
   // A bank's name alone waits only for a linked card of THAT bank; with any other card it is a transfer to a bank (asked about).
   const bank = issuerOf(textOf(t));
   return [...cards.values()].some((issuer) => issuer === bank);
@@ -265,17 +283,36 @@ const GENERIC_PAYEE_WORDS = new Set(['TO', 'FROM', 'ONLINE', 'MOBILE', 'INTERNET
  * 20-45-45 31204455') the whole text is the key, reference, sort code and account number included: an answer about one never
  * covers a different payment that happens to share the wording ('ONLINE PAYMENT REF RENT' is asked about again). Months, dates and
  * serial numbers are left out of it (changesEachTime), so the same monthly transfer keeps one key and one answer.
+ *  - A named bank or building society (INSTITUTIONS): its name without months or dates, plus any sort code and account number
+ *    ('NATIONWIDE JUL' -> 'NATIONWIDE', 'TO HALIFAX 12345678 JUL' -> 'TO HALIFAX 12345678'). A month after a PERSON stays
+ *    ('SARAH MAY', 'TO MARCUS JUNE'): May, June and April are names too.
+ *  - WORDING_ONLY_KEY_RULE: when nothing is left but bank wording (no payee name, reference word, sort code or account number:
+ *    'FASTER PAYMENT 2045 100', 'ONLINE PAYMENT REF 01/26'), nothing says who was paid, so the AMOUNT is part of the key: an answer
+ *    covers payments of that same amount only, and any other amount is asked about (and counted meanwhile, UNCERTAIN_MONEY_RULE).
+ *    The question, the stored answer and the lookup all read this one key, so they always agree.
  */
-export function transferKey(t: Pick<Txn, 'description' | 'counterparty'>): string {
+export function transferKey(t: Pick<Txn, 'description' | 'counterparty'> & { amount?: Pence }): string {
   const name = merchantName(t);
-  const words = name.split(' ').filter((w) => w && !/^\d/.test(w) && !GENERIC_PAYEE_WORDS.has(w));
-  if (words.length > 0) return name;
   const whole = `${t.description} ${t.counterparty ?? ''}`.toUpperCase();
+  const strip = (tok: string) => tok.replace(/^[-/.']+|[-/.']+$/g, '');
+  const tokens = whole.replace(/[^A-Z0-9\-/.']+/g, ' ').split(' ').filter(Boolean);
+  const words = name.split(' ').filter((w) => w && !/^\d/.test(w) && !GENERIC_PAYEE_WORDS.has(w));
+  if (words.length > 0) {
+    if (!named(name)) return name;
+    // A named bank: who was paid is the bank and the account there, never the month (STABLE_TRANSFER_KEY_RULE).
+    const kept = name.split(' ').filter((tok) => tok && !changesEachTime(strip(tok)));
+    for (const tok of tokens.map(strip)) if (SORT_CODE_OR_ACCOUNT.test(tok) && !kept.includes(tok)) kept.push(tok);
+    return kept.join(' ') || name;
+  }
   const keyOf = (s: string) => s.replace(/[^A-Z0-9-]+/g, ' ').trim();
   // What changes from one month to the next is not who was paid (STABLE_TRANSFER_KEY_RULE): 'ONLINE TRANSFER REF JUL' and '... REF
   // AUG', 'TRANSFER 31204455 07/26' and '... 08/26', 'FASTER PAYMENT 2045 100' and '... 2045 104' are one payee each time.
-  const kept = whole.replace(/[^A-Z0-9\-/.']+/g, ' ').split(' ').filter((tok) => tok && !changesEachTime(tok.replace(/^[-/.']+|[-/.']+$/g, '')));
-  return keyOf(kept.join(' ')) || keyOf(whole);
+  const kept = tokens.filter((tok) => !changesEachTime(strip(tok)));
+  const key = keyOf(kept.join(' '));
+  if (!key) return keyOf(whole);
+  // WORDING_ONLY_KEY_RULE: only bank wording is left, so the amount says which payment this is.
+  const wordingOnly = key.split(' ').every((tok) => GENERIC_PAYEE_WORDS.has(tok) || !/[A-Z0-9]/.test(tok));
+  return wordingOnly && t.amount !== undefined ? `${key} ${(Math.abs(t.amount) / 100).toFixed(2)}` : key;
 }
 
 /** A sort code ('20-45-45', '204545') or an account number ('31204455'): who the money went to, kept in a transfer's key. */
