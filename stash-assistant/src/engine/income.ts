@@ -19,7 +19,7 @@ import {
   cadenceWords, coefficientOfVariation, confidenceScore, dayOfMonthOf, detectCadence, isLastWorkingDayPattern,
   detectCadenceByInterval, isStopped, median, modeOrMedian, monthlyAnchorFor, nextOnOrAfter, percentile,
 } from './cadence';
-import { REFUND_WORDS, isFamilyKey, isPersonToPerson, normaliseKey, slugKey, titleCaseKey } from './normalise';
+import { REFUND_WORDS, isFamilyKey, isPersonToPerson, merchantName, normaliseKey, slugKey, titleCaseKey } from './normalise';
 import { namesInstitution } from './moves';
 import { provisionalTreatment } from './uncertain';
 
@@ -124,19 +124,64 @@ function payWording(description: string): boolean {
   if (/\b(?:SALARY|WAGES?|PAYROLL)\b/.test(up)) return true;
   return COMPANY_MARK.test(up) && /\b(?:PAY|SAL)\b/.test(up);
 }
-/** Banks, e-money and investment firms, and expense money: their credits are never pay, whatever the amount or the wording. */
-const MONEY_FIRMS = /\b(?:WISE|TRANSFERWISE|PAYPAL|COINBASE|KRAKEN|BINANCE|CRYPTO|TRADING ?212|FREETRADE|ETORO|NUTMEG|VANGUARD|HARGREAVES|PAYONEER|SKRILL|NETELLER|REVOLUT|BANK|BUILDING SOCIETY|INVEST(?:MENTS?|ING)?|SECURITIES|BROKERS?|EXCHANGE|WEALTH|PENSIONS?|EXPENSES?)\b/;
 /**
- * The credit comes from a bank, e-money or investment firm, or is expenses: money that is not pay however it repeats. A bank or
- * building society EMPLOYER is the exception: SALARY or PAYROLL beside a company marker (LTD, LIMITED, PLC, LLP, INC) or BUILDING
- * SOCIETY is pay ('BARCLAYS BANK UK PLC SALARY'). 'FROM MONZO SALARY' (a move from the user's own bank) has no marker and stays out.
+ * MONEY_FIRM_RULE, part 1: e-money, payment, crypto and investment firms, BY NAME. A credit that names one anywhere (the payer or
+ * the reference) is money moved or cashed out until the user says otherwise. Only names: never a word an employer or a bank's
+ * routing text can carry (BANK, EXCHANGE, INVESTMENTS, PENSIONS, WEALTH, SECURITIES: 'BANK GIRO CREDIT', 'CORN EXCHANGE LTD',
+ * 'TEACHERS PENSIONS' and 'ACME INVESTMENTS LTD' are pay).
  */
-const notPayer = (text: string): boolean => {
-  const up = text.toUpperCase();
-  if (/\bEXPENSES?\b/.test(up)) return true;
-  if (/\b(?:SALARY|PAYROLL)\b/.test(up) && (COMPANY_MARK.test(up) || /\bBUILDING SOCIETY\b/.test(up))) return false;
-  return MONEY_FIRMS.test(up) || namesInstitution(text);
-};
+const MONEY_FIRMS = /\b(?:WISE|TRANSFERWISE|PAYPAL|COINBASE|KRAKEN|BINANCE|CRYPTO\.COM|TRADING ?212|FREETRADE|ETORO|NUTMEG|VANGUARD|HARGREAVES LANSDOWN|PAYONEER|SKRILL|NETELLER|REVOLUT)\b/;
+const EXPENSES = /\bEXPENSES?\b/;
+/**
+ * Words that may sit beside a bank's or card company's name in its own credit ('HSBC UK BANK PLC', 'AMERICAN EXPRESS SERVICES
+ * EUROPE LTD', 'MONZO SALARY POT', 'FROM HALIFAX'), routing wording among them. Any other word makes the payer someone else whose
+ * name only contains the bank's ('LLOYDS PHARMACY LTD', 'NATIONWIDE LOGISTICS LTD', 'CHASE FARM HOSPITAL', 'FLUID DESIGN LTD').
+ */
+const INSTITUTION_FILLER = new Set([
+  'UK', 'GB', 'EUROPE', 'EU', 'INTERNATIONAL', 'PLC', 'LTD', 'LIMITED', 'LLP', 'INC', 'GROUP', 'HOLDINGS', 'CO', 'COMPANY', 'THE',
+  'AND', '&', 'OF', 'ROYAL', 'BANK', 'BANKING', 'BUILDING', 'SOCIETY', 'CARD', 'CARDS', 'CREDIT', 'SERVICES', 'FINANCIAL', 'FINANCE',
+  'SAVINGS', 'SAVER', 'SAVERS', 'POT', 'POTS', 'ISA', 'ACCOUNT', 'ACC', 'CURRENT', 'INTEREST', 'CASHBACK', 'REWARD', 'REWARDS', 'MONEY',
+  'FROM', 'TO', 'TRANSFER', 'TRF', 'TFR', 'GIRO', 'BGC', 'BACS', 'FP', 'FPI', 'FASTER', 'PAYMENT', 'PAYMENTS', 'RECEIVED', 'REF',
+  'REFERENCE', 'NIP', 'VIA', 'DIRECT', 'ONLINE', 'MOBILE', 'SALARY', 'PAYROLL', 'PAY', 'WAGES',
+]);
+/**
+ * MONEY_FIRM_RULE, part 2: the payer IS a bank, building society or card company from the one INSTITUTIONS list
+ * (engine/moves.ts namesInstitution): its name, with nothing beside it but INSTITUTION_FILLER and numbers. The name is found as
+ * the shortest run of words that names one ('BANK OF SCOTLAND', 'AMERICAN EXPRESS'), and removed until none is left.
+ */
+function institutionIsPayer(name: string): boolean {
+  if (!namesInstitution(name)) return false; // most payers: one pass over the list
+  let words = name.toUpperCase().split(/\s+/).filter(Boolean);
+  let found = false;
+  for (let guard = 0; guard < 4; guard++) {
+    let span: [number, number] | undefined;
+    for (let len = 1; len <= Math.min(5, words.length) && !span; len++) {
+      for (let i = 0; i + len <= words.length; i++) {
+        if (namesInstitution(words.slice(i, i + len).join(' '))) { span = [i, i + len]; break; }
+      }
+    }
+    if (!span) break;
+    found = true;
+    words = [...words.slice(0, span[0]), ...words.slice(span[1])];
+  }
+  return found && words.every((w) => INSTITUTION_FILLER.has(w) || /\d/.test(w) || !/[A-Z]{2}/.test(w));
+}
+/**
+ * MONEY_FIRM_RULE: the credit comes from an e-money, payment, crypto or investment firm named in MONEY_FIRMS, from a bank or card
+ * company itself (institutionIsPayer, read on the payer key and the payer's cleaned name, never on routing words), or is
+ * expenses: money that is not pay however it repeats. An EMPLOYER among them is the exception: SALARY or PAYROLL beside a company
+ * marker (LTD, LIMITED, PLC, LLP, INC) or BUILDING SOCIETY is pay ('BARCLAYS BANK UK PLC SALARY'). 'FROM MONZO SALARY' (a move
+ * from the user's own bank) has no marker and stays out.
+ */
+function notPayer(key: string, t: Pick<Txn, 'description' | 'counterparty'>): boolean {
+  const description = (t.description ?? '').toUpperCase();
+  const counterparty = (t.counterparty ?? '').toUpperCase();
+  const all = `${key} ${description} ${counterparty}`;
+  if (EXPENSES.test(all)) return true;
+  if (/\b(?:SALARY|PAYROLL)\b/.test(all) && (COMPANY_MARK.test(all) || /\bBUILDING SOCIETY\b/.test(all))) return false;
+  if (MONEY_FIRMS.test(all)) return true;
+  return [key, merchantName(t), counterparty].some((name) => name !== '' && institutionIsPayer(name));
+}
 const SALARY_LIKE = /\b(?:SALARY|PAYROLL|SAL)\b/;
 /**
  * A single pay-like credit stays in the list (and is asked about) only while it could still be the first of a series: within
@@ -154,7 +199,7 @@ function singleSalaryLike(t: Txn, key: string, asOf: IsoDay): boolean {
   if (t.type !== 'bacs' && t.type !== 'faster_payment') return false;
   if (diffDays(t.date, asOf) > SINGLE_PAY_DAYS) return false;
   const text = (t.description ?? '').toUpperCase();
-  if (!payWording(text) || notPayer(`${key} ${text}`) || REFUND_WORDS.test(text)) return false;
+  if (!payWording(text) || notPayer(key, t) || REFUND_WORDS.test(text)) return false;
   if (STUDENT_LOAN.test(key) || GIG.test(key) || BENEFIT.test(key)) return false;
   const info = lookupMerchant(key) ?? lookupMerchant(t.description);
   return !(info?.kind === 'gig' || info?.kind === 'benefit' || info?.kind === 'student_loan');
@@ -322,7 +367,7 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
 
     // Pay planned by month counts before an answer only when its credits say they are pay and the payer is not a money firm.
     const anyPayWording = g.some((t) => payWording(t.description));
-    const moneyFirm = g.some((t) => notPayer(`${key} ${t.description}`));
+    const moneyFirm = g.some((t) => notPayer(key, t));
     const paysByPlan = anyPayWording && !moneyFirm;
     // Credits that are not clearly pay wait for an answer whatever their rhythm: from a money firm; or, with fewer than 4
     // payments, a rhythm only the weekday rule found (two payments 35 days apart on a first Tuesday) with no pay wording.
