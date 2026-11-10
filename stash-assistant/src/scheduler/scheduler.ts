@@ -35,7 +35,7 @@ import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
 import { dueTomorrow, isLinking, relinkMessage } from '../brain/linking';
 import { promisedLater } from '../brain/promised';
-import { trialDue, updatesStopped } from '../brain/trial';
+import { settleTrialPrice, trialDue, updatesStopped } from '../brain/trial';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
 import { eventRoom, eventsOn, eventsOwed } from '../brain/memory';
@@ -166,15 +166,27 @@ export async function fireDue(deps: Deps, userId: string, at: Date, opts: Advanc
   return runSlot(deps, userId, at, hhmm, opts);
 }
 
+/**
+ * Saves the user the work was done on, but only while that is still the stored record. A slot or catch-up can wait on the bank
+ * for seconds; if the person deleted their data meanwhile (the record is gone or replaced) putting the old copy back would
+ * bring the whole person back (phone, sealed bank credential) and later slots would message someone told it was all deleted.
+ * Same check as the router's and bank/sync.ts's. Then the work is dropped, and so is what it was about to report as sent.
+ */
+function saveUnlessGone(deps: Deps, userId: string, state: UserState, sent: OutboundMessage[]): OutboundMessage[] {
+  if (deps.store.get(userId) !== state) return [];
+  deps.store.put(state);
+  return sent;
+}
+
 /** Runs one slot for one user at `at` (a virtual slot instant, or the real time) and saves the result. */
 async function runSlot(deps: Deps, userId: string, at: Date, hhmm: string, opts: AdvanceOptions): Promise<OutboundMessage[]> {
   const state = deps.store.get(userId);
   if (!state) return [];
   const tz = timeZoneFor(state.profile);
   const c: Ctx = { deps, state, userId, at, day: toLocalIsoDay(at, tz), sent: [] };
+  settleTrialPrice(state, at);
   await withCurrency(state.profile.currency, () => fireSlot(c, hhmm, opts));
-  deps.store.put(state);
-  return c.sent;
+  return saveUnlessGone(deps, userId, state, c.sent);
 }
 
 // ---------------------------------------------------------------------------
@@ -197,6 +209,7 @@ async function runSlot(deps: Deps, userId: string, at: Date, hhmm: string, opts:
 export async function tickUser(deps: Deps, userId: string, now: Date, opts: TickOptions = {}): Promise<OutboundMessage[]> {
   const state = deps.store.get(userId);
   if (!state) return [];
+  if (settleTrialPrice(state, now)) deps.store.put(state);
   const { day, runs } = planTick({ userId, now, tz: timeZoneFor(state.profile), fired: state.flags.slotsFired, graceMinutes: opts.graceMinutes });
   const firstSight = state.flags.slotsFired === undefined;
   // Days the service missed entirely: their bank data lands now, silently (before today's keys are recorded).
@@ -334,13 +347,13 @@ async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<Outbou
   const state = deps.store.get(userId);
   if (!state || state.profile.paused) return [];
   const c: Ctx = { deps, state, userId, at: now, day: toLocalIsoDay(now, timeZoneFor(state.profile)), sent: [] };
+  settleTrialPrice(state, now);
   await withCurrency(state.profile.currency, async () => {
     const owed = owedNow(c);
     if (owed.trial.length > 0) await sendProactive(c, pick(owed, ['trial', 'event', 'sub', 'review', 'pay', 'relink']));
     else await sendOwed(c, ['review', 'event', 'sub', 'pay', 'relink']);
   });
-  deps.store.put(state);
-  return c.sent;
+  return saveUnlessGone(deps, userId, state, c.sent);
 }
 
 /**

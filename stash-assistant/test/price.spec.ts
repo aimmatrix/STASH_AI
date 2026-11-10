@@ -10,7 +10,7 @@ import { signUp } from './support/signUp';
 import { onboardUser } from '../src/brain/onboard';
 import { handleInbound } from '../src/brain/router';
 import { advanceTo, tickAll } from '../src/scheduler/scheduler';
-import { trialPhase, trialStepToday, markPaid } from '../src/brain/trial';
+import { trialPhase, trialStepToday, markPaid, updatesStopped } from '../src/brain/trial';
 import { GB_MONTHLY_PENCE, NG_MONTHLY_MAX_KOBO, priceFor, priceForUser } from '../src/billing/price';
 import * as lc from '../src/copy/linking';
 import { createProviders } from '../src/bank';
@@ -398,5 +398,100 @@ describe('trialStepToday: when the link is due', () => {
     expect(trialStepToday(s, '2026-11-17')).toBe('notice');
     expect(trialStepToday(s, '2026-11-18')).toBeNull();
     expect(trialStepToday(s, '2026-11-19')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5. A price set AFTER an unpriced trial's end passed: never end access before a payable link has gone
+// ---------------------------------------------------------------------------
+
+describe('a price set after the unpriced trial would have ended', () => {
+  /** Signed up Wed 11 Nov 09:00 Lagos (08:00Z), trial end Wed 18 Nov; the real clock ticks through to `until`, no price set. */
+  async function unpricedWorld(until: string) {
+    const w = await world({ phone: LAGOS_PHONE, real: true, startIso: '2026-11-11T08:00:00Z', trialEnds: '2026-11-18T08:00:00.000Z' });
+    const stops: number[] = [];
+    for (let d = '2026-11-11'; d <= until.slice(0, 10); d = nextDay(d)) {
+      for (const hhmm of ['08:00', '13:00', '18:00', '20:30', '21:40']) stops.push(localAt(d, hhmm, LAGOS).getTime() + 30_000);
+    }
+    for (const t of stops.filter((x) => x > new Date('2026-11-11T08:00:00Z').getTime() && x < new Date(until).getTime())) await w.tick(new Date(t).toISOString());
+    return w;
+  }
+  const lagos = (d: string, hhmm: string) => localAt(d, hhmm, LAGOS).toISOString();
+
+  it('no price through the end (updates carry on, no link); then the price is set at 10:00 on 20 Nov: the link goes that evening, updates continue until a day after it', async () => {
+    const w = await unpricedWorld(lagos('2026-11-20', '10:00'));
+    expect(payLinks(w.all())).toBe(0);
+    expect(updatesStopped(w.state().profile, new Date(lagos('2026-11-20', '10:00')))).toBe(false);
+    process.env.PRICE_NG_MONTHLY = '300000';
+    expect(await w.tick(lagos('2026-11-20', '10:01'))).toEqual([]); // nothing in the morning; not stopped
+    expect(updatesStopped(w.state().profile, new Date(lagos('2026-11-20', '10:01')))).toBe(false);
+    const out = await w.tick(lagos('2026-11-20', '18:00'));
+    expect(out.map((m) => m.kind)).toEqual(['trial']);
+    expect(out[0].text).toContain('₦3,000 a month');
+    expect(payLinks(out)).toBe(1);
+    expect(w.day('2026-11-20')).toHaveLength(1); // the day's one message
+    // The grace: still not stopped the next day (the follow-up goes), stopped only after that.
+    expect(updatesStopped(w.state().profile, new Date(lagos('2026-11-21', '12:00')))).toBe(false);
+    const next = await w.tick(lagos('2026-11-21', '18:00'));
+    expect(next.map((m) => m.kind)).toEqual(['trial']);
+    expect(next[0].text).toContain('did the payment go through OK?');
+    expect(updatesStopped(w.state().profile, new Date(lagos('2026-11-22', '12:00')))).toBe(true);
+    expect(payLinks(w.all().filter((m) => !m.text.includes('did the payment go through')))).toBe(1);
+  });
+
+  it('the same when the price is set much later (25 Nov)', async () => {
+    const w = await unpricedWorld(lagos('2026-11-25', '10:00'));
+    process.env.PRICE_NG_MONTHLY = '300000';
+    await w.tick(lagos('2026-11-25', '10:01'));
+    expect(updatesStopped(w.state().profile, new Date(lagos('2026-11-25', '10:02')))).toBe(false);
+    const out = await w.tick(lagos('2026-11-25', '18:00'));
+    expect(out.map((m) => m.kind)).toEqual(['trial']);
+    expect(payLinks(out)).toBe(1);
+  });
+
+  it('set at 22:00 on 19 Nov (quiet hours): nothing at night; the link goes the next evening, as the day\'s one message, before updates stop', async () => {
+    const w = await unpricedWorld(lagos('2026-11-19', '22:00'));
+    process.env.PRICE_NG_MONTHLY = '300000';
+    expect(await w.tick(lagos('2026-11-19', '22:00'))).toEqual([]);
+    expect(updatesStopped(w.state().profile, new Date(lagos('2026-11-19', '22:01')))).toBe(false);
+    expect(await w.tick(lagos('2026-11-20', '08:00'))).toEqual([]);
+    expect(updatesStopped(w.state().profile, new Date(lagos('2026-11-20', '12:00')))).toBe(false);
+    const evening = await w.tick(lagos('2026-11-20', '18:00'));
+    expect(payLinks(evening)).toBe(1);
+    expect(w.day('2026-11-20')).toHaveLength(1);
+  });
+
+  it('set at 19:30, after the evening slot: the link goes with the 20:30 slot as the day\'s one message', async () => {
+    const w = await unpricedWorld(lagos('2026-11-20', '19:00'));
+    process.env.PRICE_NG_MONTHLY = '300000';
+    expect(await w.tick(lagos('2026-11-20', '19:30'))).toEqual([]);
+    expect(updatesStopped(w.state().profile, new Date(lagos('2026-11-20', '19:31')))).toBe(false);
+    const out = await w.tick(lagos('2026-11-20', '20:30'));
+    expect(out.map((m) => m.kind)).toEqual(['trial']);
+    expect(payLinks(out)).toBe(1);
+    expect(w.day('2026-11-20')).toHaveLength(1);
+  });
+
+  it('a price set while the trial is still running changes nothing: the normal schedule (and a restarted end is not made twice)', async () => {
+    const w = await unpricedWorld(lagos('2026-11-14', '10:00'));
+    const end = w.state().profile.trialEndsAt;
+    process.env.PRICE_NG_MONTHLY = '300000';
+    await w.tick(lagos('2026-11-14', '10:01'));
+    expect(w.state().profile.trialEndsAt).toBe(end);
+    expect(w.state().flags.trialUnpriced).toBe(false);
+    const sun = await w.tick(lagos('2026-11-15', '18:00')); // the first Sunday: the link with the review
+    expect(sun.map((m) => m.kind)).toEqual(['weekly_review']);
+    expect(payLinks(sun)).toBe(1);
+  });
+
+  it('a user who had a price all along is never restarted: an ended GB trial stays ended', async () => {
+    const w = await world({ real: true, trialEnds: '2026-11-10T12:00:00.000Z', startIso: '2026-11-11T09:00:00Z' });
+    const s = w.state();
+    s.flags.trialLinkSent = true;
+    s.flags.trialFollowUpSent = true;
+    w.store.put(s);
+    await w.tick('2026-11-20T10:00:00Z');
+    expect(w.state().profile.trialEndsAt).toBe('2026-11-10T12:00:00.000Z');
+    expect(updatesStopped(w.state().profile, new Date('2026-11-20T10:00:00Z'))).toBe(true);
   });
 });

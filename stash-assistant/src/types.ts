@@ -500,6 +500,7 @@ export interface UserFlags {
   trialNoticeSent?: boolean;      // "your trial ends tomorrow"
   trialLinkSent?: boolean;        // the payment link on the last day
   trialFollowUpSent?: boolean;    // the day-after follow-up when it isn't paid
+  trialUnpriced?: boolean;        // the trial has been seen with no price in the person's country (billing/price.ts): the end restarts when one is set (brain/trial.ts)
   /** Real-clock ticker: `${userId}|${kind}|${local day}` for every slot handled (sent or dropped); undefined = never seen by the ticker. */
   slotsFired?: string[];
   /**

@@ -11,7 +11,7 @@
 import type { Deps, IsoDay, Profile, UserState } from '../types';
 import * as lc from '../copy/linking';
 import { day as dayText } from '../copy/format';
-import { addDays, diffDays, localMinutes, toLocalIsoDay, weekdayOf } from '../clock';
+import { addDays, diffDays, localAt, localMinutes, toLocalIsoDay, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { priceForUser } from '../billing/price';
 import { hasTextedFirst } from '../transport/trust';
@@ -32,6 +32,41 @@ export function trialPhase(profile: Profile, now: Date): TrialPhase {
   if (today === endDay) return 'last_day';
   if (today === addDays(endDay, 1)) return 'grace';
   return 'ended';
+}
+
+/** From this local time a new day's pay link cannot go that evening (quiet hours start at 21:30), so a restarted trial ends tomorrow. */
+const LATE_MINUTES = 21 * 60 + 30;
+
+/**
+ * A price has just been set for someone whose country had none (Nigeria before PRICE_NG_MONTHLY): their trial never ended
+ * while there was nothing to pay, so it must not end the moment a price appears (updates would stop with no pay link ever
+ * sent). FAIL-SAFE: never end access before a payable link has gone. Run at the start of every scheduler tick (idempotent).
+ *  - while there is no price the user is marked (flags.trialUnpriced);
+ *  - when a price first applies, the mark is cleared and the trial's notice/link/follow-up are due afresh. If the trial's
+ *    last day has already passed, the last day becomes today (or tomorrow when it is past 21:30), so the pay link goes at the
+ *    next allowed slot as that day's one message, then the follow-up the day after, and updates stop only after that.
+ * Returns true when the user's record changed (the caller saves it).
+ */
+export function settleTrialPrice(state: UserState, now: Date): boolean {
+  const { profile, flags } = state;
+  if (!profile.trialEndsAt || profile.paidAt) return false;
+  if (!priceForUser(profile)) {
+    if (flags.trialUnpriced) return false;
+    flags.trialUnpriced = true;
+    return true;
+  }
+  if (!flags.trialUnpriced) return false;
+  flags.trialUnpriced = false;
+  flags.trialNoticeSent = false; // the earlier "price coming soon" line was not the notice
+  const tz = timeZoneFor(profile);
+  const today = toLocalIsoDay(now, tz);
+  if (today > toLocalIsoDay(new Date(profile.trialEndsAt), tz)) {
+    const newEnd = localMinutes(now, tz) >= LATE_MINUTES ? addDays(today, 1) : today;
+    profile.trialEndsAt = localAt(newEnd, '12:00', tz).toISOString();
+    flags.trialLinkSent = false;
+    flags.trialFollowUpSent = false;
+  }
+  return true;
 }
 
 /** True when proactive updates (reviews, reminders, alerts) should stop. */
