@@ -60,6 +60,17 @@ const periodEndOf = (sub: Obj): IsoTime | undefined => iso(num(sub.current_perio
 const invoiceSubscription = (inv: Obj): string | undefined =>
   idOf(inv.subscription) ?? idOf(rec(rec(inv.parent)?.subscription_details)?.subscription);
 
+/**
+ * The charge and payment-intent ids an invoice or checkout session names: the old fields (`charge`, `payment_intent`) and the newer
+ * `payments.data[].payment` list (Stripe API 2025-03-31 "basil"), whichever are present.
+ */
+function paymentIdsOf(o: Obj): string[] {
+  const ids = [idOf(o.charge), idOf(o.payment_intent)];
+  const list = rec(o.payments)?.data;
+  if (Array.isArray(list)) for (const p of list) { const pay = rec(rec(p)?.payment); ids.push(idOf(pay?.charge), idOf(pay?.payment_intent)); }
+  return [...new Set(ids.filter((x): x is string => x !== undefined))].slice(0, 6);
+}
+
 const bySubscription = (deps: Deps, id: string): UserState | undefined => deps.store.list().find((u) => u.profile.subscription?.subscriptionId === id);
 const byCustomer = (deps: Deps, id: string): UserState | undefined => deps.store.list().find((u) => u.profile.subscription?.customerId === id);
 
@@ -86,7 +97,7 @@ function owePastDue(sub: SubscriptionRecord, key: string): void {
 export type Outcome =
   | 'applied' | 'not a subscription checkout' | 'not paid' | 'amount or currency differs' | 'no price here' | 'no such person'
   | 'two people named' | 'unreadable' | 'unknown customer or subscription' | 'stale' | 'another subscription is live' | 'not placed'
-  | 'partial refund' | 'refund of an older invoice' | 'not ours';
+  | 'partial refund' | 'refund of an older invoice' | 'refund not placed' | 'ended before seen' | 'not ours';
 
 /**
  * The checks and the grant for a Checkout session (the webhook AND the return page use this one function, so the two paths cannot
@@ -114,6 +125,7 @@ export async function applyCheckoutSession(deps: Deps, env: PriceEnv, session: O
   const subscriptionId = idOf(session.subscription);
   if (!customerId || !subscriptionId) return { outcome: 'unreadable', state };
 
+  if (state.profile.endedSubscriptionIds?.includes(subscriptionId)) return { outcome: 'ended before seen', state };
   const have = state.profile.subscription;
   if (have && have.subscriptionId === subscriptionId) {
     // The same payment again (the return page after the webhook, or the other way round): nothing to grant, only a missing customer id to fill.
@@ -124,6 +136,7 @@ export async function applyCheckoutSession(deps: Deps, env: PriceEnv, session: O
   const next: SubscriptionRecord = {
     customerId, subscriptionId, status: session.payment_status === 'paid' ? 'active' : 'trialing', cancelAtPeriodEnd: false, eventAt: created,
     ...(idOf(session.invoice) ? { lastInvoiceId: idOf(session.invoice) } : {}),
+    ...(paymentIdsOf(session).length > 0 ? { paymentIds: paymentIdsOf(session) } : {}),
   };
   await markPaid(deps, state, next);
   return { outcome: 'applied', state };
@@ -163,7 +176,6 @@ async function onSubscription(deps: Deps, env: PriceEnv, type: string, sub: Obj,
   }
 
   // A subscription we do not hold. Only a PAYING one, at our price, for a person Stripe's own customer or our own metadata names, is adopted.
-  if (deleted) return { outcome: 'unknown customer or subscription' };
   const meta = rec(sub.metadata);
   const metaUser = typeof meta?.stash_user === 'string' ? deps.store.get(meta.stash_user) : undefined;
   const metaToken = typeof meta?.stash_pay_token === 'string' ? findByPayToken(deps, meta.stash_pay_token, { anyAge: true }) : undefined;
@@ -172,6 +184,13 @@ async function onSubscription(deps: Deps, env: PriceEnv, type: string, sub: Obj,
   if (named.length === 0) return { outcome: 'unknown customer or subscription' };
   if (named.some((u) => u !== named[0])) return { outcome: 'two people named' };
   const state = named[0];
+  if (deleted) {
+    // Its end arrived before we had it (a retry after an outage): remember the id so a later `created` / checkout for it grants nothing.
+    state.profile.endedSubscriptionIds = [...(state.profile.endedSubscriptionIds ?? []).filter((x) => x !== id), id].slice(-10);
+    save(deps, state);
+    return { outcome: 'ended before seen', state };
+  }
+  if (state.profile.endedSubscriptionIds?.includes(id)) return { outcome: 'ended before seen', state };
   const have = state.profile.subscription;
   if (have?.customerId && customerId && have.customerId !== customerId) return { outcome: 'two people named', state };
   if (have && accessOf(state.profile, deps.clock.now()).access) return { outcome: 'another subscription is live', state };
@@ -228,6 +247,8 @@ function onInvoice(deps: Deps, type: string, inv: Obj, created: number): { outco
       return { outcome: 'not placed', state };
     }
     r.pastDueKey = undefined;
+    if (r.lastInvoiceId !== invoiceId || r.paymentIds === undefined) r.paymentIds = paymentIdsOf(inv); // a new payment: the old charge is no longer "current"
+    else r.paymentIds = [...new Set([...r.paymentIds, ...paymentIdsOf(inv)])].slice(0, 6);
     r.lastInvoiceId = invoiceId;
     // A payment AFTER a refund (a different invoice) is a person paying again: access comes back.
     if (r.refundedAt && invoiceId !== r.refundedInvoice) { r.refundedAt = undefined; r.refundedInvoice = undefined; }
@@ -249,9 +270,15 @@ function onRefund(deps: Deps, charge: Obj): { outcome: Outcome; state?: UserStat
   // A FULL refund only: Stripe's own `refunded` flag, or the whole amount handed back.
   const full = charge.refunded === true || (amount !== undefined && amount > 0 && refunded !== undefined && refunded >= amount);
   if (!full) return { outcome: 'partial refund', state };
-  // A refund of an older month's charge is not this payment: when both invoices are known and differ, access stays.
+  // FAIL-SAFE (a payer): access ends only for a refund that is POSITIVELY the current payment: its charge or payment-intent id is one stored from
+  // the checkout / latest paid invoice, or (older API versions) its invoice is the current one. A refund of an older month's charge, or one that
+  // cannot be placed (newer API versions carry no invoice on a charge), leaves access as it is.
   const invoice = idOf(charge.invoice);
   if (invoice && r.lastInvoiceId && invoice !== r.lastInvoiceId) return { outcome: 'refund of an older invoice', state };
+  const mine = new Set(r.paymentIds ?? []);
+  const byId = [idOf(charge.id), idOf(charge.payment_intent)].some((x) => x !== undefined && mine.has(x));
+  const byInvoice = invoice !== undefined && invoice === r.lastInvoiceId;
+  if (!byId && !byInvoice) return { outcome: 'refund not placed', state };
   if (r.refundedAt) return { outcome: 'applied', state };
   r.refundedAt = deps.clock.now().toISOString();
   r.refundedInvoice = invoice ?? r.lastInvoiceId;

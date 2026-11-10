@@ -604,6 +604,60 @@ describe('2. charge.refunded', () => {
     expect(w.phase()).toBe('paid');
   });
 
+  describe('a charge that carries no invoice (Stripe API 2025-03-31 and later)', () => {
+    const noInvoice = (over: Record<string, unknown> = {}) => charge({ invoice: undefined, ...over });
+    const renewed = async (w: World) => {
+      const s = await paid(w);
+      // The December renewal: its paid invoice names its own charge and payment intent.
+      await s.post(ev('invoice.paid', invoice({ id: 'in_2', charge: 'ch_dec', payment_intent: 'pi_dec' }), unix('2026-12-09T09:00:00Z')));
+      return s;
+    };
+
+    it('a full refund of an OLDER charge (November\'s) leaves access, with a safe log line', async () => {
+      const w = await world();
+      const { post } = await renewed(w);
+      await post(ev('charge.refunded', noInvoice({ id: 'ch_nov', payment_intent: 'pi_nov' }), unix('2026-12-10T09:00:00Z')));
+      expect(w.sub()?.refundedAt).toBeUndefined();
+      w.at('2026-12-10T10:00:00Z');
+      expect(w.phase()).toBe('paid');
+      await w.tick('2026-12-10T09:00:00Z');
+      await w.tick('2026-12-10T18:00:00Z');
+      expect(w.containing('was refunded')).toHaveLength(0);
+      expect(w.logs.join('\n')).toContain('stripe charge.refunded for');
+      expect(w.logs.join('\n')).toContain('refund not placed');
+    });
+
+    it.each([
+      ['its charge id', { id: 'ch_dec', payment_intent: 'pi_other' }],
+      ['its payment intent', { id: 'ch_new_name', payment_intent: 'pi_dec' }],
+    ])('a full refund matched by %s still ends access now', async (_n, over) => {
+      const w = await world();
+      const { post } = await renewed(w);
+      await post(ev('charge.refunded', noInvoice(over), unix('2026-12-10T09:00:00Z')));
+      expect(w.sub()?.refundedAt).toBeDefined();
+      w.at('2026-12-10T10:00:00Z');
+      expect(w.phase()).toBe('ended');
+    });
+
+    it('the newer "payments" list on an invoice names the current payment too', async () => {
+      const w = await world();
+      const { post } = await paid(w);
+      await post(ev('invoice.paid', invoice({ id: 'in_2', payments: { data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_basil' } }] } }), T0 + 200));
+      await post(ev('charge.refunded', noInvoice({ id: 'ch_x', payment_intent: 'pi_old' }), T0 + 300));
+      expect(w.sub()?.refundedAt).toBeUndefined();
+      await post(ev('charge.refunded', noInvoice({ id: 'ch_y', payment_intent: 'pi_basil' }), T0 + 301));
+      expect(w.sub()?.refundedAt).toBeDefined();
+    });
+
+    it('when the current payment cannot be identified at all, a refund with no invoice is not placed: access stays', async () => {
+      const w = await world();
+      const { post } = await paid(w); // the checkout named an invoice but no charge
+      await post(ev('charge.refunded', noInvoice({ id: 'ch_unknown' }), T0 + 300));
+      expect(w.sub()?.refundedAt).toBeUndefined();
+      expect(w.phase()).toBe('paid');
+    });
+  });
+
   it('a refund for a customer nobody has stored changes nothing; a payment after a refund (a new invoice) brings access back', async () => {
     const w = await world();
     const { post } = await paid(w);
@@ -683,6 +737,21 @@ describe('3. events out of order and twice', () => {
     ]) expect((await post(e)).statusCode).toBe(200);
     expect(JSON.stringify(w.store.list())).toBe(before);
     expect(w.phase()).toBe('paid');
+  });
+
+  it('a subscription whose end arrived first (a retry after an outage) is not granted by its later created / checkout events', async () => {
+    const w = await world();
+    const { post } = await server(w);
+    await post(ev('customer.subscription.deleted', subObj(w, { status: 'canceled', current_period_end: unix('2026-12-09T09:00:00Z') }), T0 + 100));
+    await post(ev('customer.subscription.created', subObj(w), T0 + 10));
+    await post(ev('checkout.session.completed', session(w), T0 + 11));
+    expect(w.sub()).toBeUndefined();
+    expect(w.state().profile.paidAt).toBeUndefined();
+    expect(thanks(w)).toHaveLength(0);
+    expect(w.phase()).not.toBe('paid');
+    // A different subscription for the same person is a new start and is granted.
+    await post(ev('checkout.session.completed', session(w, { subscription: 'sub_2', customer: 'cus_2' }), T0 + 200));
+    expect(w.sub()?.subscriptionId).toBe('sub_2');
   });
 
   it('another subscription for a person who has a live one is not adopted', async () => {

@@ -229,6 +229,8 @@ export interface Profile {
   paidAt?: IsoTime;
   /** The Stripe subscription as the webhook last told us (task 5.2). Absent for anyone who never paid through a tracked checkout. */
   subscription?: SubscriptionRecord;
+  /** Subscription ids whose `deleted` event arrived before we had stored them (a few, newest last): a later `created` / checkout for one is not granted. */
+  endedSubscriptionIds?: string[];
   /** Unguessable token in their payment link (/pay/<token>). */
   payToken?: string;
   /** When payToken was made. The page refuses a token older than PAY_TOKEN_TTL_MS (brain/identity.ts); with no time it counts as expired. */
@@ -255,6 +257,11 @@ export interface SubscriptionRecord {
   eventAt: number;
   /** The invoice of the latest payment seen, so a refund of an older charge can be told from a refund of this one. */
   lastInvoiceId?: string;
+  /**
+   * The charge / payment-intent ids of the CURRENT payment (from the checkout or the latest paid invoice). A full refund ends access only when
+   * the refunded charge is positively one of these (or its invoice is lastInvoiceId): Stripe's newer API versions no longer put the invoice on a charge.
+   */
+  paymentIds?: string[];
   /** A full refund of the current payment: access ended then (and comes back only with a newer paid invoice). */
   refundedAt?: IsoTime;
   refundedInvoice?: string;
