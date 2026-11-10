@@ -675,6 +675,18 @@ export interface AtlasContextShape {
     multiCurrency: boolean;
     irregularIncome: boolean;
     /**
+     * Kinds the context does not carry in the expected shape (an older or
+     * different client): unknown, so their full rule is kept and they are
+     * never called "none tracked".
+     */
+    absent: {
+        cards: boolean;
+        cashAccounts: boolean;
+        debitCards: boolean;
+        debtsOrOverdrafts: boolean;
+        spendingHistory: boolean;
+    };
+    /**
      * Kinds whose read FAILED (data_incomplete_fields, or 'all'). The client
      * sends an empty list for a failed read, so an empty list is only "none
      * tracked" when the kind is not listed here.
@@ -723,6 +735,13 @@ export function atlasContextShape(contextJSON: string): AtlasContextShape | null
         spendingHistory: o.spending_history != null,
         multiCurrency,
         irregularIncome: o.is_irregular_income === true,
+        absent: {
+            cards: !Array.isArray(cards),
+            cashAccounts: !Array.isArray(o.cash_accounts),
+            debitCards: !Array.isArray(o.debit_cards),
+            debtsOrOverdrafts: !(o.debts && typeof o.debts === 'object') || !(o.overdrafts && typeof o.overdrafts === 'object'),
+            spendingHistory: !('spending_history' in o),
+        },
         failed: {
             cards: failedRead('credit_cards'),
             cashAccounts: failedRead('cash_accounts'),
@@ -737,11 +756,12 @@ export function atlasContextShape(contextJSON: string): AtlasContextShape | null
 /** The account kinds with no data: confirmed empty (none) vs not loaded this time (failed). */
 function emptyKinds(shape: AtlasContextShape): { none: string[]; failed: string[] } {
     const f = shape.failed;
+    const a = shape.absent;
     const none = [
-        !shape.cards && !f.cards ? 'credit cards' : '',
-        !shape.cashAccounts && !f.cashAccounts ? 'cash accounts' : '',
-        !shape.debitCards && !f.debitCards ? 'debit cards' : '',
-        !shape.debtsOrOverdrafts && !f.debts && !f.overdrafts ? 'debts or overdrafts' : '',
+        !shape.cards && !f.cards && !a.cards ? 'credit cards' : '',
+        !shape.cashAccounts && !f.cashAccounts && !a.cashAccounts ? 'cash accounts' : '',
+        !shape.debitCards && !f.debitCards && !a.debitCards ? 'debit cards' : '',
+        !shape.debtsOrOverdrafts && !f.debts && !f.overdrafts && !a.debtsOrOverdrafts ? 'debts or overdrafts' : '',
     ].filter(Boolean);
     // Every failed source is named, even when another source of the same kind
     // loaded (a loaded overdraft must not hide a failed debts read).
@@ -772,11 +792,11 @@ export function atlasAccountRules(shape: AtlasContextShape | null): string {
     const all = shape === null;
     const parts: string[] = [];
     if (all || shape.irregularIncome) parts.push(ATLAS_IRREGULAR_INCOME_RULES);
-    if (all || shape.cards) parts.push(ATLAS_PER_CARD_RULE);
-    if (all || shape.cashAccounts) parts.push(ATLAS_PER_ACCOUNT_RULE);
-    if (all || shape.debitCards) parts.push(ATLAS_PER_DEBIT_CARD_RULE);
-    if (all || shape.debtsOrOverdrafts) parts.push(ATLAS_DEBTS_RULE);
-    parts.push(all || shape.spendingHistory
+    if (all || shape.cards || shape.absent.cards) parts.push(ATLAS_PER_CARD_RULE);
+    if (all || shape.cashAccounts || shape.absent.cashAccounts) parts.push(ATLAS_PER_ACCOUNT_RULE);
+    if (all || shape.debitCards || shape.absent.debitCards) parts.push(ATLAS_PER_DEBIT_CARD_RULE);
+    if (all || shape.debtsOrOverdrafts || shape.absent.debtsOrOverdrafts) parts.push(ATLAS_DEBTS_RULE);
+    parts.push(all || shape.spendingHistory || shape.absent.spendingHistory
         ? ATLAS_MULTI_MONTH_RULE
         : shape.failed.spendingHistory ? ATLAS_MULTI_MONTH_NOT_LOADED_LINE : ATLAS_NO_MULTI_MONTH_LINE);
     if (all || shape.multiCurrency) parts.push(ATLAS_MULTI_CURRENCY_RULE);
@@ -1103,11 +1123,11 @@ const SOLON_MULTI_MONTH_RULE = `MULTI-MONTH SPENDING HISTORY: contextJSON.spendi
 export function solonAccountRules(shape: AtlasContextShape | null): string {
     const all = shape === null;
     const parts: string[] = [];
-    if (all || shape.cards) parts.push(SOLON_PER_CARD_RULE);
-    if (all || shape.cashAccounts) parts.push(SOLON_PER_ACCOUNT_RULE);
-    if (all || shape.debitCards) parts.push(SOLON_PER_DEBIT_CARD_RULE);
-    if (all || shape.debtsOrOverdrafts) parts.push(SOLON_DEBTS_RULE);
-    if (all || shape.spendingHistory) parts.push(SOLON_MULTI_MONTH_RULE);
+    if (all || shape.cards || shape.absent.cards) parts.push(SOLON_PER_CARD_RULE);
+    if (all || shape.cashAccounts || shape.absent.cashAccounts) parts.push(SOLON_PER_ACCOUNT_RULE);
+    if (all || shape.debitCards || shape.absent.debitCards) parts.push(SOLON_PER_DEBIT_CARD_RULE);
+    if (all || shape.debtsOrOverdrafts || shape.absent.debtsOrOverdrafts) parts.push(SOLON_DEBTS_RULE);
+    if (all || shape.spendingHistory || shape.absent.spendingHistory) parts.push(SOLON_MULTI_MONTH_RULE);
     if (!all) {
         const { none, failed } = emptyKinds(shape);
         if (none.length) parts.push(`NOT TRACKED: this user has no ${listWords(none)} in Stash. If they ask about one, say none is tracked yet; never invent one.`);

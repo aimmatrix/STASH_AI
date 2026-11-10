@@ -1116,6 +1116,27 @@ describe('account rules ride only with the data they describe', () => {
         expect(overdraftsFailed).toContain("NOT LOADED: this user's cash accounts or overdrafts could not be loaded");
     });
 
+    it('a field an older client never sends is unknown: its full rule stays and it is never "none tracked" (review, PR #240)', () => {
+        const old = JSON.stringify({ currency: 'GBP', credit_cards: { cards: [] }, debts: { count: 0, debts: [] }, overdrafts: { accounts: [] } });
+        for (const rules of [atlasAccountRules(atlasContextShape(old)), solonAccountRules(atlasContextShape(old))]) {
+            expect(rules).toContain('PER-ACCOUNT AWARENESS');
+            expect(rules).toContain('PER-DEBIT-CARD AWARENESS');
+            expect(rules).toContain('MULTI-MONTH SPENDING HISTORY: contextJSON');
+            expect(rules).toContain('NOT TRACKED: this user has no credit cards or debts or overdrafts in Stash');
+            expect(rules).not.toMatch(/NOT TRACKED[^\n]*(cash accounts|debit cards)/);
+        }
+        const noDebtKeys = atlasAccountRules(atlasContextShape(JSON.stringify({ currency: 'GBP', credit_cards: { cards: [] }, cash_accounts: [], debit_cards: [], spending_history: null })));
+        expect(noDebtKeys).toContain('DEBTS & OVERDRAFTS AWARENESS');
+        expect(noDebtKeys).not.toContain('debts or overdrafts in Stash');
+    });
+
+    it('the never-say-which-debt-first safeguard stays on every turn, with or without tracked debts', () => {
+        const ng = fixtures.personas.find((p) => p.id === 'ng_thin')!;
+        const message = 'I owe my cousin 50k and a loan app 30k, which should I pay first?';
+        expect(buildAtlasSystemPrompt(turnFor(ng, 'text', { userMessage: message, contextJSON: ctx() }))).toContain('never dictate which debt to repay first');
+        expect(buildSolonSystemPrompt(turnFor(ng, 'voice', { userMessage: message, contextJSON: ctx() }))).toContain('never dictate which debt to repay first');
+    });
+
     it('a context that is not JSON keeps every rule', () => {
         const rules = atlasAccountRules(atlasContextShape('not json'));
         expect(atlasContextShape('not json')).toBeNull();
