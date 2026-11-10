@@ -13,7 +13,7 @@
 // Caps: quiet hours 21:30 to 08:00 (no slot falls inside them), at most one
 // proactive message a day besides over alerts and the opted-in reminder, at most
 // one queued question a day riding on a message that was going out anyway.
-import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Snapshot, UserState } from '../types';
+import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Snapshot, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import { billAmount, checkMessage, dueWhen } from '../copy/format';
 import { refresh, releaseStaleQuestion } from '../brain/context';
@@ -30,11 +30,17 @@ import { addDays, diffDays, localAt, localParts, toIsoDay, toLocalIsoDay, weekda
 import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
 import { dueTomorrow, isLinking } from '../brain/linking';
-import { trialTick, updatesStopped } from '../brain/trial';
+import { sendMissedTrialLink, trialTick, updatesStopped } from '../brain/trial';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
 import { eventRoom, eventsOn } from '../brain/memory';
 import { memoriesOf, roomForDay } from '../brain/memoryTurn';
+import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
+
+export interface TickOptions extends AdvanceOptions {
+  /** Real clock only: how late a message slot may still go (default SLOT_GRACE_MINUTES). Tests only. */
+  graceMinutes?: number;
+}
 
 export interface AdvanceOptions {
   /** false: the bank feed only brings bills and pay, not the generated everyday spending. Default true. */
@@ -48,12 +54,6 @@ const MAX_JUMP_DAYS = 400;
 /** Heads-ups folded or sent in a single message. */
 const MAX_HEADS_UPS = 3;
 
-const HELD = '08:00';
-const REMINDER = '08:30';
-const FEED = '13:00';
-const EVENING = '18:00';
-const EOD = '20:30';
-const SLOTS = [HELD, REMINDER, FEED, EVENING, EOD];
 
 // ---------------------------------------------------------------------------
 // Moving the clock
@@ -140,6 +140,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 /**
  * Everything one user is due at exactly this instant (a slot time such as 08:30 in their own time zone).
  * Sets the clock to `at` so messages carry that time. Any other instant does nothing.
+ * This is the virtual-clock path (the panel, scenarios, tests); the real clock uses tickAll.
  */
 export async function fireDue(deps: Deps, userId: string, at: Date, opts: AdvanceOptions = {}): Promise<OutboundMessage[]> {
   const state = deps.store.get(userId);
@@ -149,11 +150,72 @@ export async function fireDue(deps: Deps, userId: string, at: Date, opts: Advanc
   const parts = localParts(at, tz);
   const hhmm = `${pad(parts.hour)}:${pad(parts.minute)}`;
   if (!SLOTS.includes(hhmm)) return [];
+  return runSlot(deps, userId, at, hhmm, opts);
+}
 
+/** Runs one slot for one user at `at` (a virtual slot instant, or the real time) and saves the result. */
+async function runSlot(deps: Deps, userId: string, at: Date, hhmm: string, opts: AdvanceOptions): Promise<OutboundMessage[]> {
+  const state = deps.store.get(userId);
+  if (!state) return [];
+  const tz = timeZoneFor(state.profile);
   const c: Ctx = { deps, state, userId, at, day: toLocalIsoDay(at, tz), sent: [] };
   await withCurrency(state.profile.currency, () => fireSlot(c, hhmm, opts));
   deps.store.put(state);
   return c.sent;
+}
+
+// ---------------------------------------------------------------------------
+// The real clock: one tick for every user (task 1.2)
+// ---------------------------------------------------------------------------
+
+/**
+ * One tick of the real clock for one user: runs the slots of their local day that have come due
+ * and not been handled (see planTick / missedSlotAction). Every slot is recorded in the store
+ * BEFORE anything is sent, so a restart or a second tick never sends it twice (a crash mid-send
+ * loses that one message rather than repeating it). After downtime a stale slot is dropped, and at
+ * most one message slot sends: once one has, the rest of this tick's due slots are dropped.
+ * Messages carry the real time, and the trial end is read against it.
+ */
+export async function tickUser(deps: Deps, userId: string, now: Date, opts: TickOptions = {}): Promise<OutboundMessage[]> {
+  const state = deps.store.get(userId);
+  if (!state) return [];
+  const { day, runs } = planTick({ userId, now, tz: timeZoneFor(state.profile), fired: state.flags.slotsFired, graceMinutes: opts.graceMinutes });
+  // Days the service missed entirely: their bank data lands now, silently (before today's keys are recorded).
+  if (state.flags.slotsFired !== undefined) catchUpFeeds(deps, state, day, opts);
+  if (state.flags.slotsFired === undefined || runs.length > 0) {
+    state.flags.slotsFired = recordSlotKeys(state.flags.slotsFired, runs.map((r) => r.key));
+    deps.store.put(state);
+  }
+  const sent: OutboundMessage[] = [];
+  let messaged = false;
+  // The trial pay link is not dropped by the grace window: if its 18:00 slot is not running now, send it now.
+  if (!runs.some((r) => r.hhmm === EVENING && r.action === 'fire') && await sendMissedTrialLink(deps, state, now)) {
+    sent.push(...state.outbox.slice(-1));
+    messaged = true;
+    deps.store.put(state);
+  }
+  for (const run of runs) {
+    if (run.action !== 'fire') continue;
+    const isMessage = run.hhmm !== FEED;
+    if (isMessage && messaged) continue;
+    const out = await runSlot(deps, userId, now, run.hhmm, opts);
+    if (isMessage && out.length > 0) messaged = true;
+    sent.push(...out);
+  }
+  return sent;
+}
+
+/** One tick of the real clock for everyone. One user failing never stops the others. */
+export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: TickOptions = {}): Promise<OutboundMessage[]> {
+  const sent: OutboundMessage[] = [];
+  for (const { profile } of deps.store.list()) {
+    try {
+      sent.push(...(await tickUser(deps, profile.userId, now, opts)));
+    } catch (err) {
+      deps.log?.(`tick failed for ${profile.userId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return sent;
 }
 
 async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<void> {
@@ -200,21 +262,46 @@ async function send(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
 // 13:00 bank feed
 // ---------------------------------------------------------------------------
 
-async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
-  const { state } = c;
+/** The transactions the persona's bank feed brings for a day (none until the day after sign-up). */
+function feedTxns(state: UserState, day: IsoDay, everyday: boolean): Txn[] {
   const persona = getPersona(state.profile.personaId);
   const joinDay = toLocalIsoDay(new Date(state.profile.joinedAt), timeZoneFor(state.profile));
-  if (!persona || c.day <= joinDay) return;
+  if (!persona || day <= joinDay) return [];
   const known = new Set(state.txns.map((t) => t.id));
   // The history ends the day before sign-up, so the first feed also brings the sign-up day's bills
   // and pay (never its everyday spending: the demo buttons add that). Without this, a bill due on
   // sign-up day would later look like a payment that stopped.
-  const fresh = (day: IsoDay, everyday: boolean) => generateDay(persona, day, joinDay).filter(
-    (t) => !known.has(t.id) && (everyday || !isEverydayDescription(t.description)),
+  const fresh = (d: IsoDay, withEveryday: boolean) => generateDay(persona, d, joinDay).filter(
+    (t) => !known.has(t.id) && (withEveryday || !isEverydayDescription(t.description)),
   );
-  const txns = [...fresh(joinDay, false), ...fresh(c.day, opts.everyday !== false)];
+  return [...fresh(joinDay, false), ...fresh(day, everyday)];
+}
+
+async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
+  const txns = feedTxns(c.state, c.day, opts.everyday !== false);
   if (txns.length === 0) return;
   c.sent.push(...(await afterNewTxns(c.deps, c.userId, txns, { source: 'bank' })));
+}
+
+/**
+ * Real clock, after downtime: the feed of every day that was missed lands, silently. The virtual clock
+ * brings in every day it passes; the real one must end with the same transactions, but old days never
+ * produce alerts or questions now (that would be a backlog). Days before the last one the ticker handled.
+ */
+function catchUpFeeds(deps: Deps, state: UserState, today: IsoDay, opts: AdvanceOptions): void {
+  const last = lastFeedDay(state.flags.slotsFired);
+  if (!last || last >= addDays(today, -1)) return;
+  const tz = timeZoneFor(state.profile);
+  // Nothing lands while they are linking a bank or after an unpaid trial (as in fireSlot).
+  if (isLinking(state)) return;
+  const first = addDays(last, 1) < addDays(today, -MAX_JUMP_DAYS) ? addDays(today, -MAX_JUMP_DAYS) : addDays(last, 1);
+  let added = false;
+  for (let d = first; d < today; d = addDays(d, 1)) {
+    if (updatesStopped(state.profile, localAt(d, FEED, tz))) continue;
+    const txns = feedTxns(state, d, opts.everyday !== false);
+    if (txns.length > 0) { state.txns.push(...txns); added = true; }
+  }
+  if (added) deps.store.put(state);
 }
 
 // ---------------------------------------------------------------------------

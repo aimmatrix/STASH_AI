@@ -1,0 +1,71 @@
+// The real-time ticker (task 1.2): about once a minute it runs the scheduler for every user at the
+// current real time (tickAll). Ticks never overlap: a tick that is still running makes the next
+// interval skip itself rather than queue behind it. The interval is injectable for tests, and
+// stop() clears the timer and waits for a tick in flight, so closing the server never cuts a send.
+import type { TickOptions } from './scheduler';
+import { tickAll } from './scheduler';
+import type { Deps, OutboundMessage } from '../types';
+
+export const TICK_INTERVAL_MS = 60_000;
+
+export interface TickerOptions {
+  deps: Deps;
+  /** Milliseconds between ticks. Default one minute. */
+  intervalMs?: number;
+  /** The time a tick runs at. Default: deps.clock.now() (the real clock). */
+  now?: () => Date;
+  /** Passed through to the scheduler (tests turn the generated everyday spending off). */
+  opts?: TickOptions;
+  /** A tick that threw (one user's failure is already caught inside tickAll). */
+  onError?: (err: unknown) => void;
+}
+
+export interface Ticker {
+  /** Runs a first tick straight away (catching up after a restart), then one every interval. */
+  start(): void;
+  /** Stops the timer and resolves once any tick in flight has finished. */
+  stop(): Promise<void>;
+  /** One tick now. Resolves to null (and does nothing) when a tick is already running. */
+  tick(): Promise<OutboundMessage[] | null>;
+  /** Is a tick running right now? */
+  busy(): boolean;
+}
+
+export function createTicker(o: TickerOptions): Ticker {
+  const interval = o.intervalMs ?? TICK_INTERVAL_MS;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let running = false;
+  let current: Promise<OutboundMessage[] | null> = Promise.resolve(null);
+
+  const tick = (): Promise<OutboundMessage[] | null> => {
+    if (running) return Promise.resolve(null);
+    running = true;
+    current = (async () => {
+      try {
+        return await tickAll(o.deps, o.now ? o.now() : o.deps.clock.now(), o.opts);
+      } catch (err) {
+        o.onError?.(err);
+        return [];
+      } finally {
+        running = false;
+      }
+    })();
+    return current;
+  };
+
+  return {
+    start() {
+      if (timer) return;
+      timer = setInterval(() => { void tick(); }, interval);
+      timer.unref?.();
+      void tick();
+    },
+    async stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+      await current;
+    },
+    tick,
+    busy: () => running,
+  };
+}

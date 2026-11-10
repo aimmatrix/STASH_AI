@@ -201,6 +201,11 @@ export function trialFollowUp(url: string): string {
   return `Just checking: did the payment go through OK? If something went wrong, here's the link again:\n${url}\nReply HELP if it isn't working.`;
 }
 
+/** The day-after follow-up when the last-day link never went out (so it cannot say "again"). */
+export function trialLinkLate(url: string): string {
+  return `Your free week has ended. Keep Stash for ${PRICE_LINE}:\n${url}\nCancel anytime. Reply HELP if it isn't working.`;
+}
+
 export function trialEnded(url: string): string {
   return `Your free week has ended, so I've stopped your updates. Keep Stash for ${PRICE_LINE}:\n${url}`;
 }

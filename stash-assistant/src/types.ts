@@ -378,6 +378,8 @@ export interface UserFlags {
   trialNoticeSent?: boolean;      // "your trial ends tomorrow"
   trialLinkSent?: boolean;        // the payment link on the last day
   trialFollowUpSent?: boolean;    // the day-after follow-up when it isn't paid
+  /** Real-clock ticker: `${userId}|${kind}|${local day}` for every slot handled (sent or dropped); undefined = never seen by the ticker. */
+  slotsFired?: string[];
 }
 
 /** Everything the store keeps for one user. */

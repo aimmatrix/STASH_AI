@@ -152,3 +152,24 @@ export function createClock(startIso?: IsoTime): Clock {
     advanceMinutes: (n: number) => { t += n * 60_000; },
   };
 }
+
+/**
+ * Which clock the server runs on. 'virtual' (the default) only moves when the control panel or a test
+ * moves it, for the simulator. 'real' is wall time, driven by the ticker (scheduler/ticker.ts).
+ * Chosen by the CLOCK_MODE setting: exactly "real" turns real time on; anything else is virtual,
+ * and a value that is neither "real" nor "virtual" comes back in `unknown` so the server can warn.
+ */
+export type ClockMode = 'virtual' | 'real';
+export function clockModeFrom(env: Record<string, string | undefined>): { mode: ClockMode; unknown?: string } {
+  const raw = (env.CLOCK_MODE ?? '').trim();
+  const v = raw.toLowerCase();
+  if (v === 'real') return { mode: 'real' };
+  if (v === '' || v === 'virtual') return { mode: 'virtual' };
+  return { mode: 'virtual', unknown: raw };
+}
+
+/** The real clock: wall time (or `source`, for tests). It cannot be set or advanced; the panel's controls fail. */
+export function createRealClock(source: () => Date = () => new Date()): Clock {
+  const refuse = (): never => { throw new Error('Stash is running on the real clock, so time cannot be moved. Start it with CLOCK_MODE=virtual to use the simulator clock.'); };
+  return { now: source, set: refuse, advanceMinutes: refuse };
+}

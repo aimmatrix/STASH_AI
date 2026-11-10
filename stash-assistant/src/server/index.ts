@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { buildView } from '../brain/context';
 import { configuredProviders, createLlm } from '../brain/llm';
 import { onboardUser } from '../brain/onboard';
-import { createClock } from '../clock';
+import { clockModeFrom, createClock, createRealClock } from '../clock';
 import { runScenario } from '../scheduler/scenarios';
 import { advance, setTime } from '../scheduler/scheduler';
+import { createTicker } from '../scheduler/ticker';
 import { createStore, normalisePhone } from '../store/store';
 import { channelOf, createSender, imessageStatus, whatsappStatus } from '../transport';
 import { imessageAllowList, loopConfig } from '../transport/loopmessage';
@@ -29,7 +30,12 @@ const store = createStore({
   file: join(ROOT, 'data', 'state.json'),
   onWarn: (m) => console.warn(m),
 });
-const clock = createClock(store.getMeta().clockIso || env.START_AT || undefined);
+// CLOCK_MODE=real: wall time, and a ticker runs the scheduler about once a minute. Anything else is the
+// virtual (simulator) clock, which only moves from the control panel.
+const clockMode = clockModeFrom(env);
+if (clockMode.unknown) console.warn(`CLOCK_MODE "${clockMode.unknown}" is not "real" or "virtual", so the virtual clock is used.`);
+const realClock = clockMode.mode === 'real';
+const clock = realClock ? createRealClock() : createClock(store.getMeta().clockIso || env.START_AT || undefined);
 const llm = createLlm(env);
 console.log(`LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
 
@@ -93,7 +99,24 @@ const app = await buildServer({
     if (state) await markPaid(deps, state);
   },
 });
+// Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
+const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${err instanceof Error ? err.message : String(err)}`) }) : null;
+if (ticker) app.addHook('onClose', async () => { await ticker.stop(); });
+let closing = false;
+const shutDown = () => {
+  if (closing) return;
+  closing = true;
+  app.close().then(() => process.exit(0), () => process.exit(1));
+};
+process.on('SIGINT', shutDown);
+process.on('SIGTERM', shutDown);
 const host = env.HOST || '127.0.0.1';
 await app.listen({ port, host });
 console.log(`Stash Assistant on http://localhost:${port} (WhatsApp: ${twilioConfig(env) ? 'on' : 'off'}, iMessage: ${loopConfig(env) ? 'on' : 'off'}, LLM: ${llm ? 'on' : 'off'})`);
+if (ticker) {
+  ticker.start();
+  console.log('Clock: real time (the scheduler ticks about once a minute)');
+} else {
+  console.log('Clock: virtual (moves only from the control panel)');
+}
 console.log(`Bank linking: UK ${providers.truelayer.configured ? 'TrueLayer ready' : 'not set up'}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}; category library: ${library.size()} entries`);
