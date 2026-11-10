@@ -1,5 +1,15 @@
 // Task 2.4: naira and currency. Naira users get the right amounts, signs and thresholds, and Nigerian bank feeds follow the
-// "ask, don't assume" rule. Every block here fails on the code before the task (ed33f304) and passes after.
+// "ask, don't assume" rule. Most blocks here fail on the code before the task (ed33f304) and pass after; on ed33f304 itself (with
+// throwing stubs for the six new names only) 89 of the first 125 failed and 36 passed. The ones that pass on ed33f304 are GUARDS that
+// behaviour which was already right has not moved:
+//   - parseMoney of the amounts the old parser already read ("500000 NGN", "ngn 2k", "500,000 naira", pounds, k, quid, decimals);
+//   - the pound formats, the pound cap (a pound user is still stopped above £1,000,000), and the pound-user question wording;
+//   - the "not a bank" lists (ACCESS STORAGE, FIRST BUS, ...) and "a plain transfer to a Nigerian bank is asked about" (the old default);
+//   - the Mono mapping rows the old adapter already mapped right (debit/credit, NIP, POS, ATM, fees, REV/ reversals, own-name, held credits);
+//   - the transfer-key guards (a month before a number stays a name; pound keys unchanged);
+//   - "an employer that pays through a wallet is still an employer" and the two wallet spellings an old person-like row already held;
+//   - the threshold-table checks that need the table to exist (they only pass on the stub).
+// Everything else (the rest of sections 1, 2, 4, 5, 6, 7, 8 and 9, and the reversal-of-a-charge row in 3) fails on ed33f304.
 //
 // Amounts are minor units (pence, kobo). Mono rows are shaped like Mono's API (kobo, type 'debit' | 'credit', a narration string);
 // anything this file assumes about Mono's real narrations is marked UNVERIFIED (the format has not been checked against the live API).
@@ -50,7 +60,7 @@ describe('1. parsing: "₦1.5m", NGN words, a space as the thousands separator',
     expect(parseMoney('2000 naira for data')).toBe(200_000);
   });
 
-  it('a space only merges straight after a sign or before a naira word, in groups of three: it never merges ordinary numbers', () => {
+  it('a space only merges for naira (straight after the sign or before a naira word, in groups of three): it never merges ordinary numbers', () => {
     expect(parseMoney('£5 10 times')).toBe(500);
     expect(parseMoney('spent 20 on 3 coffees')).toBeNull();
     expect(parseMoney('spent 5 000 on rent')).toBeNull(); // no sign and no word: not an amount at all
@@ -60,7 +70,8 @@ describe('1. parsing: "₦1.5m", NGN words, a space as the thousands separator',
 
   it('FAIL-SAFE: digits left over after a space are ambiguous, so nothing is read (log nothing rather than a wrong figure)', () => {
     expect(parseMoney('₦1500 000')).toBeNull();
-    expect(parseMoney('£12 200ml')).toBeNull();
+    expect(parseMoney('₦12 200ml')).toBeNull();
+    expect(parseMoney('₦200 100 times')).toBeNull();
     expect(parseMoney('2m')).toBeNull(); // minutes or metres, with no sign or currency word
     expect(parseMoney('walked 5 kg')).toBeNull();
   });
@@ -91,6 +102,89 @@ describe('1. parsing: "₦1.5m", NGN words, a space as the thousands separator',
     expect(put.intent).toMatchObject({ type: 'goal_add_money', amount: 150_000_000 });
     const sp = parseRules('spent ₦ 20 000 on shoes', { today: '2026-11-09' });
     expect(sp.intent).toMatchObject({ type: 'log_spend', amount: 2_000_000 });
+  });
+});
+
+// ===========================================================================
+describe('1b. rework round 1: a single "m" is a million only when attached; a space groups digits only for naira', () => {
+  it('"M&S", "m and s" and a spaced m are never millions', () => {
+    expect(parseMoney('spent £12 M&S')).toBe(1200);
+    expect(parseMoney('£4.50 M&S meal deal')).toBe(450);
+    expect(parseMoney('spent £5 m and s')).toBe(500);
+    expect(parseMoney('spent ₦12 M&S')).toBe(1200);
+    expect(parseMoney('£12 m')).toBe(1200);
+    expect(parseMoney('£12M&S')).toBeNull(); // attached m followed by & is unsure: nothing read
+  });
+  it('the millions that are meant still are', () => {
+    expect(parseMoney('£1.5m')).toBe(150_000_000);
+    expect(parseMoney('₦1.5m')).toBe(150_000_000);
+    expect(parseMoney('₦1.5 million')).toBe(150_000_000);
+    expect(parseMoney('£1.5 mn')).toBe(150_000_000);
+    expect(parseMoney('1.5m naira')).toBe(150_000_000);
+    expect(parseMoney('spent £1.5m on a flat')).toBe(150_000_000);
+  });
+  it('a pound amount is never merged with the digits after a space (pounds read exactly as before)', () => {
+    expect(parseMoney('spent £5 100 times')).toBe(500);
+    expect(parseMoney('paid £20 200 miles of fuel')).toBe(2000);
+    expect(parseMoney('spent £4 150 calories of cake')).toBe(400);
+    expect(parseMoney('spent £15 100% worth it')).toBe(1500);
+    expect(parseMoney('£12 200ml')).toBe(1200);
+    expect(parseMoney('£ 500 000')).toBe(50_000); // a pound sign does not take a spaced group
+  });
+  it('a naira amount followed by a count is never a bigger figure; real spaced thousands still are', () => {
+    expect(parseMoney('spent ₦200 100 times')).not.toBe(20_010_000);
+    expect(parseMoney('spent ₦200 100 times')).toBeNull();
+    expect(parseMoney('₦15 100% worth it')).toBeNull();
+    expect(parseMoney('₦ 500 000')).toBe(50_000_000);
+    expect(parseMoney('500 000 naira')).toBe(50_000_000);
+    expect(parseMoney('₦500 000 on rent')).toBe(50_000_000);
+    expect(parseMoney('₦ 500 000.')).toBe(50_000_000);
+    expect(parseMoney('I paid ₦ 1 500 000 for rent')).toBe(150_000_000);
+  });
+  it('the rules parser agrees', () => {
+    expect(amountOf('spent £12 M&S')).toBe(1200);
+    expect(parseRules('spent £12 M&S', { today: '2026-11-09' }).intent).toMatchObject({ type: 'log_spend', amount: 1200 });
+    expect(parseRules('spent £5 100 times', { today: '2026-11-09' }).intent).toMatchObject({ type: 'log_spend', amount: 500 });
+  });
+
+  it('router: the wrong figures from the review are not logged (pounds and naira)', async () => {
+    const gbp = await world('GBP');
+    await gbp.say('spent £12 M&S');
+    expect(gbp.store.require(gbp.userId).txns.at(-1)).toMatchObject({ amount: -1200 });
+    await gbp.say('£4.50 M&S meal deal');
+    expect(gbp.store.require(gbp.userId).txns.at(-1)!.amount).not.toBe(-450_000_000);
+    await gbp.say('spent £5 m and s');
+    expect(gbp.store.require(gbp.userId).txns.at(-1)!.amount).toBe(-500);
+    await gbp.say('spent £5 100 times');
+    expect(gbp.store.require(gbp.userId).txns.at(-1)!.amount).toBe(-500);
+    const ngn = await world('NGN');
+    await ngn.say('spent ₦12 M&S');
+    expect(ngn.store.require(ngn.userId).txns.at(-1)).toMatchObject({ amount: -1200 });
+    const before = ngn.store.require(ngn.userId).txns.length;
+    await ngn.say('spent ₦200 100 times');
+    const txns = ngn.store.require(ngn.userId).txns;
+    expect(txns.every((t) => t.amount !== -20_010_000)).toBe(true);
+    expect(txns.length).toBeLessThanOrEqual(before + 1);
+  });
+
+  it('the amount cap is enforced on a rule-based spend log: above it, log nothing and say so in one short line', async () => {
+    const gbp = await world('GBP');
+    const before = gbp.store.require(gbp.userId).txns.length;
+    const out = await gbp.say('spent £2,000,000 on a car');
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toBe("That's more than I can log in one go. Try a smaller amount, like £12?");
+    expect(gbp.store.require(gbp.userId).txns).toHaveLength(before);
+    const ngn = await world('NGN');
+    const nb = ngn.store.require(ngn.userId).txns.length;
+    const big = await ngn.say('spent ₦2,000,000,001 on a car');
+    expect(big[0].text).toBe("That's more than I can log in one go. Try a smaller amount, like ₦5,000?");
+    expect(ngn.store.require(ngn.userId).txns).toHaveLength(nb);
+    // a big but allowed naira spend is still logged
+    await ngn.say('spent ₦1.5m on rent');
+    expect(ngn.store.require(ngn.userId).txns.at(-1)).toMatchObject({ amount: -150_000_000 });
+    // and exactly the cap is allowed
+    await gbp.say('spent £1,000,000 on a house');
+    expect(gbp.store.require(gbp.userId).txns.at(-1)).toMatchObject({ amount: -100_000_000 });
   });
 });
 

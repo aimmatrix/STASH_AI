@@ -321,6 +321,9 @@ async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[
 
 async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Promise<void> {
   const { state } = c;
+  // AMOUNT_CAP (task 2.4): whatever parsed it (rules or a model), an amount above THRESHOLDS.amount_cap is never logged or saved.
+  const typed = intent.type === 'log_spend' || intent.type === 'goal_add_money' ? intent.amount : intent.type === 'set_goal' ? intent.target : undefined;
+  if (typed !== undefined && typed > threshold('amount_cap')) return say(c, 'reply', afford.amountTooLarge());
   switch (intent.type) {
     case 'spend_today': {
       const now = await currentSnapshot(c, snap);

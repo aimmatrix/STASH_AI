@@ -54,6 +54,14 @@ export function currencyMismatch(i: { typed: CurrencyCode; mine: CurrencyCode; a
   return `Your Stash is in ${CURRENCY_NAME[i.mine]}, so I can't add ${formatIn(i.typed, i.amount)}. Send it in ${CURRENCY_SYMBOL[i.mine]}?`;
 }
 
+/**
+ * AMOUNT_OVER_CAP_REPLY: the amount typed is above the most Stash will log in one go (THRESHOLDS.amount_cap, per currency).
+ * Nothing is logged. FAIL-SAFE: a figure we cannot trust logs nothing and gets one short line.
+ */
+export function amountTooLarge(): string {
+  return `That's more than I can log in one go. Try a smaller amount, like ${exampleMoney('lunch')}?`;
+}
+
 /** Ask for the weekly amount (a variable-income question answered with "a different amount"). */
 export function askWeeklyAmount(): string {
   return 'How much a week should I plan on?';
