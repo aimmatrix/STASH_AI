@@ -33,6 +33,7 @@ import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 import { ProPaywallModal } from './ProPaywallModal';
 import { useLanguage } from '../context/LanguageContext';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { MAX_FONT_SCALE } from './fontScaleCap';
 
 interface BudgetInsightCardProps {
     safeToSpend: number;
@@ -690,7 +691,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     <Animated.View style={[styles.skeleton, styles.skeletonShort, { opacity: pulseAnim }]} />
                 </View>
             ) : (
-                <Animated.Text
+                <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE}
                     style={[
                         styles.insightText,
                         fetchFailed && styles.insightTextMuted,

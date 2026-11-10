@@ -248,6 +248,7 @@ import { formatDayMonth } from '../../lib/plan/planMath';
 import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';
 import { StashBotAsleepCard } from '../../components/stashBot/StashBotAsleepCard';
 import { useScrollViewport } from '../../hooks/useInViewport';
+import { CHROME_FONT_SCALE, FontScaleCap } from '../../components/fontScaleCap';
 
 interface CardAlert {
   id: string;
@@ -4219,6 +4220,9 @@ export default function DashboardScreen() {
                 "See all" link below. */}
 
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
+            {/* Half-width cards cannot grow with their text: hold them at the chrome cap so titles
+                ("Subscriptions"), names and the bills link fit instead of clipping or breaking mid-word. */}
+            <FontScaleCap max={CHROME_FONT_SCALE}>
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
               <Pressable ph-label="home.budget-card" style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${focusedHome ? '' : `. ${translateUiString('Edit budget')}`}`}>
@@ -4385,7 +4389,7 @@ export default function DashboardScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={translateUiString('See all bills & subscriptions')}
                 >
-                  <Text style={styles.seeAllBillsText}>{translateUiString('See all bills & subscriptions')}</Text>
+                  <Text style={[styles.seeAllBillsText, { flexShrink: 1, textAlign: 'center' }]}>{translateUiString('See all bills & subscriptions')}</Text>
                   <ChevronRight size={12} color="#4B5563" />
                 </Pressable>
               </View>
@@ -4407,6 +4411,7 @@ export default function DashboardScreen() {
                 <MoneyProfileTile ph-label="home.money-profile" onPress={handleOpenMoneyProfile} />
               ) : null}
             </View>
+            </FontScaleCap>
 
             {focusedHome ? null : <StudentDiscountBanner />}
               </>
@@ -5422,6 +5427,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
     paddingVertical: 8,
+    paddingHorizontal: 12,
     borderTopWidth: 1,
     borderTopColor: '#1F2937',
   },

@@ -17,6 +17,7 @@ import Animated, {
     withTiming,
     type SharedValue,
 } from 'react-native-reanimated';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 const LOOP = 850;
 
@@ -40,7 +41,7 @@ function Coin({ t }: { t: SharedValue<number> }) {
     return (
         <View style={styles.wrap}>
             <Animated.View style={[styles.coin, coinStyle]}>
-                <Animated.Text style={[styles.emboss, embossStyle]}>$</Animated.Text>
+                <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.emboss, embossStyle]}>$</Animated.Text>
             </Animated.View>
             <Animated.View style={[styles.tick, tickStyle]} />
         </View>

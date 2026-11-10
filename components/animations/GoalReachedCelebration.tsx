@@ -20,6 +20,7 @@ import Animated, {
     type SharedValue,
 } from 'react-native-reanimated';
 import { Text } from '../Text';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 const END = 2300;
 const CX = 150;
@@ -153,11 +154,11 @@ export function GoalReachedCelebration({
                     {Array.from({ length: 14 }, (_, i) => <Particle key={`p${i}`} t={t} i={i} />)}
 
                     {/* Banner */}
-                    <Animated.Text style={[styles.emoji, emojiStyle]}>🎯</Animated.Text>
-                    <Animated.Text style={[styles.banner, bannerStyle]}>Goal reached!</Animated.Text>
+                    <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.emoji, emojiStyle]}>🎯</Animated.Text>
+                    <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.banner, bannerStyle]}>Goal reached!</Animated.Text>
                     <Animated.View style={[styles.uline, ulineStyle]} />
                     {goalName ? (
-                        <Animated.Text style={[styles.goalName, nameStyle]} numberOfLines={1}>“{goalName}”</Animated.Text>
+                        <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.goalName, nameStyle]} numberOfLines={1}>“{goalName}”</Animated.Text>
                     ) : null}
                 </View>
             </View>

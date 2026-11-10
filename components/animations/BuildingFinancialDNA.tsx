@@ -17,6 +17,7 @@ import Animated, {
     withTiming,
     type SharedValue,
 } from 'react-native-reanimated';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 const LOOP = 3500;
 
@@ -99,7 +100,7 @@ function Bar({ t, i }: { t: SharedValue<number>; i: number }) {
     return (
         <>
             <Animated.View style={[{ position: 'absolute', left: 78, top: BAR_Y[i] - 7.5, height: 15, borderRadius: 8, backgroundColor: EM }, barStyle]} />
-            <Animated.Text
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE}
                 style={[{ position: 'absolute', left: 0, width: 66, top: BAR_Y[i] - 7, textAlign: 'right', color: '#9CA3AF', fontSize: 11, fontWeight: '500', fontFamily: 'Inter_500Medium' }, labelStyle]}
             >
                 {LABELS[i]}
@@ -129,7 +130,7 @@ function BillView({ t, b }: { t: SharedValue<number>; b: number }) {
             pointerEvents="none"
             style={[{ position: 'absolute', left: B.cx - 43, top: B.cy - 27, width: 86, height: 54, borderRadius: 8, backgroundColor: CREAM, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 8, shadowOffset: { width: 0, height: 6 } }, style]}
         >
-            <Animated.Text style={{ fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 26, color: 'rgba(17,24,39,0.18)' }}>$</Animated.Text>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={{ fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 26, color: 'rgba(17,24,39,0.18)' }}>$</Animated.Text>
         </Animated.View>
     );
 }
