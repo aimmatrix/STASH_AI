@@ -14,6 +14,7 @@
 import type { BankProviderId, Deps, OutboundMessage, UserState } from '../types';
 import { removeUser } from './identity';
 import { maskUserId } from '../log';
+import { track } from '../analytics';
 import { billingRuns, settleBillingNotes } from '../billing/subscription';
 import { deleteAsk, deleteCancelled, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
 
@@ -97,6 +98,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     state.profile.paused = true; // the scheduler's own quiet switch (it never reads `stopped`)
     state.flags.pausedNoticeSent = true;
     clearOwed(state, now);
+    track(deps, state, 'stopped'); // no once-only key: STOP, START, STOP is two opt-outs; "already stopped" returned above, so a repeat adds nothing
     await say(optedOut());
     return done();
   }
@@ -108,6 +110,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     state.profile.paused = false;
     state.flags.pausedNoticeSent = false;
     clearOwed(state, now);
+    track(deps, state, 'started');
     await say(optedBackIn());
     return done();
   }
@@ -151,6 +154,7 @@ async function erase(deps: Deps, state: UserState, sent: OutboundMessage[]): Pro
     deps.log?.(`delete confirmation to ${maskUserId(userId)} was not sent`);
   } finally {
     removeUser(deps, userId);
+    track(deps, state, 'deleted'); // after the record is gone: the event holds a keyed hash of an id nothing maps back to any more
   }
   return { handled: true, sent, deleted: true };
 }

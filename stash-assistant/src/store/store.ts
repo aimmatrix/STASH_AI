@@ -2,9 +2,11 @@
 // every user plus store meta (the virtual clock). Writes are synchronous and
 // atomic (tmp file + rename): this is a single-process prototype.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
+import { analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
 import { syncTimeZone } from '../bank/countries';
-import type { Profile, Store, StoreEvent, StoreMeta, Txn, UserState } from '../types';
+import type { AnalyticsEvent, NewAnalyticsEvent, Profile, Store, StoreEvent, StoreMeta, Txn, UserState } from '../types';
 
 interface FileShape { version: 1; meta: StoreMeta; users: Record<string, UserState> }
 
@@ -13,6 +15,8 @@ export interface StoreOptions {
   file?: string | null;
   /** Called with a plain sentence when something unexpected happens (e.g. a corrupt file was set aside). */
   onWarn?: (message: string) => void;
+  /** The key for analytics user pseudonyms. Default: ANALYTICS_KEY from the environment, else a random key for this store's life. */
+  analyticsKey?: Buffer;
 }
 
 export function createStore(opts: StoreOptions = {}): Store {
@@ -20,6 +24,11 @@ export function createStore(opts: StoreOptions = {}): Store {
   let meta: StoreMeta = {};
   const users = new Map<string, UserState>();
   const listeners = new Set<(e: StoreEvent) => void>();
+  // Analytics events (src/analytics.ts). The JSON store is for tests and the demo, so they live in memory only (the server's SQLite
+  // store keeps them in its database); a random key means a pseudonym can be followed within this store and nowhere else.
+  const eventKey = opts.analyticsKey ?? analyticsKeyFrom(process.env.ANALYTICS_KEY) ?? randomBytes(32);
+  const events: AnalyticsEvent[] = [];
+  const onceSeen = new Set<string>();
 
   if (file && existsSync(file)) {
     try {
@@ -93,6 +102,17 @@ export function createStore(opts: StoreOptions = {}): Store {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
+    recordEvent(e: NewAnalyticsEvent) {
+      if (e.once !== undefined) {
+        const k = onceKey(eventKey, e.name, e.userId, e.once);
+        if (onceSeen.has(k)) return false;
+        onceSeen.add(k);
+      }
+      events.push({ name: e.name, at: e.at, user: pseudonym(eventKey, e.userId), country: e.country, channel: e.channel, props: { ...e.props } });
+      return true;
+    },
+    listEvents: () => events.map((e) => ({ ...e, props: { ...e.props } })),
+    ping: () => true,
   };
 }
 

@@ -602,6 +602,29 @@ export type StoreEvent =
   | { type: 'clock'; at: IsoTime }
   | { type: 'reset'; userId?: string };
 
+/** The analytics events (src/analytics.ts has what each means and which properties it may carry). */
+export type AnalyticsEventName =
+  | 'signed_up' | 'bank_linked' | 'first_budget_sent' | 'question_answered' | 'inbound_message' | 'review_sent'
+  | 'trial_ended' | 'paid' | 'cancelled' | 'stopped' | 'started' | 'deleted';
+
+/** One stored event: no message text, amount, name, phone, email, token or provider id. `user` is a keyed hash, never the user id. */
+export interface AnalyticsEvent {
+  name: AnalyticsEventName;
+  at: IsoTime;
+  /** A pseudonymous user key (HMAC of the user id; the store makes it). */
+  user: string;
+  country: CountryCode;
+  channel: Channel;
+  props: Record<string, string | number | boolean>;
+}
+
+/** What a caller hands the store: the user id (which the store turns into the pseudonym and never keeps) and, optionally, a key that makes the event once-only. */
+export interface NewAnalyticsEvent extends Omit<AnalyticsEvent, 'user'> {
+  userId: string;
+  /** Once-only key, scoped to this user and event name: a second event with the same key is ignored. Hashed before it is kept. */
+  once?: string;
+}
+
 export interface Store {
   get(userId: string): UserState | undefined;
   require(userId: string): UserState;           // throws when missing
@@ -614,6 +637,12 @@ export interface Store {
   setMeta(patch: Partial<StoreMeta>): void;
   emit(event: StoreEvent): void;
   onChange(cb: (event: StoreEvent) => void): () => void; // returns unsubscribe
+  /** Saves one analytics event. True when it was new; false when its once-only key had already been used. */
+  recordEvent(event: NewAnalyticsEvent): boolean;
+  /** Every saved event, oldest first. */
+  listEvents(): AnalyticsEvent[];
+  /** A cheap check that the store can be read (the health route). Absent = nothing to check. */
+  ping?(): boolean;
 }
 
 /** Sends one message: stamps it with the virtual time, appends to the outbox, mirrors to the simulator, and to WhatsApp when allowed. */

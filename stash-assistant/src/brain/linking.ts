@@ -23,6 +23,7 @@ import { withCurrency } from '../money';
 import { newUserState, normalisePhone } from '../store/store';
 import { refresh } from './context';
 import { maskUserId } from '../log';
+import { track } from '../analytics';
 import { revokeLinked, stillThere } from './stop';
 import {
   LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
@@ -191,6 +192,7 @@ export async function startBankOnboarding(
   state.onboarding = { step: country ? 'link' : 'country', linkToken: newToken(), linkTokenAt: nowIso, linkAttempts: 0 };
   if (country) setCountry(state, country);
   store.put(state);
+  track(deps, state, 'signed_up', { flow: 'bank' }, 'signed_up');
 
   await withCurrency(profile.currency, async () => {
     await deps.send(i.userId, 'intro', lc.intro(profile.name));
@@ -306,6 +308,7 @@ export async function continueAfterGoal(deps: Deps, state: UserState, now: Date,
   await withCurrency(state.profile.currency, async () => {
     const snap = refresh(state, now);
     await say('budget', lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, goalDropped }));
+    track(deps, state, 'first_budget_sent', {}, 'first_budget_sent'); // once per person: a later budget is not their first
     const subs = lc.subscriptions(snap.analysis, snap.today);
     if (subs) {
       ob.step = 'reminders';
@@ -388,6 +391,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   if (bank) state.bank = bank;
   else delete state.bank;
   deps.store.put(state);
+  track(deps, state, 'bank_linked', { provider: linked.provider }, 'bank_linked'); // after the guards above: only the first link of a person who is still here
 
   await withCurrency(linked.currency, async () => {
     await say('bank_linked', lc.bankLinked({ institution: linked.institution, accounts: linked.accounts.length }));

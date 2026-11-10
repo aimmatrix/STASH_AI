@@ -35,7 +35,7 @@ import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
 import { dueTomorrow, isLinking, relinkMessage } from '../brain/linking';
 import { promisedLater } from '../brain/promised';
-import { settleTrialPrice, trialDue, updatesStopped } from '../brain/trial';
+import { settleTrialPrice, trialDue, trialPhase, updatesStopped } from '../brain/trial';
 import { billingDue } from '../billing/notes';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
@@ -43,6 +43,8 @@ import { eventRoom, eventsOn, eventsOwed } from '../brain/memory';
 import { memoriesOf, roomForDay } from '../brain/memoryTurn';
 import { syncBank } from '../bank/sync';
 import { maskUserId, safeError } from '../log';
+import { track } from '../analytics';
+import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { CAP_EXEMPT, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, proactiveAllowed, type Part } from './proactive';
@@ -186,6 +188,7 @@ async function runSlot(deps: Deps, userId: string, at: Date, hhmm: string, opts:
   const tz = timeZoneFor(state.profile);
   const c: Ctx = { deps, state, userId, at, day: toLocalIsoDay(at, tz), sent: [] };
   settleTrialPrice(state, at);
+  noteTrialEnd(c);
   await withCurrency(state.profile.currency, () => fireSlot(c, hhmm, opts));
   return saveUnlessGone(deps, userId, state, c.sent);
 }
@@ -276,8 +279,25 @@ const isPart = (p: Part | null): p is Part => p !== null;
 // THE daily rule: every proactive message goes through sendProactive (proactive.ts has the rule itself)
 // ---------------------------------------------------------------------------
 
-async function send(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
-  c.sent.push(await c.deps.send(c.userId, kind, text));
+async function send(c: Ctx, kind: OutboundKind, text: string): Promise<OutboundMessage> {
+  const message = await c.deps.send(c.userId, kind, text);
+  c.sent.push(message);
+  return message;
+}
+
+/** A message the sender refused outright (they opted out, or a number that has not texted Stash first): it did not go, so it is not counted as sent. */
+const wasRefused = (m: OutboundMessage): boolean => m.delivery?.status === 'stopped' || m.delivery?.status === 'unverified';
+
+/**
+ * The trial's last day has passed without a payment: said once, at the first scheduler pass after it (the pass is where the end is
+ * noticed; nothing else records it). Not while there is no price in their country (the trial has not ended: trialPhase says 'none'),
+ * and not for someone who has paid (their trial did not end, they became customers: `paid`).
+ */
+function noteTrialEnd(c: Ctx): void {
+  const { state, deps } = c;
+  if (!state.profile.trialEndsAt || everPaid(state.profile)) return;
+  const phase = trialPhase(state.profile, c.at);
+  if (phase === 'grace' || phase === 'ended') track(deps, state, 'trial_ended', {}, 'trial_ended');
 }
 
 /**
@@ -304,7 +324,10 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
   if (!exempt) state.flags.lastProactiveDay = c.day;
-  await send(c, composed.kind, text);
+  const message = await send(c, composed.kind, text);
+  // The weekly review, whether it led the message or rode on one (the pay link's, say). Once per review: the day is the key, and a review
+  // is kept for the next allowed time only until it is sent (flags.reviewSentWeek / heldReview), so it cannot be sent twice.
+  if (composed.carried.some((p) => p.kind === 'review') && !wasRefused(message)) track(c.deps, state, 'review_sent', {}, `review_sent:${c.day}`);
   return true;
 }
 
@@ -351,6 +374,7 @@ async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<Outbou
   if (!state || state.profile.paused) return [];
   const c: Ctx = { deps, state, userId, at: now, day: toLocalIsoDay(now, timeZoneFor(state.profile)), sent: [] };
   settleTrialPrice(state, now);
+  noteTrialEnd(c);
   await withCurrency(state.profile.currency, async () => {
     const owed = owedNow(c);
     if (owed.trial.length > 0 || owed.billing.length > 0) await sendProactive(c, pick(owed, ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink']));

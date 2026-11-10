@@ -18,6 +18,7 @@ import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, 
 import { toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
+import { track } from '../analytics';
 import { buildChatContext, recomputePlan, refresh } from './context';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, reminderToggle, type Say } from './linking';
@@ -556,6 +557,8 @@ async function answerPending(
     state.rules = r.rules;
     state.questions = state.questions.map((x) => (x.id === r.question.id ? r.question : x));
     state.flow = undefined;
+    // Once per question (its id is the key): only the kind of question is kept, never what it was about. A skipped question is not counted.
+    track(c.deps, state, 'question_answered', { kind: q.kind }, q.id);
     const change = recomputePlan(state, c.now);
     await say(c, 'answer_ack', copy.answerAck({ before: change.before, after: change.after, note: r.note }));
     return askNextDuringOnboarding(c);

@@ -12,6 +12,7 @@ import { newUserState, normaliseEmail, normalisePhone } from '../store/store';
 import { refresh } from './context';
 import { startBankOnboarding } from './linking';
 import { newUserId } from './identity';
+import { track } from '../analytics';
 import { channelOf } from '../transport';
 import { hasTextedFirst } from '../transport/trust';
 
@@ -94,6 +95,7 @@ export async function onboardUser(
   if (i.lastIMessageAt) state.flags.lastIMessageAt = i.lastIMessageAt;
   if (i.lastInboundAt) state.flags.lastInboundAt = i.lastInboundAt;
   store.put(state);
+  track(deps, state, 'signed_up', { flow: 'demo' }, 'signed_up');
 
   const snap = refresh(state, now);
   const queued = state.questions.filter((q) => q.status === 'queued');

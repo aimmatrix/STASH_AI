@@ -1,6 +1,6 @@
 // Entry point for `npm run dev` / `npm start` (scripts/run.sh sources .env first).
 // Wires store, virtual clock, LLM, sender and the brain to the HTTP server.
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildView } from '../brain/context';
@@ -19,6 +19,7 @@ import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
 import { receiveInbound } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
+import { versionFrom } from './health';
 import { createProviders } from '../bank';
 import { createVault, KEY_ENV } from '../bank/vault';
 import { removeAllUsers, removeUser } from '../brain/identity';
@@ -27,15 +28,23 @@ import { createBilling } from '../billing/portal';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
 import { registerLinkRoutes } from './linkRoutes';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
-import { createLogSinks, safeEcho, safeError } from '../log';
+import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = process.env as Record<string, string | undefined>;
 
+/** Every line this process writes is one JSON object (src/log.ts): the start-up and shutdown lines go through here, the rest through the sinks below. */
+function say(level: LogLevel, area: string, msg: string): void {
+  const line = structuredLine(msg, new Date().toISOString(), { level, area });
+  if (level === 'error') console.error(line);
+  else if (level === 'warn') console.warn(line);
+  else console.log(line);
+}
+
 // SIMULATOR=1 turns on the control panel and the admin routes, which need ADMIN_SECRET. Refuse to start half-set.
 const adminProblem = simulatorOn(env) ? adminSecretProblem(env) : null;
 if (adminProblem) {
-  console.error(adminProblem);
+  say('error', 'startup', adminProblem);
   process.exit(1);
 }
 
@@ -45,26 +54,26 @@ if (adminProblem) {
 // first start with an empty database (store/migrate.ts); the file is renamed state.json.migrated, never deleted.
 let store: SqliteStore;
 try {
-  store = createSqliteStore({ file: env[DATA_DB_ENV]?.trim() || join(ROOT, 'data', 'stash.sqlite'), env, onWarn: (m) => console.warn(m) });
+  store = createSqliteStore({ file: env[DATA_DB_ENV]?.trim() || join(ROOT, 'data', 'stash.sqlite'), env, onWarn: (m) => say('warn', 'store', m) });
   const legacy = join(ROOT, 'data', 'state.json');
   const moved = migrateJsonToSqlite(legacy, store);
-  if (moved.status === 'migrated') console.log(`Moved ${moved.users} user(s) from data/state.json into the database${moved.renamedTo ? ' (the JSON file is now state.json.migrated)' : ''}.`);
+  if (moved.status === 'migrated') say('info', 'store', `Moved ${moved.users} user(s) from data/state.json into the database${moved.renamedTo ? ' (the JSON file is now state.json.migrated)' : ''}.`);
 } catch (err) {
   // A StoreError is already a plain sentence with no secret in it; anything else is named, never printed in full.
-  console.error(err instanceof StoreError ? err.message : 'The database could not be started, so Stash did not start.');
+  say('error', 'startup', err instanceof StoreError ? err.message : 'The database could not be started, so Stash did not start.');
   process.exit(1);
 }
 // Anything changed in memory that no put has saved yet is saved about once a minute, and at shutdown.
-const flushTimer = setInterval(() => { try { store.flush(); } catch (err) { console.warn(`The periodic save failed: ${safeError(err)}`); } }, 60_000);
+const flushTimer = setInterval(() => { try { store.flush(); } catch (err) { say('warn', 'store', `The periodic save failed: ${safeError(err)}`); } }, 60_000);
 flushTimer.unref();
 // CLOCK_MODE=real: wall time, and a ticker runs the scheduler about once a minute. Anything else is the
 // virtual (simulator) clock, which only moves from the control panel.
 const clockMode = clockModeFrom(env);
-if (clockMode.unknown) console.warn(`CLOCK_MODE "${safeEcho(clockMode.unknown)}" is not "real" or "virtual", so the virtual clock is used.`);
+if (clockMode.unknown) say('warn', 'startup', `CLOCK_MODE "${safeEcho(clockMode.unknown)}" is not "real" or "virtual", so the virtual clock is used.`);
 const realClock = clockMode.mode === 'real';
 const clock = realClock ? createRealClock() : createClock(store.getMeta().clockIso || env.START_AT || undefined);
 const llm = createLlm(env);
-console.log(`LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
+say('info', 'startup', `LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
 
 // Every log line goes to stdout, redacted (src/log.ts). With SIMULATOR=1 (the demo and the control panel) the lines, and the full text of
 // any model reply the guard rejected, are also appended to out/guard.log. A live server (no SIMULATOR) never writes message text to disk.
@@ -88,7 +97,7 @@ const library = createCategoryLibrary({ file: join(ROOT, 'data', 'category-libra
 const providers = createProviders(env);
 const vault = createVault(env);
 if (!vault.keyed && !vault.canStore) {
-  console.warn(`${KEY_ENV} is not set: a linked bank is read once, at link time, and live bank sync is off. Set it to 32 random bytes (openssl rand -hex 32).`);
+  say('warn', 'startup', `${KEY_ENV} is not set: a linked bank is read once, at link time, and live bank sync is off. Set it to 32 random bytes (openssl rand -hex 32).`);
 }
 const deps: Deps = { store, clock, llm, send, log, guardLog, library, baseUrl, bank: { providers, vault }, billing: createBilling({ env, baseUrl }) };
 
@@ -128,14 +137,18 @@ const handlers: AppHandlers = {
   },
 };
 
+// Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
+const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`) }) : null;
+/** The git commit the host built from, else the package version: shown on /api/health. */
+const packageVersion = (() => { try { return String((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version?: unknown }).version ?? ''); } catch { return ''; } })();
+
 const app = await buildServer({
   store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
+  health: { version: versionFrom(env, packageVersion), ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured } },
   register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log }),
   // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).
   onStripeEvent: (event) => handleStripeEvent(deps, env, event),
 });
-// Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
-const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`) }) : null;
 if (ticker) app.addHook('onClose', async () => { await ticker.stop(); });
 let closing = false;
 const shutDown = () => {
@@ -147,14 +160,14 @@ process.on('SIGINT', shutDown);
 process.on('SIGTERM', shutDown);
 const host = env.HOST || '127.0.0.1';
 await app.listen({ port, host });
-console.log(`Stash Assistant on http://localhost:${port} (WhatsApp: ${twilioConfig(env) ? 'on' : 'off'}, iMessage: ${loopConfig(env) ? 'on' : 'off'}, LLM: ${llm ? 'on' : 'off'})`);
+say('info', 'startup', `Stash Assistant on http://localhost:${port} (WhatsApp: ${twilioConfig(env) ? 'on' : 'off'}, iMessage: ${loopConfig(env) ? 'on' : 'off'}, LLM: ${llm ? 'on' : 'off'})`);
 if (ticker) {
   ticker.start();
-  console.log('Clock: real time (the scheduler ticks about once a minute)');
+  say('info', 'startup', 'Clock: real time (the scheduler ticks about once a minute)');
 } else {
-  console.log('Clock: virtual (moves only from the control panel)');
+  say('info', 'startup', 'Clock: virtual (moves only from the control panel)');
 }
-console.log(simulatorOn(env)
+say('info', 'startup', simulatorOn(env)
   ? 'Simulator and control panel: ON, behind ADMIN_SECRET (open / and enter the secret)'
   : 'Simulator and control panel: off (SIMULATOR is not 1); webhooks, /waitlist and the link pages only');
-console.log(`Bank linking: UK ${providers.truelayer.configured ? 'TrueLayer ready' : 'not set up'}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}; category library: ${library.size()} entries`);
+say('info', 'startup', `Bank linking: UK ${providers.truelayer.configured ? 'TrueLayer ready' : 'not set up'}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}; category library: ${library.size()} entries`);

@@ -29,6 +29,7 @@ import { markPaid } from '../brain/trial';
 import { stillThere } from '../brain/stop';
 import { priceForUser, type Price, type PriceEnv } from './price';
 import { accessOf } from './subscription';
+import { track } from '../analytics';
 
 export interface StripeEvent { id?: string; type?: string; created?: number; data?: { object?: Record<string, unknown> } }
 
@@ -164,6 +165,7 @@ async function onSubscription(deps: Deps, env: PriceEnv, type: string, sub: Obj,
     }
     // Stale: older than what is stored for this subscription.
     if (created < r.eventAt) return { outcome: 'stale', state: tracked };
+    const endingBefore = r.cancelAtPeriodEnd || r.status === 'canceled';
     r.status = status;
     r.currentPeriodEnd = periodEndOf(sub) ?? r.currentPeriodEnd;
     r.cancelAtPeriodEnd = sub.cancel_at_period_end === true;
@@ -173,6 +175,11 @@ async function onSubscription(deps: Deps, env: PriceEnv, type: string, sub: Obj,
     if (status === 'past_due') owePastDue(r, latest ?? `period:${r.currentPeriodEnd ?? 'unknown'}`);
     if (status === 'active' || status === 'trialing') { r.pastDueKey = undefined; if (latest) r.lastInvoiceId = latest; }
     save(deps, tracked);
+    // `cancelled`: the first time THIS subscription is asked to end (cancel at period end) or has ended, once per subscription (the id is the key,
+    // hashed by the store). Counted only when it was not already ending before this event, so the end that follows a cancel is not a second one.
+    if (!endingBefore && (r.cancelAtPeriodEnd || r.status === 'canceled') && stillThere(deps, tracked)) {
+      track(deps, tracked, 'cancelled', { at_period_end: r.cancelAtPeriodEnd }, `cancelled:${id}`);
+    }
     return { outcome: 'applied', state: tracked };
   }
 

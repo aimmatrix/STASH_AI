@@ -32,7 +32,8 @@ import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { syncTimeZone } from '../bank/countries';
 import { mayStorePlain, readKey } from '../bank/vault';
-import type { Store, StoreEvent, StoreMeta, UserState } from '../types';
+import { ANALYTICS_KEY_ENV, analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
+import type { AnalyticsEvent, AnalyticsEventName, NewAnalyticsEvent, Store, StoreEvent, StoreMeta, UserState } from '../types';
 import { normalisePhone } from './store';
 
 /** The environment variable that holds the key for the saved data. */
@@ -107,9 +108,11 @@ interface Sealer {
   open(stored: string, aad: string): string;
   /** A keyed hash of a value (the user id, the normalised phone). Same input, same output; useless without the key. */
   mac(label: 'id' | 'phone', value: string): string;
+  /** The key the analytics user pseudonyms are made with: ANALYTICS_KEY when set (long enough), else derived from STORE_KEY. */
+  readonly analyticsKey: Buffer;
 }
 
-function createSealer(env: Record<string, string | undefined>): Sealer {
+function createSealer(env: Record<string, string | undefined>, onWarn?: (message: string) => void): Sealer {
   const raw = env[STORE_KEY_ENV]?.trim();
   const key = readKey(raw);
   if (raw && !key) throw new StoreError(`${STORE_KEY_ENV} is not 32 bytes (64 hex characters or base64), so the database was not opened.`);
@@ -118,8 +121,11 @@ function createSealer(env: Record<string, string | undefined>): Sealer {
     throw new StoreError(`${STORE_KEY_ENV} is not set, so Stash will not store people's data unencrypted. Set it to 32 random bytes (openssl rand -hex 32).`);
   }
   const indexKey = key ? createHmac('sha256', key).update('stash-store/index/v1').digest() : Buffer.from('stash-store-plain-index');
+  const fromEnv = analyticsKeyFrom(env[ANALYTICS_KEY_ENV]);
+  if (env[ANALYTICS_KEY_ENV]?.trim() && !fromEnv) onWarn?.(`${ANALYTICS_KEY_ENV} is too short to use, so the analytics user keys are made from ${STORE_KEY_ENV} instead.`);
   return {
     keyed: key !== null,
+    analyticsKey: fromEnv ?? createHmac('sha256', indexKey).update('stash-store/analytics/v1').digest(),
     seal(text, aad) {
       if (!key) return `${PLAIN}${text}`;
       const iv = randomBytes(IV_BYTES);
@@ -207,6 +213,18 @@ CREATE TABLE IF NOT EXISTS users (
   body TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS users_phone ON users (phone_hash);
+-- Analytics events (src/analytics.ts). Kept in the clear on purpose: they hold no name, number, text or amount, only a keyed hash of the
+-- user id, so the metrics script can read them without STORE_KEY. \`dedupe\` is a keyed hash that makes an event once-only (NULL: no key).
+CREATE TABLE IF NOT EXISTS events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  dedupe TEXT UNIQUE,
+  name TEXT NOT NULL,
+  at TEXT NOT NULL,
+  user_key TEXT NOT NULL,
+  country TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  props TEXT NOT NULL
+) STRICT;
 `;
 
 /** Opens the file and checks it. Any failure releases the lock first and refuses with one plain line; the file is never changed on a refusal. */
@@ -239,7 +257,7 @@ function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, rel
 export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
   const file = opts.file ?? null;
   const env = opts.env ?? (process.env as Record<string, string | undefined>);
-  const sealer = createSealer(env);
+  const sealer = createSealer(env, opts.onWarn);
   const { DatabaseSync: Db } = loadSqlite();
 
   if (file) mkdirSync(dirname(file), { recursive: true });
@@ -268,6 +286,9 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     setKv: db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'),
     getKv: db.prepare('SELECT v FROM kv WHERE k = ?'),
     count: db.prepare('SELECT count(*) AS n FROM users'),
+    addEvent: db.prepare('INSERT OR IGNORE INTO events (dedupe, name, at, user_key, country, channel, props) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    allEvents: db.prepare('SELECT name, at, user_key, country, channel, props FROM events ORDER BY seq'),
+    ping: db.prepare('SELECT 1 AS ok'),
   };
 
   /** One transaction: all of `fn` is saved, or none of it. BEGIN IMMEDIATE takes the write lock up front. */
@@ -455,6 +476,15 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
+    recordEvent(e: NewAnalyticsEvent) {
+      const user = pseudonym(sealer.analyticsKey, e.userId);
+      const dedupe = e.once !== undefined ? onceKey(sealer.analyticsKey, e.name, e.userId, e.once) : null;
+      // One statement: the event is saved on its own, whatever else the caller has or has not saved yet. A once-only key already used changes nothing.
+      const r = stmt.addEvent.run(dedupe, e.name, e.at, user, e.country, e.channel, JSON.stringify(e.props));
+      return Number(r.changes) > 0;
+    },
+    listEvents: () => (stmt.allEvents.all() as unknown as EventRow[]).map(eventFromRow),
+    ping: () => (stmt.ping.get() as { ok: number } | undefined)?.ok === 1,
     flush,
     close() {
       if (closed) return;
@@ -483,4 +513,41 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       loadAll();
     },
   };
+}
+
+/** A row of the events table. */
+export interface EventRow { name: string; at: string; user_key: string; country: string; channel: string; props: string }
+
+/** An events row as an event. A row with props that are not a plain object reads as having none (never a throw: a metrics run must finish). */
+export function eventFromRow(r: EventRow): AnalyticsEvent {
+  let props: AnalyticsEvent['props'] = {};
+  try {
+    const p = JSON.parse(r.props) as unknown;
+    if (p && typeof p === 'object' && !Array.isArray(p)) props = p as AnalyticsEvent['props'];
+  } catch { /* none */ }
+  return { name: r.name as AnalyticsEventName, at: r.at, user: r.user_key, country: r.country as AnalyticsEvent['country'], channel: r.channel as AnalyticsEvent['channel'], props };
+}
+
+/**
+ * The events in a database file, read-only: no key, no lock (the server's lock is a separate file), safe while the server runs.
+ * An older database without the table has none. Used by the metrics script.
+ */
+export function readEventsFromFile(file: string): AnalyticsEvent[] {
+  const { DatabaseSync: Db } = loadSqlite();
+  let db: DatabaseSync;
+  try {
+    db = new Db(file, { readOnly: true });
+  } catch {
+    throw new StoreError('The database could not be opened for reading (is the path right, and is it a Stash database?).');
+  }
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const has = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'events'").get();
+    if (!has) return [];
+    return (db.prepare('SELECT name, at, user_key, country, channel, props FROM events ORDER BY seq').all() as unknown as EventRow[]).map(eventFromRow);
+  } catch {
+    throw new StoreError('The events could not be read from the database.');
+  } finally {
+    try { db.close(); } catch { /* closed */ }
+  }
 }

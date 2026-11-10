@@ -201,19 +201,25 @@ describe('createLogSinks', () => {
   it('redacts every line, with a time, to stdout, and writes no file unless SIMULATOR=1', () => {
     const c = captured(false);
     c.log(`sent to ${M.phoneE164} ${M.email} ${M.legacyId} /link/${M.token}`);
-    expect(c.out).toEqual(['2026-11-09T09:00:00.000Z sent to +44•••345 [email] u_•••345 /link/[token]']);
+    // Task 6.2: every line is one JSON object; what it says is the same redacted text.
+    expect(c.out.map((l) => JSON.parse(l))).toEqual([{
+      time: '2026-11-09T09:00:00.000Z', level: 'info', area: 'sent', user: 'u_•••345', msg: 'sent to +44•••345 [email] u_•••345 /link/[token]',
+    }]);
     expect(c.file).toEqual([]);
   });
   it('with SIMULATOR=1 the redacted lines are also appended to the file', () => {
     const c = captured(true);
     c.log(`sent to ${M.phoneE164}`);
-    expect(c.file).toEqual(['2026-11-09T09:00:00.000Z sent to +44•••345\n']);
+    expect(c.file.map((l) => JSON.parse(l))).toEqual([{ time: '2026-11-09T09:00:00.000Z', level: 'info', area: 'sent', msg: 'sent to +44•••345' }]);
+    expect(c.file.every((l) => l.endsWith('\n') && l.indexOf('\n') === l.length - 1)).toBe(true); // one line each
   });
   it('a rejected model reply: a safe line to stdout always; the reply text only in the file, only with SIMULATOR=1', () => {
     const entry = { at: NOW.toISOString(), userId: M.legacyId, reason: `number not in context: £${M.amount}`, reply: `${M.reply} £${M.amount}` };
     const live = captured(false);
     live.guardLog(entry);
-    expect(live.out).toEqual(['2026-11-09T09:00:00.000Z guard rejected a reply for u_•••345: number not in context']);
+    expect(live.out.map((l) => JSON.parse(l))).toEqual([{
+      time: '2026-11-09T09:00:00.000Z', level: 'warn', area: 'guard', user: 'u_•••345', msg: 'guard rejected a reply for u_•••345: number not in context',
+    }]);
     expect(live.file).toEqual([]);
     const sim = captured(true);
     sim.guardLog(entry);

@@ -1,7 +1,7 @@
 // LLM entry points: createLlm (null without any key, so the rules-only path is the
 // default) and a scripted FakeLlm for tests. Nothing here touches the network
 // unless a provider client is built with a real fetch.
-import { safeEcho } from '../log';
+import { safeEcho, structuredLine } from '../log';
 import type { CategoriseItem, ChatContext, IntentResult, LlmClient } from '../types';
 import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
 import { DEFAULT_MODEL, createGeminiClient } from './gemini';
@@ -103,7 +103,7 @@ export function chainLlm(clients: LlmClient[]): LlmClient {
  * in order) turns on the fallback chain. Null when no listed provider has a key (the router then
  * uses rules and templates only). A set but unusable LLM_PROVIDERS warns once and counts as unset.
  */
-export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: string) => void = console.warn): LlmClient | null {
+export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: string) => void = (line) => console.warn(structuredLine(line, new Date().toISOString(), { level: 'warn', area: 'llm' }))): LlmClient | null {
   const raw = env.LLM_PROVIDERS?.trim();
   const explicit = raw ? explicitProviders(env) : null;
   if (raw && explicit === null) {

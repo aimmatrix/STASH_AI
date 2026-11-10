@@ -1,5 +1,6 @@
 // Records messages in the user's thread and tells listeners (SSE) about them.
 // Written by the orchestrator so brain tests and the real sender share it.
+import { track } from '../analytics';
 import type { Clock, InboundMessage, OutboundKind, OutboundMessage, Store } from '../types';
 
 let seq = 0;
@@ -52,6 +53,7 @@ export function recordInbound(store: Store, clock: Clock, userId: string, text: 
   if (channel === 'imessage') state.flags.lastIMessageAt = message.at;
   if (channel !== 'simulator') state.flags.channel = channel;
   store.put(state);
+  track({ store, clock }, state, 'inbound_message'); // counted where it is recorded; the text is not part of the event
   store.emit({ type: 'inbound', userId, message });
   return message;
 }

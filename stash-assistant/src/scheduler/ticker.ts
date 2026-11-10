@@ -18,6 +18,8 @@ export interface TickerOptions {
   opts?: TickOptions;
   /** A tick that threw (one user's failure is already caught inside tickAll). */
   onError?: (err: unknown) => void;
+  /** Wall-clock milliseconds, for "when did the last tick finish" (the health route). Default Date.now. */
+  wallNow?: () => number;
 }
 
 export interface Ticker {
@@ -29,6 +31,10 @@ export interface Ticker {
   tick(): Promise<OutboundMessage[] | null>;
   /** Is a tick running right now? */
   busy(): boolean;
+  /** Wall-clock milliseconds when the last tick finished (a failed one too), or null before the first. */
+  lastRunAt(): number | null;
+  /** Milliseconds between ticks. */
+  readonly intervalMs: number;
 }
 
 export function createTicker(o: TickerOptions): Ticker {
@@ -36,6 +42,8 @@ export function createTicker(o: TickerOptions): Ticker {
   let timer: ReturnType<typeof setInterval> | null = null;
   let running = false;
   let current: Promise<OutboundMessage[] | null> = Promise.resolve(null);
+  let lastFinished: number | null = null;
+  const wall = o.wallNow ?? Date.now;
 
   const tick = (): Promise<OutboundMessage[] | null> => {
     if (running) return Promise.resolve(null);
@@ -48,6 +56,7 @@ export function createTicker(o: TickerOptions): Ticker {
         return [];
       } finally {
         running = false;
+        lastFinished = wall();
       }
     })();
     return current;
@@ -67,5 +76,7 @@ export function createTicker(o: TickerOptions): Ticker {
     },
     tick,
     busy: () => running,
+    lastRunAt: () => lastFinished,
+    intervalMs: interval,
   };
 }

@@ -5,6 +5,11 @@
 // code or an HTTP status) and, only for a few plain words from our own code, the message. A provider's message can echo the
 // request it rejected (Stripe's does), so it is never printed.
 //
+// EVERY LINE IS ONE JSON OBJECT (task 6.2): {"time","level","area","user"?,"msg"}. `user` is the masked user key (maskUserId), `area` is which part of
+// Stash wrote it (send, stripe, bank, scheduler, ...), `msg` is the redacted line (safeText), short. Whatever the call sites hand to
+// `log` is turned into that here, once, so no call site has to know the format; the start-up lines in server/index.ts go through
+// `structuredLine` too.
+//
 // FAIL-SAFE: when it is unclear whether a value is sensitive, it is masked. A line is never dropped for being unsafe; it is
 // printed in its safe form, so an operator still sees that something failed.
 //
@@ -28,6 +33,7 @@
 //                                                                                          amount, token or Stripe's own text
 //   brain/billingText.ts  CANCEL / BILLING: the portal could not be opened                 error name + HTTP status words (stripeWhy)
 //   server/waitlist.ts, store/store.ts  onWarn                                              a file path only
+//   analytics.ts          an event could not be saved                                       the error's name only
 //   scripts/demo.ts       one line per demo persona; guard.log (rejected demo replies)      synthetic personas only (simulator artefact)
 //   scripts/*.ts          owner CLI tools (report to the terminal, not a log)               not server logs
 export const MASK = '•••';
@@ -152,6 +158,61 @@ export function safeEcho(value: string): string {
   return shown > TOKEN_LIMIT ? `${out.replace(/[,;|\s]+$/, '')}…` : out;
 }
 
+// ---- one JSON object per line ------------------------------------------------------------------------------------
+export type LogLevel = 'info' | 'warn' | 'error';
+export interface LogRecord { time: string; level: LogLevel; area: string; user?: string; msg: string }
+
+const FAILED = /\b(?:failed|failure|error|errors|could not|cannot|did not work|not stored|not saved|not opened)\b/i;
+const CAUTION = /\b(?:dropped|not sent|suppressed|held|rejected|refused|rate limit|opted out|not set|stale|not counted|differs|not paid|OPERATOR|ended|waiting)\b/i;
+/** error: something failed; warn: something was held back or refused on purpose; info: everything else. */
+export function levelOf(line: string): LogLevel {
+  if (FAILED.test(line)) return 'error';
+  return CAUTION.test(line) ? 'warn' : 'info';
+}
+
+const AREAS: [RegExp, string][] = [
+  [/^(?:webhook|imessage (?:inbound|delivery)|inbound rate limit|server error)/i, 'server'],
+  [/^(?:imessage|whatsapp) /i, 'send'],
+  [/^[a-z_]+ to \S+: /i, 'send'],
+  [/^stripe/i, 'stripe'],
+  [/^(?:bank (?:sync|link)|OPERATOR|categorise)/i, 'bank'],
+  [/^tick failed/i, 'scheduler'],
+  [/^(?:link|relink) /i, 'link'],
+  [/^guard rejected/i, 'guard'],
+  [/^(?:bank revoke|delete confirmation)/i, 'privacy'],
+  [/^waitlist/i, 'waitlist'],
+  [/^analytics/i, 'analytics'],
+];
+/** Which part of Stash wrote a line, from how it begins. Anything not recognised is the first plain word, else "server". */
+export function areaOf(line: string): string {
+  for (const [re, area] of AREAS) if (re.test(line)) return area;
+  const first = /^([A-Za-z]{2,20})\b/.exec(line)?.[1]?.toLowerCase();
+  return first ?? 'server';
+}
+
+const USER_KEY = /\bu_[A-Za-z0-9_\u2022-]{1,64}/;
+const LINE_MAX = 300;
+
+/**
+ * A free-text line as a record: redacted first (so a phone number, email, key or legacy id never reaches any field), the masked user
+ * key pulled out of it, a level and an area worked out, the message flattened and short. `hint` sets the level or area when the caller knows.
+ */
+export function recordOf(line: string, time: string, hint: Partial<Pick<LogRecord, 'level' | 'area'>> = {}): LogRecord {
+  const msg = safeText(line, LINE_MAX);
+  const user = USER_KEY.exec(msg)?.[0];
+  return { time, level: hint.level ?? levelOf(msg), area: hint.area ?? areaOf(msg), ...(user ? { user } : {}), msg };
+}
+
+/** The line a record is written as: one JSON object, no line break inside. */
+export function formatRecord(rec: LogRecord): string {
+  return JSON.stringify(rec);
+}
+
+/** A free-text line as the JSON line the server writes. Used by the sinks and by the start-up lines in server/index.ts. */
+export function structuredLine(line: string, time: string, hint: Partial<Pick<LogRecord, 'level' | 'area'>> = {}): string {
+  return formatRecord(recordOf(line, time, hint));
+}
+
 // ---- the server's log sinks --------------------------------------------------------------------------------------
 export interface GuardEntry { at: string; userId: string; reason: string; reply: string }
 
@@ -177,17 +238,19 @@ export function createLogSinks(o: {
   appendFile?: (line: string) => void;
 }): { log: (line: string) => void; guardLog: (e: GuardEntry) => void } {
   const stamp = () => o.now().toISOString();
-  const file = (line: string) => {
-    try { o.appendFile?.(`${stamp()} ${line}\n`); } catch { /* logging must never break a request */ }
+  const file = (json: string) => {
+    try { o.appendFile?.(`${json}\n`); } catch { /* logging must never break a request */ }
   };
   const log = (line: string) => {
-    const safe = redactLine(line);
-    try { o.out(`${stamp()} ${safe}`); } catch { /* same */ }
-    if (o.simulator) file(safe);
+    let json: string;
+    try { json = structuredLine(line, stamp()); } catch { return; } // a line that cannot be made safe is not printed: never the raw text
+    try { o.out(json); } catch { /* same */ }
+    if (o.simulator) file(json);
   };
   const guardLog = (e: GuardEntry) => {
     log(`guard rejected a reply for ${maskUserId(e.userId)}: ${guardRuleOf(e.reason)}`);
-    if (o.simulator) file(`${e.at} ${e.userId} ${e.reason} :: ${e.reply}`);
+    // The simulator's own file keeps the rejected reply (and the full reason) so the owner can read what the guard stopped.
+    if (o.simulator) file(JSON.stringify({ time: e.at, level: 'warn', area: 'guard', user: maskUserId(e.userId), msg: e.reason, reply: e.reply }));
   };
   return { log, guardLog };
 }

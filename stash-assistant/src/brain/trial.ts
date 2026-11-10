@@ -20,6 +20,7 @@ import { hasTextedFirst } from '../transport/trust';
 import { normaliseText } from './rules';
 import { payUrl, type Say } from './linking';
 import { stillThere } from './stop';
+import { daysSince, track } from '../analytics';
 
 export type TrialPhase = 'none' | 'trial' | 'last_day' | 'grace' | 'ended' | 'paid';
 
@@ -219,6 +220,10 @@ export async function markPaid(deps: Deps, state: UserState, sub?: SubscriptionR
   if (sub) p.subscription = sub;
   if (!p.paidAt) p.paidAt = deps.clock.now().toISOString();
   deps.store.put(state);
+  // Access BEGAN (a repeat of the same payment, the return page after the webhook, finds `had` and stops above). The subscription is the
+  // once-only key (hashed by the store, never kept), so the same payment cannot count twice even if access were not seen; a person who
+  // pays again on a NEW subscription later is a new payment. A bare call with no subscription is keyed by the time it was first recorded.
+  if (!had) track(deps, state, 'paid', { trial_day: daysSince(p.joinedAt, deps.clock.now()) }, `paid:${p.subscription?.subscriptionId ?? p.paidAt}`);
   if (had || p.stopped) return;
   await deps.send(p.userId, 'trial', lc.paid(priceForUser(p)?.line ?? null));
   if (stillThere(deps, state)) deps.store.put(state);

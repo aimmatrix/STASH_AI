@@ -109,7 +109,11 @@ describe('pages and assets', () => {
 describe('read-only routes', () => {
   it('health shows no secrets', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/health' });
-    expect(r.json()).toEqual({ ok: true, whatsapp: { configured: true }, imessage: { configured: false }, llm: true });
+    expect(r.json()).toEqual({
+      ok: true, status: 'ok', version: 'unknown', uptimeSeconds: 0, store: { ok: true }, ticker: { on: false },
+      whatsapp: { configured: true }, imessage: { configured: false }, llm: true,
+      stripe: { configured: false }, bank: { truelayer: { configured: false }, mono: { configured: false } },
+    });
     expect(r.body).not.toContain(TOKEN);
   });
   it('personas and scenarios', async () => {

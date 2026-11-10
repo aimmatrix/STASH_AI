@@ -52,6 +52,7 @@ import { trustProxyFn } from './proxy';
 import { createReplayGuard } from './replayGuard';
 import { BILLING_EVENT_TYPES, type StripeEvent } from '../billing/stripeEvents';
 import { attachSse, inboundToItem, outboundToItem } from './sse';
+import { buildHealth, type TickerStatus } from './health';
 import {
   CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, createCheckoutSession, retrieveCheckoutSession,
   stripeConfig, stripeWhy, verifyStripeSignature, type CheckoutSession, type Fetch,
@@ -78,6 +79,15 @@ export interface BuildServerOptions {
   webDir: string;
   /** Whether an LLM is configured; only shown on /api/health. */
   llm?: boolean;
+  /** What /api/health reports beyond the settings it can read itself (src/server/health.ts). */
+  health?: {
+    /** The git commit or package version. Default 'unknown'. */
+    version?: string;
+    /** The real-time ticker, when one runs. Absent: the virtual clock, nothing ticks by itself. */
+    ticker?: TickerStatus | null;
+    /** Which bank providers are configured (booleans only). */
+    bank?: { truelayer: boolean; mono: boolean };
+  };
   /** Longest a messaging webhook waits for the brain before answering (Twilio and LoopMessage give up at 15s). */
   webhookWaitMs?: number;
   log?: (line: string) => void;
@@ -268,12 +278,19 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     return { now: now.toISOString(), today: toIsoDay(now), quiet: isQuietHours(now) };
   };
 
-  app.get('/api/health', async () => ({
-    ok: true,
-    whatsapp: { configured: twilioConfig(env) !== null },
-    imessage: { configured: loopConfig(env) !== null },
-    llm: o.llm === true,
-  }));
+  // Public: flags, a version, an uptime and ages, nothing about anyone (src/server/health.ts). It reads settings and asks the store one
+  // cheap question; it never calls a provider.
+  const startedAt = now();
+  app.get('/api/health', async (_req, reply) => {
+    let storeOk = false;
+    try { storeOk = store.ping ? store.ping() === true : true; } catch { storeOk = false; }
+    const h = buildHealth({
+      now: now(), startedAt, version: o.health?.version ?? 'unknown', storeOk, ticker: o.health?.ticker ?? null,
+      whatsapp: twilioConfig(env) !== null, imessage: loopConfig(env) !== null, llm: o.llm === true,
+      stripe: stripeConfig(env) !== null, truelayer: o.health?.bank?.truelayer === true, mono: o.health?.bank?.mono === true,
+    });
+    return reply.code(h.ok ? 200 : 503).send(h);
+  });
 
   // ---- paid waitlist (Stripe Checkout) ---------------------------------------
   // The number and email are never sent back: the page only needs the place in line.
