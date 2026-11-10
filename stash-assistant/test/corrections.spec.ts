@@ -861,3 +861,107 @@ describe('"that\'s wrong" then the amount', () => {
     expect(w.cash()).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Rework round 2
+// ---------------------------------------------------------------------------
+
+async function holidayGoal(w: World) {
+  await w.say('I want to save £400 for a holiday');
+  for (let i = 0; i < 4 && w.state.flow; i++) await w.say(w.state.flow.type === 'goal' && w.state.flow.awaiting === 'date' ? 'skip' : '1');
+  expect(w.state.goals).toHaveLength(1);
+}
+
+describe('"<name> goal" names a goal that was started, never a top-up', () => {
+  it.each(['delete my holiday goal', 'remove the holiday goal'])('"%s" after a top-up changes nothing', async (phrase) => {
+    const w = await world();
+    await holidayGoal(w);
+    await w.say('put £20 in holiday');
+    const saved = w.state.goals[0].saved;
+    const goals = JSON.stringify(w.state.goals);
+    const out = await w.say(phrase);
+    expect(out).toHaveLength(1);
+    expect(out[0].text).not.toMatch(/Took|back out of/);
+    expect(out[0].text).toMatch(/^You've put money in Holiday since/);
+    expect(w.state.goals[0].saved).toBe(saved);
+    expect(JSON.stringify(w.state.goals)).toBe(goals);
+  });
+
+  it('"undo the £20 in holiday" still takes the top-up out, with or without the word goal', async () => {
+    const w = await world();
+    await holidayGoal(w);
+    await w.say('put £20 in holiday');
+    const saved = w.state.goals[0].saved;
+    expect(await w.one('undo the £20 in holiday goal')).toMatch(/^Took £20 back out of /);
+    expect(w.state.goals[0].saved).toBe(saved - 2000);
+  });
+
+  it('with the top-up undone first, the goal can be taken back; while money is in it, it is refused', async () => {
+    const w = await world();
+    await holidayGoal(w);
+    await w.say('put £20 in holiday');
+    expect(await w.one('undo the holiday goal')).toMatch(/^You've put money in Holiday since/);
+    expect(w.state.goals).toHaveLength(1);
+    expect(await w.one('undo the one before')).toBe('Do you mean your Holiday goal? Say "undo the Holiday goal".'); // (something was said since)
+    expect(w.state.goals).toHaveLength(1);
+    await w.say('undo the £20 in holiday');
+    expect(await w.one('undo the holiday goal')).toMatch(/^Removed your .* goal\./);
+    expect(w.state.goals).toHaveLength(0);
+  });
+
+  it('a goal that was just started is still named by "undo the holiday goal"', async () => {
+    const w = await world();
+    await holidayGoal(w);
+    await w.say('how is my week going?');
+    expect(await w.one('undo the holiday goal')).toMatch(/^Removed your .* goal\./);
+    expect(w.state.goals).toHaveLength(0);
+  });
+});
+
+describe('"that\'s wrong" then an amount correction', () => {
+  it.each(['it was £15', 'it should be £15', 'make that £15', 'it was £15 not £12'])('"%s" logs £15 on lunch again', async (reply) => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say("that's wrong");
+    expect(await w.one(reply)).toMatch(/^Got it, £15 on lunch\./);
+    expect(w.cash().map((t) => t.amount)).toEqual([-1500]);
+    expect(w.day().spentToday).toBe(1500);
+    expect(w.state.flow).toBeUndefined();
+  });
+
+  it('a "not £9" that is not the amount taken back is not the answer', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say("that's wrong");
+    expect(await w.one('it was £15 not £9')).toBe("I can't find a £9 payment from the last day, so I haven't changed anything.");
+    expect(w.cash()).toHaveLength(0);
+  });
+
+  it('a goal top-up goes into the goal again', async () => {
+    const w = await world();
+    await holidayGoal(w);
+    await w.say('put £20 in holiday');
+    const saved = w.state.goals[0].saved;
+    await w.say("that's wrong");
+    expect(await w.one('make that £30')).toMatch(/Holiday/i);
+    expect(w.state.goals[0].saved).toBe(saved - 2000 + 3000);
+  });
+
+  it('an amount edit is set again on the same payment', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say('make that £15');
+    await w.say("that's wrong");
+    expect(await w.one('it should be £18')).toMatch(/^Changed lunch from £12 to £18\./);
+    expect(w.cash().map((t) => t.amount)).toEqual([-1800]);
+  });
+
+  it('too late, or with a kind, it stays as it is', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    await w.say("that's wrong");
+    w.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
+    expect(await w.one('it was £15')).toBe('Okay, the £12 on lunch stays removed.');
+    expect(w.cash()).toHaveLength(0);
+  });
+});

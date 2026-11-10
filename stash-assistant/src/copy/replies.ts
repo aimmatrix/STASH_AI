@@ -396,3 +396,9 @@ export function staysAt(i: { amount: Pence }): string {
 export function noneInCategory(i: { amount: Pence; category: string }): string {
   return `I can't find a ${exact(i.amount)} payment under ${i.category}. Which one do you mean?`;
 }
+
+// Task 4.2, rework round 2.
+/** Taking back a goal that has had money put in since would lose it: nothing changes. */
+export function goalHasMoney(i: { name: string }): string {
+  return `You've put money in ${i.name} since, so I've left the goal. Undo that top-up first.`;
+}

@@ -1024,7 +1024,8 @@ async function correct(c: Ctx, cor: Correction, snap: Snapshot): Promise<boolean
 /** What a change is called, and the words that name it exactly ("undo the £12 on lunch"): for "Do you mean...?" and for matching a named undo. */
 function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; amount?: Pence; text: string } {
   const ch = rec.change;
-  const goalLine = (name: string, amount: Pence) => ({ what: `the ${formatExact(amount)} you put in ${name}`, say: `undo the ${formatExact(amount)} in ${name}`, amount, text: `${name} goal`.toLowerCase() });
+  // (a top-up is named by its amount and the goal's name; the words "<name> goal" belong to the goal being STARTED, so "delete my holiday goal" never undoes a top-up)
+  const goalLine = (name: string, amount: Pence) => ({ what: `the ${formatExact(amount)} you put in ${name}`, say: `undo the ${formatExact(amount)} in ${name}`, amount, text: name.toLowerCase() });
   switch (ch.kind) {
     case 'spend':
     case 'txn_edit': {
@@ -1063,8 +1064,7 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
     return say(c, 'reply', copy.didYouMeanUndo({ what: d.what, say: d.say }));
   }
   const out = performUndo(c, rec, o.ask);
-  rec.undone = true;
-  c.stamp = true;
+  if (!out.blocked) { rec.undone = true; c.stamp = true; }
   await say(c, out.kind, out.text);
 }
 
@@ -1073,7 +1073,9 @@ async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[] }): Prom
   const list = c.state.undo ?? [];
   const rec = [...list].reverse().find((r) => {
     const d = describeChange(c, r);
-    return (ref.amount === undefined || d.amount === ref.amount) && ref.words.every((w) => d.text.includes(w));
+    // "undo the £20 in Holiday goal" says the amount, so the word "goal" adds nothing; without an amount "<name> goal" is the goal itself.
+    const words = ref.amount === undefined ? ref.words : ref.words.filter((w) => w !== 'goal');
+    return (ref.amount === undefined || d.amount === ref.amount) && words.every((w) => d.text.includes(w));
   });
   if (!rec) {
     // "undo the £12 lunch" with no such change says so. Something that only looks like it ("delete my savings goal") is routed as usual.
@@ -1087,19 +1089,18 @@ async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[] }): Prom
   else if (limit === 'review') await say(c, 'reply', copy.beforeReview());
   else {
     const out = performUndo(c, rec, false);
-    rec.undone = true;
-    c.stamp = true;
+    if (!out.blocked) { rec.undone = true; c.stamp = true; }
     await say(c, out.kind, out.text);
   }
   return true;
 }
 
 /** Put one change back. Returns the one line to say (and, for a re-opened question with `ask`, its kind). */
-function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKind; text: string } {
+function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKind; text: string; /** nothing was changed: the change is still there to undo */ blocked?: true } {
   const { state } = c;
   // "that's wrong": the undone line, then the one question. With an item that can be put right by an amount, the next bare amount does it
   // (a redo flow, stamped now); otherwise the person is asked to say it in full.
-  const reply = (undone: string, redo?: { item: Extract<FlowState, { type: 'redo' }>['item']; left: string }) => {
+  const reply = (undone: string, redo?: { item: Extract<FlowState, { type: 'redo' }>['item']; left: string; was: Pence }) => {
     if (!ask) return { kind: 'reply' as const, text: undone };
     if (!redo) return { kind: 'reply' as const, text: copy.thenTellMe(undone) };
     state.flow = { type: 'redo', at: nowIso(c), ...redo };
@@ -1117,7 +1118,7 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       const d = ch.txn.description.toLowerCase();
       return reply(copy.undoneSpend({ amount: -ch.txn.amount, label, figure: standing(c) }), {
         item: { kind: 'spend', ...(d !== 'cash spend' ? { label: d } : {}), ...(ch.txn.category ? { category: ch.txn.category } : {}) },
-        left: copy.staysRemoved({ what: `the ${formatExact(-ch.txn.amount)}${label ? ` on ${label}` : ''}` }),
+        left: copy.staysRemoved({ what: `the ${formatExact(-ch.txn.amount)}${label ? ` on ${label}` : ''}` }), was: -ch.txn.amount,
       });
     }
     case 'txn_edit': {
@@ -1129,7 +1130,7 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
         : ch.what === 'category' ? withCategory(t, b.category) : { ...withCategory(t, b.category), type: b.type }));
       if (state.flow?.type === 'same_payment' && state.flow.cashId === ch.before.id) state.flow = undefined;
       return reply(copy.undoneEdit({ amount: -ch.before.amount, label: itemLabel(c, ch.before), what: ch.what, figure: ch.what === 'category' ? undefined : standing(c) }),
-        ch.what === 'amount' ? { item: { kind: 'amount', from: -ch.before.amount }, left: copy.staysAt({ amount: -ch.before.amount }) } : undefined);
+        ch.what === 'amount' ? { item: { kind: 'amount', from: -ch.before.amount }, left: copy.staysAt({ amount: -ch.before.amount }), was: -ch.before.amount } : undefined);
     }
     case 'goal_add': {
       const goal = state.goals.find((g) => g.id === ch.goalId);
@@ -1138,11 +1139,15 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       state.goals = state.goals.map((g) => (g.id === goal.id ? back : g));
       if (back.status !== goal.status) recomputePlan(state, c.now); // a goal that was finished had freed its weekly part: it is taken again
       return reply(copy.undoneGoalAdd({ amount: ch.amount, goal: back }), {
-        item: { kind: 'goal_add', goalName: ch.goalName }, left: copy.staysOutOfGoal({ amount: ch.amount, name: ch.goalName }),
+        item: { kind: 'goal_add', goalName: ch.goalName }, left: copy.staysOutOfGoal({ amount: ch.amount, name: ch.goalName }), was: ch.amount,
       });
     }
     case 'goal_new': {
       if (!state.goals.some((g) => g.id === ch.goalId)) return { kind: 'reply', text: copy.alreadyGone() };
+      // Money has been put in since: taking the goal away would lose it. The top-up is undone first (one change at a time); nothing changes now.
+      if ((state.undo ?? []).some((r) => !r.undone && r.change.kind === 'goal_add' && r.change.goalId === ch.goalId && r.at >= rec.at && r !== rec)) {
+        return { kind: 'reply', text: copy.goalHasMoney({ name: ch.goalName }), blocked: true };
+      }
       state.goals = state.goals.filter((g) => g.id !== ch.goalId);
       recomputePlan(state, c.now);
       return reply(copy.undoneGoalNew({ name: ch.goalName }));
@@ -1179,7 +1184,10 @@ async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, 
   state.flow = undefined; // used up by this message, whatever it is
   if (cor && (cor.type === 'undo' || cor.type === 'undo_ref' || cor.type === 'wrong')) return false;
   // A lone digit is a menu number, not an amount ("1" is not £1).
-  const amount = /^\s*(?:option\s*|#)?\d\s*[.)]?\s*$/.test(raw) ? null : parseBareAmount(raw);
+  let amount = /^\s*(?:option\s*|#)?\d\s*[.)]?\s*$/.test(raw) ? null : parseBareAmount(raw);
+  // "it was £15", "make that £15", "it should be £15 not £12": an amount correction is the answer too, when it is about the amount taken back
+  // (a "not £9" that is not the amount taken back is about something else: not an answer).
+  if (amount === null && cor?.type === 'amount' && (cor.from === undefined || cor.from === flow.was)) amount = cor.to;
   const answering = amount !== null || cor?.type === 'kind';
   const fresh = recent(flow.at, c.now) && !state.questions.some((q) => q.status === 'asked' && q.askedAt && q.askedAt > flow.at);
   if (!fresh || amount === null) {

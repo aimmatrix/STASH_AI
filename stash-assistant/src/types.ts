@@ -439,7 +439,7 @@ export type FlowState =
    * (a spend is logged again, money goes into the goal again, a payment's amount is set again). `left` is the one line said when the
    * reply is not an answer or comes too late: the item stays as it is now.
    */
-  | { type: 'redo'; at: IsoTime; left: string;
+  | { type: 'redo'; at: IsoTime; left: string; /** The amount that was taken back: "it was £15 not £12" names it. */ was: Pence;
       item: { kind: 'spend'; label?: string; category?: Category } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence } };
 
 /**
