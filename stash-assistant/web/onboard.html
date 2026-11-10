@@ -32,6 +32,13 @@
             <p class="error field-error" id="phone-error" role="alert" hidden></p>
           </div>
 
+          <div class="field">
+            <label class="label" for="email">Your email</label>
+            <input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" aria-describedby="email-hint email-error">
+            <p class="hint" id="email-hint">For receipts and your account. No spam.</p>
+            <p class="error field-error" id="email-error" role="alert" hidden></p>
+          </div>
+
           <fieldset class="field channels" aria-describedby="channel-error">
             <legend class="label">Where should I text you?</legend>
             <label class="persona channel">
@@ -62,8 +69,8 @@
 
       <!-- Step 2: pick a demo bank / persona -->
       <form id="bank" novalidate hidden>
-        <h2 id="bank-title" tabindex="-1">Demo bank (test data)</h2>
-        <p class="bank-intro">Pick who you are for this demo.</p>
+        <h2 id="bank-title" tabindex="-1">Your bank</h2>
+        <p class="bank-intro">Link one in the chat, or pick a demo person.</p>
 
         <fieldset class="personas" id="personas" aria-describedby="personas-note">
           <legend class="sr-only">Choose a person</legend>

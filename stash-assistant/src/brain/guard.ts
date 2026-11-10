@@ -18,7 +18,7 @@ export interface NumberToken {
   plainCount: boolean; // a bare whole number with no money, %, or time unit
 }
 
-const TOKEN = /(?<![\d.,])(£\s?|gbp\s?)?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?:\s?(k|m|bn|%|p|pence|pounds?|quid|gbp)(?![a-z]))?(?:\s+(days?|weeks?|months?|years?)\b)?/gi;
+const TOKEN = /(?<![\d.,])(£\s?|₦\s?|gbp\s?|ngn\s?)?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?:\s?(k|m|bn|%|p|pence|pounds?|quid|gbp|naira|ngn|kobo)(?![a-z]))?(?:\s+(days?|weeks?|months?|years?)\b)?/gi;
 
 /**
  * Every figure in a text. Times ('8:30'), ordinals ('14th') and the day or year
@@ -56,9 +56,9 @@ function scan(text: string): { tokens: NumberToken[]; residual: string } {
     if (suffix === 'k') value *= 1000;
     if (suffix === 'm') value *= 1_000_000;
     if (suffix === 'bn') value *= 1_000_000_000;
-    if (suffix === 'p' || suffix === 'pence') value /= 100;
+    if (suffix === 'p' || suffix === 'pence' || suffix === 'kobo') value /= 100;
     const percent = suffix === '%';
-    const money = Boolean(pound) || Boolean(frac) || ['k', 'm', 'bn', 'p', 'pence', 'pound', 'pounds', 'quid', 'gbp'].includes(suffix);
+    const money = Boolean(pound) || Boolean(frac) || ['k', 'm', 'bn', 'p', 'pence', 'pound', 'pounds', 'quid', 'gbp', 'naira', 'ngn', 'kobo'].includes(suffix);
     const unit = !money && !percent && unitRaw ? (unitRaw.toLowerCase().replace(/s$/, '') as NumberToken['unit']) : undefined;
     tokens.push({
       text: full.trim(), value, money, percent, unit,
@@ -70,7 +70,7 @@ function scan(text: string): { tokens: NumberToken[]; residual: string } {
 
 // Spelled-out amounts the guard can't check against the engine's figures.
 const SPELLED_NUMBER = /\b(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|grand)\b/i;
-const SPELLED_MONEY = /\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple of)\s+(?:pounds?|quid|pence|fivers?|tenners?)\b|\b(?:a )?(?:fiver|tenner|score)\b/i;
+const SPELLED_MONEY = /\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple of)\s+(?:pounds?|quid|pence|naira|kobo|fivers?|tenners?)\b|\b(?:a )?(?:fiver|tenner|score)\b/i;
 // Digits outside ASCII (e.g. Arabic-Indic '٣٠٠') can't be checked: refuse them.
 const OTHER_DIGITS = /(?![0-9])\p{Nd}/u;
 // '1 000' style grouping hides a figure in two small counts.

@@ -323,7 +323,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       const category = t.category ?? categorise(t, rules).category;
       if (!isDiscretionarySpend({ ...t, category }, obligationIds)) continue;
       discretionary += -t.amount;
-      if (t.type === 'card' && categorise(t, rules).confidence < 0.5) {
+      if (t.type === 'card' && t.categoryFrom !== 'library' && categorise(t, rules).confidence < 0.5) {
         const e = unknown.get(key);
         if (e) { e.total += -t.amount; if (t.date >= e.latest.date) e.latest = t; }
         else unknown.set(key, { total: -t.amount, latest: t });

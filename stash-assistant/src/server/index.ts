@@ -16,6 +16,11 @@ import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
 import { receiveInbound } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
+import { createProviders } from '../bank';
+import { findByPayToken } from '../brain/linking';
+import { markPaid } from '../brain/trial';
+import { createCategoryLibrary } from '../engine/categoryLibrary';
+import { registerLinkRoutes } from './linkRoutes';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = process.env as Record<string, string | undefined>;
@@ -36,7 +41,12 @@ const log = (line: string) => {
 };
 
 const send = createSender({ store, clock, env, log });
-const deps: Deps = { store, clock, llm, send, log };
+const port = Number(env.PORT) || 4400;
+const baseUrl = (env.PUBLIC_BASE_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, '');
+const library = createCategoryLibrary({ file: join(ROOT, 'data', 'category-library.json') });
+const deps: Deps = { store, clock, llm, send, log, library, baseUrl };
+// Bank data is fetched in real time (the providers don't know about the virtual clock).
+const providers = createProviders(env);
 
 const handlers: AppHandlers = {
   onboard: (i) => onboardUser(deps, {
@@ -74,8 +84,15 @@ const handlers: AppHandlers = {
   },
 };
 
-const app = await buildServer({ store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log });
-const port = Number(env.PORT) || 4400;
+const app = await buildServer({
+  store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
+  register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log }),
+  onSubscriptionPaid: async (token) => {
+    const state = findByPayToken(deps, token);
+    if (state) await markPaid(deps, state);
+  },
+});
 const host = env.HOST || '127.0.0.1';
 await app.listen({ port, host });
 console.log(`Stash Assistant on http://localhost:${port} (WhatsApp: ${twilioConfig(env) ? 'on' : 'off'}, iMessage: ${loopConfig(env) ? 'on' : 'off'}, LLM: ${llm ? 'on' : 'off'})`);
+console.log(`Bank linking: UK ${providers.truelayer.configured ? 'TrueLayer ready' : 'not set up'}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}; category library: ${library.size()} entries`);

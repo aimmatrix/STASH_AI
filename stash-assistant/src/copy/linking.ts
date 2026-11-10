@@ -1,0 +1,214 @@
+// Chat copy for linking a real bank in the chat, the first look at their money,
+// subscription reminders and the free trial. Same rules as messages.ts: plain
+// words, one '?' at most, every figure from the engine, money via format.ts
+// (so it reads £ or ₦ for the user being served).
+import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan } from '../types';
+import { OCCURRENCES_PER_YEAR } from '../types';
+import { COUNTRIES, COUNTRY_LIST } from '../bank/countries';
+import { addDays, diffDays } from '../clock';
+import { bold, billAmount, CATEGORY_EMOJI, day, money, plural } from './format';
+import { sym } from '../money';
+
+export const TRIAL_DAYS = 7;
+export const PRICE_LINE = '£4.99 a month';
+
+export function intro(name: string): string {
+  return [
+    `Hey ${name} 👋 I'm Stash.`,
+    "I look at how your money moves, tell you what you can spend each week (and roughly each day), and remind you before subscriptions and bills come out.",
+    `You've got ${TRIAL_DAYS} days free. No card needed.`,
+  ].join('\n');
+}
+
+export function askCountry(): string {
+  return `Which country do you bank in?\n${COUNTRY_LIST.map((c) => `${c.replyKey} ${c.name.replace(/^the /, 'The ')}`).join('\n')}`;
+}
+
+/** The link, plus the one-tap way out when the phone number guessed the wrong country. */
+export function linkAsk(country: CountryCode, url: string, guessed: boolean): string {
+  const c = COUNTRIES[country];
+  const other = COUNTRY_LIST.find((x) => x.code !== country);
+  const lines = [
+    "First, let's link your bank. It's read-only, so I can't move money.",
+    url,
+  ];
+  if (guessed && other) {
+    lines.push('', `You're on a ${country === 'GB' ? 'UK' : 'Nigerian'} number, so I'll use ${c.banks}. Banking in ${other.name} instead? Reply ${other.replyKey}.`);
+  }
+  return lines.join('\n');
+}
+
+export function linkSwitched(country: CountryCode, url: string): string {
+  return `Got it, ${COUNTRIES[country].banks} then. Here's your link:\n${url}`;
+}
+
+export function linkNudge(): string {
+  return 'Tap the link above to connect your bank. If it has stopped working, reply LINK and I\'ll send a new one.';
+}
+
+export function readingNudge(): string {
+  return "I'm still reading your transactions. It won't be long.";
+}
+
+/** The bank-linking approval notification. */
+export function bankLinked(i: { institution: string; accounts: number }): string {
+  return `✅ ${i.institution} approved the link. I can see ${plural(i.accounts, 'account', 'accounts')}.\nReading your last few months now, give me a moment.`;
+}
+
+export function linkFailed(reason: string, url: string): string {
+  return `That didn't link: ${reason}\nHere's a fresh link when you're ready:\n${url}`;
+}
+
+export function linkUnavailable(country: CountryCode): string {
+  return `Linking ${COUNTRIES[country].banks} isn't switched on yet. I'll text you as soon as it is.`;
+}
+
+/** Subscriptions still going, with a monthly figure. */
+export function activeSubscriptions(a: Analysis): Obligation[] {
+  return a.obligations.filter((o) => o.kind === 'subscription' && o.status !== 'excluded');
+}
+
+export function monthlyOf(o: Obligation): Pence {
+  if (o.cadence === 'irregular') return o.amount;
+  return Math.round((o.amount * OCCURRENCES_PER_YEAR[o.cadence]) / 12);
+}
+
+export interface DigestFigures {
+  out: Pence;
+  in: Pence;
+  top: { category: string; amount: Pence }[];
+  subs: number;
+  subsMonthly: Pence;
+}
+
+/** The last 30 days, leaving out moves between their own accounts. */
+export function digestFigures(a: Analysis, today: IsoDay): DigestFigures {
+  const from = addDays(today, -30);
+  const recent = a.txns.filter((t) => t.date > from && t.date <= today && t.type !== 'transfer_own');
+  const out = recent.filter((t) => t.amount < 0 && t.category !== 'Savings').reduce((s, t) => s - t.amount, 0);
+  const inn = recent.filter((t) => t.amount > 0 && t.type !== 'refund').reduce((s, t) => s + t.amount, 0);
+  const byCat = new Map<string, Pence>();
+  for (const t of recent) {
+    if (t.amount >= 0 || t.category === 'Savings') continue;
+    const c = t.category ?? 'Other';
+    byCat.set(c, (byCat.get(c) ?? 0) - t.amount);
+  }
+  const top = [...byCat.entries()]
+    .filter(([c]) => c !== 'Other')
+    .sort((x, y) => y[1] - x[1])
+    .slice(0, 3)
+    .map(([category, amount]) => ({ category, amount }));
+  const subs = activeSubscriptions(a);
+  return { out, in: inn, top, subs: subs.length, subsMonthly: subs.reduce((s, o) => s + monthlyOf(o), 0) };
+}
+
+function joinList(parts: string[]): string {
+  if (parts.length <= 1) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/** First look at their money, ending with the goal question. */
+export function digest(f: DigestFigures): string {
+  const lines = ["Here's your last month:"];
+  if (f.out > 0) {
+    const where = f.top.length
+      ? `. Biggest: ${joinList(f.top.map((t) => `${CATEGORY_EMOJI[t.category as keyof typeof CATEGORY_EMOJI] ?? ''} ${t.category} (${money(t.amount)})`.trim()))}`
+      : '';
+    lines.push(`• ${money(f.out)} went out${where}`);
+  } else {
+    lines.push('• Nothing went out that I could see');
+  }
+  if (f.in > 0) lines.push(`• ${money(f.in)} came in`);
+  lines.push(f.subs > 0
+    ? `• ${plural(f.subs, 'subscription', 'subscriptions')}, about ${money(f.subsMonthly)} a month`
+    : "• No subscriptions that I can see");
+  lines.push('', `Is there something you're saving for? Tell me like "${sym()}${sym() === '₦' ? '200,000' : '400'} for a holiday by March", or reply skip.`);
+  return lines.join('\n');
+}
+
+export function goalSkipped(): string {
+  return 'No problem, you can set one anytime.';
+}
+
+/** The weekly budget, with roughly-a-day. */
+export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[] }): string {
+  const { plan } = i;
+  if (plan.shortfall || plan.budget <= 0) {
+    return `Your bills come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now. Text me if I've missed some money coming in.`;
+  }
+  const lines = [
+    `You can spend about ${bold(money(plan.available))} this week, roughly ${bold(money(i.allowanceToday))} a day.`,
+  ];
+  if (plan.obligationsWeekly > 0) lines.push(`I've already set aside ${money(plan.obligationsWeekly)} a week for rent, bills and subscriptions.`);
+  const active = i.goals.filter((g) => g.status === 'active' && g.weeklyContribution > 0);
+  if (active.length > 0) lines.push(`And ${money(plan.goalsWeekly)} a week goes to ${active.length === 1 ? `your ${active[0].name.toLowerCase()} goal` : 'your goals'}.`);
+  return lines.join('\n');
+}
+
+const MAX_SUB_LINES = 8;
+
+/** Subscriptions with their next date, ending with the reminder question. Null when there are none. */
+export function subscriptions(a: Analysis, today: IsoDay): string | null {
+  const subs = activeSubscriptions(a)
+    .filter((o) => o.nextDue && diffDays(today, o.nextDue) >= 0)
+    .sort((x, y) => (x.nextDue ?? '').localeCompare(y.nextDue ?? '') || y.amount - x.amount);
+  if (subs.length === 0) return null;
+  const lines = subs.slice(0, MAX_SUB_LINES).map((o) => `• ${o.label} ${billAmount(o.amount)}, ${day(o.nextDue as IsoDay)}`);
+  if (subs.length > MAX_SUB_LINES) lines.push(`and ${subs.length - MAX_SUB_LINES} more`);
+  return [
+    'Your subscriptions and when they next come out:',
+    ...lines,
+    '',
+    'Want a reminder the day before each one? Reply yes or no.',
+  ].join('\n');
+}
+
+export function remindersOn(): string {
+  return "Done. I'll text you the day before each one comes out. Reply \"reminders off\" anytime to stop them.";
+}
+
+export function remindersOff(): string {
+  return 'No problem. Reply "reminders on" anytime if you change your mind.';
+}
+
+export function remindersAgain(): string {
+  return 'Just reply yes or no: want a reminder the day before each subscription?';
+}
+
+export function settledIn(): string {
+  return 'Each Sunday I\'ll tell you how your week went. Text me anytime, like "what can I spend today?" or "I spent 12 on lunch".';
+}
+
+/** The day-before reminder. */
+export function subReminder(items: { label: string; amount: Pence }[]): string {
+  if (items.length === 1) return `Heads up: ${items[0].label} ${billAmount(items[0].amount)} comes out tomorrow.`;
+  return `Heads up, coming out tomorrow:\n${items.map((i) => `• ${i.label} ${billAmount(i.amount)}`).join('\n')}`;
+}
+
+// ---------------------------------------------------------------------------
+// Free trial
+// ---------------------------------------------------------------------------
+
+export function trialEndsTomorrow(): string {
+  return `Your free week ends tomorrow. If Stash is helping, it's ${PRICE_LINE} after that and you can cancel anytime. I'll send the link tomorrow.`;
+}
+
+export function trialEndsToday(url: string): string {
+  return `Your free week ends today. Keep Stash for ${PRICE_LINE}:\n${url}\nCancel anytime.`;
+}
+
+export function trialFollowUp(url: string): string {
+  return `Just checking: did the payment go through OK? If something went wrong, here's the link again:\n${url}\nReply HELP if it isn't working.`;
+}
+
+export function trialEnded(url: string): string {
+  return `Your free week has ended, so I've stopped your updates. Keep Stash for ${PRICE_LINE}:\n${url}`;
+}
+
+export function trialHelp(url: string): string {
+  return `Sorry it's not working. Try the link again:\n${url}\nIf it still won't go through, email support@stashai.co.uk and we'll sort it.`;
+}
+
+export function paid(): string {
+  return `Thanks, you're all set. Stash is ${PRICE_LINE} and you can cancel anytime.`;
+}

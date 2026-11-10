@@ -1,0 +1,201 @@
+// The pages behind the links Stash texts:
+//   GET /link/:token          -> the country's bank provider (or the demo bank list)
+//   GET /link/:token/back     -> the provider sends them back here; Stash takes over in the chat
+//   GET <TrueLayer redirect>  -> same as /back (TrueLayer only allows its registered redirect URI)
+//   GET /pay/:token           -> Stripe Checkout for £4.99 a month (or a test button without Stripe)
+// Small server-rendered pages: one message, one action, nothing to fill in.
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { Deps, UserState } from '../types';
+import type { Providers } from '../bank';
+import { demoChoices, providerForCountry } from '../bank';
+import { LinkError } from '../bank/types';
+import { completeLink, failLink, findByLinkToken, findByPayToken } from '../brain/linking';
+import { markPaid } from '../brain/trial';
+import { channelOf } from '../transport';
+import { stripeConfig, StripeError, type Fetch } from './stripe';
+
+export interface LinkRoutesOptions {
+  deps: Deps;
+  providers: Providers;
+  env: Record<string, string | undefined>;
+  baseUrl: string;
+  stripeFetch?: Fetch;
+  log?: (line: string) => void;
+  /** Tests await the background work (categorising + digest) instead of racing it. */
+  onBackground?: (p: Promise<void>) => void;
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+function page(reply: FastifyReply, status: number, title: string, body: string): FastifyReply {
+  return reply.code(status).header('Content-Type', 'text/html; charset=utf-8').header('Cache-Control', 'no-store').send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--ink:#141414;--muted:#5f6368;--line:#e4e4e0;--brand:#1f6f5c;--brand-ink:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#101211;--card:#181b1a;--ink:#eef0ef;--muted:#9aa19e;--line:#2a2f2d;--brand:#3fb594;--brand-ink:#06261d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:440px;margin:0 auto;padding:48px 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
+h1{font-size:24px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}
+.btn{display:block;width:100%;text-align:center;margin-top:16px;background:var(--brand);color:var(--brand-ink);padding:14px;border-radius:12px;border:0;font:600 17px/1.2 inherit;text-decoration:none;cursor:pointer}
+.choice{display:block;margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:12px;color:var(--ink);text-decoration:none}.choice span{display:block;color:var(--muted);font-size:15px}
+</style></head><body><main><div class="card">${body}</div></main></body></html>`);
+}
+
+const appName = (state: UserState) => (channelOf(state) === 'imessage' ? 'iMessage' : 'WhatsApp');
+
+export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): void {
+  const { deps, providers, env } = o;
+  const log = o.log ?? (() => {});
+  const background = (p: Promise<void>) => {
+    const safe = p.catch((err) => log(`link background failed: ${err instanceof Error ? err.message : String(err)}`));
+    o.onBackground?.(safe);
+  };
+  const backUrl = (token: string) => `${o.baseUrl}/link/${token}/back`;
+  const expired = (reply: FastifyReply) => page(reply, 404, 'Link expired', '<h1>This link has expired</h1><p>Go back to the chat and reply LINK for a new one.</p>');
+
+  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token', async (req, reply) => {
+    const state = findByLinkToken(deps, req.params.token);
+    if (!state?.onboarding) return expired(reply);
+    const ob = state.onboarding;
+    if (ob.step !== 'link' && ob.step !== 'country') {
+      return page(reply, 200, 'Already linked', `<h1>You're already linked</h1><p>Head back to ${appName(state)}, Stash is there.</p>`);
+    }
+    const provider = req.query.demo === '1' || !ob.country ? providers.demo : providerForCountry(providers, ob.country, env);
+    if (provider.id === 'demo') {
+      const list = demoChoices().map((p) => `<a class="choice" href="${esc(backUrl(ob.linkToken))}?persona=${esc(p.id)}">${esc(p.name)}<span>${esc(p.blurb)}</span></a>`).join('');
+      return page(reply, 200, 'Pick a demo bank', `<h1>Pick a demo bank</h1><p>Test accounts with made-up money.</p>${list}`);
+    }
+    if (!provider.configured) {
+      return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
+    }
+    try {
+      const started = await provider.start({
+        token: ob.linkToken, callbackUrl: backUrl(ob.linkToken), userId: state.profile.userId, name: state.profile.name,
+        ...(state.profile.email ? { email: state.profile.email } : {}), country: ob.country ?? 'GB',
+      });
+      ob.provider = provider.id;
+      ob.linkMeta = started.meta;
+      deps.store.put(state);
+      return reply.redirect(started.url, 302);
+    } catch (err) {
+      log(`link start (${provider.id}) failed: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof LinkError ? err.message : "The bank link didn't open. Try again in a minute.";
+      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>${esc(msg)}</p><a class="btn" href="/link/${esc(ob.linkToken)}">Try again</a>`);
+    }
+  });
+
+  async function back(token: string, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
+    const state = findByLinkToken(deps, token);
+    if (!state?.onboarding) return expired(reply);
+    const ob = state.onboarding;
+    if (ob.step !== 'link' && ob.step !== 'country') {
+      return page(reply, 200, 'Already linked', `<h1>You're already linked</h1><p>Head back to ${appName(state)}.</p>`);
+    }
+    const provider = query.persona ? providers.demo : providers[ob.provider ?? 'demo'];
+    try {
+      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: ob.linkMeta });
+      background(completeLink(deps, state, linked, provider.id === 'demo' ? { personaId: query.persona } : {}));
+      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>`);
+    } catch (err) {
+      const reason = err instanceof LinkError ? err.message : "Something went wrong on our side.";
+      log(`link finish (${provider.id}) failed: ${err instanceof Error ? err.message : String(err)}`);
+      await failLink(deps, state, reason);
+      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><p>Stash has texted you a fresh link in ${appName(state)}.</p>`);
+    }
+  }
+
+  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token/back', async (req, reply) => back(req.params.token, req.query, reply));
+
+  // TrueLayer only redirects to its registered URI; `state` carries the token.
+  const tlRedirect = env.TRUELAYER_REDIRECT_URI?.trim();
+  if (tlRedirect) {
+    let path = '';
+    try { path = new URL(tlRedirect).pathname; } catch { /* not a URL: skip */ }
+    if (path && path !== '/' && !path.startsWith('/link/') && !path.startsWith('/api/') && !path.startsWith('/pay/')) {
+      app.get<{ Querystring: Record<string, string> }>(path, async (req, reply) => back(req.query.state ?? '', req.query, reply));
+    }
+  }
+
+  // ---- payment ---------------------------------------------------------------
+  const stripeFetch = o.stripeFetch ?? fetch;
+
+  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/pay/:token', async (req, reply) => {
+    const state = findByPayToken(deps, req.params.token);
+    if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1><p>Use the link Stash texted you.</p>");
+    if (state.profile.paidAt) return page(reply, 200, 'All set', `<h1>You're all set</h1><p>Head back to ${appName(state)}.</p>`);
+    const cfg = stripeConfig(env);
+
+    if (req.query.session_id && cfg) {
+      try {
+        const s = await stripeGet(cfg.secretKey, stripeFetch, req.query.session_id);
+        if (s.status === 'complete' && s.metadata?.stash_pay_token === req.params.token) {
+          await markPaid(deps, state);
+          return page(reply, 200, 'All set', `<h1>✅ You're all set</h1><p>Head back to ${appName(state)}.</p>`);
+        }
+      } catch (err) { log(`stripe pay check: ${err instanceof Error ? err.message : String(err)}`); }
+    }
+
+    if (!cfg) {
+      const testPay = env.ALLOW_TEST_PAY !== '0';
+      return page(reply, 503, 'Payments', `<h1>Keep Stash for £4.99 a month</h1><p>Payments aren't switched on in this test build.</p>${
+        testPay ? `<form method="post" action="/pay/${esc(req.params.token)}/test"><button class="btn">Pretend I paid (test only)</button></form>` : ''}`);
+    }
+    try {
+      const session = await stripeSubscription(cfg.secretKey, stripeFetch, {
+        token: req.params.token, userId: state.profile.userId, baseUrl: o.baseUrl, email: state.profile.email,
+      });
+      if (!session.url) throw new StripeError('no url');
+      return reply.redirect(session.url, 303);
+    } catch (err) {
+      log(`stripe subscription: ${err instanceof Error ? err.message : String(err)}`);
+      return page(reply, 502, 'Try again', `<h1>Payments aren't working right now</h1><p>Try again in a minute.</p><a class="btn" href="/pay/${esc(req.params.token)}">Try again</a>`);
+    }
+  });
+
+  app.post<{ Params: { token: string } }>('/pay/:token/test', async (req, reply) => {
+    if (stripeConfig(env) || env.ALLOW_TEST_PAY === '0') return page(reply, 404, 'Not found', '<h1>Not available</h1>');
+    const state = findByPayToken(deps, req.params.token);
+    if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1>");
+    await markPaid(deps, state);
+    return page(reply, 200, 'All set', `<h1>✅ Marked as paid (test)</h1><p>Head back to ${appName(state)}.</p>`);
+  });
+}
+
+interface SubSession { id: string; url?: string | null; status?: string | null; metadata?: Record<string, string> | null }
+
+async function stripeForm<T>(key: string, f: Fetch, method: 'GET' | 'POST', path: string, form?: Record<string, string>): Promise<T> {
+  const res = await f(`https://api.stripe.com/v1${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${key}`, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
+    body: form ? new URLSearchParams(form).toString() : undefined,
+  });
+  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } } & T;
+  if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}`);
+  return body;
+}
+
+function stripeGet(key: string, f: Fetch, sessionId: string): Promise<SubSession> {
+  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(sessionId)) return Promise.reject(new StripeError('bad session id'));
+  return stripeForm<SubSession>(key, f, 'GET', `/checkout/sessions/${encodeURIComponent(sessionId)}`);
+}
+
+/** £4.99 a month, billed by Stripe (no app store cut). */
+export function stripeSubscription(key: string, f: Fetch, i: { token: string; userId: string; baseUrl: string; email?: string }): Promise<SubSession> {
+  return stripeForm<SubSession>(key, f, 'POST', '/checkout/sessions', {
+    // Pre-filled so they don't type it twice; Stripe sends the receipts there.
+    ...(i.email ? { customer_email: i.email } : {}),
+    mode: 'subscription',
+    'line_items[0][quantity]': '1',
+    'line_items[0][price_data][currency]': 'gbp',
+    'line_items[0][price_data][unit_amount]': '499',
+    'line_items[0][price_data][recurring][interval]': 'month',
+    'line_items[0][price_data][product_data][name]': 'Stash',
+    client_reference_id: i.userId,
+    'metadata[stash_pay_token]': i.token,
+    'subscription_data[metadata][stash_pay_token]': i.token,
+    locale: 'en-GB',
+    success_url: `${i.baseUrl}/pay/${i.token}?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${i.baseUrl}/pay/${i.token}`,
+  });
+}

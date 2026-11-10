@@ -99,6 +99,13 @@ export function normalisePhone(phone: string): string {
   return s;
 }
 
+/** 'Sam@Example.com ' -> 'sam@example.com'; null when it isn't an email address. */
+export function normaliseEmail(raw: string | undefined | null): string | null {
+  const e = String(raw ?? '').trim().toLowerCase();
+  if (e.length < 6 || e.length > 254) return null;
+  return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)*\.[a-z]{2,}$/.test(e) ? e : null;
+}
+
 /** A fresh user record with default flags. */
 export function newUserState(profile: Profile, txns: Txn[]): UserState {
   return {

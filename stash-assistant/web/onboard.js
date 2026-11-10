@@ -14,6 +14,7 @@ const els = {
   bankTitle: $('bank-title'),
   name: $('name'),
   phone: $('phone'),
+  email: $('email'),
   consent: $('consent'),
   personas: $('personas'),
   personasNote: $('personas-note'),
@@ -37,6 +38,7 @@ let startLinks = null; // { whatsapp: {href,to,text}|null, imessage: ... } once 
 const FIELD_ERRORS = {
   name: $('name-error'),
   phone: $('phone-error'),
+  email: $('email-error'),
   consent: $('consent-error'),
   channel: $('channel-error'),
 };
@@ -128,14 +130,16 @@ function validateDetails() {
   if (!name) return fail('name', 'Tell me what to call you.');
   const phone = normalisePhone(els.phone.value);
   if (!phone) return fail('phone', 'Enter your number like +44 7700 900123.');
+  const email = els.email.value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)*\.[a-z]{2,}$/.test(email)) return fail('email', 'Enter your email, like sam@example.com.');
   const channel = selectedChannel();
   if (!channel) return fail('channel', 'Choose iMessage or WhatsApp.');
   if (!els.consent.checked) return fail('consent', `Tick the box so I can text you on ${APP_NAME[channel]}.`);
   clearFieldErrors();
-  return { name, phone, channel };
+  return { name, phone, email, channel };
 }
 
-for (const key of ['name', 'phone']) {
+for (const key of ['name', 'phone', 'email']) {
   els[key].addEventListener('input', () => {
     FIELD_ERRORS[key].hidden = true;
     els[key].removeAttribute('aria-invalid');
@@ -193,7 +197,9 @@ function renderPersonas() {
     els.personasNote.textContent = 'No demo banks yet.';
     els.personasNote.hidden = false;
   } else if (personasState === 'ready') {
-    for (const p of personas) {
+    // The launch flow: no demo bank here, Stash texts a link to a real (sandbox) bank.
+    const choices = [{ id: 'bank', name: 'Link my bank in the chat', age: '', blurb: 'The launch flow: Stash texts you a bank link (UK or Nigeria sandbox, or a demo bank)' }, ...personas];
+    for (const p of choices) {
       const input = el('input', { type: 'radio', name: 'persona', value: p.id, required: true });
       input.addEventListener('change', () => { setBankError(''); updateStart(); });
       els.personas.append(
@@ -201,7 +207,7 @@ function renderPersonas() {
           input,
           el('div', { class: 'persona-card' },
             el('div', { class: 'persona-text' },
-              el('div', { class: 'persona-name' }, String(p.name), ' ', el('span', { class: 'persona-age' }, `${p.age}`)),
+              el('div', { class: 'persona-name' }, String(p.name), ...(p.age === '' ? [] : [' ', el('span', { class: 'persona-age' }, `${p.age}`)])),
               el('div', { class: 'persona-blurb' }, String(p.blurb || ''))),
             el('span', { class: 'persona-dot', 'aria-hidden': 'true' }))));
     }
@@ -257,6 +263,7 @@ els.bank.addEventListener('submit', async (event) => {
     const data = await api('POST', '/api/onboard', {
       name: details.name,
       phone: details.phone,
+      email: details.email,
       personaId,
       consent: true,
       channel: details.channel,

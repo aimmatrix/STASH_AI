@@ -1,0 +1,324 @@
+// Linking a real bank inside the chat (the launch flow):
+//
+//   website sign-up -> intro -> country (from the phone number, correctable)
+//   -> link -> the bank approves -> "approved" notification -> reading
+//   -> digest + "saving for something?" -> (goal) -> weekly budget
+//   -> subscriptions with dates + "reminders?" -> first clarifying question -> done
+//
+// Each step waits for their reply, so it reads as a conversation, never a burst.
+// Every figure comes from the engine; copy/linking.ts holds the words.
+import { randomBytes } from 'node:crypto';
+import type { Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
+import * as copy from '../copy/messages';
+import * as lc from '../copy/linking';
+import { COUNTRIES, countryFromPhone, parseCountryReply } from '../bank/countries';
+import type { LinkedBank } from '../bank/types';
+import { categoriseWithLibrary } from '../engine/categoryLibrary';
+import { nextQuestion } from '../engine/questions';
+import { occurrencesBetween } from '../engine/week';
+import { addDays, toIsoDay } from '../clock';
+import { withCurrency } from '../money';
+import { newUserState, normalisePhone } from '../store/store';
+import { refresh } from './context';
+import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
+
+/** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
+const FIRST_QUESTIONS = 3;
+/** A link older than this is replaced rather than reused. */
+const LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
+export type Say = (kind: OutboundKind, text: string) => Promise<void>;
+
+export function newToken(): string {
+  return randomBytes(12).toString('base64url');
+}
+
+function base(deps: Deps): string {
+  return (deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '');
+}
+
+export function linkUrl(deps: Deps, token: string): string {
+  return `${base(deps)}/link/${token}`;
+}
+
+export function payUrl(deps: Deps, state: UserState): string {
+  return `${base(deps)}/pay/${state.profile.payToken ?? ''}`;
+}
+
+export function findByLinkToken(deps: Deps, token: string): UserState | undefined {
+  if (!token) return undefined;
+  return deps.store.list().find((u) => u.onboarding?.linkToken === token);
+}
+
+export function findByPayToken(deps: Deps, token: string): UserState | undefined {
+  if (!token) return undefined;
+  return deps.store.list().find((u) => u.profile.payToken === token);
+}
+
+/** True while the user is still linking (the rest of Stash waits until they're done). */
+export function isLinking(state: UserState): boolean {
+  return !!state.onboarding && state.onboarding.step !== 'done';
+}
+
+function freshToken(state: UserState, now: Date): string {
+  const ob = state.onboarding!;
+  ob.linkToken = newToken();
+  ob.linkTokenAt = now.toISOString();
+  ob.linkMeta = undefined;
+  return ob.linkToken;
+}
+
+/** The current link, renewed when it has expired. */
+function currentLink(deps: Deps, state: UserState, now: Date): string {
+  const ob = state.onboarding!;
+  if (now.getTime() - new Date(ob.linkTokenAt).getTime() > LINK_TTL_MS) freshToken(state, now);
+  return linkUrl(deps, ob.linkToken);
+}
+
+function setCountry(state: UserState, country: CountryCode): void {
+  state.profile.country = country;
+  state.profile.currency = COUNTRIES[country].currency;
+  state.onboarding!.country = country;
+}
+
+// ---------------------------------------------------------------------------
+// Sign-up: intro + link (or the country question)
+// ---------------------------------------------------------------------------
+
+export async function startBankOnboarding(
+  deps: Deps,
+  i: {
+    name: string; phone: string; email: string; channel?: Channel;
+    sendToWhatsApp?: boolean; sendToIMessage?: boolean; lastIMessageAt?: string;
+    userId: string;
+  },
+): Promise<{ userId: string }> {
+  const { store, clock } = deps;
+  const now = clock.now();
+  const nowIso = now.toISOString();
+  const phone = normalisePhone(i.phone);
+  const country = countryFromPhone(phone);
+
+  if (store.get(i.userId)) store.remove(i.userId);
+  const profile: Profile = {
+    userId: i.userId, name: i.name, phone, email: i.email, personaId: 'bank', tz: 'Europe/London',
+    dailyReminders: false, paused: false, consentAt: nowIso, joinedAt: nowIso,
+    trialEndsAt: new Date(now.getTime() + lc.TRIAL_DAYS * 86_400_000).toISOString(),
+    payToken: newToken(),
+  };
+  const state = newUserState(profile, []);
+  state.flags.sendToWhatsApp = i.sendToWhatsApp ?? false;
+  if (i.channel) state.flags.channel = i.channel;
+  if (i.sendToIMessage !== undefined) state.flags.sendToIMessage = i.sendToIMessage;
+  if (i.lastIMessageAt) state.flags.lastIMessageAt = i.lastIMessageAt;
+  state.onboarding = { step: country ? 'link' : 'country', linkToken: newToken(), linkTokenAt: nowIso, linkAttempts: 0 };
+  if (country) setCountry(state, country);
+  store.put(state);
+
+  await withCurrency(profile.currency, async () => {
+    await deps.send(i.userId, 'intro', lc.intro(profile.name));
+    if (country) await deps.send(i.userId, 'link', lc.linkAsk(country, linkUrl(deps, state.onboarding!.linkToken), true));
+    else await deps.send(i.userId, 'link', lc.askCountry());
+  });
+  store.put(state);
+  return { userId: i.userId };
+}
+
+// ---------------------------------------------------------------------------
+// Replies while linking
+// ---------------------------------------------------------------------------
+
+const SKIP = /^(?:skip|no|nope|nah|not really|not right now|not now|nothing|none|no thanks|maybe later|later|not yet|n)$/;
+const YES = /^(?:yes|y|yeah|yep|yup|sure|ok|okay|please|yes please|go on|1)$/;
+const NO = /^(?:no|n|nope|nah|no thanks|no thank you|not now|2)$/;
+
+export interface LinkingHooks {
+  say: Say;
+  /** Starts the router's goal flow with what they told us. */
+  startGoal(seed: { name?: string; target?: Pence; targetDate?: IsoDay }): Promise<void>;
+}
+
+/** Handles a reply during linking. False = not for this step (the router takes it). */
+export async function linkingReply(deps: Deps, state: UserState, raw: string, now: Date, h: LinkingHooks): Promise<boolean> {
+  const ob = state.onboarding;
+  if (!ob || ob.step === 'done' || ob.step === 'goal_flow') return false;
+  const norm = normaliseText(raw);
+
+  switch (ob.step) {
+    case 'country': {
+      const picked = parseCountryReply(raw);
+      if (!picked) { await h.say('link', lc.askCountry()); return true; }
+      setCountry(state, picked);
+      ob.step = 'link';
+      const url = linkUrl(deps, freshToken(state, now));
+      await withCurrency(state.profile.currency, () => h.say('link', lc.linkAsk(picked, url, false)));
+      return true;
+    }
+    case 'link': {
+      const picked = parseCountryReply(raw);
+      if (picked && picked !== ob.country) {
+        setCountry(state, picked);
+        await withCurrency(state.profile.currency, () => h.say('link', lc.linkSwitched(picked, linkUrl(deps, freshToken(state, now)))));
+        return true;
+      }
+      if (/^(?:link|new link|send (?:it|the link) again|resend|again)$/.test(norm)) {
+        await h.say('link', lc.linkAsk(ob.country ?? 'GB', linkUrl(deps, freshToken(state, now)), false));
+        return true;
+      }
+      await h.say('reply', lc.linkNudge());
+      return true;
+    }
+    case 'reading':
+      await h.say('reply', lc.readingNudge());
+      return true;
+    case 'goal': {
+      if (SKIP.test(norm)) {
+        await h.say('reply', lc.goalSkipped());
+        await continueAfterGoal(deps, state, now, h.say);
+        return true;
+      }
+      ob.step = 'goal_flow';
+      // "£400 for a holiday by March" reads as a goal once it starts with "save".
+      const today = toIsoDay(now);
+      let rr = parseRules(raw, { today });
+      if (rr.intent.type !== 'set_goal') rr = parseRules(`save ${raw}`, { today });
+      if (rr.intent.type === 'set_goal') {
+        await h.startGoal({ name: rr.intent.name, target: rr.intent.target, targetDate: rr.intent.targetDate });
+      } else {
+        const name = cleanGoalName(raw);
+        await h.startGoal({ name: name || undefined, target: amountOf(raw) ?? undefined });
+      }
+      return true;
+    }
+    case 'reminders': {
+      if (YES.test(norm)) {
+        state.flags.subReminders = true;
+        await h.say('reply', lc.remindersOn());
+      } else if (NO.test(norm)) {
+        state.flags.subReminders = false;
+        await h.say('reply', lc.remindersOff());
+      } else {
+        await h.say('reply', lc.remindersAgain());
+        return true;
+      }
+      await finishOnboarding(state, now, h.say);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** "reminders on/off" at any time after linking. */
+export async function reminderToggle(state: UserState, raw: string, say: Say): Promise<boolean> {
+  const norm = normaliseText(raw);
+  const on = /^(?:(?:sub(?:scription)?s? )?reminders? on|remind me|turn (?:on )?reminders(?: on)?)$/.test(norm);
+  const off = /^(?:(?:sub(?:scription)?s? )?reminders? off|stop reminders|no more reminders|turn (?:off )?reminders(?: off)?)$/.test(norm);
+  if (!on && !off) return false;
+  state.flags.subReminders = on;
+  await say('reply', on ? lc.remindersOn() : lc.remindersOff());
+  return true;
+}
+
+/** After the goal (set or skipped): the weekly budget, then subscriptions and the reminder question. */
+export async function continueAfterGoal(deps: Deps, state: UserState, now: Date, say: Say): Promise<void> {
+  const ob = state.onboarding;
+  if (!ob) return;
+  await withCurrency(state.profile.currency, async () => {
+    const snap = refresh(state, now);
+    await say('budget', lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals }));
+    const subs = lc.subscriptions(snap.analysis, snap.today);
+    if (subs) {
+      ob.step = 'reminders';
+      await say('subscriptions', subs);
+    } else {
+      await finishOnboarding(state, now, say);
+    }
+  });
+}
+
+/** Done linking: how Stash keeps in touch, then the first clarifying question (if any). */
+async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<void> {
+  state.onboarding!.step = 'done';
+  await say('reply', lc.settledIn());
+  const queued = state.questions.filter((q) => q.status === 'queued');
+  const total = Math.min(FIRST_QUESTIONS, queued.length);
+  const first = nextQuestion(state.questions);
+  if (first) {
+    await say('question', copy.question(first, 1, total));
+    first.status = 'asked';
+    first.askedAt = now.toISOString();
+    state.flags.onboardingQuestionsAsked = 1;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The bank came back
+// ---------------------------------------------------------------------------
+
+/**
+ * The provider sent the user back with their bank linked: the approval
+ * notification, then (after categorising) the digest and the goal question.
+ */
+export async function completeLink(deps: Deps, state: UserState, linked: LinkedBank, o: { personaId?: string } = {}): Promise<void> {
+  const ob = state.onboarding;
+  if (!ob) return;
+  const now = deps.clock.now();
+  const today = toIsoDay(now);
+  const userId = state.profile.userId;
+  const say: Say = async (kind, text) => { await deps.send(userId, kind, text); };
+
+  state.profile.currency = linked.currency;
+  if (o.personaId) state.profile.personaId = o.personaId;
+  ob.step = 'reading';
+  ob.provider = linked.provider;
+  ob.institution = linked.institution;
+  ob.accounts = linked.accounts.length;
+  ob.linkedAt = now.toISOString();
+  ob.linkToken = newToken(); // the used link can't be replayed
+  ob.linkMeta = undefined;
+  const txns: Txn[] = linked.txns.filter((t) => t.date <= today);
+  state.txns = txns;
+  deps.store.put(state);
+
+  await withCurrency(linked.currency, async () => {
+    await say('bank_linked', lc.bankLinked({ institution: linked.institution, accounts: linked.accounts.length }));
+
+    if (deps.library) {
+      const res = await categoriseWithLibrary(txns, {
+        library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now,
+      });
+      state.txns = res.txns;
+      deps.log?.(`categorise ${userId}: rules ${res.stats.fromRules}, library ${res.stats.fromLibrary}, ai ${res.stats.fromAi}, unknown ${res.stats.unresolved}, ai calls ${res.stats.aiCalls}`);
+    }
+    const snap = refresh(state, now);
+    ob.step = 'goal';
+    await say('digest', lc.digest(lc.digestFigures(snap.analysis, snap.today)));
+  });
+  deps.store.put(state);
+}
+
+/** The link didn't work: say why in plain words and send a fresh one. */
+export async function failLink(deps: Deps, state: UserState, reason: string): Promise<void> {
+  const ob = state.onboarding;
+  if (!ob) return;
+  const now = deps.clock.now();
+  ob.linkAttempts += 1;
+  ob.step = ob.country ? 'link' : 'country';
+  const url = linkUrl(deps, freshToken(state, now));
+  await deps.send(state.profile.userId, 'link', lc.linkFailed(reason, url));
+  deps.store.put(state);
+}
+
+/** Subscriptions coming out tomorrow that haven't had their reminder yet (for the day-before reminder). */
+export function dueTomorrow(state: UserState, today: IsoDay, obligations: Obligation[]): { key: string; label: string; amount: Pence }[] {
+  const tomorrow = addDays(today, 1);
+  const sent = new Set(state.flags.subRemindersSent ?? []);
+  const out: { key: string; label: string; amount: Pence }[] = [];
+  for (const o of obligations) {
+    if (o.kind !== 'subscription' || o.status === 'excluded') continue;
+    if (occurrencesBetween(o, tomorrow, tomorrow).length === 0) continue;
+    const key = `${o.id}:${tomorrow}`;
+    if (!sent.has(key)) out.push({ key, label: o.label, amount: o.amount });
+  }
+  return out;
+}

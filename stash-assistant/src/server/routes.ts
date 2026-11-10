@@ -24,7 +24,7 @@ import {
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
 
 export interface AppHandlers {
-  onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel }): Promise<{ userId: string }>;
+  onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
   inbound(i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] }): Promise<void>;
   view(userId: string): UserView;
   scenario(userId: string, id: ScenarioId): Promise<string | void>; // optional one-line note for the panel
@@ -50,6 +50,10 @@ export interface BuildServerOptions {
   waitlist?: Waitlist;
   /** fetch used for Stripe calls (tests pass a fake; nothing in tests reaches the network). */
   stripeFetch?: Fetch;
+  /** Extra routes (bank linking and payment pages, server/linkRoutes.ts). */
+  register?: (app: FastifyInstance) => void;
+  /** A Stash subscription checkout completed (webhook), by the pay token in its metadata. */
+  onSubscriptionPaid?: (payToken: string) => Promise<void>;
 }
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
@@ -74,6 +78,7 @@ const onboardBody = z.object({
   name: text('your name', 80),
   phone: text('your phone number', 40),
   personaId: id('which bank to link'),
+  email: z.string().max(254, 'That email is too long.').optional(),
   consent: z.boolean({ error: need('whether you agree to text messages from Stash') }),
   channel: z.enum(['whatsapp', 'imessage'], { error: 'Choose iMessage or WhatsApp.' }).default('whatsapp'),
 });
@@ -284,7 +289,11 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       let event: { type?: string; data?: { object?: Record<string, unknown> } };
       try { event = JSON.parse(raw); } catch { return reply.code(400).send({ error: 'That request was not valid JSON.' }); }
       const obj = event.data?.object ?? {};
-      if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+      const subToken = (obj.metadata as Record<string, unknown> | undefined)?.stash_pay_token;
+      if (event.type === 'checkout.session.completed' && obj.mode === 'subscription' && typeof subToken === 'string') {
+        await o.onSubscriptionPaid?.(subToken);
+        log('stripe: Stash subscription paid');
+      } else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
         const e = settle(obj as unknown as CheckoutSession);
         if (e) log(`stripe: waitlist entry ${e.id} paid, place ${e.position}`);
       } else if (event.type === 'charge.refunded' && obj.refunded === true && typeof obj.payment_intent === 'string') {
@@ -450,5 +459,6 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     return { ok: true };
   });
 
+  o.register?.(app);
   return app;
 }
