@@ -479,6 +479,38 @@ describe('a sentence about OTHER money is never taken as the answer to the waiti
     }
   });
 
+  // Reviewer-proven fix (task 4.1, stop rule step 2): a sentence that passes money between people answers the waiting question only
+  // when it names nobody but the speaker and the question's own payee. A name first in the sentence, or in lowercase, is still a name.
+  it.each([
+    'Tesco pays me £200 wages', 'tesco pays me £200 wages', 'Sam pays my wages, £200', 'Sarah pays me £200 a month for work',
+    'Nan gives me £200 a month, it is my allowance', 'Dad gives me £200 pocket money', 'Sam owes me £200', 'Jo pays me back £200',
+    'my mate sam owes me £200', 'I owe Sam £200',
+  ])('"%s" (the question\'s own figure, another payee) is not the answer: one line, no J SMITH rule, question still asked', async (text) => {
+    const { w, q, amount } = await withJSmith();
+    expect(amount).toBe(20_000);
+    const week = budget(w);
+    const before = w.state.txns.length;
+    const out = await w.say(text);
+    expect(out, 'one line back').toHaveLength(1);
+    expect(out[0].kind).toBe('reply');
+    expect(out[0].text).toMatch(/haven't counted £200/);
+    const after = w.store.require(w.userId);
+    expect(after.rules.filter((r) => r.key === 'J SMITH')).toEqual([]);
+    expect(after.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(budget(w)).toBe(week);
+    expect(week).toBe(23_000);
+    expect(after.txns).toHaveLength(before);
+  });
+
+  it('...while the question\'s own payee, the speaker and "my job" still answer it', () => {
+    const q = { id: 'q', kind: 'p2p_in' as const, subjectId: 'J SMITH', prompt: 'You get about £200 from J SMITH most months. What is it?', options: [], allowFreeText: true, impactWeekly: 1, status: 'asked' as const };
+    for (const t of ['That £200 was my wages', 'the £200 from J Smith is my wages', "that's my salary", 'J Smith pays me £200 for work', 'my job pays me £200', 'that £200 is my allowance']) {
+      expect(parseRules(t, { today: '2026-11-09', pendingQuestion: q }).intent, t).toMatchObject({ type: 'answer', questionId: 'q' });
+    }
+    const out = { ...q, kind: 'p2p_out' as const, prompt: "What's the £650 to J SMITH every month?" };
+    expect(parseRules("it's my rent, £650", { today: '2026-11-09', pendingQuestion: out }).intent).toMatchObject({ type: 'answer', questionId: 'q' });
+  });
+
   it('through the router: "that £<the question\'s amount> was my wages" answers the J SMITH question; "that\'s my salary" does too', async () => {
     for (const text of [(a: string) => `that ${a} was my wages`, () => "that's my salary"]) {
       const { w, q, amount } = await withJSmith();

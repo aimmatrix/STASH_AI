@@ -522,7 +522,41 @@ function answersWaiting(raw: string, t: string, q: Question, reading: Reading): 
     ...words.slice(1).filter((w) => /^\p{Lu}/u.test(w)).map((w) => normaliseText(w)),
     ...[...t.matchAll(/\bfrom\s+(?:(?:my|the|a|an|our|his|her|their)\s+)?([\p{L}'&-]+)/gu)].map((m) => m[1]),
   ].filter((w) => w && !NOT_A_PAYEE.has(w));
-  return payees.every((w) => askedWords.has(w));
+  if (!payees.every((w) => askedWords.has(w))) return false;
+  return namesNobodyElse(raw, askedWords);
+}
+
+/** Doing words for money passing between people: whoever stands next to one is a payee. */
+const GIVING_VERB = /^(?:pay|pays|paying|paid|send|sends|sending|sent|give|gives|giving|gave|owe|owes|owing|owed|lend|lends|lending|lent|loan|loans|loaned|transfer|transfers|transferred|transferring)$/;
+/** Words that name nobody: the speaker, "it/that/this", articles and a few fillers. */
+const NOBODY = new Set(['i', "i'm", 'im', 'me', 'my', 'it', "it's", 'its', 'that', "that's", 'thats', 'this', 'the', 'a', 'an', 'our', 'us', 'back', 'also', 'still', 'usually', 'always', 'just', 'now',
+  'is', 'was', 'are', 'were', 'be', 'been']);
+/** A job or pay word, allowed only straight after "my", "the" or "our" ("my job pays me", "the rent"). */
+const OWN_MONEY_WORD = new Set(['job', 'work', 'employer', 'company', 'workplace', 'firm', 'wages', 'wage', 'salary', 'pay', 'rent', 'allowance', 'bills']);
+const POSSESSIVE = new Set(['my', 'the', 'our']);
+
+/**
+ * Does a sentence that passes money between people ("Tesco pays me £200", "Sam owes me £200", "I owe Sam £200") name only the speaker
+ * and the question's own payee? Every word before a giving word (in the same part of the sentence) and every word after it up to the
+ * amount must name nobody (NOBODY), be "my/the/our <job or pay word>", or be a word of the question itself ("J Smith pays me £200").
+ * FAIL-SAFE (a remembered answer): no list of names can be complete and people type names in lowercase, so this does not look for
+ * names; it allows only words known to name nobody else. Unsure means NOT an answer: the sentence gets its own line and the question
+ * stays asked (at worst the person is asked once more). A sentence with no giving word ("that £200 was my wages") is not affected.
+ */
+function namesNobodyElse(raw: string, askedWords: Set<string>): boolean {
+  for (const part of String(raw).split(/[,;!?]+|\.(?=\s|$)/)) {
+    const words = normaliseText(part).split(' ').filter(Boolean);
+    const ok = (k: number) => {
+      const w = words[k];
+      return NOBODY.has(w) || askedWords.has(w) || /^[£₦$€\d]/.test(w) || (OWN_MONEY_WORD.has(w) && k > 0 && POSSESSIVE.has(words[k - 1]));
+    };
+    for (let i = 0; i < words.length; i++) {
+      if (!GIVING_VERB.test(words[i])) continue;
+      for (let k = 0; k < i; k++) if (!ok(k)) return false;
+      for (let k = i + 1; k < words.length && !/^[£₦$€\d]/.test(words[k]); k++) if (!ok(k)) return false;
+    }
+  }
+  return true;
 }
 
 /**
