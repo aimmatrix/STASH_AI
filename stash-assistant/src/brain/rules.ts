@@ -498,6 +498,33 @@ function notSpendKind(t: string, acts: boolean, reading: Reading): NotSpendKind 
   return null;
 }
 
+/** Words that may start a sentence or stand for the speaker: never a payee. */
+const NOT_A_PAYEE = new Set(['i', "i'm", 'im', "i've", 'ive', "i'd", "i'll", 'my', 'the', 'a', 'an', 'our', 'his', 'her', 'their', 'me', 'him', 'them', 'us', 'it', 'that', 'this']);
+
+/**
+ * May a sentence that is not a spend ("£650 is my rent", "my salary is £2000 a month", "she owes me £30") be taken as the answer to the
+ * question that is waiting? Only when it is about THAT question's money:
+ *  - every figure in it is a figure the question itself names ("that £200 was my wages" to "J SMITH has sent you £200 ..."), and
+ *  - every payee it names (a capitalised name, or the word after "from") is named in the question too.
+ * (A sentence with no figure never reaches here: "that's my salary" / "it's pay from work" answer as free text, as they always did.)
+ * FAIL-SAFE (a remembered answer): a sentence about other money applied to the waiting question would file the wrong payee (J SMITH
+ * counted as income because "my salary is £2000"). Unsure means NOT an answer: the sentence gets its own one-line not-spend reply, nothing
+ * is recorded and the question stays asked (it can be answered next). A question that names no amount takes no figure.
+ */
+function answersWaiting(raw: string, t: string, q: Question, reading: Reading): boolean {
+  const asked = normaliseText(q.prompt);
+  const named = new Set(moneyMentions(asked).map((m) => m.pence));
+  const figures = [reading.pence, ...(reading.conflict !== undefined ? [reading.conflict] : []), ...moneyMentions(t).map((m) => m.pence)];
+  if (!figures.every((p) => named.has(p))) return false;
+  const askedWords = new Set(asked.split(' '));
+  const words = String(raw).trim().split(/\s+/);
+  const payees = [
+    ...words.slice(1).filter((w) => /^\p{Lu}/u.test(w)).map((w) => normaliseText(w)),
+    ...[...t.matchAll(/\bfrom\s+(?:(?:my|the|a|an|our|his|her|their)\s+)?([\p{L}'&-]+)/gu)].map((m) => m[1]),
+  ].filter((w) => w && !NOT_A_PAYEE.has(w));
+  return payees.every((w) => askedWords.has(w));
+}
+
 /**
  * "Yeah that works, and I want to set a goal…": a yes or no to the waiting
  * question followed by something else. Returns the reply and the rest (raw), or
@@ -649,8 +676,12 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   const acts = ACTION.test(t);
   if (reading && !questionish) {
     const why = notSpendKind(t, acts, reading);
-    // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads it.
-    if (why && ctx.pendingQuestion && !acts) return res({ type: 'answer', questionId: ctx.pendingQuestion.id, freeText: raw.trim() }, 0.7);
+    // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads
+    // it, but only when the sentence is about THAT question's money (answersWaiting). Otherwise it gets its own not-spend line and the
+    // question stays asked.
+    if (why && ctx.pendingQuestion && !acts && answersWaiting(raw ?? '', t, ctx.pendingQuestion, reading)) {
+      return res({ type: 'answer', questionId: ctx.pendingQuestion.id, freeText: raw.trim() }, 0.7);
+    }
     if (why) return notSpendRes(why, reading.pence);
   }
   // Stash just asked something ("How much is your rent?") and nothing is waiting for the answer: "£650" or "650 rent" is that

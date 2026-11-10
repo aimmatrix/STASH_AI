@@ -25,8 +25,9 @@ import { PERSONAS } from '../src/fixtures/personas';
 import { detectTopic, parseRules } from '../src/brain/rules';
 import { buildChatContext, refresh } from '../src/brain/context';
 import { splitMeaning } from '../src/brain/guard';
-import { moneyMentions, parseMoney } from '../src/money';
+import { formatMoney, moneyMentions, parseMoney } from '../src/money';
 import * as copy from '../src/copy/messages';
+import * as affordCopy from '../src/copy/afford';
 import type { CurrencyCode, Deps, OutboundMessage } from '../src/types';
 
 const START = '2026-11-09T10:00:00Z'; // a Monday
@@ -415,10 +416,75 @@ describe('an answer to a question Stash just asked is not a spend', () => {
   });
 
   it('a waiting question takes a sentence about a regular amount as its answer, not a "not spending" line', () => {
-    const q = { id: 'q', kind: 'p2p_out' as const, subjectId: 'J SMITH', prompt: 'p?', options: [], allowFreeText: true, impactWeekly: 1, status: 'asked' as const };
+    // (Task 4.1 follow-up: the fixture's prompt was 'p?'. A real question always names its amount, and a figure now answers only the
+    // question that names it, so the prompt is the real p2p_out wording. The assertion is unchanged.)
+    const q = { id: 'q', kind: 'p2p_out' as const, subjectId: 'J SMITH', prompt: "What's the £650 to J SMITH every month?", options: [], allowFreeText: true, impactWeekly: 1, status: 'asked' as const };
     const r = parseRules("it's my rent, £650", { today: '2026-11-09', pendingQuestion: q });
     expect(r.intent).toMatchObject({ type: 'answer', questionId: 'q' });
     expect(r.notSpend).toBeUndefined();
+    // a question that names no amount takes no figure: the sentence gets its own line (FAIL-SAFE: never the wrong payee)
+    expect(parseRules("it's my rent, £650", { today: '2026-11-09', pendingQuestion: { ...q, prompt: 'Do you use both?' } }).notSpend?.kind).toBe('regular');
+  });
+});
+
+describe('a sentence about OTHER money is never taken as the answer to the waiting question (task 4.1 follow-up)', () => {
+  /** Sam straight after sign-up: the question that is waiting is about the money from J SMITH. */
+  async function withJSmith() {
+    const w = await world('GBP', { keepQuestions: true });
+    const q = w.state.questions.find((x) => x.status === 'asked')!;
+    expect(q.subjectId).toBe('J SMITH');
+    const named = moneyMentions(q.prompt).map((m) => m.pence);
+    expect(named.length).toBeGreaterThan(0);
+    return { w, q, amount: named[0] };
+  }
+  const budget = (w: Awaited<ReturnType<typeof world>>) => refresh(w.store.require(w.userId), w.clock.now()).plan.available;
+
+  it.each([
+    ['my salary is £2000 a month', 'money_in'], ['I earned £80 today', 'money_in'], ['my wages are £1200 a week', 'money_in'],
+    ['my pocket money is £20 a week', 'money_in'], ['she owes me £30', 'owed'], ['Sam owes me £20', 'owed'],
+  ] as const)('"%s": its own %s line; no rule for J SMITH, the question stays asked, the week and the spending unchanged', async (text, kind) => {
+    const { w, q } = await withJSmith();
+    const week = budget(w);
+    const before = w.state.txns.length;
+    const out = await w.say(text);
+    expect(out, 'one line back').toHaveLength(1);
+    expect(out[0].text).toMatch(REPLY[kind]);
+    const after = w.store.require(w.userId);
+    expect(after.rules.filter((r) => r.key === 'J SMITH')).toEqual([]);
+    expect(after.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(budget(w)).toBe(week);
+    expect(after.txns).toHaveLength(before);
+  });
+
+  it('...also hours after the question was asked', async () => {
+    const { w, q } = await withJSmith();
+    w.clock.advanceMinutes(180);
+    const week = budget(w);
+    await w.say('my salary is £2000 a month');
+    expect(w.store.require(w.userId).rules.filter((r) => r.key === 'J SMITH')).toEqual([]);
+    expect(w.store.require(w.userId).questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(budget(w)).toBe(week);
+  });
+
+  it('a sentence with no figure, or with the question\'s own amount, still answers it', () => {
+    const q = { id: 'q', kind: 'p2p_in' as const, subjectId: 'J SMITH', prompt: 'J SMITH has sent you £200 twice. What is it?', options: [], allowFreeText: true, impactWeekly: 1, status: 'asked' as const };
+    for (const t of ["that's my salary", "it's pay from work", 'that £200 was my wages', 'the £200 from J Smith is my wages']) {
+      expect(parseRules(t, { today: '2026-11-09', pendingQuestion: q }).intent, t).toMatchObject({ type: 'answer', questionId: 'q' });
+    }
+    // ...but another figure, or another payee with the same figure, does not
+    for (const t of ['my salary is £2000 a month', 'that £200 from Jo was my wages', 'that £200 from work was my wages', 'she owes me £30']) {
+      const r = parseRules(t, { today: '2026-11-09', pendingQuestion: q });
+      expect(r.intent.type, t).toBe('unknown');
+      expect(r.notSpend, t).toBeDefined();
+    }
+  });
+
+  it('through the router: "that £<the question\'s amount> was my wages" answers the J SMITH question; "that\'s my salary" does too', async () => {
+    for (const text of [(a: string) => `that ${a} was my wages`, () => "that's my salary"]) {
+      const { w, q, amount } = await withJSmith();
+      await w.say(text(`£${amount / 100}`));
+      expect(w.store.require(w.userId).questions.find((x) => x.id === q.id)?.status, text('£')).not.toBe('asked');
+    }
   });
 });
 
@@ -818,25 +884,28 @@ describe('the answer to a newer question wins over an older flow (one open quest
 });
 
 describe('"can I afford it?": every figure goes to the guard with what it is', () => {
-  it('an over-budget Sam asking about a £60 jacket: the context carries "£60 doesn\'t fit", and the over amount is "over", not "left"', async () => {
+  it('an over-budget Sam asking about a £60 jacket: the model is not asked at all; the plain afford line goes out, nothing in the guard log', async () => {
+    // Task 4.3 fixer round 2 (router afford branch): when the engine says the item does NOT fit, the one unsafe answer is a yes, so the
+    // model is never asked and the rules' own afford line is sent. (Before that fix this test checked the "doesn't fit" tags reached
+    // the model; it now checks the model is not called at all, which is stronger.)
     const llm = new FakeLlm({ reply: 'Yes, you can afford the £60 jacket.' });
     const w = await world('GBP', { llm });
     // Spend most of the week so the jacket does not fit.
     w.state.txns.push({ id: 'big', date: '2026-11-09', amount: -22_000, description: 'BIG SPEND', type: 'card', category: 'Shopping' });
-    await w.say('can I afford a £60 jacket this week?');
-    expect(llm.replyCalls).toHaveLength(1);
-    const ctx = llm.replyCalls[0].ctx;
-    const meanings = ctx.figureMeanings ?? [];
     const snap = refresh(w.store.require(w.userId), w.clock.now());
-    expect(snap.day.remainingWeek).toBeLessThan(6000);
-    expect(meanings).toContain("£60 doesn't fit");
-    expect(meanings).not.toContain('£60 fits');
-    const over = Math.abs(snap.day.remainingWeek - 6000);
-    expect(meanings.some((m) => m.endsWith(' over') && m.startsWith('£'))).toBe(true);
-    expect(over).toBeGreaterThan(0);
-    // the tag splits into the figure and its meaning the way the guard reads it
+    const remaining = snap.day.remainingWeek;
+    expect(remaining).toBeGreaterThan(0);
+    expect(remaining).toBeLessThan(6000);
+    const out = await w.say('can I afford a £60 jacket this week?');
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(w.store.require(w.userId).guardLog).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toBe(affordCopy.afford({ amount: 6000, label: 'jacket', remainingWeek: remaining, daysLeft: snap.day.daysLeftIncludingToday }));
+    // The plain line names what is LEFT (£10) as left, and says the £60 is more than that: never a yes, never the £60 or the £50 over as "left".
+    expect(out[0].text).toBe(`That's more than the ${formatMoney(remaining)} you've got left this week. It's your call. Next week starts fresh on Monday.`);
+    expect(out[0].text).not.toMatch(/\byes\b|can afford|£60 left|£50 left/i);
+    // the tag splits into the figure and its meaning the way the guard reads it (unchanged)
     expect(splitMeaning("£60 doesn't fit")).toEqual({ figure: '£60', meaning: "£60 doesn't fit" });
-    expect(ctx.allowedNumbers).toContain('£60');
   });
 
   it('a jacket that fits is tagged "fits", and what is left "left"', async () => {
