@@ -8,8 +8,9 @@
 //  - `put(state)` is ONE transaction (BEGIN IMMEDIATE ... COMMIT) that stores that one user. `remove` is one transaction (the
 //    record and its phone index are the same row). `clear` is one transaction. `synchronous=FULL` + WAL: once `put` has
 //    returned, the write survives a kill -9 and a power cut.
-//  - ONE writer: a lock file (<db>.lock, the process id) stops a second process opening the same database; a lock left by a
-//    dead process is taken over. Inside the process the API is synchronous, so writes never interleave.
+//  - ONE writer: an OS-held exclusive lock (<db>.lock, a SQLite file held for the store's life) stops a second process opening
+//    the same database and dies with its holder, so a crashed process never leaves a stale lock. Inside the process the API
+//    is synchronous, so writes never interleave.
 //  - Slot keys (scheduler/slots.ts) are saved by a `put` that COMMITS before anything is sent, so after a crash a slot is
 //    never sent again (at most once, by design). The key and the queued message are not one transaction: the message does
 //    not exist yet when the key is saved. This ordering is the guarantee (test/sqliteStore.spec.ts proves it across a restart).
@@ -25,7 +26,7 @@
 // damaged) is NEVER treated as empty: the store refuses to start with one plain line and touches nothing, so the owner
 // restores a backup. (The JSON store set a bad file aside and started empty; for a database that would lose everyone.)
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -150,48 +151,48 @@ function createSealer(env: Record<string, string | undefined>): Sealer {
   };
 }
 
-// ---- one writer: a lock file --------------------------------------------------------------------------------------------
-/** Lock files held by this process and how many stores share each (tests open the same file twice in one process). */
-const heldLocks = new Map<string, number>();
+// ---- one writer: an OS-held lock --------------------------------------------------------------------------------------
+// The lock is a small SQLite file of its own (<db>.lock) opened with locking_mode=EXCLUSIVE and held inside a BEGIN EXCLUSIVE
+// for as long as the store is open. The operating system owns it: whichever process asks first gets it, a second one is told
+// "busy" at once, and it is released the instant the holder dies (kill -9 included), so there is no stale lock to take over,
+// no pid to compare and no window where two openers both think they won. It is a separate file so that the live backup
+// (`VACUUM INTO` on the main database, scripts/backup.ts) is never blocked by it.
+const heldLocks = new Map<string, { conn: DatabaseSync; count: number }>();
 
-function alive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
-}
+const isBusy = (e: unknown): boolean => /locked|busy/i.test(String((e as Error)?.message ?? '')) || (e as { errcode?: number })?.errcode === 5;
 
-/** Takes <file>.lock. Another LIVE process holding it = refuse. A lock left by a dead process is taken over. Returns the release. */
+/** Takes <file>.lock, or throws StoreError when another process holds it. Returns the release. Stores in one process share one hold. */
 function takeLock(file: string): () => void {
   const lock = `${file}.lock`;
-  if (heldLocks.has(lock)) {
-    heldLocks.set(lock, heldLocks.get(lock)! + 1);
+  const mine = heldLocks.get(lock);
+  if (mine) {
+    mine.count += 1;
   } else {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const fd = openSync(lock, 'wx', 0o600);
-        writeSync(fd, String(process.pid));
-        closeSync(fd);
-        break;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-        let pid = NaN;
-        try { pid = Number(readFileSync(lock, 'utf8').trim()); } catch { /* vanished: try again */ }
-        if (alive(pid) && pid !== process.pid) {
-          throw new StoreError(`Another Stash process (pid ${pid}) is using this database, so it was not opened. Only one process may write to it.`);
-        }
-        if (attempt >= 3) throw new StoreError('The database lock could not be taken, so the database was not opened.');
-        try { unlinkSync(lock); } catch { /* raced with another opener: loop */ }
-      }
+    const { DatabaseSync: Db } = loadSqlite();
+    let conn: DatabaseSync | undefined;
+    try {
+      conn = new Db(lock);
+      conn.exec('PRAGMA busy_timeout = 0');
+      conn.exec('PRAGMA locking_mode = EXCLUSIVE');
+      conn.exec('BEGIN EXCLUSIVE');
+    } catch (e) {
+      try { conn?.close(); } catch { /* not open */ }
+      if (isBusy(e)) throw new StoreError('Another Stash process is using this database, so it was not opened. Only one process may write to it.');
+      // (Never delete or replace a lock file to "take over": that is the race this design removes. A file that is not a lock is the owner's to look at.)
+      throw new StoreError(`The database lock (${lock}) could not be taken, so the database was not opened. If that file is not a Stash lock, move it away.`);
     }
-    heldLocks.set(lock, 1);
+    heldLocks.set(lock, { conn, count: 1 });
   }
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    const n = (heldLocks.get(lock) ?? 1) - 1;
-    if (n > 0) { heldLocks.set(lock, n); return; }
+    const h = heldLocks.get(lock);
+    if (!h) return;
+    h.count -= 1;
+    if (h.count > 0) return;
     heldLocks.delete(lock);
-    try { unlinkSync(lock); } catch { /* already gone */ }
+    try { h.conn.close(); } catch { /* already closed */ }
   };
 }
 
@@ -349,13 +350,28 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     upgrade = loadAll().upgrade || upgrade;
     if (upgrade) {
       // A simulator database being opened with a key: seal everything now, in one transaction.
+      // The key check is sealed LAST: until the old copies are cleared below it stays plain, so a crash or a refusal in between makes the
+      // next start do the upgrade again instead of believing the database is already encrypted.
       tx(() => {
-        stmt.setKv.run('keycheck', sealer.seal('ok', KC_AAD));
         stmt.deleteAll.run(); // the row keys and phone hashes change with the key, so the rows are made again, in the same order
         for (const [, u] of users) writeUser(u, written.get(u.profile.userId) as string);
         if (kvGet('meta') !== undefined) writeMeta();
       });
       userOfKey = new Map([...users.keys()].map((id) => [idKeyOf(id), id]));
+      // The new (sealed) pages are only in the write-ahead log so far: the main file and any crash-left log still hold every
+      // plaintext phone, name and message. Rebuild the file (so freed pages are not kept) and fold the log into it and empty it.
+      // If that cannot complete, refuse to start: never say "encrypted" while plaintext is still on disk.
+      try {
+        db.exec('PRAGMA busy_timeout = 250'); // another connection reading the file would stop the checkpoint: do not wait long for it
+        db.exec('VACUUM');
+        const cp = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy: number } | undefined;
+        if (!cp || cp.busy !== 0) throw new Error('checkpoint busy');
+      } catch {
+        throw new StoreError('The unencrypted records were re-sealed but the old copies could not be cleared from the database file, so it was not opened. Close anything else using it and start again.');
+      }
+      db.exec('PRAGMA busy_timeout = 5000');
+      tx(() => { stmt.setKv.run('keycheck', sealer.seal('ok', KC_AAD)); });
+      try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* the key check holds nothing private */ }
       opts.onWarn?.('The database held unencrypted records and they were encrypted with STORE_KEY.');
     }
   } catch (e) {

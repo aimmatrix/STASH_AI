@@ -313,7 +313,13 @@ describe('3. encrypted at rest', () => {
     expect(again.require('u1').profile.phone).toBe('+447700900123');
   });
 
-  it('a simulator database opened later WITH a key is encrypted in place, once', () => {
+  /** Every byte of the database file, its log and its index, as they are on disk right now. */
+  const scanDir = (d: string): Buffer => Buffer.concat(readdirSync(d).filter((f) => f.startsWith('stash.sqlite') && !f.endsWith('.lock')).map((f) => readFileSync(join(d, f))));
+  const WORDS = ['7700900321', 'Zebediah', 'pineapple', 'Quillfeather', 'zebediah.quillfeather'];
+  const expectClean = (bytes: Buffer, where: string) => { for (const w of WORDS) expect(bytes.includes(Buffer.from(w)), `"${w}" is still on disk ${where}`).toBe(false); };
+  const copyAsIfKilled = (to: string) => { mkdirSync(to, { recursive: true }); for (const f of readdirSync(dirname(db))) if (f.startsWith('stash.sqlite') && !f.endsWith('.lock')) writeFileSync(join(to, f), readFileSync(join(dirname(db), f))); };
+
+  it('a simulator database opened later WITH a key is encrypted in place, once, and no plaintext is left on disk even while it is still open', () => {
     const a = sqlite({ env: SIM });
     a.put(richUser());
     a.close();
@@ -322,8 +328,45 @@ describe('3. encrypted at rest', () => {
     const b = sqlite({ onWarn: (m) => warnings.push(m) });
     expect(warnings).toHaveLength(1);
     expect(b.require('u_447700900321').profile.name).toBe('Zebediah Quillfeather');
+    expectClean(diskBytes(), 'right after the upgrade, store open'); // the file, the log and the index
+    for (let i = 0; i < 5; i += 1) b.put(user(`u_more${i}`, `+44770090050${i}`));
+    expectClean(diskBytes(), 'after more writes');
+    copyAsIfKilled(join(dir, 'killed'));
+    expectClean(scanDir(join(dir, 'killed')), 'in a copy taken as if the process was killed');
     b.close();
-    expect(diskBytes().includes(Buffer.from('pineapple'))).toBe(false);
+    expectClean(diskBytes(), 'after close');
+    expect(sqlite().list()).toHaveLength(6); // and nothing was lost
+  });
+
+  it('a plain database whose write-ahead log was left by a crash is cleaned the same way', () => {
+    const a = sqlite({ env: SIM });
+    a.put(richUser());
+    copyAsIfKilled(join(dir, 'crashed')); // the plain log and file as a kill -9 leaves them (the original store is still open)
+    expect(scanDir(join(dir, 'crashed')).includes(Buffer.from('pineapple'))).toBe(true); // the plaintext really is in the crash copy
+    const file = join(dir, 'crashed', 'stash.sqlite');
+    const b = createSqliteStore({ file, env: KEY });
+    open.push(b);
+    expect(b.require('u_447700900321').profile.name).toBe('Zebediah Quillfeather');
+    expectClean(scanDir(join(dir, 'crashed')), 'after upgrading a crash-left plain log, store open');
+  });
+
+  it('if the old copies cannot be cleared (something else is reading the file) it refuses to start, and the next start finishes the job', () => {
+    const a = sqlite({ env: SIM });
+    a.put(richUser());
+    a.close();
+    const reader = new (loadSqlite().DatabaseSync)(db);
+    reader.exec('PRAGMA journal_mode = WAL');
+    reader.exec('BEGIN');
+    reader.prepare('SELECT count(*) FROM users').get(); // a read snapshot: the log cannot be folded in and emptied while it is held
+    const warnings: string[] = [];
+    expect(() => createSqliteStore({ file: db, env: KEY, onWarn: (m) => warnings.push(m) })).toThrow(/could not be cleared/);
+    expect(warnings).toEqual([]); // it never claimed the data was encrypted
+    reader.exec('COMMIT');
+    reader.close();
+    const b = sqlite({ onWarn: (m) => warnings.push(m) });
+    expect(warnings).toHaveLength(1);
+    expect(b.require('u_447700900321').profile.name).toBe('Zebediah Quillfeather');
+    expectClean(diskBytes(), 'after the retry');
   });
 });
 
@@ -337,7 +380,10 @@ describe('4. an unreadable database is never started empty', () => {
     expect(() => createSqliteStore({ file: db, env: KEY })).toThrow(/could not be opened/);
     expect(sha(readFileSync(db))).toBe(before);
     expect(existsSync(`${db}.corrupt`)).toBe(false);
-    expect(existsSync(`${db}.lock`)).toBe(false); // the lock is let go on a refusal
+    const probe = new (loadSqlite().DatabaseSync)(`${db}.lock`);
+    probe.exec('PRAGMA busy_timeout = 0');
+    expect(() => probe.exec('BEGIN EXCLUSIVE')).not.toThrow(); // the lock was let go on the refusal
+    probe.close();
   });
 
   it('a record that was tampered with, or moved to another row, stops the start (never skipped)', () => {
@@ -358,15 +404,18 @@ describe('4. an unreadable database is never started empty', () => {
     expect(() => createSqliteStore({ file: db, env: KEY })).toThrow(/Saved record 2 could not be read/);
   });
 
-  it('one writer: a live other process holding the lock refuses; a lock left by a dead process is taken over', () => {
-    sqlite().close();
-    writeFileSync(`${db}.lock`, '1'); // pid 1 is alive and is not us
-    expect(() => createSqliteStore({ file: db, env: KEY })).toThrow(/Another Stash process \(pid 1\)/);
-    writeFileSync(`${db}.lock`, '2147483646'); // nobody
-    const s = sqlite();
-    expect(readFileSync(`${db}.lock`, 'utf8')).toBe(String(process.pid));
-    s.close();
-    expect(existsSync(`${db}.lock`)).toBe(false);
+  it('one writer: a live other process holding the database is refused, and the lock dies with a crashed holder (kill -9)', async () => {
+    const mine = sqlite();
+    expect((await lockChild(db, 0))).toBe('refused'); // another live process: refused while this store is open
+    mine.close();
+    const crashed = await spawnLockChild(db, 'forever');
+    await crashed.go();
+    expect(await crashed.result).toBe('opened');
+    expect(await lockChild(db, 0)).toBe('refused'); // held by the child
+    crashed.child.kill('SIGKILL');
+    await crashed.closed;
+    const again = sqlite(); // the OS let the lock go with the process: nothing stale, nothing to take over
+    expect(again.isEmpty()).toBe(true);
   });
 
   it('node:sqlite is loaded without its experimental warning', () => {
@@ -377,6 +426,67 @@ describe('4. an unreadable database is never started empty', () => {
     sqlite().close();
     process.off('warning', on);
     expect(warnings.filter((w) => /SQLite/i.test(w))).toEqual([]);
+  });
+});
+
+
+// ---- child processes for the lock tests ------------------------------------------------------------------------------
+interface LockChild { child: ReturnType<typeof spawn>; ready: Promise<void>; go(): Promise<void>; result: Promise<string>; closed: Promise<void> }
+function spawnLockChild(file: string, hold: number | 'forever'): Promise<LockChild> {
+  const child = spawn(process.execPath, ['--import', 'tsx', join(ROOT, 'test', 'support', 'sqliteWriter.ts'), file, 'lock', String(hold)], {
+    cwd: ROOT, env: { PATH: process.env.PATH, ...KEY }, stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  let buf = '';
+  const lines: string[] = [];
+  const waiting: ((l: string) => void)[] = [];
+  child.stdout!.on('data', (d: Buffer) => {
+    buf += d.toString();
+    const parts = buf.split('\n');
+    buf = parts.pop() ?? '';
+    for (const l of parts) { const w = waiting.shift(); if (w) w(l); else lines.push(l); }
+  });
+  const next = (): Promise<string> => new Promise((r) => { const l = lines.shift(); if (l !== undefined) r(l); else waiting.push(r); });
+  const ready = next().then((l) => { if (l !== 'ready') throw new Error(`unexpected ${l}`); });
+  const closed = new Promise<void>((r) => { child.on('close', () => r()); });
+  const lc: LockChild = { child, ready, closed, go: async () => { await ready; child.stdin!.write('go\n'); }, result: undefined as unknown as Promise<string> };
+  lc.result = ready.then(() => next());
+  return ready.then(() => lc);
+}
+/** One whole process that tries to open the database once: "opened" or "refused". */
+async function lockChild(file: string, hold: number): Promise<string> {
+  const c = await spawnLockChild(file, hold);
+  await c.go();
+  const r = await c.result;
+  await c.closed;
+  return r;
+}
+
+describe('4b. the single-writer lock is held by the OS', () => {
+  it('after a crashed holder left its lock behind, three processes opening at once: exactly one gets the database, in every one of ten rounds', async () => {
+    const round = async (n: number): Promise<string[]> => {
+      const file = join(dir, `race${n}`, 'stash.sqlite');
+      mkdirSync(dirname(file), { recursive: true });
+      const dead = await spawnLockChild(file, 'forever'); // a holder killed with kill -9: what a crash leaves behind
+      await dead.go();
+      await dead.result;
+      dead.child.kill('SIGKILL');
+      await dead.closed;
+      expect(existsSync(`${file}.lock`)).toBe(true);
+      const racers = await Promise.all([0, 1, 2].map(() => spawnLockChild(file, 400)));
+      await Promise.all(racers.map((r) => r.ready));
+      await Promise.all(racers.map((r) => r.go())); // all three at once
+      const results = await Promise.all(racers.map((r) => r.result));
+      await Promise.all(racers.map((r) => r.closed));
+      return results;
+    };
+    const rounds = await Promise.all(Array.from({ length: 10 }, (_, n) => round(n)));
+    for (const results of rounds) expect(results.filter((r) => r === 'opened'), JSON.stringify(results)).toHaveLength(1);
+  }, 60_000);
+
+  it('the live backup is not blocked by the lock', () => {
+    const s = sqlite();
+    s.put(user('u1', '+447700900123'));
+    expect(backupDatabase(db, join(dir, 'live-copy.sqlite'))).toEqual({ users: 1 });
   });
 });
 
