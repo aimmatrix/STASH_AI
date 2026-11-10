@@ -21,6 +21,7 @@ import { onboardUser } from '../src/brain/onboard';
 import { completeLink, findByLinkToken, findByPayToken, findPayer, linkUrl, payUrl } from '../src/brain/linking';
 import { handleInbound } from '../src/brain/router';
 import { receiveInbound } from '../src/server/inbound';
+import { recordInbound } from '../src/transport/outbox';
 import { consentEnded } from '../src/bank/sync';
 import { createProviders } from '../src/bank';
 import { createCategoryLibrary, learnFromUser } from '../src/engine/categoryLibrary';
@@ -66,18 +67,20 @@ async function pages(env: Env = {}, f: typeof fetch = globalThis.fetch as typeof
 }
 
 /** A sign-up that goes through the REAL sender, with a fake fetch that records everything that would reach a phone. */
-function live() {
-  const store = createStore();
+function live(o: { hold?: Promise<void>; file?: string } = {}) {
+  const store = createStore(o.file ? { file: o.file } : {});
   const clock = createClock(MON);
   const sent: { channel: 'whatsapp' | 'imessage'; to: string; text: string }[] = [];
   const fetchImpl = (async (url: string, init: RequestInit) => {
     if (String(url).includes('api.twilio.com')) {
       const b = new URLSearchParams(String(init.body));
       sent.push({ channel: 'whatsapp', to: String(b.get('To')), text: String(b.get('Body')) });
+      await o.hold; // a slow provider: the call is on its way and has not come back yet
       return new Response(JSON.stringify({ sid: `SM${sent.length}` }), { status: 201 });
     }
     const b = JSON.parse(String(init.body)) as { contact: string; text: string };
     sent.push({ channel: 'imessage', to: b.contact, text: b.text });
+    await o.hold;
     return new Response(JSON.stringify({ message_id: `LM${sent.length}`, success: true }), { status: 200 });
   }) as unknown as typeof fetch;
   const env: Env = {
@@ -762,6 +765,89 @@ describe('6. a number is only messaged once it has texted Stash first', () => {
     expect(TEXT_FIRST_LINE).not.toContain('\n');
     expect(TEXT_FIRST_LINE).toMatch(/text Stash/i);
     expect(w.store.list()).toHaveLength(1);
+  });
+});
+
+describe('6b. held messages are released once, even when two first texts arrive together', () => {
+  const slow = () => { let release!: () => void; const hold = new Promise<void>((r) => { release = r; }); return { hold, release }; };
+
+  for (const app of ['whatsapp', 'imessage'] as const) {
+    it(`${app}: two first texts at once send the welcome and the first question exactly once each`, async () => {
+      const { hold, release } = slow();
+      const w = live({ hold });
+      const { userId } = await onboardUser(w.deps, app === 'whatsapp' ? w.whatsapp : w.imessage);
+      const [welcome, question] = w.store.require(userId).outbox.map((m) => m.text);
+      const a = receiveInbound(w.deps, w.send, { phone: PHONE, text: 'Hi', channel: app });
+      const b = receiveInbound(w.deps, w.send, { phone: PHONE, text: 'Stash', channel: app });
+      await settle();
+      release();
+      await Promise.all([a, b]);
+      expect(w.sent.filter((m) => m.text === welcome)).toHaveLength(1);
+      expect(w.sent.filter((m) => m.text === question)).toHaveLength(1);
+      expect(w.store.require(userId).outbox.slice(0, 2).every((m) => m.delivery?.ok === true)).toBe(true);
+      // The second text was read after the welcome, as an ordinary text.
+      expect(w.store.require(userId).inbox.map((m) => m.text)).toEqual(['Hi', 'Stash']);
+    });
+
+    it(`${app}: two flushes at once (nothing above them to queue) still send each held message once`, async () => {
+      const { hold, release } = slow();
+      const w = live({ hold });
+      const { userId } = await onboardUser(w.deps, app === 'whatsapp' ? w.whatsapp : w.imessage);
+      recordInbound(w.store, w.clock, userId, 'Hi Stash', app);
+      const first = w.send.flushHeld(userId);
+      const second = w.send.flushHeld(userId);
+      await settle();
+      release();
+      expect(await Promise.all([first, second])).toEqual([2, 0]);
+      expect(w.sent).toHaveLength(2);
+    });
+  }
+
+  it('a restart in the middle of a flush sends nothing twice (what was claimed is not sent again)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'stash-restart-'));
+    try {
+      const file = join(dir, 'state.json');
+      const { hold, release } = slow();
+      const w = live({ hold, file });
+      const { userId } = await onboardUser(w.deps, w.whatsapp);
+      const [welcome, question] = w.store.require(userId).outbox.map((m) => m.text);
+      const first = receiveInbound(w.deps, w.send, { phone: PHONE, text: 'Hi Stash', channel: 'whatsapp' });
+      await settle();
+      expect(w.sent).toHaveLength(1); // the welcome is out at the provider; the first send has not come back
+      // The process restarts here: a new store is read from the file the first one wrote, with its own sender.
+      const again = live({ file });
+      expect(again.store.require(userId).outbox.slice(0, 2).map((m) => m.delivery?.status)).toEqual(['sending', 'sending']);
+      await receiveInbound(again.deps, again.send, { phone: PHONE, text: 'Hi again', channel: 'whatsapp' });
+      await again.send.flushHeld(userId);
+      expect(again.sent.some((m) => m.text === welcome || m.text === question)).toBe(false);
+      release();
+      await first;
+      expect(w.sent.filter((m) => m.text === welcome)).toHaveLength(1);
+      expect(w.sent.filter((m) => m.text === question)).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a link held since sign-up is made again when it is released after LINK_TTL_MS, so the first link works', async () => {
+    const w = live();
+    const { userId } = await onboardUser(w.deps, { ...w.whatsapp, personaId: 'bank', email: 'sam@example.com' });
+    const old = w.store.require(userId).onboarding!.linkToken;
+    w.clock.set(plus(MON, DAY + 60_000));
+    await receiveInbound(w.deps, w.send, { phone: PHONE, text: 'Hi Stash', channel: 'whatsapp' });
+    const fresh = w.store.require(userId).onboarding!.linkToken;
+    expect(fresh).not.toBe(old);
+    const linkText = w.sent.find((m) => m.text.includes('/link/'))!.text;
+    expect(linkText).toContain(`/link/${fresh}`);
+    expect(linkText).not.toContain(old);
+    expect(findByLinkToken(w.deps, fresh)?.profile.userId).toBe(userId);
+    expect(findByLinkToken(w.deps, old)).toBeUndefined();
+    // Released inside the window, the link is left as it was.
+    const w2 = live();
+    const u2 = await onboardUser(w2.deps, { ...w2.whatsapp, personaId: 'bank', email: 'sam@example.com' });
+    const same = w2.store.require(u2.userId).onboarding!.linkToken;
+    await receiveInbound(w2.deps, w2.send, { phone: PHONE, text: 'Hi Stash', channel: 'whatsapp' });
+    expect(w2.store.require(u2.userId).onboarding!.linkToken).toBe(same);
   });
 });
 

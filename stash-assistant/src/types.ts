@@ -293,10 +293,11 @@ export interface OutboundMessage {
     channel: Channel | 'simulator'; ok: boolean; providerId?: string; error?: string;
     /**
      * held: a sign-up message waiting for the person to text Stash first (sent the moment they do);
+     * sending: a held message that a first text has claimed and is being sent (a second text cannot send it again);
      * queued: spaced out to respect the iMessage provider's limits;
      * unverified: not sent, because the number has never texted Stash on this app (proactive texts, replies and links never go to it).
      */
-    status?: 'held' | 'queued' | 'unverified';
+    status?: 'held' | 'sending' | 'queued' | 'unverified';
   };
 }
 

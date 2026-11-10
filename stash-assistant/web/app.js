@@ -196,6 +196,10 @@ function showThreadEmptyNote() {
 
 function tickFor(item) {
   const d = item.delivery;
+  if (d && d.status === 'sending') {
+    const why = 'Sending now';
+    return h('span', { class: 'tick grey', title: why }, '…', h('span', { class: 'sr-only' }, why));
+  }
   if (d && d.status === 'unverified') {
     const why = 'Not sent: this number has not texted Stash first';
     return h('span', { class: 'tick grey', title: why }, '…', h('span', { class: 'sr-only' }, why));

@@ -10,7 +10,30 @@ import type { Deps, InboundMessage } from '../types';
  * makes their number trusted (recordInbound stamps it; transport/trust.ts). Everything else goes to the brain as usual.
  * If nothing could be sent (the app the held messages wait on is not set up for them), the text is read as normal.
  */
-export async function receiveInbound(
+/**
+ * Texts from one person are handled one at a time, in the order they arrived: two first texts at once ("Hi", "Stash") cannot both
+ * release the held welcome, and a reply never overtakes the welcome. (flushHeld also claims what it sends, so this is a second lock.)
+ */
+const lanes = new WeakMap<object, Map<string, Promise<void>>>();
+
+export function receiveInbound(
+  deps: Deps,
+  send: Pick<Sender, 'flushHeld'>,
+  i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] },
+): Promise<void> {
+  const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
+  if (!id) return handleOne(deps, send, i);
+  let lane = lanes.get(deps.store);
+  if (!lane) { lane = new Map(); lanes.set(deps.store, lane); }
+  const mine = lane;
+  const run = (mine.get(id) ?? Promise.resolve()).catch(() => {}).then(() => handleOne(deps, send, i));
+  mine.set(id, run);
+  const clear = () => { if (mine.get(id) === run) mine.delete(id); };
+  run.then(clear, clear);
+  return run;
+}
+
+async function handleOne(
   deps: Deps,
   send: Pick<Sender, 'flushHeld'>,
   i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] },

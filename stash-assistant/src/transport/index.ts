@@ -19,6 +19,7 @@ import { createPacer, imessageAllowList, loopConfig, sendIMessage } from './loop
 import { recordDelivery, recordOutbound } from './outbox';
 import { allowList, sendWhatsApp, twilioConfig } from './twilio';
 import { SIGN_UP_KINDS, hasTextedFirst } from './trust';
+import { LINK_TTL_MS, newToken, tokenLive } from '../brain/identity';
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
 /** LoopMessage's spacing for messages to people who haven't texted recently. */
@@ -146,10 +147,27 @@ export function createSender(o: {
     if (!hasTextedFirst(state, channel)) return 0;
     if (channel === 'imessage') {
       if (!loopConfig(env) || !state.flags.sendToIMessage || !imessageAllowList(env).includes(phone)) return 0;
-      for (const m of held) await deliverIMessage(userId, m.kind, m.id, phone, m.text);
-    } else {
-      if (!twilioConfig(env) || !state.flags.sendToWhatsApp || !allowList(env).includes(phone)) return 0;
-      for (const m of held) await deliverWhatsApp(userId, m.kind, m.id, phone, m.text);
+    } else if (!twilioConfig(env) || !state.flags.sendToWhatsApp || !allowList(env).includes(phone)) {
+      return 0;
+    }
+    // CLAIM them before the first await: from here no other caller (a second text arriving at once, a second flush) sees them as
+    // held, so none can be sent twice. FAIL-SAFE: a claimed message is sent at most once. If this process stops before its send is
+    // recorded, it stays 'sending' and is never sent again (a lost welcome is better than a second one).
+    const now = clock.now();
+    const ob = state.onboarding;
+    if (ob && held.some((m) => m.kind === 'link' && m.text.includes(ob.linkToken)) && !tokenLive(ob.linkTokenAt, LINK_TTL_MS, now)) {
+      // The link in a held text is released only now: if it has gone stale since sign-up, make it again so the first link works.
+      const fresh = newToken();
+      for (const m of held) m.text = m.text.split(ob.linkToken).join(fresh);
+      ob.linkToken = fresh;
+      ob.linkTokenAt = now.toISOString();
+      ob.linkMeta = undefined;
+    }
+    for (const m of held) m.delivery = { channel, ok: false, status: 'sending' };
+    store.put(state);
+    for (const m of held) {
+      if (channel === 'imessage') await deliverIMessage(userId, m.kind, m.id, phone, m.text);
+      else await deliverWhatsApp(userId, m.kind, m.id, phone, m.text);
     }
     return held.length;
   };
