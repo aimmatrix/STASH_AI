@@ -104,13 +104,18 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = [], account?: TlA
   const own = namesOwn(`${description} ${t.merchant_name ?? ''}`, ownNames);
   // The bank's own reference for the payment, when it gives one: a pending payment and its booked copy share it.
   const ref = t.normalised_provider_transaction_id ?? t.meta?.provider_transaction_id;
+  const type = own ? 'transfer_own' : typeOf(t, signed, account?.card === true);
+  // CARD_EVIDENCE_RULE: a card account's purchase, or a PURCHASE category, proves a card payment. Any other debit typed 'card' is the
+  // fallback in typeOf (no category, an unknown one, CREDIT), so it is marked unproven. SAFE DIRECTION: unproven keeps a person-shaped key per user.
+  const cardUnproven = type === 'card' && account?.card !== true && (t.transaction_category ?? '').toUpperCase() !== 'PURCHASE';
   return {
     id: `tl_${t.transaction_id}`,
     date: toIsoDay(new Date(t.timestamp)),
     amount: signed,
     description,
     ...(t.merchant_name ? { counterparty: t.merchant_name } : {}),
-    type: own ? 'transfer_own' : typeOf(t, signed, account?.card === true),
+    type,
+    ...(cardUnproven ? { cardProven: false as const } : {}),
     ...(ref ? { ref } : {}),
     ...(account ? { account: account.id } : {}),
     ...(account?.card ? { onCard: true as const } : {}),

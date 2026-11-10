@@ -50,7 +50,7 @@ export interface CategoryLibrary {
    * a merchant, confident enough, from a card or direct debit, and not a person's name or an account. A promoted user answer is
    * never replaced by it.
    */
-  set(key: string, entry: Omit<LibraryEntry, 'hits' | 'contributors'> & { hits?: number; bankType?: TxnType }): void;
+  set(key: string, entry: Omit<LibraryEntry, 'hits' | 'contributors'> & { hits?: number; bankType?: TxnType; /** The provider said card (Txn.cardProven is not false). Unset = unproven. */ cardProven?: boolean }): void;
   /**
    * Records one user's category answer toward promotion. Nothing is stored unless the key is safe to share (shareableUserKey).
    * Returns true when the answer was recorded.
@@ -144,7 +144,10 @@ const SHAREABLE_AI_KINDS: ReadonlySet<DescriptionKind> = new Set<DescriptionKind
  * AI_PERSON_SHAPED_CARD_EXEMPTION: OWNER QUESTION, default true. A key shaped like a person ('SHOPRITE LEKKI', 'CHICKEN REPUBLIC') is
  * shared as a model label only when the model says 'merchant' AND the payment was a card payment (two independent signals). Without
  * this every small shop with a two-word name and no company word stays out of the shared library. The risk it accepts: Mono types a
- * plain debit as 'card', so a person the model wrongly calls a merchant could be shared by name. Set false to never share such a key.
+ * plain debit as 'card' (marked Txn.cardProven = false), and the exemption refuses that unproven 'card': only a provider-proven card
+ * payment (Mono POS/WEB/CARD narration, TrueLayer PURCHASE or a card account) can use it. What it still accepts: a person the model
+ * wrongly calls a merchant on a PROVEN card payment (a TrueLayer PURCHASE to 'JOHN SMITH', a Nigerian POS agent under a personal
+ * name). Set false to never share such a key.
  */
 export const AI_PERSON_SHAPED_CARD_EXEMPTION = true;
 
@@ -154,11 +157,11 @@ export const AI_PERSON_SHAPED_CARD_EXEMPTION = true;
  * under AI_PERSON_SHAPED_CARD_EXEMPTION; every other person-shaped key stays out.
  * SAFE DIRECTION: when unsure the label still applies to the one user's payment but is not kept for others.
  */
-export function shareableAiLabel(key: string, o: { kind: DescriptionKind; confidence: number; bankType: TxnType | undefined }): boolean {
+export function shareableAiLabel(key: string, o: { kind: DescriptionKind; confidence: number; bankType: TxnType | undefined; cardProven?: boolean }): boolean {
   if (!SHAREABLE_AI_KINDS.has(o.kind) || !(o.confidence >= MIN_AI_CONFIDENCE)) return false;
   if (!o.bankType || !SHAREABLE_BANK_TYPES.has(o.bankType)) return false;
   if (isHardPrivateKey(key)) return false;
-  return !isPersonShapedKey(key) || (AI_PERSON_SHAPED_CARD_EXEMPTION && o.kind === 'merchant' && o.bankType === 'card');
+  return !isPersonShapedKey(key) || (AI_PERSON_SHAPED_CARD_EXEMPTION && o.kind === 'merchant' && o.bankType === 'card' && o.cardProven === true);
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +257,7 @@ export function createCategoryLibrary(o: { file?: string | null } = {}): Categor
     // The payment type is not stored with an entry. A version 2 file was written by this code, which checked the type then, so it is
     // re-checked as 'card'. A version 1 file was not checked: it is read as 'direct_debit' (a shareable type with no card evidence), so
     // a key shaped like a person's name is dropped from it. SAFE DIRECTION: dropping costs one AI call.
-    if (!shareableAiLabel(key, { kind: raw.kind, confidence, bankType: evidence })) return;
+    if (!shareableAiLabel(key, { kind: raw.kind, confidence, bankType: evidence, cardProven: evidence === 'card' })) return;
     slot(ai, country).set(key, {
       category: raw.category, kind: raw.kind, source: 'ai', confidence, hits: typeof raw.hits === 'number' ? raw.hits : 0,
       example: key, country, updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date(0).toISOString(),
@@ -290,10 +293,10 @@ export function createCategoryLibrary(o: { file?: string | null } = {}): Categor
     },
     set(key, entry) {
       if (!key || entry.source !== 'ai' || !isCountry(entry.country) || !isCategory(entry.category)) return;
-      if (!shareableAiLabel(key, { kind: entry.kind, confidence: entry.confidence, bankType: entry.bankType })) return;
+      if (!shareableAiLabel(key, { kind: entry.kind, confidence: entry.confidence, bankType: entry.bankType, cardProven: entry.cardProven })) return;
       const inner = slot(ai, entry.country);
       const prior = inner.get(key);
-      const { bankType: _evidence, ...rest } = entry;
+      const { bankType: _evidence, cardProven: _proven, ...rest } = entry;
       // A promoted answer is never replaced: it lives apart from the AI label and get() prefers it.
       inner.set(key, { ...rest, source: 'ai', example: key, hits: entry.hits ?? prior?.hits ?? 0 });
       persist();
@@ -364,7 +367,7 @@ export async function categoriseWithLibrary(
   o: { library: CategoryLibrary; llm: LlmClient | null; country: CountryCode; now: Date; /** The user's own answers: they win over everything, for this user only. */ rules?: AnswerRule[] },
 ): Promise<{ txns: Txn[]; stats: LibraryStats }> {
   const stats: LibraryStats = { fromRules: 0, fromLibrary: 0, fromAi: 0, unresolved: 0, aiCalls: 0 };
-  const needs = new Map<string, { example: string; types: Set<TxnType> }>();
+  const needs = new Map<string, { example: string; types: Set<TxnType>; /** Some payment under this key was typed 'card' only as the bank adapter's fallback. */ unprovenCard: boolean }>();
   const keyOf = new Map<string, string>();
   const rules = o.rules ?? [];
 
@@ -376,8 +379,9 @@ export async function categoriseWithLibrary(
     if (!key) continue;
     keyOf.set(t.id, key);
     const known = needs.get(key);
-    if (known) known.types.add(t.type);
-    else if (!o.library.get(key, o.country)) needs.set(key, { example: t.description, types: new Set([t.type]) });
+    const unproven = t.type === 'card' && t.cardProven === false;
+    if (known) { known.types.add(t.type); known.unprovenCard ||= unproven; }
+    else if (!o.library.get(key, o.country)) needs.set(key, { example: t.description, types: new Set([t.type]), unprovenCard: unproven });
   }
 
   // Ask the AI about wording the library hasn't seen, in batches.
@@ -399,8 +403,11 @@ export async function categoriseWithLibrary(
         const types = [...(needs.get(r.key)?.types ?? [])];
         const unsafe = types.find((x) => !SHAREABLE_BANK_TYPES.has(x));
         const bankType: TxnType | undefined = unsafe ?? (types.length > 0 && types.every((x) => x === 'card') ? 'card' : types[0]);
+        // CARD_EVIDENCE_RULE: 'card' counts as evidence of a merchant only when the provider said card (Txn.cardProven). One unproven
+        // payment under the key makes the whole key unproven. SAFE DIRECTION: unproven keeps a person-shaped key per user.
+        const cardProven = bankType === 'card' && !needs.get(r.key)?.unprovenCard;
         o.library.set(r.key, {
-          category: r.category, kind: r.kind, source: 'ai', confidence: r.confidence, bankType,
+          category: r.category, kind: r.kind, source: 'ai', confidence: r.confidence, bankType, cardProven,
           example: r.key, country: o.country, updatedAt: o.now.toISOString(),
         });
       }

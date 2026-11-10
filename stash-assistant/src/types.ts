@@ -35,6 +35,13 @@ export interface Txn {
   description: string;      // raw bank text, e.g. 'TFL TRAVEL CH 4821'
   counterparty?: string;    // cleaned name if the bank gives one
   type: TxnType;
+  /**
+   * False when the bank adapter filled in 'card' as a FALLBACK because nothing in the payment said what it was (Mono: any debit
+   * with no POS/WEB/CARD prefix, NIP or transfer wording; TrueLayer: a debit whose category is not PURCHASE on a non-card account).
+   * Absent means the provider said card (or the type is not card). The category library reads it: an unproven 'card' is no proof the
+   * payee is a merchant, so a name shaped like a person is never shared on its strength (task 2.5 round 1).
+   */
+  cardProven?: false;
   category?: Category;      // set by engine/categorise
   /** 'library': the category came from the category library (AI or another user's answer), so no "what is this?" question. */
   categoryFrom?: 'library';

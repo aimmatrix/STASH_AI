@@ -11,6 +11,8 @@ import {
 import { categorise, categoriseAll } from '../src/engine/categorise';
 import { normaliseKey } from '../src/engine/normalise';
 import { transferKey } from '../src/engine/moves';
+import { mapMonoTxn, type MonoTxn } from '../src/bank/mono';
+import { mapTrueLayerTxn, type TlTxn } from '../src/bank/truelayer';
 import { lookupMerchant, clearMerchantLookupCache } from '../src/fixtures/merchants';
 import { FakeLlm } from '../src/brain/llm';
 import { handleInbound } from '../src/brain/router';
@@ -33,11 +35,11 @@ function vote(lib: CategoryLibrary, userId: string, country: CountryCode, key: s
 const shared = (lib: CategoryLibrary, key: string, country: CountryCode) => lib.get(key, country);
 function aiSet(
   lib: CategoryLibrary, key: string, country: CountryCode, category: Category,
-  o: { confidence?: number; kind?: DescriptionKind; bankType?: TxnType } = {},
+  o: { confidence?: number; kind?: DescriptionKind; bankType?: TxnType; cardProven?: boolean } = {},
 ): void {
   lib.set(key, {
     category, kind: o.kind ?? 'merchant', source: 'ai', confidence: o.confidence ?? 0.9, example: key, country, updatedAt: NOW.toISOString(),
-    bankType: o.bankType ?? 'card',
+    bankType: o.bankType ?? 'card', cardProven: o.cardProven ?? true,
   });
 }
 // ADAPTER-END
@@ -336,11 +338,85 @@ describe('item 4: nothing private reaches the shared library', () => {
     }
     // A model label for it, from a bank transfer or a direct debit (no card evidence), however confident.
     for (const bankType of ['faster_payment', 'direct_debit', 'standing_order'] as const) aiSet(library, key, 'GB', 'Food', { confidence: 1, bankType, kind: 'merchant' });
-    // From a card payment too, unless it is shaped like a person's name (AI_PERSON_SHAPED_CARD_EXEMPTION, see the accepted limits).
-    if (!PERSON_SHAPED.has(key)) aiSet(library, key, 'GB', 'Food', { confidence: 1, bankType: 'card', kind: 'merchant' });
+    // From a card payment whose card type is only the adapter's fallback (a plain Mono debit), whatever the key.
+    aiSet(library, key, 'GB', 'Food', { confidence: 1, bankType: 'card', kind: 'merchant', cardProven: false });
+    // From a PROVEN card payment too, unless it is shaped like a person's name (AI_PERSON_SHAPED_CARD_EXEMPTION: an owner question).
+    if (!PERSON_SHAPED.has(key)) aiSet(library, key, 'GB', 'Food', { confidence: 1, bankType: 'card', kind: 'merchant', cardProven: true });
     expect(shared(library, key, 'GB')).toBeUndefined();
     expect(library.size()).toBe(0);
     expect(library.entries()).toEqual([]);
+  });
+
+  describe('CARD_EVIDENCE_RULE: only a provider-proven card payment can share a person-shaped key', () => {
+    const mono = (id: string, narration: string, naira = -2500): MonoTxn => ({ id, narration, amount: Math.abs(naira) * 100, type: naira < 0 ? 'debit' : 'credit', date: '2026-11-05T10:00:00Z' });
+    const tl = (o: Partial<TlTxn>): TlTxn => ({ transaction_id: 'x1', timestamp: '2026-11-05T10:00:00Z', description: 'JOHN SMITH', amount: -25, transaction_type: 'DEBIT', ...o });
+
+    it('the Mono adapter marks a plain debit as unproven card, and a POS/WEB/CARD narration as proven', () => {
+      expect(mapMonoTxn(mono('a', 'ADA OBI'))).toMatchObject({ type: 'card', cardProven: false });
+      expect(mapMonoTxn(mono('b', 'CHIDI EMEKA EZE'))).toMatchObject({ type: 'card', cardProven: false });
+      for (const narration of ['POS PURCHASE SHOPRITE LEKKI', 'WEB PURCHASE JUMIA', 'CARD PAYMENT CHICKEN REPUBLIC']) {
+        const t = mapMonoTxn(mono('c', narration));
+        expect(t.type, narration).toBe('card');
+        expect(t.cardProven, narration).toBeUndefined();
+      }
+      for (const narration of ['NIP/KUDA/ADA OBI/TRANSFER 2', 'MOB TRF TO ADA OBI', 'ATM WITHDRAWAL LEKKI']) expect(mapMonoTxn(mono('d', narration)).cardProven, narration).toBeUndefined();
+    });
+
+    it('the TrueLayer adapter marks a debit as proven card only for a PURCHASE or a card account', () => {
+      expect(mapTrueLayerTxn(tl({ transaction_category: 'PURCHASE' }))).toMatchObject({ type: 'card' });
+      expect(mapTrueLayerTxn(tl({ transaction_category: 'PURCHASE' })).cardProven).toBeUndefined();
+      expect(mapTrueLayerTxn(tl({}), [], { id: 'cardacct', card: true }).cardProven).toBeUndefined();
+      for (const transaction_category of [undefined, 'UNKNOWN', 'CREDIT']) {
+        expect(mapTrueLayerTxn(tl({ transaction_category })), String(transaction_category)).toMatchObject({ type: 'card', cardProven: false });
+      }
+      expect(mapTrueLayerTxn(tl({ transaction_category: 'TRANSFER' })).cardProven).toBeUndefined();
+    });
+
+    it('a person on a plain Mono debit is not shared even when the model calls it a merchant; the user still gets the label; the file has no names', async () => {
+      const { file } = tempFile();
+      const library = createCategoryLibrary({ file });
+      const names = ['ADA OBI', 'JOHN SMITH', 'CHIDI EMEKA EZE'];
+      const txns = names.map((n, i) => mapMonoTxn(mono(`p${i}`, n)));
+      const keys = txns.map((t) => normaliseKey(t));
+      const first = await run(library, txns, { country: 'NG', llm: llmReturning(keys.map((k) => merchantLabel(k, 'Shopping', 0.9))) });
+      expect(first.txns.map((t) => t.category)).toEqual(['Shopping', 'Shopping', 'Shopping']); // this user's own payments: applied, not kept
+      for (const k of keys) expect(shared(library, k, 'NG'), k).toBeUndefined();
+      expect(library.size()).toBe(0);
+      // A second Nigerian user with the same payees gets nothing from the library.
+      const second = await run(library, names.map((n, i) => mapMonoTxn(mono(`q${i}`, n))), { country: 'NG', llm: null });
+      expect(second.txns.every((t) => t.category === undefined)).toBe(true);
+      const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+      for (const n of names) expect(text).not.toContain(n);
+    });
+
+    it('one unproven payment among proven ones under the same key keeps the key out', async () => {
+      const library = createCategoryLibrary();
+      const key = 'SHOPRITE LEKKI';
+      const txns = [mapMonoTxn(mono('a', 'POS PURCHASE SHOPRITE LEKKI')), mapMonoTxn(mono('b', 'SHOPRITE LEKKI'))];
+      expect(txns.map((t) => normaliseKey(t))).toEqual([key, key]);
+      await run(library, txns, { country: 'NG', llm: llmReturning([merchantLabel(key, 'Food')]) });
+      expect(shared(library, key, 'NG')).toBeUndefined();
+    });
+
+    it('a proven Mono card payment still shares a shop with a two-word name', async () => {
+      const library = createCategoryLibrary();
+      const t = mapMonoTxn(mono('a', 'POS PURCHASE SHOPRITE LEKKI'));
+      await run(library, [t], { country: 'NG', llm: llmReturning([merchantLabel('SHOPRITE LEKKI', 'Food')]) });
+      expect(shared(library, 'SHOPRITE LEKKI', 'NG')).toMatchObject({ category: 'Food', source: 'ai' });
+    });
+
+    it('a company-shaped name is shared from a plain Mono debit (the card evidence only matters for person-shaped keys)', async () => {
+      const library = createCategoryLibrary();
+      await run(library, [mapMonoTxn(mono('a', SHOP))], { country: 'NG', llm: llmReturning([merchantLabel(SHOP, 'Shopping')]) });
+      expect(shared(library, SHOP, 'NG')?.category).toBe('Shopping');
+    });
+
+    it('a PROVEN card payment to a personal name is still shared: the owner question, not a bug', async () => {
+      const library = createCategoryLibrary();
+      const t = mapTrueLayerTxn(tl({ transaction_category: 'PURCHASE', description: 'JOHN SMITH' }));
+      await run(library, [t], { country: 'GB', llm: llmReturning([merchantLabel('JOHN SMITH', 'Shopping')]) });
+      expect(shared(library, 'JOHN SMITH', 'GB')?.category).toBe('Shopping');
+    });
   });
 
   it('the real transferKey of own-account and bank-transfer payments is not shareable', () => {

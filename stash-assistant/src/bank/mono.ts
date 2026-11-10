@@ -111,7 +111,10 @@ export function mapMonoTxn(t: MonoTxn, ownNames: readonly string[] = []): Txn {
   // A row with no id of its own gets one from what it says, so it is the same id on every read and two such rows stay two.
   const own = t.id ?? t._id;
   const id = own ?? createHash('sha256').update(`${t.date}|${t.amount}|${t.type}|${t.narration ?? ''}|${t.balance ?? ''}`).digest('hex').slice(0, 16);
-  return { id: `mono_${id}`, date: toLocalIsoDay(new Date(t.date), COUNTRIES.NG.tz), amount, description, type };
+  // CARD_EVIDENCE_RULE: only a POS/WEB/CARD narration proves a card payment. Any other plain debit is typed 'card' as a fallback, so it
+  // is marked unproven (a person's name can be the whole narration). SAFE DIRECTION: unproven keeps a person-shaped key per user.
+  const cardUnproven = type === 'card' && !card;
+  return { id: `mono_${id}`, date: toLocalIsoDay(new Date(t.date), COUNTRIES.NG.tz), amount, description, type, ...(cardUnproven ? { cardProven: false as const } : {}) };
 }
 
 export function createMono(
