@@ -104,9 +104,12 @@ export function allowedNumbers(snap: Snapshot, goals: Goal[], extra: string[] = 
  */
 export function figureMeanings(snap: Snapshot, goals: Goal[], extra: string[] = []): string[] {
   const out = new Set<string>();
+  // Both forms a reply may use (allowedNumbers lists both): '£493.85 earned' AND '£494 earned', so the rounded figure keeps its meaning too.
   const say = (p: Pence | undefined, word: string) => {
     if (p === undefined || !Number.isFinite(p)) return;
-    out.add(`${formatExact(Math.abs(Math.round(p)))} ${word}`);
+    const abs = Math.abs(Math.round(p));
+    out.add(`${formatExact(abs)} ${word}`);
+    out.add(`${formatMoney(abs)} ${word}`);
   };
   const { plan, day, analysis } = snap;
   // The week's amount and today's amount are "left" only while nothing has been spent against them. Once something has, they are just

@@ -365,6 +365,10 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
     // Each figure goes in with what it IS (task 4.3): the number guard then rejects a reply that says "yes, you can afford the £60 jacket"
     // when the engine says it does not fit, or calls the amount over "left". Both forms of each figure ('£60' and '£60.00'-style exact).
     const fit = remaining > 0 && left >= 0;
+    // STRUCTURAL FAIL-SAFE (task 4.3, fixer round 2): when the engine says it does NOT fit, the model is not asked at all. No list of
+    // words can catch every way a reply takes "no" back ("...but you're sorted", "said nobody", "get it anyway"), and the one unsafe
+    // answer here is a yes, so the rules' own afford reply goes out. A fitting ask still goes to the model and the guard.
+    if (!fit) return say(c, 'reply', template);
     const tagged = (p: Pence, word: string) => [formatMoney(p), formatExact(p)].map((f) => `${f} ${word}`);
     const extra = [
       ...tagged(topic.amount, fit ? 'fits' : "doesn't fit"),

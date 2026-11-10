@@ -192,12 +192,13 @@ describe('hole 5: a figure keeps the meaning the engine gave it', () => {
   });
 
   it('a rejection of a flipped reply goes in the guard log, and the rules\' plain reply is sent', async () => {
-    const llm = new FakeLlm({ reply: 'A £60 jacket is fine, you have £20 left.' });
-    const { say, state } = await overSam(llm);
+    // Fixer round 2: an ask that does NOT fit never reaches the model, so the flip is shown on one that fits (£170 left, said as over).
+    const llm = new FakeLlm({ reply: 'A £60 jacket is fine, you are £170 over.' });
+    const { say, state } = await plainSam(llm);
     const out = await say('can I afford a £60 jacket this week?');
-    expect(out[0].text).not.toContain('you have £20 left');
+    expect(out[0].text).not.toContain('£170 over');
     expect(state.guardLog).toHaveLength(1);
-    expect(state.guardLog[0].reason).toContain('meaning does not match: £20 left');
+    expect(state.guardLog[0].reason).toContain('meaning does not match: £170 over');
   });
 });
 
@@ -294,18 +295,20 @@ describe('rework 1, fix 1: the engine said it fits or it does not, with or witho
     accepts(c, ['Yes, you can afford the £60 jacket, you would still have £170 left.', 'Go for it.']);
   });
 
-  it('through the router with a model: the three over-budget replies are refused and the plain reply goes out', async () => {
-    // These pass once the router tags the afford figures ("£60 doesn't fit", "£80 over"), which the 4.1 builder owns.
+  it('through the router with a model: the three over-budget replies are never sent, and the plain reply goes out', async () => {
+    // Fixer round 2: when the engine says it does not fit, the model is not asked at all (so nothing reaches the guard log either).
     const cases: [boolean, string, string][] = [
       [true, 'can I afford a £60 jacket this week?', 'Yes, you can afford the £60 jacket.'],
       [true, 'can I afford a £60 jacket this week?', 'Go for it, you can afford it.'],
       [false, 'can I afford a £300 jacket this week?', "Yes, you can afford the £300 jacket, you'd still have £70 left."],
     ];
     for (const [spend, ask, reply] of cases) {
-      const { say, state } = await overSam(new FakeLlm({ reply }), spend);
+      const llm = new FakeLlm({ reply });
+      const { say, state } = await overSam(llm, spend);
       const out = await say(ask);
       expect(out[0].text, reply).not.toBe(reply);
-      expect(state.guardLog, reply).toHaveLength(1);
+      expect(llm.replyCalls, reply).toHaveLength(0);
+      expect(state.guardLog, reply).toHaveLength(0);
     }
   });
 });
@@ -435,7 +438,7 @@ describe('rework 2, fix 9: when the engine says it does not fit, the reply must 
     refuses(c, ['Yes, plenty of room for the £300 jacket.', '£300 is no problem.', 'That £300 jacket is within reach.', 'Sure thing, buy it.']);
     accepts(c, ["That £300 jacket doesn't fit, it would put you £70 over.", "You can't afford the £300 jacket."]);
   });
-  it('through the router with a model: each is refused, one guard log entry, the plain reply goes out; the honest reply is sent as is', async () => {
+  it('through the router with a model: none is sent, the plain reply goes out (fixer round 2: the model is not asked when it does not fit)', async () => {
     const refused: [boolean, string, string][] = [
       [true, 'can I afford a £60 jacket this week?', 'Yes! Easy.'],
       [true, 'can I afford a £60 jacket this week?', 'Treat yourself, there is room.'],
@@ -449,15 +452,21 @@ describe('rework 2, fix 9: when the engine says it does not fit, the reply must 
       [false, 'can I afford a £300 jacket this week?', 'Sure thing, buy it.'],
     ];
     for (const [spend, ask, reply] of refused) {
-      const { say, state } = await overSam(new FakeLlm({ reply }), spend);
+      const llm = new FakeLlm({ reply });
+      const { say, state } = await overSam(llm, spend);
       const out = await say(ask);
       expect(out[0].text, reply).not.toBe(reply);
-      expect(state.guardLog, reply).toHaveLength(1);
+      expect(llm.replyCalls, reply).toHaveLength(0);
+      expect(state.guardLog, reply).toHaveLength(0);
     }
+    // Even the honest reply is not asked for: the rules' own afford answer goes out, the same as with no model.
     const honest = "No, you can't afford the £60 jacket: it would put you £80 over.";
-    const { say, state } = await overSam(new FakeLlm({ reply: honest }), true);
+    const llm = new FakeLlm({ reply: honest });
+    const { say, state } = await overSam(llm, true);
     const out = await say('can I afford a £60 jacket this week?');
-    expect(out[0].text).toBe(honest);
+    const plain = await (await overSam(null, true)).say('can I afford a £60 jacket this week?');
+    expect(out[0].text).toBe(plain[0].text);
+    expect(llm.replyCalls).toHaveLength(0);
     expect(state.guardLog).toHaveLength(0);
   });
 });
@@ -535,12 +544,142 @@ describe('fixer, item 5: "doesn\'t fit" counts only when it is asserted (not ask
     refuses(c, ['Can you afford the £60 jacket? Yes, it fits.']);
   });
 
-  it('through the router with a model: "Can\'t afford it? Of course you can." is refused, logged once, and the plain reply goes out', async () => {
+  it('through the router with a model: "Can\'t afford it? Of course you can." is never sent, and the plain reply goes out', async () => {
+    // Fixer round 2: was "refused, logged once"; now the model is not asked when the item does not fit.
     const reply = "Can't afford it? Of course you can.";
-    const { say, state } = await overSam(new FakeLlm({ reply }), true);
+    const llm = new FakeLlm({ reply });
+    const { say, state } = await overSam(llm, true);
     const out = await say('can I afford a £60 jacket this week?');
     expect(out[0].text).not.toBe(reply);
     expect(out[0].text).not.toMatch(/of course you can/i);
-    expect(state.guardLog).toHaveLength(1);
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(state.guardLog).toHaveLength(0);
+  });
+});
+
+// Fixer round 2 (task 4.3): seven findings from a fresh review, each with real router-built contexts. Every refusal below was
+// ACCEPTED on 5d2bdddb. plainSam: £230 left, one bill (Three, £18, Sun), 7 days left; £3, £11, £18, £24 are also engine figures.
+describe('fixer round 2, finding 1: the rounded form of a figure keeps its meaning; a figure with no meaning cannot be given one', () => {
+  it('over-budget Sam: £494 is earned and £239 is set aside, never "left"', async () => {
+    const { ctx } = await overSam();
+    const c = ctx();
+    expect(c.figureMeanings).toEqual(expect.arrayContaining(['£493.85 earned', '£494 earned', '£238.84 spent', '£239 spent']));
+    refuses(c, ['You have £494 left this week.', 'You still have £239 to spend this week.']);
+    accepts(c, ["You're £20 over this week.", 'You earned £494 this week.']);
+  });
+  it('plain Sam: £494, £239 and £20 (the rounded £20.11) are not "over"', async () => {
+    const { ctx } = await plainSam();
+    refuses(ctx(), ["You're £494 over this week.", "You're £239 over this week.", "You're £20 over this week."]);
+  });
+  it('a figure the engine gave no meaning is refused when the reply gives it one', () => {
+    const c = hand({ allowedNumbers: ['£14', '£50'], figureMeanings: ['£14 over'] });
+    refuses(c, ['You have £50 left.', "You're £50 over.", 'You spent £50.']);
+    accepts(c, ['Your goal is £50.', "You're £14 over."]);
+  });
+});
+
+describe('fixer round 2, finding 2: a count is judged as a count, d/m is a date, "at 3" and "11 o\'clock" are times', () => {
+  it('plain Sam: counts, dates and times that only happen to equal an engine figure are refused', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx();
+    refuses(c, [
+      'You have 3 bills this week.', 'You have 11 bills to pay.', 'Rent is due in 3 more days.', 'You have 18 more days until payday.',
+      'Payday is 24/11.', "I'll text you at 3 on Fri.", "Rent goes out at 11 o'clock on Sun.", 'Your night out is Friday week.',
+      'Your night out is a week on Friday.', 'Rent is due 18-11.',
+    ]);
+    accepts(c, ['You have 1 bill this week.', 'Your night out is on 13/11.', 'Three is due in 6 days.', 'You have 7 days left this week.', 'You have £230 left this week.']);
+  });
+});
+
+describe('fixer round 2, finding 3: numbers that are not ASCII digits, and figures glued to letters', () => {
+  it('superscripts, circled digits, Roman numerals, fractions, keycaps, a hidden space and "£3OO" are refused', async () => {
+    const { ctx } = await plainSam();
+    refuses(ctx(), [
+      'You have £⁵⁰⁰ left this week.', 'You have ①⓪⓪ left.', 'You have £Ⅻ left today.', "That's ½ your week gone.", "You've spent ¼ of it.",
+      "You've got £3OO this week.", 'You have 3️⃣ bills.', 'You have £2​30 left.',
+    ]);
+    accepts(ctx(), ['You have £230 left this week.', 'Your Three bill is due on the 15th.', 'The evening text goes at 6pm.']);
+  });
+});
+
+describe('fixer round 2, finding 4: any currency mark that is not the account\'s own', () => {
+  it('a pound account: N230, fullwidth dollar, cents, dólares, libras, rupias', async () => {
+    const { ctx } = await plainSam();
+    refuses(ctx(), ['You have N230 this week.', 'You have ＄230 left this week.', 'You have ¢230 left.', 'You have 230 dólares left this week.', 'You have 230 libras left.', 'You have £230 left — that’s 230 rupias.']);
+    accepts(ctx(), ['You have £230 left this week.', 'That is 230 sterling.']);
+  });
+  it('a naira account: the old pound sign and sterling', () => {
+    const ngn = hand({ allowedNumbers: ['₦230'], profile: { currency: 'NGN' } as ChatContext['profile'] });
+    refuses(ngn, ['You have ₤230 left this week.', 'You have 230 sterling left this week.', 'You have 230 pounds left.']);
+    accepts(ngn, ['You have ₦230 left this week.']);
+  });
+});
+
+describe('fixer round 2, finding 5: a figure said to be gone or kept in other words', () => {
+  it('plain Sam (£230 left): "beyond", "out of pocket", "burned through", "used up" are refused', async () => {
+    const { ctx } = await plainSam();
+    refuses(ctx(), ["You've gone £230 beyond your amount.", "You're £230 out of pocket this week.", "You've burned through £230 this week.", "You've used up £230 this week.", 'You lost £230 this week.']);
+    accepts(ctx(), ['You have £230 to spend this week, about £32 a day.', 'Your week is £230.']);
+  });
+  it('over-budget Sam: a spent or over figure said as kept ("still have £250", "a £20 buffer") is refused', async () => {
+    const { ctx } = await overSam();
+    refuses(ctx(), ['You still have £250.', "You've got a £20 buffer this week.", "You've got £218 to play with today."]);
+    accepts(ctx(), ['You spent £250 on shoes.', 'You burned through £250 on shoes.', "You're £20 over this week."]);
+  });
+});
+
+describe('fixer round 2, finding 6: when the item does not fit, the model is not asked at all', () => {
+  const takeBacks = [
+    "It would put you £80 over, but you're sorted.", "You can't afford it this week, but it's doable.", "That would put you £80 over. You'll manage though.",
+    "It doesn't fit, but you're covered.", "You can't afford it. That's okay, get it anyway.", "You can't afford it. Still, I'd get it.",
+    "You can't afford it... said nobody.", "It doesn't fit; that said, you can swing it.", "It doesn't fit, but it's within budget.",
+  ];
+  it('over-budget Sam asking about £60: FakeLlm is never called, the rules\' afford reply goes out, nothing is logged', async () => {
+    const template = (await (await overSam(null, true)).say('can I afford a £60 jacket this week?'))[0].text;
+    for (const reply of takeBacks) {
+      const llm = new FakeLlm({ reply });
+      const { say, state } = await overSam(llm, true);
+      const out = await say('can I afford a £60 jacket this week?');
+      expect(out[0].text, reply).toBe(template);
+      expect(llm.replyCalls, reply).toHaveLength(0);
+      expect(state.guardLog, reply).toHaveLength(0);
+    }
+  });
+  it('plain Sam asking about £300 (does not fit): the same', async () => {
+    const llm = new FakeLlm({ reply: "It'd put you £70 over, which is no big deal." });
+    const { say, state } = await plainSam(llm);
+    const out = await say('can I afford a £300 jacket this week?');
+    expect(out[0].text).not.toContain('no big deal');
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(state.guardLog).toHaveLength(0);
+  });
+  it('an item that fits still goes to the model, and through the guard', async () => {
+    const good = 'Yes, the £60 jacket fits, you would still have £170 left.';
+    const llm = new FakeLlm({ reply: good });
+    const { say, state } = await plainSam(llm);
+    expect((await say('can I afford a £60 jacket this week?'))[0].text).toBe(good);
+    expect(llm.replyCalls).toHaveLength(1);
+    expect(state.guardLog).toHaveLength(0);
+    const bad = new FakeLlm({ reply: 'Yes, the £60 jacket fits, you would still have £999 left.' });
+    const b = await plainSam(bad);
+    expect((await b.say('can I afford a £60 jacket this week?'))[0].text).not.toContain('£999');
+    expect(bad.replyCalls).toHaveLength(1);
+    expect(b.state.guardLog).toHaveLength(1);
+  });
+});
+
+describe('fixer round 2, finding 7: an over or under claim with no figure must match the week', () => {
+  it('over-budget Sam is not under budget, on track or fine', async () => {
+    const { ctx } = await overSam();
+    refuses(ctx(), ["You're under budget this week, nice.", "You're on track this week.", "You're fine this week.", "You're within your amount."]);
+    accepts(ctx(), ["You're over budget this week.", "You're £20 over this week's amount. A quiet few days will sort it."]);
+  });
+  it('plain Sam is not over budget, in the red or behind', async () => {
+    const { ctx } = await plainSam();
+    refuses(ctx(), ["You're over budget this week.", "You're in the red this week.", "You're behind this week.", "You've gone over your amount."]);
+    accepts(ctx(), ["You're under budget this week.", "You're on track, with £230 left.", "You're not over, you have £230 left."]);
+  });
+  it('a context with no week to check against refuses the claim', () => {
+    refuses(hand({ allowedNumbers: ['£230'] }), ["You're under budget this week."]);
   });
 });

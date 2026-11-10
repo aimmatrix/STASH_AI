@@ -8,7 +8,7 @@
 import type { ChatContext, CurrencyCode } from '../types';
 import { checkMessage } from '../copy/format';
 import { addDays, diffDays, weekdayOf } from '../clock';
-import { currentCurrency, moneyMentions } from '../money';
+import { CURRENCY_SYMBOL, currentCurrency, moneyMentions } from '../money';
 import { SLOTS } from '../scheduler/slots';
 
 export const MAX_REPLY_CHARS = 600;
@@ -82,7 +82,7 @@ export interface NumberToken {
 }
 
 /** A date as the reply or the context wrote it: any of weekday, day of month, month and year, whichever were written. */
-export interface DateFact { wd?: number; day?: number; month?: number; year?: number; next?: boolean; /** 'today', 'tonight', 'tomorrow', 'yesterday': a day said as a word, resolved against the context's own today. */ rel?: 'today' | 'tomorrow' | 'yesterday'; text: string }
+export interface DateFact { wd?: number; day?: number; month?: number; year?: number; next?: boolean; /** 'Friday week', 'a week on Friday': the weekday a week later. */ plusWeek?: boolean; /** 'today', 'tonight', 'tomorrow', 'yesterday': a day said as a word, resolved against the context's own today. */ rel?: 'today' | 'tomorrow' | 'yesterday'; text: string }
 /** A time of day: the minutes after midnight it can mean ('8:30' could be 08:30 or 20:30; '8:30pm' is one). */
 interface TimeFact { text: string; minutes: number[] }
 
@@ -125,6 +125,29 @@ function scanAll(text: string): Scanned {
     if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31) continue;
     dates.push({ wd: weekdayOf(full), day: +d, month: +mo, year: +y, text: full });
     blank(m.index!, full.length);
+  }
+
+  // 1b. '24/11', '13-11', '24/11/26': a day and a month. FAIL-SAFE: two numbers joined by / or - that cannot be a day and a month
+  // ('50/50', '12-15') are unclear and refused, never read as two figures.
+  for (const m of [...w.matchAll(/(?<![\d/.,£₦-])(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?(?![\d/-])/g)]) {
+    const d = +m[1]; const mo = +m[2];
+    if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) dates.push({ day: d, month: mo, ...(m[3] ? { year: m[3].length === 2 ? 2000 + +m[3] : +m[3] } : {}), text: m[0] });
+    else ambiguous.push(m[0]);
+    blank(m.index!, m[0].length);
+  }
+
+  // 1c. Times said without am/pm or a colon: "at 3", "11 o'clock". They could be either half of the day.
+  const bothHalves = (h: number) => (h === 12 ? [720, 0] : h === 0 ? [0] : h < 12 ? [h * 60, h * 60 + 720] : [h * 60]);
+  for (const m of [...w.matchAll(/(?<![\d.,])\b(\d{1,2})\s*o['’]?\s*clock\b/gi)]) {
+    if (+m[1] > 12) { ambiguous.push(m[0]); blank(m.index!, m[0].length); continue; }
+    times.push({ text: m[0], minutes: bothHalves(+m[1]) });
+    blank(m.index!, m[0].length);
+  }
+  for (const m of [...w.matchAll(/\bat\s+(\d{1,2})(?![\d:.,]|\s*(?:%|percent|p\b|pence|pounds?|quid|naira|kobo|k\b|m\b|am\b|pm\b|a\s+(?:day|week|month)|per\b|each\b|days?\b|weeks?\b|months?\b|years?\b|bills?\b|goals?\b|payments?\b))/gi)]) {
+    const h = +m[1];
+    if (h > 23) continue;
+    times.push({ text: m[0], minutes: bothHalves(h) });
+    blank(m.index!, m[0].length);
   }
 
   // 2. '£12:50' (and '£12;50'): a pound sign with a colon is the amount £12.50, never a time and never nothing.
@@ -204,6 +227,13 @@ function scanAll(text: string): Scanned {
     (m) => (dayOk(+m[2]) ? { day: +m[2], month: MONTH_NUM[m[1].slice(0, 3).toLowerCase()], ...(m[3] ? { year: +m[3] } : {}) } : null));
   dateMatch(new RegExp(`\\b(${MONTH_WORDS})\\b\\.?,?\\s+(20\\d{2})\\b`, 'gi'),
     (m) => ({ month: MONTH_NUM[m[1].slice(0, 3).toLowerCase()], year: +m[2] }));
+  // 'Friday week', 'a week on Friday', 'week Friday': a weekday a week later, a different day from the 'Friday' the engine gave.
+  for (const re of [new RegExp(`\\b(?:a\\s+)?week\\s+(?:on\\s+)?(${WEEKDAY})s?\\b`, 'gi'), new RegExp(`\\b(${WEEKDAY})s?\\s+week\\b(?!['’]s|end)`, 'gi')]) {
+    for (const m of [...w.matchAll(re)]) {
+      dates.push({ wd: WEEKDAY_NUM[m[1].slice(0, 3).toLowerCase()], plusWeek: true, text: m[0] });
+      blank(m.index!, m[0].length);
+    }
+  }
   for (const m of [...w.matchAll(new RegExp(`(?:\\b([Nn]ext)\\s+)?\\b(${WEEKDAY})s?\\b`, 'g'))]) {
     dates.push({ wd: WEEKDAY_NUM[m[2].slice(0, 3).toLowerCase()], ...(m[1] ? { next: true } : {}), text: m[0] });
     blank(m.index!, m[0].length);
@@ -245,8 +275,12 @@ function scanAll(text: string): Scanned {
 // Spelled-out amounts the guard can't check against the engine's figures.
 const SPELLED_NUMBER = /\b(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|grand|dozens?|zero|nought|nil)\b/i;
 const SPELLED_MONEY = /\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple of)\s+(?:pounds?|quid|pence|naira|kobo|fivers?|tenners?)\b|\b(?:a )?(?:fiver|tenner|score)\b/i;
-// Digits outside ASCII (e.g. Arabic-Indic '٣٠٠') can't be checked: refuse them.
-const OTHER_DIGITS = /(?![0-9])\p{Nd}/u;
+// Any number character that is not an ASCII digit ('٣٠٠', '⁵⁰⁰', '①', 'Ⅻ', '½') can't be checked: refuse it. A keycap ('3️⃣') or an
+// invisible character next to a digit ('£2\u200B30') hides a figure: refuse it too.
+const OTHER_DIGITS = /(?![0-9])\p{N}|\d[\uFE0F\u20E3\p{Cf}]|\p{Cf}\d/u;
+// FAIL-SAFE: a figure glued to letters ('£3OO', 'N230', '5mins') is not read as anything: refused, bar the suffixes the scanner reads.
+const GLUED_AFTER_OK = /^(?:k|m|bn|p|am|pm|st|nd|rd|th|s)$/i;
+const GLUED_BEFORE_OK = /^(?:gbp|ngn)$/i;
 // '1 000' style grouping hides a figure in two small counts.
 const SPACED_GROUP = /\d[   ]\d{3}\b/;
 
@@ -280,13 +314,24 @@ function sameFigure(a: number, b: number): boolean {
 }
 
 const nextWord = (text: string, from: number): string => /^\s*([a-z']+)/i.exec(text.slice(from))?.[1] ?? '';
+/** A word between a number and its count noun ('3 more days', '2 other bills'): the number is still a count of that noun. */
+const COUNT_MODIFIER = /^(?:more|extra|other|further|remaining|upcoming|separate|different|whole|full)$/i;
+/** The count noun a bare number names ('3 bills', '3 more days'), or '' when it names none. */
+function countNounAfter(text: string, from: number): string {
+  const m = /^\s*([a-z']+)(?:\s+([a-z']+))?/i.exec(text.slice(from));
+  if (!m) return '';
+  if (COUNT_NOUN.test(m[1])) return m[1];
+  return COUNT_MODIFIER.test(m[1]) && m[2] && COUNT_NOUN.test(m[2]) ? m[2] : '';
+}
 
 // ---------------------------------------------------------------------------
 // Meaning: what a figure IS, as the engine said it ("£14 left" or "£14 over"). Task 4.3.
 // ---------------------------------------------------------------------------
 
 /** What a reply can say a figure is. fits / nofit are the can-afford and can't-afford claims. */
-export type Pole = 'left' | 'over' | 'spent' | 'saved' | 'fits' | 'nofit' | 'amount' | 'unsure';
+export type Pole = 'left' | 'over' | 'spent' | 'saved' | 'fits' | 'nofit' | 'amount' | 'unsure' | 'kept' | 'gone';
+// 'kept' and 'gone' are only ever READ from a reply, never declared by the engine: 'kept' is a figure said to be still there in other
+// words ('still have £20', 'a £20 buffer', '£20 to play with'), 'gone' one said to be used up in other words ('burned through £230').
 // 'amount' is only ever DECLARED by the engine ('£32 amount': a figure that is neither left nor over, such as today's amount once something
 // is spent). A reply never says it, so any 'left', 'over' or the like on such a figure is refused while a bare '£32 a day' passes.
 /** What each pole is compatible with when the engine supplied the other one ('£14 left' also lets 'you can afford it' through). */
@@ -295,7 +340,14 @@ const IMPLIES: Partial<Record<Pole, Pole>> = { left: 'fits', over: 'nofit' };
 // 'over' is a flip only when it describes the figure ('£14 over', 'over by £14'), not when it spreads it ('£32 a day over the week', 'over 7 days').
 // FAIL-SAFE: '£230 over this week' / 'over the week' could mean either, so it counts as 'over' (and is refused unless the engine said over).
 const OVER_SPREADS = /^\s*(?:the\s+(?:next|rest|coming|whole|course|last)|next|\d|a\s+(?:day|week|month)|those|these|them|it\b|all\b|and\b)/i;
-const OVER_WORDS = new Set(['over', 'above', 'past', 'short', 'behind', 'in the red', 'more than', 'on top']);
+const OVER_WORDS = new Set(['over', 'above', 'past', 'beyond', 'short', 'behind', 'in the red', 'more than', 'on top']);
+// Fixer round 2. A figure said to be still there in other words: just before it ('still have £20', "you've got £20") or just after it
+// ('£20 to play with', 'a £20 buffer', '£20 up on the week').
+const KEPT_BEFORE = /\b(?:have|has|got|keep|kept|holding)\s+(?:still\s+)?(?:got\s+)?(?:about\s+|around\s+|roughly\s+|just\s+|only\s+|nearly\s+|almost\s+|another\s+|an extra\s+)?$/;
+const KEPT_AFTER = /^\s*(?:still\s+)?(?:to play with|to go|to use|to splash|spare|free|available|in hand|in the bank|in your pocket|to the good|in the black|up\b|of room|room|of wiggle room|wiggle room|buffer|cushion|of headroom|headroom|in reserve|banked)/;
+// A figure said to be used up in other words, anywhere in its clause ('burned through £230', '£230 out of pocket', '£230 down the drain').
+// Read against figures that are left, saved or fit, so it may be broad: FAIL-SAFE, it only ever refuses.
+const GONE_WORDS = /\b(?:burn\w*|burnt|blew|blown|blow\w*|us(?:ed|e|ing)\s+up|(?:gone|went|go|run|ran|got|get|chew\w*|tore|torn|rip\w*|power\w*)\s+through|splurg\w*|wast\w*|lost|los(?:e|ing)|drain\w*|ate|eaten|exceed\w*|bust\w*|beyond|deficit|debt|owe[ds]?|owing|minus|negative|overdr\w*|overshot|overshoot\w*|out of pocket|in the hole|down by)\b/;
 // FAIL-SAFE (task 4.3, rework 2): a meaning word next to a figure in a clause that also holds a negation ("You aren't £20 over", "You're
 // nowhere near £20 over", "It wouldn't put you £80 over") is not read as 'over' or as 'left': it is UNSURE, and an unsure figure is refused.
 const NEGATION = /\b(?:not|never|no|nowhere|hardly|barely|scarcely|without|nothing|none|neither|nor)\b|n['’]t\b/i;
@@ -351,7 +403,7 @@ function polesAround(text: string, t: NumberToken, from: number, to: number): Po
   const beforeSeg = norm(text.slice(from, t.index));
   const before = beforeSeg.split(/[.!?;,:\n]|—/).pop() ?? '';
 
-  const first = /^\s*(?:(?:still|now|just|already|also|only)\s+)?(over|above|past|short|behind|under|ahead|below|in the red|more than|on top)\b(.*)$/.exec(after);
+  const first = /^\s*(?:(?:still|now|just|already|also|only)\s+)?(over|above|past|beyond|short|behind|under|ahead|below|in the red|more than|on top)\b(.*)$/.exec(after);
   if (first) {
     const word = first[1];
     if (['over', 'above'].includes(word) && OVER_SPREADS.test(first[2])) { /* spreads the figure: says nothing */ }
@@ -367,8 +419,11 @@ function polesAround(text: string, t: NumberToken, from: number, to: number): Po
 
   const by = /\b(over|short|behind|under|ahead(?:\s+of\s+[a-z' ]{1,20}?)?)\s+by\s+(?:about\s+|around\s+|roughly\s+|just\s+|only\s+|nearly\s+|almost\s+)?$/.exec(before);
   if (by) found.add(/^(?:over|short|behind)/.test(by[1]) ? 'over' : 'left');
-  const did = /\b(spent|saved|earned|received)\s+(?:a total of\s+|about\s+|around\s+|roughly\s+|just\s+|only\s+|another\s+|an extra\s+|nearly\s+|almost\s+|over\s+|up to\s+)?$/.exec(before);
-  if (did) found.add(did[1] === 'spent' ? 'spent' : 'saved');
+  const did = /\b(spent|saved|earned|received|burn(?:ed|t)\s+through|(?:blew|blown|gone|went|ran|run|got)\s+through|used\s+up|used|lost|wasted|splurged|blew|blown|paid(?:\s+out)?|forked\s+out|shelled\s+out)\s+(?:a total of\s+|about\s+|around\s+|roughly\s+|just\s+|only\s+|another\s+|an extra\s+|nearly\s+|almost\s+|over\s+|up to\s+)?$/.exec(before);
+  if (did) found.add(['saved', 'earned', 'received'].includes(did[1]) ? 'saved' : 'spent');
+  if (/^\s*(?:\w+\s+){0,2}?out of pocket\b/.test(after)) found.add('spent');
+  if (KEPT_BEFORE.test(before) || KEPT_AFTER.test(after)) found.add('kept');
+  if (GONE_WORDS.test(before) || GONE_WORDS.test(after)) found.add('gone');
   const afford = /\b(?:(can'?t|cannot|can not|couldn'?t|won'?t be able to|unable to|not)\s+)?afford(?:\s+(?:a|an|the|that|this|it|to spend|another))?\s*$/.exec(before);
   if (afford) found.add(afford[1] ? 'nofit' : 'fits');
   // A room or flow meaning (left, over, spent, saved) in a clause with a negation is unsure. The can-afford claims carry their own negation.
@@ -408,6 +463,10 @@ interface Allowed {
   currencies: Set<CurrencyCode>;
   /** Today in the context (when it has one): the day 'today', 'tonight' and 'tomorrow' are read against. */
   today?: string;
+  /** Whether the context tags its figures with meanings (every router-built one does): then an untagged figure has no meaning to give. */
+  tagged: boolean;
+  /** The context's own texts (dates, the thread, a waiting question), lower case: a date word ('weekend') must appear in one. */
+  dateTexts: string[];
 }
 
 const key = (v: number) => v.toFixed(2);
@@ -431,7 +490,7 @@ function engineCounts(ctx: ChatContext): Record<CountKind, number[]> {
 function allowedFrom(ctx: ChatContext): Allowed {
   const mine = ctx.profile?.currency;
   const counted = engineCounts(ctx);
-  const a: Allowed = { money: [], percents: [], counts: Object.fromEntries(COUNT_KINDS.map((k) => [k, new Set(counted[k])])) as Record<CountKind, Set<number>>, dates: [], minutes: new Set(), names: new Set(), meanings: new Map(), fit: { fits: false, nofit: false }, currencies: new Set(), ...(ctx.day?.date ? { today: ctx.day.date } : {}) };
+  const a: Allowed = { money: [], percents: [], counts: Object.fromEntries(COUNT_KINDS.map((k) => [k, new Set(counted[k])])) as Record<CountKind, Set<number>>, dates: [], minutes: new Set(), names: new Set(), meanings: new Map(), fit: { fits: false, nofit: false }, currencies: new Set(), ...(ctx.day?.date ? { today: ctx.day.date } : {}), tagged: (ctx.figureMeanings ?? []).length > 0, dateTexts: [] };
   for (const entry of ctx.allowedNumbers ?? []) {
     for (const n of extractNumbers(entry)) {
       if (n.percent) a.percents.push(n.value);
@@ -466,6 +525,7 @@ function allowedFrom(ctx: ChatContext): Allowed {
     ...(ctx.pendingQuestion ? [ctx.pendingQuestion.prompt, ...(ctx.pendingQuestion.options ?? []).map((o) => o.label)] : []),
   ];
   if (ctx.day?.date) texts.push(ctx.day.date); // today itself is always a day the context gave
+  a.dateTexts = texts.map((t) => String(t ?? '').toLowerCase());
   for (const text of texts) {
     const s = scanAll(String(text ?? ''));
     a.dates.push(...s.dates);
@@ -479,6 +539,7 @@ function allowedFrom(ctx: ChatContext): Allowed {
 function dateAllowed(r: DateFact, allowed: DateFact[]): boolean {
   // 'next Friday' is a different day from the 'Friday' the engine gave: only allowed when it was said that way in the context.
   if (r.next) return allowed.some((a) => a.next && a.wd === r.wd);
+  if (r.plusWeek) return allowed.some((a) => a.plusWeek && a.wd === r.wd);
   return allowed.some((a) =>
     (r.wd === undefined || a.wd === r.wd)
     && (r.day === undefined || a.day === r.day)
@@ -486,10 +547,20 @@ function dateAllowed(r: DateFact, allowed: DateFact[]): boolean {
     && (r.year === undefined || a.year === undefined || a.year === r.year));
 }
 
-const POLE_WORD: Record<Pole, string> = { left: 'left', over: 'over', spent: 'spent', saved: 'saved', fits: 'fits', nofit: 'does not fit', amount: 'amount', unsure: 'unclear' };
+const POLE_WORD: Record<Pole, string> = { left: 'left', over: 'over', spent: 'spent', saved: 'saved', fits: 'fits', nofit: 'does not fit', amount: 'amount', unsure: 'unclear', kept: 'kept', gone: 'gone' };
 
 // A currency sign or word that is not £ or ₦ ('$230', '230 dollars', 'USD 230', '€32 a day').
-const FOREIGN_CURRENCY = /[$€¥₹₩₽₺₱฿₫₴₪]|\b(?:usd|eur|cad|aud|inr|jpy|zar|ghs|kes)\s*\d|\d\s*(?:k\s*)?(?:dollars?|bucks?|euros?|cents?|usd|eur|cad|aud|inr|jpy|rupees?|yen|rand|zar|cedis?|ghs|kes|shillings?|pesos?|francs?)\b/i;
+// Over and under, said without a figure (fixer round 2). A figure next to them ('over by £20', "you're over £20") is read by the meaning
+// check instead, so these stop short of a figure.
+const CLAIM_SCOPE = `(?:your\\s+|the\\s+|this\\s+|this\\s+week'?s\\s+|the\\s+week'?s\\s+|today'?s\\s+)?(?:weekly\\s+|daily\\s+|week'?s\\s+)?`;
+const OVER_CLAIM = new RegExp(`\\b(?:over|above|past|beyond|exceeded|blown|bust(?:ed)?)\\s+${CLAIM_SCOPE}(?:budget|amount|limit|plan|allowance)\\b|\\bin the red\\b|\\boverspen[dt]\\w*|\\b(?:you|we)(?:'re|\\s+are|'ve|\\s+have)\\s+(?:still\\s+|now\\s+|already\\s+|a bit\\s+|a little\\s+|slightly\\s+|gone\\s+|went\\s+)?(?:behind|over)\\b(?!\\s*(?:by\\s+)?(?:about\\s+|around\\s+)?[£₦\\d])(?:\\s+today)?`, 'gi');
+const UNDER_CLAIM = new RegExp(`\\b(?:under|within|below|inside)\\s+${CLAIM_SCOPE}(?:budget|amount|limit|plan|allowance)\\b(?:\\s+today)?|\\bon\\s+(?:the\\s+right\\s+)?track\\b(?:\\s+today)?|\\bin the black\\b|\\b(?:you|we)(?:'re|\\s+are)\\s+(?:still\\s+|now\\s+)?(?:ahead|fine|good|ok|okay|sorted|covered|doing (?:well|great|fine|ok))\\b(?:\\s+today)?`, 'gi');
+
+const DATE_WORDS = /\b(?:week-?end|end of (?:the |this |next )?(?:month|week)|month[- ]end|christmas(?: day| eve)?|boxing day|new year(?:'s|’s)?(?: day| eve)?|easter|bank holiday|half[- ]term|payday|pay day)\b/gi;
+
+const FOREIGN_CURRENCY = /[$€¥₹₩₽₺₱฿₫₴₪]|\b(?:usd|eur|cad|aud|inr|jpy|zar|ghs|kes)\s*\d|\d\s*(?:k\s*)?(?:dollars?|bucks?|euros?|cents?|usd|eur|cad|aud|inr|jpy|rupees?|yen|rand|zar|cedis?|ghs|kes|shillings?|pesos?|francs?|d[oó]lar(?:es)?|libras?|rupias?|reais|reales|yuan|rmb|liras?|dirhams?|riyals?|rials?|won|baht|ringgit|zlot(?:y|ys|e)|kron(?:a|e|er|or)|forints?|centavos?|c[eé]ntimos?|eurocents?)(?![\p{L}])/iu;
+// The words for the two account currencies: a word for the one this account does not use ('230 sterling' on a naira account) is refused.
+const CURRENCY_WORDS: Record<CurrencyCode, RegExp> = { GBP: /\b(?:sterling|stg|quid|pounds?|pence|gbp)\b/i, NGN: /\b(?:naira|kobo|ngn)\b/i };
 
 // Things that say it does not fit without the words afford or fit; a negation before them ('not too much') turns them round into a 'fits'.
 const DOES_NOT_FIT_PHRASE = /\b(?:too much|too expensive|too pricey|out of reach|more than you have)\b/gi;
@@ -542,6 +613,8 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   if (sentences > MAX_REPLY_SENTENCES) return { ok: false, reason: `too many sentences: ${sentences} > ${MAX_REPLY_SENTENCES}` };
   if (SPELLED_NUMBER.test(text) || SPELLED_MONEY.test(text)) return { ok: false, reason: 'spelled-out number' };
   if (OTHER_DIGITS.test(text)) return { ok: false, reason: 'digits the guard cannot read' };
+  for (const m of text.matchAll(/\d([\p{L}]+)/gu)) if (!GLUED_AFTER_OK.test(m[1])) return { ok: false, reason: `figure glued to letters: ${m[0]}` };
+  for (const m of text.matchAll(/([\p{L}]+)\d/gu)) if (!GLUED_BEFORE_OK.test(m[1])) return { ok: false, reason: `figure glued to letters: ${m[0]}` };
   if (SPACED_GROUP.test(text)) return { ok: false, reason: 'space-grouped number' };
 
   const allowed = allowedFrom(ctx);
@@ -571,6 +644,7 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   const foreign = FOREIGN_CURRENCY.exec(text);
   if (foreign) return { ok: false, reason: `wrong currency: ${foreign[0].trim()}` };
 
+  const counts = new Set<NumberToken>();
   for (const t of tokens) {
     let ok: boolean;
     if (t.percent) ok = allowed.percents.some((x) => sameFigure(x, t.value));
@@ -580,14 +654,22 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
       if (!ok && t.currency && anyMoney(t.value)) return { ok: false, reason: `wrong currency: ${t.text}` };
     } else if (t.unit) ok = allowed.counts[t.unit].has(t.value);
     else {
-      // A bare whole number is allowed when it is an engine figure written without its sign ('230'), or a count the engine
-      // supplied named as a count ('3 days', '2 bills'), or '1' with a word that cannot be money ('1 question'). Never by size.
-      const noun = nextWord(text, t.end);
-      ok = anyMoney(t.value)
-        || (COUNT_NOUN.test(noun) && allowed.counts[countKind(noun)].has(t.value))
-        || (t.value === 1 && BENIGN_NOUN.test(noun));
+      // A bare whole number named as a count ('3 bills', '3 more days') is a count and only a count: it must be one the engine supplied,
+      // even when the same number is also an engine figure (£3). Otherwise it is allowed when it is an engine figure written without its
+      // sign ('230'), or '1' with a word that cannot be money ('1 question'). Never by size.
+      const countNoun = countNounAfter(text, t.end);
+      if (countNoun) { counts.add(t); ok = allowed.counts[countKind(countNoun)].has(t.value); }
+      else ok = anyMoney(t.value) || (t.value === 1 && BENIGN_NOUN.test(nextWord(text, t.end)));
     }
     if (!ok) return { ok: false, reason: `number not in context: ${t.text}` };
+  }
+  // FAIL-SAFE: any currency mark ('₤', '＄', '¢', '₦' on a pound account) other than the account's own sign is refused, and so is a
+  // word for the currency the account does not use ('230 sterling' on a naira account). After the figures, so their reasons come first.
+  const ownSigns = new Set([...allowed.currencies].map((c) => CURRENCY_SYMBOL[c]));
+  for (const m of text.matchAll(/\p{Sc}/gu)) if (!ownSigns.has(m[0])) return { ok: false, reason: `wrong currency: ${m[0]}` };
+  for (const code of Object.keys(CURRENCY_WORDS) as CurrencyCode[]) {
+    const w = CURRENCY_WORDS[code].exec(text);
+    if (w && !allowed.currencies.has(code)) return { ok: false, reason: `wrong currency: ${w[0]}` };
   }
 
   // Dates, days of the week and times of day: each must be one the engine, the conversation or a waiting question gave.
@@ -604,20 +686,37 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   for (const t of times) {
     if (!t.minutes.some((x) => allowed.minutes.has(x))) return { ok: false, reason: `time not in context: ${t.text}` };
   }
+  // Days said as words with no number ('this weekend', 'the end of the month', 'Christmas Day'): only when the context said them too.
+  for (const m of text.matchAll(DATE_WORDS)) {
+    if (!allowed.dateTexts.some((t) => t.includes(m[0].toLowerCase()))) return { ok: false, reason: `date not in context: ${m[0]}` };
+  }
 
   // The meaning checks read "can’t" as "can't" (a curly apostrophe, one character for one, so every index still lines up).
   const plain = text.replace(/[‘’]/g, "'");
   // Meaning: a figure the engine gave a meaning keeps it ('£14 over' is not '£14 left', 'saved' is not 'spent').
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
-    if (t.percent || t.unit) continue;
+    if (t.percent || t.unit || counts.has(t)) continue;
     const given = allowed.meanings.get(key(t.value));
-    if (!given || given.size === 0) continue;
     const from = i > 0 ? tokens[i - 1].end : 0;
     const to = i + 1 < tokens.length ? tokens[i + 1].index : text.length;
+    if (!given || given.size === 0) {
+      // FAIL-SAFE (fixer round 2): in a context that tags its figures (every router-built one), a figure the engine gave NO meaning
+      // (a goal's target, the buffer) may be repeated but not called left, over, spent, saved, kept or gone.
+      if (allowed.tagged) {
+        const said = polesAround(plain, t, from, to);
+        if (said.length > 0) return { ok: false, reason: `meaning not given: ${t.text} ${POLE_WORD[said[0]]}` };
+      }
+      continue;
+    }
     const poles = polesAround(plain, t, from, to);
+    // 'kept' (still have it, a buffer, to play with) fits only a figure that is left, saved or fits; 'gone' (burned, used up, lost,
+    // beyond) only one that is spent, over or does not fit. FAIL-SAFE: either one next to any other figure is refused.
+    if (poles.includes('kept') && !['left', 'saved', 'fits'].some((g) => given.has(g as Pole))) return { ok: false, reason: `meaning does not match: ${t.text} kept` };
+    if (poles.includes('gone') && !['spent', 'over', 'nofit'].some((g) => given.has(g as Pole))) return { ok: false, reason: `meaning does not match: ${t.text} gone` };
     if (poles.includes('unsure')) return { ok: false, reason: `meaning unclear (negated, asked or hedged): ${t.text}` };
     for (const p of poles) {
+      if (p === 'kept' || p === 'gone') continue;
       if (!given.has(p)) return { ok: false, reason: `meaning does not match: ${t.text} ${POLE_WORD[p]}` };
     }
     // FAIL-SAFE: a figure the engine says is OVER must be said to be over ('£20 over', 'over by £20', '£20 past your amount'); '£20 left
@@ -644,6 +743,20 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
       if (!said.neg && !statesOver) return { ok: false, reason: 'meaning not stated: the engine says it does not fit, the reply does not say so' };
     }
     if (allowed.fit.fits && said.negAnywhere) return { ok: false, reason: 'meaning does not match: says it cannot be afforded, the engine says it fits' };
+  }
+
+  // An over or under claim with no figure ('You're over budget', "You're on track") must match the engine: the week's room, or today's
+  // when the claim says today. FAIL-SAFE: with no week to check against, or a claim that is negated, asked or hedged, it is refused.
+  for (const [re, saysOver] of [[OVER_CLAIM, true], [UNDER_CLAIM, false]] as const) {
+    for (const m of plain.matchAll(re)) {
+      const day = ctx.day;
+      const today = /\btoday\b/i.test(m[0]);
+      const over = !day ? undefined : today ? (Number.isFinite(day.spentToday) && Number.isFinite(day.allowanceToday) ? day.spentToday > day.allowanceToday : undefined)
+        : Number.isFinite(day.remainingWeek) ? day.remainingWeek < 0 : undefined;
+      const negated = NEGATION.test((plain.slice(Math.max(0, m.index! - 20), m.index!).split(/[.!?;,:\n]|—/).pop() ?? ''));
+      if (over === undefined || negated || !assertedAt(plain, m.index!, m.index! + m[0].length)) return { ok: false, reason: `meaning unclear: ${m[0].trim()}` };
+      if (over !== saysOver) return { ok: false, reason: `meaning does not match: says ${saysOver ? 'over' : 'under'}, the engine says ${over ? 'over' : 'not over'}` };
+    }
   }
 
   // Belt and braces: any digit nothing above accounted for is refused.
