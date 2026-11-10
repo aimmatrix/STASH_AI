@@ -222,7 +222,8 @@ export function readSource(ref, file) {
 }
 
 const BUILDER_FILE = 'supabase/functions/_shared/atlasPrompt.ts';
-const SNAPSHOT_PATHS = ['supabase/functions/_shared', 'supabase/functions/gemini-proxy', 'lib/voiceTurnLogic.ts', 'lib/gemini_v2.ts'];
+// constants/i18n: _shared/localizedCopy.ts and friends import it (since Oct 2026).
+const SNAPSHOT_PATHS = ['supabase/functions/_shared', 'supabase/functions/gemini-proxy', 'lib/voiceTurnLogic.ts', 'lib/gemini_v2.ts', 'constants/i18n'];
 
 /**
  * The commit whose builder grades `ref`. A ref from before the pure builder

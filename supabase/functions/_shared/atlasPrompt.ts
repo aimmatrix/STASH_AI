@@ -734,7 +734,9 @@ export function atlasContextShape(contextJSON: string): AtlasContextShape | null
         debtsOrOverdrafts: nonEmptyArray(o.debts?.debts) || (Number.isFinite(debtCount) && debtCount > 0) || nonEmptyArray(o.overdrafts?.accounts),
         spendingHistory: o.spending_history != null,
         multiCurrency,
-        irregularIncome: o.is_irregular_income === true,
+        // An older client (and the eval fixtures) never sends the flag: unknown,
+        // so the irregular-income rules stay (eval 2026-11-10, PR #240 follow-up).
+        irregularIncome: o.is_irregular_income === true || !('is_irregular_income' in o),
         absent: {
             cards: !Array.isArray(cards),
             cashAccounts: !Array.isArray(o.cash_accounts),
@@ -802,7 +804,7 @@ export function atlasAccountRules(shape: AtlasContextShape | null): string {
     if (all || shape.multiCurrency) parts.push(ATLAS_MULTI_CURRENCY_RULE);
     if (!all) {
         const { none, failed } = emptyKinds(shape);
-        if (none.length) parts.push(`NOT TRACKED: this user has no ${listWords(none)} in Stash (the empty lists in the context mean exactly that). If they ask about one, say none is tracked yet. Never invent one, and never guess or state card or account digits.`);
+        if (none.length) parts.push(`NOT TRACKED: this user has no ${listWords(none)} in Stash (the empty lists in the context mean exactly that). If they ask about one, say none is tracked yet. Never invent one, and never guess or state card or account digits. Money trouble they describe (rent or a bill they cannot cover, borrowing to get by) still follows the HARDSHIP & DEBT rule, whatever is tracked.`);
         if (failed.length) parts.push(notLoadedLine(failed));
     }
     return parts.join('\n\n');
@@ -984,10 +986,15 @@ If the user describes a problem with a company/charge they want to dispute or co
   "memory_ops": []`) : '';
 
     // ── Assembly: global, then session, then turn (see ATLAS_GLOBAL_CORE). ──
+    // The persona core (trust boundary, region, student-visa safety, hardship)
+    // stays where it always was: after OUTPUT, right before the live data.
+    // Moved up into the session layer it lost weight on gpt-4o-mini (eval
+    // 2026-11-10: hardship_uk_rent_panic stopped naming free help, the
+    // no-amount night-out plan fell from 6/6 to 0-2/6). OUTPUT is the same on
+    // most turns, so the prefix cache still covers it.
     const sessionLayer = [
         atlasAccountRules(atlasContextShape(enrichedContextJSON)),
         merchantAveragesNote.trim(),
-        sharedPersonaCore,
         `${actionsBlock}${goalFlowBlock ? `\n\n${goalFlowBlock}` : ''}${!capsDeclared && allowedKinds.length ? `\n\n${LEGACY_PHRASE_RULE}` : ''}`,
         roastMode ? '' : `${ATLAS_RESPONSE_STYLE}${coachIntensityBlock(coachIntensity, 'atlas')}`.trim(),
     ].map((b) => b.trim()).filter(Boolean).join('\n\n');
@@ -1017,9 +1024,11 @@ If the user describes a problem with a company/charge they want to dispute or co
 
 ${sessionLayer}
 
-${turnRules ? `${turnRules}\n\n` : ''}${currencyLine}
+${turnRules ? `${turnRules}\n\n` : ''}${outputBlock}
 
-${outputBlock}${memoryRule(input)}
+${sharedPersonaCore}
+
+${currencyLine}${memoryRule(input)}
 
 LIVE FINANCIAL CONTEXT:
 ${compactContextJSON(enrichedContextJSON)}${computedBlocks(input, d)}${memory ? (memory.v2 ? renderMemoryPromptSectionV2(memory.v2, memory.state, memory.todayIso) : renderMemoryPromptSection(memory.selected, memory.state, memory.todayIso)) : ''}${greetingRule(d)}
