@@ -61,9 +61,9 @@ export function openGlobalPaywall(trigger: PaywallTrigger): boolean {
 }
 
 export function ProStatusProvider({ children }: { children: React.ReactNode }) {
-  const { isPro, loading: proStatusLoading, refresh } = useSubscription();
   const { user } = useAuth();
   const userId = user?.id ?? null;
+  const { isPro, loading: proStatusLoading, readOkUserId, refresh } = useSubscription(userId);
   const [proHint, setProHint] = useState<boolean | null>(null);
   useEffect(() => {
     setProHint(null);
@@ -75,8 +75,11 @@ export function ProStatusProvider({ children }: { children: React.ReactNode }) {
     return () => { live = false; };
   }, [userId]);
   useEffect(() => {
-    if (userId && !proStatusLoading) setCachedTile(PRO_HINT_TILE, userId, isPro);
-  }, [userId, proStatusLoading, isPro]);
+    // Only from a successful entitlement read that belongs to THIS user: not a
+    // previous user's value left over from a sign-out/sign-in, and not the
+    // `false` a failed (e.g. offline cold start) read falls back to.
+    if (userId && readOkUserId === userId) setCachedTile(PRO_HINT_TILE, userId, isPro);
+  }, [userId, readOkUserId, isPro]);
   const [paywallVisible, setPaywallVisible] = useState(false);
   const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger>(UNSPECIFIED_PAYWALL_TRIGGER);
 

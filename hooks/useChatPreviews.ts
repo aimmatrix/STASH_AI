@@ -91,27 +91,40 @@ export function useChatPreviews(sharedGoalIds: string[]) {
 
         const goalIds = goalIdsKey ? goalIdsKey.split(',') : [];
 
-        const [{ data: convRows }, latestRes, viewsRes] = await Promise.all([
-            supabase
-                .from('conversations')
-                .select('persona, updated_at, last_opened_at')
-                .eq('user_id', user.id)
-                .in('persona', ['atlas', 'solon'])
-                .order('updated_at', { ascending: false }),
-            goalIds.length > 0
-                ? supabase
-                    .from('goal_chat_messages')
-                    .select('goal_id, sender_id, created_at')
-                    .in('goal_id', goalIds)
-                    .order('created_at', { ascending: false })
-                : Promise.resolve({ data: [] as GoalChatRow[] }),
-            goalIds.length > 0
-                ? supabase
-                    .from('goal_chat_views')
-                    .select('goal_id, user_id, last_viewed_at')
-                    .in('goal_id', goalIds)
-                : Promise.resolve({ data: [] as GoalChatView[] }),
-        ]);
+        let responses;
+        try {
+            responses = await Promise.all([
+                supabase
+                    .from('conversations')
+                    .select('persona, updated_at, last_opened_at')
+                    .eq('user_id', user.id)
+                    .in('persona', ['atlas', 'solon'])
+                    .order('updated_at', { ascending: false }),
+                goalIds.length > 0
+                    ? supabase
+                        .from('goal_chat_messages')
+                        .select('goal_id, sender_id, created_at')
+                        .in('goal_id', goalIds)
+                        .order('created_at', { ascending: false })
+                    : Promise.resolve({ data: [] as GoalChatRow[], error: null }),
+                goalIds.length > 0
+                    ? supabase
+                        .from('goal_chat_views')
+                        .select('goal_id, user_id, last_viewed_at')
+                        .in('goal_id', goalIds)
+                    : Promise.resolve({ data: [] as GoalChatView[], error: null }),
+            ]);
+        } catch {
+            responses = null;
+        }
+        // Offline or a failed query must not look like "no chats": keep what is on
+        // screen (the seeded / last good values), stop loading, and leave the cached
+        // tile alone so the next cold start still has the last good statuses.
+        if (!responses || responses.some((res) => res.error)) {
+            setLoading(false);
+            return;
+        }
+        const [{ data: convRows }, latestRes, viewsRes] = responses;
 
         // ── Assistants ──────────────────────────────────────────────────
         const latestPerPersona = new Map<string, ConversationRow>();
