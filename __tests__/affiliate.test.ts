@@ -1,3 +1,5 @@
+import { getAutoTranslations } from '../constants/i18n/autoStrings';
+import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
 import { buildProductUrl, wrapAffiliate, affiliateConfigured, AFFILIATE_DISCLOSURE } from '../lib/affiliate';
 
 // The test environment has no affiliate env vars set, so all paths should
@@ -94,6 +96,17 @@ describe('AFFILIATE_DISCLOSURE', () => {
   it('is a non-empty string', () => {
     expect(typeof AFFILIATE_DISCLOSURE).toBe('string');
     expect(AFFILIATE_DISCLOSURE.length).toBeGreaterThan(0);
+  });
+
+  it('says Stash, not STASH, like the rest of the app', () => {
+    expect(AFFILIATE_DISCLOSURE).toBe('Stash may earn a small commission, at no extra cost to you.');
+  });
+
+  it.each(SUPPORTED_LANGUAGE_CODES.filter((c) => c !== 'en'))('is translated in %s (not left in English)', (code) => {
+    const translated = getAutoTranslations(code)?.[AFFILIATE_DISCLOSURE];
+    expect(translated).toBeTruthy();
+    expect(translated).not.toBe(AFFILIATE_DISCLOSURE);
+    expect(translated).not.toMatch(/—/);
   });
 });
 

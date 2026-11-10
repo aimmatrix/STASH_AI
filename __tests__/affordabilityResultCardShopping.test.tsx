@@ -52,6 +52,9 @@ import { parseAffordabilityResult, type AffordabilityResultV1 } from '../lib/aff
 import type { ShoppingCardOffer, ShoppingCardState } from '../lib/shoppingCardState';
 import type { ShoppingRequestV1 } from '../supabase/functions/_shared/shoppingContract';
 
+// Amounts are bidi-isolated (LRI ... PDI) so Arabic-script locales cannot reorder the digits.
+const upTo = (amount: string) => `Up to \u2066${amount}\u2069`;
+
 const result = (over: Record<string, unknown> = {}) => parseAffordabilityResult({
     version: 1, verdict: 'yes', currency: 'GBP', item: 'headphones', price: 40, per: 'once',
     split_ways: null, your_share: null, window: 'until_next_money', window_days: 10, window_budget: 100,
@@ -222,7 +225,7 @@ describe('after the search starts', () => {
         it('searches straight away for a lower limit, with no typing', () => {
             const onAdjustSearch = jest.fn();
             const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), originalSearch: REQ, onAdjustSearch });
-            fireEvent.press(ui.getByText('Up to £40'));
+            fireEvent.press(ui.getByLabelText(upTo('£40')));
             expect(onAdjustSearch).toHaveBeenCalledWith(expect.objectContaining({ query: 'shoes', priceMax: { minor: 4000, inclusive: true } }));
             expect(ui.queryByTestId('refine-search-input')).toBeNull();
         });
@@ -243,7 +246,7 @@ describe('after the search starts', () => {
 
         it('shows the current choice as selected', () => {
             const ui = setup(result(), { onFindOptions: jest.fn(), shopping: found(), originalSearch: REQ, onAdjustSearch: jest.fn() });
-            expect(ui.getByLabelText('Up to £60').props.accessibilityState.selected).toBe(true);
+            expect(ui.getByLabelText(upTo('£60')).props.accessibilityState.selected).toBe(true);
             expect(ui.getByLabelText('Shoes').props.accessibilityState.selected).toBe(true);
         });
 
@@ -257,9 +260,32 @@ describe('after the search starts', () => {
             expect(onAdjustSearch).toHaveBeenCalledWith(expect.objectContaining({ query: 'black trainers' }));
         });
 
-        it('hides while a search is running', () => {
+        it('is not there during the first search: nothing has been found to adjust yet', () => {
             const ui = setup(result(), { onFindOptions: jest.fn(), shopping: state({ status: 'loading', offers: [], request: REQ }), originalSearch: REQ, onAdjustSearch: jest.fn() });
             expect(ui.queryByTestId('adjust-search')).toBeNull();
+        });
+
+        it('stays mounted but disabled while a re-search is running, so the card does not jump', () => {
+            const onAdjustSearch = jest.fn();
+            const props = { onFindOptions: jest.fn(), originalSearch: REQ, onAdjustSearch };
+            const ui = setup(result(), { ...props, shopping: nothing() });
+            ui.rerender(<AffordabilityResultCard result={result()} userId="user-1" messageRef="msg-1" canLog {...props} shopping={state({ status: 'loading', offers: [], request: REQ })} />);
+            expect(ui.getByTestId('adjust-search')).toBeTruthy();
+            fireEvent.press(ui.getByLabelText('Trainers'));
+            fireEvent.press(ui.getByLabelText(upTo('£40')));
+            expect(onAdjustSearch).not.toHaveBeenCalled();
+            expect(ui.getByLabelText('Trainers').props.accessibilityState.disabled).toBe(true);
+        });
+
+        it('keeps what was typed under "Something else" when a search starts and finishes', () => {
+            const props = { onFindOptions: jest.fn(), originalSearch: REQ, onAdjustSearch: jest.fn() };
+            const ui = setup(result(), { ...props, shopping: nothing() });
+            fireEvent.press(ui.getByText('Something else'));
+            fireEvent.changeText(ui.getByTestId('refine-search-input'), 'green trainers');
+            ui.rerender(<AffordabilityResultCard result={result()} userId="user-1" messageRef="msg-1" canLog {...props} shopping={state({ status: 'loading', offers: [], request: REQ })} />);
+            expect(ui.getByTestId('refine-search-input').props.value).toBe('green trainers');
+            ui.rerender(<AffordabilityResultCard result={result()} userId="user-1" messageRef="msg-1" canLog {...props} shopping={nothing()} />);
+            expect(ui.getByTestId('refine-search-input').props.value).toBe('green trainers');
         });
 
         it('asks Atlas afresh when the money has moved, because the limit is out of date', () => {

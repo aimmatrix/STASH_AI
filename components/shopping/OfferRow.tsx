@@ -67,7 +67,7 @@ export const OfferRow = ({ offer, lead, hideImpact, showLink, onPress }: OfferRo
                 <View style={styles.line}>
                     <Text style={styles.detail} translate={false}>{detail}</Text>
                     {impact && !lead ? (
-                        <Text style={[styles.impactShort, { color: IMPACT_COLOR[impact.kind] }]}>{impact.short}</Text>
+                        <Text style={[styles.impactShort, I18nManager.isRTL && styles.impactShortRtl, { color: IMPACT_COLOR[impact.kind] }]}>{impact.short}</Text>
                     ) : null}
                 </View>
                 {impact && lead ? (
@@ -113,6 +113,8 @@ const styles = StyleSheet.create({
     priceLead: { fontSize: 15 },
     detail: { flex: 1, color: textTok.secondary, fontSize: 13, lineHeight: 18 },
     impactShort: { flexShrink: 1, fontSize: 12, lineHeight: 18, fontWeight: '600', textAlign: 'right' },
+    // The line ends at the price side; in RTL that side is the left (same flip as the chevron).
+    impactShortRtl: { textAlign: 'left' },
     impact: { fontSize: 13, lineHeight: 18, fontWeight: '600', marginTop: 2 },
     note: { color: textTok.secondary, fontSize: 12, lineHeight: 16, marginTop: 2 },
     button: {

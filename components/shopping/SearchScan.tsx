@@ -7,7 +7,7 @@
 // there is no line: the words still change and rows simply fade in.
 
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
     cancelAnimation,
     Easing,
@@ -174,6 +174,12 @@ export function ShoppingSearching({ constraints }: { constraints?: string }) {
     useEffect(() => {
         const timers = STATUS_LINES.slice(1).map((line, i) => setTimeout(() => setStep(i + 1), line.atMs));
         return () => timers.forEach(clearTimeout);
+    }, []);
+
+    // accessibilityLiveRegion does nothing on iOS, so VoiceOver is told once, when the search starts.
+    // The later stage lines are not re-announced: they would talk over the user's own reading.
+    useEffect(() => {
+        AccessibilityInfo.announceForAccessibility(translateUiString(STATUS_LINES[0].text));
     }, []);
 
     return (
