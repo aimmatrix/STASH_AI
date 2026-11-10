@@ -9,12 +9,15 @@ import { guessCategory, intentKey } from './intents';
 // Text helpers
 // ---------------------------------------------------------------------------
 
-/** Lower-case, tidy punctuation. Keeps £, decimals, thousands commas and apostrophes. */
+/**
+ * Lower-case, tidy punctuation. Keeps £, ₦, decimals, thousands commas, apostrophes and '&' (an amount read from this text must see
+ * what parseMoney sees: '£1m&s' is M&S, not a million, and turning the '&' into a space would make it '£1m s').
+ */
 export function normaliseText(s: string): string {
   return s
     .toLowerCase()
     .replace(/[’‘`]/g, "'")
-    .replace(/[^\p{L}\p{N}£₦$€.,'%/:\s-]/gu, ' ')
+    .replace(/[^\p{L}\p{N}£₦$€.,'%/:&\s-]/gu, ' ')
     .replace(/[.,]+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

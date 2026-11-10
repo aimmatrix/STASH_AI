@@ -167,6 +167,54 @@ describe('1b. rework round 1: a single "m" is a million only when attached; a sp
     expect(txns.length).toBeLessThanOrEqual(before + 1);
   });
 
+  it('router: "&" is not turned into a space on the way to the amount, so "£1M&S" and "₦12M&S" are never millions', async () => {
+    const gbp = await world('GBP');
+    const gb = gbp.store.require(gbp.userId).txns.length;
+    const a = await gbp.say('spent £1M&S');
+    expect(gbp.store.require(gbp.userId).txns).toHaveLength(gb);
+    expect(a).toHaveLength(1);
+    expect(a[0].text).not.toContain('1,000,000');
+    const ngn = await world('NGN');
+    const nb = ngn.store.require(ngn.userId).txns.length;
+    for (const text of ['spent ₦12M&S', 'spent ₦5m&s']) {
+      const out = await ngn.say(text);
+      expect(ngn.store.require(ngn.userId).txns, text).toHaveLength(nb);
+      expect(out, text).toHaveLength(1);
+      expect(out[0].text, text).not.toMatch(/12,000,000|5,000,000/);
+    }
+    // the same amounts typed properly are still logged
+    // (fresh users: the refusals above may leave a "did you mean" waiting for an answer)
+    // (£1.5m is above the pound cap of £1,000,000, so a pound user gets the cap line; £1m, exactly the cap, is logged.)
+    const flat = await world('GBP');
+    await flat.say('spent £1m on a flat');
+    expect(flat.store.require(flat.userId).txns.at(-1)).toMatchObject({ amount: -100_000_000 });
+    const over = await world('GBP');
+    const overOut = await over.say('spent £1.5m on a flat');
+    expect(overOut[0].text).toBe("That's more than I can log in one go. Try a smaller amount, like £12?");
+    const rent = await world('NGN');
+    await rent.say('spent ₦1.5m on rent');
+    expect(rent.store.require(rent.userId).txns.at(-1)).toMatchObject({ amount: -150_000_000 });
+    const ms = await world('GBP');
+    await ms.say('spent £12 on M&S');
+    expect(ms.store.require(ms.userId).txns.at(-1)).toMatchObject({ amount: -1200 });
+  });
+
+  it('the rules parser reads the same amount as parseMoney on these inputs', () => {
+    for (const text of ['spent £1M&S', 'spent ₦12M&S', 'spent ₦5m&s', 'spent £12 M&S', 'spent £1.5m on a flat', 'spent ₦1.5m on rent']) {
+      const r = parseRules(text, { today: '2026-11-09' });
+      const read = r.intent.type === 'log_spend' ? r.intent.amount : null;
+      expect(read, text).toBe(parseMoney(text));
+    }
+    expect(amountOf('spent £1M&S')).toBeNull();
+  });
+
+  it('a goal above the cap gets its own line and is not saved', async () => {
+    const gbp = await world('GBP');
+    const out = await gbp.say('I want to save £2,000,000 for a house by March');
+    expect(out[0].text).toBe("That's more than I can plan for in one goal. Try a smaller target, like £400?");
+    expect(gbp.store.require(gbp.userId).flow).toBeUndefined();
+  });
+
   it('the amount cap is enforced on a rule-based spend log: above it, log nothing and say so in one short line', async () => {
     const gbp = await world('GBP');
     const before = gbp.store.require(gbp.userId).txns.length;

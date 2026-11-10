@@ -62,6 +62,11 @@ export function amountTooLarge(): string {
   return `That's more than I can log in one go. Try a smaller amount, like ${exampleMoney('lunch')}?`;
 }
 
+/** The same refusal for a goal's target (AMOUNT_OVER_CAP_REPLY): nothing is saved. */
+export function goalTooLarge(): string {
+  return `That's more than I can plan for in one goal. Try a smaller target, like ${exampleMoney('goal')}?`;
+}
+
 /** Ask for the weekly amount (a variable-income question answered with "a different amount"). */
 export function askWeeklyAmount(): string {
   return 'How much a week should I plan on?';
