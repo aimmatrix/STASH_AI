@@ -15,7 +15,8 @@
 //  - CARD_PAYMENT_PAIR_RULE: a payment out to a card company and a payment-received credit on a card account of that company
 //    (CARD_ISSUER_MATCH below), the same amount, when the credit lands up to CARD_CREDIT_LATE_DAYS after the payment (card
 //    companies post it days later). A credit later than CARD_PAYMENT_WINDOW_DAYS still pairs: the payment, counted on its own
-//    day while no credit had come, is then taken out again.
+//    day while no credit had come, is then taken out again. When several payments and credits could fit, the closest pairs
+//    are made first (weekly £100 payoffs each pair with their own credit; a credit inside the window wins over a late fit).
 //  - CARD_PAYMENT_WAITING_RULE (cardPaymentWaits below, the one function for it): a payment out that names a card company
 //    ('AMEX', 'BARCLAYCARD', 'MBNA', 'CREDIT CARD') when a card of that company is LINKED is the card being paid off: its
 //    purchases are already counted. It is NOT counted while the card's credit may still arrive (CARD_PAYMENT_WINDOW_DAYS from the
@@ -23,7 +24,8 @@
 //    never lands in today's figures and never sets off an over-budget text late. With no card of that company linked it is the
 //    only record of that spending and counts the day it lands. Never asked about, and never "a one-off" (questions.ts).
 //    A bank's name alone ('LLOYDS', 'HALIFAX') waits only when a card of THAT bank is linked; otherwise, and once the wait is
-//    over, it is a transfer to a bank and is asked about (UNMATCHED_TRANSFER_RULE).
+//    over, it is a transfer to a bank and is asked about (UNMATCHED_TRANSFER_RULE). A bank's mortgage, loan, insurance or other
+//    bill ('BARCLAYS MORTGAGE', 'HALIFAX LOAN', 'TESCO BANK CAR INSURANCE') never waits: it counts the day it lands.
 //  - CARD_ISSUER_MATCH (cardMatches below): the company a payment names ('AMEX' = 'American Express') against the issuer the
 //    bank lists for each linked card, both read from the ONE list of card companies and banks (INSTITUTIONS). Plain wording ('CREDIT CARD', 'CC PAYMENT') or a card whose issuer Stash does not know
 //    could be either: it matches, so the payment waits (a late count, never a false alert).
@@ -38,14 +40,14 @@
 import { diffDays } from '../clock';
 import { lookupMerchant } from '../fixtures/merchants';
 import type { AnswerRule, IsoDay, Txn, TxnType } from '../types';
-import { BILL_REFERENCE_WORDS, isCompanyName, looksLikePerson, merchantName, REFUND_WORDS, slugKey } from './normalise';
+import { BILL_REFERENCE_WORDS, isCompanyName, isMonth, looksLikePerson, merchantName, REFUND_WORDS, slugKey } from './normalise';
 import { provisionalTreatment } from './uncertain';
 
 /** A move between two of the user's accounts shows on both within this many days. */
 export const OWN_PAIR_WINDOW_DAYS = 3;
 /** A card company posts a payment on the card up to this many days after it left the account (and the payment is not counted meanwhile). */
 export const CARD_PAYMENT_WINDOW_DAYS = 7;
-/** A card's credit this late still pairs with its payment (which then stops counting); later than this it is another payment. */
+/** A card's credit this late still pairs with its payment (which then stops counting); later than this it is another payment. Closest pairs are made first. */
 export const CARD_CREDIT_LATE_DAYS = 14;
 
 /** Payment types a transfer or a card payment can arrive as on the sending side. */
@@ -154,6 +156,13 @@ const COMPANY_TOKEN = /\.(?:COM|CO\.UK|NET|ORG|IO|UK)\b|^(?:TO\s+)?[A-Z]\s*(?:AN
 const payeeOf = (t: Txn): Pick<Txn, 'description' | 'counterparty'> => ({ description: t.description.replace(/^\s*(?:TO|FROM)\s+/i, ''), counterparty: t.counterparty });
 
 const hasBillWord = (t: Txn): boolean => textOf(t).split(/\s+/).some((w) => BILL_REFERENCE_WORDS.has(w));
+/**
+ * A payment that names what it pays for: a lender word ('MORTGAGE', 'LOAN', 'FINANCE') or a bill word ('INSURANCE', 'RENT',
+ * 'COUNCIL TAX'). The bill words that are only how the bank sent it ('BILL PAYMENT', 'MOBILE PAYMENT', 'INTERNET BANKING':
+ * GENERIC_PAYEE_WORDS) say nothing about what was paid, so they do not count here.
+ */
+const paysLenderOrBill = (t: Txn): boolean =>
+  LENDER_WORDS.test(textOf(t)) || textOf(t).split(/\s+/).some((w) => BILL_REFERENCE_WORDS.has(w) && !GENERIC_PAYEE_WORDS.has(w));
 
 /** Neither a shop, nor a person, nor a bill: what an own-account move looks like. A card company's or bank's name wins over a shop or person match ('TESCO BANK', 'M&S BANK', 'HALIFAX CLARITY'). */
 function plain(t: Txn): boolean {
@@ -235,6 +244,9 @@ export function cardPaymentWaits(t: Txn, cards: ReadonlyMap<string, string | und
   if (!kind || t.amount >= 0 || !SENDING_TYPES.has(t.type) || t.account === undefined || t.onCard) return false;
   if (diffDays(t.date, asOf) > CARD_PAYMENT_WINDOW_DAYS) return false; // no credit came: it counts, on its own day
   if (kind === 'card') return [...cards.values()].some((issuer) => cardMatches(t, issuer));
+  // A bank's mortgage, loan, insurance or other bill ('BARCLAYS MORTGAGE', 'HALIFAX LOAN', 'TESCO BANK CAR INSURANCE') is not
+  // its card being paid off: it counts at once, even with that bank's card linked.
+  if (paysLenderOrBill(t)) return false;
   // A bank's name alone waits only for a linked card of THAT bank; with any other card it is a transfer to a bank (asked about).
   const bank = issuerOf(textOf(t));
   return [...cards.values()].some((issuer) => issuer === bank);
@@ -248,14 +260,35 @@ const GENERIC_PAYEE_WORDS = new Set(['TO', 'FROM', 'ONLINE', 'MOBILE', 'INTERNET
  * TRANSFER_ANSWER_KEY, the one function for it: the key an own_or_spend question is asked, and its answer remembered, under. It is
  * the payee as the bank wrote it, never the merchant library's group ('TESCO BANK' stays 'TESCO BANK', never 'TESCO', so an answer
  * about the bank never touches Tesco shopping). When the payee is only bank wording ('ONLINE PAYMENT REF DINNER', 'ONLINE TRANSFER
- * 20-45-45 31204455') the whole text is the key, reference and account number included: an answer about one never covers a
- * different payment that happens to share the wording ('ONLINE PAYMENT REF RENT' is asked about again).
+ * 20-45-45 31204455') the whole text is the key, reference, sort code and account number included: an answer about one never
+ * covers a different payment that happens to share the wording ('ONLINE PAYMENT REF RENT' is asked about again). Months, dates and
+ * serial numbers are left out of it (changesEachTime), so the same monthly transfer keeps one key and one answer.
  */
 export function transferKey(t: Pick<Txn, 'description' | 'counterparty'>): string {
   const name = merchantName(t);
   const words = name.split(' ').filter((w) => w && !/^\d/.test(w) && !GENERIC_PAYEE_WORDS.has(w));
   if (words.length > 0) return name;
-  return `${t.description} ${t.counterparty ?? ''}`.toUpperCase().replace(/[^A-Z0-9-]+/g, ' ').trim();
+  const whole = `${t.description} ${t.counterparty ?? ''}`.toUpperCase();
+  const keyOf = (s: string) => s.replace(/[^A-Z0-9-]+/g, ' ').trim();
+  // What changes from one month to the next is not who was paid (STABLE_TRANSFER_KEY_RULE): 'ONLINE TRANSFER REF JUL' and '... REF
+  // AUG', 'TRANSFER 31204455 07/26' and '... 08/26', 'FASTER PAYMENT 2045 100' and '... 2045 104' are one payee each time.
+  const kept = whole.replace(/[^A-Z0-9\-/.']+/g, ' ').split(' ').filter((tok) => tok && !changesEachTime(tok.replace(/^[-/.']+|[-/.']+$/g, '')));
+  return keyOf(kept.join(' ')) || keyOf(whole);
+}
+
+/** A sort code ('20-45-45', '204545') or an account number ('31204455'): who the money went to, kept in a transfer's key. */
+const SORT_CODE_OR_ACCOUNT = /^(?:\d{2}-\d{2}-\d{2}|\d{6}|\d{8})$/;
+/** A date: '01/26', '10/11/2026', '2026-07-03', '10JUL26', 'JUL26'. */
+const DATE_TOKEN = /^(?:\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?|\d{0,2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[/.\-']?\d{2,4})$/;
+
+/**
+ * A token of a transfer's text that changes from one payment to the next without changing who was paid: a month ('JUL', 'AUGUST',
+ * 'JUL/26'), a date, or a number that is neither a sort code nor an account number (a serial or a year: '2045', '100', '2026').
+ * A word the user typed as the reference ('RENT', 'DINNER') is kept, so different references stay different payments.
+ */
+function changesEachTime(tok: string): boolean {
+  if (SORT_CODE_OR_ACCOUNT.test(tok)) return false;
+  return isMonth(tok) || DATE_TOKEN.test(tok) || /^\d+$/.test(tok);
 }
 
 /**
@@ -297,13 +330,30 @@ export function resolveMoves(txns: readonly Txn[], asOf?: IsoDay, rules: readonl
     };
     const intoBy = group(into, 1);
     const outBy = group(out, -1);
+    const cardPairs: { d: Txn; c: Txn; gap: number }[] = [];
     for (const d of out) {
       const cs = (intoBy.get(-d.amount) ?? []).filter((c) => fits(d, c, cards));
+      // Only card credits could be its partner: paired closest first, below (CARD_PAYMENT_PAIR_RULE).
+      if (cs.length > 0 && cs.every((c) => c.onCard)) {
+        for (const c of cs) cardPairs.push({ d, c, gap: Math.abs(diffDays(d.date, c.date)) });
+        continue;
+      }
       if (cs.length !== 1) continue;
       // Two payments could be this one's partner: not sure, so not paired.
       if ((outBy.get(cs[0].amount) ?? []).filter((x) => fits(x, cs[0], cards)).length !== 1) continue;
       retype.set(d.id, 'transfer_own');
       retype.set(cs[0].id, 'transfer_own');
+    }
+    // CARD_PAYMENT_PAIR_RULE: each card credit pairs with the CLOSEST payment it fits, and each payment with its closest credit,
+    // closest pairs first (so a credit inside CARD_PAYMENT_WINDOW_DAYS always wins over one that would only fit as a late one).
+    // Two same-amount payments a week apart (weekly £100 to Amex) then each pair with their own credit, and a payment whose
+    // credit never came is left to count instead of blocking the next one's pairing. Ties go to the earlier payment and credit.
+    cardPairs.sort((x, y) => x.gap - y.gap || x.d.date.localeCompare(y.d.date) || x.c.date.localeCompare(y.c.date)
+      || x.d.id.localeCompare(y.d.id) || x.c.id.localeCompare(y.c.id));
+    for (const { d, c } of cardPairs) {
+      if (retype.has(d.id) || retype.has(c.id)) continue;
+      retype.set(d.id, 'transfer_own');
+      retype.set(c.id, 'transfer_own');
     }
   }
 

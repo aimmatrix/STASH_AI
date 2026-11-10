@@ -41,7 +41,8 @@ export const BILL_REFERENCE_WORDS = new Set([
 
 /** Pay words: a month beside one is the pay month ('ACME LTD SALARY JUN', 'SALARY NOV 2026 ACME NIG LTD', 'MAY SALARY'). */
 const PAY_WORDS = new Set(['SALARY', 'WAGES', 'WAGE', 'PAYROLL']);
-const isMonth = (tok: string): boolean => MONTH_WORD.test(tok) || MONTH_WITH_YEAR.test(tok);
+/** A month word ('JUL', 'AUGUST') or a month with its year ('JUL/26', 'NOV-2026'). Upper case. */
+export const isMonth = (tok: string): boolean => MONTH_WORD.test(tok) || MONTH_WITH_YEAR.test(tok);
 
 /** Markers a bank adds after the name on a payment ('J SMITH FP 10/11/26 14:32'): they are never part of who it is with. */
 const BANK_REF_TOKENS = new Set(['FP', 'FPI', 'FPO', 'BGC', 'CHAPS', 'BACS']);

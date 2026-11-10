@@ -12,7 +12,7 @@ import { addDays, localAt } from '../src/clock';
 import { analyse, obligationTxnIds } from '../src/engine/analyse';
 import { applyAnswer } from '../src/engine/answers';
 import { spentBetween } from '../src/engine/day';
-import { CARD_CREDIT_LATE_DAYS, CARD_PAYMENT_WINDOW_DAYS, OWN_PAIR_WINDOW_DAYS, resolveMoves } from '../src/engine/moves';
+import { CARD_CREDIT_LATE_DAYS, CARD_PAYMENT_WINDOW_DAYS, OWN_PAIR_WINDOW_DAYS, cardPaymentWaits, resolveMoves, transferKey } from '../src/engine/moves';
 import { normaliseKey } from '../src/engine/normalise';
 import { REFUND_LOOKBACK_DAYS } from '../src/engine/refunds';
 import { weekReview } from '../src/engine/week';
@@ -1175,6 +1175,118 @@ describe('R10. second review', () => {
       expect(a.questions.filter((q) => q.kind === 'own_or_spend').map((q) => q.subjectId), payee).toEqual([payee]);
       expect(spent(a, D(1), D(1)), payee).toBe(15000);
     }
+  });
+});
+
+// ===========================================================================
+describe('R11. final review', () => {
+  const xfer = (id: string, day: IsoDay, desc: string, pounds: number) => tl(CUR, tlRow(id, day, desc, -pounds, { category: 'TRANSFER' }));
+  const paymentIn = (card: TlAccountRef, id: string, day: IsoDay, pounds: number) => tl(card, tlRow(id, day, 'PAYMENT RECEIVED - THANK YOU', pounds, { category: 'CREDIT' }));
+
+  it('1. weekly £100 Amex payoffs, each credited 2 days later: every payment pairs with its own credit, and none becomes an "Amex" bill', () => {
+    const rows: Txn[] = [...steady(), tl(AMEX_CARD, tlRow('wb', D(1), 'PRET A MANGER', -6, { category: 'PURCHASE' }))];
+    for (let n = 0; n < 8; n++) {
+      const day = addDays(MON, -49 + 7 * n);
+      rows.push(xfer(`wp${n}`, day, 'AMEX', 100), paymentIn(AMEX_CARD, `wc${n}`, addDays(day, 2), 100));
+    }
+    const a = run(rows, D(3));
+    for (let n = 0; n < 8; n++) expect([typeOf(a, `tl_wp${n}`), typeOf(a, `tl_wc${n}`)], `week ${n}`).toEqual(['transfer_own', 'transfer_own']);
+    expect(a.obligations.map((o) => o.key)).toEqual(['RENT']);
+    expect(spent(a, addDays(MON, -14), addDays(MON, -1))).toBe(0);
+    expect(spent(a, MON, D(6))).toBe(600);
+  });
+
+  it('1. £300 to Amex with no credit, then £300 to Amex credited the next day: the credit pairs with the closer payment, so £305 is spent, not £605', () => {
+    const buy = tl(AMEX_CARD, tlRow('cl0', D(0), 'COSTA 221', -5, { category: 'PURCHASE' }));
+    const first = xfer('cl1', D(1), 'AMEX', 300); // its credit never comes
+    const second = xfer('cl2', D(6), 'AMEX', 300);
+    const credit = paymentIn(AMEX_CARD, 'cl3', D(7), 300); // 6 days after the first, 1 day after the second
+    const a = run([...steady(), buy, first, second, credit], D(14));
+    expect([typeOf(a, 'tl_cl2'), typeOf(a, 'tl_cl3')]).toEqual(['transfer_own', 'transfer_own']);
+    expect(typeOf(a, 'tl_cl1')).toBe('faster_payment');
+    expect(spent(a, MON, D(13))).toBe(30500);
+    expect(spent(a, D(1), D(1))).toBe(30000); // the uncredited one counts on its own day
+    // A credit inside the posting window wins over one that would only fit as a late credit.
+    const late = run([...steady(), buy, xfer('lt1', D(0), 'AMEX', 300), xfer('lt2', D(9), 'AMEX', 300), paymentIn(AMEX_CARD, 'lt3', D(10), 300)], D(20));
+    expect([typeOf(late, 'tl_lt1'), typeOf(late, 'tl_lt2'), typeOf(late, 'tl_lt3')]).toEqual(['faster_payment', 'transfer_own', 'transfer_own']);
+    expect(spent(late, MON, D(20))).toBe(30500);
+  });
+
+  it.each([
+    ['ONLINE TRANSFER REF JUL', 'ONLINE TRANSFER REF AUG'],
+    ['ONLINE PAYMENT REF 01/26', 'ONLINE PAYMENT REF 05/26'],
+    ['TRANSFER 31204455 07/26', 'TRANSFER 31204455 08/26'],
+    ['FASTER PAYMENT 2045 100', 'FASTER PAYMENT 2045 104'],
+    ['MOBILE PAYMENT 10JUL26', 'MOBILE PAYMENT 14NOV26'],
+    ['ONLINE TRANSFER 20-45-45 31204455 JUL 2026', 'ONLINE TRANSFER 20-45-45 31204455 AUG 2026'],
+  ])('2. "%s" and "%s" have one TRANSFER_ANSWER_KEY: a month, date or serial number is not who was paid', (one, two) => {
+    expect(transferKey({ description: one })).toBe(transferKey({ description: two }));
+  });
+
+  it.each([
+    ['ONLINE PAYMENT REF RENT', 'ONLINE PAYMENT REF DINNER'],
+    ['ONLINE PAYMENT REF 01/26', 'ONLINE PAYMENT REF DINNER'],
+    ['TRANSFER 31204455 07/26', 'TRANSFER 90817766 07/26'],
+    ['ONLINE TRANSFER 20-45-45 31204455', 'ONLINE TRANSFER 20-12-34 31204455'],
+    ['ONLINE TRANSFER REF JUL', 'ONLINE TRANSFER REF RENT JUL'],
+  ])('2. "%s" and "%s" keep different keys: the reference, sort code or account number differs', (one, two) => {
+    expect(transferKey({ description: one })).not.toBe(transferKey({ description: two }));
+  });
+
+  it.each([
+    [(m: number) => `ONLINE TRANSFER REF ${['JUL', 'AUG', 'SEP', 'OCT', 'NOV'][m]}`],
+    [(m: number) => `ONLINE PAYMENT REF 0${m + 1}/26`],
+    [(m: number) => `TRANSFER 31204455 ${String(7 + m).padStart(2, '0')}/26`],
+    [(m: number) => `FASTER PAYMENT 2045 ${100 + m}`],
+  ])('2. a monthly £150 transfer answered "my own account" once is not asked about again (%#)', (desc) => {
+    const months = ['2026-07-03', '2026-08-03', '2026-09-03', '2026-10-03', '2026-11-03'];
+    const rows = [...steady()];
+    let rules: AnswerRule[] = [];
+    let prior: Question[] | undefined;
+    const askedIn: number[] = [];
+    months.forEach((day, m) => {
+      rows.push(xfer(`mo${m}`, day, desc(m), 150));
+      const a = run(rows, addDays(day, 1), rules, prior);
+      const q = a.questions.find((x) => x.kind === 'own_or_spend' && x.status !== 'answered');
+      if (!q) return;
+      askedIn.push(m);
+      const r = applyAnswer({ analysis: a, questionId: q.id, optionKey: '1', at: at(addDays(day, 1), '10:00') });
+      if (!r.ok) throw new Error('answer failed');
+      rules = [...rules, ...r.rules];
+      prior = a.questions.map((x) => (x.id === r.question.id ? r.question : x));
+    });
+    expect(askedIn).toEqual([0]);
+    expect(spent(run(rows, D(0), rules, prior), '2026-11-02', '2026-11-08')).toBe(0);
+  });
+
+  it.each([
+    ['BARCLAYS MORTGAGE', BARCLAYCARD_CARD, 'barclays'],
+    ['HALIFAX LOAN', { id: 'crd', card: true, name: 'Clarity Halifax' }, 'halifax'],
+    ['TESCO BANK CAR INSURANCE', { id: 'crd', card: true, name: 'Clubcard Credit Card Tesco Bank' }, 'tesco_bank'],
+    ['SANTANDER CONSUMER FINANCE', { id: 'crd', card: true, name: 'All in One Santander' }, 'santander'],
+  ] as [string, TlAccountRef, string][])('3. "%s" with that bank\'s card linked is a lender, insurance or bill payment: counted at once, never held as the card being paid off', (payee, card, issuer) => {
+    const buys = [tl(card, tlRow('lb1', D(0), 'DELIVEROO', -30, { category: 'PURCHASE' }))];
+    const pay = tl(CUR, tlRow('lp1', D(2), payee, -300, { category: 'DIRECT_DEBIT' }));
+    expect(cardPaymentWaits(pay, new Map([['crd', issuer]]), D(2))).toBe(false);
+    const a = run([...steady(), ...buys, pay], D(2));
+    expect(typeOf(a, 'tl_lp1')).toBe('direct_debit');
+    expect(a.txns.find((t) => t.id === 'tl_lp1')!.unsure).toBeUndefined();
+  });
+
+  it.each([
+    ['BARCLAYS', BARCLAYCARD_CARD, 'barclays'],
+    ['BILL PAYMENT TO HALIFAX', { id: 'crd', card: true, name: 'Clarity Halifax' }, 'halifax'],
+    ['MOBILE PAYMENT TESCO BANK', { id: 'crd', card: true, name: 'Clubcard Credit Card Tesco Bank' }, 'tesco_bank'],
+  ] as [string, TlAccountRef, string][])('3. a real card payoff, "%s", with that bank\'s card linked still waits uncounted for the card\'s credit', (payee, card, issuer) => {
+    const buys = [tl(card, tlRow('rb1', D(0), 'DELIVEROO', -30, { category: 'PURCHASE' }))];
+    const pay = tl(CUR, tlRow('rp1', D(2), payee, -300, { category: 'DIRECT_DEBIT' }));
+    expect(cardPaymentWaits(pay, new Map([['crd', issuer]]), D(2))).toBe(true);
+    const a = run([...steady(), ...buys, pay], D(2));
+    expect(typeOf(a, 'tl_rp1')).toBe('transfer_own');
+    expect(spent(a, D(2), D(2))).toBe(0);
+    // Its credit pairs with it as before.
+    const paired = run([...steady(), ...buys, pay, paymentIn(card, 'rp2', D(4), 300)], D(4));
+    expect([typeOf(paired, 'tl_rp1'), typeOf(paired, 'tl_rp2')]).toEqual(['transfer_own', 'transfer_own']);
   });
 });
 
