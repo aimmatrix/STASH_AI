@@ -157,7 +157,9 @@ describe('coach intensity — gemini-proxy wiring', () => {
         // Brain v2: the style is static (first), the per-user tone block sits
         // with the per-user rules — both still reach every Solon prompt.
         expect(proxySource).toContain('${solonResponseStyleFor(solonCharacter)}');
-        expect(proxySource).toMatch(/\$\{solonToneBlockText\}`;/);
+        // 2026-11-10: the tone block sits right after the persona core; the
+        // per-turn currency line follows it (prompt caching).
+        expect(proxySource).toContain('${sharedPersonaCore}${solonToneBlockText}');
         expect(proxySource).toContain("? solonToneBlock(tone, { swearing: roastSwearing })\n        : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)");
         expect(proxySource).toContain("${coachIntensityBlock(reportCoachIntensity, 'report')}");
         expect(proxySource).toContain("${coachIntensityBlock(ciCoachIntensity, 'checkin')}");
@@ -171,9 +173,9 @@ describe('coach intensity — gemini-proxy wiring', () => {
     });
 
     it('leaves roast mode on its own dial', () => {
-        expect(proxySource).toMatch(/\$\{roastMode \? '' : coachIntensityBlock\(coachIntensity, 'atlas'\)\}/);
-        // The existing response-style contract is still gated the same way.
-        expect(proxySource).toContain("${roastMode ? '' : ATLAS_RESPONSE_STYLE}");
+        // The response style and the coach block travel together in the
+        // session layer (2026-11-10), both gated on roast mode.
+        expect(proxySource).toContain("roastMode ? '' : `${ATLAS_RESPONSE_STYLE}${coachIntensityBlock(coachIntensity, 'atlas')}`");
     });
 });
 
@@ -187,7 +189,7 @@ describe('coach intensity recency tail', () => {
     });
     it('closes both long chat prompts, roast-gated for Atlas', () => {
         expect(proxySource).toContain("Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity) + ATLAS_BREVITY_TAIL}`;");
-        expect(proxySource).toContain('${enrichedContextJSON}${computedBlocks(input, d)}${solonMemoryBlock(d)}${solonToneTailText}`;');
+        expect(proxySource).toContain('${compactContextJSON(enrichedContextJSON)}${computedBlocks(input, d)}${solonMemoryBlock(d)}${solonToneTailText}`;');
         // A character now carries the user's dial through into its own register
         // (characterIntensityBlock) rather than discarding it, so the tail takes
         // the tone too. Pinned so neither half can silently drop the other.
