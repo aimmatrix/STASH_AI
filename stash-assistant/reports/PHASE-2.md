@@ -1,4 +1,45 @@
-# Phase 2 report: live bank data (STOPPED after task 2.2)
+# Phase 2 report: live bank data (STOPPED again, 10 Nov run 2: tasks 2.2 and 2.3 parked)
+
+## Run 2 (10 Nov 2026, docs/stash-assistant/BUILD-LOOP-RESUME.md)
+
+**Stopped: two tasks in a row parked** (the resume brief's stop rule). Nothing was pushed, deployed or sent; the server on 4400/4401 was not touched.
+
+Branch tip 30b48bce. Gates on it (keys unset, each alone, no pipe): typecheck exit 0; vitest exit 0, 56 files, 2,355 passed, 1 skipped (run 2 start 2,218); e2e exit 0, sam/priya/jay/alex 0 problems, guard.log 4 rejected; e2e `out/` byte-identical to 80232a0e's demo. `git diff d7209421 -- stash-assistant/package.json stash-assistant/package-lock.json`: none.
+
+| Commit | What |
+|---|---|
+| 9a3be80b | Step 0: the uncommitted 2.2 work committed as it stood (gates green) |
+| 3d917e37 | 2.2 Opus fixer: card-credit pairing closest first; transfer keys; lender words |
+| 8f70eb35 | 2.2 PARKED (second reviewer CHANGES); open defects in the message |
+| c58b9232 | 2.3 Sonnet builder after 2 rework rounds |
+| 9b2fd448 | 2.3 Opus fixer: money-firm check on the payer, not routing words |
+| 30b48bce | 2.3 PARKED (second reviewer CHANGES); open defects in the message |
+
+### Failed, parked
+
+**Task 2.2 (bank feed mapping).** Fixed: card payoffs double counting (£300 + £300 credited now £305, weekly Amex payoffs pair). Open:
+1. **Regression from the fix** (`moves.ts:289–292`): plain bank wording with any number that is not 6 or 8 digits collapses to one key. After "own" on £150 "FASTER PAYMENT 2045 100", £60 "FASTER PAYMENT 7781 3302" and £70 "FASTER PAYMENT 31 999" become own moves: never asked, never counted. On 9a3be80b they were asked. Suggested fix: when the key is only bank wording, apply a remembered answer only to the same amount.
+2. `moves.ts:268–270`: a month after a bank name ("NATIONWIDE JUL", "TO HALIFAX 12345678 JUL", "TO MONZO JULY") is still asked every month.
+3. `moves.ts:246`: "MBNA LOAN", "M&S BANK LOAN", "VANQUIS BANK LOAN" still wait 7 days with that card linked.
+4. `moves.ts:173–175, 334–357` (older): a bank-named lender payment can pair with an equal card credit within 14 days ("HALIFAX LOAN" £300 + Halifax card credit £300: the loan is never counted).
+
+**Task 2.3 (income edge cases).** Built and passing review on: last-Friday / last-working-day / moved fixed-date pay read monthly (weekday rules Mon–Fri, never two payments in one month); irregular freelance planned on the lowest or second-lowest of the last 6 full months, waiting for an answer under 3 months; one salary sighting asked once and not counted; yearly bills with renewal wording and next due date, dropped only by a full refund; money firms, EXPENSES and weak weekday-only rhythms wait for an answer; 35 routing-word salary shapes count exactly as before. Open:
+1. `income.ts:133` (used `:182`): `MONEY_FIRMS` matches a firm word anywhere in the payer, so steady salaries from WISE OWL NURSERY LTD, THE WISE GROUP, KRAKEN TECHNOLOGIES LTD, VANGUARD SECURITY LTD, NUTMEG RESTAURANTS LTD and Mono "NIP TRF FROM WISE LOGISTICS NIG LTD" are held at £0 with a question (8f70eb35 counted £576.92 a week). Fix: the same "the firm is the payer" test `institutionIsPayer` already uses.
+2. `income.ts:180–181`: the EXPENSES check runs before the SALARY exception, so "ACME LTD SALARY AND EXPENSES" is held.
+
+Tasks 2.4 (naira and currency) and 2.5 (category library), and Phases 3 to 7, were not started.
+
+### New owner questions (run 2)
+1. Bank and card-brand employers with no SALARY wording (BARCLAYS BANK UK PLC, MONZO BANK LTD, NATIONWIDE BUILDING SOCIETY, MARBLES LTD) now wait for an answer; 8f70eb35 counted them. Keep (conservative rule)?
+2. "REVOLUT LTD SALARY" / "COINBASE UK LTD PAYROLL" count at once (the firm's own LTD meets the company-marker rule). An own transfer with a "salary" reference would count. OK?
+3. Freelance estimate: second-lowest of the last 6 full months (lowest when only 3–4 months). OK?
+4. Yearly bills seen only once (e.g. Alex's AA) stay ignored; detecting them needs a new question. Wanted?
+5. Several one-off pay credits within 45 days each get a `few_sightings` question (one at a time). OK?
+6. Nigerian wallets (OPay, Kuda, PalmPay, Moniepoint) are not treated as money firms. Add?
+
+---
+
+# Run 1 (9–10 Nov 2026)
 
 **The run stopped here.** Task 2.2 (bank feed mapping) still failed review after two builder rework rounds, an Opus fixer, a fresh second reviewer, and one extra fixer round. That matches the stop rule in BUILD-LOOP.md ("a task still fails after a fixer and a second reviewer"). Task 2.1 is committed. Task 2.2's work is **left uncommitted in this worktree** (24 changed or new files under `stash-assistant/`) so it can be finished. Its last review found three remaining defects (below). Tasks 2.3 (income edge cases), 2.4 (naira and currency) and 2.5 (category library) were not started. Phases 3 to 7 were not started.
 
