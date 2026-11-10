@@ -106,12 +106,14 @@ const SWEEP: [Source, string, Pence][] = [
   ['raw', 'BINANCE CAFE LTD', GBP_8F70],
   ['raw', 'SKRILLEX TOURING LTD', GBP_8F70],
   ['raw', 'VANGUARD HEALTHCARE LTD', GBP_8F70],
-  ['raw', 'NUTMEG TREE NURSERY', GBP_8F70],
   ['raw', 'COINBASE COFFEE LTD', GBP_8F70],
   ['raw', 'ETORO RESTAURANT GROUP', GBP_8F70],
   ['raw', 'FREETRADE MOTORS LTD', GBP_8F70],
   ['raw', 'KRAKEN PLUMBING LTD', GBP_8F70],
   ['raw', 'PAYONEER EVENTS LTD', GBP_8F70],
+  // Fix round 2: an employer named beside a firm used only for routing.
+  ['raw', 'ACME LTD VIA WISE', GBP_8F70],
+  ['tl', 'ACME LTD VIA WISE', GBP_8F70],
 ];
 
 describe('MONEY_FIRM_RULE reads the payer, not routing words: steady pay counts as it did before task 2.3', () => {
@@ -135,6 +137,35 @@ describe('MONEY_FIRM_RULE still holds back money that is not clearly pay', () =>
       ['raw', 'HSBC UK BANK PLC'], ['raw', 'LLOYDS BANK PLC'], ['raw', 'NATIONWIDE BUILDING SOCIETY'], ['raw', 'HALIFAX'],
       ['raw', 'FROM MONZO'], ['raw', 'FROM MONZO SALARY'], ['raw', 'MONZO SALARY POT'], ['raw', 'ACME LTD EXPENSES'],
       ['tl', 'BANK GIRO CREDIT REF WISE PAYMENTS LTD'],
+    ] as [Source, string][]) {
+      const txns = monthly(src, description);
+      expect(counted(txns), description).toEqual({ incomeWeekly: 0, questions: 1 });
+      expect(detectIncome(txns, ASOF)[0], description).toMatchObject({ status: 'needs_answer', counted: false });
+    }
+  });
+
+  // Fix round 2 (fail-safe): a firm's name is released only when the other words make up an employer (a name with a company
+  // marker that is not the firm's own). A person's name, the user's own words, or another bank beside the firm hold the credit.
+  it('a person or the user\'s own money moved through a firm waits: £0 and one question', () => {
+    for (const [src, description] of [
+      ['tl', 'PAYPAL TRANSFER JOHN SMITH'], ['tl', 'J SMITH SENT FROM REVOLUT'], ['tl', 'JOHN SMITH VIA WISE'],
+      ['raw', 'JOHN SMITH SENT FROM WISE'], ['raw', 'FROM MONZO VIA WISE'], ['raw', 'FROM MY REVOLUT'],
+      // Moved here from the counted sweep (it was a probe row last round): no company marker, so nothing shows it is an employer
+      // and not a firm's product. Held on purpose: one question, never uncertain money counted.
+      ['raw', 'NUTMEG TREE NURSERY'],
+    ] as [Source, string][]) {
+      const txns = monthly(src, description);
+      expect(counted(txns), description).toEqual({ incomeWeekly: 0, questions: 1 });
+      expect(detectIncome(txns, ASOF)[0], description).toMatchObject({ status: 'needs_answer', counted: false });
+    }
+  });
+
+  it('a firm\'s own registered name or payout code, even with LTD or INC, waits: £0 and one question', () => {
+    for (const [src, description] of [
+      ['raw', 'NUTMEG SAVING AND INVESTMENT LTD'], ['raw', 'REVOLUT BANK UAB'], ['raw', 'PAYPAL (EUROPE) S.A R.L. ET CIE S.C.A.'],
+      ['raw', 'HARGREAVES LANSDOWN NOMINEES LTD'], ['raw', 'COINBASE GLOBAL INC'], ['raw', 'PAYPAL PPWDL ABCXYZQ'],
+      ['raw', 'WISE HOLDINGS'], ['raw', 'KRAKEN DIGITAL ASSET EXCHANGE'], ['raw', 'REVOLUT PAYMENTS UAB'], ['raw', 'PAYPAL PTE LTD'],
+      ['raw', 'REVOLUT TOPUP'], ['raw', 'PAYONEER CLIENT PAYMENT'], ['tl', 'COINBASE GLOBAL INC'], ['tl', 'PAYPAL PPWDL ABCXYZQ'],
     ] as [Source, string][]) {
       const txns = monthly(src, description);
       expect(counted(txns), description).toEqual({ incomeWeekly: 0, questions: 1 });

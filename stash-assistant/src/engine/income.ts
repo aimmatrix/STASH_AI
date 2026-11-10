@@ -126,7 +126,7 @@ function payWording(description: string): boolean {
 }
 /**
  * MONEY_FIRM_RULE, part 1: e-money, payment, crypto and investment firms, BY NAME. A credit from one of them (the firm is the
- * payer: firmIsPayer below) is money moved or cashed out until the user says otherwise. Only names: never a word an employer or a bank's
+ * payer, and no employer is named: firmHolds below) is money moved or cashed out until the user says otherwise. Only names: never a word an employer or a bank's
  * routing text can carry (BANK, EXCHANGE, INVESTMENTS, PENSIONS, WEALTH, SECURITIES: 'BANK GIRO CREDIT', 'CORN EXCHANGE LTD',
  * 'TEACHERS PENSIONS' and 'ACME INVESTMENTS LTD' are pay).
  */
@@ -167,37 +167,61 @@ function institutionIsPayer(name: string): boolean {
   return found && words.every((w) => INSTITUTION_FILLER.has(w) || /\d/.test(w) || !/[A-Z]{2}/.test(w));
 }
 /**
- * Words that may sit beside a money firm's name in its own credit ('WISE PAYMENTS LIMITED', 'VANGUARD ASSET MANAGEMENT LTD',
- * 'PAYPAL EUROPE SARL ET CIE SCA', 'BANK GIRO CREDIT REF WISE PAYMENTS LTD'), routing wording among them. Narrower than
- * INSTITUTION_FILLER on purpose: THE, GROUP, HOLDINGS, CO, COMPANY, AND, OF are left out, so 'THE WISE GROUP' is an employer.
+ * Words that may sit beside a money firm's name in its own credit or registered name ('WISE PAYMENTS', 'VANGUARD ASSET
+ * MANAGEMENT', 'PAYPAL (EUROPE) S.A R.L. ET CIE S.C.A.', 'REVOLUT BANK UAB', 'HARGREAVES LANSDOWN NOMINEES', 'PAYPAL PPWDL'). They
+ * never make up an employer. THE, CO, COMPANY and OF are left out, so 'THE WISE GROUP' is an employer.
  */
 const FIRM_FILLER = new Set([
-  'UK', 'GB', 'EUROPE', 'EU', 'INTERNATIONAL', 'PLC', 'LTD', 'LIMITED', 'LLP', 'INC', 'LLC', 'CORP', 'SA', 'SARL', 'ET', 'CIE', 'SCA',
-  'BV', 'NV', 'AG', 'GMBH', 'ASSET', 'ASSETS', 'MANAGEMENT', 'INVESTMENTS', 'INVESTMENT', 'INVESTOR', 'EXCHANGE', 'MARKETS', 'WALLET',
-  'WITHDRAWAL', 'PAYOUT', 'SIPP', 'BANK', 'BANKING', 'CARD', 'CARDS', 'CREDIT', 'SERVICES', 'FINANCIAL', 'FINANCE', 'SAVINGS', 'POT',
-  'POTS', 'ISA', 'ACCOUNT', 'ACC', 'CURRENT', 'INTEREST', 'CASHBACK', 'REWARD', 'REWARDS', 'MONEY', 'FROM', 'TO', 'TRANSFER', 'TRF',
-  'TFR', 'GIRO', 'BGC', 'BACS', 'FP', 'FPI', 'FASTER', 'PAYMENT', 'PAYMENTS', 'RECEIVED', 'REF', 'REFERENCE', 'NIP', 'VIA', 'DIRECT',
-  'ONLINE', 'MOBILE', 'SALARY', 'PAYROLL', 'PAY', 'WAGES',
+  'UK', 'GB', 'EUROPE', 'EU', 'INTERNATIONAL', 'GLOBAL', 'LLC', 'CORP', 'SA', 'SARL', 'RL', 'ET', 'CIE', 'SCA', 'BV', 'NV', 'AG',
+  'GMBH', 'UAB', 'PTE', 'NOMINEES', 'NOMINEE', 'HOLDINGS', 'HOLDING', 'AND', '&', 'ASSET', 'ASSETS', 'DIGITAL', 'MANAGEMENT',
+  'INVESTMENTS', 'INVESTMENT', 'INVESTOR', 'SAVING', 'SAVINGS', 'EXCHANGE', 'MARKETS', 'WALLET', 'WITHDRAWAL', 'PAYOUT', 'PPWDL',
+  'CLIENT', 'CLIENTS', 'TOPUP', 'TOP', 'UP', 'SIPP', 'BANK', 'BANKING', 'CARD', 'CARDS', 'CREDIT', 'SERVICES', 'FINANCIAL', 'FINANCE',
+  'POT', 'POTS', 'ISA', 'ACCOUNT', 'ACC', 'CURRENT', 'INTEREST', 'CASHBACK', 'REWARD', 'REWARDS', 'MONEY', 'PAYMENT', 'PAYMENTS',
+  'DIRECT', 'ONLINE', 'MOBILE', 'SALARY', 'PAYROLL', 'PAY', 'WAGES',
 ]);
+/** Routing words: they end one name and start the next ('JOHN SMITH SENT FROM WISE', 'ACME LTD VIA WISE'). */
+const FIRM_ROUTING = new Set([
+  'FROM', 'TO', 'VIA', 'BY', 'SENT', 'REF', 'REFERENCE', 'TRANSFER', 'TRF', 'TFR', 'NIP', 'GIRO', 'BGC', 'BACS', 'FP', 'FPI', 'FASTER',
+  'RECEIVED',
+]);
+/** A company marker closes an employer's name. */
+const FIRM_RELEASE_MARKERS = new Set(['LTD', 'LIMITED', 'PLC', 'LLP', 'INC', 'GROUP']);
 const MONEY_FIRMS_ALL = new RegExp(MONEY_FIRMS.source, 'g');
 /**
- * MONEY_FIRM_RULE, part 3: the payer IS a money firm from MONEY_FIRMS: its name, with nothing beside it but FIRM_FILLER and numbers
- * (the test institutionIsPayer applies to banks). 'WISE OWL NURSERY LTD', 'KRAKEN TECHNOLOGIES LTD' and 'NIP TRF FROM WISE
- * LOGISTICS NIG LTD' are employers whose names only contain a firm's.
+ * MONEY_FIRM_RULE, part 3 (fail-safe): a text that names a money firm from MONEY_FIRMS is held, UNLESS its other words make up an
+ * employer: one name (words between routing words or '/') that carries a company marker (LTD, LIMITED, PLC, LLP, INC, GROUP) AND
+ * a word that is not the firm's own (not FIRM_FILLER, not a number or a code). So 'WISE OWL NURSERY LTD', 'THE WISE GROUP', 'NIP
+ * TRF FROM WISE LOGISTICS NIG LTD', 'ACME LTD VIA WISE' and 'ACME LTD REF PAYPAL FEES' are released, while 'WISE PAYMENTS LTD'
+ * and 'NUTMEG SAVING AND INVESTMENT LTD' (the marker is the firm's own), 'JOHN SMITH VIA WISE', 'FROM MY REVOLUT' and 'NUTMEG
+ * TREE NURSERY' (no marker) wait for an answer. Holding an unusual employer costs one question; counting a person's or the
+ * user's own money as pay is the unsafe direction.
  */
-function firmIsPayer(name: string): boolean {
-  const up = name.toUpperCase();
+function firmHolds(text: string): boolean {
+  const up = text.toUpperCase();
   const rest = up.replace(MONEY_FIRMS_ALL, ' ');
   if (rest === up) return false; // no firm named
-  return rest.split(/[\s/]+/).map((w) => w.replace(/[^A-Z0-9&]/g, '')).filter(Boolean)
-    .every((w) => FIRM_FILLER.has(w) || /\d/.test(w) || !/[A-Z]{2}/.test(w));
+  for (const chunk of rest.split('/')) {
+    let marker = false;
+    let other = false;
+    for (const raw of [...chunk.split(/\s+/), 'FROM']) { // a routing word at the end closes the last name
+      const w = raw.replace(/[^A-Z0-9&]/g, '');
+      if (!w) continue;
+      if (FIRM_ROUTING.has(w)) {
+        if (marker && other) return false; // an employer's name: released
+        marker = false;
+        other = false;
+      } else if (FIRM_RELEASE_MARKERS.has(w)) marker = true;
+      else if (!FIRM_FILLER.has(w) && !/\d/.test(w) && /[A-Z]{2}/.test(w)) other = true;
+    }
+  }
+  return true;
 }
 /**
- * MONEY_FIRM_RULE: the credit comes from an e-money, payment, crypto or investment firm itself (firmIsPayer), from a bank or card
- * company itself (institutionIsPayer), or is expenses: money that is not pay however it repeats. "Itself" is read on the payer
- * key, the payer's cleaned name and the counterparty; the firm test also reads the whole description, so a credit whose only
- * name is a firm in its reference ('BANK GIRO CREDIT REF WISE PAYMENTS LTD', cleaned to 'BANK GIRO CREDIT') still waits, while
- * an employer's credit that mentions a firm in its reference ('ACME LTD REF PAYPAL FEES', payer 'ACME LTD') is pay. An EMPLOYER
+ * MONEY_FIRM_RULE: the credit names an e-money, payment, crypto or investment firm and no employer (firmHolds), comes from a
+ * bank or card company itself (institutionIsPayer), or is expenses: money that is not pay however it repeats. The firm test reads
+ * the payer key, the payer's cleaned name, the counterparty and the whole description, and holds if any of them holds: a credit
+ * whose only name is a firm in its reference ('BANK GIRO CREDIT REF WISE PAYMENTS LTD', cleaned to 'BANK GIRO CREDIT') waits,
+ * while an employer's credit that mentions a firm in its reference ('ACME LTD REF PAYPAL FEES') is pay. An EMPLOYER
  * is the exception to all of them, checked first: SALARY or PAYROLL beside a company marker (LTD, LIMITED, PLC, LLP, INC) or
  * BUILDING SOCIETY is pay ('BARCLAYS BANK UK PLC SALARY', 'ACME LTD SALARY AND EXPENSES'). 'FROM MONZO SALARY' (a move from the
  * user's own bank) has no marker and stays out; 'ACME LTD EXPENSES' has no SALARY and stays out.
@@ -209,7 +233,7 @@ function notPayer(key: string, t: Pick<Txn, 'description' | 'counterparty'>): bo
   if (/\b(?:SALARY|PAYROLL)\b/.test(all) && (COMPANY_MARK.test(all) || /\bBUILDING SOCIETY\b/.test(all))) return false;
   if (EXPENSES.test(all)) return true;
   const names = [key, merchantName(t), counterparty].filter((name) => name !== '');
-  if ([...names, description].some(firmIsPayer)) return true;
+  if ([...names, description].some(firmHolds)) return true;
   return names.some(institutionIsPayer);
 }
 const SALARY_LIKE = /\b(?:SALARY|PAYROLL|SAL)\b/;
