@@ -1,11 +1,143 @@
-# Stash Assistant prototype: build report
+# Stash Assistant: report
+
+This file has three parts. **Where it stands now** and **Known limits now** are current at commit `434ea672`
+(10 Nov 2026). **Open decisions and what's next** points to the current list. Everything under **History** is the
+report of the first prototype build on 8 Nov 2026, kept as it was written; a note says where later work changed it.
+How the product works now is in `PLAN.md`. The phase-by-phase record is in `reports/PHASE-0.md` to `PHASE-6.md` and
+`reports/BUILD-SUMMARY.md`.
+
+## Where it stands now
+
+Branch `feat/stash-assistant-product` (local only, not pushed), commit `434ea672`. Gates, run from `stash-assistant/` with
+the model keys unset, each on its own:
+
+| Gate | Result |
+|---|---|
+| `npm run typecheck` | exit 0 |
+| `npx vitest run` | exit 0; 75 files, 3,914 passed, 1 skipped (3,915) |
+| `npm run e2e` | exit 0; Sam, Priya, Jay and Alex each "0 problems"; `guard.log`: 4 rejected replies |
+
+The one skipped test is date-gated to the demo day (`test/fixtures.spec.ts`, Sam's 8-week spending mix).
+
+What the prototype became (one line per phase; details in the phase reports):
+- **Phase 0, one codebase:** four separate branches (WhatsApp prototype, iMessage, bank linking, memory) merged into one, with one shared model prompt.
+- **Phase 1, real time:** a real clock and a one-minute ticker, a time zone per person, the one-message-a-day rule in one place, no backlog after downtime.
+- **Phase 2, live bank data:** daily and on-demand sync of TrueLayer (UK) and Mono (Nigeria), sealed credentials, de-duplication, own moves, cards, refunds, income edge cases, naira, a safer shared category library.
+- **Phase 3, lock-down:** admin routes off unless `SIMULATOR=1` and an admin secret, signed webhooks with a replay guard, random ids and expiring tokens, "texted first" trust, masked logs.
+- **Phase 4, understanding people:** what counts as a spend, undo and corrections, the number guard rewritten, memory that saves only real plans.
+- **Phase 5, billing and stopping:** STOP, START and "delete my data"; Stripe subscriptions, access rules, CANCEL and BILLING; the price per country.
+- **Phase 6, ready to run:** an encrypted SQLite store with backup and migration, analytics events and two metrics, structured logs, a health route, WhatsApp template texts (not submitted), a shorter first chat.
+
+**Not verified:** nothing has ever talked to a real Twilio, LoopMessage, TrueLayer, Mono, Stripe or model account. The
+list of provider behaviours written from documents is `PLAN.md` section 14.2. **Not built:** sending WhatsApp
+templates (the document exists, the sender code does not), and a public sign-up route (sign-up is an admin route that
+exists only with `SIMULATOR=1`). Both are in `PLAN.md` section 14.3.
+
+## Known limits now
+
+These are the limits the reviewers accepted, plus the ones found while writing `PLAN.md`. Each names the report it came
+from. Where a limit from an earlier report was fixed by later work it is not repeated; the spend-sentence ones below
+were run again on this commit. "Unsafe direction" means the limit can leave money wrongly counted or a wrong answer
+applied, not only cost an extra question; they are rare, and the reviewers judged them acceptable for this build.
+
+**Reading what people type** (Phase 2 run 4, Phase 4)
+- A pound sign never takes a number with a space in it: "spent £1 500 on rent" logs £1 and "£5 000" logs £5. "₦5 thousand" logs ₦5 and "₦2 billion" logs ₦2. A detached "m" ("£1.5 m") logs £1.50. A range ("£10-15") logs the lower figure. Checked again at this commit.
+- A sentence with two amounts logs only the first ("a £2 coffee and a £3 cake" logs £2). The amount is the unit price in "3 coffees at £2.50 each" (logs £2.50) and the note in "paid with a £20 note, got £4 change" (logs £20). Checked again.
+- Savings, refunds, money received, balances and quoted prices still log as spends: "I saved £50", "put £20 aside", "returned the jacket, £50 back", "took out £50 cash", "my balance is £340", "tickets are £40 each". Checked again. *(Unsafe direction.)*
+- "yesterday" and "last night" spends are logged under today (checked again).
+- "₦150 000 a week" is read as ₦150 a week as an answer to a pay question (`weeklyAmountFrom`, `src/engine/answers.ts:44`). "N500" is not read as naira.
+- NIP rows with a generic name ("NIP/GTB/TRANSFER/ADA OBI") share one remembered answer, for equal amounts only. "O-PAY" and "OPAY TECHNOLOGY LTD" credits still count as pay. *(Unsafe direction, rare.)*
+- The demo control panel's scenario buttons send £ over-budget alerts to a naira person. The real scheduler and router use the person's own currency.
+
+**Bank feeds and pay** (Phase 2)
+- A month word after a bank's name is read as a month ("TO CHASE APRIL" shares the answer of "TO CHASE"). The same bare bank wording at the same amount shares one remembered answer, even for a different person. *(Unsafe direction, rare.)* The list of generic bank words cannot be complete.
+- An 8- or 6-digit dated reference after a bank's name ("NATIONWIDE 20260703") reads as an account number and is asked about every month.
+- "INTERNET BANKING …", "INTERNET TRANSFER …", "FPS", "ONLINE TXFR" and "MOBILE PYMT" count as spending without a question (over-counts).
+- Closest-first card pairing can leave one fully credited payment counted when credits land 8 or more days after weekly payments.
+- A payment still pending when a person re-links can count twice until the next daily sync (up to 7 days if the bank lists no pending payments).
+- Unusual employers are held with one question where an earlier version counted them ("NUTMEG TREE NURSERY", "WISE INVESTMENTS LTD", "VANGUARD MANAGEMENT LTD"). A few are counted with no question: "THE VANGUARD GROUP INC", "JOHN SMITH WISE LTD", "HARGREAVES LANSDOWN FUND MANAGERS LTD", "PAYPAL *ACME LTD", a company paying through a firm. *(Unsafe direction, rare.)* "ACME LTD PAYROLL EXPENSES" counts (SALARY or PAYROLL beats EXPENSES).
+- Bank and card-brand employers with no SALARY wording wait for an answer. Scotland and Northern Ireland bank holidays are not in the calendar. A yearly bill seen once stays ignored.
+- The `own_or_spend` question can never appear in a demo (it applies only to live-bank ids).
+- A person-shaped card payment ("JOHN SMITH", "POS ADA OBI") can be shared in the category library if the model calls it a merchant (`AI_PERSON_SHAPED_CARD_EXEMPTION`). One-word, four-word and prefixed names ("TOLU", "USSD ADA OBI") are not caught by the name check. *(Unsafe direction, rare.)*
+- A subscription the person confirmed stays set aside even if it later stops. A single payment from a person answered "income" is spread as weekly income. Over alerts can fire for tiny amounts, like £1.11: there is no minimum.
+
+**Messages and time** (Phase 1)
+- The day-before free-week notice is not re-sent if it cannot go at all that day (the last-day link still goes). A pay link that cannot fit on its day falls back to the next day's late-link message.
+- A crash between saving a slot key and sending loses that one message (at most once, by design).
+- When two owed event lines ride together they each offer their own one-off stretch figure from the same week numbers, which can read as contradictory ("up to £84" next to "up to £75").
+- `test/dailycap.spec.ts:221` ("the real clock says exactly what the simulator says, row for row") reads results recorded by earlier tests in the file, so it fails under some shuffle seeds (44, 55). The plain gate is not affected.
+- The real clock was proved with fake timers, injected wall time and process probes, not by running for real days.
+
+**Security and privacy** (Phase 3)
+- A restart between claiming a held welcome and sending it loses that welcome (never sent twice, by design).
+- Held sign-up messages go out when the person first texts, even in quiet hours (a reply to their own text).
+- Old accounts keep phone-built ids; logs mask them, but the store and the admin views show them.
+- `delivery.error` (store, admin panel) can hold provider error text; `state.guardLog` keeps rejected model replies (in the store, not in logs).
+- An old Twilio delivery can be replayed after the replay memory forgets it (7 days, or 5,000 newer ids): Twilio signatures carry no timestamp. Rate limits and the replay memory are per process and reset on restart.
+- The admin cookie is fixed by the secret: a stolen cookie works until the secret is changed. The panel's "Welcome" replay deletes before it validates (admin only).
+- Raw bank text of a new payee, and the last 8 messages, go to the model provider (`PLAN.md` 1.3, question 68).
+
+**Understanding people** (Phase 4)
+- Undo does not take back a vote in the shared category library. A pending bank row that settles drops a "not spending" correction (it counts as spending again). A bank row that arrives with no Stash message does not count as "something happened", so "undo" still acts on the earlier cash log (and names it).
+- The number guard lets through a right value attached to the wrong thing when both come from the engine ("Payday is 2026-11-13" when 13 Nov is the night out); scope swaps ("£32 left this week" when £32 is today's); "today" and "tonight" always; day phrases without a date ("this weekend"); and rare foreign currency words ("230 livres").
+- Memory: a lower-case name ("jo is going out saturday") is still saved as the person's own plan, and "Jo cancelled drinks friday" cancels the person's own plan.
+
+**Billing, stopping, data** (Phase 5, `PLAN.md` section 10)
+- After "delete my data" the confirmation can say "text BILLING", which no longer works, because the person no longer exists and the Stripe subscription is untouched (question 46).
+- Stopped people's bank feeds still sync (data kept, nothing sent). STOP clears an owed re-link text, so after START a person whose bank needs re-linking is not told.
+- A "past due" update in the same second as a later paid invoice can send one wrong "didn't go through" note (access is kept). An `active` subscription whose cancel or delete event is lost keeps access (an event that cannot be placed never cuts a payer).
+- A person never seen by a tick while their country had no price (a sign-up, then an outage of 7 or more days starting within a minute) is not restarted when a price is set; they get the link on their next text. If a Nigerian price is removed and restored after a priced trial ended unpaid, the person gets a fresh end and a second first link.
+- Stripe calls have no timeout of their own (`call()` in `src/server/stripe.ts`, `stripeForm()` in `src/server/linkRoutes.ts`): a hung call leaves a refund unplaced (safe) or a pay page waiting.
+- A sub-second race can remain where the reviewer judged it unrealistic; every webhook, link, re-link, slot, return page and refund path checks that the record is still there before saving.
+
+**Storage** (Phase 6)
+- A crash inside the plain-to-keyed database upgrade leaves plaintext in the main file until the next keyed start finishes the clean-up. Changes nobody called save for are written by the 60-second flush or at close and are lost on a kill (they were never acknowledged). Older sealed copies of a deleted record stay in the write-ahead log until a checkpoint. `remove` then saving a stale object restores a person (the guards are at the call sites). `review_sent` counts a review that later fails at Twilio.
+- No key rotation for `STORE_KEY` or `ANALYTICS_KEY`. The shared category library and `waitlist.json` are separate unencrypted files, outside the backup. No power-cut test. Not run on a production-sized database.
+- Skipping the merged "your pay changes a lot" question skips every pay in it (they stay counted at their quieter-week estimates).
+- `package.json` says `node >=22`, but the store needs Node 22.5 or newer (`node:sqlite`).
+- `npm audit` reported 3 moderate advisories in `glob` and `minimatch` through `@fastify/static` on 8 Nov (local only; the fix is a newer release once it is two weeks old). Not re-checked in this phase.
+
+## Open decisions and what's next
+
+**Open decisions.** 68 questions for the owner are listed once, de-duplicated, in `PLAN.md` section 14.1 (66 from
+the phase reports, 1 from a code comment, 1 found while writing the plan). Each has a built default, so nothing is
+blocked on them. The ones that change what people see first: the daily-cap defaults (1), reply length (7), the
+Nigerian price and what happens until it is set (49), what "delete my data" does to billing (46), and what is
+sent to a model (68).
+
+**Before real users** (`PLAN.md` section 14.3 has the full list):
+1. Accounts and keys: a paid Twilio account and WhatsApp sender, a paid LoopMessage sender, live TrueLayer and Mono, Stripe (live key, the webhook with every event, the customer portal), a Nigerian price, and `STORE_KEY`, `BANK_TOKEN_KEY` and `ANALYTICS_KEY` generated and backed up.
+2. Hosting with `CLOCK_MODE=real`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, Node 22.5 or newer, a persistent disk, one process.
+3. WhatsApp: submit the templates in `docs/whatsapp-templates.md` (26 texts) and build the sender that uses them. Today every WhatsApp proactive message outside the 24-hour window is refused by Twilio and lost.
+4. A public sign-up route (today only the simulator's admin route creates a person) and a decision on the allow-lists (a number outside them is ignored and never texted).
+5. A sandbox check of every provider behaviour in `PLAN.md` section 14.2 before real banks and real billing are switched on.
+6. Moving the live server on port 4400 (old code) to this code. Nothing in the build touches it.
+
+**Next.** Try one real flow with a handful of people on the sandbox accounts, measuring whether they link a bank, get a first budget, and still reply in week 2: `npm run metrics` prints those two numbers (`PLAN.md` section 13).
+
+## Your 5-minute walkthrough
+
+1. `cd stash-assistant`. Create `.env` with `SIMULATOR=1` and `ADMIN_SECRET=` a value of at least 16 characters (for example `openssl rand -hex 24`); nothing else is needed. Then `npm ci && npm run dev`. The start-up lines are JSON; one says `Stash Assistant on http://localhost:4400 (WhatsApp: off, iMessage: off, LLM: off)`.
+2. Open http://localhost:4400 and enter the admin secret once. Enter any name and a test number like `07700 900001`, tick the box, tap **Link your bank**, pick **Sam**, tap **Start**.
+3. The chat shows the welcome and the first question. Tap a quick reply or **Answer questions for me**.
+4. Click **Go over today**, then **End of day**, **Daily reminders on**, **Morning**, **Set a goal** (then tap "1 Yes, start it") and **End of week**. Under the hood shows why each number is what it is. Note that **Pause** now texts STOP, a full opt-out; **Resume** texts RESUME to turn it back on.
+5. Try typing: "what can I spend today?", "spent £12 on lunch", "undo", "why".
+
+To use real WhatsApp: a paid (upgraded) Twilio account, your number in `ALLOWED_WHATSAPP_NUMBERS`, then `npm run tunnel` and the printed URL + `/webhooks/twilio` in the sandbox's "When a message comes in" field. Set `PUBLIC_BASE_URL` to that URL (every Twilio webhook is refused without it), restart, sign up with your own number, and text "Hi Stash" first: Stash sends nothing to a number until it has texted. Details: `README.md` and `PLAN.md` sections 4 and 12.
+
+---
+
+# History: the prototype build of 8 Nov 2026
+
+Everything below is the first report, kept as written. It describes the prototype before Phases 0 to 6, so some of it
+is out of date; where that matters a note in italics says so.
 
 Built 8 Nov 2026 on branch `feat/stash-assistant-prototype` (worktree
 `.claude/worktrees/stash-assistant`, from `origin/main` @ 33eef132). Nothing
 outside this folder changed except the two root exclusions. No production
 systems were touched.
 
-## Where it stands
+## History: where it stood on 8 Nov
 
 **Works, and proven by running it:**
 
@@ -20,7 +152,9 @@ systems were touched.
 | App build unaffected | `git diff --stat origin/main -- . ':!stash-assistant'` = only `tsconfig.json` + `eslint.config.js`; root `jest --listTests` and root `tsc --listFilesOnly` include 0 prototype files; root `package.json`/lockfile unchanged |
 | No secrets in git | `git grep` for Twilio SID/token patterns, `AIza`, and the owner's actual number, token and SID: none in `stash-assistant/` |
 
-**Not verified:**
+*Since then: the welcome became two sentences (Phase 6; Sam's is now "you've got £230 to spend this week, about £32 a day" plus one line), and the current gate numbers are in "Where it stands now".*
+
+**Not verified (on 8 Nov):**
 
 - **Real WhatsApp: not working yet. Blocked on the Twilio account.** The sends
   reach Twilio and are refused with error **21654 "ContentSid Required"**. That
@@ -32,13 +166,15 @@ systems were touched.
   card). Then sign up with your number and the welcome goes to your WhatsApp.
   `TWILIO_WHATSAPP_FROM` in `.env` is your account's UK sandbox number, which
   is right; leave it.
+  *Still the case: see "Before real users" above. A paid account only lifts the trial limit; outside the 24-hour window Twilio still needs approved templates.*
 - **The live LLM path: not verified.** The `GEMINI_API_KEY` in the repo root
   `.env` returns **402 "prepayment credits are depleted"**. Stash falls back to
   its templates, as designed, so nothing breaks. **Worth checking whether the app's
   own Gemini project is on the same billing.** If it is, Atlas and other AI
   features in production may be failing too.
+  *Still not verified: no model has been called since (`PLAN.md` section 14.2).*
 
-## What it is
+## History: what it was on 8 Nov
 
 Stash as an assistant you text. Synthetic bank data for four people (Sam,
 salaried; Priya, student; Jay, gig worker; Alex, paid four-weekly with a
@@ -62,7 +198,7 @@ built by Sonnet agents in parallel. I checked and committed each wave, then a
 fresh Opus reviewer read `engine/` and the guard without seeing my conclusions.
 I fixed its 7 defects myself and added regression tests (`test/review-fixes.spec.ts`).
 
-## Bugs found and fixed after the agents finished
+## History: bugs found and fixed after the agents finished
 
 From the fresh review:
 - An answer about money **from** a person also stopped setting aside money
@@ -93,7 +229,7 @@ From reading the transcripts and clicking through:
 - "Answer questions for me" answered an unscripted £75 as income, adding £16 a
   week. It now picks the answer that never adds money.
 
-## Sample: Sam's scripted week (from `out/demo-sam.md`)
+## History: sample, Sam's scripted week (from `out/demo-sam.md` on 8 Nov)
 
 ```
 Mon 09:00 welcome    You've got £230 to spend this week. That's about £32 a day.
@@ -109,9 +245,11 @@ Take away £238.84 set aside for bills and the £24.69 buffer, and £230.32 is
 left, rounded down to **£230**. On Tuesday: £48 spent against £33 is £15
 over, and £153 left over 5 days is £30.60, so **£30** a day.
 
-## Screenshots
+*The current `out/demo-sam.md` has the shorter two-sentence welcome; the arithmetic still holds.*
 
-These are in `out/screens/` (gitignored, local only):
+## History: screenshots (8 Nov)
+
+These were in `out/screens/` (gitignored, local only):
 
 - `00-signup-375.png`, `01-pick-persona-375.png`, `02-welcome-375.png`: the sign-up page and the first chat at phone width.
 - `03-jay-answers-desktop.png`, `04-jay-goal-chip-desktop.png`, `05-priya-after-9-weeks-desktop.png`: the three-column panel.
@@ -121,47 +259,11 @@ page with a live event stream open. The browser tool can, but each capture is
 heavy, so I screenshotted after groups of buttons and logged every button's
 result in the session.
 
-## Your 5-minute walkthrough
-
-1. `cd .claude/worktrees/stash-assistant/stash-assistant && npm ci && npm run dev`.
-   The startup line shows `http://localhost:4400 (WhatsApp: on, LLM: off|on)`.
-2. Open http://localhost:4400 and enter any name and a test number like `07700 900001`. Tick the
-   box, tap **Link your bank**, pick **Sam**, tap **Start**.
-3. The chat shows the welcome and the first question. Tap a quick reply or
-   **Answer questions for me**.
-4. Click **Go over today**, then **End of day**, **Daily reminders on**,
-   **Morning**, **Set a goal** (then tap "1 Yes, start it") and **End of week**.
-   Under the hood shows why each number is what it is.
-5. Try typing: "what can I spend today?", "spent £12 on lunch", "why".
-
-To use real WhatsApp, upgrade Twilio first (see above). Then run `npm run tunnel`
-and paste the printed URL + `/webhooks/twilio` into the sandbox's "When a
-message comes in" field. Set `PUBLIC_BASE_URL` in `.env` to that URL so
-signatures verify, restart, and sign up with your own number.
-
-## Open decisions and what's next
+## History: the open decisions of 8 Nov (replaced by the sections at the top)
 
 - **Twilio:** upgrade, or move to a WhatsApp Business sender with approved
   utility templates. Production needs templates anyway for the Sunday review and
-  morning texts, which start outside the 24-hour window (PLAN.md section 12).
-- **LLM keys:** add `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` to
-  `stash-assistant/.env`. With `LLM_PROVIDERS` unset, ONE provider answers: OpenAI
-  (`gpt-4o-mini`) if its key is set, else Claude (`claude-opus-5-5`, low effort), else
-  Gemini, with no fallback (a failing provider gives a template). Set `LLM_PROVIDERS`
-  (for example `openai,gemini` or `claude,openai,gemini`) to turn fallback on; the listed
-  providers with a key are tried in that order. A value with no valid name logs a
-  warning and counts as unset. `scripts/run.sh` also adds `GEMINI_API_KEY` from the
-  repo root `.env`, so a Gemini key can be present without being in this folder's
-  `.env`. The server logs which providers are on. All three send the same system
-  prompt (`src/brain/prompt.ts`). If Gemini is the only one set and its project is out
-  of credit, top it up or point the prototype at a different key; until then free-text
-  questions use templates.
-- **Known limits:**
-  - A single payment from a person answered "income" is spread as weekly income.
-  - A subscription confirmed once stays set aside even if it later stops.
-  - Over alerts can fire for tiny amounts, like £1.11. A minimum may be kinder.
-  - `npm audit` reports 3 moderate advisories in `glob`/`minimatch` via
-    `@fastify/static`. This is local-only, and the fix is a newer release once
-    it's two weeks old.
-- **Next:** pick one persona flow to try with 5-10 real people on the sandbox,
-  measuring whether they answer the first question and still reply in week 2.
+  morning texts, which start outside the 24-hour window.
+- **LLM keys:** add `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`. Which model answers is now described in `PLAN.md` section 1.3.
+- **Known limits (8 Nov):** a single payment from a person answered "income" is spread as weekly income; a subscription confirmed once stays set aside even if it later stops; over alerts can fire for tiny amounts; `npm audit` showed 3 moderate advisories. All of these still hold and are in "Known limits now".
+- **Next (8 Nov):** pick one persona flow to try with 5-10 real people on the sandbox, measuring whether they answer the first question and still reply in week 2. The current version of this is in "What's next" above.
