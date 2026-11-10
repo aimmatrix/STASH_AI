@@ -1,6 +1,6 @@
 // One shape for every bank-linking provider, so swapping TrueLayer for Plaid
 // in the UK (or adding a country) is a new file plus one line in index.ts.
-import type { BankProviderId, CountryCode, CurrencyCode, Pence, TimeZone, Txn } from '../types';
+import type { BankProviderId, CountryCode, CurrencyCode, IsoDay, Pence, TimeZone, Txn } from '../types';
 
 export interface LinkedAccount {
   id: string;
@@ -19,6 +19,45 @@ export interface LinkedBank {
   accounts: LinkedAccount[];
   /** Transactions from the used accounts, mapped to the engine's shape, newest history first is fine. */
   txns: Txn[];
+  /**
+   * What the daily sync needs to read this bank again: TrueLayer's refresh token, Mono's account id. In memory only,
+   * between finish() and the code that seals it into the store (bank/vault.ts). Never log it.
+   */
+  credential?: string;
+  /** The user's own account names, so a move between them is not read as spending. */
+  ownNames?: string[];
+}
+
+export interface SyncInput {
+  /** The clear credential (opened from the vault for this call only). */
+  credential: string;
+  accounts: { id: string; type: string; name: string }[];
+  ownNames: string[];
+  /** The first and last local day to read. A re-read of days already seen is expected: the caller de-duplicates. */
+  from: IsoDay;
+  to: IsoDay;
+  tz: TimeZone;
+  /**
+   * Called with a new credential THE MOMENT the provider hands one out (TrueLayer rotates the refresh token on every
+   * refresh), before any other call is made, so a later failure cannot lose it. The caller stores it sealed.
+   */
+  onCredential?: (next: string) => void | Promise<void>;
+}
+
+export interface SyncResult {
+  /** Booked and pending payments in the engine's shape (pending ones are flagged). */
+  txns: Txn[];
+  /** True when the provider's list of pending payments was read in full, so a pending payment missing from it is gone. */
+  pendingComplete: boolean;
+  /** A new credential when the provider rotated it (TrueLayer can issue a new refresh token). */
+  credential?: string;
+  /** The currency of the accounts read; the caller only merges a cash log with a payment in the same currency. */
+  currency: CurrencyCode;
+  /**
+   * One entry (the HTTP status, when there was one) for each account that could not be read this time. The others still
+   * count: one failing card never stops the current account's payments from landing. Absent or empty: every account was read.
+   */
+  failedAccounts?: (number | undefined)[];
 }
 
 export interface StartInput {
@@ -54,6 +93,21 @@ export interface BankProvider {
   start(i: StartInput): Promise<{ url: string; meta?: Record<string, string> }>;
   /** After the provider sends the user back: the accounts and transactions. Throws LinkError with a plain reason. */
   finish(i: FinishInput): Promise<LinkedBank>;
+  /**
+   * Reads the transactions since `from` from the linked bank, with no one at the screen. Throws ConsentError when the
+   * bank says the consent has ended (they must link again), SyncError for anything that may pass (try again later).
+   */
+  sync(i: SyncInput): Promise<SyncResult>;
+}
+
+/** The bank no longer lets Stash read the account: the consent expired or was revoked. The user has to link again. */
+export class ConsentError extends Error {
+  constructor(message = 'The bank consent has ended.') { super(message); }
+}
+
+/** A sync that did not work for a reason that may pass (the bank is down, a timeout). Never carries a token or a URL. */
+export class SyncError extends Error {
+  constructor(message: string, readonly status?: number) { super(message); }
 }
 
 /** A linking problem in words a user can read ("You cancelled at your bank."). */
@@ -63,17 +117,54 @@ export class LinkError extends Error {
 
 export type Fetch = typeof fetch;
 
-/** fetch + JSON with a readable error (no secrets in the message). */
+/** One call to a bank is given up on after this long (the call is abandoned, the sync fails and tries again next time). */
+export const PROVIDER_TIMEOUT_MS = 20_000;
+
+/** fetch + JSON with a readable error (no secrets in the message) and a time limit on the whole call. */
 export async function fetchJson<T>(f: Fetch, url: string, init: RequestInit = {}): Promise<T> {
-  const res = await f(url, init);
-  const text = await res.text();
-  let body: unknown = null;
-  try { body = text ? JSON.parse(text) : null; } catch { body = { raw: text.slice(0, 200) }; }
-  if (!res.ok) {
-    const err = new Error(`${init.method ?? 'GET'} ${new URL(url).pathname} answered ${res.status}`) as Error & { status?: number; body?: unknown };
-    err.status = res.status;
-    err.body = body;
-    throw err;
+  const ctrl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { ctrl.abort(); reject(new Error(`${init.method ?? 'GET'} timed out`)); }, PROVIDER_TIMEOUT_MS);
+  });
+  const call = (async () => {
+    const res = await f(url, { ...init, signal: ctrl.signal });
+    return { res, text: await res.text() };
+  })();
+  call.catch(() => {}); // abandoned calls that fail later are not unhandled rejections
+  try {
+    const { res, text } = await Promise.race([call, timedOut]);
+    let body: unknown = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = { raw: text.slice(0, 200) }; }
+    if (!res.ok) {
+      const err = new Error(`${init.method ?? 'GET'} ${new URL(url).pathname} answered ${res.status}`) as Error & { status?: number; body?: unknown };
+      err.status = res.status;
+      err.body = body;
+      throw err;
+    }
+    return body as T;
+  } finally {
+    clearTimeout(timer);
   }
-  return body as T;
+}
+
+/** The HTTP status carried by a fetchJson error, if it has one. */
+export function errorStatus(err: unknown): number | undefined {
+  const s = (err as { status?: unknown } | null)?.status;
+  return typeof s === 'number' ? s : undefined;
+}
+
+/** The parsed body carried by a fetchJson error, if it has one. */
+export function errorBody(err: unknown): unknown {
+  return (err as { body?: unknown } | null)?.body;
+}
+
+/**
+ * What to put in a log about a failed provider call: the provider and the status, nothing else. The raw message of a
+ * fetch error names the path it asked for, and a path can hold the credential (Mono's account id).
+ */
+export function describeFailure(provider: string, err: unknown): string {
+  if (err instanceof LinkError || err instanceof ConsentError) return `${provider}: ${err.constructor.name}`;
+  const status = errorStatus(err);
+  return `${provider}: ${status ? `answered ${status}` : 'no answer'}`;
 }

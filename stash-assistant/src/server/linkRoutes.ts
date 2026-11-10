@@ -8,9 +8,10 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Deps, UserState } from '../types';
 import type { Providers } from '../bank';
 import { demoChoices, providerForCountry } from '../bank';
-import { LinkError } from '../bank/types';
+import { describeFailure, LinkError } from '../bank/types';
 import { timeZoneFor } from '../bank/countries';
-import { completeLink, failLink, findByLinkToken, findByPayToken } from '../brain/linking';
+import { completeLink, failLink, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
+import { completeRelink } from '../bank/sync';
 import { markPaid } from '../brain/trial';
 import { channelOf } from '../transport';
 import { stripeConfig, StripeError, type Fetch } from './stripe';
@@ -49,13 +50,53 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const { deps, providers, env } = o;
   const log = o.log ?? (() => {});
   const background = (p: Promise<void>) => {
-    const safe = p.catch((err) => log(`link background failed: ${err instanceof Error ? err.message : String(err)}`));
+    const safe = p.catch((err) => log(`link background failed (${err instanceof Error ? err.name : 'error'})`));
     o.onBackground?.(safe);
   };
   const backUrl = (token: string) => `${o.baseUrl}/link/${token}/back`;
   const expired = (reply: FastifyReply) => page(reply, 404, 'Link expired', '<h1>This link has expired</h1><p>Go back to the chat and reply LINK for a new one.</p>');
 
+  /** The page behind the one re-link text: the bank's own login again, for a user whose consent ended. */
+  async function relinkStart(state: UserState, reply: FastifyReply): Promise<FastifyReply> {
+    const bank = state.bank!;
+    const provider = providers[bank.provider];
+    if (!provider.configured || provider.id === 'demo') {
+      return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
+    }
+    try {
+      const started = await provider.start({
+        token: bank.relinkToken!, callbackUrl: backUrl(bank.relinkToken!), userId: state.profile.userId, name: state.profile.name,
+        ...(state.profile.email ? { email: state.profile.email } : {}), country: state.profile.country ?? 'GB',
+      });
+      bank.relinkMeta = started.meta;
+      deps.store.put(state);
+      return reply.redirect(started.url, 302);
+    } catch (err) {
+      log(`relink start failed, ${describeFailure(provider.id, err)}`);
+      const msg = err instanceof LinkError ? err.message : "The bank link didn't open. Try again in a minute.";
+      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>${esc(msg)}</p><a class="btn" href="/link/${esc(bank.relinkToken!)}">Try again</a>`);
+    }
+  }
+
+  /** The user is back from the bank after the re-link: their cash logs stay, nothing is counted twice. */
+  async function relinkBack(state: UserState, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
+    const bank = state.bank!;
+    const token = bank.relinkToken!;
+    const provider = providers[bank.provider];
+    try {
+      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: bank.relinkMeta, tz: timeZoneFor(state.profile) });
+      await completeRelink(deps, state, linked);
+      return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>`);
+    } catch (err) {
+      const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
+      log(`relink finish failed, ${describeFailure(provider.id, err)}`);
+      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><a class="btn" href="/link/${esc(token)}">Try again</a>`);
+    }
+  }
+
   app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token', async (req, reply) => {
+    const renew = findByRelinkToken(deps, req.params.token);
+    if (renew) return relinkStart(renew, reply);
     const state = findByLinkToken(deps, req.params.token);
     if (!state?.onboarding) return expired(reply);
     const ob = state.onboarding;
@@ -80,13 +121,15 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       deps.store.put(state);
       return reply.redirect(started.url, 302);
     } catch (err) {
-      log(`link start (${provider.id}) failed: ${err instanceof Error ? err.message : String(err)}`);
+      log(`link start failed, ${describeFailure(provider.id, err)}`);
       const msg = err instanceof LinkError ? err.message : "The bank link didn't open. Try again in a minute.";
       return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>${esc(msg)}</p><a class="btn" href="/link/${esc(ob.linkToken)}">Try again</a>`);
     }
   });
 
   async function back(token: string, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
+    const renew = findByRelinkToken(deps, token);
+    if (renew) return relinkBack(renew, query, reply);
     const state = findByLinkToken(deps, token);
     if (!state?.onboarding) return expired(reply);
     const ob = state.onboarding;
@@ -100,7 +143,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : "Something went wrong on our side.";
-      log(`link finish (${provider.id}) failed: ${err instanceof Error ? err.message : String(err)}`);
+      log(`link finish failed, ${describeFailure(provider.id, err)}`);
       await failLink(deps, state, reason);
       return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><p>Stash has texted you a fresh link in ${appName(state)}.</p>`);
     }

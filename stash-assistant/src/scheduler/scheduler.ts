@@ -33,13 +33,15 @@ import { getPersona } from '../fixtures/personas';
 import { addDays, diffDays, localAt, localMinutes, localParts, toIsoDay, toLocalIsoDay, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
-import { dueTomorrow, isLinking } from '../brain/linking';
+import { dueTomorrow, isLinking, relinkMessage } from '../brain/linking';
 import { promisedLater } from '../brain/promised';
 import { trialDue, updatesStopped } from '../brain/trial';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
 import { eventRoom, eventsOn, eventsOwed } from '../brain/memory';
 import { memoriesOf, roomForDay } from '../brain/memoryTurn';
+import { syncBank } from '../bank/sync';
+import { adoptEarlyLink } from '../bank/state';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { CAP_EXEMPT, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, proactiveAllowed, type Part } from './proactive';
 
@@ -246,7 +248,7 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
     await heldOver(c);
     // Anything still owed from yesterday goes now (an event text, a subscription reminder, a review that could not go),
     // unless the 08:30 reminder will carry the event and subscription lines.
-    await sendOwed(c, state.profile.dailyReminders ? ['review', 'pay'] : ['review', 'event', 'sub', 'pay']);
+    await sendOwed(c, state.profile.dailyReminders ? ['review', 'pay', 'relink'] : ['review', 'event', 'sub', 'pay', 'relink']);
   } else if (hhmm === REMINDER) await dailyReminder(c);
   else if (hhmm === EOD) await endOfDay(c);
 }
@@ -290,7 +292,7 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
 }
 
 /** Everything that can be owed to a user right now, as parts (empty when nothing of that kind is). */
-interface Owed { trial: Part[]; event: Part[]; sub: Part[]; review: Part[]; pay: Part[] }
+interface Owed { trial: Part[]; event: Part[]; sub: Part[]; review: Part[]; pay: Part[]; relink: Part[] }
 
 function owedNow(c: Ctx, snap?: Snapshot): Owed {
   const live = liveFor(c);
@@ -301,6 +303,7 @@ function owedNow(c: Ctx, snap?: Snapshot): Owed {
     sub: live ? one(subReminderPart(c, snap)) : [],
     review: live ? one(heldReviewPart(c)) : [],
     pay: live ? heldPayParts(c, snap) : [],
+    relink: live ? one(relinkPart(c)) : [],
   };
 }
 
@@ -330,11 +333,25 @@ async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<Outbou
   const c: Ctx = { deps, state, userId, at: now, day: toLocalIsoDay(now, timeZoneFor(state.profile)), sent: [] };
   await withCurrency(state.profile.currency, async () => {
     const owed = owedNow(c);
-    if (owed.trial.length > 0) await sendProactive(c, pick(owed, ['trial', 'event', 'sub', 'review', 'pay']));
-    else await sendOwed(c, ['review', 'event', 'sub', 'pay']);
+    if (owed.trial.length > 0) await sendProactive(c, pick(owed, ['trial', 'event', 'sub', 'review', 'pay', 'relink']));
+    else await sendOwed(c, ['review', 'event', 'sub', 'pay', 'relink']);
   });
   deps.store.put(state);
   return c.sent;
+}
+
+/**
+ * The one re-link text, as a part, while it is owed (their bank said the consent ended: bank/sync.ts consentEnded). It
+ * is sent once: sending clears BankSync.relinkOwed and syncing stays off until they link again. If the day's message
+ * has gone, or it is quiet hours, it simply stays owed and goes at the next allowed time.
+ */
+function relinkPart(c: Ctx): Part | null {
+  const bank = c.state.bank;
+  if (!bank || bank.status !== 'needs_relink' || !bank.relinkOwed || !bank.relinkToken) return null;
+  return {
+    kind: 'relink', lead: relinkMessage(c.deps, c.state),
+    done: () => { bank.relinkOwed = false; bank.relinkSentAt = c.at.toISOString(); },
+  };
 }
 
 /** Can this user be sent bank-based updates at all right now? (Not while linking, not after an unpaid trial, not paused.) */
@@ -491,6 +508,20 @@ function feedTxns(state: UserState, day: IsoDay, everyday: boolean): Txn[] {
 }
 
 async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
+  // Linked a real bank before live sync existed: owed one text asking them to link once more (then the sync below takes over).
+  if (adoptEarlyLink(c.state)) {
+    c.deps.store.put(c.state);
+    if (!opts.silent && liveFor(c)) await sendOwed(c, ['relink']);
+    return;
+  }
+  // A user with a real bank linked reads it for real (bank/sync.ts); the persona replay below is for the demo people only.
+  if (c.state.bank) {
+    const out = await syncBank(c.deps, c.userId, c.at, { reason: 'daily', ...(opts.silent ? { silent: true } : {}) });
+    c.sent.push(...out.messages);
+    // The bank just ended the consent: the one re-link text goes now if the daily rule allows, otherwise it stays owed.
+    if (out.status === 'needs_relink' && !opts.silent && liveFor(c)) await sendOwed(c, ['relink']);
+    return;
+  }
   const txns = feedTxns(c.state, c.day, opts.everyday !== false);
   if (txns.length === 0) return;
   c.sent.push(...(await afterNewTxns(c.deps, c.userId, txns, { source: 'bank', ...(opts.silent ? { silent: true } : {}) })));
@@ -507,6 +538,9 @@ function catchUpFeeds(deps: Deps, state: UserState, today: IsoDay, opts: Advance
   const tz = timeZoneFor(state.profile);
   // Nothing lands while they are linking a bank or after an unpaid trial (as in fireSlot).
   if (isLinking(state)) return;
+  // A real bank has no day-by-day replay to catch up: the next sync reads everything since the last good one
+  // (bank/sync.ts), and the days before today land silently there.
+  if (state.bank) return;
   const first = addDays(last, 1) < addDays(today, -MAX_JUMP_DAYS) ? addDays(today, -MAX_JUMP_DAYS) : addDays(last, 1);
   let added = false;
   for (let d = first; d < today; d = addDays(d, 1)) {
@@ -641,7 +675,7 @@ async function dailyReminder(c: Ctx): Promise<void> {
   });
   // The opt-in reminder is not counted by the daily cap, and it carries a promised event text still owed today.
   const reminder: Part = { kind: 'reminder', lead: base };
-  await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub'])]);
+  await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub', 'relink'])]);
   flags.reminderSentDay = c.day;
   if (flags.heldOverAlert) {
     flags.heldOverAlert = false;
@@ -670,7 +704,7 @@ async function evening(c: Ctx): Promise<void> {
   if (liveFor(c)) {
     const snap = refresh(state, c.at);
     const sunday = weekdayOf(c.day) === 7;
-    parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay']));
+    parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay', 'relink']));
     if (sunday) parts.push(...weeklyReviewParts(c, snap));
     const list = headsUps(c, snap);
     if (list.length > 0 && (parts.length > 0 || (!sunday && !eodExpected(c, snap)))) parts.push(...headsUpParts(c, list));
@@ -756,7 +790,7 @@ async function endOfDay(c: Ctx): Promise<void> {
       done: () => { flags.eodSentDay = c.day; },
     });
   }
-  parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay']));
+  parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay', 'relink']));
   const list = headsUps(c, snap);
   if (list.length > 0 && (parts.length > 0 || weekdayOf(c.day) !== 7)) parts.push(...headsUpParts(c, list));
   await sendProactive(c, parts);

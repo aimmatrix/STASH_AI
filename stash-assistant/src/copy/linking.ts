@@ -59,6 +59,34 @@ export function linkFailed(reason: string, url: string): string {
   return `That didn't link: ${reason}\nHere's a fresh link when you're ready:\n${url}`;
 }
 
+/** The bank ended the link (the consent ran out or was withdrawn): said once, with a link to renew it. */
+export function relinkAsk(url: string): string {
+  return `Your bank link has ended, so I can't see your new spending. Linking it again takes a minute:\n${url}`;
+}
+
+/** Linked before Stash kept reading the bank every day: said once, with a link to link it once more. */
+export function relinkUpgrade(url: string): string {
+  return `To keep your spending up to date every day, I need you to link your bank once more. It takes a minute:\n${url}`;
+}
+
+/** After a cash log that looks like a payment the bank already showed: one yes/no question, no assumptions. */
+export function samePaymentAsk(i: { amount: string; what: string }): string {
+  return `Is that the ${i.amount} ${i.what} from your bank?`;
+}
+
+export function samePaymentYes(): string {
+  return "Got it, I'll count it once.";
+}
+
+export function samePaymentNo(): string {
+  return "OK, I've kept both.";
+}
+
+/** They linked again. */
+export function relinkDone(): string {
+  return "You're linked again. I'm reading your latest spending now.";
+}
+
 export function linkUnavailable(country: CountryCode): string {
   return `Linking ${COUNTRIES[country].banks} isn't switched on yet. I'll text you as soon as it is.`;
 }

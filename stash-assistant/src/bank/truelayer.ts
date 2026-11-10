@@ -1,9 +1,10 @@
 // TrueLayer (UK) Data API: hosted bank login -> code -> accounts, cards and 12
 // months of transactions. Same auth URL rules as the app's
 // supabase/functions/_shared/trueLayerClient.ts (sandbox needs the mock bank).
+import { createHash } from 'node:crypto';
 import type { Pence, Txn, TxnType } from '../types';
-import { toIsoDay } from '../clock';
-import { fetchJson, LinkError, type BankProvider, type Fetch, type LinkedAccount } from './types';
+import { addDays, toIsoDay } from '../clock';
+import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export interface TrueLayerConfig { clientId: string; clientSecret: string; redirectUri: string; live: boolean }
 
@@ -24,7 +25,16 @@ interface TlBalance { current?: number; available?: number }
 export interface TlTxn {
   transaction_id: string; timestamp: string; description?: string; amount: number; currency?: string;
   transaction_type?: 'DEBIT' | 'CREDIT' | string; transaction_category?: string; merchant_name?: string;
+  normalised_provider_transaction_id?: string;
+  meta?: { provider_transaction_id?: string };
 }
+
+/**
+ * TrueLayer's `to` for a window that must include `day`: a date boundary, taken here as NOT including that day, so the next
+ * day is asked for. UNVERIFIED against the live API (a payment on `day` is also asked for if `to` is inclusive; the
+ * callers de-duplicate either way).
+ */
+export const trueLayerTo = (day: string): string => addDays(day, 1);
 
 const toMinor = (major: number): Pence => Math.round(major * 100);
 
@@ -47,6 +57,8 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = []): Txn {
   const description = (t.description ?? t.merchant_name ?? 'Unknown').trim();
   const text = `${description} ${t.merchant_name ?? ''}`.toLowerCase();
   const own = ownNames.some((n) => n.length > 3 && text.includes(n.toLowerCase()));
+  // The bank's own reference for the payment, when it gives one: a pending payment and its booked copy share it.
+  const ref = t.normalised_provider_transaction_id ?? t.meta?.provider_transaction_id;
   return {
     id: `tl_${t.transaction_id}`,
     date: toIsoDay(new Date(t.timestamp)),
@@ -54,7 +66,28 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = []): Txn {
     description,
     ...(t.merchant_name ? { counterparty: t.merchant_name } : {}),
     type: own ? 'transfer_own' : typeOf(t, signed),
+    ...(ref ? { ref } : {}),
   };
+}
+
+/** A pending payment: the same shape, flagged. Pending items can come without an id, so one is made from what they say. */
+export function mapTrueLayerPending(t: TlTxn, accountId: string, ownNames: string[] = []): Txn {
+  const base = mapTrueLayerTxn(t, ownNames);
+  const id = t.transaction_id
+    ? base.id
+    : `tlp_${createHash('sha256').update(`${accountId}|${t.timestamp}|${t.amount}|${t.description ?? ''}`).digest('hex').slice(0, 16)}`;
+  return { ...base, id, pending: true };
+}
+
+/** TrueLayer's answer to a call, as the sync sees it: the consent is over, or something that may pass. */
+function sortOut(err: unknown, where: 'token' | 'data'): Error {
+  const status = errorStatus(err);
+  const code = String((errorBody(err) as { error?: unknown } | null)?.error ?? '').toLowerCase();
+  // A refresh token the bank no longer honours (expired after 90 days, or revoked): the user must link again.
+  if (code === 'invalid_grant') return new ConsentError();
+  // On a data call, 401 is an access the bank has ended; 403 sca_exceeded is the bank asking for a fresh approval.
+  if (where === 'data' && (status === 401 || (status === 403 && code === 'sca_exceeded'))) return new ConsentError();
+  return new SyncError(status ? `TrueLayer answered ${status}` : 'TrueLayer could not be reached', status);
 }
 
 export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, now: () => Date = () => new Date()): BankProvider {
@@ -96,8 +129,9 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
       if (!i.query.code) throw new LinkError("Your bank didn't send the link back.");
 
       let access: string;
+      let refresh: string | undefined;
       try {
-        const tokens = await fetchJson<{ access_token: string }>(f, `${authBase}/connect/token`, {
+        const tokens = await fetchJson<{ access_token: string; refresh_token?: string }>(f, `${authBase}/connect/token`, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
@@ -106,6 +140,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
           }),
         });
         access = tokens.access_token;
+        refresh = tokens.refresh_token;
       } catch {
         throw new LinkError('That link expired before it finished.');
       }
@@ -144,6 +179,65 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         currency: 'GBP',
         accounts: linked,
         txns: txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))),
+        ...(refresh ? { credential: refresh } : {}),
+        ownNames,
+      };
+    },
+
+    async sync(i) {
+      if (!cfg) throw new SyncError('UK bank linking is not set up.');
+      let access: string;
+      let rotated: string | undefined;
+      try {
+        const tokens = await fetchJson<{ access_token: string; refresh_token?: string }>(f, `${authBase}/connect/token`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token', client_id: cfg.clientId, client_secret: cfg.clientSecret, refresh_token: i.credential,
+          }),
+        });
+        access = tokens.access_token;
+        if (tokens.refresh_token && tokens.refresh_token !== i.credential) rotated = tokens.refresh_token;
+      } catch (err) {
+        throw sortOut(err, 'token');
+      }
+      // The old token is dead the moment a new one is issued: keep the new one before anything else can fail.
+      if (rotated) await i.onCredential?.(rotated);
+      if (!access) throw new SyncError('TrueLayer sent no access token');
+
+      const get = async <T>(path: string): Promise<T[]> => {
+        try { return await list<T>(access, path); } catch (err) { throw sortOut(err, 'data'); }
+      };
+      const range = `from=${i.from}&to=${trueLayerTo(i.to)}`;
+      const txns: Txn[] = [];
+      const failedAccounts: (number | undefined)[] = [];
+      let pendingComplete = true;
+      for (const a of i.accounts) {
+        const kind = a.type === 'CREDIT_CARD' ? 'cards' : 'accounts';
+        // One account the bank cannot read (a closed card answering 404, a timeout) never stops the others. Its pending payments
+        // were not read either, so the pending list is not complete. A consent that has ended still ends the whole sync.
+        try {
+          txns.push(...(await get<TlTxn>(`/data/v1/${kind}/${a.id}/transactions?${range}`)).map((t) => mapTrueLayerTxn(t, i.ownNames)));
+        } catch (err) {
+          if (err instanceof ConsentError) throw err;
+          failedAccounts.push(err instanceof SyncError ? err.status : undefined);
+          pendingComplete = false;
+          continue;
+        }
+        try {
+          txns.push(...(await get<TlTxn>(`/data/v1/${kind}/${a.id}/transactions/pending`)).map((t) => mapTrueLayerPending(t, a.id, i.ownNames)));
+        } catch (err) {
+          if (err instanceof ConsentError) throw err;
+          pendingComplete = false; // not every bank offers pending payments: the booked ones still count
+        }
+      }
+      const seen = new Set<string>();
+      return {
+        txns: txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))),
+        pendingComplete,
+        currency: 'GBP',
+        ...(rotated ? { credential: rotated } : {}),
+        ...(failedAccounts.length > 0 ? { failedAccounts } : {}),
       };
     },
   };

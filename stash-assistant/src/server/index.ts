@@ -18,6 +18,7 @@ import type { Deps } from '../types';
 import { receiveInbound } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
 import { createProviders } from '../bank';
+import { createVault, KEY_ENV } from '../bank/vault';
 import { findByPayToken } from '../brain/linking';
 import { markPaid } from '../brain/trial';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
@@ -51,9 +52,14 @@ const send = createSender({ store, clock, env, log });
 const port = Number(env.PORT) || 4400;
 const baseUrl = (env.PUBLIC_BASE_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, '');
 const library = createCategoryLibrary({ file: join(ROOT, 'data', 'category-library.json') });
-const deps: Deps = { store, clock, llm, send, log, library, baseUrl };
-// Bank data is fetched in real time (the providers don't know about the virtual clock).
+// Bank data is fetched in real time (the providers don't know about the virtual clock). Their credentials are
+// kept encrypted with BANK_TOKEN_KEY (bank/vault.ts); without it nothing is stored and the bank is read only once, at link time.
 const providers = createProviders(env);
+const vault = createVault(env);
+if (!vault.keyed && !vault.canStore) {
+  console.warn(`${KEY_ENV} is not set: a linked bank is read once, at link time, and live bank sync is off. Set it to 32 random bytes (openssl rand -hex 32).`);
+}
+const deps: Deps = { store, clock, llm, send, log, library, baseUrl, bank: { providers, vault } };
 
 const handlers: AppHandlers = {
   onboard: (i) => onboardUser(deps, {

@@ -62,27 +62,34 @@ export function upcomingBills(i: { bills: { label: string; amount: Pence; due: I
   return `Coming out this week:\n${lines.join('\n')}\nAll already set aside.`;
 }
 
-/** After 'I spent £8 on a haircut'. */
-export function spendLogged(i: {
-  amount: Pence; label?: string; day: DayState; tomorrow: { amount: Pence; days: number } | null;
-}): string {
+/** Just the acknowledgement: "Got it, £12 on lunch." (when a question follows in the same message). */
+export function spendLoggedShort(i: { amount: Pence; label?: string }): string {
+  return `Got it, ${money(i.amount)}${i.label ? ` on ${i.label}` : ''}.`;
+}
+
+/** Where today stands after a spend: "£20 left for today.", the over-today line, or the over-the-week line (engine figures). */
+export function spendFigure(i: { day: DayState; tomorrow: { amount: Pence; days: number } | null }): string {
   const d = i.day;
-  const what = i.label ? ` on ${i.label}` : '';
-  const got = `Got it, ${money(i.amount)}${what}.`;
   if (d.overWeek) {
     const tail = i.tomorrow ? 'Keeping the rest of the week light will help.' : NEXT_WEEK;
-    return `${got} That puts you ${money(-d.remainingWeek)} past this week's amount. ${tail}`;
+    return `That puts you ${money(-d.remainingWeek)} past this week's amount. ${tail}`;
   }
   if (d.overToday) {
     const over = `That's ${money(d.spentToday - d.allowanceToday)} over today's ${money(d.allowanceToday)}.`;
     if (i.tomorrow && i.tomorrow.amount > 0) {
       const when = i.tomorrow.days === 1 ? 'tomorrow' : 'a day from tomorrow';
-      return `${got} ${over} About ${money(i.tomorrow.amount)} ${when}.`;
+      return `${over} About ${money(i.tomorrow.amount)} ${when}.`;
     }
-    return `${got} ${over}`;
+    return over;
   }
-  const left = Math.max(0, d.allowanceToday - d.spentToday);
-  return `${got} ${money(left)} left for today.`;
+  return `${money(Math.max(0, d.allowanceToday - d.spentToday))} left for today.`;
+}
+
+/** After 'I spent £8 on a haircut'. */
+export function spendLogged(i: {
+  amount: Pence; label?: string; day: DayState; tomorrow: { amount: Pence; days: number } | null;
+}): string {
+  return `${spendLoggedShort(i)} ${spendFigure(i)}`;
 }
 
 function goalLine(g: Goal): string {

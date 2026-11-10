@@ -27,7 +27,19 @@ import { isQuietHours } from '../clock';
  * and when there is not room the ones at the end are dropped first (promised parts are never dropped).
  */
 export const PART_ORDER = ['reminder', 'review', 'eod', 'trial', 'event', 'sub_reminder', 'heads_up', 'income'] as const;
-export type PartKind = (typeof PART_ORDER)[number];
+/**
+ * Parts that rank after all of PART_ORDER (kept out of that list on purpose: it is the documented priority order).
+ * 'relink': the one text that tells a user their bank link has ended (task 2.1). It rides on the day's message or,
+ * when it is the only thing due, it is the day's message; it stays owed (BankSync.relinkOwed) until it is sent once.
+ */
+export const LAST_PARTS = ['relink'] as const;
+export type PartKind = (typeof PART_ORDER)[number] | (typeof LAST_PARTS)[number];
+
+/** Where a part sits in the order: PART_ORDER first, then LAST_PARTS. */
+const rankOf = (k: PartKind): number => {
+  const i = (PART_ORDER as readonly string[]).indexOf(k);
+  return i >= 0 ? i : PART_ORDER.length + (LAST_PARTS as readonly string[]).indexOf(k);
+};
 
 /** The message kind a part gives the message when it leads. */
 export const MESSAGE_KIND: Record<PartKind, OutboundKind> = {
@@ -39,6 +51,7 @@ export const MESSAGE_KIND: Record<PartKind, OutboundKind> = {
   sub_reminder: 'sub_reminder',
   heads_up: 'bill_heads_up',
   income: 'income_landed',
+  relink: 'link',
 };
 
 /** Parts that do not use up the day: the opt-in daily reminder (over alerts never come through here). OWNER QUESTION: keep exempt? */
@@ -102,7 +115,7 @@ export function composeProactive(parts: readonly Part[]): Composed | null {
   if (parts.length === 0) return null;
   const sorted = parts
     .map((p, i) => ({ p, i }))
-    .sort((a, b) => PART_ORDER.indexOf(a.p.kind) - PART_ORDER.indexOf(b.p.kind) || a.i - b.i)
+    .sort((a, b) => rankOf(a.p.kind) - rankOf(b.p.kind) || a.i - b.i)
     .map((x) => x.p);
   const [lead, ...riders] = sorted;
   const kind = MESSAGE_KIND[lead.kind];

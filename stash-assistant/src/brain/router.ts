@@ -17,7 +17,10 @@ import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { buildChatContext, recomputePlan, refresh } from './context';
 import { afterNewTxns } from './events';
-import { continueAfterGoal, isLinking, linkingReply, reminderToggle, type Say } from './linking';
+import { continueAfterGoal, isLinking, linkingReply, relinkMessage, reminderToggle, type Say } from './linking';
+import { adoptEarlyLink } from '../bank/state';
+import { lookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
+import { samePaymentAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
 import { trialReply } from './trial';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { memoryTurn, touchesMemory } from './memoryTurn';
@@ -83,10 +86,41 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       startGoal: (seed) => startGoal(c, refresh(state, c.now), seed),
     });
     if (!used) await route(c, raw);
-  } else if (!(await reminderToggle(state, raw, sayIt))) {
+  } else if (!(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
     await route(c, raw);
   }
   if (state.onboarding?.step === 'goal_flow' && !state.flow) await continueAfterGoal(deps, state, c.now, sayIt);
+}
+
+/** Their bank link has ended and they ask for the link again ("link", "reconnect"): it is sent, and the unprompted text is no longer owed. */
+async function relinkRequest(c: Ctx, raw: string): Promise<boolean> {
+  if (!/^(?:link|re-?link|reconnect|new link|send (?:it|the link) again|resend|again)$/.test(normaliseText(raw))) return false;
+  adoptEarlyLink(c.state); // linked before live sync existed: this is their way to it
+  const bank = c.state.bank;
+  if (!bank || bank.status !== 'needs_relink' || !bank.relinkToken) return false;
+  bank.relinkOwed = false;
+  bank.relinkSentAt = c.now.toISOString();
+  await say(c, 'link', relinkMessage(c.deps, c.state));
+  return true;
+}
+
+/**
+ * "What did I spend today": a user with a real bank gets the bank read again first (not more often than
+ * ON_DEMAND_MIN_MINUTES), so the figure is current. The new payments land quietly: the reply carries the figure.
+ */
+async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
+  if (!c.state.bank) return snap;
+  // The bank may be slow or down: wait only ON_DEMAND_WAIT_MS, then answer from what Stash already has. A slow sync carries on
+  // by itself (it is bounded too) and its payments are there for the next question.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ON_DEMAND_WAIT_MS); });
+  const read = syncBank(c.deps, c.userId, c.now, { reason: 'on_demand', silent: true }).catch(() => null);
+  try {
+    const out = await Promise.race([read, slow]);
+    return out && out.status === 'ok' ? refresh(c.state, c.now) : snap;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
@@ -105,6 +139,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw) return;
   const { state } = c;
   const snap = refresh(state, c.now);
+  expireSamePayment(c, snap.today);
   const rr = parseRules(raw, { pendingQuestion: askedQuestion(state), flow: state.flow, today: snap.today });
 
   // 1. Paused: only RESUME / START gets through.
@@ -118,6 +153,20 @@ async function route(c: Ctx, raw: string): Promise<void> {
       await say(c, 'system', copy.pausedNotice());
     }
     return;
+  }
+
+  // 1b. "Yes, and I also spent 5 on coffee" to "Is that the £12 Pret from the bank?": the yes is answered, then the rest is handled as its own message.
+  if (state.flow?.type === 'same_payment' && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline') {
+    const sp = splitLeadingReply(raw);
+    if (sp) {
+      // ("I also spent 5 on coffee": the "also" is only there to join it to the yes, it is not part of the label.)
+      const text = sp.rest.replace(/\balso\s+/gi, '');
+      const rest = parseRules(text, { today: snap.today });
+      if (rest.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(rest.intent.type)) {
+        await resolveSamePayment(c, state.flow, sp.reply === 'confirm');
+        return dispatch(c, text, rest, refresh(state, c.now));
+      }
+    }
   }
 
   // 2. "Yes that works, and I want to…" (or "yes, going out friday"): answer the waiting question
@@ -266,10 +315,14 @@ async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[
 async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Promise<void> {
   const { state } = c;
   switch (intent.type) {
-    case 'spend_today':
-      return say(c, 'reply', copy.spendToday({ day: snap.day }));
-    case 'week_status':
-      return say(c, 'reply', copy.weekStatus({ day: snap.day, plan: snap.plan }));
+    case 'spend_today': {
+      const now = await currentSnapshot(c, snap);
+      return say(c, 'reply', copy.spendToday({ day: now.day }));
+    }
+    case 'week_status': {
+      const now = await currentSnapshot(c, snap);
+      return say(c, 'reply', copy.weekStatus({ day: now.day, plan: now.plan }));
+    }
     case 'upcoming_bills':
       return say(c, 'reply', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }));
     case 'help':
@@ -426,6 +479,12 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         return true;
       }
       return false;
+    }
+
+    case 'same_payment': {
+      if (!yes && !no) { state.flow = undefined; return false; } // anything else is a fresh message; both stay as they are
+      await resolveSamePayment(c, flow, yes);
+      return true;
     }
 
     case 'goal': {
@@ -624,6 +683,47 @@ async function moveLeftover(c: Ctx, amount: Pence, goalId: string): Promise<void
 // Cash spends
 // ---------------------------------------------------------------------------
 
+type SamePaymentFlow = Extract<FlowState, { type: 'same_payment' }>;
+
+/** The answer to "Is that the £12 Pret from the bank?": yes keeps one payment, no keeps both; either way it is not asked again. */
+async function resolveSamePayment(c: Ctx, flow: SamePaymentFlow, yes: boolean): Promise<void> {
+  const { state } = c;
+  state.flow = undefined;
+  const bank = state.txns.find((t) => t.id === flow.bankId);
+  const cash = state.txns.find((t) => t.id === flow.cashId);
+  if (!bank || !cash) return say(c, 'reply', afford.noted());
+  bank.cashMatched = true;
+  if (yes) state.txns = state.txns.filter((t) => t.id !== flow.cashId);
+  // The figure the question held back, as it stands after the answer (yes counts the payment once, no keeps both).
+  const after = refresh(state, c.now);
+  const figure = copy.spendFigure({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) });
+  await say(c, 'reply', `${yes ? samePaymentYes() : samePaymentNo()} ${figure}`);
+  overSaid(state, after);
+}
+
+/** A reply that carried the over-budget line counts as today's over alert (and the week's, when it said the week is over). */
+function overSaid(state: UserState, after: Snapshot): void {
+  if (!after.day.overToday) return;
+  state.flags.overAlertDay = after.today;
+  if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
+}
+
+/**
+ * The question goes stale: when the user's local day ends, or when a newer question has been asked since (a "yes" must answer that one,
+ * not this). Nothing is merged either way.
+ */
+function expireSamePayment(c: Ctx, today: IsoDay): void {
+  const flow = c.state.flow;
+  if (flow?.type !== 'same_payment') return;
+  if (flow.day !== today || c.state.questions.some((q) => q.status === 'asked' && (q.askedAt ?? '') >= flow.at)) c.state.flow = undefined;
+}
+
+/** 'PRET A MANGER 4821' -> 'Pret A Manger' for a sentence: capitals and card numbers are the bank's, not how a person says it. */
+function sentenceCase(raw: string): string {
+  const w = raw.toLowerCase().replace(/[^a-z' &-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return w.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()) || 'payment';
+}
+
 async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; category?: Category }, raw = ''): Promise<void> {
   const { state, deps } = c;
   const label = intent.label?.trim() || undefined;
@@ -642,9 +742,16 @@ async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; categor
   // Echo their own words ('on a haircut', not 'on haircut') when the label ends their message.
   const onPhrase = raw.toLowerCase().trim().replace(/[.!]+$/, '').match(/\bon ((?:an? |the |some |my )?[a-z][a-z' ]{0,28})$/)?.[1]?.trim();
   const shown = label && onPhrase && onPhrase.endsWith(label.toLowerCase()) ? onPhrase : label;
-  await say(c, 'reply', copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow }));
-  if (after.day.overToday) {
-    state.flags.overAlertDay = after.today;
-    if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
+  // A real bank is linked and the same payment is already there: one message, the short acknowledgement and the one question
+  // (yes keeps one, no keeps both). Never assumed; until they answer both count.
+  const same = state.bank && !state.flow && !askedQuestion(state) ? lookalikeFor(txn, state.txns.filter((t) => t.id !== txn.id)) : undefined;
+  if (same) {
+    // The figure (and any over-budget line) waits for the answer, which changes it: the yes or no reply says it.
+    state.flow = { type: 'same_payment', cashId: txn.id, bankId: same.id, at: nowIso(c), day: after.today };
+    const ask = samePaymentAsk({ amount: formatMoney(intent.amount), what: sentenceCase(same.counterparty ?? same.description) });
+    await say(c, 'question', `${copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) })} ${ask}`);
+    return;
   }
+  await say(c, 'reply', copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow }));
+  overSaid(state, after);
 }

@@ -38,12 +38,20 @@ function clean(raw: string): string {
   return out;
 }
 
-/** Stable key for a transaction's payer or merchant. */
-export function normaliseKey(t: Pick<Txn, 'description' | 'counterparty'>): string {
+/**
+ * The payer or merchant name as the bank wrote it, cleaned of bank prefixes and card references, WITHOUT the merchant
+ * library's grouping ('SHELL 4412' -> 'SHELL', 'BP CONNECT 1234' -> 'BP CONNECT', where normaliseKey gives both 'PETROL').
+ */
+export function merchantName(t: Pick<Txn, 'description' | 'counterparty'>): string {
   let source = t.description ?? '';
   const cp = t.counterparty?.trim();
   if (cp && (PROCESSOR.test(source.trim()) || !source.trim())) source = cp;
-  const cleaned = clean(source);
+  return clean(source);
+}
+
+/** Stable key for a transaction's payer or merchant. */
+export function normaliseKey(t: Pick<Txn, 'description' | 'counterparty'>): string {
+  const cleaned = merchantName(t);
   // A bank transfer to or from someone whose name happens to contain a shop's
   // name ('LEON SMITH', 'R COSTA') is a person, never the shop.
   const type = (t as Partial<Txn>).type;

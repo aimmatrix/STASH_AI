@@ -7,7 +7,7 @@ import { toLocalIsoDay } from '../clock';
 import { createMono, monoConfig } from './mono';
 import { createTrueLayer, trueLayerConfig } from './truelayer';
 import { providerFor } from './countries';
-import { LinkError, type BankProvider, type Fetch } from './types';
+import { LinkError, SyncError, type BankProvider, type Fetch } from './types';
 
 export type Providers = Record<BankProviderId, BankProvider>;
 
@@ -31,12 +31,16 @@ export function createDemoBank(now: () => Date = () => new Date()): BankProvider
         txns: persona.history(toLocalIsoDay(now(), i.tz)),
       };
     },
+    // The demo bank's feed is the scheduler's persona replay, not a sync (no credential is ever kept for it).
+    async sync() {
+      throw new SyncError('The demo bank has nothing to sync.');
+    },
   };
 }
 
 function notYet(id: BankProviderId, label: string): BankProvider {
   const fail = async (): Promise<never> => { throw new LinkError(`Bank linking through ${label} isn't set up yet.`, false); };
-  return { id, label, configured: false, start: fail, finish: fail };
+  return { id, label, configured: false, start: fail, finish: fail, sync: fail };
 }
 
 export function createProviders(env: Record<string, string | undefined>, f: Fetch = fetch, now: () => Date = () => new Date()): Providers {

@@ -7,10 +7,11 @@
 //   (Only the Connect widget hands back a code for /v2/accounts/auth.)
 // - Mono sends no category (null) unless its paid enrichment API is called; the
 //   category library does that job instead.
+import { createHash } from 'node:crypto';
 import type { Pence, Txn, TxnType } from '../types';
 import { toLocalIsoDay } from '../clock';
 import { COUNTRIES } from './countries';
-import { fetchJson, LinkError, type BankProvider, type Fetch } from './types';
+import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch } from './types';
 
 export interface MonoConfig { secretKey: string; live: boolean }
 
@@ -21,6 +22,11 @@ export function monoConfig(env: Record<string, string | undefined>): MonoConfig 
 }
 
 const API = 'https://api.withmono.com';
+/** Mono's `start` and `end` for the transactions call: DD-MM-YYYY. UNVERIFIED against the live API. */
+export const monoDate = (day: string): string => day.split('-').reverse().join('-');
+/** Most transaction pages one sync reads (100 a page): a stop against a provider that never says "last page". */
+const MAX_PAGES = 50;
+const PAGE_SIZE = 100;
 
 interface MonoAccountRow {
   id: string; name?: string; account_number?: string; currency?: string; balance?: number; type?: string;
@@ -30,7 +36,18 @@ interface MonoDetails {
   meta?: { data_status?: string };
   account?: { id?: string; _id?: string; name?: string; currency?: string; balance?: number; type?: string; accountNumber?: string; account_number?: string; institution?: { name?: string } };
 }
-export interface MonoTxn { id?: string; _id?: string; narration?: string; amount: number; type: 'debit' | 'credit' | string; currency?: string; date: string }
+export interface MonoTxn { id?: string; _id?: string; narration?: string; amount: number; type: 'debit' | 'credit' | string; currency?: string; date: string; balance?: number }
+
+/**
+ * Mono saying the account must be authorised again. UNVERIFIED against the live API: the error body of a failed call, or a 200
+ * whose body says `status: 'failed'`, with "reauth" in its code or message (e.g. REAUTHORISATION_REQUIRED). One named function.
+ */
+export function monoNeedsReauth(body: unknown): boolean {
+  const b = body as { code?: unknown; message?: unknown } | null;
+  return /reauth/i.test(`${b?.code ?? ''} ${b?.message ?? ''}`);
+}
+/** A 200 whose body says the call failed (UNVERIFIED shape). */
+const failedBody = (body: unknown): boolean => String((body as { status?: unknown } | null)?.status ?? '').toLowerCase() === 'failed';
 
 const unwrap = <T>(b: unknown): T => (b && typeof b === 'object' && 'data' in b && (b as { data: unknown }).data != null ? (b as { data: T }).data : b as T);
 
@@ -62,7 +79,10 @@ export function mapMonoTxn(t: MonoTxn): Txn {
   } else if (!out && /\bSALARY\b|\bSAL\b|PAYROLL/.test(upper)) {
     type = 'bacs';
   }
-  return { id: `mono_${t.id ?? t._id}`, date: toLocalIsoDay(new Date(t.date), COUNTRIES.NG.tz), amount, description, type };
+  // A row with no id of its own gets one from what it says, so it is the same id on every read and two such rows stay two.
+  const own = t.id ?? t._id;
+  const id = own ?? createHash('sha256').update(`${t.date}|${t.amount}|${t.type}|${t.narration ?? ''}|${t.balance ?? ''}`).digest('hex').slice(0, 16);
+  return { id: `mono_${id}`, date: toLocalIsoDay(new Date(t.date), COUNTRIES.NG.tz), amount, description, type };
 }
 
 export function createMono(
@@ -151,7 +171,38 @@ export function createMono(
           balance: typeof acct.balance === 'number' ? Math.round(acct.balance) : null, used: true,
         }],
         txns,
+        credential: accountId,
+        ownNames: [],
       };
+    },
+
+    async sync(i) {
+      if (!cfg) throw new SyncError('Nigerian bank linking is not set up.');
+      const account = encodeURIComponent(i.credential);
+      const out: Txn[] = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        let body: unknown;
+        try {
+          body = await fetchJson<unknown>(f, `${API}/v2/accounts/${account}/transactions?start=${monoDate(i.from)}&end=${monoDate(i.to)}&paginate=true&limit=${PAGE_SIZE}&page=${page}`, { headers: headers() });
+        } catch (err) {
+          // Mono says the account needs to be authorised again ("reauthorisation required"): the user links again.
+          if (monoNeedsReauth(errorBody(err))) throw new ConsentError();
+          const status = errorStatus(err);
+          // The one account cannot be read at all (404: unlinked at Mono): reported as such, the caller decides what it means.
+          if (page === 1 && status === 404) return { txns: [], pendingComplete: false, currency: 'NGN', failedAccounts: [404] };
+          throw new SyncError(status ? `Mono answered ${status}` : 'Mono could not be reached', status);
+        }
+        if (monoNeedsReauth(body) && failedBody(body)) throw new ConsentError();
+        if (failedBody(body)) throw new SyncError('Mono answered failed');
+        const rows = unwrap<MonoTxn[]>(body);
+        const got = (Array.isArray(rows) ? rows : []).filter((t) => t && t.date);
+        out.push(...got.map(mapMonoTxn));
+        const next = (body as { meta?: { next?: unknown } } | null)?.meta?.next;
+        if (!next || got.length === 0) break;
+      }
+      const seen = new Set<string>();
+      // Mono has no pending payments: whatever it lists is booked.
+      return { txns: out.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))), pendingComplete: true, currency: 'NGN' };
     },
   };
 }

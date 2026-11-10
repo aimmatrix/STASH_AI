@@ -38,6 +38,16 @@ export interface Txn {
   category?: Category;      // set by engine/categorise
   /** 'library': the category came from the category library (AI or another user's answer), so no "what is this?" question. */
   categoryFrom?: 'library';
+  /** Bank sync: the payment is authorised but not booked yet. It counts as spending; the booked copy replaces it (bank/sync.ts). */
+  pending?: boolean;
+  /** Bank sync: the provider's own reference for the payment when it gives one, so a pending payment and its booked copy are the same payment. */
+  ref?: string;
+  /** Bank sync: ids of pending payments this booked payment replaced, so a provider that keeps listing them cannot bring them back. */
+  supersedes?: string[];
+  /** Bank sync: a cash log was merged into this payment (or the user said it is not one), so no cash log is matched or asked about it again. */
+  cashMatched?: true;
+  /** Bank sync: the day the bank booked it, when that is not `date` (a pending payment keeps the day it was spent when it settles). */
+  bookedOn?: IsoDay;
 }
 
 export type ItemStatus = 'confirmed' | 'assumed' | 'needs_answer' | 'excluded';
@@ -214,6 +224,38 @@ export interface OnboardingState {
   linkAttempts: number;
 }
 
+/**
+ * Live bank data for a user who linked a real bank (TrueLayer or Mono): what the daily sync needs, kept in the
+ * store. The credential is ENCRYPTED (bank/vault.ts): never a clear token, never logged.
+ */
+export interface BankSync {
+  provider: BankProviderId;
+  /** The sealed refresh token (TrueLayer) or account id (Mono). Absent when no key was set to seal it: then there is no sync. */
+  credential?: string;
+  /** The accounts and cards whose transactions feed the budget. */
+  accounts: { id: string; type: string; name: string }[];
+  /** The user's own account names (a move between them is not spending). */
+  ownNames: string[];
+  /** 'needs_relink': the bank said the consent ended. Syncing stops until they link again. */
+  status: 'ok' | 'needs_relink';
+  /** The local day of the last sync that worked. */
+  lastSyncDay?: IsoDay;
+  lastSyncAt?: IsoTime;
+  /** The re-link text is still to be sent (the day's one message had gone, or it is quiet hours). Cleared when sent: it goes once. */
+  relinkOwed?: boolean;
+  relinkSentAt?: IsoTime;
+  /** The unguessable token in the re-link URL (/link/<token>); valid until it is used. */
+  relinkToken?: string;
+  /** What the provider needs between start and finish of the re-link (e.g. Mono's customer id). */
+  relinkMeta?: Record<string, string>;
+  /** Payments the last sync could not safely merge with a cash log (two candidates). Kept as a count for the panel. */
+  ambiguousMerges?: number;
+  /** The first local day on which the bank answered "not found" (404) for every account; cleared by any good read. */
+  accountsGoneSince?: IsoDay;
+  /** 'upgrade': linked before live sync existed (no credential was kept), so the one re-link text asks them to link once more. */
+  relinkReason?: 'upgrade';
+}
+
 /** A real messaging app Stash can text on. The simulator is always on beside it. */
 export type Channel = 'whatsapp' | 'imessage';
 
@@ -353,7 +395,9 @@ export type FlowState =
   | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal }
   | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number }
   | { type: 'leftover'; amount: Pence; goalId: string }
-  | { type: 'free_text_answer'; questionId: string; attempts: number };
+  | { type: 'free_text_answer'; questionId: string; attempts: number }
+  /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
+  | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay };
 
 export interface UserFlags {
   sendToWhatsApp: boolean;        // control panel toggle; WhatsApp still needs the allow-list
@@ -410,6 +454,8 @@ export interface UserState {
   guardLog: { at: IsoTime; reply: string; reason: string }[];
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
+  /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
+  bank?: BankSync;
 }
 
 export interface StoreMeta { clockIso?: IsoTime }
@@ -449,6 +495,8 @@ export interface Deps {
   library?: import('./engine/categoryLibrary').CategoryLibrary;
   /** Where links in messages point, e.g. http://localhost:4400 or the public tunnel. */
   baseUrl?: string;
+  /** Live bank data: the providers and the vault for their credentials. Absent = no sync (demo personas only). */
+  bank?: { providers: import('./bank').Providers; vault: import('./bank/vault').Vault };
 }
 
 /** Current numbers for a user at a moment (brain/context.ts snapshot()). */

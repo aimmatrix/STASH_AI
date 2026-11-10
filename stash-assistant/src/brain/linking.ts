@@ -11,6 +11,8 @@ import { randomBytes } from 'node:crypto';
 import type { Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
+import { bankStateFrom } from '../bank/state';
+import { mergeFetched } from '../bank/sync';
 import { COUNTRIES, countryFromPhone, parseCountryReply, syncTimeZone, timeZoneFor } from '../bank/countries';
 import type { LinkedBank } from '../bank/types';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
@@ -48,6 +50,23 @@ export function payUrl(deps: Deps, state: UserState): string {
 export function findByLinkToken(deps: Deps, token: string): UserState | undefined {
   if (!token) return undefined;
   return deps.store.list().find((u) => u.onboarding?.linkToken === token);
+}
+
+/** The link in the one re-link text (/link/<token>): valid until it is used. */
+export function relinkUrl(deps: Deps, state: UserState): string {
+  return linkUrl(deps, state.bank?.relinkToken ?? '');
+}
+
+/** The one re-link text: the bank link ended, or (linked before live sync existed) link once more. */
+export function relinkMessage(deps: Deps, state: UserState): string {
+  const url = relinkUrl(deps, state);
+  return state.bank?.relinkReason === 'upgrade' ? lc.relinkUpgrade(url) : lc.relinkAsk(url);
+}
+
+/** The user whose bank consent ended and whose re-link link this is. */
+export function findByRelinkToken(deps: Deps, token: string): UserState | undefined {
+  if (!token) return undefined;
+  return deps.store.list().find((u) => u.bank?.status === 'needs_relink' && u.bank.relinkToken === token);
 }
 
 export function findByPayToken(deps: Deps, token: string): UserState | undefined {
@@ -267,6 +286,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   const userId = state.profile.userId;
   const say: Say = async (kind, text) => { await deps.send(userId, kind, text); };
+  const cashCurrency = state.profile.currency;
 
   state.profile.currency = linked.currency;
   syncTimeZone(state.profile);
@@ -278,8 +298,15 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   ob.linkedAt = now.toISOString();
   ob.linkToken = newToken(); // the used link can't be replayed
   ob.linkMeta = undefined;
-  const txns: Txn[] = linked.txns.filter((t) => t.date <= today);
-  state.txns = txns;
+  // The bank's history replaces anything else, but cash logs they made stay (linkedHistory: merged as the sync does).
+  const { txns, cash, ambiguous } = linkedHistory(state.txns, linked.txns.filter((t) => t.date <= today), {
+    mergeCash: cashCurrency === linked.currency, today,
+  });
+  state.txns = [...txns, ...cash];
+  // A real bank (not the demo): keep what the daily sync needs, with the credential sealed (bank/state.ts).
+  const bank = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
+  if (bank) state.bank = { ...bank, ...(ambiguous > 0 ? { ambiguousMerges: ambiguous } : {}) };
+  else delete state.bank;
   deps.store.put(state);
 
   await withCurrency(linked.currency, async () => {
@@ -289,7 +316,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
       const res = await categoriseWithLibrary(txns, {
         library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now,
       });
-      state.txns = res.txns;
+      state.txns = [...res.txns, ...cash];
       deps.log?.(`categorise ${userId}: rules ${res.stats.fromRules}, library ${res.stats.fromLibrary}, ai ${res.stats.fromAi}, unknown ${res.stats.unresolved}, ai calls ${res.stats.aiCalls}`);
     }
     const snap = refresh(state, now);
@@ -297,6 +324,21 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
     await say('digest', lc.digest(lc.digestFigures(snap.analysis, snap.today)));
   });
   deps.store.put(state);
+}
+
+/**
+ * The first link: the bank's history, plus the cash logs already in the store (they are never wiped). A cash log is merged
+ * into an imported payment of the same amount within MANUAL_MERGE_WINDOW_DAYS when exactly one pairing is possible (the
+ * sync's own rule, bank/sync.ts mergeFetched); with two candidates both are kept and counted in `ambiguous`. With no cash
+ * logs the history is exactly what the bank sent. In another currency the logs are kept but never merged.
+ */
+export function linkedHistory(
+  existing: readonly Txn[], imported: Txn[], o: { mergeCash: boolean; today: IsoDay },
+): { txns: Txn[]; cash: Txn[]; ambiguous: number } {
+  const logs = existing.filter((t) => t.type === 'cash_manual');
+  if (logs.length === 0) return { txns: imported, cash: [], ambiguous: 0 };
+  const m = mergeFetched(logs, imported, { pendingComplete: false, mergeCash: o.mergeCash, today: o.today });
+  return { txns: m.added, cash: m.kept, ambiguous: m.ambiguous };
 }
 
 /** The link didn't work: say why in plain words and send a fresh one. */
