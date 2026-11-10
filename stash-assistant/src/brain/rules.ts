@@ -1,7 +1,7 @@
 // The deterministic rules parser (PLAN.md 7.1 step 2): covers the bulk of real
 // traffic with no LLM. Pure functions only: the date comes in through ctx.today.
 import type { Category, FlowState, Intent, IntentResult, IsoDay, Pence, Question } from '../types';
-import { daysInMonth, addDays } from '../clock';
+import { daysInMonth, addDays, weekdayOf } from '../clock';
 import { MONEY_SOURCE, moneyMentions, parseMoney } from '../money';
 import { guessCategory, intentKey } from './intents';
 import type { NotSpendKind } from '../copy/replies';
@@ -756,4 +756,179 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   const alternatives = weakSignals(t, loggable);
   return res({ type: 'unknown' }, alternatives.length ? 0.3 : 0.15, alternatives);
+}
+
+// ---------------------------------------------------------------------------
+// Undo and correct (task 4.2)
+// ---------------------------------------------------------------------------
+//
+// "undo", "that's wrong", "that was rent, not spending", "make that £15", "the £12 was food, not transport", "that was yesterday".
+// Read by rules only (no model), and only whole short sentences: a correction changes the person's own record, so a sentence that is
+// merely LIKE one ("it was my rent" as the answer to a question) must not be taken for it. Every amount a correction names is read
+// by the existing bare-amount reader (parseBareAmount), never invented. FAIL-SAFE (a user's sentence): anything these patterns do not
+// match as a whole is not a correction; the router then treats it as it always did.
+
+/** What the item really was, when it was not spending. */
+export type CorrectionKind = 'rent' | 'bill' | 'income' | 'savings' | 'own' | 'other';
+export type TxnCorrection =
+  | { type: 'kind'; kind: CorrectionKind; amount?: Pence; explicit: boolean }
+  | { type: 'amount'; to: Pence; from?: Pence; explicit: boolean }
+  | { type: 'category'; to: Category; from?: Category; amount?: Pence; explicit: boolean }
+  | { type: 'day'; day: IsoDay; word: string; amount?: Pence; explicit: boolean };
+/**
+ * `explicit`: the sentence carries enough to be a correction even while a question is waiting (it names the amount, says "not spending",
+ * "not X", "make that", "should be"). A bare "it was £15" or "it was for food" is not: with a question waiting it is that question's answer.
+ */
+export type Correction =
+  | { type: 'undo'; older: boolean }
+  | { type: 'wrong'; fix?: TxnCorrection }
+  | TxnCorrection;
+
+const UNDO_RE = new RegExp(
+  "^(?:undo(?: (?:that|it|this|the last(?: one| thing| entry| change)?|last (?:one|thing|entry|change)|my last(?: one| entry)?))?"
+  + "|take (?:that|it) back"
+  + "|(?:delete|remove) (?:that|it|the last(?: one| thing| entry)?|last (?:one|entry))"
+  + "|scrap that"
+  + "|that was a mistake(?: sorry| my bad)?)$",
+);
+const UNDO_OLDER_RE = /^undo (?:the )?(?:(?:one|thing|entry|change) before(?: that| the last(?: one)?| it| this)?|previous(?: one| thing| entry| change)?)$/;
+const WRONG_RE = new RegExp(
+  "^(?:(?:no|nope|nah)\\s+)?(?:(?:that|it)(?:'?s|\\s+(?:is|was))\\s+(?:wrong|incorrect|not right|not correct|not what i (?:said|meant))"
+  + "|(?:that|it)\\s+(?:isn'?t|wasn'?t|is not|was not)\\s+(?:right|correct|what i (?:said|meant)))(?:\\s+(.*))?$",
+);
+
+const AMT_SRC = `(?:[£₦$€]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?[km]?|\\d[\\d,]*(?:\\.\\d{1,2})?(?:\\s?(?:quid|pounds?|naira|gbp|ngn))?)`;
+const AMT = `(${AMT_SRC})`;
+const BE = "(?:that|it|this)(?:'?s|\\s+(?:is|was))?";
+
+const amountToken = (tok: string | undefined): Pence | undefined => (tok === undefined ? undefined : (parseBareAmount(tok) ?? undefined));
+
+const AMOUNT_FORMS: { re: RegExp; to: number; from?: number; explicit: boolean }[] = [
+  // "make that £15", "change it to £15"
+  { re: new RegExp(`^(?:make|change|set|update|correct|fix|amend)\\s+(?:that|it|this|the last one)(?:\\s+(?:to|be|into|as))?\\s+${AMT}$`), to: 1, explicit: true },
+  // "it was £15 not £12"
+  { re: new RegExp(`^${BE}\\s+(?:(?:actually|really|only|about)\\s+)?${AMT}\\s+not\\s+${AMT}$`), to: 1, from: 2, explicit: true },
+  // "it should be £15 (not £12)"
+  { re: new RegExp(`^(?:(?:that|it|this)\\s+)?(?:should be|should have been|should'?ve been|shouldve been|was meant to be|is meant to be)\\s+${AMT}(?:\\s+not\\s+${AMT})?$`), to: 1, from: 2, explicit: true },
+  // "actually £15", "it was actually £15"
+  { re: new RegExp(`^(?:${BE}\\s+)?actually\\s+${AMT}$`), to: 1, explicit: true },
+  // "the £12 should be £15", "the £12 was actually £15"
+  { re: new RegExp(`^(?:the\\s+)?${AMT}\\s+(?:should be|should have been|should'?ve been|was actually|is actually|was really)\\s+${AMT}$`), to: 2, from: 1, explicit: true },
+  // "it was £15": bare, so not a correction while a question is waiting
+  { re: new RegExp(`^${BE}\\s+${AMT}$`), to: 1, explicit: false },
+];
+
+const CAT_NAMES: [RegExp, Category][] = [
+  [/^foods?$/, 'Food'], [/^transport$/, 'Transport'], [/^housing$/, 'Housing'], [/^bills?$/, 'Bills'], [/^shopping$/, 'Shopping'],
+  [/^entertainment$/, 'Entertainment'], [/^health$/, 'Health'], [/^subscriptions?$/, 'Subscriptions'], [/^savings?$/, 'Savings'], [/^other$/, 'Other'],
+];
+/** A word or two for a category: a category's own name, or what guessCategory knows ('taxi', 'lunch'). Anything else is undefined: never guessed. */
+function categoryFromWords(words: string | undefined): Category | undefined {
+  const w = (words ?? '').trim().replace(/^(?:the|a|an|my|some)\s+/, '');
+  if (!w) return undefined;
+  for (const [re, c] of CAT_NAMES) if (re.test(w)) return c;
+  const guessed = guessCategory(w);
+  return guessed === 'Other' ? undefined : guessed;
+}
+const CAT_LEAD = '(?:for\\s+|under\\s+|in\\s+|as\\s+|a\\s+|an\\s+|the\\s+)?';
+const CAT_FORMS: { re: RegExp; to: number; from?: number; amount?: number; explicit: boolean }[] = [
+  // "the £12 was for food, not transport"
+  { re: new RegExp(`^the\\s+${AMT}\\s+(?:was|is|were)\\s+(?:actually\\s+)?${CAT_LEAD}([a-z]+(?: [a-z]+)?)(?:\\s+not\\s+${CAT_LEAD}([a-z]+(?: [a-z]+)?))?$`), amount: 1, to: 2, from: 3, explicit: true },
+  // "that was food, not transport"
+  { re: new RegExp(`^${BE}\\s+(?:actually\\s+)?${CAT_LEAD}([a-z]+(?: [a-z]+)?)\\s+not\\s+${CAT_LEAD}([a-z]+(?: [a-z]+)?)$`), to: 1, from: 2, explicit: true },
+  // "make that food", "put it under transport"
+  { re: new RegExp(`^(?:make|put|file|move|change)\\s+(?:that|it|this)\\s+(?:(?:under|in|into|to|as)\\s+)?([a-z]+(?: [a-z]+)?)$`), to: 1, explicit: true },
+  // "it was for food": bare
+  { re: new RegExp(`^${BE}\\s+(?:for|under|in)\\s+([a-z]+(?: [a-z]+)?)$`), to: 1, explicit: false },
+];
+
+const KIND_WORDS: [CorrectionKind, string][] = [
+  ['rent', '(?:rent|mortgage)(?: payment)?'],
+  ['bill', '(?:bills?|direct debits?|standing orders?|subscriptions?|council tax|utility bills?|utilit(?:y|ies))'],
+  ['income', '(?:income|pay|wages?|salary|money (?:coming )?in|paid in)'],
+  ['savings', '(?:(?:a )?(?:transfer|payment|move) (?:to|into) (?:my )?(?:savings(?: pot| account)?|saving|pot|isa)|(?:savings(?: pot| account)?|saving|pot|isa))'],
+  ['own', '(?:(?:a )?(?:transfer|move)(?: (?:to|between) (?:my )?(?:own|other|another)(?: accounts?)?)?|(?:to|into) (?:my )?(?:own|other) account|between my accounts|my own (?:account|money))'],
+];
+const NOT_SPEND = '(?:a\\s+)?(?:spend|spending|spent)';
+const KIND_HEAD = new RegExp(
+  `^(?:the\\s+${AMT}\\s+(?:was|is)|(?:that|it|this)(?:'?s|\\s+(?:was|is))|(?:that|it|this)\\s+(?:wasn'?t|isn'?t|was not|is not))\\s+(.+)$`,
+);
+const KIND_HEAD_NEG = /^(?:that|it|this)\s+(?:wasn'?t|isn'?t|was not|is not)\s/;
+
+function kindFrom(t: string): TxnCorrection | null {
+  const head = t.match(KIND_HEAD);
+  if (!head) return null;
+  const amount = amountToken(head[1]);
+  const rest = head[2].replace(/^(?:actually|really|just)\s+/, '');
+  // "that wasn't spending", "that's not spending": nothing says what it was, so it is only taken out of spending.
+  if (KIND_HEAD_NEG.test(t) || /^not\s/.test(rest)) {
+    if (new RegExp(`^(?:not\\s+)?${NOT_SPEND}$`).test(rest)) return { type: 'kind', kind: 'other', ...(amount !== undefined ? { amount } : {}), explicit: true };
+    return null;
+  }
+  for (const [kind, words] of KIND_WORDS) {
+    const re = new RegExp(`^(?:(?:a|an|my|the|for|to|just|actually)\\s+)*${words}(?:\\s+(?:payment|transfer|money))?(?:\\s+(?:and\\s+)?(?:is\\s+)?not\\s+${NOT_SPEND}(?:\\s+for spending)?)?$`);
+    if (re.test(rest)) return { type: 'kind', kind, ...(amount !== undefined ? { amount } : {}), explicit: amount !== undefined || /\bnot\s/.test(rest) };
+  }
+  return null;
+}
+
+const WEEKDAYS: Record<string, number> = { monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, sunday: 7 };
+const DAY_FORM = new RegExp(
+  `^(?:${BE}|the\\s+${AMT}\\s+(?:was|is)|make\\s+(?:that|it|this))\\s+(?:actually\\s+)?(?:on\\s+)?(yesterday|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$`,
+);
+
+function dayFrom(t: string, today: IsoDay): TxnCorrection | null {
+  const m = t.match(DAY_FORM);
+  if (!m) return null;
+  const word = m[2];
+  let day: IsoDay;
+  if (word === 'today') day = today;
+  else if (word === 'yesterday') day = addDays(today, -1);
+  else day = addDays(today, -((weekdayOf(today) - WEEKDAYS[word] + 7) % 7)); // the latest such day up to today: never one still to come
+  const amount = amountToken(m[1]);
+  return { type: 'day', day, word, ...(amount !== undefined ? { amount } : {}), explicit: true };
+}
+
+function bodyCorrection(t: string, today: IsoDay): TxnCorrection | null {
+  for (const f of AMOUNT_FORMS) {
+    const m = t.match(f.re);
+    if (!m) continue;
+    const to = amountToken(m[f.to]);
+    if (to === undefined) return null; // an amount we cannot read for certain: not a correction
+    const from = f.from ? amountToken(m[f.from]) : undefined;
+    return { type: 'amount', to, ...(from !== undefined ? { from } : {}), explicit: f.explicit };
+  }
+  // A kind ("rent, not spending") is read before a category: 'bill' is both a kind and a category's name, and the kind wins.
+  const kind = kindFrom(t);
+  if (kind) return kind;
+  const day = dayFrom(t, today);
+  if (day) return day;
+  for (const f of CAT_FORMS) {
+    const m = t.match(f.re);
+    if (!m) continue;
+    const to = categoryFromWords(m[f.to]);
+    if (!to) return null; // a word that is no category: not a correction (never guessed)
+    const from = f.from ? categoryFromWords(m[f.from]) : undefined;
+    const amount = f.amount ? amountToken(m[f.amount]) : undefined;
+    return { type: 'category', to, ...(from ? { from } : {}), ...(amount !== undefined ? { amount } : {}), explicit: f.explicit || amount !== undefined };
+  }
+  return null;
+}
+
+/** Is this text an undo or a correction? Pure; `today` is the user's own day. Null means it is not one: route it as usual. */
+export function parseCorrection(raw: string, today: IsoDay): Correction | null {
+  const base = normaliseText(raw ?? '');
+  if (!base) return null;
+  const t = stripFiller(base);
+  if (!t) return null;
+  if (UNDO_OLDER_RE.test(t)) return { type: 'undo', older: true };
+  if (UNDO_RE.test(t)) return { type: 'undo', older: false };
+  const wrong = /^(?:(?:no|nope|nah)\s+)?wrong$/.test(t) ? ([t, ''] as RegExpMatchArray) : t.match(WRONG_RE);
+  if (wrong) {
+    const rest = stripFiller((wrong[1] ?? '').trim());
+    const fix = rest ? bodyCorrection(rest, today) : null;
+    // "no that's wrong, it was £15": the sentence says what it should be, so that is applied (and it is explicit by being said as a fix).
+    return { type: 'wrong', ...(fix ? { fix: { ...fix, explicit: true } } : {}) };
+  }
+  return bodyCorrection(t, today);
 }

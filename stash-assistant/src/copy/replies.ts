@@ -264,3 +264,106 @@ export function notSure(): string {
 export function system(text: string): string {
   return text.trim();
 }
+
+// ---------------------------------------------------------------------------
+// Undo and correct (task 4.2). One short line each: what was changed, with its figure. Never a question unless one is needed to get
+// it right (one at most), never a figure the engine did not give. Amounts show as typed ('£12.50'), not rounded.
+// ---------------------------------------------------------------------------
+
+const exact = (p: Pence): string => formatExact(p);
+const onWhat = (label?: string): string => (label ? ` on ${label}` : '');
+
+/** "undo" with nothing of Stash's own to undo (or nothing recent). Nothing was changed. */
+export function nothingToUndo(): string {
+  return "I haven't changed anything for you lately, so there's nothing to undo.";
+}
+/** "that's wrong" with nothing to put back: it asks what looks wrong, and changes nothing. */
+export function wrongNothing(): string {
+  return "Sorry about that. I haven't changed anything lately. What looks wrong?";
+}
+/** A correction ("make that £15") with nothing recent to change. */
+export function nothingToChange(): string {
+  return "I haven't logged anything lately, so there's nothing to change.";
+}
+export function alreadyUndone(): string {
+  return `That's already undone. Say "undo the one before" to go back one more.`;
+}
+export function nothingBefore(): string {
+  return "There's nothing before that to undo.";
+}
+/** The change was made before last Sunday's review: it is left alone. */
+export function beforeReview(): string {
+  return "That was before your Sunday review, so I've left it as it is.";
+}
+export function alreadyGone(): string {
+  return "That one's already gone, so I haven't changed anything.";
+}
+
+export function undoneSpend(i: { amount: Pence; label?: string; figure: string }): string {
+  return `Removed: ${exact(i.amount)}${onWhat(i.label)}. ${i.figure}`;
+}
+export function undoneEdit(i: { amount: Pence; label?: string; what: 'amount' | 'category' | 'kind' | 'day'; figure?: string }): string {
+  const put = i.what === 'amount' ? 'the old amount back' : i.what === 'category' ? 'the old category back' : i.what === 'day' ? 'the old day back' : 'it back as spending';
+  return `Put ${put}: ${exact(i.amount)}${onWhat(i.label)}.${i.figure ? ` ${i.figure}` : ''}`;
+}
+export function undoneGoalAdd(i: { amount: Pence; goal: Goal }): string {
+  return `Took ${exact(i.amount)} back out of ${i.goal.name}. It's at ${money(i.goal.saved)} of ${money(i.goal.target)}.`;
+}
+export function undoneGoalNew(i: { name: string }): string {
+  return `Removed your ${i.name} goal.`;
+}
+/** `week`: the engine's week line after the answer is taken back. */
+export function undoneAnswer(i: { label: string; week: string }): string {
+  return `Undone: your answer "${i.label}". ${i.week}`;
+}
+/** "that's wrong": what was undone, then the one question that gets it right. */
+export function thenAskWhat(undone: string): string {
+  return `${undone} What should it be?`;
+}
+
+export function changedAmount(i: { label?: string; from: Pence; to: Pence; figure: string }): string {
+  return `Changed ${i.label ?? 'it'} from ${exact(i.from)} to ${exact(i.to)}. ${i.figure}`;
+}
+export function changedCategory(i: { amount: Pence; label?: string; from: string; to: string }): string {
+  return `Moved the ${exact(i.amount)}${onWhat(i.label)} from ${i.from} to ${i.to}.`;
+}
+export function changedDay(i: { amount: Pence; label?: string; word: string; figure: string }): string {
+  return `Moved the ${exact(i.amount)}${onWhat(i.label)} to ${i.word}. ${i.figure}`;
+}
+/** Taken out of spending. `kind` says what the person called it; income is never counted, it is only not spending. */
+export function takenOutOfSpending(i: { amount: Pence; label?: string; kind: 'rent' | 'bill' | 'income' | 'savings' | 'own' | 'other'; figure: string }): string {
+  const what = i.kind === 'rent' ? 'rent' : i.kind === 'bill' ? 'a bill' : i.kind === 'savings' ? 'savings' : i.kind === 'own' ? 'a transfer' : i.kind === 'income' ? 'income' : '';
+  const head = what && i.kind !== 'income'
+    ? `Done: the ${exact(i.amount)}${onWhat(i.label)} is ${what} now, not spending.`
+    : i.kind === 'income'
+      ? `Done: the ${exact(i.amount)}${onWhat(i.label)} is out of your spending. I haven't counted it as income.`
+      : `Done: the ${exact(i.amount)}${onWhat(i.label)} is not counted as spending now.`;
+  return `${head} ${i.figure}`;
+}
+export function alreadyNotSpending(i: { amount: Pence }): string {
+  return `The ${exact(i.amount)} isn't counted as spending already, so I haven't changed anything.`;
+}
+export function alreadyABill(i: { amount: Pence }): string {
+  return `The ${exact(i.amount)} is already set aside as a bill, not counted as spending, so I've left it.`;
+}
+export function alreadyThat(i: { what: string }): string {
+  return `It's already ${i.what}, so I haven't changed anything.`;
+}
+/** A payment that came from the bank: its amount and day are the bank's. */
+export function bankIsTheBanks(i: { amount: Pence; what: 'amount' | 'day' }): string {
+  return `The ${exact(i.amount)} came from your bank, so its ${i.what} is the bank's. I've left it.`;
+}
+export function cantChangeThatOne(i: { amount: Pence }): string {
+  return `I can't change the ${exact(i.amount)} on its own, so I've left it.`;
+}
+export function noSuchPayment(i: { amount: Pence }): string {
+  return `I can't find a ${exact(i.amount)} payment from the last day, so I haven't changed anything.`;
+}
+export function dayNotAllowed(): string {
+  return "I can only move it to a day this week that I'm counting, so I've left it.";
+}
+/** Not sure which item "that" is: nothing is changed; the likely one is named. */
+export function whichOne(i: { amount?: Pence; label?: string }): string {
+  if (i.amount === undefined) return `I'm not sure which one you mean. Try "the ${exampleMoney('lunch')} was food" with its amount.`;
+  return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Say it with the amount, like "the ${exact(i.amount)} was food".`;
+}

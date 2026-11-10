@@ -435,6 +435,30 @@ export type FlowState =
   /** "Your bills come to more than I can see coming in. Is there money I'm missing? 1 Yes 2 No" asked once at sign-up when bills and goals come to more than the money Stash can see (PLAN.md 8.2). */
   | { type: 'shortfall'; at: IsoTime };
 
+/**
+ * One thing Stash changed because of the user's own message, kept so "undo" and "that's wrong" can put it back (task 4.2). Only
+ * the user's own most recent changes are ever kept (a few, brain/router.ts UNDO_KEEP); a bank payment is never removed, its figures
+ * are the bank's. `before` / `question` / `rules` are exact copies of what was there, so an undo restores them, it never recomputes them.
+ */
+export type UndoChange =
+  /** A spend logged from a text ("spent £12 on lunch"): undo removes it. */
+  | { kind: 'spend'; txn: Txn; /** How the person said it ('a haircut'), for the reply. */ shown?: string }
+  /** A change to one payment (its amount, category, day, or "this is not spending"): undo puts `before` back. */
+  | { kind: 'txn_edit'; what: 'amount' | 'category' | 'kind' | 'day'; before: Txn; after: Txn }
+  /** Money put into a goal from a text: undo takes the same amount back out. */
+  | { kind: 'goal_add'; goalId: string; goalName: string; amount: Pence; wasStatus: Goal['status'] }
+  /** A goal started from a text: undo removes it. */
+  | { kind: 'goal_new'; goalId: string; goalName: string }
+  /** An answer to a question: undo takes out the rules it added, puts back the ones it replaced (and no others), and the question is open again. */
+  | { kind: 'answer'; question: Question; added: AnswerRule[]; displaced: AnswerRule[]; label: string };
+
+export interface UndoRecord {
+  at: IsoTime;
+  change: UndoChange;
+  /** Set once it has been undone: "undo" never goes past it to an older change unless the person asks for "the one before". */
+  undone?: true;
+}
+
 export interface UserFlags {
   sendToWhatsApp: boolean;        // control panel toggle; WhatsApp still needs the allow-list
   lastInboundAt?: IsoTime;        // for the 24h WhatsApp session window
@@ -488,6 +512,8 @@ export interface UserState {
   onboarding?: OnboardingState;
   flags: UserFlags;
   guardLog: { at: IsoTime; reply: string; reason: string }[];
+  /** What Stash last changed from their texts, oldest first (brain/router.ts: UNDO_KEEP of them, UNDO_WINDOW_MS old at most). Absent on older saves. */
+  undo?: UndoRecord[];
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
