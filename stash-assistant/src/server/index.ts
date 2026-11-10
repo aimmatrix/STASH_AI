@@ -25,6 +25,7 @@ import { markPaid } from '../brain/trial';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
 import { registerLinkRoutes } from './linkRoutes';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
+import { createLogSinks, safeEcho, safeError } from '../log';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = process.env as Record<string, string | undefined>;
@@ -43,19 +44,24 @@ const store = createStore({
 // CLOCK_MODE=real: wall time, and a ticker runs the scheduler about once a minute. Anything else is the
 // virtual (simulator) clock, which only moves from the control panel.
 const clockMode = clockModeFrom(env);
-if (clockMode.unknown) console.warn(`CLOCK_MODE "${clockMode.unknown}" is not "real" or "virtual", so the virtual clock is used.`);
+if (clockMode.unknown) console.warn(`CLOCK_MODE "${safeEcho(clockMode.unknown)}" is not "real" or "virtual", so the virtual clock is used.`);
 const realClock = clockMode.mode === 'real';
 const clock = realClock ? createRealClock() : createClock(store.getMeta().clockIso || env.START_AT || undefined);
 const llm = createLlm(env);
 console.log(`LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
 
+// Every log line goes to stdout, redacted (src/log.ts). With SIMULATOR=1 (the demo and the control panel) the lines, and the full text of
+// any model reply the guard rejected, are also appended to out/guard.log. A live server (no SIMULATOR) never writes message text to disk.
 const logFile = join(ROOT, 'out', 'guard.log');
-const log = (line: string) => {
-  try {
+const { log, guardLog } = createLogSinks({
+  simulator: simulatorOn(env),
+  now: () => clock.now(),
+  out: (line) => console.log(line),
+  appendFile: (line) => {
     mkdirSync(dirname(logFile), { recursive: true });
-    appendFileSync(logFile, `${clock.now().toISOString()} ${line}\n`);
-  } catch { /* logging must never break a request */ }
-};
+    appendFileSync(logFile, line);
+  },
+});
 
 const send = createSender({ store, clock, env, log });
 const port = Number(env.PORT) || 4400;
@@ -68,7 +74,7 @@ const vault = createVault(env);
 if (!vault.keyed && !vault.canStore) {
   console.warn(`${KEY_ENV} is not set: a linked bank is read once, at link time, and live bank sync is off. Set it to 32 random bytes (openssl rand -hex 32).`);
 }
-const deps: Deps = { store, clock, llm, send, log, library, baseUrl, bank: { providers, vault } };
+const deps: Deps = { store, clock, llm, send, log, guardLog, library, baseUrl, bank: { providers, vault } };
 
 const handlers: AppHandlers = {
   onboard: (i) => onboardUser(deps, {
@@ -115,7 +121,7 @@ const app = await buildServer({
   },
 });
 // Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
-const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${err instanceof Error ? err.message : String(err)}`) }) : null;
+const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`) }) : null;
 if (ticker) app.addHook('onClose', async () => { await ticker.stop(); });
 let closing = false;
 const shutDown = () => {

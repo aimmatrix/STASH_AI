@@ -32,11 +32,12 @@ import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { merchantName, normaliseKey } from '../engine/normalise';
 import { afterNewTxns } from '../brain/events';
 import { newToken } from '../brain/identity';
+import { maskUserId, safeText } from '../log';
 import { timeZoneFor } from './countries';
 import * as lc from '../copy/linking';
 import { bankStateFrom } from './state';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
-import { KEY_ENV, type Vault } from './vault';
+import { KEY_ENV, VaultError, type Vault } from './vault';
 
 /** A cash log and a bank payment of the same amount this many days apart (either way) are the same payment. Bank dates are often a day or three later (weekends). */
 export const MANUAL_MERGE_WINDOW_DAYS = 3;
@@ -344,7 +345,7 @@ export async function syncBank(
     return await withDeadline(runSync(deps, userId, now, o, () => inFlight.get(userId) === mine), SYNC_DEADLINE_MS, 'bank sync');
   } catch (err) {
     // The bank did not answer in time (or something unexpected broke): the data stays as it was, the next sync tries again.
-    deps.log?.(`bank sync ${userId} (${bank.provider}): ${err instanceof SyncError ? err.message : 'sync failed'}`);
+    deps.log?.(`bank sync ${maskUserId(userId)} (${bank.provider}): ${err instanceof SyncError ? safeText(err.message) : 'sync failed'}`);
     return NOTHING('failed');
   } finally {
     if (inFlight.get(userId) === mine) inFlight.delete(userId);
@@ -360,7 +361,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
   const state = deps.store.require(userId);
   const bank = state.bank!;
   const kit = deps.bank!;
-  const log = (line: string) => deps.log?.(`bank sync ${userId} (${bank.provider}): ${line}`);
+  const log = (line: string) => deps.log?.(`bank sync ${maskUserId(userId)} (${bank.provider}): ${line}`);
   /**
    * Is the store's record for this user still the one this sync read? A panel reset (store.remove) or a fresh sign-up for the
    * same id while the sync was out at the bank replaces it: then nothing this sync learned may be saved (it would bring the
@@ -406,7 +407,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
       deps.store.put(live);
       held = next;
     } catch (err) {
-      log(err instanceof Error ? err.message : 'the new credential was not stored');
+      log(err instanceof VaultError ? safeText(err.message) : 'the new credential was not stored');
     }
   };
 
@@ -433,7 +434,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
       log('the bank consent has ended; waiting for the user to link again');
       return NOTHING('needs_relink');
     }
-    log(err instanceof SyncError ? err.message : 'sync failed');
+    log(err instanceof SyncError ? safeText(err.message) : 'sync failed');
     return NOTHING('failed');
   }
 
@@ -446,7 +447,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
   const total = Math.max(1, bank.accounts.length);
   if (failed.length > 0) {
     const statuses = [...new Set(failed.map((st) => (st === undefined ? 'no answer' : String(st))))].join(', ');
-    deps.log?.(`OPERATOR: bank sync ${userId} (${bank.provider}): ${Math.min(failed.length, total)} of ${total} accounts could not be read (${statuses}).`);
+    deps.log?.(`OPERATOR: bank sync ${maskUserId(userId)} (${bank.provider}): ${Math.min(failed.length, total)} of ${total} accounts could not be read (${statuses}).`);
   }
   if (failed.length >= total) {
     // Nothing was read. "Not found" for every account, day after day, means the link is gone (closed or unlinked at the bank).

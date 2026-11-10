@@ -15,6 +15,7 @@
 // hasn't texted in 24 hours are spaced 2 minutes apart (see loopmessage.ts).
 import type { Channel, Clock, OutboundKind, OutboundMessage, SendFn, Store, UserState, UserView } from '../types';
 import { normalisePhone } from '../store/store';
+import { maskUserId, safeError } from '../log';
 import { createPacer, imessageAllowList, loopConfig, sendIMessage } from './loopmessage';
 import { recordDelivery, recordOutbound } from './outbox';
 import { allowList, sendWhatsApp, twilioConfig } from './twilio';
@@ -67,7 +68,7 @@ export function createSender(o: {
     const d: Delivery = { channel: 'imessage', ok: r.ok };
     if (r.providerId) d.providerId = r.providerId;
     if (r.error) d.error = r.error;
-    log?.(`imessage ${kind} to ${userId}: ${r.ok ? 'sent' : `failed (${r.error})`}`);
+    log?.(`imessage ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
     recordDelivery(store, userId, messageId, d);
     return d;
   };
@@ -79,7 +80,7 @@ export function createSender(o: {
     const d: Delivery = { channel: 'whatsapp', ok: r.ok };
     if (r.providerId) d.providerId = r.providerId;
     if (r.error) d.error = r.error;
-    log?.(`whatsapp ${kind} to ${userId}: ${r.ok ? 'sent' : `failed (${r.error})`}`);
+    log?.(`whatsapp ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
     recordDelivery(store, userId, messageId, d);
     return d;
   };
@@ -87,10 +88,10 @@ export function createSender(o: {
   /** The number has not texted Stash on this app: a sign-up message waits (held), anything else is not sent at all. */
   const untrusted = (userId: string, channel: Channel, kind: OutboundKind): Delivery => {
     if (SIGN_UP_KINDS.has(kind)) {
-      log?.(`${channel} ${kind} to ${userId}: held until they text Stash`);
+      log?.(`${channel} ${kind} to ${maskUserId(userId)}: held until they text Stash`);
       return { channel, ok: false, status: 'held' };
     }
-    log?.(`${channel} ${kind} to ${userId}: not sent, the number has not texted Stash first`);
+    log?.(`${channel} ${kind} to ${maskUserId(userId)}: not sent, the number has not texted Stash first`);
     return { channel, ok: false, status: 'unverified' };
   };
 
@@ -103,7 +104,7 @@ export function createSender(o: {
     // Not texted recently: LoopMessage wants these spaced out. Don't make the
     // scheduler wait; the delivery is filled in when the pacer sends it.
     void pacer.run(() => deliverIMessage(userId, message.kind, message.id, phone, message.text))
-      .catch((err) => { log?.(`imessage ${message.kind} to ${userId}: failed (${err instanceof Error ? err.message : String(err)})`); });
+      .catch((err) => { log?.(`imessage ${message.kind} to ${maskUserId(userId)}: failed (${safeError(err)})`); });
     return { channel: 'imessage', ok: false, status: 'queued' };
   };
 
@@ -120,7 +121,7 @@ export function createSender(o: {
       if (state.flags.sendToIMessage && cfg && allowed) {
         delivery = await viaIMessage(state, message, phone);
       } else if (state.flags.sendToIMessage) {
-        log?.(`imessage ${kind} to ${userId}: suppressed (${cfg ? 'number not in allow-list' : 'LoopMessage not configured'})`);
+        log?.(`imessage ${kind} to ${maskUserId(userId)}: suppressed (${cfg ? 'number not in allow-list' : 'LoopMessage not configured'})`);
       }
     } else {
       const cfg = twilioConfig(env);
@@ -128,7 +129,7 @@ export function createSender(o: {
       if (state.flags.sendToWhatsApp && cfg && allowed) {
         delivery = hasTextedFirst(state, 'whatsapp') ? await deliverWhatsApp(userId, kind, message.id, phone, text) : untrusted(userId, 'whatsapp', kind);
       } else if (state.flags.sendToWhatsApp) {
-        log?.(`whatsapp ${kind} to ${userId}: suppressed (${cfg ? 'number not in allow-list' : 'Twilio not configured'})`);
+        log?.(`whatsapp ${kind} to ${maskUserId(userId)}: suppressed (${cfg ? 'number not in allow-list' : 'Twilio not configured'})`);
       }
     }
     // A queued iMessage may already have been delivered by the time we get here; keep that result.

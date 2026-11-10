@@ -10,12 +10,13 @@ import type { Providers } from '../bank';
 import { demoChoices, providerForCountry } from '../bank';
 import { describeFailure, LinkError } from '../bank/types';
 import { timeZoneFor } from '../bank/countries';
+import { errorName } from '../log';
 import { completeLink, failLink, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
 import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink } from '../bank/sync';
 import { markPaid } from '../brain/trial';
 import { channelOf } from '../transport';
-import { stripeConfig, StripeError, type Fetch } from './stripe';
+import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 
 export interface LinkRoutesOptions {
@@ -62,7 +63,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   }
   const admin = simulator && env.ALLOW_TEST_PAY !== '0' ? createAdminAuth(env, { now: o.now ?? Date.now }) : null;
   const background = (p: Promise<void>) => {
-    const safe = p.catch((err) => log(`link background failed (${err instanceof Error ? err.name : 'error'})`));
+    const safe = p.catch((err) => log(`link background failed (${errorName(err)})`));
     o.onBackground?.(safe);
   };
   const backUrl = (token: string) => `${o.baseUrl}/link/${token}/back`;
@@ -224,7 +225,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
           await markPaid(deps, state);
           return page(reply, 200, 'All set', `<h1>✅ You're all set</h1><p>Head back to ${appName(state)}.</p>`);
         }
-      } catch (err) { log(`stripe pay check: ${err instanceof Error ? err.message : String(err)}`); }
+      } catch (err) { log(`stripe pay check failed: ${errorName(err)}${stripeWhy(err)}`); }
     }
     if (!live) return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text Stash and I'll send you a new one.</p>");
 
@@ -240,7 +241,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       if (!session.url) throw new StripeError('no url');
       return reply.redirect(session.url, 303);
     } catch (err) {
-      log(`stripe subscription: ${err instanceof Error ? err.message : String(err)}`);
+      log(`stripe subscription failed: ${errorName(err)}${stripeWhy(err)}`);
       return page(reply, 502, 'Try again', `<h1>Payments aren't working right now</h1><p>Try again in a minute.</p><a class="btn" href="/pay/${esc(req.params.token)}">Try again</a>`);
     }
   });
@@ -265,8 +266,8 @@ async function stripeForm<T>(key: string, f: Fetch, method: 'GET' | 'POST', path
     headers: { Authorization: `Bearer ${key}`, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
     body: form ? new URLSearchParams(form).toString() : undefined,
   });
-  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } } & T;
-  if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}`);
+  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } } & T;
+  if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}`, res.status, body.error?.code);
   return body;
 }
 

@@ -30,7 +30,28 @@ export interface CheckoutSession {
 
 export type Fetch = typeof fetch;
 
-export class StripeError extends Error {}
+/** `status` and `code` are Stripe's HTTP status and error code (a short word like `resource_missing`): safe to log. The message is Stripe's own text and may echo what was sent. */
+export class StripeError extends Error {
+  /** Stripe's own words: never printed to a log (src/log.ts safeError). */
+  readonly thirdParty = true;
+  constructor(message: string, readonly status?: number, readonly code?: string) { super(message); }
+}
+
+/**
+ * What a Stripe HTTP status means, in OUR words (Stripe's own message is never logged: it can echo what was sent). "" when not a StripeError
+ * or no status. 401 is Stripe's answer to a key it does not accept.
+ */
+export function stripeWhy(err: unknown): string {
+  const status = err instanceof StripeError ? err.status : undefined;
+  if (status === undefined) return '';
+  const why = status === 401 ? 'Invalid API Key: Stripe refused the key'
+    : status === 403 ? 'the key is not allowed to do this'
+    : status === 429 ? 'Stripe says too many requests'
+    : status >= 500 ? 'Stripe had a problem'
+    : status === 404 ? 'Stripe has no such object'
+    : 'Stripe refused the request';
+  return `: ${why}`;
+}
 
 const API = 'https://api.stripe.com/v1';
 
@@ -39,8 +60,8 @@ async function call<T>(cfg: StripeConfig, f: Fetch, method: 'GET' | 'POST', path
   if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded';
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
   const res = await f(`${API}${path}`, { method, headers, body: form ? new URLSearchParams(form).toString() : undefined });
-  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } } & T;
-  if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}`);
+  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } } & T;
+  if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}`, res.status, body.error?.code);
   return body;
 }
 

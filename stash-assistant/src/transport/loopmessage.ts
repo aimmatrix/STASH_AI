@@ -17,6 +17,7 @@
 //    UNVERIFIED: this scheme is assumed, not confirmed against LoopMessage's current docs.
 import { timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
+import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
 import type { SendResult } from './twilio';
 
 export interface LoopConfig {
@@ -32,7 +33,6 @@ export interface LoopConfig {
 type Env = Record<string, string | undefined>;
 
 const SEND_URL = 'https://a.loopmessage.com/api/v1/message/send/';
-const SEND_TIMEOUT_MS = 10_000;
 
 /** LoopMessage settings, or null when the API key is missing. */
 export function loopConfig(env: Env): LoopConfig | null {
@@ -66,29 +66,28 @@ export async function sendIMessage(
   const scrub = (s: string) => s.split(cfg.apiKey).join('[hidden]');
   const body: Record<string, string> = { contact: normalisePhone(toE164), text };
   if (cfg.sender) body.sender = cfg.sender;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(SEND_URL, {
-      method: 'POST',
-      headers: { Authorization: cfg.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
+    return await withSendTimeout(async (signal) => {
+      const res = await fetchImpl(SEND_URL, {
+        method: 'POST',
+        headers: { Authorization: cfg.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body),
+        signal,
+      });
+      let json: { message_id?: unknown; success?: unknown; code?: unknown; message?: unknown } = {};
+      try { json = (await res.json()) as typeof json; } catch { /* non-JSON error page */ }
+      if (res.ok && json.success !== false) {
+        return { ok: true, providerId: typeof json.message_id === 'string' ? json.message_id : undefined } as SendResult;
+      }
+      const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
+      const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
+      const short = typeof json.code === 'number' || (typeof json.code === 'string' && /^\d{1,6}$/.test(json.code)) ? `LoopMessage ${json.code}` : `HTTP ${res.status}`;
+      return { ok: false, error: scrub(`LoopMessage rejected the message${code}: ${message}`), code: short } as SendResult;
     });
-    let json: { message_id?: unknown; success?: unknown; code?: unknown; message?: unknown } = {};
-    try { json = (await res.json()) as typeof json; } catch { /* non-JSON error page */ }
-    if (res.ok && json.success !== false) {
-      return { ok: true, providerId: typeof json.message_id === 'string' ? json.message_id : undefined };
-    }
-    const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
-    const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
-    return { ok: false, error: scrub(`LoopMessage rejected the message${code}: ${message}`) };
   } catch (err) {
-    const aborted = err instanceof Error && err.name === 'AbortError';
-    const message = aborted ? 'timed out after 10 seconds' : err instanceof Error ? err.message : 'unknown error';
-    return { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`) };
-  } finally {
-    clearTimeout(timer);
+    const timedOut = isTimeout(err);
+    const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
+    return { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
   }
 }
 

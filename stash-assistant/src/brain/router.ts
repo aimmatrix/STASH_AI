@@ -310,7 +310,10 @@ async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[
       if (verdict.ok) return say(c, 'reply', verdict.text);
       const at = nowIso(c);
       state.guardLog.push({ at, reply, reason: verdict.reason });
-      deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
+      // The rejected reply is model text: a live server must not keep it. Whoever builds `deps` decides where it may go: `guardLog`
+      // (the server sends it to a file only with SIMULATOR=1) or, when only `log` is given (the demo and the tests), the full line.
+      if (deps.guardLog) deps.guardLog({ at, userId: c.userId, reason: verdict.reason, reply });
+      else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
     }
   }
   return say(c, 'reply', template);

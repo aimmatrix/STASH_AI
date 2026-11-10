@@ -522,6 +522,12 @@ export interface Deps {
   llm: LlmClient | null;
   send: SendFn;
   log?: (line: string) => void;  // e.g. appends to out/guard.log
+  /**
+   * A model reply the guard rejected, with its text. When set, the router sends it here INSTEAD of putting the reply in `log`
+   * (src/log.ts createLogSinks: a live server writes the text nowhere; with SIMULATOR=1 it goes to out/guard.log).
+   * When unset, `log` gets the full line `<at> <userId> <reason> :: <reply>` (the demo's guard.log and the tests rely on it).
+   */
+  guardLog?: (entry: { at: string; userId: string; reason: string; reply: string }) => void;
   /** The shared description -> category library (AI results cached, user answers win). */
   library?: import('./engine/categoryLibrary').CategoryLibrary;
   /** Where links in messages point, e.g. http://localhost:4400 or the public tunnel. */

@@ -6,21 +6,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fastify, { type FastifyInstance } from 'fastify';
 import formbody from '@fastify/formbody';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createClock } from '../src/clock';
 import { createProviders } from '../src/bank';
 import { onboardUser } from '../src/brain/onboard';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
 import { ADMIN_SECRET_MIN_LENGTH, adminSecretProblem, safeEqual } from '../src/server/adminAuth';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
-import { createRateLimiter, INBOUND_PER_SENDER, SIGNUP_PER_IP, SIGNUP_PER_PHONE } from '../src/server/rateLimit';
+import { createRateLimiter, INBOUND_PER_SENDER, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP } from '../src/server/rateLimit';
+import { trustProxyFn, trustProxyHops } from '../src/server/proxy';
+import { createSender } from '../src/transport';
+import { createPacer, sendIMessage } from '../src/transport/loopmessage';
+import { recordDelivery, recordOutbound } from '../src/transport/outbox';
+import { SEND_TIMEOUT_MS } from '../src/transport/timeout';
 import { createReplayGuard, MAX_SEEN_IDS, SEEN_ID_TTL_MS } from '../src/server/replayGuard';
 import { buildServer, type AppHandlers } from '../src/server/routes';
 import { signStripePayload } from '../src/server/stripe';
 import { createWaitlist } from '../src/server/waitlist';
 import { createStore, newUserState } from '../src/store/store';
 import { createRecordingSender } from '../src/transport/outbox';
-import { computeSignature } from '../src/transport/twilio';
+import { computeSignature, sendWhatsApp } from '../src/transport/twilio';
 import type { Deps, Store, UserView } from '../src/types';
 import { ADMIN_SECRET } from './support/admin';
 
@@ -557,5 +562,173 @@ describe('the rate limiter', () => {
     expect(rl.peek('b')).toBe(false);
     for (let i = 0; i < 10_050; i++) rl.take(`k${i}`);
     expect(rl.take('k10049').ok).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Task 3.3: the leftovers. Panel HTML shells, one trusted proxy hop, provider send timeouts.
+// ---------------------------------------------------------------------------------------------------------------------
+describe('the panel HTML shells are not public assets (task 3.3)', () => {
+  const SHELLS = ['chat.html', 'onboard.html'];
+  const VARIANTS = (f: string) => [`/assets/${f}`, `/assets/${f.toUpperCase()}`, `/assets/%63${f.slice(1)}`, `/assets//${f}`, `/assets/./${f}`, `/assets/sub/../${f}`, `/assets/${f}?x=1`];
+
+  it.each(SHELLS)('/assets/%s is a 404 without SIMULATOR=1, whatever the spelling, and with the secret too', async (f) => {
+    const t = await boot({});
+    for (const url of VARIANTS(f)) {
+      // A refusal (404, or 400 for an odd spelling the static server rejects itself), and never the page.
+      for (const headers of [{}, { 'x-admin-secret': ADMIN_SECRET }]) {
+        const res = await t.app.inject({ method: 'GET', url, headers });
+        expect([400, 404], `${url} ${JSON.stringify(headers)}`).toContain(res.statusCode);
+        expect(res.body, url).not.toContain(`<h1>${f}</h1>`);
+      }
+      expect((await t.app.inject({ method: 'GET', url: `/assets/${f}` })).statusCode).toBe(404);
+    }
+    await t.app.close();
+  });
+  it.each(SHELLS)('/assets/%s with SIMULATOR=1 is a 404 without the secret and served with it', async (f) => {
+    const t = await boot(SIM);
+    for (const url of VARIANTS(f)) {
+      const none = await t.app.inject({ method: 'GET', url });
+      expect([400, 404], url).toContain(none.statusCode);
+      expect(none.body, url).not.toContain(`<h1>${f}</h1>`);
+    }
+    const ok = await t.app.inject({ method: 'GET', url: `/assets/${f}`, headers: { 'x-admin-secret': ADMIN_SECRET } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toContain(`<h1>${f}</h1>`);
+    await t.app.close();
+  });
+  it('the public assets (waitlist page scripts and styles) stay public, and / and /chat still open for an admin', async () => {
+    const t = await boot(SIM);
+    for (const f of ['waitlist.js', 'styles.css']) expect((await t.app.inject({ method: 'GET', url: `/assets/${f}` })).statusCode, f).toBe(200);
+    expect((await t.app.inject({ method: 'GET', url: '/waitlist' })).statusCode).toBe(200);
+    for (const url of ['/', '/chat']) {
+      expect((await t.app.inject({ method: 'GET', url, headers: { 'x-admin-secret': ADMIN_SECRET, accept: 'text/html' } })).statusCode, url).toBe(200);
+    }
+    await t.app.close();
+  });
+});
+
+describe('TRUST_PROXY is a hop count, never the left-most X-Forwarded-For (task 3.3)', () => {
+  const checkout = (app: FastifyInstance, phone: string, forwardedFor: string, remoteAddress = '10.0.0.1') =>
+    app.inject({ method: 'POST', url: '/api/waitlist/checkout', remoteAddress, headers: { 'x-forwarded-for': forwardedFor }, payload: { phone } });
+
+  it('with one trusted hop a caller who writes a different left-most address each time still shares one limit', async () => {
+    const t = await boot({ ...PROVIDERS, TRUST_PROXY: '1' });
+    // The proxy (10.0.0.1) appends the address it saw (203.0.113.9) on the right. The caller wrote the left part.
+    for (let i = 0; i < WAITLIST_PER_IP.limit; i++) expect((await checkout(t.app, `0770090${2000 + i}`, `6.6.6.${i}, 203.0.113.9`)).statusCode, `request ${i}`).toBe(200);
+    expect((await checkout(t.app, '07700 903000', '6.6.6.200, 203.0.113.9')).statusCode).toBe(429);
+    // A different real caller behind the same proxy is not affected.
+    expect((await checkout(t.app, '07700 903001', '6.6.6.200, 198.51.100.7')).statusCode).toBe(200);
+    await t.app.close();
+  });
+  it('without TRUST_PROXY the header is ignored altogether: every caller is the connection address', async () => {
+    for (const TRUST_PROXY of [undefined, '', '0', 'false', 'yes', '-1', '1.5', '99']) {
+      const t = await boot({ ...PROVIDERS, TRUST_PROXY });
+      for (let i = 0; i < WAITLIST_PER_IP.limit; i++) expect((await checkout(t.app, `0770090${2000 + i}`, `6.6.6.${i}`)).statusCode, `${TRUST_PROXY} ${i}`).toBe(200);
+      expect((await checkout(t.app, '07700 903000', '6.6.6.250')).statusCode, String(TRUST_PROXY)).toBe(429);
+      await t.app.close();
+    }
+  });
+  it('TRUST_PROXY=2 trusts two hops: the address two entries from the right is the caller', async () => {
+    const t = await boot({ ...PROVIDERS, TRUST_PROXY: '2' });
+    for (let i = 0; i < WAITLIST_PER_IP.limit; i++) expect((await checkout(t.app, `0770090${2000 + i}`, `6.6.6.${i}, 203.0.113.9, 10.0.0.2`)).statusCode).toBe(200);
+    expect((await checkout(t.app, '07700 903000', '7.7.7.7, 203.0.113.9, 10.0.0.2')).statusCode).toBe(429);
+    expect((await checkout(t.app, '07700 903001', '7.7.7.7, 203.0.113.77, 10.0.0.2')).statusCode).toBe(200);
+    await t.app.close();
+  });
+  it('parses the setting: a clear hop count, true as one, anything else as none', () => {
+    expect([undefined, '', '0', '1', ' 2 ', 'true', 'TRUE', 'false', 'on', '-1', '2.5', '5', '6', 'abc'].map(trustProxyHops))
+      .toEqual([false, false, false, 1, 2, 1, 1, false, false, false, false, 5, false, false]);
+    expect(trustProxyFn('0')).toBe(false);
+    const fn = trustProxyFn('2') as (a: string, hop: number) => boolean;
+    expect([fn('x', 0), fn('x', 1), fn('x', 2)]).toEqual([true, true, false]);
+  });
+});
+
+describe('a send to a provider cannot hang for ever (task 3.3)', () => {
+  const stuck = () => {
+    const calls: string[] = [];
+    // Never answers, and ignores the abort signal, as a proxy or a broken client can.
+    const fn = ((url: string) => { calls.push(url); return new Promise<Response>(() => {}); }) as unknown as typeof fetch;
+    return { calls, fn };
+  };
+  const headersThenHang = () => (async () => ({ ok: true, status: 200, json: () => new Promise(() => {}) })) as unknown as typeof fetch;
+
+  it('Twilio and LoopMessage give up after SEND_TIMEOUT_MS and report a failed send with a short code', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const run of [
+        (f: typeof fetch) => sendWhatsApp({ accountSid: 'ACx', authToken: 'tok', from: '+14155238886' }, ALLOWED, 'hi', f),
+        (f: typeof fetch) => sendIMessage({ apiKey: 'key' }, ALLOWED, 'hi', f),
+      ]) {
+        for (const fetchImpl of [stuck().fn, headersThenHang()]) {
+          let settled: { ok: boolean; error?: string; code?: string } | undefined;
+          void run(fetchImpl).then((r) => { settled = r; });
+          await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS - 1);
+          expect(settled).toBeUndefined();
+          await vi.advanceTimersByTimeAsync(2);
+          expect(settled).toMatchObject({ ok: false, code: 'timed out' });
+          expect(settled?.error).toContain('timed out');
+        }
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  function imessageWorld(fetchImpl: typeof fetch, o: { recentlyTexted: boolean }) {
+    const store = createStore();
+    const clock = createClock('2026-11-09T10:00:00.000Z');
+    const state = newUserState({ userId: 'u1', name: 'Sam', phone: ALLOWED, personaId: 'sam', tz: 'Europe/London', dailyReminders: false, paused: false, consentAt: '', joinedAt: '' }, []);
+    state.flags.channel = 'imessage';
+    state.flags.sendToIMessage = true;
+    state.flags.lastIMessageAt = o.recentlyTexted ? '2026-11-09T09:30:00.000Z' : '2026-11-01T09:30:00.000Z';
+    store.put(state);
+    const logs: string[] = [];
+    const env = { LOOPMESSAGE_API_KEY: 'loop-key', ALLOWED_IMESSAGE_NUMBERS: ALLOWED };
+    const send = createSender({ store, clock, env, fetchImpl, log: (l) => logs.push(l), pacer: createPacer(0) });
+    return { store, clock, send, logs };
+  }
+
+  it('a held message whose send hangs is recorded as failed, the next one still goes, and nothing is sent twice', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = stuck();
+      const w = imessageWorld(f.fn, { recentlyTexted: true });
+      for (const text of ['welcome one', 'question two']) {
+        const m = recordOutbound(w.store, w.clock, 'u1', 'welcome', text);
+        recordDelivery(w.store, 'u1', m.id, { channel: 'imessage', ok: false, status: 'held' });
+      }
+      let flushed: number | undefined;
+      void w.send.flushHeld('u1').then((n) => { flushed = n; });
+      await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS * 2 + 10);
+      expect(flushed).toBe(2); // the flush finished: one hung send did not hold the other
+      expect(f.calls).toHaveLength(2); // each message was sent once, none retried
+      const outbox = w.store.require('u1').outbox;
+      for (const m of outbox) expect(m.delivery, m.text).toMatchObject({ channel: 'imessage', ok: false });
+      for (const m of outbox) expect(m.delivery?.error, m.text).toContain('timed out');
+      expect(outbox.some((m) => m.delivery?.status === 'held' || m.delivery?.status === 'sending')).toBe(false);
+      // A later flush finds nothing held: the failed ones are not retried.
+      expect(await w.send.flushHeld('u1')).toBe(0);
+      await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS * 3);
+      expect(f.calls).toHaveLength(2);
+      expect(w.logs.join('\n')).toMatch(/failed \(timed out\)/);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('one hung paced iMessage does not stall the person\'s queue: the next one is tried after the timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = stuck();
+      const w = imessageWorld(f.fn, { recentlyTexted: false });
+      void w.send('u1', 'reply', 'first');
+      void w.send('u1', 'reply', 'second');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS + 1);
+      expect(f.calls).toHaveLength(2); // the second went once the first gave up
+      await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS + 1);
+      expect(f.calls).toHaveLength(2); // and neither was retried
+      const outbox = w.store.require('u1').outbox;
+      expect(outbox.map((m) => m.delivery?.ok)).toEqual([false, false]);
+    } finally { vi.useRealTimers(); }
   });
 });

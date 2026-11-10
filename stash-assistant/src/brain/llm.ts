@@ -1,6 +1,7 @@
 // LLM entry points: createLlm (null without any key, so the rules-only path is the
 // default) and a scripted FakeLlm for tests. Nothing here touches the network
 // unless a provider client is built with a real fetch.
+import { safeEcho } from '../log';
 import type { CategoriseItem, ChatContext, IntentResult, LlmClient } from '../types';
 import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
 import { DEFAULT_MODEL, createGeminiClient } from './gemini';
@@ -104,12 +105,18 @@ export function chainLlm(clients: LlmClient[]): LlmClient {
  */
 export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: string) => void = console.warn): LlmClient | null {
   const raw = env.LLM_PROVIDERS?.trim();
-  if (raw && explicitProviders(env) === null) {
-    warn(`LLM_PROVIDERS="${raw.replace(/\s+/g, ' ').slice(0, 60)}" has no valid provider name (use claude, openai, gemini, comma separated); using the default: one provider, OpenAI first.`);
+  const explicit = raw ? explicitProviders(env) : null;
+  if (raw && explicit === null) {
+    // The value is echoed only as plain names (src/log.ts safeEcho): a key pasted into this variable by mistake must never reach a log.
+    warn(`LLM_PROVIDERS="${safeEcho(raw)}" has no valid provider name (use claude, openai, gemini, comma separated); using the default: one provider, OpenAI first.`);
   }
   const clients = configuredProviders(env)
     .map((p) => build(p, env, fetchImpl))
     .filter((c): c is LlmClient => c !== null);
+  if (explicit && clients.length === 0) {
+    // A valid list whose providers have no key: the model is off, and the rules and templates answer everything.
+    warn(`LLM_PROVIDERS lists only ${explicit.join(', ')}, and no key is set for ${explicit.length === 1 ? 'it' : 'them'}, so no model is used (rules and templates only). Set the key, or change LLM_PROVIDERS.`);
+  }
   if (clients.length === 0) return null;
   return clients.length === 1 ? clients[0] : chainLlm(clients);
 }

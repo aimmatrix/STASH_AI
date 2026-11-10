@@ -33,6 +33,7 @@ import fastifyStatic from '@fastify/static';
 import formbody from '@fastify/formbody';
 import { ZodError, z } from 'zod';
 import { isQuietHours, toIsoDay } from '../clock';
+import { errorName } from '../log';
 import { PERSONA_LIST } from '../fixtures/personas';
 import { normalisePhone } from '../store/store';
 import { TEXT_FIRST_LINE } from '../copy/linking';
@@ -47,11 +48,12 @@ import { ADMIN_LOGIN_PATH, adminSecretProblem, createAdminAuth, simulatorOn } fr
 import {
   INBOUND_PER_SENDER, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP, WAITLIST_PER_PHONE, createRateLimiter,
 } from './rateLimit';
+import { trustProxyFn } from './proxy';
 import { createReplayGuard } from './replayGuard';
 import { attachSse, inboundToItem, outboundToItem } from './sse';
 import {
-  CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, StripeError, createCheckoutSession, retrieveCheckoutSession,
-  stripeConfig, verifyStripeSignature, type CheckoutSession, type Fetch,
+  CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, createCheckoutSession, retrieveCheckoutSession,
+  stripeConfig, stripeWhy, verifyStripeSignature, type CheckoutSession, type Fetch,
 } from './stripe';
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
 
@@ -91,7 +93,7 @@ export interface BuildServerOptions {
 }
 
 /** Files under /assets that belong to the simulator / panel: served only to an admin, and only with SIMULATOR=1. */
-const PANEL_ASSETS = ['app.js', 'onboard.js'];
+const PANEL_ASSETS = ['app.js', 'onboard.js', 'chat.html', 'onboard.html'];
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 const WEBHOOK_PATH = '/webhooks/twilio';
@@ -190,9 +192,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const waitlistByPhone = createRateLimiter({ ...WAITLIST_PER_PHONE, now });
   const inboundBySender = createRateLimiter({ ...INBOUND_PER_SENDER, now });
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
-  // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=1 makes the rate limits use
-  // X-Forwarded-For instead. Off by default, because anyone can send that header when there is no proxy.
-  const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: env.TRUST_PROXY === '1' });
+  // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=<hops> makes the rate limits use the address the
+  // last trusted proxy saw (server/proxy.ts). Never the left-most X-Forwarded-For: the caller writes that one. Off by default.
+  const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY) });
 
   await app.register(formbody);
   // JSON parser that accepts an empty body (e.g. POST /api/reset with nothing) as {}.
@@ -210,7 +212,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const status = err.statusCode ?? 500;
     if (status === 413) return reply.code(413).send({ error: 'That request is too big.' });
     if (status >= 400 && status < 500) return reply.code(400).send({ error: 'That request could not be read.' });
-    log(`server error: ${err.message}`);
+    log(`server error: ${errorName(err)}`);
     return reply.code(500).send({ error: 'Something went wrong on our side.' });
   });
   app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'That page does not exist.' }));
@@ -269,7 +271,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const paymentsDown = () => new HttpError(502, "Payments aren't working right now. Try again in a minute.");
   const stripeCall = async <T>(fn: () => Promise<T>): Promise<T> => {
     try { return await fn(); } catch (err) {
-      log(`stripe: ${err instanceof StripeError ? err.message : String(err)}`);
+      log(`stripe call failed: ${errorName(err)}${stripeWhy(err)}`);
       throw paymentsDown();
     }
   };
@@ -279,9 +281,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   /** Record a paid session against its entry. Only the full early-access price counts. */
   const settle = (s: CheckoutSession): WaitlistEntry | undefined => {
     const entry = waitlist.bySession(s.id) ?? (s.client_reference_id ? waitlist.byId(s.client_reference_id) : undefined);
-    if (!entry) { log(`stripe: paid session ${s.id} matches no waitlist entry`); return undefined; }
+    if (!entry) { log('stripe: a paid session matches no waitlist entry'); return undefined; }
     if (s.payment_status !== 'paid' || (s.amount_total ?? 0) < EARLY_ACCESS_PENCE || s.currency !== EARLY_ACCESS_CURRENCY) {
-      log(`stripe: session ${s.id} not counted (${s.payment_status}, ${s.amount_total} ${s.currency})`);
+      log(`stripe: a session was not counted (${s.payment_status === 'paid' ? 'amount or currency differs' : 'not paid'})`);
       return undefined;
     }
     waitlist.attachSession(entry.id, s.id);
@@ -515,7 +517,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     // Wait for the brain, but never past the cap: Twilio times out at 15 seconds.
     const work = Promise.resolve()
       .then(() => handlers.inbound({ phone: from, text: body, channel: 'whatsapp' }))
-      .catch((err) => { log(`webhook inbound failed (${err instanceof Error ? err.name : 'error'})`); });
+      .catch((err) => { log(`webhook inbound failed (${errorName(err)})`); });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
     await Promise.race([work, cap]);
@@ -538,7 +540,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (ev.webhookId && !replay.firstTime('loopmessage', `hook:${ev.webhookId}`)) return { ok: true };
     if (ev.type === 'failed') {
       recordFailureByProviderId(store, ev.messageId, `iMessage didn't deliver this${ev.errorCode ? ` (code ${ev.errorCode})` : ''}.`);
-      log(`imessage delivery failed for ${ev.messageId}${ev.errorCode ? ` (code ${ev.errorCode})` : ''}`);
+      log(`imessage delivery failed${ev.errorCode ? ` (code ${ev.errorCode})` : ''}`);
       return { ok: true };
     }
     if (ev.type === 'ignore') return { ok: true };
@@ -548,7 +550,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
 
     const work = Promise.resolve()
       .then(() => handlers.inbound({ phone: ev.phone, text: ev.text, channel: 'imessage' }))
-      .catch((err) => { log(`imessage inbound failed (${err instanceof Error ? err.name : 'error'})`); });
+      .catch((err) => { log(`imessage inbound failed (${errorName(err)})`); });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
     await Promise.race([work, cap]);

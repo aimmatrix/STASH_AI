@@ -2,6 +2,7 @@
 // Kept apart from sync.ts and brain/linking.ts so both can use it without importing each other.
 import type { BankSync, IsoDay, UserState } from '../types';
 import { newToken } from '../brain/identity';
+import { maskUserId, safeText } from '../log';
 import { VaultError, type Vault } from './vault';
 import type { LinkedBank } from './types';
 
@@ -19,7 +20,7 @@ export function bankStateFrom(
     try {
       credential = o.vault.seal(linked.credential, o.userId);
     } catch (err) {
-      o.log?.(`bank link ${o.userId} (${linked.provider}): ${err instanceof VaultError ? err.message : 'the credential was not stored'}; live sync is off for this user`);
+      o.log?.(`bank link ${maskUserId(o.userId)} (${linked.provider}): ${err instanceof VaultError ? safeText(err.message) : 'the credential was not stored'}; live sync is off for this user`);
     }
   }
   return {

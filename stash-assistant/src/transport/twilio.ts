@@ -10,6 +10,7 @@
 //  - Sandbox membership expires after a few days; the person must re-join.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
+import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
 
 export interface TwilioConfig {
   accountSid: string;
@@ -37,9 +38,8 @@ export function allowList(env: Env): string[] {
     .filter((s) => s.length > 0);
 }
 
-export interface SendResult { ok: boolean; providerId?: string; error?: string }
-
-const SEND_TIMEOUT_MS = 10_000;
+/** `code` is a short, safe word for logs ("Twilio 63016", "HTTP 502", "timed out", "no answer"); `error` is the longer text kept with the message. */
+export interface SendResult { ok: boolean; providerId?: string; error?: string; code?: string }
 
 /** POST one WhatsApp message through Twilio's REST API. Never throws; never puts the token in `error`. */
 export async function sendWhatsApp(
@@ -56,33 +56,32 @@ export async function sendWhatsApp(
     Body: body,
   });
   const auth = Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${auth}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-      },
-      body: form.toString(),
-      signal: controller.signal,
+    return await withSendTimeout(async (signal) => {
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+        },
+        body: form.toString(),
+        signal,
+      });
+      let json: { sid?: unknown; code?: unknown; message?: unknown } = {};
+      try { json = (await res.json()) as typeof json; } catch { /* non-JSON error page */ }
+      if (res.ok) {
+        return { ok: true, providerId: typeof json.sid === 'string' ? json.sid : undefined } as SendResult;
+      }
+      const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
+      const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
+      const short = typeof json.code === 'number' || (typeof json.code === 'string' && /^\d{1,6}$/.test(json.code)) ? `Twilio ${json.code}` : `HTTP ${res.status}`;
+      return { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`), code: short } as SendResult;
     });
-    let json: { sid?: unknown; code?: unknown; message?: unknown } = {};
-    try { json = (await res.json()) as typeof json; } catch { /* non-JSON error page */ }
-    if (res.ok) {
-      return { ok: true, providerId: typeof json.sid === 'string' ? json.sid : undefined };
-    }
-    const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
-    const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
-    return { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`) };
   } catch (err) {
-    const aborted = err instanceof Error && err.name === 'AbortError';
-    const message = aborted ? 'timed out after 10 seconds' : err instanceof Error ? err.message : 'unknown error';
-    return { ok: false, error: scrub(`Could not reach Twilio: ${message}`) };
-  } finally {
-    clearTimeout(timer);
+    const timedOut = isTimeout(err);
+    const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
+    return { ok: false, error: scrub(`Could not reach Twilio: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
   }
 }
 

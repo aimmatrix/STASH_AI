@@ -41,6 +41,7 @@ import * as memoryCopy from '../copy/memory';
 import { eventRoom, eventsOn, eventsOwed } from '../brain/memory';
 import { memoriesOf, roomForDay } from '../brain/memoryTurn';
 import { syncBank } from '../bank/sync';
+import { maskUserId, safeError } from '../log';
 import { adoptEarlyLink } from '../bank/state';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { CAP_EXEMPT, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, proactiveAllowed, type Part } from './proactive';
@@ -227,7 +228,7 @@ export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: Ti
     try {
       sent.push(...(await tickUser(deps, profile.userId, now, opts)));
     } catch (err) {
-      deps.log?.(`tick failed for ${profile.userId}: ${err instanceof Error ? err.message : String(err)}`);
+      deps.log?.(`tick failed for ${maskUserId(profile.userId)}: ${safeError(err)}`);
     }
   }
   return sent;

@@ -21,6 +21,7 @@ import { addDays, toLocalIsoDay } from '../clock';
 import { withCurrency } from '../money';
 import { newUserState, normalisePhone } from '../store/store';
 import { refresh } from './context';
+import { maskUserId } from '../log';
 import {
   LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
 } from './identity';
@@ -362,7 +363,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
         library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules,
       });
       state.txns = [...res.txns, ...cash];
-      deps.log?.(`categorise ${userId}: rules ${res.stats.fromRules}, library ${res.stats.fromLibrary}, ai ${res.stats.fromAi}, unknown ${res.stats.unresolved}, ai calls ${res.stats.aiCalls}`);
+      deps.log?.(`categorise ${maskUserId(userId)}: rules ${res.stats.fromRules}, library ${res.stats.fromLibrary}, ai ${res.stats.fromAi}, unknown ${res.stats.unresolved}, ai calls ${res.stats.aiCalls}`);
     }
     const snap = refresh(state, now);
     ob.step = 'goal';
