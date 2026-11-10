@@ -13,6 +13,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
     "e2e": "tsx scripts/demo.ts",
+    "migrate:json": "bash scripts/run.sh scripts/migrate-json.ts",
+    "backup": "bash scripts/run.sh scripts/backup.ts",
     "tunnel": "cloudflared tunnel --url http://localhost:4400"
   },
   "dependencies": {

@@ -30,7 +30,8 @@ export interface Vault {
   open(stored: string, userId: string): string;
 }
 
-function readKey(raw: string | undefined): Buffer | null {
+/** A 32-byte key from 64 hex characters or base64; null when missing or the wrong size (also used by the store: store/sqlite.ts). */
+export function readKey(raw: string | undefined): Buffer | null {
   const v = raw?.trim();
   if (!v) return null;
   const key = /^[0-9a-fA-F]{64}$/.test(v) ? Buffer.from(v, 'hex') : Buffer.from(v, 'base64');
@@ -38,7 +39,7 @@ function readKey(raw: string | undefined): Buffer | null {
 }
 
 /** Simulator or test: the only places a credential may be kept without a key. */
-function mayStorePlain(env: Record<string, string | undefined>): boolean {
+export function mayStorePlain(env: Record<string, string | undefined>): boolean {
   return env.SIMULATOR === '1' || env.NODE_ENV === 'test' || !!env.VITEST;
 }
 

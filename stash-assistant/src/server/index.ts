@@ -10,7 +10,9 @@ import { clockModeFrom, createClock, createRealClock } from '../clock';
 import { runScenario } from '../scheduler/scenarios';
 import { advance, setTime } from '../scheduler/scheduler';
 import { createTicker } from '../scheduler/ticker';
-import { createStore, normalisePhone } from '../store/store';
+import { migrateJsonToSqlite } from '../store/migrate';
+import { createSqliteStore, DATA_DB_ENV, StoreError, type SqliteStore } from '../store/sqlite';
+import { normalisePhone } from '../store/store';
 import { channelOf, createSender, imessageStatus, whatsappStatus } from '../transport';
 import { imessageAllowList, loopConfig } from '../transport/loopmessage';
 import { allowList, twilioConfig } from '../transport/twilio';
@@ -37,10 +39,24 @@ if (adminProblem) {
   process.exit(1);
 }
 
-const store = createStore({
-  file: join(ROOT, 'data', 'state.json'),
-  onWarn: (m) => console.warn(m),
-});
+// The saved data lives in one SQLite file (DATA_DB, default data/stash.sqlite), encrypted with STORE_KEY (store/sqlite.ts).
+// There is no silent fallback to another store: no key outside SIMULATOR=1, an unreadable database, or a Node without
+// node:sqlite stops the server here with one line, and nothing is changed. The old data/state.json is moved in once, on the
+// first start with an empty database (store/migrate.ts); the file is renamed state.json.migrated, never deleted.
+let store: SqliteStore;
+try {
+  store = createSqliteStore({ file: env[DATA_DB_ENV]?.trim() || join(ROOT, 'data', 'stash.sqlite'), env, onWarn: (m) => console.warn(m) });
+  const legacy = join(ROOT, 'data', 'state.json');
+  const moved = migrateJsonToSqlite(legacy, store);
+  if (moved.status === 'migrated') console.log(`Moved ${moved.users} user(s) from data/state.json into the database${moved.renamedTo ? ' (the JSON file is now state.json.migrated)' : ''}.`);
+} catch (err) {
+  // A StoreError is already a plain sentence with no secret in it; anything else is named, never printed in full.
+  console.error(err instanceof StoreError ? err.message : 'The database could not be started, so Stash did not start.');
+  process.exit(1);
+}
+// Anything changed in memory that no put has saved yet is saved about once a minute, and at shutdown.
+const flushTimer = setInterval(() => { try { store.flush(); } catch (err) { console.warn(`The periodic save failed: ${safeError(err)}`); } }, 60_000);
+flushTimer.unref();
 // CLOCK_MODE=real: wall time, and a ticker runs the scheduler about once a minute. Anything else is the
 // virtual (simulator) clock, which only moves from the control panel.
 const clockMode = clockModeFrom(env);
@@ -125,7 +141,7 @@ let closing = false;
 const shutDown = () => {
   if (closing) return;
   closing = true;
-  app.close().then(() => process.exit(0), () => process.exit(1));
+  app.close().then(() => { store.close(); process.exit(0); }, () => { try { store.close(); } catch { /* exiting anyway */ } process.exit(1); });
 };
 process.on('SIGINT', shutDown);
 process.on('SIGTERM', shutDown);
