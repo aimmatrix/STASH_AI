@@ -210,7 +210,7 @@ function firmHolds(text: string): boolean {
         if (marker && other) return false; // an employer's name: released
         marker = false;
         other = false;
-      } else if (FIRM_RELEASE_MARKERS.has(w)) marker = true;
+      } else if (FIRM_RELEASE_MARKERS.has(w)) { if (other) marker = true; } // an employer's own words come BEFORE its marker: 'WISE PAYMENTS LIMITED JOHN SMITH' is the firm and a reference
       else if (!FIRM_FILLER.has(w) && !/\d/.test(w) && /[A-Z]{2}/.test(w)) other = true;
     }
   }

@@ -173,6 +173,18 @@ describe('MONEY_FIRM_RULE still holds back money that is not clearly pay', () =>
     }
   });
 
+  it('a firm\'s own name and legal form followed by a reference in words waits: £0 and one question', () => {
+    for (const [src, description] of [
+      ['raw', 'WISE PAYMENTS LIMITED JOHN SMITH'], ['tl', 'WISE PAYMENTS LIMITED JOHN SMITH'], ['raw', 'PAYPAL UK LTD JOHN SMITH'],
+      ['raw', 'REVOLUT LTD JOHN SMITH'], ['raw', 'WISE PAYMENTS LIMITED RENT SHARE'], ['raw', 'REVOLUT LTD RENT'],
+      ['raw', 'COINBASE UK LTD CASHOUT'], ['raw', 'COINBASE UK LTD CB WITHDRAWAL'], ['raw', 'TRADING 212 UK LTD WITHDRAWAL ABCDEF'],
+      ['raw', 'WISE PAYMENTS LTD JSMITH'], ['raw', 'PAYPAL EUROPE LTD JOHN'],
+    ] as [Source, string][]) {
+      const txns = monthly(src, description);
+      expect(counted(txns), description).toEqual({ incomeWeekly: 0, questions: 1 });
+    }
+  });
+
   it('a firm with nothing beside its name but firm words, legal form or routing is still the payer: £0 and one question', () => {
     for (const [src, description] of [
       ['raw', 'TRADING 212 UK LTD'], ['raw', 'PAYPAL UK LTD'], ['raw', 'PAYPAL EUROPE SARL ET CIE SCA'], ['raw', 'WISE EUROPE SA'],
