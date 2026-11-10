@@ -1,19 +1,43 @@
-// OpenAI (ChatGPT) REST client behind the same LlmClient interface as Gemini.
-// Same prompts, same rules: both calls return null on timeout, network error, a
-// non-2xx reply or unusable output, and the router then uses a template. The API
-// key only ever goes in the Authorization header and is never logged.
+// OpenAI (ChatGPT) REST client behind the same LlmClient interface as Gemini and Claude.
+// Same prompts (brain/prompt.ts), same rules: every call returns null on timeout, network
+// error, a non-2xx reply, a refusal, a cut-off answer or unusable output, and the router
+// (or the next provider in the chain) then takes over. The API key only ever goes in the
+// Authorization header and is never logged.
 import type { CategoriseItem, LlmClient } from '../types';
+import { DEFAULT_TIMEOUT_MS } from './gemini';
 import {
-  CATEGORISE_PROMPT, CLASSIFY_PROMPT, DEFAULT_TIMEOUT_MS, buildReplySystemPrompt, contextForPrompt, parseCategorisation, parseClassification,
-} from './gemini';
+  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification,
+} from './prompt';
 
 /** Same model the app's AI fallback uses. */
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+export const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
+/** Reasoning models (gpt-5, o-series) think before they answer, so they get a longer wait. */
+export const DEFAULT_OPENAI_REASONING_TIMEOUT_MS = 12000;
+/** Extra output tokens a reasoning model needs for its thinking; they count against max_completion_tokens. */
+const REASONING_TOKEN_HEADROOM = 1700;
 
-interface ChatResponse { choices?: { message?: { content?: unknown } }[] }
+export interface OpenAiOptions {
+  apiKey: string;
+  model: string;
+  /**
+   * Sent as reasoning_effort. Left out for chat models such as gpt-4o-mini (the API rejects it);
+   * defaults to 'low' for reasoning models. '' always leaves it out.
+   */
+  reasoningEffort?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
 
-export function createOpenAiClient(o: { apiKey: string; model: string; fetchImpl?: typeof fetch; timeoutMs?: number }): LlmClient {
-  const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[] }
+
+/** gpt-5*, o1, o3 ...: models that accept reasoning_effort and reject a custom temperature. */
+const isReasoningModel = (model: string): boolean => /^(gpt-5|o\d)/i.test(model.trim());
+
+export function createOpenAiClient(o: OpenAiOptions): LlmClient {
+  const reasoning = isReasoningModel(o.model);
+  const timeoutMs = o.timeoutMs ?? (reasoning ? DEFAULT_OPENAI_REASONING_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+  const effort = o.reasoningEffort ?? (reasoning ? 'low' : '');
 
   async function call(system: string, user: string, json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
     const fetchImpl = o.fetchImpl ?? fetch;
@@ -23,21 +47,24 @@ export function createOpenAiClient(o: { apiKey: string; model: string; fetchImpl
       timer = setTimeout(() => { controller.abort(); resolve(null); }, waitMs);
     });
     const run = (async (): Promise<string | null> => {
-      const res = await fetchImpl('https://api.openai.com/v1/chat/completions', {
+      const res = await fetchImpl(OPENAI_URL, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${o.apiKey}` },
         body: JSON.stringify({
           model: o.model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-          temperature: 0.3,
-          max_completion_tokens: maxTokens,
+          ...(reasoning ? {} : { temperature: 0.3 }),
+          max_completion_tokens: reasoning ? maxTokens + REASONING_TOKEN_HEADROOM : maxTokens,
+          ...(effort ? { reasoning_effort: effort } : {}),
           ...(json ? { response_format: { type: 'json_object' } } : {}),
         }),
         signal: controller.signal,
       });
       if (!res.ok) return null;
       const body = (await res.json()) as ChatResponse;
-      const text = body?.choices?.[0]?.message?.content;
+      const choice = body?.choices?.[0];
+      if (!choice || choice.message?.refusal || choice.finish_reason === 'length') return null;
+      const text = choice.message?.content;
       return typeof text === 'string' && text.trim() !== '' ? text : null;
     })().catch(() => null);
     try {
@@ -49,7 +76,7 @@ export function createOpenAiClient(o: { apiKey: string; model: string; fetchImpl
 
   return {
     async classify(text, ctx) {
-      const out = await call(`${CLASSIFY_PROMPT}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`, text, true);
+      const out = await call(buildClassifySystemPrompt(ctx), text, true);
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
