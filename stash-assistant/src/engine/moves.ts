@@ -274,7 +274,11 @@ export function cardPaymentWaits(t: Txn, cards: ReadonlyMap<string, string | und
 
 /** Bank wording that says nothing about who was paid: a payee made only of these (and numbers) is not a name to remember. */
 const GENERIC_PAYEE_WORDS = new Set(['TO', 'FROM', 'ONLINE', 'MOBILE', 'INTERNET', 'WEB', 'APP', 'BANK', 'PAYMENT', 'PAYMENTS', 'TRANSFER',
-  'TRANSFERS', 'TRF', 'TFR', 'FASTER', 'SENT', 'OUTWARD', 'INWARD', 'BILL', 'STANDING', 'ORDER', 'FP', 'FPO', 'FPI', 'BACS', 'CHAPS', 'REF']);
+  'TRANSFERS', 'TRF', 'TFR', 'FASTER', 'SENT', 'OUTWARD', 'INWARD', 'BILL', 'STANDING', 'ORDER', 'FP', 'FPO', 'FPI', 'BACS', 'CHAPS', 'REF',
+  'BANKING', 'OUTGOING', 'OUT', 'CHANNEL']);
+/** A word of GENERIC_PAYEE_WORDS, or a hyphenated one made only of them ('MOBILE-CHANNEL', 'ONLINE-BANKING'). */
+const isGenericWord = (w: string): boolean =>
+  GENERIC_PAYEE_WORDS.has(w) || (w.includes('-') && w.split('-').every((p) => p === '' || GENERIC_PAYEE_WORDS.has(p)));
 
 /**
  * TRANSFER_ANSWER_KEY, the one function for it: the key an own_or_spend question is asked, and its answer remembered, under. It is
@@ -284,8 +288,9 @@ const GENERIC_PAYEE_WORDS = new Set(['TO', 'FROM', 'ONLINE', 'MOBILE', 'INTERNET
  * covers a different payment that happens to share the wording ('ONLINE PAYMENT REF RENT' is asked about again). Months, dates and
  * serial numbers are left out of it (changesEachTime), so the same monthly transfer keeps one key and one answer.
  *  - A named bank or building society (INSTITUTIONS): its name without months or dates, plus any sort code and account number
- *    ('NATIONWIDE JUL' -> 'NATIONWIDE', 'TO HALIFAX 12345678 JUL' -> 'TO HALIFAX 12345678'). A month after a PERSON stays
- *    ('SARAH MAY', 'TO MARCUS JUNE'): May, June and April are names too.
+ *    ('NATIONWIDE JUL' -> 'NATIONWIDE', 'TO HALIFAX 12345678 JUL' -> 'TO HALIFAX 12345678'). Only words AFTER the bank's name are
+ *    dropped, and a month after a PERSON stays ('TO APRIL CHASE', 'MAY LLOYDS', 'SARAH MAY', 'TO MARCUS JUNE'): May, June and
+ *    April are names too.
  *  - WORDING_ONLY_KEY_RULE: when nothing is left but bank wording (no payee name, reference word, sort code or account number:
  *    'FASTER PAYMENT 2045 100', 'ONLINE PAYMENT REF 01/26'), nothing says who was paid, so the AMOUNT is part of the key: an answer
  *    covers payments of that same amount only, and any other amount is asked about (and counted meanwhile, UNCERTAIN_MONEY_RULE).
@@ -296,11 +301,14 @@ export function transferKey(t: Pick<Txn, 'description' | 'counterparty'> & { amo
   const whole = `${t.description} ${t.counterparty ?? ''}`.toUpperCase();
   const strip = (tok: string) => tok.replace(/^[-/.']+|[-/.']+$/g, '');
   const tokens = whole.replace(/[^A-Z0-9\-/.']+/g, ' ').split(' ').filter(Boolean);
-  const words = name.split(' ').filter((w) => w && !/^\d/.test(w) && !GENERIC_PAYEE_WORDS.has(w));
+  const words = name.split(' ').filter((w) => w && !/^\d/.test(w) && !isGenericWord(w));
   if (words.length > 0) {
     if (!named(name)) return name;
-    // A named bank: who was paid is the bank and the account there, never the month (STABLE_TRANSFER_KEY_RULE).
-    const kept = name.split(' ').filter((tok) => tok && !changesEachTime(strip(tok)));
+    // A named bank: who was paid is the bank and the account there, never the month (STABLE_TRANSFER_KEY_RULE). Only what comes
+    // AFTER the bank's name can be a month or date: before it, a month word is a person's name ('TO APRIL CHASE', 'MAY LLOYDS').
+    const parts = name.split(' ').filter(Boolean);
+    const at = parts.findIndex((_, i) => named(parts.slice(0, i + 1).join(' ')) !== undefined);
+    const kept = parts.filter((tok, i) => i <= at || !changesEachTime(strip(tok)));
     for (const tok of tokens.map(strip)) if (SORT_CODE_OR_ACCOUNT.test(tok) && !kept.includes(tok)) kept.push(tok);
     return kept.join(' ') || name;
   }
@@ -311,7 +319,7 @@ export function transferKey(t: Pick<Txn, 'description' | 'counterparty'> & { amo
   const key = keyOf(kept.join(' '));
   if (!key) return keyOf(whole);
   // WORDING_ONLY_KEY_RULE: only bank wording is left, so the amount says which payment this is.
-  const wordingOnly = key.split(' ').every((tok) => GENERIC_PAYEE_WORDS.has(tok) || !/[A-Z0-9]/.test(tok));
+  const wordingOnly = key.split(' ').every((tok) => isGenericWord(tok) || !/[A-Z0-9]/.test(tok));
   return wordingOnly && t.amount !== undefined ? `${key} ${(Math.abs(t.amount) / 100).toFixed(2)}` : key;
 }
 

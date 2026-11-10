@@ -1456,3 +1456,71 @@ describe('R12. fix round for the four open 2.2 defects', () => {
     expect(typeOf(a, 'tl_hl1')).toBe('direct_debit');
   });
 });
+
+// ===========================================================================
+describe('R13. review of the fix round: names before a bank, more bank wording', () => {
+  const xfer = (id: string, day: IsoDay, desc: string, pounds: number) => tl(CUR, tlRow(id, day, desc, -pounds, { category: 'TRANSFER' }));
+  const open = (a: Analysis) => a.questions.filter((q) => q.kind === 'own_or_spend' && q.status !== 'answered');
+  const amounts = (a: Analysis) => open(a).map((q) => /^Was the £(\d+) to /.exec(q.prompt)?.[1]).sort();
+  /** "My own account" on the open own_or_spend question; the rules and questions to carry on with. */
+  const own = (a: Analysis, day: IsoDay) => {
+    const qs = open(a);
+    if (qs.length !== 1) throw new Error(`expected one open own_or_spend question, got ${qs.length}`);
+    const r = applyAnswer({ analysis: a, questionId: qs[0].id, optionKey: '1', at: at(day, '10:00') });
+    if (!r.ok) throw new Error('answer failed');
+    return { rules: r.rules, prior: a.questions.map((x) => (x.id === r.question.id ? r.question : x)) };
+  };
+
+  // --- 1. a month word BEFORE a bank's name is part of a person's name, not a date ---
+  it.each([
+    ['TO APRIL CHASE', 'TO CHASE'],
+    ['TO JAN CHASE', 'TO CHASE'],
+    ['TO JUNE HALIFAX', 'TO HALIFAX'],
+    ['MAY LLOYDS', 'LLOYDS'],
+    ['TO AUGUST MONZO', 'TO MONZO'],
+  ])('1. "%s" keeps its own key; after "own" on £200 "%s" it is still asked about and counted', (person, bank) => {
+    expect(transferKey({ description: person, amount: -20000 })).toBe(person);
+    expect(transferKey({ description: person, amount: -20000 })).not.toBe(transferKey({ description: bank, amount: -20000 }));
+    const base = [...steady(), xfer('pb1', D(1), bank, 200)];
+    const a = run(base, D(3));
+    const { rules, prior } = own(a, D(3));
+    expect(spent(run(base, D(3), rules, prior), MON, D(6))).toBe(0);
+    const b = run([...base, xfer('pb2', D(8), person, 200)], D(10), rules, prior);
+    expect(amounts(b)).toEqual(['200']);
+    expect(b.txns.find((t) => t.id === 'tl_pb2')).toMatchObject({ unsure: true, type: 'faster_payment' });
+    expect(spent(b, D(7), D(13))).toBe(20000);
+    expect(spent(b, MON, D(6))).toBe(0);
+  });
+
+  it('1. a month or date AFTER the bank\'s name is still dropped: one key for NATIONWIDE JUL…NOV and for TO HALIFAX 12345678 JUL…NOV', () => {
+    for (const m of ['JUL', 'AUG', 'SEP', 'OCT', 'NOV']) {
+      expect(transferKey({ description: `NATIONWIDE ${m}`, amount: -15000 })).toBe('NATIONWIDE');
+      expect(transferKey({ description: `TO HALIFAX 12345678 ${m}`, amount: -15000 })).toBe('TO HALIFAX 12345678');
+      expect(transferKey({ description: `TO JUNE HALIFAX ${m}`, amount: -15000 })).toBe('TO JUNE HALIFAX');
+    }
+  });
+
+  // --- 2. more bank wording that says nothing about who was paid: the amount goes in the key ---
+  it.each([
+    ['ONLINE BANKING 2045 100', 'ONLINE BANKING 7781 3302'],
+    ['TRANSFER OUT 7781', 'TRANSFER OUT 2045'],
+    ['OUTGOING FASTER PAYMENT 2045', 'OUTGOING FASTER PAYMENT 7781'],
+    ['MOBILE-CHANNEL FASTER PAYMENT 2045', 'MOBILE-CHANNEL FASTER PAYMENT 7781'],
+  ])('2. "%s" is bank wording only: "own" on £150 of it leaves £60 "%s" asked about and counted', (first, second) => {
+    const k = (description: string, pounds: number) => transferKey({ description, amount: -pounds * 100 });
+    expect(k(first, 150)).toBe(k(second, 150));
+    expect(k(first, 150)).not.toBe(k(second, 60));
+    const base = [...steady(), xfer('gw1', D(1), first, 150)];
+    const a = run(base, D(3));
+    const { rules, prior } = own(a, D(3));
+    const b = run([...base, xfer('gw2', D(8), second, 60)], D(10), rules, prior);
+    expect(amounts(b)).toEqual(['60']);
+    expect(b.txns.find((t) => t.id === 'tl_gw2')).toMatchObject({ unsure: true, type: 'faster_payment' });
+    expect(spent(b, D(7), D(13))).toBe(6000);
+    expect(spent(b, MON, D(6))).toBe(0);
+  });
+
+  it.each(['TO OUT THERE LTD', 'OUT THERE', 'TO MARCUS', 'ONLINE PAYMENT REF RENT'])('2. "%s" still names who was paid: its key has no amount in it', (desc) => {
+    expect(transferKey({ description: desc, amount: -15000 })).toBe(transferKey({ description: desc, amount: -6000 }));
+  });
+});
