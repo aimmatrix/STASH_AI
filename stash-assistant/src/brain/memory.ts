@@ -34,6 +34,12 @@ export interface MemoryItem {
   status: MemoryStatus;
   /** event: when the evening-before text went out (never twice). */
   nudgedAt?: IsoTime;
+  /**
+   * event: Stash's reply said "I'll text you ..." (brain/memoryTurn.ts: true), or the plan was only saved quietly (false).
+   * Only a promised text is owed on the day itself. Undefined (saved before this was recorded) counts as promised: it was
+   * sent at 18:00 the evening before then, and must still be.
+   */
+  promised?: boolean;
 }
 
 export interface Captured {
@@ -286,6 +292,21 @@ export function memoryLines(memories: MemoryItem[], today: IsoDay): string[] {
 /** Events happening on `day` that have not had their evening-before text. */
 export function eventsOn(memories: MemoryItem[], day: IsoDay): MemoryItem[] {
   return memories.filter((m) => m.kind === 'event' && m.status === 'active' && m.day === day && !m.nudgedAt);
+}
+
+/**
+ * Event texts that are due and have not gone, earliest day first: tomorrow's once the evening-before
+ * time has come (`afterEve`, and unless `tomorrow` is false), as it always was; today's any time, but
+ * only for an event whose reply did not leave it quiet (`promised` is not false). A text promised for the
+ * evening that could not go then (the day's one message was used, the service was down) stays owed
+ * until it goes, so a promised text never just disappears; a plan that was only saved quietly is not owed.
+ */
+export function eventsOwed(memories: MemoryItem[], today: IsoDay, o: { afterEve: boolean; tomorrow?: boolean }): MemoryItem[] {
+  const tomorrow = addDays(today, 1);
+  return memories
+    .filter((m) => m.kind === 'event' && m.status === 'active' && !m.nudgedAt && m.day !== undefined
+      && ((m.day === today && m.promised !== false) || (m.day === tomorrow && o.afterEve && o.tomorrow !== false)))
+    .sort((a, b) => (a.day ?? '').localeCompare(b.day ?? ''));
 }
 
 // ---------------------------------------------------------------------------

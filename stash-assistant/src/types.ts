@@ -380,6 +380,16 @@ export interface UserFlags {
   trialFollowUpSent?: boolean;    // the day-after follow-up when it isn't paid
   /** Real-clock ticker: `${userId}|${kind}|${local day}` for every slot handled (sent or dropped); undefined = never seen by the ticker. */
   slotsFired?: string[];
+  /**
+   * Pay-landed texts held back because a promised message (trial, review, event, subscription reminder) goes out later
+   * that day: they ride on it, or on the next message that can carry them (two days at most). The figures are
+   * kept, not the text: the wording and the week's amount are made again, by the engine, when it is sent.
+   */
+  heldPay?: { day: IsoDay; weekStart: IsoDay; label: string; amount: Pence; estimate: Pence; before: Pence }[];
+  /** Subscription reminders that could not go the day before (the day was used, or no room): they go at the next allowed time, worded for the day they come out. */
+  subRemindersOwed?: { key: string; label: string; amount: Pence; day: IsoDay }[];
+  /** A Sunday review that could not go that day (the day's one message had gone): the text is kept and goes at the next allowed time. */
+  heldReview?: { day: IsoDay; review: WeekReview; flow?: { amount: Pence; goalId: string } };
 }
 
 /** Everything the store keeps for one user. */

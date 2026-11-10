@@ -8,6 +8,7 @@ import { nextQuestion } from '../engine/questions';
 import { isQuietHours, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recomputePlan, refresh, releaseStaleQuestion } from './context';
+import { promisedLater } from './promised';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -19,7 +20,7 @@ const INCOME_DIFFERENCE = 0.2;
  * source 'cash' (logged by text) sends no separate over alert: the reply to that text says it.
  */
 export async function afterNewTxns(
-  deps: Deps, userId: string, txns: Txn[], opts: { source?: 'bank' | 'cash' } = {},
+  deps: Deps, userId: string, txns: Txn[], opts: { source?: 'bank' | 'cash'; silent?: boolean } = {},
 ): Promise<OutboundMessage[]> {
   const { store, clock } = deps;
   const state = store.require(userId);
@@ -46,7 +47,8 @@ export async function afterNewTxns(
   }
   const after = refresh(state, now);
 
-  const silent = state.profile.paused;
+  // Paused, or landing data the user is not to be told about (the ticker's first sight of an existing user).
+  const silent = state.profile.paused || opts.silent === true;
   const flags = state.flags;
   let overSent = false;
   let incomeSent = false;
@@ -70,8 +72,14 @@ export async function afterNewTxns(
     }
   }
 
+  // The daily rule (scheduler/proactive.ts): what lands from the bank feed is proactive, so these texts use the day's
+  // one message, and wait for a promised message (trial, review, event, subscription reminder) due later that day
+  // instead of using the day first. Texts the user's own message triggered (cash) are conversation, not proactive.
+  const proactive = opts.source !== 'cash';
+  const holdForPromised = proactive && promisedLater(state, now, after);
+
   // 2. Pay landed that is not what we planned on
-  if (!silent && !quiet && flags.lastProactiveDay !== today) {
+  if (!silent && !quiet && flags.lastProactiveDay !== today && !(flags.heldPay ?? []).some((h) => h.day === today)) {
     for (const t of txns) {
       if (t.amount <= 0) continue;
       const stream = after.analysis.incomes.find((s) => s.counted && s.txnIds.includes(t.id));
@@ -79,10 +87,18 @@ export async function afterNewTxns(
       if (!stream || !prior || prior.pattern === 'fixed' || prior.typicalAmount <= 0) continue;
       if (Math.abs(t.amount - prior.typicalAmount) / prior.typicalAmount <= INCOME_DIFFERENCE) continue;
       const change = recomputePlan(state, now);
-      await send('income_landed', copy.incomeLanded({
-        label: stream.label, amount: t.amount, estimate: prior.typicalAmount, before: change.before, after: change.after,
-      }));
-      flags.lastProactiveDay = today;
+      if (holdForPromised) {
+        // Rides on the evening message (scheduler.ts), which also carries what is promised. The figures are kept and the
+        // text is made again when it goes, so it never states a stale amount.
+        flags.heldPay = [...(flags.heldPay ?? []), {
+          day: today, weekStart: after.plan.weekStart, label: stream.label, amount: t.amount, estimate: prior.typicalAmount, before: change.before,
+        }].slice(-3);
+      } else {
+        await send('income_landed', copy.incomeLanded({
+          label: stream.label, amount: t.amount, estimate: prior.typicalAmount, before: change.before, after: change.after,
+        }));
+        flags.lastProactiveDay = today;
+      }
       incomeSent = true;
       break;
     }
@@ -92,13 +108,16 @@ export async function afterNewTxns(
   const fresh = state.questions.filter((q) => q.status === 'queued' && !priorQuestionIds.has(q.id));
   if (fresh.length > 0) releaseStaleQuestion(state, now);
   if (!silent && !quiet && !overSent && !incomeSent && fresh.length > 0
-    && flags.lastQueuedQuestionDay !== today && !state.questions.some((q) => q.status === 'asked')) {
+    && flags.lastQueuedQuestionDay !== today && !state.questions.some((q) => q.status === 'asked')
+    && !(proactive && (flags.lastProactiveDay === today || holdForPromised))) {
+    // (When the day's message is used or a promised one is still to come, the question stays queued and rides on a later message.)
     const q = nextQuestion(fresh);
     if (q) {
       await send('question', copy.appendQuestion(newThingLead(), q));
       q.status = 'asked';
       q.askedAt = now.toISOString();
       flags.lastQueuedQuestionDay = today;
+      if (proactive) flags.lastProactiveDay = today;
     }
   }
 

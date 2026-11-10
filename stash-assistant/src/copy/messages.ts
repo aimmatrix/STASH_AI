@@ -233,23 +233,25 @@ export function eodRebalance(i: {
 // Weekly review
 // ---------------------------------------------------------------------------
 
-function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bills: boolean; category: boolean; nameCap: number }): string {
+function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bills: boolean; category: boolean; nameCap: number; late?: boolean }): string {
+  const mine = o.late ? 'Last week' : 'Your week';
+  const upNext = o.late ? 'This week' : 'Next week';
   const cap = (s: string) => (s.length > o.nameCap ? `${s.slice(0, o.nameCap - 1)}…` : s);
   const streak = r.streak >= 2 ? `, ${r.streak} weeks in a row` : '';
   const lines: string[] = [];
   let head: string;
   if (r.budget <= 0) {
-    head = `Your week: ${bold(`${money(r.spent)} spent`)}.`;
+    head = `${mine}: ${bold(`${money(r.spent)} spent`)}.`;
   } else if (r.underBudget) {
     // Spent rounds up and left rounds down, so the two add up to the budget and the
     // 'left' figure matches the leftover offer (which moves whole pounds only).
     const spentShown = r.spent >= 1000 ? ceilToPound(r.spent) : r.spent;
     const leftShown = r.leftoverOffer ? r.leftoverOffer.amount : r.left >= 1000 ? floorToPound(r.left) : r.left;
     head = r.left > 0
-      ? `Your week: ${bold(`${money(spentShown)} of ${money(r.budget)}`)} 🎉 ${money(leftShown)} left${streak}.`
-      : `Your week: ${bold(`${money(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
+      ? `${mine}: ${bold(`${money(spentShown)} of ${money(r.budget)}`)} 🎉 ${money(leftShown)} left${streak}.`
+      : `${mine}: ${bold(`${money(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
   } else {
-    head = `Your week: ${bold(`${money(r.spent)} of ${money(r.budget)}`)}. ${money(-r.left)} over, no stress.`;
+    head = `${mine}: ${bold(`${money(r.spent)} of ${money(r.budget)}`)}. ${money(-r.left)} over, no stress.`;
   }
   lines.push(head);
 
@@ -262,7 +264,7 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   const next: string[] = [];
   const nb = r.next.budget;
   const perDay = floorToPound(Math.floor(nb / 7));
-  next.push(`Next week: ${money(nb)}${nb > 0 && perDay > 0 ? `, about ${money(perDay)} a day` : ''}.`);
+  next.push(`${upNext}: ${money(nb)}${nb > 0 && perDay > 0 ? `, about ${money(perDay)} a day` : ''}.`);
   if (o.bills) {
     const bills = [...r.billsNextWeek].sort((a, b) => b.amount - a.amount);
     const picks = bills.slice(0, 1);
@@ -282,17 +284,18 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   return lines.join('\n');
 }
 
-export function weeklyReview(r: WeekReview): string {
+/** `late`: the review goes out after Sunday (it could not go on its day), so it says "Last week" and "This week". */
+export function weeklyReview(r: WeekReview, limit: number = LIMITS.weekly_review, o: { late?: boolean } = {}): string {
   const attempts = [
     { goals: 2, secondBill: true, bills: true, category: true, nameCap: 30 },
     { goals: 1, secondBill: true, bills: true, category: true, nameCap: 24 },
     { goals: 0, secondBill: false, bills: true, category: true, nameCap: 20 },
     { goals: 0, secondBill: false, bills: false, category: true, nameCap: 16 },
     { goals: 0, secondBill: false, bills: false, category: false, nameCap: 12 },
-  ];
+  ].map((a) => ({ ...a, late: o.late }));
   for (const a of attempts) {
     const text = reviewText(r, a);
-    if (text.length <= LIMITS.weekly_review) return text;
+    if (text.length <= limit) return text;
   }
   return reviewText(r, attempts[attempts.length - 1]);
 }

@@ -58,6 +58,8 @@ export function memoryTurn(
   if (asksWhatIRemember(raw)) return copy.remembered(activeMemories(memories, today), today);
 
   const got = captureMemories(memories, raw, today, o.now);
+  // A plan saved without a reply that promises a text is quiet: its text is not owed on the day (the promise below sets it true).
+  for (const e of got.saved) if (e.kind === 'event' && e.promised === undefined) e.promised = false;
   if (o.flowActive) return null;
   const mayAnswer = !o.rulesSure || OVERRIDABLE.has(o.intent);
   if (got.cancelled.length > 0) return mayAnswer ? copy.eventOff() : null;
@@ -72,6 +74,7 @@ export function memoryTurn(
     if (room === 'outside') return copy.eventReviewLine({ label: ev.label, room: null });
     return copy.eventNow({ label: ev.label, room, lead: ev.day === today ? 'today' : 'tomorrow' });
   }
+  ev.promised = true; // the reply says "I'll text you ...": that text is owed
   return copy.eventNoted({ label: ev.label, day: ev.day, today });
 }
 

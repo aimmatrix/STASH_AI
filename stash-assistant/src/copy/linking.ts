@@ -180,9 +180,9 @@ export function settledIn(): string {
 }
 
 /** The day-before reminder. */
-export function subReminder(items: { label: string; amount: Pence }[]): string {
-  if (items.length === 1) return `Heads up: ${items[0].label} ${billAmount(items[0].amount)} comes out tomorrow.`;
-  return `Heads up, coming out tomorrow:\n${items.map((i) => `• ${i.label} ${billAmount(i.amount)}`).join('\n')}`;
+export function subReminder(items: { label: string; amount: Pence }[], when: 'tomorrow' | 'today' = 'tomorrow'): string {
+  if (items.length === 1) return `Heads up: ${items[0].label} ${billAmount(items[0].amount)} comes out ${when}.`;
+  return `Heads up, coming out ${when}:\n${items.map((i) => `• ${i.label} ${billAmount(i.amount)}`).join('\n')}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +199,11 @@ export function trialEndsToday(url: string): string {
 
 export function trialFollowUp(url: string): string {
   return `Just checking: did the payment go through OK? If something went wrong, here's the link again:\n${url}\nReply HELP if it isn't working.`;
+}
+
+/** The follow-up with no question in it, for when it rides on a message that already asks one. */
+export function trialFollowUpPlain(url: string): string {
+  return `If the payment didn't go through, here's the link again:\n${url}\nReply HELP if it isn't working.`;
 }
 
 /** The day-after follow-up when the last-day link never went out (so it cannot say "again"). */

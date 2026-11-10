@@ -7,12 +7,16 @@
 //   08:00  held over-alert (raised in quiet hours) goes out, if daily reminders are off
 //   08:30  daily reminder (opt-in; carries a held over-alert when there is one)
 //   13:00  bank feed: that day's persona transactions land
-//   18:00  a plan they told Stash about is tomorrow (brain/memory.ts), else a bill heads-up
-//          (2 days ahead); on Sunday, the weekly review (which mentions a Monday plan)
+//   18:00  the evening message: whatever is due out of the trial notice / pay link, a plan they told
+//          Stash about that is tomorrow (brain/memory.ts), a bill heads-up (2 days ahead), a
+//          subscription reminder; on Sunday, the weekly review (which mentions a Monday plan)
 //   20:30  end-of-day rebalance (not on Sunday)
-// Caps: quiet hours 21:30 to 08:00 (no slot falls inside them), at most one
-// proactive message a day besides over alerts and the opted-in reminder, at most
-// one queued question a day riding on a message that was going out anyway.
+// Caps: quiet hours 21:30 to 08:00 (no slot falls inside them), at most one proactive message a day
+// besides over alerts and the opted-in reminder, at most one queued question a day riding on a message
+// that was going out anyway. The cap lives in ONE place, scheduler/proactive.ts: every proactive part
+// that is due is handed to composeProactive, which makes the day's single message out of them, and
+// sendProactive (below) is the only place a proactive message is sent. A promised event text that
+// the day's message could not carry stays owed (brain/memory.ts eventsOwed) and goes first thing.
 import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Snapshot, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import { billAmount, checkMessage, dueWhen } from '../copy/format';
@@ -26,16 +30,18 @@ import { nextQuestion } from '../engine/questions';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
 import { getPersona } from '../fixtures/personas';
-import { addDays, diffDays, localAt, localParts, toIsoDay, toLocalIsoDay, weekdayOf } from '../clock';
+import { addDays, diffDays, localAt, localMinutes, localParts, toIsoDay, toLocalIsoDay, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
 import { dueTomorrow, isLinking } from '../brain/linking';
-import { sendMissedTrialLink, trialTick, updatesStopped } from '../brain/trial';
+import { promisedLater } from '../brain/promised';
+import { trialDue, updatesStopped } from '../brain/trial';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
-import { eventRoom, eventsOn } from '../brain/memory';
+import { eventRoom, eventsOn, eventsOwed } from '../brain/memory';
 import { memoriesOf, roomForDay } from '../brain/memoryTurn';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
+import { CAP_EXEMPT, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, proactiveAllowed, type Part } from './proactive';
 
 export interface TickOptions extends AdvanceOptions {
   /** Real clock only: how late a message slot may still go (default SLOT_GRACE_MINUTES). Tests only. */
@@ -45,6 +51,8 @@ export interface TickOptions extends AdvanceOptions {
 export interface AdvanceOptions {
   /** false: the bank feed only brings bills and pay, not the generated everyday spending. Default true. */
   everyday?: boolean;
+  /** true: the bank feed lands without any alert or question (the first time the ticker sees a user). Real clock only. */
+  silent?: boolean;
 }
 
 /** A bill heads-up is worth sending when the bill is at least this share of the week's budget. */
@@ -173,35 +181,40 @@ async function runSlot(deps: Deps, userId: string, at: Date, hhmm: string, opts:
  * and not been handled (see planTick / missedSlotAction). Every slot is recorded in the store
  * BEFORE anything is sent, so a restart or a second tick never sends it twice (a crash mid-send
  * loses that one message rather than repeating it). After downtime a stale slot is dropped, and at
- * most one message slot sends: once one has, the rest of this tick's due slots are dropped.
- * Messages carry the real time, and the trial end is read against it.
+ * most one message slot sends: once one has, the rest of this tick's due slots are dropped. Messages
+ * carry the real time, and the trial end is read against it.
+ *
+ * Promises are not dropped with a stale slot. When a message slot was missed and nothing went out this
+ * tick, whatever is still owed (the trial notice or pay link, an event text) goes now, as one message
+ * under the same daily rule, at the first tick outside quiet hours (see catchUp). The first time a
+ * user is seen, today's bank feed still lands, silently: it is data, not a message.
  */
 export async function tickUser(deps: Deps, userId: string, now: Date, opts: TickOptions = {}): Promise<OutboundMessage[]> {
   const state = deps.store.get(userId);
   if (!state) return [];
   const { day, runs } = planTick({ userId, now, tz: timeZoneFor(state.profile), fired: state.flags.slotsFired, graceMinutes: opts.graceMinutes });
+  const firstSight = state.flags.slotsFired === undefined;
   // Days the service missed entirely: their bank data lands now, silently (before today's keys are recorded).
-  if (state.flags.slotsFired !== undefined) catchUpFeeds(deps, state, day, opts);
-  if (state.flags.slotsFired === undefined || runs.length > 0) {
+  if (!firstSight) catchUpFeeds(deps, state, day, opts);
+  if (firstSight || runs.length > 0) {
     state.flags.slotsFired = recordSlotKeys(state.flags.slotsFired, runs.map((r) => r.key));
     deps.store.put(state);
   }
   const sent: OutboundMessage[] = [];
   let messaged = false;
-  // The trial pay link is not dropped by the grace window: if its 18:00 slot is not running now, send it now.
-  if (!runs.some((r) => r.hhmm === EVENING && r.action === 'fire') && await sendMissedTrialLink(deps, state, now)) {
-    sent.push(...state.outbox.slice(-1));
-    messaged = true;
-    deps.store.put(state);
-  }
   for (const run of runs) {
-    if (run.action !== 'fire') continue;
+    if (run.action !== 'fire') {
+      // First sight marks every slot of today dropped, but the bank feed is not a message: it lands, with no alert or question.
+      if (firstSight && run.hhmm === FEED) await runSlot(deps, userId, now, FEED, { ...opts, silent: true });
+      continue;
+    }
     const isMessage = run.hhmm !== FEED;
     if (isMessage && messaged) continue;
     const out = await runSlot(deps, userId, now, run.hhmm, opts);
     if (isMessage && out.length > 0) messaged = true;
     sent.push(...out);
   }
+  if (!messaged && runs.some((r) => r.action === 'skip' && r.hhmm !== FEED)) sent.push(...(await runCatchUp(deps, userId, now)));
   return sent;
 }
 
@@ -220,42 +233,242 @@ export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: Ti
 
 async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<void> {
   const { state } = c;
-  // Website sign-ups: the trial messages go out at 18:00 whatever else is happening.
-  if (hhmm === EVENING && state.profile.trialEndsAt && !state.profile.paused) {
-    const before = c.state.outbox.length;
-    await trialTick(c.deps, state, c.at);
-    c.sent.push(...state.outbox.slice(before));
-    // The trial notice is that day's one proactive message: nothing else but an over alert goes out.
-    if (state.outbox.length > before) state.flags.lastProactiveDay = c.day;
-  }
+  // 18:00: the evening message. It also carries the trial messages, which go out whatever else is happening
+  // (website sign-ups, even while still linking a bank), so it decides for itself who is live.
+  if (hhmm === EVENING) return evening(c);
   // Still linking their bank, or the trial ended unpaid: nothing else is due.
   if (isLinking(state) || updatesStopped(state.profile, c.at)) return;
   // The bank feed keeps landing while paused (the world goes on); nothing is sent.
   if (hhmm === FEED) await bankFeed(c, opts);
   else if (state.profile.paused) {
     if (hhmm === HELD) state.flags.heldOverAlert = false;
-  } else if (hhmm === HELD) await heldOver(c);
-  else if (hhmm === REMINDER) await dailyReminder(c);
-  else if (hhmm === EVENING) {
-    if (weekdayOf(c.day) === 7) await weeklyReview(c);
-    else if (!(await eventEve(c))) await evening(c);
-  } else if (hhmm === EOD) await endOfDay(c);
-  if (hhmm === EVENING && !state.profile.paused) await subscriptionReminders(c);
+  } else if (hhmm === HELD) {
+    await heldOver(c);
+    // Anything still owed from yesterday goes now (an event text, a subscription reminder, a review that could not go),
+    // unless the 08:30 reminder will carry the event and subscription lines.
+    await sendOwed(c, state.profile.dailyReminders ? ['review', 'pay'] : ['review', 'event', 'sub', 'pay']);
+  } else if (hhmm === REMINDER) await dailyReminder(c);
+  else if (hhmm === EOD) await endOfDay(c);
 }
 
-/** 18:00: the day-before reminder for each subscription, when they said yes to reminders. */
-async function subscriptionReminders(c: Ctx): Promise<void> {
-  const { state } = c;
-  if (!state.flags.subReminders) return;
-  const snap = refresh(state, c.at);
-  const due = dueTomorrow(state, c.day, snap.analysis.obligations);
-  if (due.length === 0) return;
-  await send(c, 'sub_reminder', copy2.subReminder(due));
-  state.flags.subRemindersSent = [...(state.flags.subRemindersSent ?? []), ...due.map((d) => d.key)].slice(-200);
-}
+const isPart = (p: Part | null): p is Part => p !== null;
+
+// ---------------------------------------------------------------------------
+// THE daily rule: every proactive message goes through sendProactive (proactive.ts has the rule itself)
+// ---------------------------------------------------------------------------
 
 async function send(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
   c.sent.push(await c.deps.send(c.userId, kind, text));
+}
+
+/**
+ * Sends the day's one proactive message made of the parts that are due, if the day and the clock allow it
+ * (not in quiet hours, and nothing else proactive has gone today). This is the only place a scheduled
+ * proactive message is sent. Returns true when it sent. Parts that are not in the message (the day was used,
+ * or there was no room) are told so (Part.unsent) and keep themselves owed if they were promised: an event text,
+ * a subscription reminder and a review go at the next allowed time.
+ */
+async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
+  const composed = composeProactive(parts);
+  if (!composed) return false;
+  const { state } = c;
+  const exempt = CAP_EXEMPT.has(composed.lead.kind);
+  const allowed = proactiveAllowed({
+    lastProactiveDay: state.flags.lastProactiveDay, day: c.day, now: c.at, tz: timeZoneFor(state.profile), exempt,
+  });
+  if (!allowed) {
+    for (const p of parts) p.unsent?.();
+    return false;
+  }
+  let text = composed.text;
+  if (MAY_CARRY_QUESTION.has(composed.lead.kind) && !composed.lead.noQueuedQuestion) text = withQuestion(c, composed.kind, text);
+  for (const p of composed.carried) p.done?.();
+  for (const p of composed.left) p.unsent?.();
+  if (!exempt) state.flags.lastProactiveDay = c.day;
+  await send(c, composed.kind, text);
+  return true;
+}
+
+/** Everything that can be owed to a user right now, as parts (empty when nothing of that kind is). */
+interface Owed { trial: Part[]; event: Part[]; sub: Part[]; review: Part[]; pay: Part[] }
+
+function owedNow(c: Ctx, snap?: Snapshot): Owed {
+  const live = liveFor(c);
+  const one = (p: Part | null): Part[] => (p ? [p] : []);
+  return {
+    trial: one(trialPart(c)),
+    event: live ? eventParts(c, snap) : [],
+    sub: live ? one(subReminderPart(c, snap)) : [],
+    review: live ? one(heldReviewPart(c)) : [],
+    pay: live ? heldPayParts(c, snap) : [],
+  };
+}
+
+const pick = (o: Owed, keys: readonly (keyof Owed)[]): Part[] => keys.flatMap((k) => o[k]);
+
+/**
+ * Morning (and catch-up): what is owed goes now as one message, unless a promised message is still to come
+ * later today (the trial notice or pay link, the Sunday review, the evening event text, a subscription reminder):
+ * then it waits and rides on that one at 18:00, so the day's one message is not used up first.
+ */
+async function sendOwed(c: Ctx, keys: readonly (keyof Owed)[]): Promise<void> {
+  const parts = pick(owedNow(c), keys);
+  if (parts.length === 0) return;
+  if (promisedLater(c.state, c.at, refresh(c.state, c.at))) return;
+  await sendProactive(c, parts);
+}
+
+/**
+ * Real clock: a message slot was missed (the service was down past its grace window) and nothing went out
+ * this tick. What is still owed goes now as one message, at the first tick outside quiet hours: the trial
+ * notice or pay link, a promised event text, a subscription reminder. Nothing else is replayed. The daily rule
+ * still applies (and a promised message still to come later today is waited for).
+ */
+async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<OutboundMessage[]> {
+  const state = deps.store.get(userId);
+  if (!state || state.profile.paused) return [];
+  const c: Ctx = { deps, state, userId, at: now, day: toLocalIsoDay(now, timeZoneFor(state.profile)), sent: [] };
+  await withCurrency(state.profile.currency, async () => {
+    const owed = owedNow(c);
+    if (owed.trial.length > 0) await sendProactive(c, pick(owed, ['trial', 'event', 'sub', 'review', 'pay']));
+    else await sendOwed(c, ['review', 'event', 'sub', 'pay']);
+  });
+  deps.store.put(state);
+  return c.sent;
+}
+
+/** Can this user be sent bank-based updates at all right now? (Not while linking, not after an unpaid trial, not paused.) */
+function liveFor(c: Ctx): boolean {
+  return !isLinking(c.state) && !updatesStopped(c.state.profile, c.at) && !c.state.profile.paused;
+}
+
+/** The trial message due now (day-before notice, pay link, day-after follow-up), as a part. */
+function trialPart(c: Ctx): Part | null {
+  const t = trialDue(c.deps, c.state, c.at);
+  if (!t) return null;
+  return { kind: 'trial', lead: t.text, ...(t.plain ? { plain: t.plain } : {}), done: t.done };
+}
+
+/**
+ * The event texts that are owed now (brain/memory.ts eventsOwed), as parts, earliest day first: the plan for
+ * tomorrow from 18:00 the evening before (on Sunday the weekly review handles Monday), and a promised one for
+ * today that has not gone yet. Every one whose time has come rides on the same message (one line per day), so a
+ * text promised for this evening is not left a day late behind an earlier one. Empty when nothing is owed.
+ */
+function eventParts(c: Ctx, snap?: Snapshot): Part[] {
+  const { state } = c;
+  const afterEve = localMinutes(c.at, timeZoneFor(state.profile)) >= EVENT_TEXT_HOUR * 60;
+  const owed = eventsOwed(memoriesOf(state), c.day, { afterEve, tomorrow: weekdayOf(c.day) !== 7 });
+  if (owed.length === 0) return [];
+  const s = snap ?? refresh(state, c.at);
+  const days = [...new Set(owed.map((e) => e.day as IsoDay))];
+  return days.map((day): Part => {
+    const events = owed.filter((e) => e.day === day);
+    const room = roomForDay(s, day);
+    const lead = day === c.day ? 'today' : 'tomorrow';
+    const text = lead === 'tomorrow'
+      ? memoryCopy.eventEve({ label: events[0].label, room: room === 'outside' ? null : room })
+      : room === 'outside'
+        ? memoryCopy.eventReviewLine({ label: events[0].label, room: null })
+        : memoryCopy.eventNow({ label: events[0].label, room, lead: 'today' });
+    return { kind: 'event', lead: text, done: () => { for (const e of events) e.nudgedAt = c.at.toISOString(); } };
+  });
+}
+
+/**
+ * The subscription reminder, as a part: the day before each subscription from 18:00 (when they said yes to
+ * reminders), plus any that could not go then and are still owed on the day it comes out ("comes out today").
+ * A reminder that is not in the message keeps itself owed (flags.subRemindersOwed), so "I'll text you the day
+ * before" is never just dropped. A subscription the message already names counts as told.
+ */
+function subReminderPart(c: Ctx, snap?: Snapshot): Part | null {
+  const { state } = c;
+  const flags = state.flags;
+  if (!flags.subReminders) return null;
+  const sent = new Set(flags.subRemindersSent ?? []);
+  flags.subRemindersOwed = (flags.subRemindersOwed ?? []).filter((o) => o.day >= c.day && !sent.has(o.key));
+  let today = flags.subRemindersOwed.filter((o) => o.day === c.day);
+  if (today.length > 0) {
+    // The debit may already have landed (the reminder waited for the evening message): "comes out today" would be false.
+    // Then it is moot: counted as told, not sent.
+    const obligations = (snap ?? refresh(state, c.at)).analysis.obligations;
+    const landed = (item: { key: string; amount: Pence }) => {
+      const o = obligations.find((x) => x.id === item.key.slice(0, item.key.lastIndexOf(':')));
+      return state.txns.some((t) => t.date === c.day && t.amount < 0
+        && ((o !== undefined && o.txnIds.includes(t.id)) || -t.amount === item.amount));
+    };
+    const moot = today.filter(landed);
+    if (moot.length > 0) {
+      flags.subRemindersSent = [...(flags.subRemindersSent ?? []), ...moot.map((m) => m.key)].slice(-200);
+      flags.subRemindersOwed = flags.subRemindersOwed.filter((o) => !moot.some((m) => m.key === o.key));
+      today = today.filter((o) => !moot.includes(o));
+    }
+  }
+  const afterEve = localMinutes(c.at, timeZoneFor(state.profile)) >= EVENT_TEXT_HOUR * 60;
+  const tomorrow = afterEve ? dueTomorrow(state, c.day, (snap ?? refresh(state, c.at)).analysis.obligations) : [];
+  if (today.length === 0 && tomorrow.length === 0) return null;
+  const lines = [
+    ...(today.length > 0 ? [copy2.subReminder(today, 'today')] : []),
+    ...(tomorrow.length > 0 ? [copy2.subReminder(tomorrow)] : []),
+  ];
+  const items = [...today, ...tomorrow];
+  const tomorrowDay = addDays(c.day, 1);
+  return {
+    kind: 'sub_reminder', lead: lines.join('\n'),
+    covered: items.map((i) => `${i.label} ${billAmount(i.amount)}`),
+    done: () => {
+      flags.subRemindersSent = [...(flags.subRemindersSent ?? []), ...items.map((d) => d.key)].slice(-200);
+      flags.subRemindersOwed = (flags.subRemindersOwed ?? []).filter((o) => !items.some((d) => d.key === o.key));
+    },
+    unsent: () => {
+      const owed = flags.subRemindersOwed ?? [];
+      for (const d of tomorrow) if (!owed.some((o) => o.key === d.key)) owed.push({ key: d.key, label: d.label, amount: d.amount, day: tomorrowDay });
+      flags.subRemindersOwed = owed.slice(-50);
+    },
+  };
+}
+
+/**
+ * A Sunday review that could not go on its day (the day's one message had gone): it goes at the next allowed time,
+ * for two days at most, worded for the week it lands in ("Last week", "This week").
+ */
+function heldReviewPart(c: Ctx): Part | null {
+  const flags = c.state.flags;
+  const held = flags.heldReview;
+  if (!held) return null;
+  if (c.day > addDays(held.day, 2)) { delete flags.heldReview; return null; }
+  if (held.day >= c.day) return null;
+  return {
+    kind: 'review', lead: copy.weeklyReview(held.review, undefined, { late: true }), noQueuedQuestion: true,
+    fit: (max) => copy.weeklyReview(held.review, max, { late: true }),
+    done: () => {
+      if (held.flow) c.state.flow = { type: 'leftover', ...held.flow };
+      delete flags.heldReview;
+    },
+  };
+}
+
+/**
+ * The pay-landed texts held back for a promised message (brain/events.ts), as parts: that same evening from 18:00,
+ * or the next allowed message after it (two days at most), with the week's figure from the engine as it is NOW.
+ * One that does not fit or cannot go stays held; it is only removed when it is sent.
+ */
+function heldPayParts(c: Ctx, snap?: Snapshot): Part[] {
+  const flags = c.state.flags;
+  const all = flags.heldPay ?? [];
+  if (all.length === 0) return [];
+  const fresh = all.filter((h) => c.day <= addDays(h.day, 2));
+  if (fresh.length !== all.length) flags.heldPay = fresh;
+  const afterEve = localMinutes(c.at, timeZoneFor(c.state.profile)) >= EVENT_TEXT_HOUR * 60;
+  const ready = fresh.filter((h) => h.day < c.day || afterEve);
+  if (ready.length === 0) return [];
+  const now = (snap ?? refresh(c.state, c.at)).plan;
+  return ready.map((h): Part => ({
+    kind: 'income',
+    // This week's amount as the engine has it now; across a week change the old "before" means nothing, so the week just "stays".
+    lead: copy.incomeLanded({ label: h.label, amount: h.amount, estimate: h.estimate, before: h.weekStart === now.weekStart ? h.before : now.available, after: now.available }),
+    done: () => { flags.heldPay = (flags.heldPay ?? []).filter((x) => x !== h); },
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -280,7 +493,7 @@ function feedTxns(state: UserState, day: IsoDay, everyday: boolean): Txn[] {
 async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
   const txns = feedTxns(c.state, c.day, opts.everyday !== false);
   if (txns.length === 0) return;
-  c.sent.push(...(await afterNewTxns(c.deps, c.userId, txns, { source: 'bank' })));
+  c.sent.push(...(await afterNewTxns(c.deps, c.userId, txns, { source: 'bank', ...(opts.silent ? { silent: true } : {}) })));
 }
 
 /**
@@ -307,11 +520,6 @@ function catchUpFeeds(deps: Deps, state: UserState, today: IsoDay, opts: Advance
 // ---------------------------------------------------------------------------
 // Shared pieces: cap, queued question, heads-ups
 // ---------------------------------------------------------------------------
-
-/** One proactive message a day (over alerts and the opted-in reminder do not count). */
-function capUsed(c: Ctx): boolean {
-  return c.state.flags.lastProactiveDay === c.day;
-}
 
 /**
  * Adds today's queued question to a message that is going out anyway: at most one a day,
@@ -353,23 +561,18 @@ function headsUps(c: Ctx, snap: Snapshot): HeadsUp[] {
 }
 
 /**
- * Folds heads-ups into a message as extra lines. A bill the message already names counts as told
- * (no duplicate line); a line that would break the message's limits is left out and stays unsent.
+ * The heads-ups as parts of the day's message. As the lead they read "Heads up: Energy £110 goes out ...",
+ * then "And ... goes out ..." for each further one; riding on another message each is its own line. A bill the
+ * message already names counts as told (no duplicate line); one that does not fit stays unsent.
  */
-function foldHeadsUps(c: Ctx, kind: OutboundKind, text: string, list: HeadsUp[]): string {
-  let out = text;
-  for (const h of list) {
-    if (out.includes(`${h.label} ${billAmount(h.amount)}`)) {
-      c.state.flags.headsUpSent.push(h.key);
-      continue;
-    }
-    const line = copy.billHeadsUp({ label: h.label, amount: h.amount, due: h.due, today: c.day });
-    const withLine = `${out}\n\n${line}`;
-    if (checkMessage(withLine, kind).length > 0) continue;
-    out = withLine;
-    c.state.flags.headsUpSent.push(h.key);
-  }
-  return out;
+function headsUpParts(c: Ctx, list: HeadsUp[]): Part[] {
+  return list.map((h) => ({
+    kind: 'heads_up' as const,
+    lead: copy.billHeadsUp({ label: h.label, amount: h.amount, due: h.due, today: c.day }),
+    and: `And ${h.label} ${billAmount(h.amount)} goes out ${dueWhen(h.due, c.day)}.`,
+    covered: `${h.label} ${billAmount(h.amount)}`,
+    done: () => { c.state.flags.headsUpSent.push(h.key); },
+  }));
 }
 
 /** Will the 20:30 message go out today? (Used at 18:00 to decide whether heads-ups ride on it.) */
@@ -436,7 +639,9 @@ async function dailyReminder(c: Ctx): Promise<void> {
     name: state.profile.name, day: snap.day, billsSoon, today: c.day,
     ...(held ? { heldOver: { spent: held.spent, allowance: held.allowance } } : {}),
   });
-  await send(c, 'daily_reminder', withQuestion(c, 'daily_reminder', base));
+  // The opt-in reminder is not counted by the daily cap, and it carries a promised event text still owed today.
+  const reminder: Part = { kind: 'reminder', lead: base };
+  await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub'])]);
   flags.reminderSentDay = c.day;
   if (flags.heldOverAlert) {
     flags.heldOverAlert = false;
@@ -448,57 +653,46 @@ async function dailyReminder(c: Ctx): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 18:00: bill heads-up (Mon to Sat) or the Sunday review
+// 18:00: the evening message
 // ---------------------------------------------------------------------------
 
+/**
+ * 18:00: everything due this evening goes out as ONE message (the daily rule, see sendProactive): the trial
+ * notice or pay link, the Sunday review (Sunday) or the event text for tomorrow (a plan they told Stash about),
+ * the subscription reminder, anything owed from earlier, a pay-landed text held for this evening, and bill
+ * heads-ups. The first of those leads and the rest ride as extra lines (proactive.ts has the order). Heads-ups
+ * wait for the 20:30 message only when nothing else is going out now and that message is coming; the 20:30
+ * message is not sent as well when this one went.
+ */
 async function evening(c: Ctx): Promise<void> {
   const { state } = c;
-  const snap = refresh(state, c.at);
-  const list = headsUps(c, snap);
-  if (list.length === 0 || capUsed(c)) return;
-  // The 20:30 message is coming: the heads-up rides on it instead of pinging twice.
-  if (eodExpected(c, snap)) return;
-  await sendHeadsUps(c, list);
+  const parts: Part[] = [];
+  if (liveFor(c)) {
+    const snap = refresh(state, c.at);
+    const sunday = weekdayOf(c.day) === 7;
+    parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay']));
+    if (sunday) parts.push(...weeklyReviewParts(c, snap));
+    const list = headsUps(c, snap);
+    if (list.length > 0 && (parts.length > 0 || (!sunday && !eodExpected(c, snap)))) parts.push(...headsUpParts(c, list));
+  } else {
+    const trial = trialPart(c);
+    if (trial) parts.push(trial);
+  }
+  await sendProactive(c, parts);
 }
 
 /**
- * 18:00 the day before a plan they told Stash about ('going out Friday'): what that day can take,
- * with a one-off stretch paid for by the other days (never bills or goals). It is the day's one
- * proactive message: heads-ups ride on it, and its figures already include today's spending, so
- * the 20:30 rebalance is not sent as well. Returns true when it sent.
+ * Sunday 18:00: the weekly review (always, unless paused), which also plans next week, as parts: the review
+ * itself and a line for a plan on Monday (priced from next week's money, which starts fresh). The week's goal
+ * money and streak are settled here whether or not the message can go. If the day's one message had somehow
+ * gone already, the review text is kept and goes at the next allowed time (heldReviewPart); the leftover
+ * offer is only set up when the review is actually sent.
  */
-async function eventEve(c: Ctx): Promise<boolean> {
-  const { state } = c;
-  const events = eventsOn(memoriesOf(state), addDays(c.day, 1));
-  if (events.length === 0 || capUsed(c)) return false;
-  const snap = refresh(state, c.at);
-  const room = roomForDay(snap, addDays(c.day, 1));
-  let text = memoryCopy.eventEve({ label: events[0].label, room: room === 'outside' ? null : room });
-  text = foldHeadsUps(c, 'event_eve', text, headsUps(c, snap));
-  await send(c, 'event_eve', text);
-  for (const e of events) e.nudgedAt = c.at.toISOString();
-  state.flags.lastProactiveDay = c.day;
-  state.flags.eodSentDay = c.day;
-  return true;
-}
-
-async function sendHeadsUps(c: Ctx, list: HeadsUp[]): Promise<void> {
-  const [first, ...rest] = list;
-  const lines = [copy.billHeadsUp({ label: first.label, amount: first.amount, due: first.due, today: c.day })];
-  for (const h of rest) lines.push(`And ${h.label} ${billAmount(h.amount)} goes out ${dueWhen(h.due, c.day)}.`);
-  const text = withQuestion(c, 'bill_heads_up', lines.join('\n'));
-  await send(c, 'bill_heads_up', text);
-  for (const h of list) c.state.flags.headsUpSent.push(h.key);
-  c.state.flags.lastProactiveDay = c.day;
-}
-
-/** Sunday 18:00: the weekly review (always, unless paused), which also plans next week. */
-async function weeklyReview(c: Ctx): Promise<void> {
+function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
   const { state } = c;
   const flags = state.flags;
-  const snap = refresh(state, c.at);
   const { plan, analysis } = snap;
-  if (flags.reviewSentWeek === plan.weekStart) return;
+  if (flags.reviewSentWeek === plan.weekStart) return [];
 
   // The week's goal money was set aside from this week's budget: it's now saved.
   state.goals = state.goals.map((g) => (g.status === 'active' && g.weeklyContribution > 0 ? addToGoal(g, g.weeklyContribution) : g));
@@ -512,52 +706,58 @@ async function weeklyReview(c: Ctx): Promise<void> {
     usualByCategory: Object.fromEntries(analysis.spending.map((s) => [s.category, s.weeklyAverage])),
     priorStreak: flags.streak, nextPlan, goals: state.goals,
   });
-
-  let text = copy.weeklyReview(review);
-  // A plan they told Stash about for Monday: priced from next week's money, which starts fresh.
+  const settle = () => { flags.streak = review.streak; flags.reviewSentWeek = plan.weekStart; };
+  const parts: Part[] = [{
+    kind: 'review',
+    lead: copy.weeklyReview(review),
+    fit: (max) => copy.weeklyReview(review, max),
+    noQueuedQuestion: !!review.leftoverOffer,
+    done: () => {
+      settle();
+      if (review.leftoverOffer) state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId };
+    },
+    unsent: () => {
+      settle();
+      flags.heldReview = {
+        day: c.day, review,
+        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId } } : {}),
+      };
+    },
+  }];
   const monday = eventsOn(memoriesOf(state), addDays(c.day, 1));
   if (monday.length > 0) {
     const line = memoryCopy.eventReviewLine({ label: monday[0].label, room: eventRoom(nextPlan.available, 7) });
-    if (checkMessage(`${text}\n\n${line}`, 'weekly_review').length === 0) {
-      text = `${text}\n\n${line}`;
-      for (const e of monday) e.nudgedAt = c.at.toISOString();
-    }
+    parts.push({ kind: 'event', lead: line, done: () => { for (const e of monday) e.nudgedAt = c.at.toISOString(); } });
   }
-  text = foldHeadsUps(c, 'weekly_review', text, headsUps(c, snap));
-  if (!review.leftoverOffer) text = withQuestion(c, 'weekly_review', text);
-  await send(c, 'weekly_review', text);
-
-  flags.streak = review.streak;
-  flags.reviewSentWeek = plan.weekStart;
-  flags.lastProactiveDay = c.day;
-  if (review.leftoverOffer) {
-    state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId };
-  }
+  return parts;
 }
 
 // ---------------------------------------------------------------------------
 // 20:30: end-of-day rebalance
 // ---------------------------------------------------------------------------
 
+/**
+ * 20:30: the rebalance (when they went over today or have daily reminders on), or a bill heads-up that was
+ * waiting for it and is not lost when the rebalance turns out not to be due, with anything still owed (the
+ * trial messages, an event text) riding along. One message under the daily rule: when the evening
+ * message already went there is nothing more tonight.
+ */
 async function endOfDay(c: Ctx): Promise<void> {
   const { state } = c;
   const flags = state.flags;
   if (state.profile.paused) return;
   const snap = refresh(state, c.at);
-  const list = headsUps(c, snap);
-
-  if (eodExpected(c, snap) && !capUsed(c)) {
+  const parts: Part[] = [];
+  if (eodExpected(c, snap)) {
     const { plan, day } = snap;
-    let text = copy.eodRebalance({
-      spentToday: day.spentToday, tomorrow: tomorrowDaily(plan, day), remainingWeek: day.remainingWeek, overWeek: day.overWeek,
+    parts.push({
+      kind: 'eod',
+      lead: copy.eodRebalance({ spentToday: day.spentToday, tomorrow: tomorrowDaily(plan, day), remainingWeek: day.remainingWeek, overWeek: day.overWeek }),
+      done: () => { flags.eodSentDay = c.day; },
     });
-    text = foldHeadsUps(c, 'eod_rebalance', text, list);
-    text = withQuestion(c, 'eod_rebalance', text);
-    await send(c, 'eod_rebalance', text);
-    flags.eodSentDay = c.day;
-    flags.lastProactiveDay = c.day;
-    return;
   }
-  // No rebalance today: a heads-up that was waiting for it must not be lost.
-  if (list.length > 0 && !capUsed(c) && weekdayOf(c.day) !== 7) await sendHeadsUps(c, list);
+  parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay']));
+  const list = headsUps(c, snap);
+  if (list.length > 0 && (parts.length > 0 || weekdayOf(c.day) !== 7)) parts.push(...headsUpParts(c, list));
+  await sendProactive(c, parts);
 }
