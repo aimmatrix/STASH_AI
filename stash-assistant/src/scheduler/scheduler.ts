@@ -155,6 +155,8 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
     const before = c.state.outbox.length;
     await trialTick(c.deps, state, c.at);
     c.sent.push(...state.outbox.slice(before));
+    // The trial notice is that day's one proactive message: nothing else but an over alert goes out.
+    if (state.outbox.length > before) state.flags.lastProactiveDay = c.day;
   }
   // Still linking their bank, or the trial ended unpaid: nothing else is due.
   if (isLinking(state) || updatesStopped(state.profile, c.at)) return;

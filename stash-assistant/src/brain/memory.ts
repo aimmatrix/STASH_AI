@@ -251,7 +251,7 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
   return result;
 }
 
-/** 'forget that' / 'forget the party' / 'forget everything'. Returns how many were forgotten, or null when it isn't a forget request. */
+/** 'forget that' / 'forget the party' / 'forget everything'. Returns how many were forgotten, or null when it isn't a forget request or nothing saved matches. */
 export function forgetRequest(memories: MemoryItem[], raw: string, now: Date): number | null {
   const t = normaliseText(raw);
   const m = t.match(/^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering)\s+(.*)$/);
@@ -262,6 +262,7 @@ export function forgetRequest(memories: MemoryItem[], raw: string, now: Date): n
   if (/\b(?:everything|all|all of it)\b/.test(m[1])) hit = active;
   else if (!what) hit = active.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 1); // 'forget that' = the latest
   else hit = active.filter((x) => what.split(/\s+/).some((w) => w.length > 2 && x.label.toLowerCase().includes(w)));
+  if (hit.length === 0) return null; // nothing saved by that name: not a memory request, routing carries on
   for (const x of hit) { x.status = 'forgotten'; x.at = now.toISOString(); }
   return hit.length;
 }

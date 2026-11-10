@@ -1,0 +1,151 @@
+// Review fixes for the memory merge: a waiting question is answered before memory reads the rest,
+// shortening never splits a figure, forget/delete leave a flow alone, and the trial notice uses
+// the day's one proactive message.
+import { describe, expect, it } from 'vitest';
+import { createStore } from '../src/store/store';
+import { createClock, londonAt } from '../src/clock';
+import { createRecordingSender } from '../src/transport/outbox';
+import { onboardUser } from '../src/brain/onboard';
+import { handleInbound } from '../src/brain/router';
+import { advanceTo } from '../src/scheduler/scheduler';
+import { buildChatContext, refresh } from '../src/brain/context';
+import { guardReply, shortenReply, MAX_REPLY_WORDS } from '../src/brain/guard';
+import { YES_NO_KINDS } from '../src/engine/answers';
+import type { ChatContext, Deps, OutboundMessage } from '../src/types';
+
+type PersonaId = 'sam' | 'priya' | 'jay' | 'alex';
+
+async function setup(persona: PersonaId = 'sam', startIso = '2026-11-09T16:41:00Z') {
+  const store = createStore();
+  const clock = createClock(startIso);
+  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
+  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: persona, consent: true });
+  const state = store.require(userId);
+  const say = (text: string) => handleInbound(deps, { userId, text, channel: 'simulator' });
+  return { deps, state, say, userId, store };
+}
+const questions = (out: OutboundMessage[]) => out.reduce((n, m) => n + (m.text.match(/\?/g) ?? []).length, 0);
+
+describe('a waiting question is answered before memory reads the rest', () => {
+  async function withYesNo() {
+    const s = await setup('jay');
+    const q = s.state.questions.find((x) => x.status === 'asked' && YES_NO_KINDS.has(x.kind));
+    expect(q, 'jay has a yes/no question waiting').toBeDefined();
+    return { ...s, q: q! };
+  }
+
+  it('"yes, going out friday": answer_ack, question answered, plan saved, at most one question', async () => {
+    const { say, state, q } = await withYesNo();
+    const out = await say('yes, going out friday');
+    expect(out[0].kind).toBe('answer_ack');
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
+    expect(state.memories?.some((m) => m.kind === 'event' && m.day === '2026-11-13' && m.status === 'active')).toBe(true);
+    expect(questions(out)).toBeLessThanOrEqual(1);
+  });
+
+  it('a plain "yes" still just answers the question', async () => {
+    const { say, state, q } = await withYesNo();
+    const out = await say('yes');
+    expect(out[0].kind).toBe('answer_ack');
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
+    expect(state.memories ?? []).toEqual([]);
+  });
+
+  it('"1" answers an open, recent numbered question', async () => {
+    const s = await setup('sam', '2026-11-09T09:00:00Z');
+    const q = s.state.questions.find((x) => x.status === 'asked')!;
+    expect(q.options.length).toBeGreaterThan(0);
+    const out = await s.say('1');
+    expect(out[0].kind).toBe('answer_ack');
+    expect(s.state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
+  });
+
+  it('a plan with no question waiting is still noted by memory', async () => {
+    const s = await setup('sam');
+    for (const q of s.state.questions) q.status = 'skipped';
+    const out = await s.say('yes, going out friday');
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toMatch(/night out on Fri/);
+  });
+});
+
+describe('shortening keeps figures whole', () => {
+  const longTail = ' That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.'.repeat(3);
+  function ctx(allowed: string[]): ChatContext {
+    return { ...({} as ChatContext), allowedNumbers: allowed };
+  }
+  it('a £ decimal and a ₦ decimal in a long reply are kept exactly', () => {
+    const gbp = guardReply(`You have £493.85 this week.${longTail}`, ctx(['£493.85']));
+    expect(gbp.ok && gbp.text).toBe('You have £493.85 this week. That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.');
+    const ngn = guardReply(`You have ₦1,250.50 left.${longTail}`, ctx(['₦1,250.50']));
+    expect(ngn.ok && ngn.text.startsWith('You have ₦1,250.50 left. ')).toBe(true);
+    expect(ngn.ok && ngn.text.split(/\s+/).length).toBeLessThanOrEqual(MAX_REPLY_WORDS);
+  });
+  it('shortenReply never splits inside a figure or after an abbreviation', () => {
+    const t = `Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.${longTail}`;
+    const out = shortenReply(t)!;
+    expect(out).toContain('£493.85');
+    expect(out).toContain('₦1,250.50');
+    expect(out.startsWith('Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.')).toBe(true);
+    expect(shortenReply(`Try e.g. a coffee.${longTail}`)!.startsWith('Try e.g. a coffee. That is plenty')).toBe(true);
+  });
+  it('a made-up figure is still rejected, before and after the cut', () => {
+    expect(guardReply(`You have £493.85 this week.${longTail}`, ctx(['£493.80'])).ok).toBe(false);
+    expect(guardReply(`You have £493.85 this week.${longTail} Also £777.`, ctx(['£493.85'])).ok).toBe(false);
+  });
+  it('the figure check also runs on the text that is sent', async () => {
+    const s = await setup('sam', '2026-11-09T10:00:00Z');
+    const c = buildChatContext(s.state, refresh(s.state, new Date('2026-11-09T10:00:00Z')));
+    const v = guardReply(`You have £230 this week. ${'That is plenty for a quiet one. '.repeat(8)}`, c);
+    expect(v.ok && v.text.match(/£[\d,.]+/g)).toEqual(['£230']);
+  });
+});
+
+describe('forget and delete leave a waiting flow alone', () => {
+  it('"forget it" while a goal waits for an amount gets the flow\'s own reply', async () => {
+    const s = await setup('sam');
+    for (const q of s.state.questions) q.status = 'skipped';
+    await s.say('save for a holiday');
+    expect(s.state.flow).toBeDefined();
+    const out = await s.say('forget it');
+    expect(out[0].text).toBe('I need an amount, like £400. How much do you want to save?');
+    expect(s.state.flow).toBeDefined();
+  });
+  it('"delete my account" falls through to normal routing, not "I don\'t have that saved"', async () => {
+    const s = await setup('sam');
+    for (const q of s.state.questions) q.status = 'skipped';
+    const out = await s.say('delete my account');
+    expect(out.map((m) => m.text)).toEqual(['Did you mean one of these?\n1 What you can spend today\n2 How your week is going']);
+  });
+  it('"forget the night out" with a saved plan still removes it', async () => {
+    const s = await setup('sam');
+    for (const q of s.state.questions) q.status = 'skipped';
+    await s.say('going out friday');
+    const out = await s.say('forget the night out');
+    expect(out[0].text).toBe('Done, forgotten.');
+    expect(s.state.memories?.[0].status).toBe('forgotten');
+  });
+});
+
+describe('the trial notice is the day\'s one proactive message', () => {
+  it('trial ends 13 Nov and a plan is on Fri 13 Nov: Thu 12 Nov 18:00 sends the trial notice only', async () => {
+    const s = await setup('sam', '2026-11-09T10:00:00Z');
+    for (const q of s.state.questions) q.status = 'skipped';
+    await s.say('going out friday');
+    s.state.profile.trialEndsAt = '2026-11-13T12:00:00.000Z';
+    delete s.state.profile.paidAt;
+    const sent = await advanceTo(s.deps, londonAt('2026-11-12', '18:30'), { everyday: false });
+    expect(sent.filter((m) => m.at.startsWith('2026-11-12T18:00')).map((m) => m.kind)).toEqual(['trial']);
+    expect(s.state.flags.lastProactiveDay).toBe('2026-11-12');
+  });
+});
+
+describe('forget inside a "did you mean" menu', () => {
+  it('still removes the saved item (the menu is only a pick, not a question for the text)', async () => {
+    const s = await setup('sam', '2026-11-09T10:00:00Z');
+    for (const q of s.state.questions) q.status = 'skipped';
+    await s.say('just got back from uni');
+    expect(s.state.flow?.type).toBe('clarify');
+    expect((await s.say('forget the university'))[0].text).toBe('Done, forgotten.');
+  });
+});

@@ -46,8 +46,13 @@ export function memoryTurn(
 ): string | null {
   const memories = memoriesOf(state);
   const today = o.snap.today;
-  const forgot = forgetRequest(memories, raw, o.now);
-  if (forgot !== null) return copy.forgotten(forgot);
+  // With a flow waiting for an answer ("forget it" to a goal amount), the flow reads the text. (A
+  // "did you mean" menu is not that: it only offers picks, so "forget the drinks" still works.) A
+  // forget that matches nothing saved is not for memory either: routing carries on.
+  if (!o.flowActive || state.flow?.type === 'clarify') {
+    const forgot = forgetRequest(memories, raw, o.now);
+    if (forgot !== null) return copy.forgotten(forgot);
+  }
   if (asksWhatIRemember(raw)) return copy.remembered(activeMemories(memories, today), today);
 
   const got = captureMemories(memories, raw, today, o.now);
@@ -66,4 +71,16 @@ export function memoryTurn(
     return copy.eventNow({ label: ev.label, room, lead: ev.day === today ? 'today' : 'tomorrow' });
   }
   return copy.eventNoted({ label: ev.label, day: ev.day, today });
+}
+
+/**
+ * Would this text change or ask about memory (a plan, a fact, a call-off, forget, "what do you
+ * remember")? Checked on a copy, so nothing is saved. The router uses it to answer a waiting
+ * yes/no question before the memory part of "yes, going out friday".
+ */
+export function touchesMemory(state: UserState, raw: string, today: IsoDay, now: Date): boolean {
+  const copyOf: MemoryItem[] = structuredClone(memoriesOf(state));
+  if (forgetRequest(copyOf, raw, now) !== null || asksWhatIRemember(raw)) return true;
+  const got = captureMemories(copyOf, raw, today, now);
+  return got.saved.length > 0 || got.cancelled.length > 0;
 }

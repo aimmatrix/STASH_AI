@@ -18,7 +18,7 @@ const wordCount = (t: string) => t.split(/\s+/).filter(Boolean).length;
  */
 export function shortenReply(text: string): string | null {
   if (wordCount(text) <= MAX_REPLY_WORDS) return text;
-  const sentences = text.match(/[^.!?\n]+(?:[.!?]+|$)\s*/g)?.map((x) => x.trim()).filter(Boolean) ?? [text];
+  const sentences = splitSentences(text);
   const kept: string[] = [];
   let words = 0;
   for (const sentence of sentences) {
@@ -28,6 +28,29 @@ export function shortenReply(text: string): string | null {
     words += n;
   }
   return kept.length > 0 ? kept.join(' ') : null;
+}
+
+/** Words whose full stop is not the end of a sentence ("e.g.", "St."). Lower case, without the dot. */
+const ABBREVIATIONS = new Set(['e.g', 'i.e', 'etc', 'vs', 'approx', 'st', 'mr', 'mrs', 'ms', 'dr', 'inc', 'ltd']);
+
+/**
+ * Sentences in order. A stop ends one only when whitespace (or the end) follows it, so "£493.85",
+ * "₦1,250.50" and "3.5%" never split, and a known abbreviation ("e.g. a coffee") does not end one.
+ * A new line always does.
+ */
+function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    let current = '';
+    for (const piece of line.split(/(?<=[.!?])\s+/)) {
+      current = current ? `${current} ${piece}` : piece;
+      const last = current.trim().split(/\s+/).pop() ?? '';
+      const abbreviation = /\.$/.test(last) && !/[!?]$/.test(last) && ABBREVIATIONS.has(last.replace(/\.$/, '').toLowerCase());
+      if (!abbreviation) { out.push(current.trim()); current = ''; }
+    }
+    if (current.trim()) out.push(current.trim());
+  }
+  return out.filter(Boolean);
 }
 
 const MONTH_WORDS = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
@@ -117,7 +140,7 @@ function sameFigure(a: number, b: number): boolean {
  * Accepts a reply only if it is safe to send as Stash. `ok: true` returns the trimmed text;
  * `ok: false` carries a short reason for the guard log.
  */
-export function guardReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
+function validateReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
   const text = typeof reply === 'string' ? reply.trim() : '';
   if (text.length === 0) return { ok: false, reason: 'empty reply' };
   if (text.length > MAX_REPLY_CHARS) return { ok: false, reason: `too long: ${text.length} > ${MAX_REPLY_CHARS}` };
@@ -156,7 +179,18 @@ export function guardReply(reply: string, ctx: ChatContext): { ok: true; text: s
   // Shame words, broken values and the like (the same checker the templates pass).
   const problems = checkMessage(text, 'reply').filter((p) => !p.startsWith('too long') && !p.startsWith("more than one '?'"));
   if (problems.length > 0) return { ok: false, reason: problems[0] };
-  const short = shortenReply(text);
+  return { ok: true, text };
+}
+
+/**
+ * Every check runs on the model's whole reply, then the reply is cut to whole sentences and every
+ * check runs again on what will actually be sent, so a cut can never leave a figure the engine
+ * did not give.
+ */
+export function guardReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
+  const full = validateReply(reply, ctx);
+  if (!full.ok) return full;
+  const short = shortenReply(full.text);
   if (short === null) return { ok: false, reason: `too wordy: first sentence over ${MAX_REPLY_WORDS} words` };
-  return { ok: true, text: short };
+  return short === full.text ? full : validateReply(short, ctx);
 }

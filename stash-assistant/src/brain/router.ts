@@ -19,7 +19,7 @@ import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, reminderToggle, type Say } from './linking';
 import { trialReply } from './trial';
 import { learnFromUser } from '../engine/categoryLibrary';
-import { memoryTurn } from './memoryTurn';
+import { memoryTurn, touchesMemory } from './memoryTurn';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
@@ -119,32 +119,37 @@ async function route(c: Ctx, raw: string): Promise<void> {
     return;
   }
 
-  // 2. Memory: every text is read for plans and lasting facts (brain/memory.ts). It answers only
-  //    when the text was about memory itself or just told Stash about a plan.
-  const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type });
-  if (remembered) return say(c, 'reply', remembered);
-
-  // 3. An active flow gets first go.
-  if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
-
-  // 3b. "Yes that works, and I want to…": answer the waiting question, then do the rest
-  // when the rest is clearly a request of its own. The next question waits its turn.
-  // Only for yes/no questions: a "yes" to "what is this payment?" would just be asked again.
+  // 2. "Yes that works, and I want to…" (or "yes, going out friday"): answer the waiting question
+  // first, then handle the rest: memory (brain/memory.ts) and, when it is clearly a request of its
+  // own, the usual routing. The next question waits its turn. Only for yes/no questions: a "yes"
+  // to "what is this payment?" would just be asked again.
   const pending = askedQuestion(state);
   const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline'
     ? splitLeadingReply(raw) : null;
   if (split) {
     const rest = parseRules(split.rest, { flow: state.flow, today: snap.today });
     const own = rest.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(rest.intent.type);
-    if (own) {
+    if (own || touchesMemory(state, split.rest, snap.today, c.now)) {
       c.holdNextQuestion = true;
       await answerOrStray(c, { type: split.reply });
       c.holdNextQuestion = false;
-      return dispatch(c, split.rest, rest, refresh(state, c.now));
+      const after = refresh(state, c.now);
+      const remembered = memoryTurn(state, split.rest, { snap: after, now: c.now, flowActive: !!state.flow, rulesSure: rest.confidence >= RULES_SURE, intent: rest.intent.type });
+      if (remembered) return say(c, 'reply', remembered);
+      if (own) return dispatch(c, split.rest, rest, after);
+      return;
     }
   }
 
-  // 4 to 7.
+  // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
+  //    was about memory itself or just told Stash about a plan.
+  const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type });
+  if (remembered) return say(c, 'reply', remembered);
+
+  // 4. An active flow gets first go.
+  if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
+
+  // 5 to 8.
   await dispatch(c, raw, rr, snap);
 }
 
