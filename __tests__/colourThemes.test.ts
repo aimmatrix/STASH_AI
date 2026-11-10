@@ -4,6 +4,7 @@
  * has to stay readable on White.
  */
 import { createElement } from 'react';
+import { act, renderHook } from '@testing-library/react-native';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { getActiveTheme, keepColors, setActiveTheme, themeProps, themeStyle } from '../lib/theme/applyTheme';
@@ -248,6 +249,52 @@ describe('loading the stored theme', () => {
         await expect(loaded).resolves.toBe('stash');
         read.mockRestore();
         __resetAppTheme();
+    });
+
+    const stalledRead = () => {
+        const AsyncStorage = require('@react-native-async-storage/async-storage');
+        const theme = require('../lib/theme/appTheme');
+        theme.__resetAppTheme();
+        let land: (v: string | null) => void = () => {};
+        const read = jest.spyOn(AsyncStorage, 'getItem').mockReturnValue(new Promise((resolve) => { land = resolve; }));
+        return { theme, land: (v: string | null) => land(v), read };
+    };
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    it('applies a stored theme that arrives after first paint, like a theme change', async () => {
+        const { theme, land, read } = stalledRead();
+        jest.useFakeTimers();
+        const loaded = theme.loadAppTheme();
+        jest.advanceTimersByTime(1000);
+        jest.useRealTimers();
+        await expect(loaded).resolves.toBe('stash');
+        // Subscribed the way the root layout is, after first paint went ahead on Stash.
+        const hook = renderHook(() => theme.useAppTheme());
+        expect(hook.result.current).toBe('stash');
+        await act(async () => {
+            land('black');
+            await flush();
+        });
+        expect(theme.getAppTheme()).toBe('black');
+        expect(getActiveTheme()).toBe('black');
+        expect(hook.result.current).toBe('black');
+        read.mockRestore();
+        theme.__resetAppTheme();
+    });
+
+    it('lets a theme picked in the meantime win over a late stored one', async () => {
+        const { theme, land, read } = stalledRead();
+        jest.useFakeTimers();
+        const loaded = theme.loadAppTheme();
+        jest.advanceTimersByTime(1000);
+        jest.useRealTimers();
+        await loaded;
+        await theme.setAppTheme('white');
+        land('black');
+        await flush();
+        expect(theme.getAppTheme()).toBe('white');
+        read.mockRestore();
+        theme.__resetAppTheme();
     });
 });
 

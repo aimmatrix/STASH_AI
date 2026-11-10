@@ -3,9 +3,9 @@
 // the real result and there is nothing to save. Design: the "Stash colour themes"
 // canvas, Theme picker board.
 import * as Haptics from 'expo-haptics';
-import { Stack } from 'expo-router';
+import { Redirect, Stack } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
 import { SafeToSpendColorPicker } from '../../components/SafeToSpendColorPicker';
@@ -14,11 +14,13 @@ import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { HOME_ROUTE, safeGoBack } from '../../lib/navigation';
 import {
+    PLAIN_SAFE_TO_SPEND_COLOR,
     effectiveSafeToSpendColor,
+    getSafeToSpendColorSync,
     setSafeToSpendColor,
     useSafeToSpendColor,
 } from '../../lib/safeToSpendColor';
-import { THEMES, setAppTheme, useAppTheme } from '../../lib/theme/appTheme';
+import { THEMES, setAppTheme, themesAvailable, useAppTheme } from '../../lib/theme/appTheme';
 import { keepColors } from '../../lib/theme/applyTheme';
 import {
     BLACK_FILL_GREEN,
@@ -70,9 +72,33 @@ function ThemePreview({ number }: { number: string }) {
     );
 }
 
+// A chip's fixed parts: padding, border, swatch and the gap after it.
+const CHIP_CHROME = 10 * 2 + 2 * 2 + 28 + 8;
+/** A generous width for one glyph of the 14pt semibold name. */
+const NAME_GLYPH = 9;
+
+/**
+ * Three chips in a row fit a short name on a 390pt phone. A small phone, large
+ * text or a longer translated name gets one full-width row per theme instead,
+ * so a name is never cut off.
+ */
+export function themeChipsStacked(windowWidth: number, fontScale: number, names: readonly string[]): boolean {
+    const room = (windowWidth - 40 - 20) / 3 - CHIP_CHROME;
+    const longest = Math.max(...names.map((n) => n.length));
+    return longest * NAME_GLYPH * fontScale > room;
+}
+
 export default function ColourThemeScreen() {
+    // Old binaries never show the Profile row, but a deep link can still land here.
+    if (!themesAvailable()) return <Redirect href={HOME_ROUTE} />;
+    return <ColourThemePicker />;
+}
+
+function ColourThemePicker() {
     const theme = useAppTheme();
     const stored = useSafeToSpendColor();
+    const { width, fontScale } = useWindowDimensions();
+    const stacked = themeChipsStacked(width, fontScale, THEMES.map((t) => translateUiString(t.label)));
     // As ink: the number's real colour, not the pale line a border would become.
     const number = translateColor(theme, 'ink', effectiveSafeToSpendColor(stored, theme) ?? C.accent);
 
@@ -80,6 +106,11 @@ export default function ColourThemeScreen() {
         if (next === theme) return;
         try { Haptics.selectionAsync().catch(() => {}); } catch {}
         Analytics.colourThemeChanged({ theme: next });
+        // Stash has no plain swatch, so a plain figure picked on White or Black
+        // goes back to the emerald default rather than stay white with no tick.
+        if (next === 'stash' && getSafeToSpendColorSync() === PLAIN_SAFE_TO_SPEND_COLOR) {
+            void setSafeToSpendColor(null).then(() => refreshWidgetSnapshot());
+        }
         void setAppTheme(next);
     };
 
@@ -99,25 +130,31 @@ export default function ColourThemeScreen() {
             </View>
             <ScrollView contentContainerStyle={styles.content}>
                 <ThemePreview number={number} />
-                <View style={styles.chips}>
+                <View style={[styles.chips, stacked && styles.chipsStacked]} accessibilityRole="radiogroup">
                     {THEMES.map((t) => {
                         const selected = t.id === theme;
                         return (
                             <Pressable
                                 key={t.id}
                                 onPress={() => pick(t.id)}
-                                style={[styles.chip, selected && styles.chipSelected]}
+                                style={[styles.chip, !stacked && styles.chipInRow, selected && styles.chipSelected]}
                                 accessibilityRole="radio"
-                                accessibilityState={{ selected }}
+                                accessibilityState={{ selected, checked: selected }}
                                 accessibilityLabel={translateUiString(t.label)}
+                                testID={`colour-theme.${t.id}`}
                             >
                                 <View style={[styles.swatch, SWATCHES[t.id].page]}>
                                     <View style={[styles.swatchMark, SWATCHES[t.id].mark]} />
                                 </View>
-                                <View style={styles.chipText}>
-                                    <Text style={styles.chipLabel} numberOfLines={1}>{t.label}</Text>
-                                    <Text style={styles.chipSub} numberOfLines={1}>{t.id === 'stash' ? 'Default' : 'New'}</Text>
-                                </View>
+                                {/* In a row of three the name shrinks a little rather than lose letters; stacked it can wrap. */}
+                                <Text
+                                    style={[styles.chipLabel, selected && styles.chipLabelSelected]}
+                                    numberOfLines={stacked ? undefined : 1}
+                                    adjustsFontSizeToFit={!stacked}
+                                    minimumFontScale={0.8}
+                                >
+                                    {t.label}
+                                </Text>
                             </Pressable>
                         );
                     })}
@@ -170,18 +207,20 @@ const styles = StyleSheet.create({
     previewCard: { alignSelf: 'stretch', height: 72, borderRadius: 14, backgroundColor: C.card },
     previewDock: { alignSelf: 'stretch', height: 34, borderRadius: 17, backgroundColor: C.card, marginTop: 'auto' },
     chips: { flexDirection: 'row', gap: 10 },
+    chipsStacked: { flexDirection: 'column' },
     chip: {
-        flex: 1,
         minHeight: 64,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
         paddingHorizontal: 10,
+        paddingVertical: 8,
         borderRadius: 14,
         borderWidth: 2,
         borderColor: C.divider,
     },
-    chipSelected: { borderColor: C.accent },
+    chipInRow: { flex: 1 },
+    chipSelected: { borderColor: C.accent, backgroundColor: 'rgba(16,185,129,0.12)' },
     swatch: {
         width: 28,
         height: 28,
@@ -191,8 +230,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     swatchMark: { width: 14, height: 14, borderRadius: 4 },
-    chipText: { flex: 1, minWidth: 0 },
-    chipLabel: { color: C.text, fontSize: 14, lineHeight: 18, fontFamily: 'Inter_600SemiBold' },
-    chipSub: { color: C.label, fontSize: 11, lineHeight: 14, fontFamily: 'Inter_400Regular' },
+    chipLabel: { flex: 1, minWidth: 0, color: C.text, fontSize: 14, lineHeight: 18, fontFamily: 'Inter_600SemiBold' },
+    chipLabelSelected: { fontFamily: 'Inter_700Bold' },
     section: { color: C.label, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_500Medium', marginBottom: -8 },
 });

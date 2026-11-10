@@ -14,6 +14,8 @@ jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string
 jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: require('react-native').Pressable }));
 jest.mock('../components/stashBot/StashBotFace', () => ({ StashBotFace: () => null, StashBotMark: () => null }));
+let mockTheme = 'stash';
+jest.mock('../lib/theme/appTheme', () => ({ useAppTheme: () => mockTheme }));
 
 const NAMES = ['index', 'goals', 'calendar', 'chat', 'spending', 'profile', 'audit'];
 const TITLES: Record<string, string> = { index: 'Dashboard', goals: 'Goals', chat: 'Chat', profile: 'Profile' };
@@ -41,6 +43,7 @@ function setup(focused = 'index', badges: Record<string, number> = {}, tabBarPos
 beforeEach(() => {
     mockPro = { viewerIsPro: true, proStatusLoading: false };
     mockPush.mockClear();
+    mockTheme = 'stash';
 });
 
 test('shows only the four tabs, with Stash Bot between Goals and Chat for Pro', () => {
@@ -84,4 +87,32 @@ test('on a wide screen (tabBarPosition right) it is a rail down the right edge, 
     while (node && StyleSheet.flatten(node.props.style)?.flexDirection !== 'column') node = node.parent;
     expect(node).toBeTruthy();
     expect(StyleSheet.flatten(node!.props.style).width).toBe(72);
+});
+
+describe('active tab colours', () => {
+    const { StyleSheet } = require('react-native');
+    const labelStyle = (text: string, utils: ReturnType<typeof setup>) => StyleSheet.flatten(utils.getByText(text).props.style);
+
+    test('Stash keeps emerald active and grey inactive tabs', () => {
+        const utils = setup('index');
+        expect(labelStyle('Dashboard', utils)).toMatchObject({ color: '#10B981', fontWeight: '500' });
+        expect(labelStyle('Goals', utils)).toMatchObject({ color: '#9CA3AF', fontWeight: '500' });
+    });
+
+    test('White sets the active tab apart: bold black against a fainter grey', () => {
+        const { WHITE_FAINT, translateColor, contrastOnWhite, parseColor } = require('../lib/theme/themeColors');
+        mockTheme = 'white';
+        const utils = setup('index');
+        const active = labelStyle('Dashboard', utils);
+        const inactive = labelStyle('Goals', utils);
+        expect(active.fontWeight).toBe('700');
+        expect(inactive.fontWeight).toBe('500');
+        expect(inactive.color).toBe(WHITE_FAINT);
+        // As the theme draws them: the active ink is far darker than the inactive one,
+        // and the inactive label is still readable on the white dock.
+        const drawnActive = parseColor(translateColor('white', 'ink', active.color));
+        const drawnInactive = parseColor(translateColor('white', 'ink', inactive.color));
+        expect(contrastOnWhite(drawnActive) / contrastOnWhite(drawnInactive)).toBeGreaterThanOrEqual(3);
+        expect(contrastOnWhite(drawnInactive)).toBeGreaterThanOrEqual(4.5);
+    });
 });

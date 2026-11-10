@@ -24,7 +24,7 @@
 
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { isWhiteTheme } from '../../lib/theme/applyTheme';
-import { WHITE_ON_FILL } from '../../lib/theme/themeColors';
+import { WHITE_ON_FILL, WHITE_OUTLINE } from '../../lib/theme/themeColors';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
@@ -616,7 +616,7 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
                             <Text style={styles.label} translate={false}>{reminderTitle}</Text>
                             <Text style={styles.hint} translate={false}>{reminderHint}</Text>
                         </View>
-                        <View style={[styles.switchTrack, pushOn && styles.switchTrackOn]}>
+                        <View style={[styles.switchTrack, !pushOn && isWhiteTheme() && SWITCH_OFF_ON_WHITE, pushOn && styles.switchTrackOn]}>
                             <View style={[styles.switchThumb, isWhiteTheme() && { backgroundColor: WHITE_ON_FILL }, pushOn && styles.switchThumbOn]} />
                         </View>
                     </Pressable>
@@ -715,6 +715,9 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
         </BottomSheet>
     );
 });
+
+/** On White the off track would turn the same near-white as its thumb: a mid grey keeps 3:1. */
+const SWITCH_OFF_ON_WHITE = { backgroundColor: WHITE_OUTLINE };
 
 const styles = StyleSheet.create({
     sheetBg: { backgroundColor: '#1F2937' },
