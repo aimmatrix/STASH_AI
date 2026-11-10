@@ -320,9 +320,10 @@ describe('did you mean', () => {
 });
 
 describe('pause and resume', () => {
-  it('stop pauses, one notice after that, then quiet until resume', async () => {
+  it('pause pauses, one notice after that, then quiet until resume', async () => {
+    // (STOP is no longer a pause: it is the full opt-out, task 5.1, test/stop.spec.ts. The soft pause is "pause".)
     const { say, state } = await setup();
-    const paused = await say('STOP');
+    const paused = await say('pause');
     expect(kinds(paused)).toEqual(['system']);
     expect(paused[0].text).toContain('Text RESUME');
     expect(state.profile.paused).toBe(true);

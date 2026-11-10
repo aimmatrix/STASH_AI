@@ -115,10 +115,11 @@ describe('forget and delete leave a waiting flow alone', () => {
     expect(out[0].text).toBe('I need an amount, like £400. How much do you want to save?');
     expect(s.state.flow).toBeDefined();
   });
-  it('"delete my account" falls through to normal routing, not "I don\'t have that saved"', async () => {
+  // (Task 5.1: "delete my account" is now the data-deletion request, test/stop.spec.ts; this keeps the same check with another delete-ish text.)
+  it('"delete the usual stuff" falls through to normal routing, not "I don\'t have that saved"', async () => {
     const s = await setup('sam');
     for (const q of s.state.questions) q.status = 'skipped';
-    const out = await s.say('delete my account');
+    const out = await s.say('delete the usual stuff');
     // Task 4.1 (item 4): with no model the unparsed text gets the "what I can do" line, not a menu (it is still not "I don't have that saved").
     expect(out.map((m) => m.text)).toEqual(['I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".']);
   });

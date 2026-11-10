@@ -206,7 +206,13 @@ export interface Profile {
   /** The user's own time zone: set from country, currency or phone by timeZoneFor (bank/countries.ts). */
   tz: TimeZone;
   dailyReminders: boolean;  // default false
-  paused: boolean;          // STOP/PAUSE
+  paused: boolean;          // "pause" (soft: texts RESUME to come back). STOP also sets it, so the scheduler stays quiet (brain/stop.ts)
+  /**
+   * STOP (task 5.1): the person opted out. Nothing is sent to them again, by anything, except the answer to START, HELP or DELETE
+   * (transport/index.ts refuses every other kind). START clears it. Never changes paidAt or trialEndsAt (STOP is about messages, not billing).
+   */
+  stopped?: boolean;
+  stoppedAt?: IsoTime;
   consentAt: IsoTime;
   joinedAt: IsoTime;
   /** For receipts, the account and the bank provider (Mono needs one). Required for website sign-ups. */
@@ -282,7 +288,8 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
   | 'over_alert' | 'eod_rebalance' | 'weekly_review' | 'goal_confirm' | 'goal_update'
   | 'bill_heads_up' | 'income_landed' | 'reply' | 'system'
   | 'intro' | 'link' | 'bank_linked' | 'digest' | 'budget' | 'subscriptions' | 'sub_reminder' | 'trial'
-  | 'event_eve';            // 18:00 the day before a plan they told Stash about (brain/memory.ts)
+  | 'event_eve'            // 18:00 the day before a plan they told Stash about (brain/memory.ts)
+  | 'optout';              // the answer to STOP, START, HELP-while-stopped and DELETE: the only kind a stopped number is ever sent (brain/stop.ts)
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -293,9 +300,11 @@ export interface OutboundMessage {
      * held: a sign-up message waiting for the person to text Stash first (sent the moment they do);
      * sending: a held message that a first text has claimed and is being sent (a second text cannot send it again);
      * queued: spaced out to respect the iMessage provider's limits;
-     * unverified: not sent, because the number has never texted Stash on this app (proactive texts, replies and links never go to it).
+     * unverified: not sent, because the number has never texted Stash on this app (proactive texts, replies and links never go to it);
+     * dropped: a held sign-up message thrown away because the person texted STOP (or DELETE) before it went;
+     * stopped: not sent, because the person has texted STOP (transport/index.ts).
      */
-    status?: 'held' | 'sending' | 'queued' | 'unverified';
+    status?: 'held' | 'sending' | 'queued' | 'unverified' | 'dropped' | 'stopped';
   };
 }
 
@@ -484,6 +493,8 @@ export interface UserFlags {
   headsUpSent: string[];          // `${obligationId}:${due}`
   streak: number;                 // weeks in a row under budget
   pausedNoticeSent?: boolean;     // "I'm paused" sent once while paused
+  /** "Delete my data" was asked and Stash is waiting for DELETE; when it was asked (brain/stop.ts DELETE_CONFIRM_WINDOW_MS). */
+  deleteAskedAt?: IsoTime;
   subReminders?: boolean;         // a reminder the day before each subscription (asked after linking)
   subRemindersSent?: string[];    // `${obligationId}:${due}`
   trialNoticeSent?: boolean;      // "your trial ends tomorrow"

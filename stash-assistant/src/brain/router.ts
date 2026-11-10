@@ -28,6 +28,7 @@ import { trialReply } from './trial';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { memoryTurn, touchesMemory } from './memoryTurn';
+import { handleOptOut } from './stop';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
@@ -47,6 +48,8 @@ interface Ctx {
   holdNextQuestion?: boolean;
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
   stamp?: boolean;
+  /** The person asked to delete their data and was removed this turn: their state is not saved again. */
+  removed?: boolean;
 }
 
 /**
@@ -86,10 +89,19 @@ export async function handleInbound(
   const state = deps.store.require(userId);
   const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [] };
   try {
-    await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
+    // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
+    // reply, pause, undo, questions and memory. A stopped person's other texts end here too, with no reply.
+    const opt = await handleOptOut(deps, state, String(i.text ?? ''));
+    if (opt.handled) {
+      c.sent.push(...opt.sent);
+      if (opt.deleted) c.removed = true;
+    } else {
+      await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
+    }
   } finally {
     if (c.stamp) state.undoTurn = { inbox: state.inbox.length, outbox: state.outbox.length };
-    deps.store.put(state);
+    // A person removed during this turn (DELETE) must not be saved back: put() would bring them back.
+    if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
   }
   return c.sent;
 }

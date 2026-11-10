@@ -1,0 +1,167 @@
+// STOP, START and "delete my data" (Phase 5, task 5.1). The first step of every inbound text, before anything else reads it:
+// before the first-text release of held sign-up messages, the ended-trial reply, the bank-link reply, pause, undo, questions, memory.
+//
+// STOP is the opt-out. After it Stash sends the one confirmation and nothing else, ever, until START: no reply to later texts (HELP,
+// START and DELETE excepted), nothing proactive of any kind. Two things hold that: the scheduler stays quiet because STOP also sets
+// `paused`, and the sender (transport/index.ts) refuses every kind but 'optout' to a stopped number. STOP is about messages, not
+// billing: paidAt and the trial dates are never touched.
+//
+// FAIL-SAFE (a user's sentence): a text is STOP only when it is the WHOLE message and a one- or two-word opt-out ("stop", "STOP!",
+// "stop all", "unsubscribe", "stop texting me"). "stop sending me daily texts" is a settings request and "I can't stop spending" is a
+// sentence: neither is STOP. When unsure it is NOT STOP, because silencing a person who only asked a question is worse than one more
+// message to someone who meant a sentence. The same whole-message rule decides "delete my data", and nothing is ever deleted on that
+// text alone: it asks once, and only a fresh, in-window DELETE removes the person. Anything else cancels the request.
+import type { Deps, OutboundMessage, UserState } from '../types';
+import { removeUser } from './identity';
+import { maskUserId } from '../log';
+import { deleteAsk, deleteCancelled, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
+
+/** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
+export const DELETE_CONFIRM_WINDOW_MS = 10 * 60 * 1000;
+
+/** The text with case, punctuation, emoji and extra spaces removed: "STOP!!" and " stop 🛑 " are both "stop". */
+export function plain(raw: string): string {
+  return String(raw ?? '')
+    .toLowerCase()
+    .replace(/[’‘`']/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// The carrier-standard opt-outs (STOP, STOPALL, UNSUBSCRIBE, QUIT, END) and the plain ways people say it. CANCEL is NOT here: it is the
+// word for managing billing (task 5.2), and a "cancel" must never be read as an opt-out of messages. OWNER QUESTION in the report.
+const STOP_RE = /^(?:please )?(?:(?:stop|stopall|unsubscribe|quit|end|optout|opt out)(?: (?:it|all|now|please|texting|messaging|messages|texts|everything))?|stop (?:texting|messaging) me|leave me alone)$/;
+const START_RE = /^(?:please )?(?:start|unstop|resume|restart|start again|turn me back on)$/;
+const HELP_RE = /^(?:help|info)$/;
+const DELETE_ASK_RE = /^(?:please )?(?:(?:delete|erase|remove|wipe) (?:all )?(?:of )?(?:my|the) (?:data|account|info|information|details|everything|stuff)|(?:delete|erase|wipe) (?:everything|it all|me|my stuff))(?: please| now)?$/;
+const DELETE_CONFIRM_RE = /^delete$/;
+/** A plain no to "Reply DELETE to confirm": answered with one line. Anything else just cancels the request and is read as normal. */
+const NO_RE = /^(?:no|nope|nah|cancel|never ?mind|dont|do not|dont delete|no thanks|no thank you|keep it|keep everything)$/;
+
+export const isStopText = (raw: string): boolean => STOP_RE.test(plain(raw));
+export const isStartText = (raw: string): boolean => START_RE.test(plain(raw));
+export const isDeleteAskText = (raw: string): boolean => DELETE_ASK_RE.test(plain(raw));
+
+/**
+ * Does this text belong to this module for this person? True for STOP, for every text from a stopped person, for "delete my data" and
+ * for any text while a DELETE answer is awaited. The inbound queue uses it to keep these texts away from the held-message release.
+ */
+export function isOptOutInput(state: UserState, raw: string): boolean {
+  return Boolean(state.profile.stopped) || Boolean(state.flags.deleteAskedAt) || isStopText(raw) || isDeleteAskText(raw);
+}
+
+/** What STOP clears so that nothing that was owed is sent after START (no backlog) and no sign-up message is released. */
+function clearOwed(state: UserState): void {
+  for (const m of state.outbox) {
+    if (m.delivery?.status === 'held') m.delivery = { channel: m.delivery.channel, ok: false, status: 'dropped' };
+  }
+  state.flow = undefined;
+  state.flags.deleteAskedAt = undefined;
+  state.flags.heldOverAlert = false;
+  state.flags.heldReview = undefined;
+  state.flags.heldPay = undefined;
+  state.flags.subRemindersOwed = undefined;
+  if (state.bank) state.bank.relinkOwed = false;
+}
+
+export interface OptOutResult {
+  /** True: the text was handled here and nothing else may read it. */
+  handled: boolean;
+  /** What was sent (the confirmation, if any). */
+  sent: OutboundMessage[];
+  /** True: the person was removed; the caller must not save their state again. */
+  deleted?: boolean;
+}
+
+/** The first step of an inbound text. `handled: false` means carry on as normal. */
+export async function handleOptOut(deps: Deps, state: UserState, raw: string): Promise<OptOutResult> {
+  const userId = state.profile.userId;
+  const sent: OutboundMessage[] = [];
+  const say = async (text: string): Promise<void> => { sent.push(await deps.send(userId, 'optout', text)); };
+  const done = (): OptOutResult => ({ handled: true, sent });
+  const t = plain(raw);
+  const now = deps.clock.now();
+
+  // 1. STOP, from any state. Pending numbers, mid-link, mid-question, paused, trial, paid, unpaid: all the same.
+  if (STOP_RE.test(t)) {
+    if (state.profile.stopped) { clearOwed(state); return done(); } // already stopped: no second confirmation
+    state.profile.stopped = true;
+    state.profile.stoppedAt = now.toISOString();
+    state.profile.paused = true; // the scheduler's own quiet switch (it never reads `stopped`)
+    state.flags.pausedNoticeSent = true;
+    clearOwed(state);
+    await say(optedOut());
+    return done();
+  }
+
+  // 2. START turns a stopped person back on: one line, nothing replayed, trial and billing untouched.
+  if (state.profile.stopped && START_RE.test(t)) {
+    state.profile.stopped = false;
+    state.profile.stoppedAt = undefined;
+    state.profile.paused = false;
+    state.flags.pausedNoticeSent = false;
+    clearOwed(state);
+    await say(optedBackIn());
+    return done();
+  }
+
+  // 3. "Delete my data". Works from every state, a stopped one included: it is the person's own request, and the reply goes to them.
+  if (state.flags.deleteAskedAt && !DELETE_ASK_RE.test(t)) {
+    const asked = Date.parse(state.flags.deleteAskedAt);
+    const live = Number.isFinite(asked) && now.getTime() - asked >= 0 && now.getTime() - asked <= DELETE_CONFIRM_WINDOW_MS;
+    state.flags.deleteAskedAt = undefined; // answered, or let go: either way the request is over
+    if (DELETE_CONFIRM_RE.test(t) && live) return erase(deps, state, sent);
+    if (NO_RE.test(t)) { await say(deleteCancelled()); return done(); }
+    // Anything else: the request is off and the text is read as normal (a stopped person gets no reply, below).
+  }
+  if (DELETE_ASK_RE.test(t)) {
+    state.flags.deleteAskedAt = now.toISOString();
+    await say(deleteAsk({ paid: Boolean(state.profile.paidAt) }));
+    return done();
+  }
+
+  // 4. A stopped person gets nothing back but HELP's one line.
+  if (state.profile.stopped) {
+    if (HELP_RE.test(t)) await say(stoppedHelp());
+    return done();
+  }
+  return { handled: false, sent };
+}
+
+/**
+ * Removes the person: the bank link is revoked first (a failure is told to them, never kept as a reason to keep their data), the one
+ * confirmation is sent while their number is still known, then everything goes through removeUser (their record, with its transactions,
+ * cash logs, memories, goals, rules, undo records, tokens and sealed bank credential, and their votes in the shared category library).
+ * Nothing is kept "just in case".
+ */
+async function erase(deps: Deps, state: UserState, sent: OutboundMessage[]): Promise<OptOutResult> {
+  const userId = state.profile.userId;
+  const paid = Boolean(state.profile.paidAt);
+  const bank = await revokeBank(deps, state);
+  try {
+    sent.push(await deps.send(userId, 'optout', deleteDone({ paid, bank })));
+  } catch {
+    deps.log?.(`delete confirmation to ${maskUserId(userId)} was not sent`);
+  } finally {
+    removeUser(deps, userId);
+  }
+  return { handled: true, sent, deleted: true };
+}
+
+/** Tells the bank provider to end Stash's access. 'none': nothing was linked. 'failed': it could not be done (logged without the token). */
+async function revokeBank(deps: Deps, state: UserState): Promise<'none' | 'done' | 'failed'> {
+  const bank = state.bank;
+  if (!bank?.credential) return 'none';
+  const userId = state.profile.userId;
+  try {
+    const provider = deps.bank?.providers[bank.provider];
+    if (!provider?.revoke || !deps.bank) throw new Error('no way to revoke');
+    await provider.revoke(deps.bank.vault.open(bank.credential, userId));
+    return 'done';
+  } catch {
+    // Never the error text: it could carry a URL. The link may still stand at the bank; the confirmation says so.
+    deps.log?.(`bank revoke for ${maskUserId(userId)} did not work`);
+    return 'failed';
+  }
+}

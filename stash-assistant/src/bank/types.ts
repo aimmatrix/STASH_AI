@@ -100,6 +100,13 @@ export interface BankProvider {
    * bank says the consent has ended (they must link again), SyncError for anything that may pass (try again later).
    */
   sync(i: SyncInput): Promise<SyncResult>;
+  /**
+   * Ends Stash's access at the provider (task 5.1, "delete my data"): TrueLayer deletes the credential, Mono unlinks the account.
+   * Given the clear credential for this call only. Resolves when the provider accepted it; rejects when it did not (the caller still
+   * deletes everything of the user's own, and tells them to remove Stash in their banking app). UNVERIFIED against the live APIs.
+   * Absent: the provider keeps no credential to revoke (the demo bank).
+   */
+  revoke?(credential: string): Promise<void>;
 }
 
 /** The bank no longer lets Stash read the account: the consent expired or was revoked. The user has to link again. */

@@ -140,6 +140,41 @@ export function resumed(i: { day: DayState }): string {
   return `Welcome back 👋 ${todayLine(i.day)}`;
 }
 
+// ---- STOP, START and "delete my data" (task 5.1; brain/stop.ts). One short line each, never a question except the DELETE ask. ----
+
+/** The one and only message after STOP. */
+export function optedOut(): string {
+  return "You're opted out. I won't message you again. Text START to turn me back on.";
+}
+
+/** After START: one line, nothing missed is replayed. */
+export function optedBackIn(): string {
+  return "You're back on. I'll text you again from now.";
+}
+
+/** The only answer to anything but START or DELETE while stopped: HELP. */
+export function stoppedHelp(): string {
+  return 'Stash is switched off for this number. Text START to turn it back on.';
+}
+
+/** "Delete my data" asked: the one confirmation. A paying person is told first that billing is separate. */
+export function deleteAsk(i: { paid: boolean }): string {
+  return `This deletes everything Stash knows about you and can't be undone.${i.paid ? ' Billing continues until you cancel it: text BILLING.' : ''} Reply DELETE to confirm.`;
+}
+
+/** The last message a deleted person is ever sent. `bank` says what happened at the bank when they had one linked. */
+export function deleteDone(i: { paid: boolean; bank: 'none' | 'done' | 'failed' }): string {
+  const lines = ['Done, everything Stash knew about you is deleted.'];
+  if (i.bank === 'failed') lines.push("I couldn't reach your bank, so please remove Stash in your banking app too.");
+  if (i.paid) lines.push('Billing continues until you cancel it: text BILLING.');
+  return lines.join(' ');
+}
+
+/** They answered the DELETE ask with a plain no. */
+export function deleteCancelled(): string {
+  return 'Okay, nothing was deleted.';
+}
+
 /** Sent once while paused and they text something else. */
 export function pausedNotice(): string {
   return "I'm paused. Text RESUME to start again.";

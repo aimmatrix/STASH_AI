@@ -109,6 +109,13 @@ export function createSender(o: {
   };
 
   const send = (async (userId: string, kind: OutboundKind, text: string): Promise<OutboundMessage> => {
+    // STOP (task 5.1): a number that has opted out is never sent anything but the answer to STOP, START, HELP or DELETE ('optout').
+    // This is the last gate, whatever asked for the send (scheduler, a late bank callback, a held message): the text is not even
+    // written to their thread. FAIL-SAFE: unsure who this is, or whether they stopped: a missing record is not stopped, but it is not sent either (require throws).
+    if (store.require(userId).profile.stopped && kind !== 'optout') {
+      log?.(`${kind} to ${maskUserId(userId)}: not sent, they have opted out`);
+      return { id: 'stopped', userId, kind, text, at: clock.now().toISOString(), delivery: { channel: 'simulator', ok: false, status: 'stopped' } };
+    }
     const message = recordOutbound(store, clock, userId, kind, text); // always: the simulator mirrors everything
     const state = store.require(userId);
     const phone = normalisePhone(state.profile.phone);
@@ -140,6 +147,7 @@ export function createSender(o: {
 
   send.flushHeld = async (userId: string) => {
     const state = store.require(userId);
+    if (state.profile.stopped) return 0; // opted out: held sign-up messages are never released
     const held = state.outbox.filter((m) => m.delivery?.status === 'held' && (m.delivery.channel === 'imessage' || m.delivery.channel === 'whatsapp'));
     if (held.length === 0) return 0;
     const phone = normalisePhone(state.profile.phone);

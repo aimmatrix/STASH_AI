@@ -296,5 +296,34 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         ...(failedAccounts.length > 0 ? { failedAccounts } : {}),
       };
     },
+
+    /**
+     * "Delete my data": the refresh token is exchanged for an access token, then TrueLayer is asked to delete the credential
+     * (DELETE {auth}/api/delete with the access token). UNVERIFIED against the live API: the path and the refresh-first step follow
+     * TrueLayer's "Delete credentials" docs as remembered, and are covered by a mocked test only. A token that is already dead
+     * (invalid_grant) means the consent is already gone, which is what was asked for. Never logs a token.
+     */
+    async revoke(credential) {
+      if (!cfg) throw new SyncError('UK bank linking is not set up.');
+      let access: string;
+      try {
+        const tokens = await fetchJson<{ access_token?: string }>(f, `${authBase}/connect/token`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ grant_type: 'refresh_token', client_id: cfg.clientId, client_secret: cfg.clientSecret, refresh_token: credential }),
+        });
+        access = tokens?.access_token ?? '';
+      } catch (err) {
+        if (sortOut(err, 'token') instanceof ConsentError) return;
+        throw new SyncError('TrueLayer could not be reached');
+      }
+      if (!access) throw new SyncError('TrueLayer sent no access token');
+      try {
+        await fetchJson<unknown>(f, `${authBase}/api/delete`, { method: 'DELETE', headers: { authorization: `Bearer ${access}` } });
+      } catch (err) {
+        const status = errorStatus(err);
+        throw new SyncError(status ? `TrueLayer answered ${status}` : 'TrueLayer could not be reached', status);
+      }
+    },
   };
 }

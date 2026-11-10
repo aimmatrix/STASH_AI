@@ -2,6 +2,7 @@
 import { handleInbound } from '../brain/router';
 import { hasHeld, type Sender } from '../transport';
 import { recordInbound } from '../transport/outbox';
+import { isOptOutInput } from '../brain/stop';
 import type { Deps, InboundMessage } from '../types';
 
 /**
@@ -40,7 +41,9 @@ async function handleOne(
 ): Promise<void> {
   const real = i.channel === 'imessage' || i.channel === 'whatsapp';
   const held = real && i.phone ? deps.store.findByPhone(i.phone) : undefined;
-  if (held && hasHeld(held)) {
+  // STOP and "delete my data" (and everything from someone who has stopped) are never the "first text" that releases held sign-up
+  // messages: they go to the brain's first step, which drops the held messages instead (task 5.1).
+  if (held && hasHeld(held) && !isOptOutInput(held, i.text)) {
     recordInbound(deps.store, deps.clock, held.profile.userId, i.text, i.channel);
     if ((await send.flushHeld(held.profile.userId)) > 0) return;
     await handleInbound(deps, { ...i, alreadyRecorded: true });

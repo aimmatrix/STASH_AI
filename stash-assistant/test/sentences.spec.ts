@@ -627,7 +627,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
 // ---------------------------------------------------------------------------
 
 describe('with no model, text the rules cannot read gets a useful short reply', () => {
-  const GIBBERISH = ['asdfgh', 'hmm', 'delete my account', 'the usual stuff', 'blah blah', 'lorem ipsum dolor'];
+  const GIBBERISH = ['asdfgh', 'hmm', 'delete the usual stuff', 'the usual stuff', 'blah blah', 'lorem ipsum dolor'];
   it.each(GIBBERISH)('"%s" says what Stash can do, with an example, not "Did you mean"', async (text) => {
     const w = await world();
     const before = w.state.txns.length;

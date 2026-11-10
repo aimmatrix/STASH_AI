@@ -339,6 +339,14 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   const now = deps.clock.now();
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   const userId = state.profile.userId;
+  // They texted STOP while the bank page was open (task 5.1): nothing is attached and nothing is sent. The consent the bank just
+  // gave is ended at the provider (best effort); after START they link again from the chat. FAIL-SAFE: a bank joined to someone who opted out is worse than one more link.
+  if (state.profile.stopped) {
+    if (linked.credential) {
+      try { await deps.bank?.providers[linked.provider]?.revoke?.(linked.credential); } catch { deps.log?.(`bank revoke for ${maskUserId(userId)} did not work`); }
+    }
+    return;
+  }
   const say: Say = async (kind, text) => { await deps.send(userId, kind, text); };
   const cashCurrency = state.profile.currency;
 

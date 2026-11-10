@@ -242,5 +242,21 @@ export function createMono(
       // Mono has no pending payments: whatever it lists is booked.
       return { txns: out.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))), pendingComplete: true, currency: 'NGN' };
     },
+
+    /**
+     * "Delete my data": unlink the account at Mono (POST /v2/accounts/{id}/unlink). UNVERIFIED against the live API (path as remembered
+     * from Mono's docs, covered by a mocked test only). An account Mono no longer knows (404) is already unlinked, which is what was
+     * asked for. Never logs the account id.
+     */
+    async revoke(credential) {
+      if (!cfg) throw new SyncError('Nigerian bank linking is not set up.');
+      try {
+        await fetchJson<unknown>(f, `${API}/v2/accounts/${encodeURIComponent(credential)}/unlink`, { method: 'POST', headers: headers() });
+      } catch (err) {
+        const status = errorStatus(err);
+        if (status === 404) return;
+        throw new SyncError(status ? `Mono answered ${status}` : 'Mono could not be reached', status);
+      }
+    },
   };
 }
