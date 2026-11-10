@@ -16,10 +16,12 @@ import {
   isStopped, median, modeOrMedian, nextOnOrAfter, percentile,
 } from './cadence';
 import { isFamilyKey, isPersonToPerson, normaliseKey, slugKey, titleCaseKey } from './normalise';
+import { provisionalTreatment } from './uncertain';
 
 const STUDENT_LOAN = /\b(?:SLC|STUDENT LOAN|STUDENT FINANCE)\b/;
 const GIG = /ROOFOODS|DELIVEROO|UBER BV|JUST EAT|STUART|\bBOLT\b|AMAZON FLEX|\bEVRI\b|\bDPD\b/;
-const BENEFIT = /\b(?:DWP|HMRC|UNIVERSAL CREDIT|CHILD BENEFIT|PIP)\b/;
+// 'PIP' is a benefit only beside DWP or standing alone: 'PIP JONES' is a person.
+const BENEFIT = /\b(?:DWP|HMRC|UNIVERSAL CREDIT|CHILD BENEFIT)\b|^PIP$/;
 const EMPLOYER = /\b(?:LTD|LIMITED|PLC|LLP|INC)\b/;
 const SALARY_WORDS = /\b(?:SALARY|PAYROLL)\b/i;
 
@@ -121,7 +123,7 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     const salaryWord = g.some((t) => SALARY_WORDS.test(t.description));
     if (STUDENT_LOAN.test(key) || info?.kind === 'student_loan') kind = 'student_loan';
     else if (info?.kind === 'gig' || GIG.test(key)) kind = 'gig';
-    else if (info?.kind === 'benefit' || BENEFIT.test(key)) kind = 'benefit';
+    else if (!p2p && (info?.kind === 'benefit' || BENEFIT.test(key))) kind = 'benefit';
     else if (family && regularCadence) kind = 'allowance';
     else if (p2p) kind = 'person';
     else if (salaryWord) kind = 'salary';
@@ -200,7 +202,8 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
       status = 'excluded'; counted = false;
       reasons.push(`You told me this is not income (${rule.meaning.replace('_', ' ')})`);
     } else if (kind === 'person' || stopped) {
-      status = 'needs_answer'; counted = false;
+      // Uncertain money in is not income until answered (UNCERTAIN_MONEY_RULE, engine/uncertain.ts).
+      status = 'needs_answer'; counted = provisionalTreatment('in') === 'count';
     } else if (confidence >= 0.8) {
       status = 'assumed'; counted = true;
     } else if (kind === 'gig' || kind === 'wages') {

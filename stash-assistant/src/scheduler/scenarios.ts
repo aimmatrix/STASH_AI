@@ -97,7 +97,7 @@ async function say(deps: Deps, userId: string, text: string): Promise<void> {
 /** For a question the persona didn't script, the answer that never adds money to the week. */
 const SAFE_ANSWER: Record<QuestionKind, string> = {
   p2p_in: '2', p2p_out: '1', amount_changed: '1', maybe_refund: '1', variable_income: '1',
-  few_sightings: '1', missing_payment: '2', duplicate_sub: '1', unknown_merchant: '4', large_one_off: '2',
+  few_sightings: '1', missing_payment: '2', duplicate_sub: '1', unknown_merchant: '4', large_one_off: '2', own_or_spend: '2',
 };
 
 export async function runScenario(deps: Deps, userId: string, id: ScenarioId): Promise<string | void> {

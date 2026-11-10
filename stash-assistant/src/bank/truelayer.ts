@@ -4,6 +4,9 @@
 import { createHash } from 'node:crypto';
 import type { Pence, Txn, TxnType } from '../types';
 import { addDays, toIsoDay } from '../clock';
+import { looksLikePerson, REFUND_WORDS } from '../engine/normalise';
+import { lookupMerchant } from '../fixtures/merchants';
+import { namesOwn } from './own';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export interface TrueLayerConfig { clientId: string; clientSecret: string; redirectUri: string; live: boolean }
@@ -25,6 +28,8 @@ interface TlBalance { current?: number; available?: number }
 export interface TlTxn {
   transaction_id: string; timestamp: string; description?: string; amount: number; currency?: string;
   transaction_type?: 'DEBIT' | 'CREDIT' | string; transaction_category?: string; merchant_name?: string;
+  /** TrueLayer's own classification, e.g. ['Transfers'] (a hint beside transaction_category, never the only evidence). */
+  transaction_classification?: string[];
   normalised_provider_transaction_id?: string;
   meta?: { provider_transaction_id?: string };
 }
@@ -38,25 +43,65 @@ export const trueLayerTo = (day: string): string => addDays(day, 1);
 
 const toMinor = (major: number): Pence => Math.round(major * 100);
 
-/** TrueLayer's category -> how the engine reads the payment. */
-function typeOf(t: TlTxn, signed: Pence): TxnType {
-  switch ((t.transaction_category ?? '').toUpperCase()) {
-    case 'ATM': case 'CASH': return 'atm';
+/**
+ * Which account a payment is on: a card's purchases count once, and what moves between accounts is matched later (engine/moves.ts).
+ * `name` is a card's display name and issuer ('Platinum Cashback American Express'): a payment to that card company waits for it.
+ */
+export interface TlAccountRef { id: string; card: boolean; name?: string }
+
+/** A card's name and issuer in one string, the way engine/moves.ts reads it. */
+export const cardNameOf = (name?: string, issuer?: string): string | undefined => [name, issuer].filter((x) => x && x.trim()).join(' ').trim() || undefined;
+
+/** A credit that says it pays a salary or wages is never read as money from a person. */
+const PAY_WORDS = /\b(?:SALARY|WAGES|PAYROLL)\b/i;
+/** The provider's categories that name a merchant's refund or a bank's correction (money back for something bought). */
+const REFUND_CATEGORIES = new Set(['PURCHASE', 'CASHBACK', 'CORRECTION', 'REFUND']);
+/** A credit that says it pays for work done on a platform: 'UBER EATS PAYOUT', 'DELIVEROO RIDER', 'JUST EAT COURIER', 'AMAZON FLEX', 'ETSY PAYOUT'. */
+const PAYOUT_TEXT = /\b(?:PAYOUTS?|RIDER|RIDERS|COURIER|COURIERS|FLEX|EARNINGS|DRIVER|COMMISSION|FARES)\b/i;
+/** A credit that says it gives money back ('AMAZON.CO.UK REFUND', 'ASOS.COM RETURN', 'REVERSAL TESCO'): the one REFUND_WORDS list. Checked before anything reads it as a person. */
+const saysRefund = (text: string): boolean => REFUND_WORDS.test(text.toUpperCase());
+
+/**
+ * TrueLayer's category -> how the engine reads the payment. What the bank does not say, the engine does not assume:
+ *  - money in from what reads as a person (a Faster Payment from 'J SMITH') is a faster_payment, so Stash ASKS what it is;
+ *  - money in is a refund only when it SAYS so (REFUND, REVERSAL, RETURN), has a refund-like category, or is on a credit card;
+ *    anything else is a plain credit: a gig payout ('DELIVEROO RIDER', 'UBER EATS PAYOUT', 'AMAZON FLEX', 'EBAY PAYOUT') is pay;
+ *  - a card account's purchases are 'card' and its credits 'refund' (its own payments are told apart in engine/moves.ts).
+ */
+function typeOf(t: TlTxn, signed: Pence, onCard: boolean): TxnType {
+  const category = (t.transaction_category ?? '').toUpperCase();
+  if (category === 'ATM' || category === 'CASH') return 'atm';
+  if (onCard) return signed > 0 ? 'refund' : 'card';
+  const text = `${t.description ?? ''} ${t.merchant_name ?? ''}`;
+  // A shop's name on a credit (a gig payer: Deliveroo, Uber Eats, Amazon Flex, eBay) is never a friend, however much it reads like a name.
+  const shopInfo = lookupMerchant(text.trim());
+  const fromShop = !!shopInfo && (shopInfo.kind === undefined || shopInfo.kind === 'subscription');
+  const notCredit = ['STANDING_ORDER', 'DIRECT_DEBIT', 'INTEREST', 'DIVIDEND'].includes(category);
+  // Money back says so. Checked first: only this wording, a refund category or a card account makes a refund.
+  if (signed > 0 && !PAY_WORDS.test(text) && !notCredit && saysRefund(text)) return 'refund';
+  // Pay from a platform says so too ('PAYOUT', 'RIDER', 'COURIER', 'FLEX', 'EARNINGS'): income (counted or asked about), never a refund.
+  if (signed > 0 && !notCredit && PAYOUT_TEXT.test(text)) return 'bacs';
+  const person = signed > 0 && !fromShop && !PAY_WORDS.test(t.description ?? '')
+    && looksLikePerson({ description: t.description ?? '', counterparty: t.merchant_name });
+  switch (category) {
     case 'DIRECT_DEBIT': return 'direct_debit';
     case 'STANDING_ORDER': return 'standing_order';
     case 'TRANSFER': case 'BILL_PAYMENT': return 'faster_payment';
-    case 'CREDIT': case 'INTEREST': case 'DIVIDEND': return signed > 0 ? 'bacs' : 'card';
-    default: return signed > 0 ? 'refund' : 'card';
+    case 'CREDIT': case 'INTEREST': case 'DIVIDEND': return signed > 0 ? (person ? 'faster_payment' : 'bacs') : 'card';
+    default:
+      if (signed <= 0) return 'card';
+      if (REFUND_CATEGORIES.has(category)) return 'refund';
+      if (person) return 'faster_payment';
+      return /transfer/i.test((t.transaction_classification ?? []).join(' ')) ? 'faster_payment' : 'bacs';
   }
 }
 
 /** One TrueLayer transaction in the engine's shape. ownNames are the user's account names (moves between them are not spending). */
-export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = []): Txn {
+export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = [], account?: TlAccountRef): Txn {
   const abs = Math.abs(toMinor(t.amount));
   const signed = t.transaction_type === 'DEBIT' ? -abs : t.transaction_type === 'CREDIT' ? abs : toMinor(t.amount);
   const description = (t.description ?? t.merchant_name ?? 'Unknown').trim();
-  const text = `${description} ${t.merchant_name ?? ''}`.toLowerCase();
-  const own = ownNames.some((n) => n.length > 3 && text.includes(n.toLowerCase()));
+  const own = namesOwn(`${description} ${t.merchant_name ?? ''}`, ownNames);
   // The bank's own reference for the payment, when it gives one: a pending payment and its booked copy share it.
   const ref = t.normalised_provider_transaction_id ?? t.meta?.provider_transaction_id;
   return {
@@ -65,14 +110,17 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = []): Txn {
     amount: signed,
     description,
     ...(t.merchant_name ? { counterparty: t.merchant_name } : {}),
-    type: own ? 'transfer_own' : typeOf(t, signed),
+    type: own ? 'transfer_own' : typeOf(t, signed, account?.card === true),
     ...(ref ? { ref } : {}),
+    ...(account ? { account: account.id } : {}),
+    ...(account?.card ? { onCard: true as const } : {}),
+    ...(account?.card && account.name ? { cardName: account.name } : {}),
   };
 }
 
 /** A pending payment: the same shape, flagged. Pending items can come without an id, so one is made from what they say. */
-export function mapTrueLayerPending(t: TlTxn, accountId: string, ownNames: string[] = []): Txn {
-  const base = mapTrueLayerTxn(t, ownNames);
+export function mapTrueLayerPending(t: TlTxn, accountId: string, ownNames: string[] = [], card = false, cardName?: string): Txn {
+  const base = mapTrueLayerTxn(t, ownNames, { id: accountId, card, ...(cardName ? { name: cardName } : {}) });
   const id = t.transaction_id
     ? base.id
     : `tlp_${createHash('sha256').update(`${accountId}|${t.timestamp}|${t.amount}|${t.description ?? ''}`).digest('hex').slice(0, 16)}`;
@@ -163,12 +211,14 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         const used = (a.account_type ?? 'TRANSACTION').toUpperCase() === 'TRANSACTION';
         const got = await pull('accounts', a.account_id);
         linked.push({ id: a.account_id, name: a.display_name ?? 'Account', type: a.account_type ?? 'TRANSACTION', currency: a.currency ?? 'GBP', balance: got.balance, used });
-        if (used) txns.push(...got.txns.map((t) => mapTrueLayerTxn(t, ownNames)));
+        if (used) txns.push(...got.txns.map((t) => mapTrueLayerTxn(t, ownNames, { id: a.account_id, card: false })));
       }
       for (const c of cards) {
         const got = await pull('cards', c.account_id);
-        linked.push({ id: c.account_id, name: c.display_name ?? 'Card', type: 'CREDIT_CARD', currency: c.currency ?? 'GBP', balance: got.balance === null ? null : -Math.abs(got.balance), used: true });
-        txns.push(...got.txns.map((t) => mapTrueLayerTxn(t, ownNames)));
+        const issuer = c.provider?.display_name?.trim();
+        linked.push({ id: c.account_id, name: c.display_name ?? 'Card', type: 'CREDIT_CARD', currency: c.currency ?? 'GBP', balance: got.balance === null ? null : -Math.abs(got.balance), used: true, ...(issuer ? { issuer } : {}) });
+        const name = cardNameOf(c.display_name, issuer);
+        txns.push(...got.txns.map((t) => mapTrueLayerTxn(t, ownNames, { id: c.account_id, card: true, ...(name ? { name } : {}) })));
       }
       if (linked.length === 0) throw new LinkError("Your bank linked, but I couldn't see any accounts.");
 
@@ -214,10 +264,11 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
       let pendingComplete = true;
       for (const a of i.accounts) {
         const kind = a.type === 'CREDIT_CARD' ? 'cards' : 'accounts';
+        const cardName = kind === 'cards' ? cardNameOf(a.name, a.issuer) : undefined;
         // One account the bank cannot read (a closed card answering 404, a timeout) never stops the others. Its pending payments
         // were not read either, so the pending list is not complete. A consent that has ended still ends the whole sync.
         try {
-          txns.push(...(await get<TlTxn>(`/data/v1/${kind}/${a.id}/transactions?${range}`)).map((t) => mapTrueLayerTxn(t, i.ownNames)));
+          txns.push(...(await get<TlTxn>(`/data/v1/${kind}/${a.id}/transactions?${range}`)).map((t) => mapTrueLayerTxn(t, i.ownNames, { id: a.id, card: kind === 'cards', ...(cardName ? { name: cardName } : {}) })));
         } catch (err) {
           if (err instanceof ConsentError) throw err;
           failedAccounts.push(err instanceof SyncError ? err.status : undefined);
@@ -225,7 +276,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
           continue;
         }
         try {
-          txns.push(...(await get<TlTxn>(`/data/v1/${kind}/${a.id}/transactions/pending`)).map((t) => mapTrueLayerPending(t, a.id, i.ownNames)));
+          txns.push(...(await get<TlTxn>(`/data/v1/${kind}/${a.id}/transactions/pending`)).map((t) => mapTrueLayerPending(t, a.id, i.ownNames, kind === 'cards', cardName)));
         } catch (err) {
           if (err instanceof ConsentError) throw err;
           pendingComplete = false; // not every bank offers pending payments: the booked ones still count

@@ -82,7 +82,7 @@ export const MERCHANTS: { pattern: RegExp; info: MerchantInfo }[] = [
   m(/APPLE\.COM\/BILL|ITUNES/i, 'APPLE.COM/BILL', 'Apple', 'Subscriptions', 'subscription', 'other'),
 
   // --- Savings ---
-  m(/\bSAVINGS?\b|\b(?:CASH\s+)?ISA\b|\bROUND\s?UPS?\b|\bVAULT\b/i, 'SAVINGS', 'Savings', 'Savings', 'savings'),
+  m(/\bSAVINGS?\b|\b(?:CASH\s+)?ISA\b|\bROUND\s?UPS?\b|\bVAULT\b|\bPIGGY\s?VEST\b|\bCOWRY\s?WISE\b|\bRISE\s?VEST\b|\b(?:MONEY|SPENDING|SAVING)\s+POT\b|\b(?:TO|FROM)\s+POT\b|\bPOT\s+TRANSFER\b/i, 'SAVINGS', 'Savings', 'Savings', 'savings'),
 
   // --- Everyday merchants: Food ---
   m(/UBER\s*\*?\s*EATS/i, 'UBER EATS', 'Uber Eats', 'Food'),
@@ -132,7 +132,10 @@ export const MERCHANTS: { pattern: RegExp; info: MerchantInfo }[] = [
   m(/CURRYS/i, 'CURRYS', 'Currys', 'Shopping'),
   m(/\bIKEA\b/i, 'IKEA', 'IKEA', 'Shopping'),
   m(/JOHN\s+LEWIS/i, 'JOHN LEWIS', 'John Lewis', 'Shopping'),
-  m(/\bEBAY\b|\bETSY\b|\bTEMU\b|\bSHEIN\b/i, 'ONLINE SHOP', 'Online shop', 'Shopping'),
+  // eBay and Etsy pay sellers too, so each keeps its own name (a payout is from 'EBAY', not from 'ONLINE SHOP').
+  m(/\bEBAY\b/i, 'EBAY', 'eBay', 'Shopping'),
+  m(/\bETSY\b/i, 'ETSY', 'Etsy', 'Shopping'),
+  m(/\bTEMU\b|\bSHEIN\b/i, 'ONLINE SHOP', 'Online shop', 'Shopping'),
   m(/\bZARA\b|\bH&M\b|UNIQLO|TK\s?MAXX|\bNEXT\b(?!\s+(?:DOOR|WEEK|MONTH|YEAR|TIME|DAY))/i, 'CLOTHES', 'Clothes', 'Shopping'),
   m(/\bB&Q\b|SCREWFIX|WILKO|POUNDLAND|HOME\s+BARGAINS|\bB&M\b|WH\s?SMITH|WATERSTONES|JD\s+SPORTS|SPORTS\s+DIRECT|\bNIKE\b|ADIDAS/i, 'HIGH STREET', 'High street', 'Shopping'),
   m(/APPLE\s+STORE/i, 'APPLE STORE', 'Apple Store', 'Shopping'),

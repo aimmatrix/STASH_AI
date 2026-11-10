@@ -8,6 +8,7 @@ import { COUNTRIES, COUNTRY_LIST } from '../bank/countries';
 import { addDays, diffDays } from '../clock';
 import { bold, billAmount, CATEGORY_EMOJI, day, money, plural } from './format';
 import { sym } from '../money';
+import { isRefundCredit } from '../engine/filters';
 
 export const TRIAL_DAYS = 7;
 export const PRICE_LINE = '£4.99 a month';
@@ -113,14 +114,19 @@ export interface DigestFigures {
 export function digestFigures(a: Analysis, today: IsoDay): DigestFigures {
   const from = addDays(today, -30);
   const recent = a.txns.filter((t) => t.date > from && t.date <= today && t.type !== 'transfer_own');
-  const out = recent.filter((t) => t.amount < 0 && t.category !== 'Savings').reduce((s, t) => s - t.amount, 0);
+  // Refunds matched to a purchase take off what they were bought under (REFUND_RULE: an unmatched one is left alone, as the
+  // week leaves it); a card payment or a move between accounts is already left out.
+  const refunds = recent.filter(isRefundCredit);
+  const refunded = refunds.reduce((s, t) => s + t.amount, 0);
+  const out = Math.max(0, recent.filter((t) => t.amount < 0 && t.category !== 'Savings').reduce((s, t) => s - t.amount, 0) - refunded);
   const inn = recent.filter((t) => t.amount > 0 && t.type !== 'refund').reduce((s, t) => s + t.amount, 0);
   const byCat = new Map<string, Pence>();
   for (const t of recent) {
-    if (t.amount >= 0 || t.category === 'Savings') continue;
+    if (t.category === 'Savings' || (t.amount >= 0 && !refunds.includes(t))) continue;
     const c = t.category ?? 'Other';
     byCat.set(c, (byCat.get(c) ?? 0) - t.amount);
   }
+  for (const [c, amount] of byCat) if (amount <= 0) byCat.delete(c);
   const top = [...byCat.entries()]
     .filter(([c]) => c !== 'Other')
     .sort((x, y) => y[1] - x[1])

@@ -6,6 +6,7 @@ import { QUESTION_OPTION_KEYS } from '../types';
 import type { Analysis, AnswerRule, Category, IsoTime, Pence, Question, QuestionKind, Txn } from '../types';
 import { formatExact, formatMoney, parseMoney } from '../money';
 import { normaliseKey, slugKey } from './normalise';
+import { transferKey } from './moves';
 import { bankName } from './questions';
 
 export type AnswerResult =
@@ -85,7 +86,7 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
 
   switch (kind) {
     case 'p2p_in': {
-      if (has(PAYBACK) || has(/\bsplit(?:ting)?\b/)) return pick('payback');
+      if (has(PAYBACK) || has(/\bsplit(?:ting)?\b/) || has(/\brefund(?:ed)?\b|\bmoney back\b/)) return pick('payback');
       if (has(NEG_INCOME) || has(GIFT)) return pick('something_else');
       if (has(INCOME_WORDS)) return pick('income');
       if (has(SOMETHING_ELSE)) return pick('something_else');
@@ -138,6 +139,12 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
       if (has(/\b(?:shopping|shop|shops|clothes|clothing|retail|online order|amazon|gifts?)\b/)) return pick('Shopping');
       if (has(/\b(?:bills?|utilit(?:y|ies)|phone|insurance|energy|broadband|subscription)\b/)) return pick('Bills');
       if (has(SOMETHING_ELSE)) return pick('Other');
+      return null;
+    }
+    case 'own_or_spend': {
+      if (has(/\bnot (?:for )?(?:spend|spending|spent)\b|\bmy own\b|\bmy (?:account|savings|pot|isa)\b/)) return pick('own');
+      if (has(/\b(?:spend|spent|spending|bought|paid|paying|someone else|somebody else|not (?:mine|my own))\b/)) return pick('spending');
+      if (has(/\b(?:own|mine|savings?|saving|pot|isa|moved)\b/)) return pick('own');
       return null;
     }
     case 'large_one_off': {
@@ -290,6 +297,18 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const category = categoryOf(meaning);
       const t = debitsFor(a, key).reduce<Txn | undefined>((m, x) => (!m || x.date >= m.date ? x : m), undefined);
       return { rules: [rule('category', { category })], note: `I'll put ${t ? bankName(t) : key} under ${category}.` };
+    }
+
+    case 'own_or_spend': {
+      // Only the transfers this question is about: payments out under the same TRANSFER_ANSWER_KEY (engine/moves.ts), never a
+      // card purchase at a shop of a similar name ('TESCO STORES' is not 'TESCO BANK'). The answer's meaning ('own_account' or
+      // 'spending') is read by engine/moves.ts alone, so it never turns a shop into a bill or savings.
+      const latest = a.txns.filter((t) => t.amount < 0 && t.type !== 'card' && slugKey(transferKey(t)) === slugKey(key))
+        .reduce<Txn | undefined>((m, x) => (!m || x.date >= m.date ? x : m), undefined);
+      const what = latest ? `the ${formatMoney(-latest.amount)} to ${bankName(latest).replace(/^(?:TO|FROM)\s+/, '')}` : `the ${key} payment`;
+      return meaning === 'own'
+        ? { rules: [rule('own_account')], note: `I won't count ${what} as spending.` }
+        : { rules: [rule('spending')], note: `I'll count ${what} as spending.` };
     }
 
     case 'large_one_off': {

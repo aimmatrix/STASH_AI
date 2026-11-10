@@ -1,0 +1,342 @@
+// Money that only moves between the user's OWN accounts is neither spending nor income (task 2.2).
+//
+// Real bank feeds show one move twice: as money out of one account and as money in to another. Read as separate payments
+// they double the spending (a credit card bill AND the card's purchases) or invent income (the same £200 leaving savings and
+// arriving in the current account). resolveMoves runs first in analyse() and re-reads such payments as 'transfer_own'
+// (already ignored by spending, income and bills). It only looks at fields the sync stores on each payment (account, onCard)
+// and at payments that came from a live bank (ids tl_/mono_); demo and persona histories carry neither, so nothing changes
+// for them. Pure: no I/O, no clock.
+//
+// The rules, each named so they are easy to find and to change:
+//  - OWN_PAIR_RULE: a payment out of one account and a payment in to ANOTHER of the user's accounts, the same amount, within
+//    OWN_PAIR_WINDOW_DAYS of each other, and each the ONLY possible partner of the other, are one move. BOTH sides must look like
+//    an own-account move: transfer wording or a sort code / account number, no shop, no person's name on either side, not a bill
+//    or a standing order to a payee. A person never pairs with a non-person.
+//  - CARD_PAYMENT_PAIR_RULE: a payment out to a card company and a payment-received credit on a card account of that company
+//    (CARD_ISSUER_MATCH below), the same amount, when the credit lands up to CARD_CREDIT_LATE_DAYS after the payment (card
+//    companies post it days later). A credit later than CARD_PAYMENT_WINDOW_DAYS still pairs: the payment, counted on its own
+//    day while no credit had come, is then taken out again.
+//  - CARD_PAYMENT_WAITING_RULE (cardPaymentWaits below, the one function for it): a payment out that names a card company
+//    ('AMEX', 'BARCLAYCARD', 'MBNA', 'CREDIT CARD') when a card of that company is LINKED is the card being paid off: its
+//    purchases are already counted. It is NOT counted while the card's credit may still arrive (CARD_PAYMENT_WINDOW_DAYS from the
+//    day it left). If no credit came by then, it counts on its OWN day (in the week it was paid, which by then is over), so it
+//    never lands in today's figures and never sets off an over-budget text late. With no card of that company linked it is the
+//    only record of that spending and counts the day it lands. Never asked about, and never "a one-off" (questions.ts).
+//    A bank's name alone ('LLOYDS', 'HALIFAX') waits only when a card of THAT bank is linked; otherwise, and once the wait is
+//    over, it is a transfer to a bank and is asked about (UNMATCHED_TRANSFER_RULE).
+//  - CARD_ISSUER_MATCH (cardMatches below): the company a payment names ('AMEX' = 'American Express') against the issuer the
+//    bank lists for each linked card, both read from the ONE list of card companies and banks (INSTITUTIONS). Plain wording ('CREDIT CARD', 'CC PAYMENT') or a card whose issuer Stash does not know
+//    could be either: it matches, so the payment waits (a late count, never a false alert).
+//  - CARD_PAYMENT_CREDIT_RULE: money in to a credit card account whose wording is a payment received ('PAYMENT RECEIVED - THANK
+//    YOU', 'DIRECT DEBIT PAYMENT') is the card being paid off, even when the payment out was not found. Any other credit on a
+//    card is a refund.
+//  - UNMATCHED_TRANSFER_RULE (unmatchedTransferOut below, the one function for it): a transfer out nothing pairs with is an own
+//    move when it says so ('pot', 'saver', 'savings', 'ISA', 'round up'), spending when it is to a shop, a company, a bill, a
+//    lender, a card company or a person, and otherwise Stash ASKS (own_or_spend): a plain transfer to a bank or building
+//    society ('TO HALIFAX 12345678', 'NATIONWIDE') is asked about too, as it may be the user's own account there. While the question waits it COUNTS as spending
+//    (UNCERTAIN_MONEY_RULE, engine/uncertain.ts), and is corrected when answered.
+import { diffDays } from '../clock';
+import { lookupMerchant } from '../fixtures/merchants';
+import type { AnswerRule, IsoDay, Txn, TxnType } from '../types';
+import { BILL_REFERENCE_WORDS, isCompanyName, looksLikePerson, merchantName, REFUND_WORDS, slugKey } from './normalise';
+import { provisionalTreatment } from './uncertain';
+
+/** A move between two of the user's accounts shows on both within this many days. */
+export const OWN_PAIR_WINDOW_DAYS = 3;
+/** A card company posts a payment on the card up to this many days after it left the account (and the payment is not counted meanwhile). */
+export const CARD_PAYMENT_WINDOW_DAYS = 7;
+/** A card's credit this late still pairs with its payment (which then stops counting); later than this it is another payment. */
+export const CARD_CREDIT_LATE_DAYS = 14;
+
+/** Payment types a transfer or a card payment can arrive as on the sending side. */
+const SENDING_TYPES = new Set<TxnType>(['faster_payment', 'standing_order', 'direct_debit', 'bacs', 'transfer_own']);
+/** And on the receiving side of a current or savings account. */
+const RECEIVING_TYPES = new Set<TxnType>(['faster_payment', 'bacs', 'transfer_own']);
+/** The types an own-account transfer out of a current account arrives as (a standing order or direct debit is a bill to a payee). */
+const OWN_TRANSFER_TYPES = new Set<TxnType>(['faster_payment', 'transfer_own']);
+
+/** The card was paid: 'PAYMENT RECEIVED - THANK YOU', 'DIRECT DEBIT PAYMENT', 'ONLINE PAYMENT'. A refund or a return says so and wins. */
+const CARD_PAYMENT_WORDS = /\bTHANK YOU\b|\bPAYMENT RECEIVED\b|\bPAYMENT\b.*\bTHANKS\b|\bDIRECT DEBIT\b|\bDD PAYMENT\b|\bONLINE PAYMENT\b|\bMOBILE PAYMENT\b|\bFASTER PAYMENT\b|\bBANK TRANSFER\b/;
+/** Card-bill wording with no company in it: a payment to a card, whichever bank's name is beside it ('BARCLAYS CREDIT CARD'). */
+const CARD_BILL_WORDS = /\bCREDIT CARD\b|\bCARD PAYMENT\b|\bCC PAYMENT\b|\bCARD SERVICES\b/;
+
+/**
+ * INSTITUTIONS: the ONE list of card companies, banks and building societies (CARD_ISSUER_MATCH, CARD_PAYMENT_WAITING_RULE and
+ * UNMATCHED_TRANSFER_RULE all read it). `card`: words that alone mean a payment to a credit card ('AMEX', 'HALIFAX CLARITY',
+ * 'JOHN LEWIS FINANCE'). `bank`: a bank's own name, which may be the user's own account there ('LLOYDS', 'TESCO BANK'). The first
+ * match wins, so a longer name comes before a shorter one inside it ('ROYAL BANK OF SCOTLAND' before 'BANK OF SCOTLAND').
+ */
+const INSTITUTIONS: { id: string; card?: RegExp; bank?: RegExp }[] = [
+  { id: 'amex', card: /\bAMEX\b|\bAMERICAN EXPRESS\b/ },
+  { id: 'barclays', card: /\bBARCLAYCARD\b/, bank: /\bBARCLAYS\b/ },
+  { id: 'mbna', card: /\bMBNA\b/ },
+  { id: 'capital_one', card: /\bCAPITAL ?ONE\b/ },
+  { id: 'vanquis', card: /\bVANQUIS\b/ },
+  { id: 'newday', card: /\bNEWDAY\b|\bAQUA\b|\bMARBLES\b|\bFLUID\b|\bAMAZON (?:PLATINUM|CLASSIC|CARD)\b|\bJOHN LEWIS (?:FINANCE|PARTNERSHIP CARD|CARD)\b/ },
+  { id: 'ms_bank', card: /\bM ?& ?S BANK\b|\bM AND S BANK\b|\bMARKS (?:AND|&) SPENCER (?:BANK|CARD)\b/ },
+  { id: 'jaja', card: /\bJAJA\b/ },
+  { id: 'natwest', bank: /\bNATWEST\b|\bROYAL BANK OF SCOTLAND\b|\bRBS\b/ },
+  { id: 'bank_of_scotland', bank: /\bBANK OF SCOTLAND\b/ },
+  { id: 'halifax', card: /\bHALIFAX CLARITY\b/, bank: /\bHALIFAX\b/ },
+  { id: 'lloyds', bank: /\bLLOYDS\b/ },
+  { id: 'hsbc', bank: /\bHSBC\b|\bFIRST DIRECT\b/ },
+  { id: 'santander', bank: /\bSANTANDER\b/ },
+  { id: 'nationwide', bank: /\bNATIONWIDE\b/ },
+  { id: 'tsb', bank: /\bTSB\b/ },
+  { id: 'virgin_money', bank: /\bVIRGIN MONEY\b/ },
+  { id: 'tesco_bank', bank: /\bTESCO BANK\b/ },
+  { id: 'sainsburys_bank', bank: /\bSAINSBURY'?S BANK\b/ },
+  { id: 'coop', bank: /\bCO-?OP(?:ERATIVE)? BANK\b/ },
+  { id: 'metro', bank: /\bMETRO BANK\b/ },
+  { id: 'monzo', bank: /\bMONZO\b/ },
+  { id: 'zopa', bank: /\bZOPA\b/ },
+  { id: 'chase', bank: /\bCHASE\b/ },
+  { id: 'starling', bank: /\bSTARLING\b/ },
+  { id: 'revolut', bank: /\bREVOLUT\b/ },
+  { id: 'ulster', bank: /\bULSTER BANK\b/ },
+  { id: 'clydesdale', bank: /\bCLYDESDALE\b/ },
+  { id: 'building_society', bank: /\bBUILDING SOCIETY\b/ },
+];
+
+/** Which institution a text names, and whether as a card ('card') or as a bank ('bank'). */
+function named(text: string): { id: string; as: 'card' | 'bank' } | undefined {
+  const up = text.toUpperCase();
+  for (const i of INSTITUTIONS) {
+    if (i.card?.test(up)) return { id: i.id, as: 'card' };
+    if (i.bank?.test(up)) return { id: i.id, as: 'bank' };
+  }
+  return undefined;
+}
+const issuerOf = (text: string): string | undefined => named(text)?.id;
+/** A payment's text pays a credit card ('card': card wording or a card company), names a bank ('bank'), or neither. */
+function paymentKind(t: Txn): 'card' | 'bank' | undefined {
+  const text = textOf(t);
+  if (CARD_BILL_WORDS.test(text)) return 'card';
+  return named(text)?.as;
+}
+/** A payment that says it is a move between accounts: transfer wording, a savings word, a sort code or an account number. */
+const MOVE_EVIDENCE = /\b(?:TRANSFER|TRF|TFR|INTERNAL|SELF|OWN ACC(?:OUNT)?|MOVE[D]?|SAVER|SAVINGS?|POT|ISA)\b|\b\d{2}-\d{2}-\d{2}\b|\b\d{8}\b/;
+/** Obvious wording of the user's OWN savings: a pot, a saver, savings, an ISA, round-ups. */
+const OWN_SAVINGS_WORDS = /\b(?:POTS?|SAVERS?|SAVINGS?|ISA|ROUND ?UPS?|VAULT|PIGGY ?VEST|COWRY ?WISE|RISE ?VEST)\b/;
+
+/**
+ * A payment to a card company ('AMEX', 'MBNA 5412', 'BARCLAYCARD'): the card's own purchases are what counts, so it is not a
+ * one-off to ask about. Only a payment SENT to one (a direct debit, standing order or transfer): a purchase made with a debit card
+ * that the bank writes 'CARD PAYMENT TO CURRYS' is a purchase, counted the day it is made.
+ */
+export const isCardCompanyPayment = (t: Txn): boolean => t.amount < 0 && SENDING_TYPES.has(t.type) && paymentKind(t) === 'card';
+
+const textOf = (t: Txn): string => `${t.description} ${t.counterparty ?? ''}`.toUpperCase().replace(/[:*]/g, ' ');
+
+/** A payment that came from a live bank link (TrueLayer or Mono), as opposed to the demo personas' history. */
+const fromLiveBank = (t: Txn): boolean => /^(?:tl_|tlp_|mono_)/.test(t.id);
+
+/**
+ * A known merchant of ANY kind (a shop, a subscription, a bill such as EE or Vodafone, a lender such as Klarna): a payment to or
+ * from one is a purchase, a bill or a refund, never a move between the user's accounts. (Savings wording is a move, not a merchant.)
+ */
+function isShop(t: Txn): boolean {
+  const info = lookupMerchant(`${t.description} ${t.counterparty ?? ''}`.trim());
+  return !!info && info.kind !== 'savings';
+}
+
+/** Lenders, telcos, utilities and payment firms a transfer can be paid to: money to them is a bill or a debt payment, never "my own account". */
+const KNOWN_PAYEES = /\b(?:VODAFONE|THREE|TALKTALK|SKY|BT|VIRGIN|PAYPAL|KLARNA|CLEARPAY|LAYBUY|STEPCHANGE|OCTOPUS|EDF|BRITISH GAS|THAMES WATER)\b/;
+/** Lender wording: money to a lender pays a debt (spending), whoever the lender is. */
+const LENDER_WORDS = /\b(?:LOANS?|MORTGAGES?|FINANCE|OVERDRAFT|ARREARS)\b/;
+/**
+ * Company tokens that read as neither a person nor a bank: a web address ('AO.COM'), initials joined by AND ('M AND S', 'B & Q',
+ * 'H AND M'), or a two-character brand standing alone ('AA', 'O2', 'BP'). Money paid to one is spending.
+ */
+const COMPANY_TOKEN = /\.(?:COM|CO\.UK|NET|ORG|IO|UK)\b|^(?:TO\s+)?[A-Z]\s*(?:AND|&)\s*[A-Z]$|^(?:TO\s+)?[A-Z0-9]{2}$/;
+
+/** The payee as the bank wrote it, without a leading TO or FROM ('TO MARCUS' is Marcus). */
+const payeeOf = (t: Txn): Pick<Txn, 'description' | 'counterparty'> => ({ description: t.description.replace(/^\s*(?:TO|FROM)\s+/i, ''), counterparty: t.counterparty });
+
+const hasBillWord = (t: Txn): boolean => textOf(t).split(/\s+/).some((w) => BILL_REFERENCE_WORDS.has(w));
+
+/** Neither a shop, nor a person, nor a bill: what an own-account move looks like. A card company's or bank's name wins over a shop or person match ('TESCO BANK', 'M&S BANK', 'HALIFAX CLARITY'). */
+function plain(t: Txn): boolean {
+  if (paymentKind(t)) return true;
+  return !isShop(t) && !looksLikePerson(payeeOf(t)) && !hasBillWord(t);
+}
+
+function sendingSide(t: Txn): boolean {
+  return t.amount < 0 && t.account !== undefined && !t.onCard && SENDING_TYPES.has(t.type) && plain(t);
+}
+
+function receivingSide(t: Txn): boolean {
+  if (t.amount <= 0 || t.account === undefined) return false;
+  if (t.onCard) return !isShop(t) && !REFUND_WORDS.test(textOf(t)) && CARD_PAYMENT_WORDS.test(textOf(t));
+  return RECEIVING_TYPES.has(t.type) && plain(t);
+}
+
+/** Is this out/in pair one move between the user's own accounts? */
+function fits(d: Txn, c: Txn, cards: ReadonlyMap<string, string | undefined>): boolean {
+  if (c.account === d.account || c.amount !== -d.amount) return false;
+  if (c.onCard) {
+    // A payment to one card company is never the credit on another company's card (CARD_ISSUER_MATCH).
+    if (!cardMatches(d, cards.get(c.account as string))) return false;
+    // Paying a card: the credit lands the same day or up to CARD_CREDIT_LATE_DAYS later (one day earlier is posting noise).
+    const gap = diffDays(d.date, c.date);
+    return gap >= -1 && gap <= CARD_CREDIT_LATE_DAYS;
+  }
+  if (Math.abs(diffDays(d.date, c.date)) > OWN_PAIR_WINDOW_DAYS) return false;
+  // Between two current accounts: both sides say it is a move, and the out side is a transfer, not a bill or standing order to a payee.
+  return OWN_TRANSFER_TYPES.has(d.type) && MOVE_EVIDENCE.test(textOf(d)) && MOVE_EVIDENCE.test(textOf(c));
+}
+
+/**
+ * UNMATCHED_TRANSFER_RULE, the one function for it. What a transfer out is when nothing pairs with it:
+ *  - 'own': obvious wording of the user's own savings ('Monzo pot: Holiday', 'TO CHASE SAVER', 'Easy Access Saver', 'ISA', 'round up');
+ *  - 'spend': a card company, a lender, a bill payee or bill word, or a shop;
+ *  - 'ask': a bank or building society with nothing else said ('TO HALIFAX 12345678', 'NATIONWIDE'): maybe their own account there;
+ *  - 'spend': a company, public body or company token ('AO.COM', 'M AND S', 'AA'), or a person (money paid to someone is spent);
+ *  - 'ask': anything else (a name with no shop, company or person in it: 'TO MARCUS', 'ONLINE PAYMENT REF DINNER').
+ * (A transfer to the user's own NAME is told apart at the door by the bank adapters, which know the account holder's name.)
+ */
+export function unmatchedTransferOut(t: Txn): 'own' | 'ask' | 'spend' {
+  const text = textOf(t);
+  if (OWN_SAVINGS_WORDS.test(text)) return 'own';
+  const kind = paymentKind(t);
+  if (kind === 'card' || LENDER_WORDS.test(text) || hasBillWord(t)) return 'spend';
+  // A bank or building society from INSTITUTIONS, before shop names ('CO-OP BANK' is not the Co-op shop, 'TESCO BANK' not Tesco):
+  // a plain transfer to one is asked about.
+  if (kind === 'bank') return 'ask';
+  if (KNOWN_PAYEES.test(text) || isShop(t)) return 'spend';
+  if (COMPANY_TOKEN.test(payeeOf(t).description.trim().toUpperCase()) || looksLikePerson(payeeOf(t)) || isCompanyName(text)) return 'spend';
+  return 'ask';
+}
+
+
+/** The linked credit cards (by account) and the company each is with, when its name says (CARD_ISSUER_MATCH). */
+function linkedCards(txns: readonly Txn[]): Map<string, string | undefined> {
+  const cards = new Map<string, string | undefined>();
+  for (const t of txns) {
+    if (!t.onCard || t.account === undefined) continue;
+    const known = cards.get(t.account);
+    if (known === undefined) cards.set(t.account, t.cardName ? issuerOf(t.cardName) : undefined);
+  }
+  return cards;
+}
+
+/** CARD_ISSUER_MATCH: could this payment out be paying the card with this issuer? Unknown on either side could be: yes. */
+const cardMatches = (payment: Txn, issuer: string | undefined): boolean => {
+  const named = issuerOf(textOf(payment));
+  return named === undefined || issuer === undefined || named === issuer;
+};
+
+/**
+ * CARD_PAYMENT_WAITING_RULE, the one function for it: does this unpaired payment to a card company wait (not counted) for its
+ * card's credit on `asOf`? Only when a card of that company is linked, and only while the credit can still arrive.
+ */
+export function cardPaymentWaits(t: Txn, cards: ReadonlyMap<string, string | undefined>, asOf: IsoDay): boolean {
+  const kind = paymentKind(t);
+  if (!kind || t.amount >= 0 || !SENDING_TYPES.has(t.type) || t.account === undefined || t.onCard) return false;
+  if (diffDays(t.date, asOf) > CARD_PAYMENT_WINDOW_DAYS) return false; // no credit came: it counts, on its own day
+  if (kind === 'card') return [...cards.values()].some((issuer) => cardMatches(t, issuer));
+  // A bank's name alone waits only for a linked card of THAT bank; with any other card it is a transfer to a bank (asked about).
+  const bank = issuerOf(textOf(t));
+  return [...cards.values()].some((issuer) => issuer === bank);
+}
+
+/** Bank wording that says nothing about who was paid: a payee made only of these (and numbers) is not a name to remember. */
+const GENERIC_PAYEE_WORDS = new Set(['TO', 'FROM', 'ONLINE', 'MOBILE', 'INTERNET', 'WEB', 'APP', 'BANK', 'PAYMENT', 'PAYMENTS', 'TRANSFER',
+  'TRANSFERS', 'TRF', 'TFR', 'FASTER', 'SENT', 'OUTWARD', 'INWARD', 'BILL', 'STANDING', 'ORDER', 'FP', 'FPO', 'FPI', 'BACS', 'CHAPS', 'REF']);
+
+/**
+ * TRANSFER_ANSWER_KEY, the one function for it: the key an own_or_spend question is asked, and its answer remembered, under. It is
+ * the payee as the bank wrote it, never the merchant library's group ('TESCO BANK' stays 'TESCO BANK', never 'TESCO', so an answer
+ * about the bank never touches Tesco shopping). When the payee is only bank wording ('ONLINE PAYMENT REF DINNER', 'ONLINE TRANSFER
+ * 20-45-45 31204455') the whole text is the key, reference and account number included: an answer about one never covers a
+ * different payment that happens to share the wording ('ONLINE PAYMENT REF RENT' is asked about again).
+ */
+export function transferKey(t: Pick<Txn, 'description' | 'counterparty'>): string {
+  const name = merchantName(t);
+  const words = name.split(' ').filter((w) => w && !/^\d/.test(w) && !GENERIC_PAYEE_WORDS.has(w));
+  if (words.length > 0) return name;
+  return `${t.description} ${t.counterparty ?? ''}`.toUpperCase().replace(/[^A-Z0-9-]+/g, ' ').trim();
+}
+
+/**
+ * What the user told Stash about this payee's transfers (own account or spending), if anything: only an own_or_spend answer
+ * ('own_account' or 'spending', money out, TRANSFER_ANSWER_KEY), so no other answer about a merchant of a similar name applies.
+ */
+function transferAnswer(t: Txn, rules: readonly AnswerRule[]): 'own' | 'spending' | undefined {
+  const slug = slugKey(transferKey(t));
+  let found: 'own' | 'spending' | undefined;
+  for (const r of rules) {
+    if (r.direction === 'in' || slugKey(r.key) !== slug) continue;
+    if (r.meaning === 'spending') found = 'spending';
+    else if (r.meaning === 'own_account') found = 'own';
+  }
+  return found;
+}
+
+/**
+ * The payments with moves between the user's own accounts re-read as 'transfer_own'. Input is not changed. The order is kept.
+ * A payment keeps its id, amount and date; only its `type` changes (a credit card credit that is not a payment becomes 'refund').
+ * `unsure` is set on a transfer Stash is asking about. `asOf` (the day being read; the latest payment's day when not given) is
+ * how long a card payment has waited for its card's credit (CARD_PAYMENT_WAITING_RULE).
+ */
+export function resolveMoves(txns: readonly Txn[], asOf?: IsoDay, rules: readonly AnswerRule[] = []): Txn[] {
+  const retype = new Map<string, TxnType>();
+  const unsure = new Set<string>();
+  const cards = linkedCards(txns);
+  const today = asOf ?? txns.reduce<IsoDay>((max, t) => (t.date > max ? t.date : max), '0000-01-01');
+
+  // --- OWN_PAIR_RULE and CARD_PAYMENT_PAIR_RULE ---
+  const out = txns.filter(sendingSide);
+  const into = txns.filter(receivingSide);
+  if (out.length > 0 && into.length > 0) {
+    // By amount, so a year of history is not compared payment against payment.
+    const group = (list: Txn[], sign: 1 | -1): Map<number, Txn[]> => {
+      const m = new Map<number, Txn[]>();
+      for (const t of list) { const k = sign * t.amount; const g = m.get(k); if (g) g.push(t); else m.set(k, [t]); }
+      return m;
+    };
+    const intoBy = group(into, 1);
+    const outBy = group(out, -1);
+    for (const d of out) {
+      const cs = (intoBy.get(-d.amount) ?? []).filter((c) => fits(d, c, cards));
+      if (cs.length !== 1) continue;
+      // Two payments could be this one's partner: not sure, so not paired.
+      if ((outBy.get(cs[0].amount) ?? []).filter((x) => fits(x, cs[0], cards)).length !== 1) continue;
+      retype.set(d.id, 'transfer_own');
+      retype.set(cs[0].id, 'transfer_own');
+    }
+  }
+
+  // --- CARD_PAYMENT_CREDIT_RULE ---
+  for (const t of txns) {
+    if (!t.onCard || t.amount <= 0 || retype.has(t.id)) continue;
+    const text = textOf(t);
+    retype.set(t.id, !REFUND_WORDS.test(text) && CARD_PAYMENT_WORDS.test(text) ? 'transfer_own' : 'refund');
+  }
+
+  // --- CARD_PAYMENT_WAITING_RULE: a linked card's payment, its credit not here yet, is not counted while it can still come ---
+  if (cards.size > 0) {
+    for (const t of txns) if (!retype.has(t.id) && t.amount < 0 && cardPaymentWaits(t, cards, today)) retype.set(t.id, 'transfer_own');
+  }
+
+  // --- UNMATCHED_TRANSFER_RULE ---
+  for (const t of txns) {
+    if (retype.has(t.id) || t.amount >= 0 || t.type !== 'faster_payment' || !fromLiveBank(t)) continue;
+    const answer = transferAnswer(t, rules);
+    if (answer === 'spending') continue;
+    if (answer === 'own') { retype.set(t.id, 'transfer_own'); continue; }
+    const outcome = unmatchedTransferOut(t);
+    if (outcome === 'spend') continue;
+    if (outcome === 'own') { retype.set(t.id, 'transfer_own'); continue; }
+    // Asked about. Until answered it counts as spending (UNCERTAIN_MONEY_RULE); the answer then corrects it.
+    unsure.add(t.id);
+    if (provisionalTreatment('out') === 'hold') retype.set(t.id, 'transfer_own');
+  }
+
+  if (retype.size === 0 && unsure.size === 0) return [...txns];
+  return txns.map((t) => {
+    const type = retype.get(t.id);
+    if (!type && !unsure.has(t.id)) return t;
+    return { ...t, ...(type && type !== t.type ? { type } : {}), ...(unsure.has(t.id) ? { unsure: true as const } : {}) };
+  });
+}

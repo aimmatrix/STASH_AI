@@ -33,6 +33,8 @@ export interface BankItem {
   ref?: string;
   /** Which account or card it is on: 'cur' (the current account, the default) or a card id from FakeBank.cards. */
   account?: string;
+  /** The bank's own merchant name for the payment (TrueLayer merchant_name). */
+  merchant?: string;
 }
 
 export type BankMode = 'ok' | 'revoked' | 'expired' | 'down' | 'reauth' | 'hang' | 'datadown' | 'reauth200' | 'monogone';
@@ -49,6 +51,10 @@ export interface FakeBank {
   monoItems: { id?: string; narration: string; amount: number; type: 'debit' | 'credit'; date: string; balance?: number; appearsAt?: string }[];
   /** TrueLayer cards listed besides the current account (ids). */
   cards: string[];
+  /** The issuer TrueLayer lists for a card (its provider), by card id; 'MOCK BANK' when not set. */
+  cardIssuers: Record<string, string>;
+  /** Savings accounts listed besides the current account (their payments are not read: savings are not spending). */
+  savings: { id: string; name: string }[];
   /** An account or card whose transaction calls answer this HTTP status (e.g. { crd: 404 }). */
   accountStatus: Record<string, number>;
   mode: BankMode;
@@ -70,13 +76,14 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 export function fakeBank(now: () => Date): FakeBank {
   const bank: FakeBank = {
     fetch: undefined as unknown as typeof fetch,
-    calls: [], urls: [], items: [], monoItems: [], cards: [], accountStatus: {}, mode: 'ok', refreshToken: TL_REFRESH, tokenBodies: [], now,
+    calls: [], urls: [], items: [], monoItems: [], cards: [], cardIssuers: {}, savings: [], accountStatus: {}, mode: 'ok', refreshToken: TL_REFRESH, tokenBodies: [], now,
     refreshes: () => bank.calls.filter((c) => c.startsWith('POST') && c.endsWith('/connect/token')).length - bank.tokenBodies.filter((b) => b.includes('authorization_code')).length,
   };
   const visible = (appearsAt?: string) => !appearsAt || new Date(appearsAt).getTime() <= now().getTime();
   const tlTxn = (i: BankItem) => ({
     transaction_id: i.id, timestamp: i.at, description: i.desc, amount: i.amount, transaction_type: i.type,
     ...(i.category ? { transaction_category: i.category } : {}), currency: 'GBP',
+    ...(i.merchant ? { merchant_name: i.merchant } : {}),
     ...(i.ref ? { meta: { provider_transaction_id: i.ref } } : {}),
   });
 
@@ -104,8 +111,11 @@ export function fakeBank(now: () => Date): FakeBank {
       if (bank.mode === 'down' || bank.mode === 'datadown') return json({ error: 'server_error' }, 500);
       if (bank.mode === 'expired') return json({ error: 'invalid_token' }, 401);
       const path = u.pathname;
-      if (path === '/data/v1/accounts') return json({ results: [{ account_id: 'cur', account_type: 'TRANSACTION', display_name: 'CURRENT', currency: 'GBP', provider: { display_name: 'MOCK BANK' } }] });
-      if (path === '/data/v1/cards') return json({ results: bank.cards.map((id) => ({ account_id: id, card_type: 'CREDIT', display_name: `CARD ${id}`, currency: 'GBP', provider: { display_name: 'MOCK BANK' } })) });
+      if (path === '/data/v1/accounts') return json({ results: [
+        { account_id: 'cur', account_type: 'TRANSACTION', display_name: 'CURRENT', currency: 'GBP', provider: { display_name: 'MOCK BANK' } },
+        ...bank.savings.map((a) => ({ account_id: a.id, account_type: 'SAVINGS', display_name: a.name, currency: 'GBP', provider: { display_name: 'MOCK BANK' } })),
+      ] });
+      if (path === '/data/v1/cards') return json({ results: bank.cards.map((id) => ({ account_id: id, card_type: 'CREDIT', display_name: `CARD ${id}`, currency: 'GBP', provider: { display_name: bank.cardIssuers[id] ?? 'MOCK BANK' } })) });
       if (path.endsWith('/balance')) return json({ results: [{ current: 100 }] });
       const t = path.match(/^\/data\/v1\/(?:accounts|cards)\/([^/]+)\/transactions(\/pending)?$/);
       if (t && bank.accountStatus[t[1]]) return json({ error: 'not_found' }, bank.accountStatus[t[1]]);
@@ -180,6 +190,10 @@ export interface BankWorldOptions {
   persona?: string;
   /** Payments that appear at the bank after they linked (besides the persona's history that the link reads). */
   extra?: BankItem[];
+  /** Replaces the persona's 12 months with exactly these payments (and a card or savings account the test names). */
+  history?: BankItem[];
+  /** Set up the fake bank before the link reads it (cards, savings accounts). */
+  setup?: (bank: FakeBank) => void;
   /** Leave the questions Stash found waiting (by default they are marked answered, to keep a test quiet). */
   keepQuestions?: boolean;
   /** Paid, so the trial's messages stay out of the way. Default true. */
@@ -207,7 +221,8 @@ export async function bankWorld(o: BankWorldOptions): Promise<BankWorld> {
     bank: { providers: createProviders(env, bank.fetch, now), vault: createVault(env.BANK_TOKEN_KEY ? { BANK_TOKEN_KEY: env.BANK_TOKEN_KEY } : {}) },
   };
   const day0 = toLocalIsoDay(now());
-  bank.items.push(...historyAsBankItems(o.persona ?? 'sam', day0));
+  o.setup?.(bank);
+  bank.items.push(...(o.history ?? historyAsBankItems(o.persona ?? 'sam', day0)));
   const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'bank', consent: true, email: 'sam@example.com' });
   await o.beforeLink?.(deps, userId, bank);
   const linked = await deps.bank!.providers.truelayer.finish({ token: 't', callbackUrl: '', query: { code: 'c' } });

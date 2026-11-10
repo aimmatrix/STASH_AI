@@ -16,6 +16,7 @@ import { formatExact, formatMoney } from '../money';
 import { coefficientOfVariation, median } from './cadence';
 import { categorise } from './categorise';
 import { isDiscretionarySpend } from './filters';
+import { isCardCompanyPayment, transferKey } from './moves';
 import { isPersonToPerson, normaliseKey, slugKey, titleCaseKey } from './normalise';
 
 export interface BuildQuestionsInput {
@@ -162,16 +163,23 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
 
   // --- 1. p2p_in: money in from a person that we cannot place ---
   for (const s of incomes) {
-    if (s.kind !== 'person' || s.status !== 'needs_answer' || hasRule(rules, s.key, 'in')) continue;
+    // A person, or any other payer Stash left uncounted and cannot place: never left in limbo without a question. (Two payments
+    // on a cycle from a non-person are asked as few_sightings below instead.)
+    const limbo = s.kind !== 'person' && s.status === 'needs_answer' && !s.counted && !(s.txnIds.length === 2 && s.cadence !== 'irregular');
+    if ((s.kind !== 'person' && !limbo) || s.status !== 'needs_answer' || hasRule(rules, s.key, 'in')) continue;
     const n = s.txnIds.length;
     const about = s.pattern === 'fixed' ? '' : 'about ';
     const amount = formatMoney(s.typicalAmount);
     const times = n <= 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
-    const prompt = s.cadence !== 'irregular' && n >= 3
-      ? `You get ${about || 'about '}${amount} from ${s.key} ${incomePhrase(s)}. What is it?`
-      : `${s.key} has sent you ${about}${amount} ${times}. What is it?`;
+    const company = s.kind !== 'person';
+    // A company or platform paying in is not "someone paying me back": its question says so in plain words.
+    const prompt = company
+      ? `${s.key} has paid you ${about}${amount} ${times}. What is it?`
+      : s.cadence !== 'irregular' && n >= 3
+        ? `You get ${about || 'about '}${amount} from ${s.key} ${incomePhrase(s)}. What is it?`
+        : `${s.key} has sent you ${about}${amount} ${times}. What is it?`;
     out.push(ask('p2p_in', s.key, prompt,
-      ['Part of my income', 'Someone paying me back', 'Something else'],
+      company ? ['Part of my income', 'A refund or money back', 'Something else'] : ['Part of my income', 'Someone paying me back', 'Something else'],
       [incomeEffect(s, 'confirmed', true), incomeEffect(s, 'excluded', false), incomeEffect(s, 'excluded', false)],
       s.weeklyEstimate));
     raised.add(`p2p_in:${slugKey(s.key)}`);
@@ -231,6 +239,27 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       out.push(ask('maybe_refund', key,
         `${bankName(credit)} paid you ${formatMoney(credit.amount)}. Was it a refund?`,
         ["Yes, a refund", "No, it's income"], [mark, { type: 'none' }], credit.amount / 52));
+    }
+  }
+
+  // --- 4b. own_or_spend: a transfer out Stash cannot place (engine/moves.ts unmatchedTransferOut) ---
+  // Asked under TRANSFER_ANSWER_KEY (engine/moves.ts transferKey), and only about the last ONE_OFF_DAYS: an older one changes
+  // nothing now, so it is not asked about and keeps counting (UNCERTAIN_MONEY_RULE).
+  {
+    const byPayee = new Map<string, Txn[]>();
+    for (const t of i.txns) {
+      if (!t.unsure || !inLast(t.date, asOf, ONE_OFF_DAYS)) continue;
+      const k = transferKey(t);
+      const slug = slugKey(k);
+      if (!k || rules.some((r) => r.direction !== 'in' && (r.meaning === 'own_account' || r.meaning === 'spending') && slugKey(r.key) === slug)) continue;
+      const list = byPayee.get(k);
+      if (list) list.push(t); else byPayee.set(k, [t]);
+    }
+    for (const [key, list] of byPayee) {
+      const latest = list.reduce((m, t) => (t.date >= m.date ? t : m), list[0]);
+      out.push(ask('own_or_spend', key,
+        `Was the ${formatMoney(-latest.amount)} to ${bankName(latest).replace(/^(?:TO|FROM)\s+/, '')} your own account, or spending?`,
+        ['My own account', 'Spending'], [{ type: 'none' }, { type: 'none' }], -latest.amount / 52));
     }
   }
 
@@ -344,6 +373,8 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       const big = new Map<string, Txn[]>();
       for (const t of i.txns) {
         if (t.amount >= 0 || t.type === 'atm' || !inLast(t.date, asOf, ONE_OFF_DAYS)) continue;
+        // A card bill is the card's own purchases, and a transfer already being asked about is not asked about twice.
+        if (isCardCompanyPayment(t) || t.unsure) continue;
         if (-t.amount <= threshold) continue;
         const category = t.category ?? categorise(t, rules).category;
         if (!isDiscretionarySpend({ ...t, category }, obligationIds)) continue;

@@ -10,6 +10,8 @@ export interface LinkedAccount {
   balance: Pence | null;
   /** True when its transactions feed the budget (current accounts and cards; savings are not spending). */
   used: boolean;
+  /** A credit card's issuer as the bank names it ('American Express'), so a payment to that card company is matched to it (engine/moves.ts). */
+  issuer?: string;
 }
 
 export interface LinkedBank {
@@ -31,7 +33,7 @@ export interface LinkedBank {
 export interface SyncInput {
   /** The clear credential (opened from the vault for this call only). */
   credential: string;
-  accounts: { id: string; type: string; name: string }[];
+  accounts: { id: string; type: string; name: string; issuer?: string }[];
   ownNames: string[];
   /** The first and last local day to read. A re-read of days already seen is expected: the caller de-duplicates. */
   from: IsoDay;

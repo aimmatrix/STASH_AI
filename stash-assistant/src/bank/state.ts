@@ -26,7 +26,7 @@ export function bankStateFrom(
     provider: linked.provider,
     ...(credential ? { credential } : {}),
     // Mono's account id IS the credential (it is the key to the account's data), so it is kept only sealed above.
-    accounts: linked.accounts.filter((a) => a.used).map((a) => ({ id: linked.provider === 'mono' ? 'mono' : a.id, type: a.type, name: a.name })),
+    accounts: linked.accounts.filter((a) => a.used).map((a) => ({ id: linked.provider === 'mono' ? 'mono' : a.id, type: a.type, name: a.name, ...(a.issuer ? { issuer: a.issuer } : {}) })),
     ownNames: linked.ownNames ?? [],
     status: 'ok',
     lastSyncDay: o.today,

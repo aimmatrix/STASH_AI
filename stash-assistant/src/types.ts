@@ -48,6 +48,16 @@ export interface Txn {
   cashMatched?: true;
   /** Bank sync: the day the bank booked it, when that is not `date` (a pending payment keeps the day it was spent when it settles). */
   bookedOn?: IsoDay;
+  /** Bank sync: the provider's account (or card) this payment is on, so a move between two of the user's own accounts can be matched (engine/moves.ts). */
+  account?: string;
+  /** Bank sync: the payment is on a credit card account: its purchases count once, and the card's own payments are not spending or income (engine/moves.ts). */
+  onCard?: true;
+  /** Bank sync: on a credit card's payments, the card's name and its issuer as the bank lists them ('Platinum Cashback American Express'), so a payment to that card company waits for the card's own credit (engine/moves.ts). */
+  cardName?: string;
+  /** Set by the engine (engine/refunds.ts), never stored: on a refund, the id of the purchase it gives money back for. Only a matched refund lowers spending. */
+  refundOf?: string;
+  /** Set by the engine (engine/moves.ts), never stored: a transfer out Stash cannot place (own account or spending?) and is asking about. It counts as spending while the question waits (UNCERTAIN_MONEY_RULE, engine/uncertain.ts) and the answer corrects it. */
+  unsure?: true;
 }
 
 export type ItemStatus = 'confirmed' | 'assumed' | 'needs_answer' | 'excluded';
@@ -97,7 +107,7 @@ export interface CategorySpend {
 
 export type QuestionKind = 'p2p_in' | 'p2p_out' | 'amount_changed' | 'maybe_refund'
   | 'variable_income' | 'few_sightings' | 'missing_payment' | 'duplicate_sub'
-  | 'unknown_merchant' | 'large_one_off';
+  | 'unknown_merchant' | 'large_one_off' | 'own_or_spend';
 
 export type AnswerEffect =
   | { type: 'set_income_status'; streamId: string; status: ItemStatus; counted: boolean }
@@ -135,7 +145,7 @@ export interface Analysis {
 
 export interface AnswerRule {
   key: string;              // counterparty/merchant key
-  meaning: 'income' | 'payback' | 'gift' | 'rent' | 'bill' | 'savings' | 'one_off' | 'ignore' | 'category';
+  meaning: 'income' | 'payback' | 'gift' | 'rent' | 'bill' | 'savings' | 'one_off' | 'ignore' | 'category' | 'spending' | 'own_account';
   category?: Category;
   weeklyEstimate?: Pence;
   direction?: 'in' | 'out'; // [orchestrator addition] money in or out: an answer about J SMITH's credits never touches payments TO J SMITH
@@ -233,7 +243,7 @@ export interface BankSync {
   /** The sealed refresh token (TrueLayer) or account id (Mono). Absent when no key was set to seal it: then there is no sync. */
   credential?: string;
   /** The accounts and cards whose transactions feed the budget. */
-  accounts: { id: string; type: string; name: string }[];
+  accounts: { id: string; type: string; name: string; issuer?: string }[];
   /** The user's own account names (a move between them is not spending). */
   ownNames: string[];
   /** 'needs_relink': the bank said the consent ended. Syncing stops until they link again. */
@@ -364,6 +374,7 @@ export const QUESTION_OPTION_KEYS: Record<QuestionKind, { key: string; meaning: 
   duplicate_sub:   [{ key: '1', meaning: 'keep_both' }, { key: '2', meaning: 'cancelling_one' }],
   unknown_merchant:[{ key: '1', meaning: 'Food' }, { key: '2', meaning: 'Shopping' }, { key: '3', meaning: 'Bills' }, { key: '4', meaning: 'Other' }],
   large_one_off:   [{ key: '1', meaning: 'one_off' }, { key: '2', meaning: 'regular' }],
+  own_or_spend:    [{ key: '1', meaning: 'own' }, { key: '2', meaning: 'spending' }],
 };
 
 export type PersonaId = 'sam' | 'priya' | 'jay' | 'alex';

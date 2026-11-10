@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import type { Pence, Txn, TxnType } from '../types';
 import { toLocalIsoDay } from '../clock';
 import { COUNTRIES } from './countries';
+import { namesOwn } from './own';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch } from './types';
 
 export interface MonoConfig { secretKey: string; live: boolean }
@@ -51,13 +52,25 @@ const failedBody = (body: unknown): boolean => String((body as { status?: unknow
 
 const unwrap = <T>(b: unknown): T => (b && typeof b === 'object' && 'data' in b && (b as { data: unknown }).data != null ? (b as { data: T }).data : b as T);
 
+/** A narration that says the money went to, or came from, the person's own account ('TRANSFER TO SELF', 'OWN ACCOUNT'). */
+const SELF_WORDS = /\b(?:SELF|OWN ACCOUNT|MY ACCOUNT|OWN ACCT|INTERNAL TRANSFER)\b/;
+/** 'TRANSFER FROM SAMUEL OLAMIDE', 'USSD TRANSFER TO ADA OBI - rent': an instant transfer, the person's name after TO or FROM. */
+const TRANSFER_NARRATION = /^(?:(?:USSD|MOBILE|MOB|INTERNET|WEB|NIP|FUND|ONLINE|BANK|INWARD|OUTWARD)\s+)?(?:TRANSFER|TRF|TFR)\s+(?:TO|FROM|FRM)\s+(.+)$/;
+/**
+ * 'REV/POS PURCHASE SHOPRITE LEKKI', 'REVERSAL - WEB PURCHASE JUMIA', 'REVERSAL NIP/KUDA/ADA OBI/rent': a card payment or a failed
+ * transfer given back. The longest word first, so 'REVERSAL' is never read as 'REV' + 'ERSAL'.
+ */
+const REVERSAL_NARRATION = /^(?:REVERSAL|RVSL|REV)\b\s*[/:-]?\s*(.+)$/;
+
 /**
  * Nigerian bank narrations: 'NIP/KUDA/SAMUEL OLAMIDE/TRANSFER 1' is an instant
  * transfer to or from a person (their name becomes the description, so the
- * engine treats it as person-to-person); 'POS PURCHASE SHOPRITE LEKKI' is a card
- * spend at Shoprite.
+ * engine treats it as person-to-person); 'TRANSFER FROM ADA OBI' is the same;
+ * 'POS PURCHASE SHOPRITE LEKKI' is a card spend at Shoprite.
+ * `ownNames` holds the account holder's name (Mono's account name): a transfer to or from that name, or to "self", is a move
+ * between the user's own accounts (transfer_own), neither spending nor income.
  */
-export function mapMonoTxn(t: MonoTxn): Txn {
+export function mapMonoTxn(t: MonoTxn, ownNames: readonly string[] = []): Txn {
   const narration = (t.narration ?? '').replace(/\s+/g, ' ').trim();
   const abs: Pence = Math.abs(Math.round(Number(t.amount) || 0));
   const out = String(t.type).toLowerCase() === 'debit';
@@ -66,11 +79,26 @@ export function mapMonoTxn(t: MonoTxn): Txn {
   let type: TxnType = out ? 'card' : 'faster_payment';
   let description = narration || 'Unknown';
 
+  const reversal = !out ? upper.match(REVERSAL_NARRATION) : null;
   const nip = upper.match(/^NIP\/([^/]+)\/([^/]+)(?:\/(.*))?$/);
+  const transfer = upper.match(TRANSFER_NARRATION);
   const card = upper.match(/^(?:POS|WEB|CARD|POS PURCHASE|WEB PURCHASE)\s*(?:PURCHASE)?\s*[-:/]?\s*(.+)$/);
   if (nip) {
     type = 'faster_payment';
     description = nip[2].trim();
+  } else if (reversal) {
+    // Money back for a card payment (not a transfer from a person, not pay): a refund, matched to the purchase it gives back.
+    type = 'refund';
+    // What is given back, named as the original was: a transfer by the person's name (as NIP and TRANSFER rows are), a card payment by the shop.
+    const inner = reversal[1].trim();
+    const innerNip = inner.match(/^NIP\/([^/]+)\/([^/]+)(?:\/(.*))?$/);
+    const innerTransfer = inner.match(TRANSFER_NARRATION);
+    description = innerNip ? innerNip[2].trim()
+      : innerTransfer ? innerTransfer[1].split(/\s+-\s+|\//)[0].trim()
+        : inner.replace(/^(?:POS|WEB|CARD)\s*(?:PURCHASE)?\s*[-:/]?\s*/, '').trim() || inner;
+  } else if (transfer) {
+    type = 'faster_payment';
+    description = transfer[1].split(/\s+-\s+|\//)[0].trim();
   } else if (/\bATM\b|CASH WITHDRAWAL/.test(upper)) {
     type = 'atm';
   } else if (card) {
@@ -79,6 +107,7 @@ export function mapMonoTxn(t: MonoTxn): Txn {
   } else if (!out && /\bSALARY\b|\bSAL\b|PAYROLL/.test(upper)) {
     type = 'bacs';
   }
+  if ((nip || transfer) && (SELF_WORDS.test(upper) || namesOwn(description, ownNames, true))) type = 'transfer_own';
   // A row with no id of its own gets one from what it says, so it is the same id on every read and two such rows stay two.
   const own = t.id ?? t._id;
   const id = own ?? createHash('sha256').update(`${t.date}|${t.amount}|${t.type}|${t.narration ?? ''}|${t.balance ?? ''}`).digest('hex').slice(0, 16);
@@ -160,7 +189,8 @@ export function createMono(
       const txBody = await fetchJson<unknown>(f, `${API}/v2/accounts/${accountId}/transactions?paginate=false`, { headers: headers() })
         .catch(() => ({ data: [] }));
       const raw = unwrap<MonoTxn[]>(txBody);
-      const txns = (Array.isArray(raw) ? raw : []).filter((t) => t && t.date).map(mapMonoTxn);
+      const holder = acct.name?.trim() ? [acct.name.trim()] : [];
+      const txns = (Array.isArray(raw) ? raw : []).filter((t) => t && t.date).map((t) => mapMonoTxn(t, holder));
 
       return {
         provider: 'mono',
@@ -172,7 +202,7 @@ export function createMono(
         }],
         txns,
         credential: accountId,
-        ownNames: [],
+        ownNames: holder,
       };
     },
 
@@ -196,7 +226,7 @@ export function createMono(
         if (failedBody(body)) throw new SyncError('Mono answered failed');
         const rows = unwrap<MonoTxn[]>(body);
         const got = (Array.isArray(rows) ? rows : []).filter((t) => t && t.date);
-        out.push(...got.map(mapMonoTxn));
+        out.push(...got.map((t) => mapMonoTxn(t, i.ownNames)));
         const next = (body as { meta?: { next?: unknown } } | null)?.meta?.next;
         if (!next || got.length === 0) break;
       }

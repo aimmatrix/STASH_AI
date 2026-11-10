@@ -9,6 +9,8 @@ import type { AnswerRule, Analysis, IsoDay, Pence, Question, Txn } from '../type
 import { diffDays } from '../clock';
 import { categoriseAll } from './categorise';
 import { detectIncome } from './income';
+import { resolveMoves } from './moves';
+import { matchRefunds } from './refunds';
 import { normaliseKey, slugKey } from './normalise';
 import { buildQuestions } from './questions';
 import { detectObligations } from './recurring';
@@ -33,7 +35,8 @@ function withoutOneOffs(txns: Txn[], rules: AnswerRule[]): Txn[] {
 
 export function analyse(i: AnalyseInput): Analysis {
   const rules = i.rules ?? [];
-  const txns = categoriseAll(i.txns.filter((t) => t.date <= i.asOf), rules);
+  // Moves between the user's own accounts and a card's own payments are told apart first (engine/moves.ts), and a refund is matched to its purchase (engine/refunds.ts).
+  const txns = categoriseAll(matchRefunds(resolveMoves(i.txns.filter((t) => t.date <= i.asOf), i.asOf, rules)), rules);
   const incomes = detectIncome(txns, i.asOf, rules);
   const incomeWeekly = incomes.filter((s) => s.counted).reduce((s, x) => s + x.weeklyEstimate, 0);
   const obligations = detectObligations(txns, i.asOf, { rules, incomeWeekly });

@@ -2,7 +2,7 @@
 import { addDays, daysInMonth, diffDays } from '../clock';
 import { floorToPound } from '../money';
 import type { Cadence, Category, Goal, IsoDay, Pence, Txn, WeekPlan, WeekReview } from '../types';
-import { isDiscretionarySpend } from './filters';
+import { spendEffect } from './filters';
 import { spentBetween } from './day';
 
 const DAY_STEP: Partial<Record<Cadence, number>> = { weekly: 7, fortnightly: 14, four_weekly: 28 };
@@ -82,10 +82,12 @@ export function weekReview(i: {
   const byCategory = new Map<Category, Pence>();
   for (const t of txns) {
     if (t.date < plan.countFrom || t.date > plan.weekEnd) continue;
-    if (!isDiscretionarySpend(t, obligationTxnIds)) continue;
+    const effect = spendEffect(t, obligationTxnIds); // a refund takes off the category it came from (REFUND_RULE)
+    if (effect === 0) continue;
     const c: Category = t.category ?? 'Other';
-    byCategory.set(c, (byCategory.get(c) ?? 0) + -t.amount);
+    byCategory.set(c, (byCategory.get(c) ?? 0) + effect);
   }
+  for (const [c, amount] of byCategory) if (amount <= 0) byCategory.delete(c);
   let topCategory: WeekReview['topCategory'];
   for (const [category, amount] of [...byCategory.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
     const usual = usualByCategory[category] ?? 0;
