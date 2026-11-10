@@ -299,6 +299,22 @@ describe('"no X for me" takes off only the plan it names', () => {
     expect(eve).toEqual([]);
   });
 
+  // FAIL-SAFE (a call-off): "no drinks for me" takes off a Drinks plan only. A night out the person is still going on stays,
+  // with its evening text.
+  it.each([
+    ['going out friday', "no drinks for me friday, I'm driving", '2026-11-12'],
+    ['going out friday', 'no drinks for me friday, still coming out though', '2026-11-12'],
+    ['going out friday', 'No more drinks for me', '2026-11-12'],
+  ])('"%s" then "%s": the night out and its evening text stay', async (plan, text, eveDay) => {
+    const { deps, say, state } = await setup();
+    await say(plan);
+    const out = await say(text);
+    expect(out.map((m) => m.text).join(' ')).not.toContain('taken it off');
+    expect(state.memories?.filter((m) => m.kind === 'event' && m.label === 'Night out')).toMatchObject([{ status: 'active' }]);
+    const eve = (await advanceTo(deps, londonAt(eveDay, '18:30'), { everyday: false })).filter((m) => m.kind === 'event_eve');
+    expect(eve).toHaveLength(1);
+  });
+
   // A phone capitalises the first word: an occasion word or "Me" there is never read as another person's name.
   it.each([
     ['party on saturday', "Party's off now", '2026-11-13'],

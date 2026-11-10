@@ -371,9 +371,11 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
   if (offOccasion && (ownCancel || (noForMe && sameOccasion(offOccasion, noForMe)))) {
     for (const m of memories) {
       if (m.kind !== 'event' || m.status !== 'active') continue;
-      if (noForMe && !sameOccasion(m.label, offOccasion)) continue;
+      // FAIL-SAFE (a call-off): "no drinks for me" takes off a Drinks plan only, never the night out it may be part of
+      // ("no drinks for me friday, I'm driving" / "..., still coming out though": they are still going out).
+      if (noForMe && m.label !== noForMe) continue;
       if (offWhen && m.day !== offWhen.day) continue;
-      if (!offWhen && m.label !== offOccasion && !(m.label === 'Night out' && offOccasion === 'Drinks')) continue;
+      if (!noForMe && !offWhen && m.label !== offOccasion && !(m.label === 'Night out' && offOccasion === 'Drinks')) continue;
       m.status = 'cancelled';
       m.at = at;
       result.cancelled.push(m);
