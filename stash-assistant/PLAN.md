@@ -92,7 +92,7 @@ exactly one, the first of OpenAI (`gpt-4o-mini`), Claude (`claude-opus-5-5`, eff
 (`gemini-2.5-flash`, 8 s limit) that has a key, with no fallback. With `LLM_PROVIDERS` set (for example `openai,gemini`),
 every listed provider with a key is tried in that order (`src/brain/llm.ts`).
 
-What leaves for a model provider (`contextForPrompt`, `src/brain/prompt.ts`): the name they signed up with, this week's and today's figures as words, this week's bill labels, their goals, the question waiting, the last 8 messages of the conversation as written, and the plans Stash remembers. Never their phone number or email. For labelling shops (`categoriseWithLibrary`), the raw bank text of the first payment under each new wording is sent too, which can include a person's name if the payment was a transfer to one (question 68).
+What leaves for a model provider (`contextForPrompt`, `src/brain/prompt.ts`): the name they signed up with, this week's and today's figures as words, this week's bill labels, their goals, the question waiting, the last 8 messages of the conversation as written, and the plans and facts Stash remembers (section 8.4). Never their phone number or email. For labelling shops (`categoriseWithLibrary`), the raw bank text of the first payment under each new wording is sent too, which can include a person's name if the payment was a transfer to one (question 68).
 
 ---
 
@@ -390,7 +390,7 @@ Rules decide first. A rules reading of `RULES_SURE` (0.7) or more is acted on. B
 
 ### 8.4 Memory
 
-`src/brain/memory.ts`, no model. Plans: an event needs both a day phrase and an occasion word in the person's own message ("going out for drinks on Friday"); questions, habits ("every Friday"), the past, other people's plans, hedges ("might"), negations and cooking or hosting at home save nothing. The evening before (18:00, their zone) Stash texts what that day can take with a one-off stretch (`eventRoom`; the other days keep at least `KEEP_SHARE` = 60% of a normal day). A plan Stash replies "I'll text you Thu evening" to is promised; one saved quietly is not (`MemoryItem.promised`). Facts: a short fixed list (student, work, car, pet, home); nothing about health, religion or relationships has a pattern. "what do you remember" lists them; "forget the drinks" removes one; a bare "forget it" is "never mind" and deletes nothing; "no drinks for me Friday" calls off that plan. Memory lines sent to a model use words ("Fri"), not dates.
+`src/brain/memory.ts`, no model. Plans: an event needs both a day phrase and an occasion word in the person's own message ("going out for drinks on Friday"); questions, habits ("every Friday"), the past, other people's plans, hedges ("might"), negations and cooking or hosting at home save nothing. The evening before (18:00, their zone) Stash texts what that day can take with a one-off stretch (`eventRoom`; the other days keep at least `KEEP_SHARE` = 60% of a normal day). A plan Stash replies "I'll text you Thu evening" to is promised; one saved quietly is not (`MemoryItem.promised`). Facts: a short fixed list, and the labels that can exist are exactly "University student", "Student", "Works shifts", "Has a job", "Drives", "Has a pet", "Lives at home" and "Rents" (`FACTS` in `memory.ts`); nothing about health, religion or relationships has a pattern. "what do you remember" lists them; "forget the drinks" removes one; a bare "forget it" is "never mind" and deletes nothing; "no drinks for me Friday" calls off that plan. Facts stay active until the person says "forget", and every active plan and fact (up to 8) is sent to the model with every reply and classify call (`memoryLinesForPrompt`; sent as `knownAboutUser`), with plan days in words ("Fri"), not dates.
 
 ### 8.5 The number guard
 
@@ -644,7 +644,7 @@ Every open question from the phase reports, once, numbered 1 to 68. The tag at t
 
 67. Payers with no stored subscription but a `paidAt` date (paid before subscriptions were tracked) keep access for ever ("legacy", `accessOf` in `src/billing/subscription.ts`). The default is yes. Keep? (Only in a code comment, not in any report.)
 
-68. What is sent to a model (section 1.3): the name, the last 8 messages as typed, and the raw bank text of a new payee, which can be a person's name. Is that acceptable under the privacy policy, and should a transfer to a person be left out of the labelling call? (Found while writing this file; not in any report.)
+68. What is sent to a model (section 1.3): the name, the last 8 messages as typed, the plans and facts Stash remembers (the possible facts are listed in 8.4), and the raw bank text of a new payee, which can be a person's name. Is that acceptable under the privacy policy, and should a transfer to a person be left out of the labelling call? (Found while writing this file; not in any report.)
 
 That is 68 questions: 66 from the reports, 1 from a code comment (67) and 1 found while writing this file (68). Eleven earlier questions were dropped because the code now settles them or they are not questions (section 14.5).
 

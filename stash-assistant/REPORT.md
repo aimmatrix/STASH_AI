@@ -65,7 +65,7 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - The day-before free-week notice is not re-sent if it cannot go at all that day (the last-day link still goes). A pay link that cannot fit on its day falls back to the next day's late-link message.
 - A crash between saving a slot key and sending loses that one message (at most once, by design).
 - When two owed event lines ride together they each offer their own one-off stretch figure from the same week numbers, which can read as contradictory ("up to £84" next to "up to £75").
-- `test/dailycap.spec.ts:221` ("the real clock says exactly what the simulator says, row for row") reads results recorded by earlier tests in the file, so it fails under some shuffle seeds (44, 55). The plain gate is not affected.
+- `test/dailycap.spec.ts:226` ("the real clock says exactly what the simulator says, row for row") reads results recorded by earlier tests in the file, so it fails under some shuffle seeds (44, 55). The plain gate is not affected.
 - The real clock was proved with fake timers, injected wall time and process probes, not by running for real days.
 
 **Security and privacy** (Phase 3)
