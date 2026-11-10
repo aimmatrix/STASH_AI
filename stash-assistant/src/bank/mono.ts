@@ -113,7 +113,9 @@ export function mapMonoTxn(t: MonoTxn, ownNames: readonly string[] = []): Txn {
   const id = own ?? createHash('sha256').update(`${t.date}|${t.amount}|${t.type}|${t.narration ?? ''}|${t.balance ?? ''}`).digest('hex').slice(0, 16);
   // CARD_EVIDENCE_RULE: only a POS/WEB/CARD narration proves a card payment. Any other plain debit is typed 'card' as a fallback, so it
   // is marked unproven (a person's name can be the whole narration). SAFE DIRECTION: unproven keeps a person-shaped key per user.
-  const cardUnproven = type === 'card' && !card;
+  // The prefix must be a WHOLE word: the match above has no word boundary (it reads 'POSI ADEYEMI' as 'POS' + 'I ADEYEMI', and that
+  // description is left as it always was), so the proof is checked again here. All five prefixes in the match start with POS, WEB or CARD.
+  const cardUnproven = type === 'card' && !(card && /^(?:POS|WEB|CARD)\b/.test(upper));
   return { id: `mono_${id}`, date: toLocalIsoDay(new Date(t.date), COUNTRIES.NG.tz), amount, description, type, ...(cardUnproven ? { cardProven: false as const } : {}) };
 }
 

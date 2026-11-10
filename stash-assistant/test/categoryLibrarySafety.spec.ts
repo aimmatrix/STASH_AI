@@ -362,6 +362,31 @@ describe('item 4: nothing private reaches the shared library', () => {
       for (const narration of ['NIP/KUDA/ADA OBI/TRANSFER 2', 'MOB TRF TO ADA OBI', 'ATM WITHDRAWAL LEKKI']) expect(mapMonoTxn(mono('d', narration)).cardProven, narration).toBeUndefined();
     });
 
+    it('the card prefix must be a whole word: POSI, WEBB and CARDOSO are plain debits, not proven card (descriptions unchanged)', () => {
+      for (const [narration, description] of [['POSI ADEYEMI', 'I ADEYEMI'], ['WEBB JOHNSON', 'B JOHNSON'], ['CARDOSO MIKE', 'OSO MIKE']]) {
+        const t = mapMonoTxn(mono('w', narration));
+        expect(t, narration).toMatchObject({ type: 'card', cardProven: false });
+        expect(t.description, narration).toBe(description); // as on a672d37e
+      }
+      for (const narration of ['POS PURCHASE SHOPRITE LEKKI', 'POS/SHOPRITE LEKKI', 'WEB-JUMIA', 'CARD PAYMENT CHICKEN REPUBLIC', 'WEB PURCHASE JUMIA', 'pos purchase shoprite lekki']) {
+        const t = mapMonoTxn(mono('w', narration));
+        expect(t.type, narration).toBe('card');
+        expect(t.cardProven, narration).toBeUndefined();
+      }
+    });
+
+    it('a person whose name starts with POS, WEB or CARD is not shared from a plain Mono debit', async () => {
+      const { file } = tempFile();
+      const library = createCategoryLibrary({ file });
+      const t = mapMonoTxn(mono('p', 'POSI ADEYEMI'));
+      expect(normaliseKey(t)).toBe('I ADEYEMI');
+      const r = await run(library, [t], { country: 'NG', llm: llmReturning([merchantLabel('I ADEYEMI', 'Shopping', 0.9)]) });
+      expect(r.txns[0].category).toBe('Shopping'); // this user's own payment: applied, not kept
+      expect(shared(library, 'I ADEYEMI', 'NG')).toBeUndefined();
+      expect(library.size()).toBe(0);
+      expect(existsSync(file) ? readFileSync(file, 'utf8') : '').not.toContain('ADEYEMI');
+    });
+
     it('the TrueLayer adapter marks a debit as proven card only for a PURCHASE or a card account', () => {
       expect(mapTrueLayerTxn(tl({ transaction_category: 'PURCHASE' }))).toMatchObject({ type: 'card' });
       expect(mapTrueLayerTxn(tl({ transaction_category: 'PURCHASE' })).cardProven).toBeUndefined();
