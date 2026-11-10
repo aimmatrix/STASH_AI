@@ -476,7 +476,11 @@ export interface UserState {
   bank?: BankSync;
 }
 
-export interface StoreMeta { clockIso?: IsoTime }
+export interface StoreMeta {
+  clockIso?: IsoTime;
+  /** Webhook / provider message ids already handled ("twilio:SM..."), with the wall-clock ms they were first seen (server/replayGuard.ts). */
+  seenWebhookIds?: Record<string, number>;
+}
 
 export type StoreEvent =
   | { type: 'message'; userId: string; message: OutboundMessage }

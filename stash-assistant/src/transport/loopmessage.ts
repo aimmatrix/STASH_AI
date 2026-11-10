@@ -12,7 +12,9 @@
 //  - The sandbox (free, 5 contacts) only lets Stash reply within 24 hours of the
 //    person's last message. A paid sender has no such window.
 //  - Webhooks: POST JSON, must get a 200 within 15 seconds or LoopMessage
-//    retries (up to 30 times), so webhook_id is used to drop repeats.
+//    retries (up to 30 times), so webhook_id (and a text's message_id) is used to drop repeats.
+//  - Webhook authentication: the Authorization header equal to the value set in the dashboard.
+//    UNVERIFIED: this scheme is assumed, not confirmed against LoopMessage's current docs.
 import { timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
 import type { SendResult } from './twilio';
@@ -100,7 +102,7 @@ export function verifyLoopWebhook(secret: string | undefined, header: unknown): 
 }
 
 export type LoopEvent =
-  | { type: 'inbound'; webhookId?: string; phone: string; text: string }
+  | { type: 'inbound'; webhookId?: string; messageId?: string; phone: string; text: string }
   | { type: 'failed'; webhookId?: string; messageId: string; errorCode?: number }
   | { type: 'ignore'; webhookId?: string; reason: string };
 
@@ -127,10 +129,11 @@ export function parseLoopWebhook(body: unknown): LoopEvent {
   const speech = b.speech && typeof b.speech === 'object' ? (b.speech as Record<string, unknown>).text : undefined;
   const text = typeof b.text === 'string' && b.text.trim() ? b.text : typeof speech === 'string' ? speech : '';
   if (!text.trim()) return { type: 'ignore', webhookId, reason: 'nothing to read' };
-  return { type: 'inbound', webhookId, phone, text };
+  const messageId = typeof b.message_id === 'string' && b.message_id ? b.message_id : undefined;
+  return { type: 'inbound', webhookId, ...(messageId ? { messageId } : {}), phone, text };
 }
 
-/** Remembers the last few webhook ids so LoopMessage's retries are handled once. */
+/** In-memory dedupe, kept for its tests. The server uses the persisted server/replayGuard.ts instead. */
 export function createSeenIds(max = 1000) {
   const seen = new Set<string>();
   return {

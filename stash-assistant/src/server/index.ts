@@ -23,9 +23,17 @@ import { findByPayToken } from '../brain/linking';
 import { markPaid } from '../brain/trial';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
 import { registerLinkRoutes } from './linkRoutes';
+import { adminSecretProblem, simulatorOn } from './adminAuth';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = process.env as Record<string, string | undefined>;
+
+// SIMULATOR=1 turns on the control panel and the admin routes, which need ADMIN_SECRET. Refuse to start half-set.
+const adminProblem = simulatorOn(env) ? adminSecretProblem(env) : null;
+if (adminProblem) {
+  console.error(adminProblem);
+  process.exit(1);
+}
 
 const store = createStore({
   file: join(ROOT, 'data', 'state.json'),
@@ -125,4 +133,7 @@ if (ticker) {
 } else {
   console.log('Clock: virtual (moves only from the control panel)');
 }
+console.log(simulatorOn(env)
+  ? 'Simulator and control panel: ON, behind ADMIN_SECRET (open / and enter the secret)'
+  : 'Simulator and control panel: off (SIMULATOR is not 1); webhooks, /waitlist and the link pages only');
 console.log(`Bank linking: UK ${providers.truelayer.configured ? 'TrueLayer ready' : 'not set up'}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}; category library: ${library.size()} entries`);

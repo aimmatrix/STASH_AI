@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createClock } from '../src/clock';
 import { buildServer, type AppHandlers } from '../src/server/routes';
 import { createStore, newUserState } from '../src/store/store';
+import { ADMIN_ENV, asAdmin } from './support/admin';
 import { createSender, hasHeld, imessageStatus } from '../src/transport';
 import {
   createPacer, createSeenIds, imessageAllowList, imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
@@ -228,7 +229,7 @@ async function server(o: { env?: Record<string, string | undefined> } = {}) {
     setWhatsApp: () => {},
     setIMessage: (userId, on) => { toggles.push([userId, on]); },
   };
-  const app = await buildServer({ store, clock, handlers, env: o.env ?? env, webDir });
+  const app = asAdmin(await buildServer({ store, clock, handlers, env: { ...ADMIN_ENV, ...(o.env ?? env) }, webDir }));
   return { app, store, inbound, toggles };
 }
 

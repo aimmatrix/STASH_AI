@@ -10,6 +10,7 @@ import { createProviders } from '../src/bank';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
 import type { Deps } from '../src/types';
+import { ADMIN_ENV, asAdmin } from './support/admin';
 
 const BASE = 'https://stash.test';
 
@@ -18,10 +19,10 @@ async function boot(env: Record<string, string | undefined> = {}, f?: typeof fet
   const clock = createClock('2026-11-09T09:00:00Z');
   const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), library: createCategoryLibrary(), baseUrl: BASE };
   const pending: Promise<void>[] = [];
-  const app: FastifyInstance = fastify();
+  const app: FastifyInstance = asAdmin(fastify());
   await app.register(formbody);
   registerLinkRoutes(app, {
-    deps, providers: createProviders(env, f ?? (globalThis.fetch as typeof fetch), () => clock.now()), env, baseUrl: BASE,
+    deps, providers: createProviders(env, f ?? (globalThis.fetch as typeof fetch), () => clock.now()), env: { ...ADMIN_ENV, ...env }, baseUrl: BASE,
     onBackground: (p) => { pending.push(p); }, stripeFetch,
   });
   return { store, deps, app, pending };

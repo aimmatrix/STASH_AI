@@ -19,6 +19,7 @@ import { SCENARIOS } from '../src/types';
 import type { Deps, ThreadItem } from '../src/types';
 import { checkMessage } from '../src/copy/format';
 import { PERSONA_LIST } from '../src/fixtures/personas';
+import { ADMIN_ENV, asAdmin } from './support/admin';
 import { checkWeek, renderTranscript, runWeek, type WeekRun } from '../scripts/demo';
 import type { OutboundMessage } from '../src/types';
 
@@ -159,7 +160,7 @@ describe('through the HTTP API (the handlers server/index.ts wires up)', () => {
       setWhatsApp: () => {},
       setIMessage: () => {},
     };
-    const app = await buildServer({ store, clock, handlers, env: {}, webDir });
+    const app = asAdmin(await buildServer({ store, clock, handlers, env: ADMIN_ENV, webDir }));
     const onboard = async (personaId = 'sam') => {
       const res = await app.inject({
         method: 'POST', url: '/api/onboard',

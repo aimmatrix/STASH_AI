@@ -29,6 +29,10 @@ Real WhatsApp needs a **paid (upgraded) Twilio account**: trial accounts refuse
 free-form WhatsApp messages (error 21654). Everything else runs locally.
 
 `cd stash-assistant && npm install && npm run dev` → open http://localhost:4400.
+The simulator and control panel are off unless `.env` has `SIMULATOR=1` **and** an
+`ADMIN_SECRET` (16+ characters, e.g. `openssl rand -hex 24`); the server will not start
+with one but not the other. Open the page and enter the secret once. Without
+`SIMULATOR=1` only the webhooks, `/waitlist` and the link pages are served.
 For real WhatsApp: `npm run tunnel`, paste the printed URL + `/webhooks/twilio`
 into the sandbox's "When a message comes in" field. Full walkthrough in REPORT.md.
 

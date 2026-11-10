@@ -8,6 +8,7 @@ import { buildServer, mergeThread, type AppHandlers } from '../src/server/routes
 import { createStore, newUserState } from '../src/store/store';
 import { recordInbound, recordOutbound } from '../src/transport/outbox';
 import { computeSignature } from '../src/transport/twilio';
+import { ADMIN_ENV, asAdmin } from './support/admin';
 import { SCENARIOS, type Clock, type Store, type UserView } from '../src/types';
 
 const ALLOWED = '+447700900123';
@@ -19,6 +20,7 @@ const env = {
   TWILIO_WHATSAPP_FROM: 'whatsapp:+14155238886',
   ALLOWED_WHATSAPP_NUMBERS: ALLOWED,
   PUBLIC_BASE_URL: `${BASE}/`,
+  ...ADMIN_ENV,
 };
 
 const webDir = mkdtempSync(join(tmpdir(), 'stash-web-'));
@@ -70,7 +72,7 @@ async function boot(extra: { webhookWaitMs?: number; env?: Record<string, string
     setWhatsApp: (userId, on) => { rec('setWhatsApp', userId, on); },
     setIMessage: (userId, on) => { rec('setIMessage', userId, on); },
   };
-  app = await buildServer({ store, clock, handlers, env: extra.env ?? env, webDir, llm: true, webhookWaitMs: extra.webhookWaitMs });
+  app = asAdmin(await buildServer({ store, clock, handlers, env: extra.env ?? env, webDir, llm: true, webhookWaitMs: extra.webhookWaitMs }));
 }
 
 beforeEach(async () => { await boot(); });
@@ -96,7 +98,7 @@ describe('pages and assets', () => {
   });
   it('answers a missing page with a plain JSON 404', async () => {
     const missing = createStore();
-    const bare = await buildServer({ store: missing, clock, handlers: {} as AppHandlers, env: {}, webDir: join(webDir, 'does-not-exist') });
+    const bare = asAdmin(await buildServer({ store: missing, clock, handlers: {} as AppHandlers, env: ADMIN_ENV, webDir: join(webDir, 'does-not-exist') }));
     const r = await bare.inject({ method: 'GET', url: '/' });
     expect(r.statusCode).toBe(404);
     expect(r.json()).toEqual({ error: 'That page does not exist.' });

@@ -15,6 +15,7 @@ import { completeRelink } from '../bank/sync';
 import { markPaid } from '../brain/trial';
 import { channelOf } from '../transport';
 import { stripeConfig, StripeError, type Fetch } from './stripe';
+import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 
 export interface LinkRoutesOptions {
   deps: Deps;
@@ -22,6 +23,8 @@ export interface LinkRoutesOptions {
   env: Record<string, string | undefined>;
   baseUrl: string;
   stripeFetch?: Fetch;
+  /** Wall-clock ms for the admin-failure limit (tests pass a fake). Default Date.now. */
+  now?: () => number;
   log?: (line: string) => void;
   /** Tests await the background work (categorising + digest) instead of racing it. */
   onBackground?: (p: Promise<void>) => void;
@@ -49,6 +52,14 @@ const appName = (state: UserState) => (channelOf(state) === 'imessage' ? 'iMessa
 export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): void {
   const { deps, providers, env } = o;
   const log = o.log ?? (() => {});
+  // "Pretend I paid" exists only with SIMULATOR=1 (and ALLOW_TEST_PAY not 0), and then needs the admin secret.
+  // With the simulator off the route is not registered at all (404), and the button is not drawn.
+  const simulator = simulatorOn(env);
+  if (simulator) {
+    const problem = adminSecretProblem(env);
+    if (problem) throw new Error(problem);
+  }
+  const admin = simulator && env.ALLOW_TEST_PAY !== '0' ? createAdminAuth(env, { now: o.now ?? Date.now }) : null;
   const background = (p: Promise<void>) => {
     const safe = p.catch((err) => log(`link background failed (${err instanceof Error ? err.name : 'error'})`));
     o.onBackground?.(safe);
@@ -181,7 +192,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
 
     if (!cfg) {
-      const testPay = env.ALLOW_TEST_PAY !== '0';
+      const testPay = admin !== null;
       return page(reply, 503, 'Payments', `<h1>Keep Stash for £4.99 a month</h1><p>Payments aren't switched on in this test build.</p>${
         testPay ? `<form method="post" action="/pay/${esc(req.params.token)}/test"><button class="btn">Pretend I paid (test only)</button></form>` : ''}`);
     }
@@ -197,13 +208,16 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
   });
 
-  app.post<{ Params: { token: string } }>('/pay/:token/test', async (req, reply) => {
-    if (stripeConfig(env) || env.ALLOW_TEST_PAY === '0') return page(reply, 404, 'Not found', '<h1>Not available</h1>');
-    const state = findByPayToken(deps, req.params.token);
-    if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1>");
-    await markPaid(deps, state);
-    return page(reply, 200, 'All set', `<h1>✅ Marked as paid (test)</h1><p>Head back to ${appName(state)}.</p>`);
-  });
+  // Not behind Stripe (a real key turns it off) and not on a live server: see the comment where `admin` is made.
+  if (admin) {
+    app.post<{ Params: { token: string } }>('/pay/:token/test', { onRequest: admin.guard }, async (req, reply) => {
+      if (stripeConfig(env)) return page(reply, 404, 'Not found', '<h1>Not available</h1>');
+      const state = findByPayToken(deps, req.params.token);
+      if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1>");
+      await markPaid(deps, state);
+      return page(reply, 200, 'All set', `<h1>✅ Marked as paid (test)</h1><p>Head back to ${appName(state)}.</p>`);
+    });
+  }
 }
 
 interface SubSession { id: string; url?: string | null; status?: string | null; metadata?: Record<string, string> | null }
