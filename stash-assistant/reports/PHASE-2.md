@@ -1,4 +1,44 @@
-# Phase 2 report: live bank data (STOPPED again, 10 Nov run 2: tasks 2.2 and 2.3 parked)
+# Phase 2 report: live bank data (tasks 2.1 to 2.3 done; 2.4 and 2.5 not started)
+
+## Run 3 (10 Nov 2026, owner-approved targeted round): tasks 2.2 and 2.3 now PASS
+
+The owner approved one targeted Opus fix per parked task and a fresh review. Both fresh reviews returned CHANGES with small findings in the unsafe direction, so the owner's review session allowed one follow-up to the same fixers and a confirmation by the same reviewers. Bar for that last review: only an error in the unsafe direction blocks (spending silently not counted, uncertain money counted as income); a case that costs one extra question is an accepted limit.
+
+Branch tip f321d548. Gates on it (keys unset, each alone, no pipe): typecheck exit 0; vitest exit 0, 56 files, 2,424 passed, 1 skipped; e2e exit 0, four personas 0 problems, guard.log 4 rejected; `out/` byte-identical to before. No dependency changes; nothing outside `stash-assistant/`.
+
+| Commit | What | Verdict |
+|---|---|---|
+| 7eca96b8 | 2.2: a bare-wording transfer's answer applies only to the same amount; a named bank's month/date dropped from the key, account number kept; card-company LOAN/MORTGAGE/INSURANCE counts at once; a lender payment never pairs with a card credit | CHANGES (2 findings) |
+| a1508e11 | 2.2 follow-up: month words dropped only AFTER the bank's name ("TO APRIL CHASE" keeps its key); BANKING/OUTGOING/OUT/CHANNEL and hyphenated bank wording carry the amount | **PASS** |
+| 7ff1f034 | 2.3: a money firm holds a credit only when it is the payer; SALARY with a company marker beats EXPENSES | CHANGES (2 findings) |
+| 72ad6a2a | 2.3 follow-up: fail-safe `firmHolds`: a firm word is released only for a name with a company marker and a word that is not the firm's own | CHANGES (1 finding, one-line fix proven by the reviewer on a scratch copy, full suite green) |
+| f321d548 | 2.3: that one-line fix (a marker counts only after an employer's own word) plus its 11 held rows as a test, applied by the owner's review session. The test fails without the line. **Not separately re-reviewed**: the reviewer authored and proved the change. | PASS on the reviewer's proof |
+
+All four 2.2 defects and both 2.3 defects listed under "Run 2" below are fixed.
+
+### Accepted limits (from the final reviews; none loses money silently except where marked)
+Task 2.2:
+1. A month word after a bank's name is read as a month: "TO CHASE APRIL" shares "TO CHASE"'s answer.
+2. The same bare bank wording at the same amount shares one answer, even for a different person. *(Unsafe direction, rare; the agreed rule.)*
+3. The generic bank-word list cannot be complete; unlisted bank-only wording falls back to a key without the amount.
+4. An 8- or 6-digit dated reference after a bank's name ("NATIONWIDE 20260703") reads as an account number: asked every month.
+5. Mono (do in 2.4): Nigerian banks are not in the institutions list and 10-digit NUBAN numbers are dropped from the key, so "TRANSFER TO GTBANK 0123456789" and "… 9876543210" share one answer *(unsafe direction)*; "MOBILE TRANSFER TO 0123456789 SEPT/OCT" is asked monthly; naira shows with a £ sign.
+6. "INTERNET BANKING …", "INTERNET TRANSFER …", "FPS", "ONLINE TXFR", "MOBILE PYMT" count as spending without a question (over-counts).
+7. The question shows £150.50 as "£151"; the answer is kept for £150.50.
+8. Answers stored under the old keys are asked once more (counted meanwhile).
+9. Closest-first card pairing can leave one fully credited payment counted when credits land 8+ days after weekly payments.
+
+Task 2.3:
+1. Unusual employers held with one question (8f70eb35 counted them): "NUTMEG TREE NURSERY" (no company marker), "WISE INVESTMENTS LTD", "WISE SERVICES LTD", "VANGUARD MANAGEMENT LTD", "KRAKEN EXCHANGE LTD", "NUTMEG PAYMENTS LTD", "REVOLUT LTD REF ACME LTD", Mono "NIP/ACME NIG LTD/WISE".
+2. Counted with no question *(unsafe direction, rare)*: "THE VANGUARD GROUP INC", "JOHN SMITH WISE LTD", "HARGREAVES LANSDOWN FUND MANAGERS LTD", "PAYPAL *ACME LTD", a company paying through a firm ("J SMITH LTD SENT FROM REVOLUT"), "WISE PAYMENTS LIMITED REF SALARY ACME LTD".
+3. "ACME LTD PAYROLL EXPENSES" counts (SALARY/PAYROLL beats EXPENSES).
+4. Bank and card-brand employers with no SALARY wording wait for an answer; Scotland and Northern Ireland bank holidays are not in the calendar; a yearly bill seen once stays ignored.
+
+Tasks 2.4 and 2.5 and Phases 3 to 7 are not started. Next: `docs/stash-assistant/BUILD-LOOP-RESUME-2.md` (in STASH_AI-main).
+
+---
+
+# Earlier: run 2 (stopped with 2.2 and 2.3 parked)
 
 ## Run 2 (10 Nov 2026, docs/stash-assistant/BUILD-LOOP-RESUME.md)
 

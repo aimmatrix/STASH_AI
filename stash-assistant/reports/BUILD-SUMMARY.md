@@ -1,20 +1,20 @@
-# Build summary (as of 10 Nov 2026, run 2 stopped)
+# Build summary (as of 10 Nov 2026, after run 3)
 
-Branch `feat/stash-assistant-product` (local only, not pushed), tip after this file is committed. Gates at 30b48bce: typecheck 0; vitest 0, 2,355 passed, 1 skipped; e2e 0, 0 problems.
+Branch `feat/stash-assistant-product` (local only, not pushed), tip after this file is committed. Gates at f321d548: typecheck 0; vitest 0, 2,424 passed, 1 skipped; e2e 0, 0 problems.
 
 | Phase | State | Commit | Tests passed | Rework |
 |---|---|---|---|---|
 | 0 one codebase | done | c697246a | 1,771 | 2 rounds (memory merge) |
 | 1 real time | done | 7c401a86 | 1,942 | up to 2 rounds per task |
 | 2.1 bank sync | done | 80232a0e | 2,045 | 2 rounds + fixer + 2nd reviewer + 1 extra |
-| 2.2 bank feed mapping | **parked** | 3d917e37 / 8f70eb35 | 2,242 | 2 rounds + fixer + 2nd reviewer (+1 extra in run 1), then fixer + 2nd reviewer in run 2 |
-| 2.3 income edge cases | **parked** | 9b2fd448 / 30b48bce | 2,355 | 2 rounds + fixer + 2nd reviewer |
+| 2.2 bank feed mapping | done | a1508e11 | 2,423 | 2 rounds + fixer + 2nd reviewer (+1 extra) in run 1; fixer + 2nd reviewer in run 2; targeted fix + follow-up in run 3 |
+| 2.3 income edge cases | done | f321d548 | 2,424 | 2 rounds + fixer + 2nd reviewer in run 2; targeted fix + follow-up + reviewer's one-line fix in run 3 |
 | 2.4 naira and currency | not started | | | |
 | 2.5 category library | not started | | | |
 | 3–7 | not started | | | |
 
 ## Failed, parked
-Defects and suggested fixes: `reports/PHASE-2.md`, "Run 2", and the PARKED commit messages (8f70eb35, 30b48bce). The most serious is 2.2 open defect 1: an "own account" answer on one plain "FASTER PAYMENT …" transfer stops other payees' transfers being counted or asked about.
+None. Accepted limits for 2.2 and 2.3: `reports/PHASE-2.md`, "Run 3".
 
 ## Open owner questions
 - Run 2: `reports/PHASE-2.md`, "New owner questions (run 2)", 1–6.
