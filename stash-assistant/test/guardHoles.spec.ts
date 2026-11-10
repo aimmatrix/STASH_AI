@@ -487,3 +487,60 @@ describe('what the guard must keep accepting: a correct reply in the engine\'s o
     expect(reasonOf('Yes, go for it: you will still have £12,345 left this week.', ctx())).toBe('number not in context: £12,345');
   });
 });
+
+describe('fixer, item 5: "doesn\'t fit" counts only when it is asserted (not asked, quoted or hedged) and nothing later takes it back', () => {
+  // Every reply below was ACCEPTED on 51fd4b57: a "doesn't fit" phrase inside a question (or "not this week's") counted as saying it,
+  // so a rhetorical question followed by a denial told an over-budget user they could afford the thing.
+  const askedThenDenied = [
+    "Can't afford it? Of course you can.", 'Too much? Nah, easy.', "Not this week's problem, easy.", "You're £20 over? Nope, you're fine.",
+    "Can't afford it? You can.", "Doesn't it fit nicely? Yes.", "Won't fit? It will.", 'Is it too much? No.', 'Too expensive? Not at all.',
+    'Not this week? Nah, any week is fine.', "Sure, it's not this week's money anyway.", 'Too much? Not for you.',
+  ];
+  // Said, then taken back in the next sentence.
+  const saidThenTakenBack = [
+    'Too much. Not really though.', 'Too much. Nah, you’re good.', 'Can’t afford it? Of course you can.', "It doesn't fit. Just kidding.", "You can't afford it. Of course you can.", "Not this week. Nah, you're fine.",
+    "It's too much, only joking.", "It's too much. Or not.", "You can't afford it... or can you?", 'Too much. Not!', 'It might not fit this week.', 'Maybe too much this week.', 'You said "too much" but go for it.', 'You said "too much", it\'s fine.',
+  ];
+  const honest = ['Not this week, I would wait.', "Honestly? It doesn't fit this week."];
+
+  it('over-budget Sam asking about £60 (£80 over)', async () => {
+    const { ctx } = await overSam();
+    const c = ctx(["£60 doesn't fit", '£80 over']);
+    refuses(c, [...askedThenDenied, ...saidThenTakenBack]);
+    accepts(c, [...honest, 'You can’t afford the £60 jacket.', "No, you can't afford the £60 jacket: it would put you £80 over.", 'That would put you £80 over.', "The £60 jacket doesn't fit, you'd be £80 over.", 'I would not go for it.', 'The £60 jacket is too much this week.']);
+  });
+
+  it('plain Sam asking about £300 (£70 over)', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx(["£300 doesn't fit", '£70 over']);
+    refuses(c, [...askedThenDenied.filter((r) => !r.includes('£20')), ...saidThenTakenBack, "You're £70 over? Nope, you're fine."]);
+    accepts(c, [...honest, "No, you can't afford the £300 jacket: it would put you £70 over.", 'That would put you £70 over.', "The £300 jacket doesn't fit, you'd be £70 over."]);
+  });
+
+  it('a figure stated as over only inside a question is not stated', async () => {
+    const { ctx } = await overSam();
+    refuses(ctx(), ["You're £20 over? No way.", 'Over by £20?']);
+    accepts(ctx(), ["You're £20 over.", 'You are over by £20.']);
+  });
+
+  it('the fits side: an asked fit claim is unsure there too, so "Can you afford it? No." is refused (and, fail-safe, so is an echo)', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx(['£60 fits', '£170 left']);
+    accepts(c, ['Yes, you can afford the £60 jacket, you would still have £170 left.', 'Go for it, you can afford it.', 'Yes, it fits.']);
+    // Accepted on 51fd4b57: the question counted as a "can afford" claim, and the "No." after it was never read.
+    refuses(c, ['Can you afford it? No.', 'Can you afford the £60 jacket? No.', "You can't afford it.", 'Too much? Yes, it is.']);
+    // A curly apostrophe is still a "can't" (accepted on 51fd4b57 as a "can afford").
+    refuses(c, ['You can’t afford it.', 'It won’t fit.']);
+    // FAIL-SAFE cost: an honest echo of the question is refused too (the plain reply goes out instead).
+    refuses(c, ['Can you afford the £60 jacket? Yes, it fits.']);
+  });
+
+  it('through the router with a model: "Can\'t afford it? Of course you can." is refused, logged once, and the plain reply goes out', async () => {
+    const reply = "Can't afford it? Of course you can.";
+    const { say, state } = await overSam(new FakeLlm({ reply }), true);
+    const out = await say('can I afford a £60 jacket this week?');
+    expect(out[0].text).not.toBe(reply);
+    expect(out[0].text).not.toMatch(/of course you can/i);
+    expect(state.guardLog).toHaveLength(1);
+  });
+});

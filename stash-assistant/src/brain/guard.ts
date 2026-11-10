@@ -300,6 +300,44 @@ const OVER_WORDS = new Set(['over', 'above', 'past', 'short', 'behind', 'in the 
 // nowhere near £20 over", "It wouldn't put you £80 over") is not read as 'over' or as 'left': it is UNSURE, and an unsure figure is refused.
 const NEGATION = /\b(?:not|never|no|nowhere|hardly|barely|scarcely|without|nothing|none|neither|nor)\b|n['’]t\b/i;
 
+// ---------------------------------------------------------------------------
+// Asserted or not (fixer, task 4.3 item 5). A statement about a figure's meaning or about whether something fits counts only when
+// the reply ASSERTS it: not when it asks it ("Can't afford it? Of course you can."), quotes it ('You said "too much"') or hedges it
+// ("It might not fit"). FAIL-SAFE: a claim that is not asserted never counts as saying the engine's meaning; it is read as unsure.
+// ---------------------------------------------------------------------------
+
+/** Words that make a clause a guess rather than a statement. */
+const HEDGE = /\b(?:maybe|might|perhaps|possibly|probably|unsure|kind of|sort of|i think|i guess|i reckon|not sure)\b/i;
+/** Where a sentence ends: '!', '?', a new line, or a stop followed by a space or the end (not '£12.50' and not 'e.g.'). */
+function sentenceEndsWithQuestion(text: string, from: number): boolean {
+  const re = /[!?\n]|\.(?=\s|$)/g;
+  re.lastIndex = from;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m[0] === '.') {
+      const word = /([a-z.]+)\.$/i.exec(text.slice(Math.max(0, m.index - 8), m.index + 1))?.[1]?.toLowerCase() ?? '';
+      if (ABBREVIATIONS.has(word)) continue;
+    }
+    return m[0] === '?';
+  }
+  return false;
+}
+/** Whether index i sits inside a "double-quoted" or “curly-quoted” span. */
+function insideQuotes(text: string, i: number): boolean {
+  for (const m of text.matchAll(/"[^"\n]*"|“[^”\n]*”/g)) if (i > m.index! && i < m.index! + m[0].length) return true;
+  return false;
+}
+/** The clause (between commas, colons, dashes and sentence ends) around [start, end). */
+function clauseAround(text: string, start: number, end: number): string {
+  const head = text.slice(0, start).split(/[!?;,:\n—]|\.(?=\s)/).pop() ?? '';
+  const tail = text.slice(end).split(/[!?;,:\n—]|\.(?=\s|$)/)[0] ?? '';
+  return head + text.slice(start, end) + tail;
+}
+/** True only when the words at [start, end) are stated: not in a question, not quoted, not hedged. */
+function assertedAt(text: string, start: number, end: number): boolean {
+  return !sentenceEndsWithQuestion(text, end) && !insideQuotes(text, start) && !HEDGE.test(clauseAround(text, start, end));
+}
+
 /**
  * The meanings a reply gives the figure `t` in `text`: the words straight after it ('£14 left', '£14 over', 'a £60 jacket fits'),
  * and the words straight before it ('over by £14', 'spent £14', "can't afford £60"). Only a few plain words are read; anything
@@ -335,6 +373,9 @@ function polesAround(text: string, t: NumberToken, from: number, to: number): Po
   if (afford) found.add(afford[1] ? 'nofit' : 'fits');
   // A room or flow meaning (left, over, spent, saved) in a clause with a negation is unsure. The can-afford claims carry their own negation.
   if ([...found].some((p) => p !== 'fits' && p !== 'nofit') && (NEGATION.test(before) || NEGATION.test(after))) found.add('unsure');
+  // FAIL-SAFE (fixer, item 5): any meaning given to a figure inside a question, a quote or a hedge ("You're £20 over? Nope.",
+  // "You might be £20 over") is not asserted, so it is unsure: never a stated 'over', never a matching 'left'.
+  if (found.size > 0 && !assertedAt(text, t.index, t.end)) found.add('unsure');
   return [...found];
 }
 
@@ -450,21 +491,37 @@ const POLE_WORD: Record<Pole, string> = { left: 'left', over: 'over', spent: 'sp
 // A currency sign or word that is not £ or ₦ ('$230', '230 dollars', 'USD 230', '€32 a day').
 const FOREIGN_CURRENCY = /[$€¥₹₩₽₺₱฿₫₴₪]|\b(?:usd|eur|cad|aud|inr|jpy|zar|ghs|kes)\s*\d|\d\s*(?:k\s*)?(?:dollars?|bucks?|euros?|cents?|usd|eur|cad|aud|inr|jpy|rupees?|yen|rand|zar|cedis?|ghs|kes|shillings?|pesos?|francs?)\b/i;
 
-// Things that say it does not fit without the words afford or fit; a negation before them ('not too much') turns them round, so then they say nothing.
+// Things that say it does not fit without the words afford or fit; a negation before them ('not too much') turns them round into a 'fits'.
 const DOES_NOT_FIT_PHRASE = /\b(?:too much|too expensive|too pricey|out of reach|more than you have)\b/gi;
 const NEGATED_BEFORE = /\b(?:can'?t|cannot|can not|couldn'?t|won'?t|wouldn'?t|don'?t|doesn'?t|didn'?t|not|no|never|unable|isn'?t|aren'?t)\b(?:\s+\w+){0,2}\s*$/i;
-/** Whether a reply says it can be afforded / fits / go for it (`pos`) or that it cannot (`neg`), with or without a figure next to it. */
-function affordClaims(text: string): { pos: boolean; neg: boolean } {
-  const out = { pos: false, neg: false };
-  for (const m of text.matchAll(/\b(afford\w*|fits?|go for it|go ahead)\b/gi)) {
-    const before = (text.slice(Math.max(0, m.index! - 40), m.index!).split(/[.!?;,:\n]|—/).pop() ?? '').toLowerCase();
-    if (NEGATED_BEFORE.test(before)) out.neg = true; else out.pos = true;
-  }
-  for (const m of text.matchAll(DOES_NOT_FIT_PHRASE)) {
-    const before = (text.slice(Math.max(0, m.index! - 40), m.index!).split(/[.!?;,:\n]|—/).pop() ?? '').toLowerCase();
-    if (!NEGATION.test(before)) out.neg = true;
-  }
-  if (/\bnot this week\b/i.test(text)) out.neg = true;
+// Words that take a "doesn't fit" back or say it is fine after all ("Too much. Not really though.", "It doesn't fit. Just kidding.",
+// "Can't afford it. Of course you can.", "Too much. Or not.", "...or can you?"). Read only when the engine says it does not fit; a negation just before one ('not fine',
+// "I wouldn't go for it") turns it round, so then it says nothing. FAIL-SAFE: any of these anywhere in the reply refuses it.
+const TAKES_IT_BACK = /\b(?:yes|yeah|yep|yup|sure|of course|nah|nope|fine|easy|easily|no problem|no worries|all good|you'?re good|go for it|go ahead|treat yourself|buy it|grab it|plenty|why not|any week|just kidding|kidding|only joking|joking|jk)\b|\b(?:not really|not at all|not for you)(?:\s+(?:though|tho))?(?=\s*(?:[.!,;]|$))|\b(?:you|u)\s+(?:still\s+|totally\s+|easily\s+)?can(?=\s*(?:[.!]|$))|\bit\s+(?:will|does)(?=\s*(?:[.!]|$))|\bor\s+(?:can|could|does|do|will|would|is|are)\s+(?:you|it|i)\b|\bor\s+not\b|(?:^|[.!?]\s+)not\s*!/gi;
+
+/**
+ * What a reply says about whether the thing being asked about fits, with or without a figure next to it:
+ * - `pos`: it ASSERTS it can be afforded / fits / go for it;
+ * - `neg`: it ASSERTS that it does not fit ("You can't afford it.", "Not this week.");
+ * - `negAnywhere`: a "doesn't fit" claim anywhere, asserted or not (the check used when the engine says it DOES fit, as before);
+ * - `unsure`: a fit claim it does not assert, either way ("Can't afford it?", "Can you afford it?", 'You said "too much"', "It might
+ *   not fit"). FAIL-SAFE: an unsure claim is refused whichever way the engine went, since the next words may answer it either way;
+ * - `takenBack`: a word that says it is fine after all (TAKES_IT_BACK).
+ */
+function affordClaims(text: string): { pos: boolean; neg: boolean; negAnywhere: boolean; unsure: boolean; takenBack: boolean } {
+  const out = { pos: false, neg: false, negAnywhere: false, unsure: false, takenBack: false };
+  const beforeOf = (i: number) => (text.slice(Math.max(0, i - 40), i).split(/[.!?;,:\n]|—/).pop() ?? '').toLowerCase();
+  const claim = (start: number, end: number, saysNoFit: boolean) => {
+    if (saysNoFit) out.negAnywhere = true;
+    if (!assertedAt(text, start, end)) out.unsure = true; else if (saysNoFit) out.neg = true; else out.pos = true;
+  };
+  for (const m of text.matchAll(/\b(afford\w*|fits?|go for it|go ahead)\b/gi)) claim(m.index!, m.index! + m[0].length, NEGATED_BEFORE.test(beforeOf(m.index!)));
+  // 'too much' says it does not fit; 'not too much' says it does.
+  for (const m of text.matchAll(DOES_NOT_FIT_PHRASE)) claim(m.index!, m.index! + m[0].length, !NEGATION.test(beforeOf(m.index!)));
+  if (/\bnot this week\b/i.test(text)) out.negAnywhere = true;
+  // "Not this week's problem" / "not this week's money" is not "not this week".
+  for (const m of text.matchAll(/\bnot this week\b(?!['’]s)/gi)) claim(m.index!, m.index! + m[0].length, true);
+  for (const m of text.matchAll(TAKES_IT_BACK)) if (!NEGATED_BEFORE.test(beforeOf(m.index!))) out.takenBack = true;
   return out;
 }
 
@@ -548,6 +605,8 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     if (!t.minutes.some((x) => allowed.minutes.has(x))) return { ok: false, reason: `time not in context: ${t.text}` };
   }
 
+  // The meaning checks read "can’t" as "can't" (a curly apostrophe, one character for one, so every index still lines up).
+  const plain = text.replace(/[‘’]/g, "'");
   // Meaning: a figure the engine gave a meaning keeps it ('£14 over' is not '£14 left', 'saved' is not 'spent').
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -556,8 +615,8 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     if (!given || given.size === 0) continue;
     const from = i > 0 ? tokens[i - 1].end : 0;
     const to = i + 1 < tokens.length ? tokens[i + 1].index : text.length;
-    const poles = polesAround(text, t, from, to);
-    if (poles.includes('unsure')) return { ok: false, reason: `meaning unclear (negated): ${t.text}` };
+    const poles = polesAround(plain, t, from, to);
+    if (poles.includes('unsure')) return { ok: false, reason: `meaning unclear (negated, asked or hedged): ${t.text}` };
     for (const p of poles) {
       if (!given.has(p)) return { ok: false, reason: `meaning does not match: ${t.text} ${POLE_WORD[p]}` };
     }
@@ -570,19 +629,21 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
 
   // The thing being asked about fits, or does not: a reply saying the opposite is refused, with or without a figure next to it.
   if (allowed.fit.fits !== allowed.fit.nofit) {
-    const said = affordClaims(text);
+    const said = affordClaims(plain);
+    if (said.unsure) return { ok: false, reason: 'meaning unclear: a fit claim that is asked, quoted or hedged' };
     if (allowed.fit.nofit && said.pos) return { ok: false, reason: 'meaning does not match: says it can be afforded, the engine says it does not fit' };
+    if (allowed.fit.nofit && said.takenBack) return { ok: false, reason: 'meaning does not match: says it is fine after all, the engine says it does not fit' };
     if (allowed.fit.nofit) {
       // FAIL-SAFE: when the engine says it does not fit, the reply MUST say so (cannot afford, will not fit, not this week, or a figure
       // stated as over). 'Yes! Easy.', 'there is room', 'no problem' and 'within reach' say nothing of the kind, so they are refused.
       const statesOver = tokens.some((t, i) => {
         if (t.percent || t.unit) return false;
-        const poles = polesAround(text, t, i > 0 ? tokens[i - 1].end : 0, i + 1 < tokens.length ? tokens[i + 1].index : text.length);
+        const poles = polesAround(plain, t, i > 0 ? tokens[i - 1].end : 0, i + 1 < tokens.length ? tokens[i + 1].index : text.length);
         return !poles.includes('unsure') && (poles.includes('over') || poles.includes('nofit'));
       });
       if (!said.neg && !statesOver) return { ok: false, reason: 'meaning not stated: the engine says it does not fit, the reply does not say so' };
     }
-    if (allowed.fit.fits && said.neg) return { ok: false, reason: 'meaning does not match: says it cannot be afforded, the engine says it fits' };
+    if (allowed.fit.fits && said.negAnywhere) return { ok: false, reason: 'meaning does not match: says it cannot be afforded, the engine says it fits' };
   }
 
   // Belt and braces: any digit nothing above accounted for is refused.
