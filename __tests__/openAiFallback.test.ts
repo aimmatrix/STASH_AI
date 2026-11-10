@@ -451,3 +451,33 @@ describe('requestNeedsGemini', () => {
         expect(requestNeedsGemini(null)).toBe(false);
     });
 });
+
+describe('the ai_calls row names the model OpenAI actually ran', () => {
+    it('a scan that fails over is recorded under the vision model, not gpt-4o-mini', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        __resetGeminiBreakerForTests();
+        __setOpenAiFallbackEnvForTests(KEY_ENV());
+        const realFetch = (global as any).fetch;
+        (global as any).fetch = fakeFetch(() => ({ body: completion({ model: 'gpt-4.1-mini-2025-04-14' }) })).fn;
+        try {
+            const { gemini } = harness(httpError(402));
+            const db = fakeDb();
+            const scanRun = (model: any) => model.generateContent({
+                contents: [{ role: 'user', parts: [{ text: 'read' }, { inlineData: { mimeType: 'image/jpeg', data: 'AAAA' } }] }],
+            });
+            await generateWithModelFallback(gemini as any, 'gemini-2.5-flash', {}, scanRun as any, { serviceClient: db.serviceClient, userId: 'u1', action: 'scan_transactions' });
+            const openaiRow = db.rows.find((r) => r.provider === 'openai');
+            expect(openaiRow.model).toBe('gpt-4.1-mini');
+            expect(openaiRow.meta).toMatchObject({ model_version: 'gpt-4.1-mini-2025-04-14' });
+
+            // A text call keeps the text model.
+            __resetGeminiBreakerForTests();
+            const db2 = fakeDb();
+            await generateWithModelFallback(gemini as any, 'gemini-2.5-flash', {}, ((m: any) => m.generateContent('hi')) as any, { serviceClient: db2.serviceClient, userId: 'u1', action: 'chat' });
+            expect(db2.rows.find((r) => r.provider === 'openai').model).toBe('gpt-4o-mini');
+        } finally {
+            (global as any).fetch = realFetch;
+            __setOpenAiFallbackEnvForTests(null);
+        }
+    });
+});

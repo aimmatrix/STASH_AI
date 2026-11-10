@@ -132,7 +132,8 @@ export function geminiUsage(res: unknown): { inputTokens: number | null; outputT
 }
 
 /** What a successful call adds to its row. */
-export type AiCallOutcome = Partial<Pick<AiCallRecord, 'parseOk' | 'outputChars' | 'inputTokens' | 'outputTokens' | 'meta'>>;
+/** `model` replaces the row's model when the provider served a different one (OpenAI vision routing). */
+export type AiCallOutcome = Partial<Pick<AiCallRecord, 'model' | 'parseOk' | 'outputChars' | 'inputTokens' | 'outputTokens' | 'meta'>>;
 
 /**
  * The ai_calls fields for a successful Gemini response. parse_ok is filled

@@ -394,7 +394,13 @@ export class OpenAiGeminiClient {
                 if (timedOut) throw new TimeoutError(`openai ${model}`, opts.timeout as number);
                 throw new OpenAiRestError(`Error reading response from ${url}: ${(e as Error)?.message ?? String(e)}`, res.status);
             }
-            return { response: fromChatCompletion(json) };
+            const response = fromChatCompletion(json);
+            // The model id this request was SENT to (vision routing may differ
+            // from the one the caller asked for). Telemetry records it as
+            // ai_calls.model so cost reports price the call correctly;
+            // modelVersion keeps the dated id OpenAI served.
+            (response as { requestModel?: string }).requestModel = model;
+            return { response };
         } finally {
             if (timer) clearTimeout(timer);
             opts.signal?.removeEventListener('abort', onAbort);

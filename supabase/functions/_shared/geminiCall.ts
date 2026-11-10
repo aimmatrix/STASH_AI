@@ -250,8 +250,10 @@ export async function generateWithModelFallback(
                 } catch (e) {
                     console.warn('[geminiCall] annotate threw', { action: tel.action, e: String(e) });
                 }
+                const served = other ? (res?.response as { requestModel?: unknown } | undefined)?.requestModel : undefined;
                 return {
                     ...auto,
+                    ...(typeof served === 'string' && served ? { model: served } : {}),
                     ...(extra?.outputChars !== undefined ? { outputChars: extra.outputChars } : {}),
                     parseOk: extra?.parseOk !== undefined ? extra.parseOk : auto.parseOk,
                     meta: mergeMeta(auto.meta, extra?.meta),

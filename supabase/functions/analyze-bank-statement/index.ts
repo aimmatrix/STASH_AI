@@ -8,7 +8,7 @@ import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
 import { PDFDocument } from 'npm:pdf-lib@1.17.1';
 import { reconcileProEntitlement } from '../_shared/auth.ts';
 import { accessRequiredResponse, isCoreAccessEnforced } from '../_shared/accessGate.ts';
-import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
+import { assertUserRateLimit, dailyAiCapWindow, STATEMENT_ACTION } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import {
     classifyRecurringMerchant,
@@ -1602,6 +1602,7 @@ Deno.serve(async (req: Request) => {
             // entirely, so without this one subscriber can loop the
             // server-held provider key. Statement scans are large multi-page
             // vision calls, so the ceiling is deliberately low.
+            const statementDayWindow = dailyAiCapWindow(STATEMENT_ACTION);
             const rateLimited = await assertUserRateLimit(
                 serviceClient,
                 userId,
@@ -1610,6 +1611,8 @@ Deno.serve(async (req: Request) => {
                     { bucket: 'ai:statement:hour', limit: 60, windowSecs: 3600 },
                     // Fair-use ceiling per rolling 30 days (see gemini-proxy).
                     { bucket: 'ai:statement:month', limit: 100, windowSecs: 30 * 24 * 3600 },
+                    // Per-day ceiling (userRateLimit.ts), like gemini-proxy's.
+                    ...(statementDayWindow ? [statementDayWindow] : []),
                 ],
                 getCorsHeaders(req),
             );
