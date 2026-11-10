@@ -1094,7 +1094,7 @@ describe('account rules ride only with the data they describe', () => {
     it('a failed read is never presented as "none tracked" (review, PR #240)', () => {
         const failed = ctx({ data_incomplete: true, data_incomplete_fields: ['credit_cards', 'debts', 'spending_history'] });
         for (const rules of [atlasAccountRules(atlasContextShape(failed)), solonAccountRules(atlasContextShape(failed))]) {
-            expect(rules).toContain("NOT LOADED: this user's credit cards or debts or overdrafts could not be loaded this time");
+            expect(rules).toContain("NOT LOADED: this user's credit cards or debts could not be loaded this time");
             expect(rules).toContain('NOT TRACKED: this user has no cash accounts or debit cards in Stash');
             expect(rules).not.toMatch(/NOT TRACKED[^\n]*credit cards/);
         }
@@ -1102,9 +1102,18 @@ describe('account rules ride only with the data they describe', () => {
         // The client's whole-context fallback marks everything missing.
         const all = atlasAccountRules(atlasContextShape(ctx({ data_incomplete: true, data_incomplete_fields: ['all'] })));
         expect(all).not.toContain('NOT TRACKED');
-        expect(all).toContain("NOT LOADED: this user's credit cards, cash accounts, debit cards or debts or overdrafts");
+        expect(all).toContain("NOT LOADED: this user's credit cards, cash accounts, debit cards, debts or overdrafts");
         // A failed cash-account read leaves overdrafts unknown too.
-        expect(atlasAccountRules(atlasContextShape(ctx({ data_incomplete_fields: ['cash_accounts'] })))).toContain("NOT LOADED: this user's cash accounts or debts or overdrafts");
+        expect(atlasAccountRules(atlasContextShape(ctx({ data_incomplete_fields: ['cash_accounts'] })))).toContain("NOT LOADED: this user's cash accounts or overdrafts");
+    });
+
+    it('a loaded overdraft does not hide a failed debts read, nor a loaded debt a failed overdraft read', () => {
+        const debtsFailed = atlasAccountRules(atlasContextShape(ctx({ overdrafts: { accounts: [{ name: 'Monzo' }] }, data_incomplete_fields: ['debts'] })));
+        expect(debtsFailed).toContain('DEBTS & OVERDRAFTS AWARENESS');
+        expect(debtsFailed).toContain("NOT LOADED: this user's debts could not be loaded");
+        const overdraftsFailed = atlasAccountRules(atlasContextShape(ctx({ debts: { count: 1, debts: [{ name: 'Loan' }] }, data_incomplete_fields: ['cash_accounts'] })));
+        expect(overdraftsFailed).toContain('DEBTS & OVERDRAFTS AWARENESS');
+        expect(overdraftsFailed).toContain("NOT LOADED: this user's cash accounts or overdrafts could not be loaded");
     });
 
     it('a context that is not JSON keeps every rule', () => {

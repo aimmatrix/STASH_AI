@@ -683,7 +683,9 @@ export interface AtlasContextShape {
         cards: boolean;
         cashAccounts: boolean;
         debitCards: boolean;
-        debtsOrOverdrafts: boolean;
+        debts: boolean;
+        /** Overdrafts are read from the cash accounts. */
+        overdrafts: boolean;
         spendingHistory: boolean;
     };
 }
@@ -725,8 +727,8 @@ export function atlasContextShape(contextJSON: string): AtlasContextShape | null
             cards: failedRead('credit_cards'),
             cashAccounts: failedRead('cash_accounts'),
             debitCards: failedRead('debit_cards'),
-            // Overdrafts are read from the cash accounts.
-            debtsOrOverdrafts: failedRead('debts', 'cash_accounts'),
+            debts: failedRead('debts'),
+            overdrafts: failedRead('cash_accounts'),
             spendingHistory: failedRead('spending_history'),
         },
     };
@@ -734,16 +736,23 @@ export function atlasContextShape(contextJSON: string): AtlasContextShape | null
 
 /** The account kinds with no data: confirmed empty (none) vs not loaded this time (failed). */
 function emptyKinds(shape: AtlasContextShape): { none: string[]; failed: string[] } {
-    const kinds: [boolean, boolean, string][] = [
-        [shape.cards, shape.failed.cards, 'credit cards'],
-        [shape.cashAccounts, shape.failed.cashAccounts, 'cash accounts'],
-        [shape.debitCards, shape.failed.debitCards, 'debit cards'],
-        [shape.debtsOrOverdrafts, shape.failed.debtsOrOverdrafts, 'debts or overdrafts'],
-    ];
-    return {
-        none: kinds.filter(([has, failed]) => !has && !failed).map(([, , n]) => n),
-        failed: kinds.filter(([has, failed]) => !has && failed).map(([, , n]) => n),
-    };
+    const f = shape.failed;
+    const none = [
+        !shape.cards && !f.cards ? 'credit cards' : '',
+        !shape.cashAccounts && !f.cashAccounts ? 'cash accounts' : '',
+        !shape.debitCards && !f.debitCards ? 'debit cards' : '',
+        !shape.debtsOrOverdrafts && !f.debts && !f.overdrafts ? 'debts or overdrafts' : '',
+    ].filter(Boolean);
+    // Every failed source is named, even when another source of the same kind
+    // loaded (a loaded overdraft must not hide a failed debts read).
+    const failed = [
+        f.cards ? 'credit cards' : '',
+        f.cashAccounts ? 'cash accounts' : '',
+        f.debitCards ? 'debit cards' : '',
+        f.debts ? 'debts' : '',
+        f.overdrafts ? 'overdrafts' : '',
+    ].filter(Boolean);
+    return { none, failed };
 }
 
 function notLoadedLine(failed: string[]): string {
