@@ -713,7 +713,7 @@ describe('the shortfall question: bills and goals come to more than the money St
       const s = await signUpSam();
       const out = s.state().outbox;
       expect(out.map((m) => m.kind)).toEqual(['welcome', 'question']);
-      expect(out[0].text).toContain("Your bills come to more than I can see coming in, so I've set your week at *£0* for now.");
+      expect(out[0].text).toContain("your bills come to more than I can see coming in, so I've set your week at *£0* for now.");
       expect(out[1].text).toBe(copy.shortfallQuestion());
       expect(out[1].text).toBe("Your bills come to more than I can see coming in. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now");
       expect(s.state().flow).toMatchObject({ type: 'shortfall' });

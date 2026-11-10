@@ -44,8 +44,7 @@ const say = (deps: Deps, userId: string, text: string) => handleInbound(deps, { 
  *   - a list item (a bullet, or a numbered option like "1 Yes"), or
  *   - a label: a line ending in a colon, which only introduces what follows (a link, a list, the question).
  * Every other line is split into sentences at . ! ? followed by a space or the end ("£10.99" and "ASOS.COM" do not split).
- * The `welcome` message is the figure card (income, bills, where the money goes): the card is exempt, its own limit is 1,000 characters
- * (copy/format.ts LIMITS) and what to do about it is an owner question in the report.
+ * Nothing is exempt: the welcome is two sentences too (task 6.3 rework).
  */
 function sentences(text: string): number {
   let n = 0;
@@ -91,7 +90,6 @@ function expectShort(path: string, turns: Turn[]) {
     expect(t.sent.length, `${path} / ${t.label}: ${t.sent.length} messages in a row`).toBeLessThanOrEqual(2);
     for (const m of t.sent) {
       expect(checkMessage(m.text, m.kind), `${path} / ${t.label} / ${m.kind}`).toEqual([]);
-      if (m.kind === 'welcome') continue;
       expect(sentences(m.text), `${path} / ${t.label} / ${m.kind}: ${m.text}`).toBeLessThanOrEqual(2);
     }
   }
@@ -123,6 +121,84 @@ describe('the demo-bank path: two messages at most, two short sentences at most'
     expect(turns.map((t) => t.sent.map((m) => m.kind))).toEqual([
       ['welcome', 'question'], ['answer_ack', 'question'], ['answer_ack', 'question'], ['answer_ack'],
     ]);
+  });
+});
+
+describe('the welcome is two sentences, and its figures are the engine\'s', () => {
+  for (const id of ['sam', 'priya', 'jay', 'alex']) {
+    it(`${id}: the welcome gives the week and the day from the plan, and what is not counted yet`, async () => {
+      // Read straight after sign-up: an answer later moves the plan.
+      const w = setup();
+      const { userId } = await onboardUser(w.deps, { name: 'Sam', phone: PHONE, personaId: id, consent: true });
+      const state = w.store.require(userId);
+      const welcome = state.outbox[0].text;
+      const plan = state.plan!;
+      expect(sentences(welcome)).toBeLessThanOrEqual(2);
+      expect(welcome.split('\n')).toHaveLength(2);
+      expect(welcome).toContain(`*${format.money(plan.budget)} to spend this week*`);
+      expect(welcome).toContain(`about ${format.money(refresh(state, new Date(START)).day.allowanceToday)} a day`);
+      for (const gone of ['Money in', 'taken care of', 'Where it usually goes']) expect(welcome).not.toContain(gone);
+      if (plan.notCounted.length === 1) {
+        expect(welcome).toContain(`I haven't counted the ${format.money(plan.notCounted[0].amount)} from `);
+      }
+    });
+  }
+
+  it('Sam and Jay still hear about the money that is not counted yet, and where the detail went', async () => {
+    for (const id of ['sam', 'jay']) {
+      const { turns } = await demoBankTurns(id);
+      expect(turns[0].sent[0].text).toMatch(/I haven't counted the £\d+ from .* yet, question below\./);
+    }
+    expect(copy.help()).toContain('how did you work that out');
+    expect(copy.help()).toContain('every Sunday');
+  });
+});
+
+describe('a goal named while linking, and then the budget', () => {
+  async function probe(...replies: string[]) {
+    const { store, deps } = setup();
+    const { userId } = await onboardUser(deps, { name: 'Sam', phone: PHONE, personaId: 'bank', consent: true, email: 'sam@example.com' });
+    const linked = await createDemoBank(() => new Date(START)).finish({ token: 't', callbackUrl: 'x', query: { persona: 'sam' } });
+    await completeLink(deps, store.require(userId), linked, { personaId: 'sam' });
+    let last: OutboundMessage[] = [];
+    for (const r of replies) last = await say(deps, userId, r);
+    return last;
+  }
+
+  it('a goal that takes the week to nothing is named in the budget, not left out', async () => {
+    const out = await probe('£3000 for a car by December', '1');
+    expect(out.map((m) => m.kind)).toEqual(['budget', 'subscriptions']);
+    expect(out[0].text).toContain('Your bills and your car goal come to more than I can see coming in');
+    expect(out[0].text).toContain('*£0*');
+    expect(sentences(out[0].text)).toBeLessThanOrEqual(2);
+  });
+
+  it('a goal called off while linking gets one short acknowledgement in the budget', async () => {
+    const out = await probe('£3000 for a car by December', '3');
+    expect(out.map((m) => m.kind)).toEqual(['budget', 'subscriptions']);
+    expect(out[0].text).toMatch(/^No goal for now, so you can spend about \*£\d+\* this week/);
+    expect(sentences(out[0].text)).toBeLessThanOrEqual(2);
+  });
+
+  it('skipping the goal question gets no such line, and a goal that was set still reads as before', async () => {
+    expect((await probe('skip'))[0].text).toMatch(/^You can spend about/);
+    const set = await probe('£400 for a holiday by March', '1');
+    expect(set[0].text).toContain('a week goes to your holiday goal');
+    expect(set[0].text).not.toContain('No goal');
+  });
+
+  it('the budget copy, every shape, is two sentences at most', () => {
+    const plan = (o: object) => ({ budget: 23000, available: 23000, obligationsWeekly: 23900, goalsWeekly: 2500, shortfall: false, ...o }) as never;
+    const goal = [{ status: 'active', weeklyContribution: 2500, name: 'Car' }] as never;
+    for (const goalDropped of [false, true]) {
+      for (const p of [plan({}), plan({ shortfall: true, budget: 0, available: 0 }), plan({ obligationsWeekly: 0 })]) {
+        for (const goals of [[], goal]) {
+          const text = lc.budget({ plan: p, allowanceToday: 3200, goals, goalDropped });
+          expect(sentences(text), text).toBeLessThanOrEqual(2);
+          expect(checkMessage(text, 'budget'), text).toEqual([]);
+        }
+      }
+    }
   });
 });
 
@@ -360,7 +436,7 @@ describe('the name is written the way it was typed (all-lower-case names get cap
     state.profile.name = 'sam'; // a record saved before the rule
     const snap = refresh(state, deps.clock.now());
     const greetings = [
-      copy.welcome({ name: state.profile.name, plan: snap.plan, allowanceToday: snap.day.allowanceToday, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations, spending: snap.analysis.spending, usualWeek: snap.usualWeek, questionCount: 1 }),
+      copy.welcome({ name: state.profile.name, plan: snap.plan, allowanceToday: snap.day.allowanceToday, usualWeek: snap.usualWeek, questionCount: 1 }),
       lc.intro(state.profile.name),
       copy.dailyReminder({ name: state.profile.name, day: snap.day, billsSoon: [], today: snap.today }),
       copy.smalltalk({ name: state.profile.name }),

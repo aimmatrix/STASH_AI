@@ -187,9 +187,11 @@ export function help(): string {
     '"what can I spend today" for today\'s amount',
     '"how am I doing" for your week so far',
     '"what\'s coming out" for bills due this week',
+    '"how did you work that out" for the money in and the bills set aside',
     `"I spent ${exampleMoney('lunch')} on lunch" to log cash`,
     `"save ${exampleMoney('goal')} for a holiday by March" to start a goal`,
     '"daily on" for a morning text, or "pause" to stop messages',
+    'I send a recap of your week every Sunday.',
   ].join('\n');
 }
 

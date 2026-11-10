@@ -103,9 +103,6 @@ export async function onboardUser(
     name,
     plan: snap.plan,
     allowanceToday: snap.day.allowanceToday,
-    incomes: snap.analysis.incomes,
-    obligations: snap.analysis.obligations,
-    spending: snap.analysis.spending,
     usualWeek: snap.usualWeek,
     questionCount: snap.plan.shortfall ? Math.min(ONBOARDING_QUESTIONS, queued.length + 1) : total,
   }));

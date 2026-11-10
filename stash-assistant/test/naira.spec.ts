@@ -424,7 +424,7 @@ describe('4. currency follows the linked account', () => {
     const texts = NGN(() => [
       afford.amountAgain(), afford.goalTargetAgain(), afford.noGoalYet(), copy.goalsList({ goals: [] }), copy.help(), copy.todayLine(day),
       copy.explain({ plan, incomes: [], obligations: [] }),
-      copy.welcome({ name: 'Ada', plan, allowanceToday: 0, incomes: [], obligations: [], spending: [], usualWeek: 0, questionCount: 0 }),
+      copy.welcome({ name: 'Ada', plan, allowanceToday: 0, usualWeek: 0, questionCount: 0 }),
     ]);
     for (const t of texts) expect(t, t).not.toContain('£');
     expect(texts.join(' ')).toContain('₦');

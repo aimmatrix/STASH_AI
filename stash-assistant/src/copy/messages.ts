@@ -1,12 +1,10 @@
 // Chat copy for every outbound message (PLAN.md section 9). One pure function per
 // message: input = engine output, output = WhatsApp text. No I/O, clock or randomness.
-import type {
-  CategorySpend, DayState, Goal, GoalProposal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan, WeekReview,
-} from '../types';
+import type { DayState, Goal, GoalProposal, IsoDay, Pence, Question, WeekPlan, WeekReview } from '../types';
 import { ceilToPound, floorToPound, threshold } from '../money';
 import { formatDayMonth } from '../clock';
 import {
-  CATEGORY_EMOJI, LIMITS, billAmount, bold, displayName, dueWhen, exampleMoney, money, optionLines, ordinal, shortWeekday,
+  LIMITS, billAmount, bold, displayName, dueWhen, money, optionLines, shortWeekday,
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
 import { todayLine } from './replies';
@@ -17,132 +15,52 @@ export * from './replies';
 // Welcome
 // ---------------------------------------------------------------------------
 
-const INCOME_CADENCE_WORD: Record<IncomeStream['cadence'], string> = {
-  weekly: 'every week',
-  fortnightly: 'every 2 weeks',
-  four_weekly: 'every 4 weeks',
-  monthly: 'monthly',
-  quarterly: 'every 3 months',
-  termly: '3 times a year',
-  yearly: 'once a year',
-  irregular: 'now and then',
-};
-
-const OBLIGATION_CADENCE_SUFFIX: Record<Obligation['cadence'], string> = {
-  weekly: ' every week',
-  fortnightly: ' every 2 weeks',
-  four_weekly: ' every 4 weeks',
-  monthly: '',
-  quarterly: ' every 3 months',
-  termly: ' 3 times a year',
-  yearly: ' every year',
-  irregular: '',
-};
-
 function cleanIncomeLabel(label: string): string {
   return label.replace(/^(salary|wages|pay|income|allowance|benefit|student loan)\s+from\s+/i, '');
 }
 
-function incomeLine(s: IncomeStream): string {
-  const label = cleanIncomeLabel(s.label);
-  if (s.cadence === 'irregular' || s.pattern === 'irregular') {
-    return `${label} changes week to week, I've planned on about ${money(s.weeklyEstimate)} a week`;
-  }
-  const about = s.pattern === 'variable' ? 'about ' : '';
-  let line = `${label} ${about}${money(s.typicalAmount)} ${INCOME_CADENCE_WORD[s.cadence]}`;
-  if (s.cadence === 'monthly' && s.dayOfMonth) line += `, around the ${ordinal(s.dayOfMonth)}`;
-  return line;
-}
-
-function obligationLine(o: Obligation): string {
-  return `${o.label} ${billAmount(o.amount)}${OBLIGATION_CADENCE_SUFFIX[o.cadence]}`;
-}
-
+/** The one thing Stash has not counted yet, if any, as the welcome's second sentence (one comma, so it stays a single sentence). */
 function notCountedLine(plan: WeekPlan, questionCount: number): string | null {
   const items = plan.notCounted;
   if (items.length === 0) return null;
   if (items.length === 1) {
     const it = items[0];
-    return `I haven't counted the ${money(it.amount)} from ${cleanIncomeLabel(it.label)} yet.${questionCount > 0 ? ' Question below.' : ''}`;
+    return `I haven't counted the ${money(it.amount)} from ${cleanIncomeLabel(it.label)} yet${questionCount > 0 ? ', question below.' : '.'}`;
   }
-  return `I haven't counted ${items.length} things yet.${questionCount > 0 ? ' Questions below.' : ''}`;
+  return `I haven't counted ${items.length} things yet${questionCount > 0 ? ', questions below.' : '.'}`;
 }
 
-function welcomeBody(
-  i: Parameters<typeof welcome>[0], obligationCap: number,
-): string {
-  const { plan } = i;
-  const blocks: string[] = [];
-  blocks.push(`Hey ${displayName(i.name)} 👋 I'm Stash. I've read your last 12 months so you don't have to.`);
-
-  // Headline
-  const head: string[] = [];
-  const from = plan.prorated ? plan.countFrom : plan.weekStart;
-  if (plan.shortfall) {
-    head.push(`Your bills come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now.`);
-  } else if (plan.prorated) {
-    if (plan.countFrom >= plan.weekEnd) {
-      head.push(`You've got ${bold(`${money(plan.available)} to spend today`)}`);
-    } else {
-      head.push(`You've got ${bold(`${money(plan.available)} to spend for the rest of this week`)}`);
-      head.push(`That's about ${money(i.allowanceToday)} a day, ${shortWeekday(from)} to ${shortWeekday(plan.weekEnd)}.`);
-    }
-  } else {
-    head.push(bold(`You've got ${money(plan.budget)} to spend this week`));
-    head.push(`That's about ${money(i.allowanceToday)} a day, ${shortWeekday(from)} to ${shortWeekday(plan.weekEnd)}.`);
-  }
-  if (plan.tight && !plan.shortfall) {
-    head.push(`Tighter than you usually spend (about ${money(i.usualWeek)} a week). I'll help you stretch it.`);
-  }
-  blocks.push(head.join('\n'));
-
-  // Money in, money already spoken for
-  const info: string[] = [];
-  const counted = i.incomes.filter((s) => s.counted);
-  if (counted.length === 0) {
-    info.push("💼 Money in: nothing I'm sure of yet");
-  } else if (counted.length === 1) {
-    info.push(`💼 Money in: ${incomeLine(counted[0])}`);
-  } else {
-    const shown = counted.slice(0, 3).map(incomeLine);
-    if (counted.length > 3) shown.push(`and ${counted.length - 3} more`);
-    info.push(`💼 Money in:\n${shown.join('\n')}`);
-  }
-  const nc = notCountedLine(plan, i.questionCount);
-  if (nc) info.push(nc);
-  const bills = i.obligations.filter((o) => o.counted).sort((a, b) => b.amount - a.amount);
-  if (bills.length > 0) {
-    const shown = bills.slice(0, obligationCap).map(obligationLine);
-    if (bills.length > obligationCap) shown.push(`and ${bills.length - obligationCap} more`);
-    info.push(`🏠 Already taken care of (${money(plan.obligationsWeekly)} a week set aside):\n${shown.join(', ')}`);
-  }
-  blocks.push(info.join('\n'));
-
-  // Where it goes
-  const top = i.spending.slice(0, 3);
-  if (top.length > 0) {
-    const parts = top.map((c: CategorySpend, idx: number) =>
-      `${CATEGORY_EMOJI[c.category]} ${c.category} ${money(c.weeklyAverage)}${idx === 0 ? ' a week' : ''}`);
-    blocks.push(`Where it usually goes:\n${parts.join(' · ')}`);
-  }
-
-  blocks.push(
-    "Each Sunday I'll tell you how your week went and what you've got next.\n"
-    + `Text me anytime, like "what can I spend today?" or "I spent ${exampleMoney('lunch')} on lunch".`,
-  );
-  return blocks.join('\n\n');
-}
-
-/** The first message. Counts its single '?' inside the quoted example, so nothing else here asks. */
+/**
+ * The first message of the demo-bank sign-up: TWO sentences (task 6.3 rework; test/onboardingTrim.spec.ts counts them, with no exemption).
+ *   1. who Stash is and the engine's week: "*£230 to spend this week*, about £32 a day" (or the rest of a part week, or today, or the
+ *      shortfall line when bills come to more than the money Stash can see). Every figure comes from the plan and the day.
+ *   2. what the person most needs to know next, first one that applies: what Stash has not counted yet (the question follows), that the
+ *      week is tighter than they usually spend, or how to talk to Stash and that a Sunday recap comes.
+ * What the longer card used to carry is not here: money in and bills set aside are in the "how did you work that out" reply (copy.explain),
+ * the text tips are in "help" (copy.help), and the top spending category is in the Sunday review. "Where it usually goes" and the per-bill
+ * list were dropped.
+ */
 export function welcome(i: {
-  name: string; plan: WeekPlan; allowanceToday: Pence; incomes: IncomeStream[]; obligations: Obligation[];
-  spending: CategorySpend[]; usualWeek: Pence; questionCount: number;
+  name: string; plan: WeekPlan; allowanceToday: Pence; usualWeek: Pence; questionCount: number;
 }): string {
-  for (const cap of [8, 6, 4, 3]) {
-    const text = welcomeBody(i, cap);
-    if (text.length <= LIMITS.welcome) return text;
+  const { plan } = i;
+  const me = `Hey ${displayName(i.name)} 👋 I'm Stash:`;
+  const from = plan.prorated ? plan.countFrom : plan.weekStart;
+  let first: string;
+  if (plan.shortfall) {
+    first = `${me} your bills come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now.`;
+  } else if (plan.prorated && plan.countFrom >= plan.weekEnd) {
+    first = `${me} you've got ${bold(`${money(plan.available)} to spend today`)}.`;
+  } else if (plan.prorated) {
+    first = `${me} you've got ${bold(`${money(plan.available)} to spend for the rest of this week`)}, about ${money(i.allowanceToday)} a day, ${shortWeekday(from)} to ${shortWeekday(plan.weekEnd)}.`;
+  } else {
+    first = `${me} you've got ${bold(`${money(plan.budget)} to spend this week`)}, about ${money(i.allowanceToday)} a day.`;
   }
-  return welcomeBody(i, 2);
+  const second = notCountedLine(plan, i.questionCount)
+    ?? (plan.tight && !plan.shortfall
+      ? `That's tighter than you usually spend (about ${money(i.usualWeek)} a week), so I'll help you stretch it.`
+      : 'Text me anytime, like "what can I spend today?", and I\'ll send a recap each Sunday.');
+  return `${first}\n${second}`;
 }
 
 // ---------------------------------------------------------------------------

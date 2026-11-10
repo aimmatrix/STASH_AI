@@ -173,18 +173,25 @@ export function digest(f: DigestFigures): string {
   return lines.join('\n');
 }
 
-/** The weekly budget, with roughly-a-day. Two sentences at most: the headline, then what is already set aside (and for a goal). */
-export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[] }): string {
+/**
+ * The weekly budget, with roughly-a-day. Two sentences at most: the headline, then what is already set aside (and for a goal).
+ * `goalDropped`: a goal was started in the chat and then called off, so this message carries the one short acknowledgement
+ * ("No goal for now"). A goal that was set is always named, even when it takes the week to nothing (never "your bills come to more
+ * than I can see" on its own while a goal is part of why).
+ */
+export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]; goalDropped?: boolean }): string {
   const { plan } = i;
-  if (plan.shortfall || plan.budget <= 0) {
-    return `Your bills come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now. Text me if I've missed some money coming in.`;
-  }
-  const lines = [
-    `You can spend about ${bold(money(plan.available))} this week, roughly ${bold(money(i.allowanceToday))} a day.`,
-  ];
-  const aside = plan.obligationsWeekly > 0 ? `I've already set aside ${money(plan.obligationsWeekly)} a week for rent, bills and subscriptions` : '';
   const active = i.goals.filter((g) => g.status === 'active' && g.weeklyContribution > 0);
-  const goal = active.length > 0 ? `${money(plan.goalsWeekly)} a week goes to ${active.length === 1 ? `your ${active[0].name.toLowerCase()} goal` : 'your goals'}` : '';
+  const goalName = active.length === 1 ? `your ${active[0].name.toLowerCase()} goal` : 'your goals';
+  if (plan.shortfall || plan.budget <= 0) {
+    const bills = active.length > 0 ? `Your bills and ${goalName}` : 'Your bills';
+    const lead = i.goalDropped ? `No goal for now, and ${bills.charAt(0).toLowerCase()}${bills.slice(1)}` : bills;
+    return `${lead} come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now. Text me if I've missed some money coming in.`;
+  }
+  const spend = `you can spend about ${bold(money(plan.available))} this week, roughly ${bold(money(i.allowanceToday))} a day.`;
+  const lines = [i.goalDropped ? `No goal for now, so ${spend}` : `${spend.charAt(0).toUpperCase()}${spend.slice(1)}`];
+  const aside = plan.obligationsWeekly > 0 ? `I've already set aside ${money(plan.obligationsWeekly)} a week for rent, bills and subscriptions` : '';
+  const goal = active.length > 0 ? `${money(plan.goalsWeekly)} a week goes to ${goalName}` : '';
   if (aside && goal) lines.push(`${aside}, and ${goal}.`);
   else if (aside || goal) lines.push(`${aside || goal}.`);
   return lines.join('\n');

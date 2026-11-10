@@ -537,8 +537,8 @@ describe('case 3: one pay-like credit', () => {
   it('the welcome names it plainly ("from ACME LTD", not "from Salary from ACME LTD") and points at the one question', () => {
     const a = analyse({ txns: [tx(NEW_ACCOUNT_FROM, -499, 'SPOTIFY', 'card'), pay(), ...spending()], asOf: ASOF });
     const plan = planWeek({ incomes: a.incomes, obligations: a.obligations, goals: [], today: ASOF, usualWeek: 0 });
-    const text = welcome({ name: 'Sam', plan, allowanceToday: 0, incomes: a.incomes, obligations: a.obligations, spending: a.spending, usualWeek: 0, questionCount: 1 });
-    expect(text).toContain("I haven't counted the £2,140 from ACME LTD yet. Question below.");
+    const text = welcome({ name: 'Sam', plan, allowanceToday: 0, usualWeek: 0, questionCount: 1 });
+    expect(text).toContain("I haven't counted the £2,140 from ACME LTD yet, question below.");
     expect(text).not.toContain('from Salary from');
   });
 

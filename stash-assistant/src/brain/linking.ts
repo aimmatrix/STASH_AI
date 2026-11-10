@@ -301,9 +301,11 @@ export async function reminderToggle(state: UserState, raw: string, say: Say): P
 export async function continueAfterGoal(deps: Deps, state: UserState, now: Date, say: Say): Promise<void> {
   const ob = state.onboarding;
   if (!ob) return;
+  // A goal started in this chat and then called off (the router leaves no text of its own for it while linking): the budget says so.
+  const goalDropped = ob.step === 'goal_flow' && !state.goals.some((g) => g.status === 'active');
   await withCurrency(state.profile.currency, async () => {
     const snap = refresh(state, now);
-    await say('budget', lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals }));
+    await say('budget', lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, goalDropped }));
     const subs = lc.subscriptions(snap.analysis, snap.today);
     if (subs) {
       ob.step = 'reminders';

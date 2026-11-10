@@ -94,34 +94,14 @@ const SAM_WELCOME_INPUT = {
   name: 'Sam',
   plan: plan(),
   allowanceToday: 3200,
-  incomes: [
-    income(),
-    income({
-      id: 'inc2', key: 'J SMITH', label: 'J SMITH', kind: 'person', cadence: 'monthly', typicalAmount: 20000,
-      weeklyEstimate: 4600, status: 'needs_answer', counted: false, confidence: 0.55,
-    }),
-  ],
-  obligations: SAM_OBLIGATIONS,
-  spending: SAM_SPENDING,
   usualWeek: 15000,
   questionCount: 2,
 };
 
+// Task 6.3 rework: the welcome is two sentences (it was the PLAN.md section 9 card).
 const SAM_WELCOME = [
-  "Hey Sam 👋 I'm Stash. I've read your last 12 months so you don't have to.",
-  '',
-  "*You've got £230 to spend this week*",
-  "That's about £32 a day, Mon to Sun.",
-  '',
-  '💼 Money in: ACME LTD £2,140 monthly, around the 28th',
-  '🏠 Already taken care of (£239 a week set aside):',
-  'Rent £850, Council tax £118, PureGym £25, Three £18, Netflix £12.99, Apple Music £10.99',
-  '',
-  'Where it usually goes:',
-  '🍔 Food £64 a week · 🚆 Transport £31 · 🛍️ Shopping £28',
-  '',
-  "Each Sunday I'll tell you how your week went and what you've got next.",
-  'Text me anytime, like "what can I spend today?" or "I spent £12 on lunch".',
+  "Hey Sam 👋 I'm Stash: you've got *£230 to spend this week*, about £32 a day.",
+  'Text me anytime, like "what can I spend today?", and I\'ll send a recap each Sunday.',
 ].join('\n');
 
 // ---------------------------------------------------------------------------
@@ -175,7 +155,7 @@ describe('format helpers', () => {
 // ---------------------------------------------------------------------------
 
 describe('section 9 examples', () => {
-  it('Sam welcome is exactly the section 9 block', () => {
+  it('Sam welcome is exactly the two-sentence welcome', () => {
     const text = copy.welcome(SAM_WELCOME_INPUT);
     expect(text).toBe(SAM_WELCOME);
     expect(checkMessage(text, 'welcome')).toEqual([]);
@@ -188,21 +168,21 @@ describe('section 9 examples', () => {
       ...SAM_WELCOME_INPUT,
       plan: plan({ notCounted: [{ label: 'J SMITH', amount: 20000, why: 'someone paying you' }] }),
     });
-    expect(one).toContain("I haven't counted the £200 from J SMITH yet. Question below.");
+    expect(one).toBe("Hey Sam 👋 I'm Stash: you've got *£230 to spend this week*, about £32 a day.\nI haven't counted the £200 from J SMITH yet, question below.");
     expect(checkMessage(one, 'welcome')).toEqual([]);
 
     const noQuestion = copy.welcome({
       ...SAM_WELCOME_INPUT, questionCount: 0,
       plan: plan({ notCounted: [{ label: 'J SMITH', amount: 20000, why: '' }] }),
     });
-    expect(noQuestion).toContain("I haven't counted the £200 from J SMITH yet.\n");
+    expect(noQuestion).toMatch(/\nI haven't counted the £200 from J SMITH yet\.$/);
     expect(noQuestion).not.toContain('Question below');
 
     const two = copy.welcome({
       ...SAM_WELCOME_INPUT,
       plan: plan({ notCounted: [{ label: 'J SMITH', amount: 20000, why: '' }, { label: 'PAYPAL', amount: 4500, why: '' }] }),
     });
-    expect(two).toContain("I haven't counted 2 things yet. Questions below.");
+    expect(two).toContain("I haven't counted 2 things yet, questions below.");
     expect(checkMessage(two, 'welcome')).toEqual([]);
   });
 
@@ -356,20 +336,20 @@ describe('welcome variants', () => {
       ...SAM_WELCOME_INPUT, allowanceToday: 3200,
       plan: plan({ prorated: true, countFrom: '2026-11-11', available: 16400 }),
     });
-    expect(text).toContain("You've got *£164 to spend for the rest of this week*");
-    expect(text).toContain("That's about £32 a day, Wed to Sun.");
+    expect(text).toContain("you've got *£164 to spend for the rest of this week*");
+    expect(text).toContain('about £32 a day, Wed to Sun.');
     expect(checkMessage(text, 'welcome')).toEqual([]);
   });
 
   it('prorated on the last day', () => {
     const text = copy.welcome({ ...SAM_WELCOME_INPUT, allowanceToday: 3300, plan: plan({ prorated: true, countFrom: '2026-11-15', available: 3300 }) });
-    expect(text).toContain("You've got *£33 to spend today*");
+    expect(text).toContain("you've got *£33 to spend today*");
     expect(checkMessage(text, 'welcome')).toEqual([]);
   });
 
   it('tight', () => {
     const text = copy.welcome({ ...SAM_WELCOME_INPUT, plan: plan({ tight: true }), usualWeek: 40000 });
-    expect(text).toContain("Tighter than you usually spend (about £400 a week). I'll help you stretch it.");
+    expect(text).toContain("That's tighter than you usually spend (about £400 a week), so I'll help you stretch it.");
     expect(checkMessage(text, 'welcome')).toEqual([]);
   });
 
@@ -378,66 +358,25 @@ describe('welcome variants', () => {
       ...SAM_WELCOME_INPUT, allowanceToday: 0,
       plan: plan({ shortfall: true, tight: true, budget: 0, available: 0 }),
     });
-    expect(text).toContain("Your bills come to more than I can see coming in, so I've set your week at *£0* for now.");
+    expect(text).toContain("your bills come to more than I can see coming in, so I've set your week at *£0* for now.");
     expect(text).not.toContain('a day');
-    expect(text).not.toContain('Tighter');
+    expect(text).not.toContain('tighter');
     expect(checkMessage(text, 'welcome')).toEqual([]);
   });
 
-  it('income cadences and bill cycles read in plain words', () => {
-    const text = copy.welcome({
-      ...SAM_WELCOME_INPUT,
-      incomes: [
-        income({ label: 'Wages from CAFE', cadence: 'weekly', typicalAmount: 25000, dayOfMonth: undefined }),
-        income({ id: 'x2', label: 'Wages from SHOP', cadence: 'fortnightly', typicalAmount: 30000, dayOfMonth: undefined }),
-        income({ id: 'x3', label: 'Pay from DEPOT', cadence: 'four_weekly', typicalAmount: 90000, dayOfMonth: undefined }),
-        income({ id: 'x4', label: 'Salary from NOTCOUNTED', counted: false }),
-        income({ id: 'x5', label: 'Extra A' }),
-        income({ id: 'x6', label: 'Extra B' }),
-      ],
-      obligations: [bill('Rent', 165000, { cadence: 'quarterly' }), bill('Netflix', 1299), bill('Car tax', 18000, { cadence: 'yearly' })],
-    });
-    expect(text).toContain('CAFE £250 every week');
-    expect(text).toContain('SHOP £300 every 2 weeks');
-    expect(text).toContain('DEPOT £900 every 4 weeks');
-    expect(text).toContain('and 2 more');
-    expect(text).not.toContain('NOTCOUNTED');
-    expect(text).toContain('Rent £1,650 every 3 months');
-    expect(text).toContain('Car tax £180 every year');
-    expect(checkMessage(text, 'welcome')).toEqual([]);
-
-    const termly = copy.welcome({
-      ...SAM_WELCOME_INPUT,
-      incomes: [income({ label: 'SLC', cadence: 'termly', typicalAmount: 150000, kind: 'student_loan', dayOfMonth: undefined })],
-    });
-    expect(termly).toContain('💼 Money in: SLC £1,500 3 times a year');
-
-    const irregular = copy.welcome({
-      ...SAM_WELCOME_INPUT,
-      incomes: [income({ label: 'Deliveroo', cadence: 'irregular', pattern: 'irregular', weeklyEstimate: 18000, typicalAmount: 9000 })],
-    });
-    expect(irregular).toContain("💼 Money in: Deliveroo changes week to week, I've planned on about £180 a week");
+  it('the card that used to follow is gone: money in, bills and where it goes are not in the welcome', () => {
+    const text = copy.welcome({ ...SAM_WELCOME_INPUT, plan: plan({ tight: true, notCounted: [{ label: 'J SMITH', amount: 20000, why: '' }] }) });
+    for (const gone of ['Money in', 'taken care of', 'Where it usually goes', 'Rent', "I've read your last 12 months"]) expect(text).not.toContain(gone);
+    expect(text).not.toContain('tighter'); // the one second sentence is the uncounted money, which beats "tighter"
+    expect(text.split('\n')).toHaveLength(2);
   });
 
-  it('no counted income, no obligations, no spending', () => {
+  it('stays short with a long list of things not counted yet', () => {
     const text = copy.welcome({
-      ...SAM_WELCOME_INPUT, incomes: [], obligations: [], spending: [], questionCount: 0,
-      plan: plan({ budget: 0, available: 0, shortfall: true, obligationsWeekly: 0 }), allowanceToday: 0,
-    });
-    expect(text).toContain("Money in: nothing I'm sure of yet");
-    expect(text).not.toContain('Already taken care of');
-    expect(text).not.toContain('Where it usually goes');
-    expect(checkMessage(text, 'welcome')).toEqual([]);
-  });
-
-  it('stays under 1,000 characters with a huge input', () => {
-    const many = Array.from({ length: 25 }, (_, n) => bill(`Subscription number ${n}`, 1000 + n * 150));
-    const text = copy.welcome({
-      ...SAM_WELCOME_INPUT, obligations: many,
-      incomes: [1, 2, 3, 4, 5].map((n) => income({ id: `i${n}`, label: `Salary from EMPLOYER NUMBER ${n} LIMITED`, typicalAmount: 100000 * n })),
+      ...SAM_WELCOME_INPUT,
       plan: plan({ notCounted: [{ label: 'J SMITH', amount: 20000, why: '' }, { label: 'X', amount: 100, why: '' }, { label: 'Y', amount: 1, why: '' }] }),
     });
-    expect(text.length).toBeLessThanOrEqual(1000);
+    expect(text.length).toBeLessThanOrEqual(300);
     expect(checkMessage(text, 'welcome')).toEqual([]);
   });
 });
@@ -701,7 +640,6 @@ function allCases(): Case[] {
       }));
     }
   }
-  add('welcome empty lists', 'welcome', copy.welcome({ ...SAM_WELCOME_INPUT, incomes: [], obligations: [], spending: [] }));
 
   // questions
   for (const kind of Object.keys(QUESTION_OPTION_KEYS) as (keyof typeof QUESTION_OPTION_KEYS)[]) {
