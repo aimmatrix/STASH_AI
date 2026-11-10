@@ -32,6 +32,7 @@ import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { merchantName, normaliseKey } from '../engine/normalise';
 import { afterNewTxns } from '../brain/events';
 import { newToken } from '../brain/identity';
+import { revokeLinked, stillThere } from '../brain/stop';
 import { maskUserId, safeText } from '../log';
 import { timeZoneFor } from './countries';
 import * as lc from '../copy/linking';
@@ -487,6 +488,8 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
     throw new LinkError("That account isn't in the same currency as your Stash, so I can't use it. Pick an account in your usual currency.");
   }
   const userId = state.profile.userId;
+  // Deleted (or replaced) while the bank page was open (task 5.1): nothing is saved or sent, and the new consent is ended at the provider.
+  if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
   const now = deps.clock.now();
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   const m = mergeFetched(state.txns, linked.txns.filter((t) => t.date <= today), { pendingComplete: false, mergeCash: true, contentDedupe: true, today });
@@ -494,6 +497,7 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
   let fresh = m.added;
   if (deps.library && fresh.length > 0) {
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
+    if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
   }
   const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
   if (next) state.bank = next;
@@ -504,7 +508,8 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
   }
   deps.store.put(state);
   if (fresh.length > 0) await afterNewTxns(deps, userId, fresh, { source: 'bank', silent: true });
+  if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
   await deps.send(userId, 'reply', lc.relinkDone());
-  deps.store.put(state);
+  if (stillThere(deps, state)) deps.store.put(state);
   return { added: fresh.length, merged: m.merged };
 }

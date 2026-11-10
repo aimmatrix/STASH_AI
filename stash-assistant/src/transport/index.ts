@@ -61,27 +61,48 @@ export function createSender(o: {
   const { store, clock, env, fetchImpl, log } = o;
   const pacer = o.pacer ?? createPacer(IMESSAGE_COLD_GAP_MS);
 
+  /**
+   * The LAST gate before anything leaves the process (task 5.1): called right before the provider is asked, so it also covers a message
+   * that waited (a held sign-up message being flushed, an iMessage queued by the pacer). A person who has since texted STOP (anything but the
+   * opt-out line) or was deleted gets nothing: the message is dropped, never sent late. Returns the delivery to record, or null to go ahead.
+   */
+  const blocked = (userId: string, kind: string, messageId: string, channel: Channel): Delivery | null => {
+    const cur = store.get(userId);
+    if (cur && !cur.profile.stopped) return null;
+    if (cur && kind === 'optout') return null;
+    log?.(`${channel} ${kind} to ${maskUserId(userId)}: dropped, ${cur ? 'they opted out' : 'they are gone'}`);
+    const d: Delivery = { channel, ok: false, status: 'stopped' };
+    if (cur) recordDelivery(store, userId, messageId, d);
+    return d;
+  };
+  /** Records a delivery unless the person was deleted while the provider was being asked. */
+  const record = (userId: string, messageId: string, d: Delivery): void => { if (store.get(userId)) recordDelivery(store, userId, messageId, d); };
+
   const deliverIMessage = async (userId: string, kind: string, messageId: string, phone: string, text: string): Promise<Delivery> => {
     const cfg = loopConfig(env);
     if (!cfg) return { channel: 'simulator', ok: true };
+    const stop = blocked(userId, kind, messageId, 'imessage');
+    if (stop) return stop;
     const r = await sendIMessage(cfg, phone, text, fetchImpl);
     const d: Delivery = { channel: 'imessage', ok: r.ok };
     if (r.providerId) d.providerId = r.providerId;
     if (r.error) d.error = r.error;
     log?.(`imessage ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
-    recordDelivery(store, userId, messageId, d);
+    record(userId, messageId, d);
     return d;
   };
 
   const deliverWhatsApp = async (userId: string, kind: string, messageId: string, phone: string, text: string): Promise<Delivery> => {
     const cfg = twilioConfig(env);
     if (!cfg) return { channel: 'simulator', ok: true };
+    const stop = blocked(userId, kind, messageId, 'whatsapp');
+    if (stop) return stop;
     const r = await sendWhatsApp(cfg, phone, text, fetchImpl);
     const d: Delivery = { channel: 'whatsapp', ok: r.ok };
     if (r.providerId) d.providerId = r.providerId;
     if (r.error) d.error = r.error;
     log?.(`whatsapp ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
-    recordDelivery(store, userId, messageId, d);
+    record(userId, messageId, d);
     return d;
   };
 
@@ -140,8 +161,8 @@ export function createSender(o: {
       }
     }
     // A queued iMessage may already have been delivered by the time we get here; keep that result.
-    const current = store.require(userId).outbox.find((m) => m.id === message.id)?.delivery;
-    if (!current) recordDelivery(store, userId, message.id, delivery);
+    const current = store.get(userId)?.outbox.find((m) => m.id === message.id)?.delivery;
+    if (!current) record(userId, message.id, delivery);
     return { ...message, delivery: current ?? delivery };
   }) as Sender;
 

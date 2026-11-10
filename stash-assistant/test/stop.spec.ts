@@ -21,6 +21,8 @@ import { handleInbound } from '../src/brain/router';
 import { receiveInbound } from '../src/server/inbound';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { createCategoryLibrary, learnFromUser } from '../src/engine/categoryLibrary';
+import { completeRelink } from '../src/bank/sync';
+import { newUserState } from '../src/store/store';
 import { createProviders } from '../src/bank';
 import { createMono } from '../src/bank/mono';
 import { createTrueLayer } from '../src/bank/truelayer';
@@ -73,10 +75,11 @@ type World = ReturnType<typeof world>;
 // =====================================================================================================================
 describe('1. what counts as STOP', () => {
   const STOPS = ['STOP', 'stop', 'Stop.', 'STOP!', ' stop ', 'STOPALL', 'STOP ALL', 'stop all', 'Unsubscribe', 'UNSUBSCRIBE', 'quit', 'END', 'stop texting me',
-    'Stop messaging me', 'please stop', 'stop 🛑', "stop it", 'leave me alone', 'opt out'];
+    'Stop messaging me', 'please stop', 'stop 🛑', "stop it", 'leave me alone', 'opt out',
+    'stop pls', 'stop thanks', 'unsubscribe me', 'stop stop', 'STOP ALL MESSAGES', 'stop now please'];
   const NOT_STOPS = ['stop sending me daily texts', 'daily off', "I can't stop spending", 'I need to stop it with the takeaways', 'stop the daily reminders',
     'please stop texting me every morning', 'cancel', 'cancel my subscription', 'how do I stop overspending', 'pause', 'start', 'stopped at the shop for 5',
-    'bus stop £3', 'delete', 'help'];
+    'bus stop £3', 'delete', 'help', 'stop sending me daily texts please', 'stop me spending', 'end of the month', 'I quit my job'];
 
   for (const t of STOPS) {
     it(`"${t}" opts out (one confirmation, nothing else)`, async () => {
@@ -641,5 +644,162 @@ describe('6. provider revoke (mocked; UNVERIFIED against the live APIs)', () => 
     await expect(createMono({ secretKey: 'sk', live: false }, gone).revoke!('acct1')).resolves.toBeUndefined();
     const down = (async () => json({ message: 'x' }, 500)) as unknown as typeof fetch;
     await expect(createMono({ secretKey: 'sk', live: false }, down).revoke!('acct1')).rejects.toThrow();
+  });
+});
+
+// =====================================================================================================================
+describe('7. a deleted person is never brought back or messaged by something that was already under way (rework 1)', () => {
+  /** A bank world whose providers record the revoke call (TrueLayer DELETE /api/delete) and a send wrapper that records every kind sent. */
+  async function revoking() {
+    const w = await bankWorld({ clock: 'virtual', start: MON, paid: false });
+    const revokes: string[] = [];
+    const wrapped = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(String(input));
+      if (u.host === 'auth.truelayer-sandbox.com' && u.pathname === '/api/delete') { revokes.push(`${init?.method} ${(init?.headers as Record<string, string>).authorization}`); return new Response('{}', { status: 200 }); }
+      return w.bank.fetch(input, init);
+    }) as typeof fetch;
+    w.deps.bank = { providers: createProviders(w.env, wrapped, () => w.clock.now()), vault: w.deps.bank!.vault };
+    const kinds: string[] = [];
+    const inner = w.deps.send;
+    w.deps.send = async (u, k, t) => { kinds.push(k); return inner(u, k, t); };
+    const erase = async (userId: string) => {
+      await handleInbound(w.deps, { userId, text: 'delete my data', channel: 'simulator' });
+      await handleInbound(w.deps, { userId, text: 'DELETE', channel: 'simulator' });
+    };
+    return { w, revokes, kinds, erase };
+  }
+
+  it('completeLink with a record read before DELETE: the person stays deleted, nothing is sent, the new consent is revoked', async () => {
+    const { w, revokes, kinds, erase } = await revoking();
+    const { userId } = await onboardUser(w.deps, { name: 'Alexandrina', phone: '+447700900456', personaId: 'bank', consent: true, email: 'alexandrina@example.com' });
+    const stale = w.store.require(userId); // what the link route read before it asked the bank
+    await erase(userId);
+    expect(w.store.get(userId)).toBeUndefined();
+    kinds.length = 0;
+    const linked = await w.deps.bank!.providers.truelayer.finish({ token: 't', callbackUrl: '', query: { code: 'c' } });
+    await completeLink(w.deps, stale, linked);
+    expect(w.store.get(userId)).toBeUndefined();
+    expect(w.store.list().some((u) => u.profile.email === 'alexandrina@example.com')).toBe(false);
+    expect(kinds).toEqual([]);
+    expect(revokes).toEqual(['DELETE Bearer at-2']);
+  });
+
+  it('deleted while the bank was being read (during the first message): nothing is saved back and the consent is revoked', async () => {
+    const { w, revokes, kinds, erase } = await revoking();
+    const { userId } = await onboardUser(w.deps, { name: 'Alexandrina', phone: '+447700900456', personaId: 'bank', consent: true, email: 'alexandrina@example.com' });
+    const state = w.store.require(userId);
+    const inner = w.deps.send;
+    w.deps.send = async (u, k, t) => {
+      const m = await inner(u, k, t);
+      if (k === 'bank_linked') await erase(userId); // they delete while Stash is still reading their bank
+      return m;
+    };
+    const linked = await w.deps.bank!.providers.truelayer.finish({ token: 't', callbackUrl: '', query: { code: 'c' } });
+    kinds.length = 0;
+    await completeLink(w.deps, state, linked);
+    expect(w.store.get(userId)).toBeUndefined();
+    expect(kinds).not.toContain('digest');
+    // Twice: the delete revoked the bank it had already saved, and the link finishing afterwards revoked what it was about to attach.
+    expect(revokes).toEqual(['DELETE Bearer at-2', 'DELETE Bearer at-2']);
+  });
+
+  it('completeRelink with a record read before DELETE: same', async () => {
+    const { w, revokes, kinds, erase } = await revoking();
+    const s = w.store.require(w.userId);
+    s.bank!.status = 'needs_relink';
+    w.store.put(s);
+    const stale = w.store.require(w.userId);
+    await erase(w.userId);
+    kinds.length = 0;
+    const linked = await w.deps.bank!.providers.truelayer.finish({ token: 't', callbackUrl: '', query: { code: 'c' } });
+    const out = await completeRelink(w.deps, stale, linked);
+    expect(out).toEqual({ added: 0, merged: 0 });
+    expect(w.store.get(w.userId)).toBeUndefined();
+    expect(kinds).toEqual([]);
+    expect(revokes).toEqual(['DELETE Bearer at-2', 'DELETE Bearer at-2']); // the delete's own, then the new consent
+  });
+
+  /** An iMessage person who has gone quiet: the sender's pacer queues what is sent to them; `paced` are the queued sends, released by hand. */
+  function iMessageWorld() {
+    const store = createStore();
+    const clock = createClock(MON);
+    const IM = '+447700900777';
+    const state = newUserState({
+      userId: 'u_im', name: 'Imo', phone: IM, personaId: 'sam', tz: 'Europe/London', dailyReminders: false, paused: false, consentAt: MON, joinedAt: MON,
+      email: 'imo@example.com',
+    }, []);
+    state.flags.channel = 'imessage';
+    state.flags.sendToIMessage = true;
+    state.flags.lastIMessageAt = '2026-11-07T09:00:00.000Z'; // more than 24 hours ago
+    store.put(state);
+    const calls: string[] = [];
+    const fetchImpl = (async (_u: string, init: RequestInit) => {
+      calls.push(JSON.parse(String(init.body)).text);
+      return new Response(JSON.stringify({ message_id: `LM${calls.length}`, success: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const paced: (() => Promise<unknown>)[] = [];
+    const pacer = { run: <T>(job: () => Promise<T>) => { paced.push(job); return new Promise<T>(() => {}); } };
+    const env = { LOOPMESSAGE_API_KEY: 'loop-key', LOOPMESSAGE_HANDLE: '+44 7700 900500', ALLOWED_IMESSAGE_NUMBERS: IM };
+    const send = createSender({ store, clock, env, fetchImpl, pacer });
+    const deps: Deps = { store, clock, llm: null, send, baseUrl: 'https://stash.test' };
+    return { store, deps, send, calls, paced, id: 'u_im' };
+  }
+
+  it('an iMessage queued before STOP is dropped when the pacer reaches it: no review, no pay link after the opt-out', async () => {
+    const t = iMessageWorld();
+    const a = await t.send(t.id, 'weekly_review', 'Your week: £120 left');
+    const b = await t.send(t.id, 'trial', 'Pay here: https://stash.test/pay/x');
+    expect([a.delivery?.status, b.delivery?.status]).toEqual(['queued', 'queued']);
+    await t.paced[0](); // the first goes
+    expect(t.calls).toEqual(['Your week: £120 left']);
+    await handleInbound(t.deps, { userId: t.id, text: 'STOP', channel: 'imessage' });
+    await t.paced[1](); // the pay link's turn comes after STOP
+    expect(t.calls).toHaveLength(2);
+    expect(t.calls[1]).toMatch(/opted out/i);
+    expect(t.calls.join('\n')).not.toContain('/pay/');
+    expect(t.store.require(t.id).outbox.find((m) => m.kind === 'trial')?.delivery?.status).toBe('stopped');
+  });
+
+  it('the very first queued message is dropped too when STOP came before the pacer started', async () => {
+    const t = iMessageWorld();
+    await t.send(t.id, 'weekly_review', 'Your week: £120 left');
+    await handleInbound(t.deps, { userId: t.id, text: 'STOP', channel: 'imessage' });
+    await t.paced[0]();
+    expect(t.calls).toHaveLength(1);
+    expect(t.calls[0]).toMatch(/opted out/i);
+  });
+
+  it('a queued message for someone who has since been deleted is dropped (and does not throw)', async () => {
+    const t = iMessageWorld();
+    await t.send(t.id, 'weekly_review', 'Your week: £120 left');
+    await handleInbound(t.deps, { userId: t.id, text: 'delete my data', channel: 'imessage' });
+    await handleInbound(t.deps, { userId: t.id, text: 'DELETE', channel: 'imessage' });
+    expect(t.store.get(t.id)).toBeUndefined();
+    const sentBefore = t.calls.length;
+    await expect(t.paced[0]()).resolves.toMatchObject({ ok: false, status: 'stopped' });
+    expect(t.calls).toHaveLength(sentBefore);
+    expect(t.store.get(t.id)).toBeUndefined();
+  });
+
+  it('a held sign-up message being flushed is dropped if they stop between two sends', async () => {
+    const w = world();
+    const id = await w.signUp('sam');
+    let n = 0;
+    const inner = w.send;
+    // The second held message is about to go when STOP lands (simulated by stopping after the first goes out).
+    const sender = createSender({
+      store: w.store, clock: w.clock, env: ENV,
+      fetchImpl: (async (_u: string, init: RequestInit) => {
+        w.sent.push({ to: '', text: String(new URLSearchParams(String(init.body)).get('Body')) });
+        if (++n === 1) { const s = w.store.require(id); s.profile.stopped = true; w.store.put(s); }
+        return new Response(JSON.stringify({ sid: 'SM1' }), { status: 201 });
+      }) as unknown as typeof fetch,
+    });
+    void inner;
+    const s = w.store.require(id);
+    s.flags.lastInboundAt = MON; // they have texted
+    w.store.put(s);
+    await sender.flushHeld(id);
+    expect(w.sent).toHaveLength(1); // the question never went
   });
 });

@@ -22,6 +22,7 @@ import { withCurrency } from '../money';
 import { newUserState, normalisePhone } from '../store/store';
 import { refresh } from './context';
 import { maskUserId } from '../log';
+import { revokeLinked, stillThere } from './stop';
 import {
   LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
 } from './identity';
@@ -339,12 +340,12 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   const now = deps.clock.now();
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   const userId = state.profile.userId;
-  // They texted STOP while the bank page was open (task 5.1): nothing is attached and nothing is sent. The consent the bank just
-  // gave is ended at the provider (best effort); after START they link again from the chat. FAIL-SAFE: a bank joined to someone who opted out is worse than one more link.
-  if (state.profile.stopped) {
-    if (linked.credential) {
-      try { await deps.bank?.providers[linked.provider]?.revoke?.(linked.credential); } catch { deps.log?.(`bank revoke for ${maskUserId(userId)} did not work`); }
-    }
+  // Deleted (or replaced) while the bank page was open, or they texted STOP (task 5.1): nothing is attached, saved or sent, and the consent
+  // the bank just gave is ended at the provider (best effort). `state` is the record read before the bank was asked; saving it would
+  // bring a deleted person back with their email and a sealed bank credential. After a STOP they link again from the chat after START.
+  // FAIL-SAFE: a bank joined to someone who is gone or opted out is worse than one more link.
+  if (!stillThere(deps, state) || state.profile.stopped) {
+    await revokeLinked(deps, linked, userId);
     return;
   }
   const say: Say = async (kind, text) => { await deps.send(userId, kind, text); };
@@ -373,6 +374,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
 
   await withCurrency(linked.currency, async () => {
     await say('bank_linked', lc.bankLinked({ institution: linked.institution, accounts: linked.accounts.length }));
+    if (!stillThere(deps, state)) return; // deleted while that went out: stop here (handled below)
 
     if (deps.library) {
       const res = await categoriseWithLibrary(txns, {
@@ -381,10 +383,13 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
       state.txns = [...res.txns, ...cash];
       deps.log?.(`categorise ${maskUserId(userId)}: rules ${res.stats.fromRules}, library ${res.stats.fromLibrary}, ai ${res.stats.fromAi}, unknown ${res.stats.unresolved}, ai calls ${res.stats.aiCalls}`);
     }
+    if (!stillThere(deps, state)) return;
     const snap = refresh(state, now);
     ob.step = 'goal';
     await say('digest', lc.digest(lc.digestFigures(snap.analysis, snap.today)));
   });
+  // Deleted at any point while the bank was being read: nothing is saved back, and the bank is told to let go.
+  if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return; }
   deps.store.put(state);
 }
 

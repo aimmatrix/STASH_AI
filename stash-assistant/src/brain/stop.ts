@@ -11,7 +11,7 @@
 // sentence: neither is STOP. When unsure it is NOT STOP, because silencing a person who only asked a question is worse than one more
 // message to someone who meant a sentence. The same whole-message rule decides "delete my data", and nothing is ever deleted on that
 // text alone: it asks once, and only a fresh, in-window DELETE removes the person. Anything else cancels the request.
-import type { Deps, OutboundMessage, UserState } from '../types';
+import type { BankProviderId, Deps, OutboundMessage, UserState } from '../types';
 import { removeUser } from './identity';
 import { maskUserId } from '../log';
 import { deleteAsk, deleteCancelled, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
@@ -31,7 +31,11 @@ export function plain(raw: string): string {
 
 // The carrier-standard opt-outs (STOP, STOPALL, UNSUBSCRIBE, QUIT, END) and the plain ways people say it. CANCEL is NOT here: it is the
 // word for managing billing (task 5.2), and a "cancel" must never be read as an opt-out of messages. OWNER QUESTION in the report.
-const STOP_RE = /^(?:please )?(?:(?:stop|stopall|unsubscribe|quit|end|optout|opt out)(?: (?:it|all|now|please|texting|messaging|messages|texts|everything))?|stop (?:texting|messaging) me|leave me alone)$/;
+const STOP_FAMILY = '(?:stop|stopall|unsubscribe|optout|opt out)';
+// After the opt-out word only these filler words may follow (any number of them): "stop pls", "stop thanks", "unsubscribe me", "stop stop",
+// "STOP ALL MESSAGES", "stop now please". Any other word makes it a sentence, so it is not STOP ("stop sending me daily texts").
+const STOP_TAIL = '(?: (?:it|all|now|please|pls|plz|thanks|thank you|me|texting|messaging|messages|texts|everything|stop))*';
+const STOP_RE = new RegExp(`^(?:please |pls )?(?:${STOP_FAMILY}${STOP_TAIL}|quit|end|leave me alone)$`);
 const START_RE = /^(?:please )?(?:start|unstop|resume|restart|start again|turn me back on)$/;
 const HELP_RE = /^(?:help|info)$/;
 const DELETE_ASK_RE = /^(?:please )?(?:(?:delete|erase|remove|wipe) (?:all )?(?:of )?(?:my|the) (?:data|account|info|information|details|everything|stuff)|(?:delete|erase|wipe) (?:everything|it all|me|my stuff))(?: please| now)?$/;
@@ -148,6 +152,22 @@ async function erase(deps: Deps, state: UserState, sent: OutboundMessage[]): Pro
   }
   return { handled: true, sent, deleted: true };
 }
+
+/**
+ * A bank consent that was just given to someone who is gone (deleted) or has opted out: ended at the provider, best effort, and
+ * nothing of it is kept. Never logs the credential or the error text.
+ */
+export async function revokeLinked(deps: Deps, linked: { provider: BankProviderId; credential?: string }, userId: string): Promise<void> {
+  if (!linked.credential) return;
+  try {
+    await deps.bank?.providers[linked.provider]?.revoke?.(linked.credential);
+  } catch {
+    deps.log?.(`bank revoke for ${maskUserId(userId)} did not work`);
+  }
+}
+
+/** Is this the record the store still holds for this person? False once they were deleted (or the record was replaced) while a slow call was out. */
+export const stillThere = (deps: Pick<Deps, 'store'>, state: UserState): boolean => deps.store.get(state.profile.userId) === state;
 
 /** Tells the bank provider to end Stash's access. 'none': nothing was linked. 'failed': it could not be done (logged without the token). */
 async function revokeBank(deps: Deps, state: UserState): Promise<'none' | 'done' | 'failed'> {
