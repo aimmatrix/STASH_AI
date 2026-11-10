@@ -817,15 +817,16 @@ export function SavePlanScreen({
                     </View>
                 ) : null}
                 {/* The ways in follow the title directly, and the legal line follows them: what tapping
-                    Apple, Google or email agrees to is read with the buttons, never after scrolling past
-                    the optional "How did you hear" chips and code link (which sit below it). */}
+                    Apple, Google or email agrees to is read with the buttons. Then "Have a code?" (one
+                    short link, so it lands above the fold whole instead of half under the footer), and
+                    last the optional "How did you hear" chips, which can run on below the fold. */}
                 <View style={p.stack12}>
                     {signInChoices}
                     {errorNode}
                     {consentLine}
                 </View>
-                {sourceBlock}
                 {codeBlock}
+                {sourceBlock}
             </>
         ) : (
             <>

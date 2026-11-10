@@ -13,7 +13,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, Dimensions, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, Dimensions, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, useWindowDimensions, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -250,6 +250,9 @@ import { StashBotAsleepCard } from '../../components/stashBot/StashBotAsleepCard
 import { useScrollViewport } from '../../hooks/useInViewport';
 import { CHROME_FONT_SCALE, FontScaleCap } from '../../components/fontScaleCap';
 
+/** System text scale above which Home's Activity card stacks each name over its amount. */
+const ACTIVITY_STACK_ABOVE = 1.15;
+
 interface CardAlert {
   id: string;
   bank_account_id: string;
@@ -470,6 +473,9 @@ function SlotItem({ id, winner, onContent, children }: {
 
 export default function DashboardScreen() {
     const memoLanguage = useUiLanguage();
+  // Large text: the half-width Activity card stacks each name over its amount, so the name
+  // gets the card's full width and wraps between words instead of "Balan / ce c…".
+  const stackActivityRows = useWindowDimensions().fontScale > ACTIVITY_STACK_ABOVE;
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges, previewKeptAside } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   // The Stash Bot Home Screen widget (iOS, Pro only, like the bot): written on each return here.
@@ -4357,8 +4363,8 @@ export default function DashboardScreen() {
                 ) : (
                   <View style={styles.transactions}>
                     {activities.slice(0, 2).map((activity) => (
-                      <View key={activity.id} style={styles.transaction}>
-                        <Text style={styles.transactionDesc} numberOfLines={2}>
+                      <View key={activity.id} style={[styles.transaction, stackActivityRows && styles.transactionStacked]}>
+                        <Text style={[styles.transactionDesc, stackActivityRows && styles.transactionDescStacked]} numberOfLines={2}>
                           {activity.description}
                         </Text>
                         <Text style={[styles.transactionAmount, activity.amount < 0 && styles.transactionNegative]}>
@@ -5456,6 +5462,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
+  },
+  // Large text (see ACTIVITY_STACK_ABOVE): name over amount.
+  transactionStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 2,
+  },
+  transactionDescStacked: {
+    flex: 0,
+    alignSelf: 'stretch',
   },
   transactionDesc: {
     fontSize: 13,

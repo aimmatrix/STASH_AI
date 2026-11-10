@@ -62,7 +62,7 @@ export default function SubscriptionsCard({
 
                         <View style={styles.rowBody}>
                             <View style={styles.nameLine}>
-                                <Text style={styles.subName} numberOfLines={1} translate={false}>
+                                <Text style={styles.subName} numberOfLines={2} translate={false}>
                                     {row.merchant}
                                 </Text>
                                 {row.isPro && (
@@ -72,12 +72,12 @@ export default function SubscriptionsCard({
                                 )}
                             </View>
 
-                            <Text style={styles.subDate} numberOfLines={1} translate={false}>
+                            <Text style={styles.subDate} numberOfLines={2} translate={false}>
                                 {row.dateLabel.startsWith('Day ') ? translateUiString('Day {day}').replace('{day}', row.dateLabel.slice(4)) : row.dateLabel}
                                 {row.daysLabel && (
                                     <Text style={row.urgent ? styles.daysUrgent : styles.daysNormal}>
                                         {' · '}
-                                        {translateUiString(row.daysLabel)}
+                                        {translateUiString(row.daysLabel).replace('{count}', String(row.daysLeft))}
                                     </Text>
                                 )}
                                 {row.accountName ? ` · ${row.accountName}` : ''}

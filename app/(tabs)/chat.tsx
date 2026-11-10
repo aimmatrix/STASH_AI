@@ -185,7 +185,7 @@ const ToolsSection = memo(function ToolsSection({ onSimulator }: { onSimulator: 
                             {translateUiString('What-if simulator')}
                         </Text>
                         <View style={styles.statusRow}>
-                            <Text style={[styles.statusLabel, styles.statusLabelDelivered]} numberOfLines={1}>
+                            <Text style={[styles.statusLabel, styles.statusLabelDelivered]} numberOfLines={2}>
                                 {translateUiString('See your balance after a purchase')}
                             </Text>
                         </View>
