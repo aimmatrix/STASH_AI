@@ -64,7 +64,6 @@ it.each([
     mockPro = pro;
     const view = render(<Profile />);
     expect(view.queryByTestId('profile-row-stash-pet')).toBeNull();
-    expect(view.queryByText('Your pet')).toBeNull();
     expect(view.queryByText('Stash Bot')).toBeNull();
 });
 
@@ -73,8 +72,10 @@ it('shows the Pro row and opens Stash Bot', () => {
     const view = render(<Profile />);
     fireEvent.press(view.getByTestId('profile-row-stash-pet'));
     expect(mockPush).toHaveBeenCalledWith('/stash');
-    // On a phone it keeps its own "Your pet" section (the profile card is wide-screen only).
-    expect(view.getByText('Your pet')).toBeTruthy();
+    // On a phone it keeps its own "Stash Bot" section (the profile card is wide-screen only).
+    expect(view.getAllByText('Stash Bot')).toHaveLength(2);
+    expect(view.getByText('Stash Bucks and dress-up')).toBeTruthy();
+    expect(view.queryByText('Your pet')).toBeNull();
     expect(view.queryByTestId('profile-card')).toBeNull();
 });
 
