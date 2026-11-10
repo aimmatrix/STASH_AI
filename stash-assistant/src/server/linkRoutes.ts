@@ -4,6 +4,8 @@
 //   GET <TrueLayer redirect>  -> same as /back (TrueLayer only allows its registered redirect URI)
 //   GET /pay/:token           -> Stripe Checkout at the price for their country (billing/price.ts; a test button without Stripe;
 //                                a country with no price set gets a "coming soon" page and no checkout)
+//   GET /billing/:token       -> a fresh Stripe customer-portal session (update the card, cancel), for the link in a billing text
+//   GET /billing/back         -> where the portal sends them back to: "head back to the chat"
 // Small server-rendered pages: one message, one action, nothing to fill in.
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Deps, UserState } from '../types';
@@ -16,7 +18,11 @@ import { completeLink, failLink, findByLinkToken, findByPayToken, findByRelinkTo
 import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink } from '../bank/sync';
 import { markPaid } from '../brain/trial';
+import { stillThere } from '../brain/stop';
 import { priceForUser, GB_MONTHLY_PENCE, type Price } from '../billing/price';
+import { accessOf, simulatedSubscription } from '../billing/subscription';
+import { applyCheckoutSession } from '../billing/stripeEvents';
+import { createBilling } from '../billing/portal';
 import { channelOf } from '../transport';
 import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
@@ -83,6 +89,9 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
         token: bank.relinkToken!, callbackUrl: backUrl(bank.relinkToken!), userId: state.profile.userId, name: state.profile.name,
         ...(state.profile.email ? { email: state.profile.email } : {}), country: state.profile.country ?? 'GB',
       });
+      // Deleted (or replaced) while the bank was being asked (task 5.2): nothing is saved and nobody is sent on to the bank. The old record
+      // put back would bring the person back with their phone and email. FAIL-SAFE: a link that goes nowhere is worse than one more link.
+      if (!stillThere(deps, state)) return expired(reply);
       bank.relinkMeta = started.meta;
       deps.store.put(state);
       return reply.redirect(started.url, 302);
@@ -146,6 +155,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
         token: ob.linkToken, callbackUrl: backUrl(ob.linkToken), userId: state.profile.userId, name: state.profile.name,
         ...(state.profile.email ? { email: state.profile.email } : {}), country: ob.country ?? 'GB',
       });
+      if (!stillThere(deps, state)) return expired(reply); // deleted (or replaced) while the bank was being asked: same guard as relinkStart
       ob.provider = provider.id;
       ob.linkMeta = started.meta;
       deps.store.put(state);
@@ -217,15 +227,21 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     const live = findByPayToken(deps, req.params.token);
     const state = live ?? (returning ? findByPayToken(deps, req.params.token, { anyAge: true }) : undefined);
     if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1><p>Use the link Stash texted you. If it has expired, text Stash and I'll send you a new one.</p>");
-    if (state.profile.paidAt) return page(reply, 200, 'All set', `<h1>You're all set</h1><p>Head back to ${appName(state)}.</p>`);
+    // Access follows the subscription (billing/subscription.ts): someone whose paid period is over can start again here.
+    if (accessOf(state.profile, deps.clock.now()).access) return page(reply, 200, 'All set', `<h1>You're all set</h1><p>Head back to ${appName(state)}.</p>`);
     const cfg = stripeConfig(env);
 
     if (req.query.session_id && cfg) {
       try {
         const s = await stripeGet(cfg.secretKey, stripeFetch, req.query.session_id);
         if (s.status === 'complete' && s.metadata?.stash_pay_token === req.params.token) {
-          await markPaid(deps, state);
-          return page(reply, 200, 'All set', `<h1>✅ You're all set</h1><p>Head back to ${appName(state)}.</p>`);
+          // The same checks as the webhook (paid, our price, this person), then the grant. The person is looked up again AFTER Stripe
+          // answered, so someone who deleted their data meanwhile is not brought back (and markPaid checks again before it saves).
+          const done = await applyCheckoutSession(deps, env, s, 0);
+          if (done.outcome === 'applied' && done.state && done.state.profile.userId === state.profile.userId && stillThere(deps, done.state)) {
+            return page(reply, 200, 'All set', `<h1>✅ You're all set</h1><p>Head back to ${appName(done.state)}.</p>`);
+          }
+          log(`stripe pay check: ${done.outcome}`);
         }
       } catch (err) { log(`stripe pay check failed: ${errorName(err)}${stripeWhy(err)}`); }
     }
@@ -258,13 +274,32 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       if (stripeConfig(env)) return page(reply, 404, 'Not found', '<h1>Not available</h1>');
       const state = findByPayToken(deps, req.params.token);
       if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1>");
-      await markPaid(deps, state);
+      // Sets the same subscription fields the webhook would (customer, subscription, status, period end), so the rest of Stash cannot tell.
+      await markPaid(deps, state, simulatedSubscription(deps.clock.now()));
       return page(reply, 200, 'All set', `<h1>✅ Marked as paid (test)</h1><p>Head back to ${appName(state)}.</p>`);
     });
   }
+
+  // ---- billing: the link in a billing text ------------------------------------------------------------------------------
+  const billing = createBilling({ env, baseUrl: o.baseUrl, fetch: stripeFetch });
+  app.get('/billing/back', async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
+  app.get<{ Params: { token: string } }>('/billing/:token', async (req, reply) => {
+    const state = findByPayToken(deps, req.params.token);
+    if (!state) return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text BILLING to Stash and I'll send you a new one.</p>");
+    const customerId = state.profile.subscription?.customerId;
+    if (!customerId) return page(reply, 404, 'Nothing to manage', "<h1>There's nothing to manage yet</h1><p>You haven't subscribed to Stash.</p>");
+    if (!billing) return page(reply, 503, 'Billing', "<h1>Billing isn't switched on in this test build</h1>");
+    try {
+      return reply.redirect(await billing.portalUrl(customerId), 303);
+    } catch (err) {
+      log(`stripe portal failed: ${errorName(err)}${stripeWhy(err)}`);
+      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>Try again in a minute.</p><a class="btn" href="/billing/${esc(req.params.token)}">Try again</a>`);
+    }
+  });
 }
 
-interface SubSession { id: string; url?: string | null; status?: string | null; metadata?: Record<string, string> | null }
+/** A Checkout session as Stripe returns it (only the first four fields are read here; applyCheckoutSession reads the rest). */
+type SubSession = { id: string; url?: string | null; status?: string | null; metadata?: Record<string, string> | null } & Record<string, unknown>;
 
 async function stripeForm<T>(key: string, f: Fetch, method: 'GET' | 'POST', path: string, form?: Record<string, string>): Promise<T> {
   const res = await f(`https://api.stripe.com/v1${path}`, {
@@ -297,6 +332,8 @@ export function stripeSubscription(key: string, f: Fetch, i: { token: string; us
     client_reference_id: i.userId,
     'metadata[stash_pay_token]': i.token,
     'subscription_data[metadata][stash_pay_token]': i.token,
+    // The subscription's own events (created, updated, deleted) carry no session, so they name the person themselves.
+    'subscription_data[metadata][stash_user]': i.userId,
     locale: 'en-GB',
     success_url: `${i.baseUrl}/pay/${i.token}?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${i.baseUrl}/pay/${i.token}`,

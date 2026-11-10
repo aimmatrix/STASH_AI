@@ -94,6 +94,18 @@ export function retrieveCheckoutSession(cfg: StripeConfig, sessionId: string, f:
   return call<CheckoutSession>(cfg, f, 'GET', `/checkout/sessions/${encodeURIComponent(sessionId)}`);
 }
 
+/**
+ * A Stripe Customer Portal session (task 5.2): the page where a subscriber updates their card or cancels. POST /v1/billing_portal/sessions
+ * with the customer id and where to send them back to. The URL it returns is short-lived, so it is made when it is asked for and never kept.
+ * (The portal must be set up once in the Stripe dashboard: Settings > Billing > Customer portal.)
+ */
+export async function createPortalSession(cfg: StripeConfig, i: { customerId: string; returnUrl: string }, f: Fetch = fetch): Promise<string> {
+  if (!/^[A-Za-z0-9_]{3,100}$/.test(i.customerId)) throw new StripeError('bad customer id');
+  const s = await call<{ url?: string | null }>(cfg, f, 'POST', '/billing_portal/sessions', { customer: i.customerId, return_url: i.returnUrl });
+  if (!s.url) throw new StripeError('no url');
+  return s.url;
+}
+
 export const CHECKOUT_SESSION_ID = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
 
 /**

@@ -23,6 +23,10 @@
 //   scheduler/*.ts        tick failed                                                      masked user id, error name
 //   server/routes.ts      server error, stripe, webhook failed, rate limit, delivery failed error name / code, no ids from the caller
 //   server/linkRoutes.ts  link/relink failed, stripe, background failed                    provider + status, error name
+//   billing/stripeEvents.ts  one line per subscription event                                the event type (a plain word), a masked user
+//                                                                                          id, a fixed outcome phrase; never a Stripe id,
+//                                                                                          amount, token or Stripe's own text
+//   brain/billingText.ts  CANCEL / BILLING: the portal could not be opened                 error name + HTTP status words (stripeWhy)
 //   server/waitlist.ts, store/store.ts  onWarn                                              a file path only
 //   scripts/demo.ts       one line per demo persona; guard.log (rejected demo replies)      synthetic personas only (simulator artefact)
 //   scripts/*.ts          owner CLI tools (report to the terminal, not a log)               not server logs

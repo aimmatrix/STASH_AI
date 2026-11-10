@@ -222,12 +222,48 @@ export interface Profile {
   currency?: CurrencyCode;
   /** Free trial: ends 7 days after joining. */
   trialEndsAt?: IsoTime;
-  /** Set when the £4.99/month subscription payment completes. */
+  /**
+   * Set when the first subscription payment completes. A RECORD of having paid, no longer the access switch: access follows
+   * `subscription` (billing/subscription.ts accessOf). A user with only `paidAt` (paid before subscriptions were tracked) keeps access.
+   */
   paidAt?: IsoTime;
+  /** The Stripe subscription as the webhook last told us (task 5.2). Absent for anyone who never paid through a tracked checkout. */
+  subscription?: SubscriptionRecord;
   /** Unguessable token in their payment link (/pay/<token>). */
   payToken?: string;
   /** When payToken was made. The page refuses a token older than PAY_TOKEN_TTL_MS (brain/identity.ts); with no time it counts as expired. */
   payTokenAt?: IsoTime;
+}
+
+/** The statuses Stripe gives a subscription (the ones we place; any other word is left alone and logged). */
+export type SubscriptionStatus = 'active' | 'trialing' | 'past_due' | 'unpaid' | 'canceled' | 'incomplete' | 'incomplete_expired';
+
+/**
+ * What Stripe last told us about one person's subscription (task 5.2, billing/stripeEvents.ts). Access is read from it by
+ * billing/subscription.ts and nowhere else.
+ */
+export interface SubscriptionRecord {
+  /** Stripe's customer id (cus_...): what the billing portal is opened for. */
+  customerId?: string;
+  subscriptionId: string;
+  status: SubscriptionStatus;
+  /** When the paid period ends. Access to a cancelled or lapsed subscription lasts until then. */
+  currentPeriodEnd?: IsoTime;
+  /** They (or we) cancelled, to take effect when the paid period ends: access carries on until then. */
+  cancelAtPeriodEnd: boolean;
+  /** `created` (Unix seconds) of the newest Stripe event applied: an older event never overwrites newer state. */
+  eventAt: number;
+  /** The invoice of the latest payment seen, so a refund of an older charge can be told from a refund of this one. */
+  lastInvoiceId?: string;
+  /** A full refund of the current payment: access ended then (and comes back only with a newer paid invoice). */
+  refundedAt?: IsoTime;
+  refundedInvoice?: string;
+  /** The invoice whose "your payment didn't go through" note is still to be sent (set by Stripe's events, cleared when sent). */
+  pastDueKey?: string;
+  /** Invoices already told about (a few, newest last): never the same one twice. */
+  pastDueNotified?: string[];
+  /** The one "your subscription has ended" note, once sent: `${subscriptionId}:${how it ended}`. */
+  endNoticeKey?: string;
 }
 
 /**
@@ -288,6 +324,7 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
   | 'over_alert' | 'eod_rebalance' | 'weekly_review' | 'goal_confirm' | 'goal_update'
   | 'bill_heads_up' | 'income_landed' | 'reply' | 'system'
   | 'intro' | 'link' | 'bank_linked' | 'digest' | 'budget' | 'subscriptions' | 'sub_reminder' | 'trial'
+  | 'billing'              // a payment that did not go through, a subscription that ended, the answer to CANCEL / BILLING (task 5.2)
   | 'event_eve'            // 18:00 the day before a plan they told Stash about (brain/memory.ts)
   | 'optout';              // the answer to STOP, START, HELP-while-stopped and DELETE: the only kind a stopped number is ever sent (brain/stop.ts)
 
@@ -592,6 +629,8 @@ export interface Deps {
   library?: import('./engine/categoryLibrary').CategoryLibrary;
   /** Where links in messages point, e.g. http://localhost:4400 or the public tunnel. */
   baseUrl?: string;
+  /** Stripe's billing portal for the CANCEL / BILLING texts (billing/portal.ts). Absent = no Stripe: those texts say so. */
+  billing?: { portalUrl(customerId: string): Promise<string> };
   /** Live bank data: the providers and the vault for their credentials. Absent = no sync (demo personas only). */
   bank?: { providers: import('./bank').Providers; vault: import('./bank/vault').Vault };
 }

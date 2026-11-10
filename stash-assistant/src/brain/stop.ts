@@ -14,6 +14,7 @@
 import type { BankProviderId, Deps, OutboundMessage, UserState } from '../types';
 import { removeUser } from './identity';
 import { maskUserId } from '../log';
+import { billingRuns, settleBillingNotes } from '../billing/subscription';
 import { deleteAsk, deleteCancelled, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
@@ -56,7 +57,8 @@ export function isOptOutInput(state: UserState, raw: string): boolean {
 }
 
 /** What STOP clears so that nothing that was owed is sent after START (no backlog) and no sign-up message is released. */
-function clearOwed(state: UserState): void {
+function clearOwed(state: UserState, now: Date): void {
+  settleBillingNotes(state.profile, now); // a billing note that was due is not sent after START either (task 5.2)
   for (const m of state.outbox) {
     if (m.delivery?.status === 'held') m.delivery = { channel: m.delivery.channel, ok: false, status: 'dropped' };
   }
@@ -89,12 +91,12 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
 
   // 1. STOP, from any state. Pending numbers, mid-link, mid-question, paused, trial, paid, unpaid: all the same.
   if (STOP_RE.test(t)) {
-    if (state.profile.stopped) { clearOwed(state); return done(); } // already stopped: no second confirmation
+    if (state.profile.stopped) { clearOwed(state, now); return done(); } // already stopped: no second confirmation
     state.profile.stopped = true;
     state.profile.stoppedAt = now.toISOString();
     state.profile.paused = true; // the scheduler's own quiet switch (it never reads `stopped`)
     state.flags.pausedNoticeSent = true;
-    clearOwed(state);
+    clearOwed(state, now);
     await say(optedOut());
     return done();
   }
@@ -105,7 +107,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     state.profile.stoppedAt = undefined;
     state.profile.paused = false;
     state.flags.pausedNoticeSent = false;
-    clearOwed(state);
+    clearOwed(state, now);
     await say(optedBackIn());
     return done();
   }
@@ -121,7 +123,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
   }
   if (DELETE_ASK_RE.test(t)) {
     state.flags.deleteAskedAt = now.toISOString();
-    await say(deleteAsk({ paid: Boolean(state.profile.paidAt) }));
+    await say(deleteAsk({ paid: billingRuns(state.profile, now) }));
     return done();
   }
 
@@ -141,7 +143,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
  */
 async function erase(deps: Deps, state: UserState, sent: OutboundMessage[]): Promise<OptOutResult> {
   const userId = state.profile.userId;
-  const paid = Boolean(state.profile.paidAt);
+  const paid = billingRuns(state.profile, deps.clock.now()); // "billing continues until you cancel it" only while it does (task 5.2)
   const bank = await revokeBank(deps, state);
   try {
     sent.push(await deps.send(userId, 'optout', deleteDone({ paid, bank })));

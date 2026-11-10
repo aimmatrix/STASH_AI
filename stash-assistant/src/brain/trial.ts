@@ -8,21 +8,28 @@
 // The price is per country (billing/price.ts). A country with no price set (Nigeria until PRICE_NG_MONTHLY is set) gets one
 // "price coming soon" line the day before the trial ends, no link, and no end: updates carry on (OWNER QUESTION).
 // Demo-persona users have no trialEndsAt and never see any of this.
-import type { Deps, IsoDay, Profile, UserState } from '../types';
+import type { Deps, IsoDay, Profile, SubscriptionRecord, UserState } from '../types';
 import * as lc from '../copy/linking';
+import * as bc from '../copy/billing';
 import { day as dayText } from '../copy/format';
 import { addDays, diffDays, localAt, localMinutes, toLocalIsoDay, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { priceForUser } from '../billing/price';
+import { accessOf, everPaid } from '../billing/subscription';
 import { hasTextedFirst } from '../transport/trust';
 import { normaliseText } from './rules';
 import { payUrl, type Say } from './linking';
+import { stillThere } from './stop';
 
 export type TrialPhase = 'none' | 'trial' | 'last_day' | 'grace' | 'ended' | 'paid';
 
 export function trialPhase(profile: Profile, now: Date): TrialPhase {
+  // Access follows the subscription (billing/subscription.ts), not paidAt. 'paid' = has access through a payment; a subscriber whose paid
+  // period is over is 'ended' like an unpaid trial (updates stop, any text gets the way to restart), whatever the trial dates say.
+  const a = accessOf(profile, now);
+  if (a.access) return 'paid';
+  if (a.state === 'ended') return priceForUser(profile) ? 'ended' : 'none'; // no price in their country: nothing to restart with, updates carry on
   if (!profile.trialEndsAt) return 'none';
-  if (profile.paidAt) return 'paid';
   // No price in their country: nothing to pay, so there is no trial end (updates carry on, no pay link). OWNER QUESTION.
   if (!priceForUser(profile)) return 'none';
   const tz = timeZoneFor(profile);
@@ -49,7 +56,7 @@ const LATE_MINUTES = 21 * 60 + 30;
  */
 export function settleTrialPrice(state: UserState, now: Date): boolean {
   const { profile, flags } = state;
-  if (!profile.trialEndsAt || profile.paidAt) return false;
+  if (!profile.trialEndsAt || everPaid(profile)) return false;
   if (!priceForUser(profile)) {
     if (flags.trialUnpriced) return false;
     flags.trialUnpriced = true;
@@ -111,7 +118,7 @@ function reachable(state: UserState): boolean {
  */
 export function trialStepToday(state: UserState, day: IsoDay, opts: { review?: boolean } = {}): TrialDue['step'] | null {
   const { profile, flags } = state;
-  if (!profile.trialEndsAt || profile.paidAt || profile.paused) return null;
+  if (!profile.trialEndsAt || everPaid(profile) || profile.paused) return null; // someone who ever paid gets the billing notes (billing/notes.ts), never the trial's
   const endDay = toLocalIsoDay(new Date(profile.trialEndsAt), timeZoneFor(profile));
   const dayBefore = addDays(endDay, -1);
   // Never ask anyone to pay a price that is not set: only the notice that it is coming.
@@ -179,6 +186,13 @@ export async function trialReply(deps: Deps, state: UserState, raw: string, now:
     const price = priceForUser(state.profile);
     // trialPhase is 'ended' only when there is a price (see above), but a null here must never reach a text.
     if (!price) return false;
+    // A subscriber whose paid period is over restarts; the trial's "your free week has ended" would be wrong for them.
+    const a = accessOf(state.profile, now);
+    if (a.state === 'ended') {
+      const url = payUrl(deps, state);
+      await say('billing', help ? lc.trialHelp(url) : a.how === 'refunded' ? bc.refundedEnded(url) : bc.subscriptionEnded(url, price.line));
+      return true;
+    }
     await say('trial', help ? lc.trialHelp(payUrl(deps, state)) : lc.trialEnded(payUrl(deps, state), price.line));
     return true;
   }
@@ -189,11 +203,23 @@ export async function trialReply(deps: Deps, state: UserState, raw: string, now:
   return false;
 }
 
-/** Payment completed (Stripe webhook or the test page): record it and say thanks. */
-export async function markPaid(deps: Deps, state: UserState): Promise<void> {
-  if (state.profile.paidAt) return;
-  state.profile.paidAt = deps.clock.now().toISOString();
+/**
+ * Payment completed (a verified Stripe event, the return page, or the simulator's test page): record it and say thanks, once.
+ * With `sub` the subscription is stored and access follows it (billing/subscription.ts); without it (a bare call) only the paidAt
+ * record is set, as before. The thanks goes only when access BEGINS (not on a repeat, not to someone who opted out).
+ *
+ * The record read before a slow call (Stripe's return page asks Stripe first) is checked against the store: if the person was deleted
+ * meanwhile (or the record replaced) nothing is saved and nothing is sent, so DELETE is never undone (the same guard as stop.ts stillThere).
+ */
+export async function markPaid(deps: Deps, state: UserState, sub?: SubscriptionRecord): Promise<void> {
+  if (!stillThere(deps, state)) return;
+  const p = state.profile;
+  const had = accessOf(p, deps.clock.now()).access;
+  if (!sub && had) return;
+  if (sub) p.subscription = sub;
+  if (!p.paidAt) p.paidAt = deps.clock.now().toISOString();
   deps.store.put(state);
-  await deps.send(state.profile.userId, 'trial', lc.paid(priceForUser(state.profile)?.line ?? null));
-  deps.store.put(state);
+  if (had || p.stopped) return;
+  await deps.send(p.userId, 'trial', lc.paid(priceForUser(p)?.line ?? null));
+  if (stillThere(deps, state)) deps.store.put(state);
 }

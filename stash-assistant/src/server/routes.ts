@@ -50,6 +50,7 @@ import {
 } from './rateLimit';
 import { trustProxyFn } from './proxy';
 import { createReplayGuard } from './replayGuard';
+import { BILLING_EVENT_TYPES, type StripeEvent } from '../billing/stripeEvents';
 import { attachSse, inboundToItem, outboundToItem } from './sse';
 import {
   CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, createCheckoutSession, retrieveCheckoutSession,
@@ -86,7 +87,16 @@ export interface BuildServerOptions {
   stripeFetch?: Fetch;
   /** Extra routes (bank linking and payment pages, server/linkRoutes.ts). */
   register?: (app: FastifyInstance) => void;
-  /** A Stash subscription checkout completed (webhook), by the pay token in its metadata (and the user id Stash put in client_reference_id). */
+  /**
+   * Every signed subscription event (checkout completed, subscription created / updated / deleted, invoice paid / payment failed, charge
+   * refunded) after the signature and replay checks (task 5.2: billing/stripeEvents.ts decides what each one means). A throw is logged by
+   * name only and answered 200: the replay guard has recorded the id, so a retry would be dropped anyway.
+   */
+  onStripeEvent?: (event: StripeEvent) => Promise<unknown>;
+  /**
+   * LEGACY hook, called for a subscription checkout that carries the pay token (by the pay token in its metadata and the user id in
+   * client_reference_id). It checks nothing: production wiring uses onStripeEvent, which does. Kept for the two route tests that use it.
+   */
   onSubscriptionPaid?: (payToken: string, userId?: string) => Promise<void>;
   /** Wall-clock milliseconds for rate limits and the replay memory (tests pass a fake they move by hand). Default Date.now. */
   now?: () => number;
@@ -339,7 +349,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       if (!verifyStripeSignature(raw, typeof sig === 'string' ? sig : undefined, cfg.webhookSecret)) {
         return reply.code(400).send({ error: 'This request was not signed by Stripe.' });
       }
-      let event: { id?: string; type?: string; data?: { object?: Record<string, unknown> } };
+      let event: StripeEvent;
       try { event = JSON.parse(raw); } catch { return reply.code(400).send({ error: 'That request was not valid JSON.' }); }
       // A delivery seen before (Stripe retries, or a captured request replayed inside the signature window) is
       // answered 200 and does nothing. Real Stripe events always carry an id; one without is still processed, because
@@ -347,15 +357,26 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       if (typeof event.id === 'string' && event.id && !replay.firstTime('stripe', event.id)) return { received: true };
       const obj = event.data?.object ?? {};
       const subToken = (obj.metadata as Record<string, unknown> | undefined)?.stash_pay_token;
-      if (event.type === 'checkout.session.completed' && obj.mode === 'subscription' && typeof subToken === 'string') {
-        await o.onSubscriptionPaid?.(subToken, typeof obj.client_reference_id === 'string' ? obj.client_reference_id : undefined);
-        log('stripe: Stash subscription paid');
-      } else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+      const type = typeof event.type === 'string' ? event.type : '';
+      const billing = async () => {
+        try { await o.onStripeEvent?.(event); } catch (err) { log(`stripe event handler failed: ${errorName(err)}`); }
+      };
+      const sessionEvent = type === 'checkout.session.completed' || type === 'checkout.session.async_payment_succeeded';
+      if (sessionEvent && obj.mode === 'subscription') {
+        if (typeof subToken === 'string') await o.onSubscriptionPaid?.(subToken, typeof obj.client_reference_id === 'string' ? obj.client_reference_id : undefined);
+        await billing();
+      } else if (BILLING_EVENT_TYPES.has(type) && !sessionEvent && type !== 'charge.refunded') {
+        await billing();
+      } else if (sessionEvent) {
         const e = settle(obj as unknown as CheckoutSession);
         if (e) log(`stripe: waitlist entry ${e.id} paid, place ${e.position}`);
-      } else if (event.type === 'charge.refunded' && obj.refunded === true && typeof obj.payment_intent === 'string') {
-        const e = waitlist.markRefunded(obj.payment_intent);
-        if (e) log(`stripe: waitlist entry ${e.id} refunded`);
+      } else if (type === 'charge.refunded') {
+        // A refund is for the paid waitlist (an early-access entry) or for a subscriber: each looks its own up and the other finds nothing.
+        if (obj.refunded === true && typeof obj.payment_intent === 'string') {
+          const e = waitlist.markRefunded(obj.payment_intent);
+          if (e) log(`stripe: waitlist entry ${e.id} refunded`);
+        }
+        await billing();
       }
       return { received: true };
     });

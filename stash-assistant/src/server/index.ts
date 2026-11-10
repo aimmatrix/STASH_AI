@@ -19,9 +19,9 @@ import { receiveInbound } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
 import { createProviders } from '../bank';
 import { createVault, KEY_ENV } from '../bank/vault';
-import { findPayer } from '../brain/linking';
 import { removeAllUsers, removeUser } from '../brain/identity';
-import { markPaid } from '../brain/trial';
+import { handleStripeEvent } from '../billing/stripeEvents';
+import { createBilling } from '../billing/portal';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
 import { registerLinkRoutes } from './linkRoutes';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
@@ -74,7 +74,7 @@ const vault = createVault(env);
 if (!vault.keyed && !vault.canStore) {
   console.warn(`${KEY_ENV} is not set: a linked bank is read once, at link time, and live bank sync is off. Set it to 32 random bytes (openssl rand -hex 32).`);
 }
-const deps: Deps = { store, clock, llm, send, log, guardLog, library, baseUrl, bank: { providers, vault } };
+const deps: Deps = { store, clock, llm, send, log, guardLog, library, baseUrl, bank: { providers, vault }, billing: createBilling({ env, baseUrl }) };
 
 const handlers: AppHandlers = {
   onboard: (i) => onboardUser(deps, {
@@ -115,10 +115,8 @@ const handlers: AppHandlers = {
 const app = await buildServer({
   store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
   register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log }),
-  onSubscriptionPaid: async (token, userId) => {
-    const state = findPayer(deps, token, userId);
-    if (state) await markPaid(deps, state);
-  },
+  // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).
+  onStripeEvent: (event) => handleStripeEvent(deps, env, event),
 });
 // Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
 const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`) }) : null;

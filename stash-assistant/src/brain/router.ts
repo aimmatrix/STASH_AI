@@ -25,6 +25,7 @@ import { adoptEarlyLink } from '../bank/state';
 import { lookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { samePaymentAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
 import { trialReply } from './trial';
+import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { memoryTurn, touchesMemory } from './memoryTurn';
@@ -114,6 +115,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (!raw) return;
   const { deps, state } = c;
   const sayIt: Say = (kind, text) => say(c, kind, text);
+  // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
+  // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
+  if (await billingReply(deps, state, raw, c.now, sayIt)) return;
   if (await trialReply(deps, state, raw, c.now, sayIt)) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and

@@ -47,6 +47,18 @@ export function linkUrl(deps: Deps, token: string): string {
  * missing, expired or nearly so, a new one is made (the old page stops working) and saved. The page itself refuses an expired one.
  */
 export function payUrl(deps: Deps, state: UserState): string {
+  return `${base(deps)}/pay/${liveToken(deps, state)}`;
+}
+
+/**
+ * The link in a billing text that has to outlive Stripe's own short-lived portal link (task 5.2): /billing/<token> opens a fresh portal
+ * session when it is tapped (server/linkRoutes.ts). It carries the same token as the pay link, with the same renewal.
+ */
+export function billingUrl(deps: Deps, state: UserState): string {
+  return `${base(deps)}/billing/${liveToken(deps, state)}`;
+}
+
+function liveToken(deps: Deps, state: UserState): string {
   const now = deps.clock.now();
   const p = state.profile;
   if (!p.payToken || tokenNeedsRenewal(p.payTokenAt, PAY_TOKEN_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, now)) {
@@ -54,7 +66,7 @@ export function payUrl(deps: Deps, state: UserState): string {
     p.payTokenAt = now.toISOString();
     if (deps.store.get(p.userId) === state) deps.store.put(state);
   }
-  return `${base(deps)}/pay/${p.payToken}`;
+  return p.payToken;
 }
 
 /** The user whose bank-link page this is: an exact match on a token that has not expired (LINK_TTL_MS). */

@@ -36,6 +36,7 @@ import * as copy2 from '../copy/linking';
 import { dueTomorrow, isLinking, relinkMessage } from '../brain/linking';
 import { promisedLater } from '../brain/promised';
 import { settleTrialPrice, trialDue, updatesStopped } from '../brain/trial';
+import { billingDue } from '../billing/notes';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
 import { eventRoom, eventsOn, eventsOwed } from '../brain/memory';
@@ -264,7 +265,7 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
     await heldOver(c);
     // Anything still owed from yesterday goes now (an event text, a subscription reminder, a review that could not go),
     // unless the 08:30 reminder will carry the event and subscription lines.
-    await sendOwed(c, state.profile.dailyReminders ? ['review', 'pay', 'relink'] : ['review', 'event', 'sub', 'pay', 'relink']);
+    await sendOwed(c, state.profile.dailyReminders ? ['billing', 'review', 'pay', 'relink'] : ['billing', 'review', 'event', 'sub', 'pay', 'relink']);
   } else if (hhmm === REMINDER) await dailyReminder(c);
   else if (hhmm === EOD) await endOfDay(c);
 }
@@ -308,13 +309,15 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
 }
 
 /** Everything that can be owed to a user right now, as parts (empty when nothing of that kind is). */
-interface Owed { trial: Part[]; event: Part[]; sub: Part[]; review: Part[]; pay: Part[]; relink: Part[] }
+interface Owed { trial: Part[]; billing: Part[]; event: Part[]; sub: Part[]; review: Part[]; pay: Part[]; relink: Part[] }
 
 function owedNow(c: Ctx, snap?: Snapshot): Owed {
   const live = liveFor(c);
   const one = (p: Part | null): Part[] => (p ? [p] : []);
   return {
     trial: one(trialPart(c)),
+    // Like the trial's: it also goes to someone whose updates have stopped (that is when "your subscription has ended" is told).
+    billing: one(billingPart(c)),
     event: live ? eventParts(c, snap) : [],
     sub: live ? one(subReminderPart(c, snap)) : [],
     review: live ? one(heldReviewPart(c)) : [],
@@ -350,7 +353,7 @@ async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<Outbou
   settleTrialPrice(state, now);
   await withCurrency(state.profile.currency, async () => {
     const owed = owedNow(c);
-    if (owed.trial.length > 0) await sendProactive(c, pick(owed, ['trial', 'event', 'sub', 'review', 'pay', 'relink']));
+    if (owed.trial.length > 0 || owed.billing.length > 0) await sendProactive(c, pick(owed, ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink']));
     else await sendOwed(c, ['review', 'event', 'sub', 'pay', 'relink']);
   });
   return saveUnlessGone(deps, userId, state, c.sent);
@@ -373,6 +376,12 @@ function relinkPart(c: Ctx): Part | null {
 /** Can this user be sent bank-based updates at all right now? (Not while linking, not after an unpaid trial, not paused.) */
 function liveFor(c: Ctx): boolean {
   return !isLinking(c.state) && !updatesStopped(c.state.profile, c.at) && !c.state.profile.paused;
+}
+
+/** The billing note due now (a payment that did not go through, a subscription that ended), as a part: at most one per invoice / ending. */
+function billingPart(c: Ctx): Part | null {
+  const b = billingDue(c.deps, c.state, c.at);
+  return b ? { kind: 'billing', lead: b.text, done: b.done } : null;
 }
 
 /** The trial message due now (day-before notice, pay link, day-after follow-up), as a part. */
@@ -723,13 +732,15 @@ async function evening(c: Ctx): Promise<void> {
     // The pay link goes with the first Sunday review (brain/trial.ts): known here, before the trial part is built, as the same test
     // weeklyReviewParts uses to decide whether this week's review is still to be sent.
     c.reviewToday = sunday && state.flags.reviewSentWeek !== snap.plan.weekStart;
-    parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay', 'relink']));
+    parts.push(...pick(owedNow(c, snap), ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink']));
     if (sunday) parts.push(...weeklyReviewParts(c, snap));
     const list = headsUps(c, snap);
     if (list.length > 0 && (parts.length > 0 || (!sunday && !eodExpected(c, snap)))) parts.push(...headsUpParts(c, list));
   } else {
     const trial = trialPart(c);
     if (trial) parts.push(trial);
+    const billing = billingPart(c);
+    if (billing) parts.push(billing);
   }
   await sendProactive(c, parts);
 }
@@ -809,7 +820,7 @@ async function endOfDay(c: Ctx): Promise<void> {
       done: () => { flags.eodSentDay = c.day; },
     });
   }
-  parts.push(...pick(owedNow(c, snap), ['trial', 'event', 'sub', 'review', 'pay', 'relink']));
+  parts.push(...pick(owedNow(c, snap), ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink']));
   const list = headsUps(c, snap);
   if (list.length > 0 && (parts.length > 0 || weekdayOf(c.day) !== 7)) parts.push(...headsUpParts(c, list));
   await sendProactive(c, parts);

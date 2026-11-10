@@ -31,8 +31,10 @@ export const PART_ORDER = ['reminder', 'review', 'eod', 'trial', 'event', 'sub_r
  * Parts that rank after all of PART_ORDER (kept out of that list on purpose: it is the documented priority order).
  * 'relink': the one text that tells a user their bank link has ended (task 2.1). It rides on the day's message or,
  * when it is the only thing due, it is the day's message; it stays owed (BankSync.relinkOwed) until it is sent once.
+ * 'billing': a payment that did not go through, or a subscription that ended (task 5.2, billing/notes.ts). Derived from the stored subscription,
+ * so a note that does not fit or cannot go today is simply still due at the next allowed time. Not in PROMISED (that list is fixed by a test).
  */
-export const LAST_PARTS = ['relink'] as const;
+export const LAST_PARTS = ['relink', 'billing'] as const;
 export type PartKind = (typeof PART_ORDER)[number] | (typeof LAST_PARTS)[number];
 
 /** Where a part sits in the order: PART_ORDER first, then LAST_PARTS. */
@@ -52,6 +54,7 @@ export const MESSAGE_KIND: Record<PartKind, OutboundKind> = {
   heads_up: 'bill_heads_up',
   income: 'income_landed',
   relink: 'link',
+  billing: 'billing',
 };
 
 /** Parts that do not use up the day: the opt-in daily reminder (over alerts never come through here). OWNER QUESTION: keep exempt? */
