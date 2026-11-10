@@ -373,25 +373,50 @@ const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|${WEEKDAY})\\b|
 /** The person did it: they spent, paid, bought, had. (Not "cost"/"costs": "my rent costs £650" describes a bill.) */
 const ACTION = /\b(?:spent|spend|spending|paid|pay|bought|buy|got|grabbed|picked up|had|treated|splashed|cost me|ordered)\b/;
 
+/** A past doing word ("spent", "paid", "bought", "cost me", "got" (not "got to")) earlier in the text: what follows is a comment on a spend, not a plan. */
+const DONE_BEFORE = /\b(?:spent|paid|bought|cost me|got(?! to\b)|grabbed|treated)\b/;
+/** The text is about the future. A plan word that comes AFTER a past doing word ("paid £12 for lunch, will do better tomorrow") does not make the spend a plan. */
+function isPlan(t: string): boolean {
+  const m = PLAN.exec(t);
+  return !!m && !DONE_BEFORE.test(t.slice(0, m.index));
+}
+
 /** Why this text is not a spend, or null when it may be one. `acts`: the text has a doing word. */
 function notSpendKind(t: string, acts: boolean): NotSpendKind | null {
   if (MONEY_IN.test(t) || GOT_FROM.test(t)) return 'money_in';
   if (OWED.test(t)) return 'owed';
   if (!acts && (REGULAR_NOUN.test(t) || RECURRING.test(t) || PRICE_CHANGE.test(t))) return 'regular';
-  if (PLAN.test(t)) return 'plan';
+  if (isPlan(t)) return 'plan';
   if (OTHER_DAY.test(t)) return 'other_day';
   return null;
 }
 
 /**
- * The amount in a text and whether it said what it is. A bare '8.30', '5k' or '12.05' (no sign or word) could be a time, a distance
- * or a date: it counts as a spend only with a doing word ("spent 4.50 on coffee"). money.ts reads every amount: this adds no pattern.
+ * The amount in a text, whether it said what it is, and (when two readings disagree) the other one.
+ * A bare '8.30', '5k' or '12.05' (no sign or word) could be a time, a distance or a date: it counts as a spend only with a doing word
+ * ("spent 4.50 on coffee"). money.ts reads every amount (and drops a clock time like "the 7.45 train"): this adds no pattern. Order:
+ *  1. the amount straight after a doing word ("spent 12.50", "paid £8", "cost me 900") is the spend, whatever else is in the text
+ *     ("spent 12.50 on lunch, only £20 left" is £12.50; "spent 25.00 on dinner plus a £5 tip" is £25);
+ *  2. otherwise an amount with a sign or a currency word ("caught the 7.45 train, cost me £12"... the time is already dropped);
+ *  3. a bare amount and a signed one that disagree, with neither rule deciding, are `conflict`: the caller logs NOTHING and asks which.
  */
-function readAmount(t: string): { pence: Pence; signed: boolean } | null {
-  // A mention with a sign or a currency word beats a bare number anywhere in the text ("caught the 7.45 train, cost me £12" is £12).
+const DOING_BEFORE_AMOUNT = /\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?)\s+(?:(?:about|around|roughly|only|just|up)\s+)*/g;
+function readAmount(t: string): { pence: Pence; signed: boolean; conflict?: Pence } | null {
   const mentions = moneyMentions(t);
-  const first = mentions.find((m) => m.currency !== undefined) ?? mentions[0];
-  if (first) return { pence: first.pence, signed: first.currency !== undefined };
+  DOING_BEFORE_AMOUNT.lastIndex = 0;
+  for (let m = DOING_BEFORE_AMOUNT.exec(t); m; m = DOING_BEFORE_AMOUNT.exec(t)) {
+    const at = m.index + m[0].length;
+    const direct = mentions.find((x) => x.index === at);
+    if (direct) return { pence: direct.pence, signed: direct.currency !== undefined };
+    // a bare whole number straight after the doing word ("spent 20 on lunch"): amountOf's own verb-and-number reading
+    // (same follow-on rules as amountOf: "bought 2 tickets" is a count, "spent 20 on lunch" is an amount)
+    const bare = t.slice(at).match(new RegExp(`^(\\d{1,9}(?:\\.\\d{1,2})?)\\b${NOT_CUT}${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
+    if (bare && Number(bare[1]) > 0) return { pence: Math.round(Number(bare[1]) * 100), signed: false };
+  }
+  const signed = mentions.find((x) => x.currency !== undefined);
+  const bare = mentions.find((x) => x.currency === undefined);
+  if (signed) return { pence: signed.pence, signed: true, ...(bare && bare.pence !== signed.pence ? { conflict: bare.pence } : {}) };
+  if (bare) return { pence: bare.pence, signed: false };
   const p = amountOf(t);
   return p === null ? null : { pence: p, signed: false };
 }
@@ -555,6 +580,13 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   // answer, not a spend. FAIL-SAFE: a short reply with a number, right after a question, is never logged.
   if (ctx.justAsked && !acts && !questionish && /\d/.test(t) && t.split(' ').length <= 4) {
     return notSpendRes('answer', reading?.pence);
+  }
+
+  // A bare amount and a signed amount that disagree, and no doing word says which is the spend: log NOTHING and ask (both are offered).
+  // FAIL-SAFE: never pick one of two amounts for the person.
+  if (reading?.conflict !== undefined && !questionish) {
+    const both: Intent[] = [{ type: 'log_spend', amount: reading.pence }, { type: 'log_spend', amount: reading.conflict }];
+    return res({ type: 'unknown' }, 0.4, both, true);
   }
 
   // Logging a spend. A bare number ('8.30', '5k', '12.05') says nothing about what it is: it needs a doing word ('spent 4.50').

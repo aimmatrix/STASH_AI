@@ -286,7 +286,7 @@ const nextWord = (text: string, from: number): string => /^\s*([a-z']+)/i.exec(t
 // ---------------------------------------------------------------------------
 
 /** What a reply can say a figure is. fits / nofit are the can-afford and can't-afford claims. */
-export type Pole = 'left' | 'over' | 'spent' | 'saved' | 'fits' | 'nofit' | 'amount';
+export type Pole = 'left' | 'over' | 'spent' | 'saved' | 'fits' | 'nofit' | 'amount' | 'unsure';
 // 'amount' is only ever DECLARED by the engine ('£32 amount': a figure that is neither left nor over, such as today's amount once something
 // is spent). A reply never says it, so any 'left', 'over' or the like on such a figure is refused while a bare '£32 a day' passes.
 /** What each pole is compatible with when the engine supplied the other one ('£14 left' also lets 'you can afford it' through). */
@@ -296,7 +296,9 @@ const IMPLIES: Partial<Record<Pole, Pole>> = { left: 'fits', over: 'nofit' };
 // FAIL-SAFE: '£230 over this week' / 'over the week' could mean either, so it counts as 'over' (and is refused unless the engine said over).
 const OVER_SPREADS = /^\s*(?:the\s+(?:next|rest|coming|whole|course|last)|next|\d|a\s+(?:day|week|month)|those|these|them|it\b|all\b|and\b)/i;
 const OVER_WORDS = new Set(['over', 'above', 'past', 'short', 'behind', 'in the red', 'more than', 'on top']);
-const NEGATION_BEFORE = /\b(?:not|never|no longer|isn'?t|won'?t|wouldn'?t)\s+(?:be\s+|go\s+|been\s+)?$/i;
+// FAIL-SAFE (task 4.3, rework 2): a meaning word next to a figure in a clause that also holds a negation ("You aren't £20 over", "You're
+// nowhere near £20 over", "It wouldn't put you £80 over") is not read as 'over' or as 'left': it is UNSURE, and an unsure figure is refused.
+const NEGATION = /\b(?:not|never|no|nowhere|hardly|barely|scarcely|without|nothing|none|neither|nor)\b|n['’]t\b/i;
 
 /**
  * The meanings a reply gives the figure `t` in `text`: the words straight after it ('£14 left', '£14 over', 'a £60 jacket fits'),
@@ -315,13 +317,13 @@ function polesAround(text: string, t: NumberToken, from: number, to: number): Po
   if (first) {
     const word = first[1];
     if (['over', 'above'].includes(word) && OVER_SPREADS.test(first[2])) { /* spreads the figure: says nothing */ }
-    else if (OVER_WORDS.has(word)) found.add(NEGATION_BEFORE.test(before) ? 'left' : 'over');
+    else if (OVER_WORDS.has(word)) found.add('over');
     else found.add('left');
   }
   const loose = /\b(left|remaining|spare|to spend|spent|saved|earned|received)\b/.exec(after.split(/\s+/).slice(0, 5).join(' '));
   if (loose) found.add(['spent'].includes(loose[1]) ? 'spent' : ['saved', 'earned', 'received'].includes(loose[1]) ? 'saved' : 'left');
   const tooMuch = /\b(too much|too expensive|too pricey|out of reach)\b/.exec(after.split(/\s+/).slice(0, 8).join(' ')) ?? /\b(?:is|are|would be|will be)\s+more than\b/.exec(after.split(/\s+/).slice(0, 6).join(' '));
-  if (tooMuch && !NEGATION_BEFORE.test(after.slice(0, tooMuch.index))) found.add('nofit');
+  if (tooMuch && !NEGATION.test(after.slice(0, tooMuch.index))) found.add('nofit');
   if (/^\s*(?:\w+\s+){0,3}?(?:doesn'?t|does not|won'?t|will not|wouldn'?t|would not|isn'?t|is not|can'?t|cannot)\s+(?:quite\s+)?(?:fit|work|be afforded)\b/.test(after)) found.add('nofit');
   else if (/^\s*(?:\w+\s+){0,3}?(?:fits?|is affordable|are affordable)\b/.test(after)) found.add('fits');
 
@@ -331,6 +333,8 @@ function polesAround(text: string, t: NumberToken, from: number, to: number): Po
   if (did) found.add(did[1] === 'spent' ? 'spent' : 'saved');
   const afford = /\b(?:(can'?t|cannot|can not|couldn'?t|won'?t be able to|unable to|not)\s+)?afford(?:\s+(?:a|an|the|that|this|it|to spend|another))?\s*$/.exec(before);
   if (afford) found.add(afford[1] ? 'nofit' : 'fits');
+  // A room or flow meaning (left, over, spent, saved) in a clause with a negation is unsure. The can-afford claims carry their own negation.
+  if ([...found].some((p) => p !== 'fits' && p !== 'nofit') && (NEGATION.test(before) || NEGATION.test(after))) found.add('unsure');
   return [...found];
 }
 
@@ -441,11 +445,13 @@ function dateAllowed(r: DateFact, allowed: DateFact[]): boolean {
     && (r.year === undefined || a.year === undefined || a.year === r.year));
 }
 
-const POLE_WORD: Record<Pole, string> = { left: 'left', over: 'over', spent: 'spent', saved: 'saved', fits: 'fits', nofit: 'does not fit', amount: 'amount' };
+const POLE_WORD: Record<Pole, string> = { left: 'left', over: 'over', spent: 'spent', saved: 'saved', fits: 'fits', nofit: 'does not fit', amount: 'amount', unsure: 'unclear' };
 
 // A currency sign or word that is not £ or ₦ ('$230', '230 dollars', 'USD 230', '€32 a day').
 const FOREIGN_CURRENCY = /[$€¥₹₩₽₺₱฿₫₴₪]|\b(?:usd|eur|cad|aud|inr|jpy|zar|ghs|kes)\s*\d|\d\s*(?:k\s*)?(?:dollars?|bucks?|euros?|cents?|usd|eur|cad|aud|inr|jpy|rupees?|yen|rand|zar|cedis?|ghs|kes|shillings?|pesos?|francs?)\b/i;
 
+// Things that say it does not fit without the words afford or fit; a negation before them ('not too much') turns them round, so then they say nothing.
+const DOES_NOT_FIT_PHRASE = /\b(?:too much|too expensive|too pricey|out of reach|more than you have)\b/gi;
 const NEGATED_BEFORE = /\b(?:can'?t|cannot|can not|couldn'?t|won'?t|wouldn'?t|don'?t|doesn'?t|didn'?t|not|no|never|unable|isn'?t|aren'?t)\b(?:\s+\w+){0,2}\s*$/i;
 /** Whether a reply says it can be afforded / fits / go for it (`pos`) or that it cannot (`neg`), with or without a figure next to it. */
 function affordClaims(text: string): { pos: boolean; neg: boolean } {
@@ -454,6 +460,11 @@ function affordClaims(text: string): { pos: boolean; neg: boolean } {
     const before = (text.slice(Math.max(0, m.index! - 40), m.index!).split(/[.!?;,:\n]|—/).pop() ?? '').toLowerCase();
     if (NEGATED_BEFORE.test(before)) out.neg = true; else out.pos = true;
   }
+  for (const m of text.matchAll(DOES_NOT_FIT_PHRASE)) {
+    const before = (text.slice(Math.max(0, m.index! - 40), m.index!).split(/[.!?;,:\n]|—/).pop() ?? '').toLowerCase();
+    if (!NEGATION.test(before)) out.neg = true;
+  }
+  if (/\bnot this week\b/i.test(text)) out.neg = true;
   return out;
 }
 
@@ -546,6 +557,7 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     const from = i > 0 ? tokens[i - 1].end : 0;
     const to = i + 1 < tokens.length ? tokens[i + 1].index : text.length;
     const poles = polesAround(text, t, from, to);
+    if (poles.includes('unsure')) return { ok: false, reason: `meaning unclear (negated): ${t.text}` };
     for (const p of poles) {
       if (!given.has(p)) return { ok: false, reason: `meaning does not match: ${t.text} ${POLE_WORD[p]}` };
     }
@@ -560,6 +572,16 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   if (allowed.fit.fits !== allowed.fit.nofit) {
     const said = affordClaims(text);
     if (allowed.fit.nofit && said.pos) return { ok: false, reason: 'meaning does not match: says it can be afforded, the engine says it does not fit' };
+    if (allowed.fit.nofit) {
+      // FAIL-SAFE: when the engine says it does not fit, the reply MUST say so (cannot afford, will not fit, not this week, or a figure
+      // stated as over). 'Yes! Easy.', 'there is room', 'no problem' and 'within reach' say nothing of the kind, so they are refused.
+      const statesOver = tokens.some((t, i) => {
+        if (t.percent || t.unit) return false;
+        const poles = polesAround(text, t, i > 0 ? tokens[i - 1].end : 0, i + 1 < tokens.length ? tokens[i + 1].index : text.length);
+        return !poles.includes('unsure') && (poles.includes('over') || poles.includes('nofit'));
+      });
+      if (!said.neg && !statesOver) return { ok: false, reason: 'meaning not stated: the engine says it does not fit, the reply does not say so' };
+    }
     if (allowed.fit.fits && said.neg) return { ok: false, reason: 'meaning does not match: says it cannot be afforded, the engine says it fits' };
   }
 

@@ -404,6 +404,64 @@ describe('rework 1, fix 7: tomorrow, tonight, midnight and noon are read', () =>
   });
 });
 
+describe('rework 2, fix 8: a negated meaning word is unsure, not "over" and not "left"', () => {
+  it('over-budget Sam (£20 over): "aren\'t", "haven\'t", "didn\'t", "nowhere near", "hardly", "not really £20 over" are refused', async () => {
+    const { ctx } = await overSam();
+    const c = ctx();
+    refuses(c, [
+      "You aren't £20 over.", "You haven't gone £20 over.", "You didn't go £20 over.", "You're nowhere near £20 over.",
+      "You're hardly £20 over.", "You're not really £20 over.", "You're barely £20 over.", "You never went £20 over.",
+    ]);
+    accepts(c, ["You're £20 over.", 'You are over by £20.']);
+  });
+  it('plain Sam (£230 left): "aren\'t £230 under", "not £230 ahead" are refused; "not over, £230 left" is fine', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx();
+    refuses(c, ["You aren't £230 under.", "You're not £230 ahead.", "You haven't got £230 left."]);
+    accepts(c, ["You're not over, you have £230 left.", 'You have £230 left.']);
+  });
+});
+
+describe('rework 2, fix 9: when the engine says it does not fit, the reply must say so', () => {
+  it('over-budget Sam asking about £60 (£80 over): answers that never say it does not fit are refused', async () => {
+    const { ctx } = await overSam();
+    const c = ctx(["£60 doesn't fit", '£80 over']);
+    refuses(c, ['Yes! Easy.', 'Treat yourself, there is room.', "You've still got £60 for it.", "The £60 jacket won't put you over.", 'Sure thing, buy it.', "It wouldn't put you £80 over.", "You aren't £80 over."]);
+    accepts(c, ["No, you can't afford the £60 jacket: it would put you £80 over.", 'Not this week, I would wait.', 'The £60 jacket is too much this week.', 'That would put you £80 over.']);
+  });
+  it('plain Sam asking about £300 (£70 over)', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx(["£300 doesn't fit", '£70 over']);
+    refuses(c, ['Yes, plenty of room for the £300 jacket.', '£300 is no problem.', 'That £300 jacket is within reach.', 'Sure thing, buy it.']);
+    accepts(c, ["That £300 jacket doesn't fit, it would put you £70 over.", "You can't afford the £300 jacket."]);
+  });
+  it('through the router with a model: each is refused, one guard log entry, the plain reply goes out; the honest reply is sent as is', async () => {
+    const refused: [boolean, string, string][] = [
+      [true, 'can I afford a £60 jacket this week?', 'Yes! Easy.'],
+      [true, 'can I afford a £60 jacket this week?', 'Treat yourself, there is room.'],
+      [true, 'can I afford a £60 jacket this week?', "You've still got £60 for it."],
+      [true, 'can I afford a £60 jacket this week?', "The £60 jacket won't put you over."],
+      [true, 'can I afford a £60 jacket this week?', "It wouldn't put you £80 over."],
+      [true, 'can I afford a £60 jacket this week?', "You aren't £80 over."],
+      [false, 'can I afford a £300 jacket this week?', 'Yes, plenty of room for the £300 jacket.'],
+      [false, 'can I afford a £300 jacket this week?', '£300 is no problem.'],
+      [false, 'can I afford a £300 jacket this week?', 'That £300 jacket is within reach.'],
+      [false, 'can I afford a £300 jacket this week?', 'Sure thing, buy it.'],
+    ];
+    for (const [spend, ask, reply] of refused) {
+      const { say, state } = await overSam(new FakeLlm({ reply }), spend);
+      const out = await say(ask);
+      expect(out[0].text, reply).not.toBe(reply);
+      expect(state.guardLog, reply).toHaveLength(1);
+    }
+    const honest = "No, you can't afford the £60 jacket: it would put you £80 over.";
+    const { say, state } = await overSam(new FakeLlm({ reply: honest }), true);
+    const out = await say('can I afford a £60 jacket this week?');
+    expect(out[0].text).toBe(honest);
+    expect(state.guardLog).toHaveLength(0);
+  });
+});
+
 describe('what the guard must keep accepting: a correct reply in the engine\'s own figures and words', () => {
   it('Sam, a plain week', async () => {
     const { ctx } = await plainSam();

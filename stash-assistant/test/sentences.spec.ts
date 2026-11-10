@@ -101,6 +101,12 @@ const SHOULD_LOG: LogRow[] = [
   ['bought lunch for £7.50', 750, 'lunch'],
   ['caught the 7.45 train, cost me £12', 1200, 'caught train'],
   ['paid £8 for parking till 6.30', 800, 'parking till'],
+  ['spent 12.50 on lunch, only £20 left', 1250, 'lunch left'],
+  ['spent 25.00 on dinner plus a £5 tip', 2500, 'dinner plus tip'],
+  ['I spent £20 on what might be the worst pizza', 2000, 'what might be worst pizza'],
+  ['paid £12 for lunch, will do better tomorrow', 1200, 'lunch will do better tomorrow'],
+  ['bought a £30 top I may return', 3000, 'top may return'],
+  ['spent £8 on lunch, could have been worse', 800, 'lunch could have been worse'],
   // a naira user: ₦ amounts, a bare number after "spent", and the word "naira"
   ['spent ₦2,500 on lunch', 250_000, 'lunch', 'NGN'],
   ['₦1,500 on transport', 150_000, 'transport', 'NGN'],
@@ -784,5 +790,54 @@ describe('"can I afford it?": every figure goes to the guard with what it is', (
     expect(meanings.some((m) => m.endsWith(' left'))).toBe(true);
     const ctx = buildChatContext(w.store.require(w.userId), refresh(w.store.require(w.userId), w.clock.now()));
     expect(ctx.figureMeanings).not.toContain('£60 fits'); // only a question about it tags it
+  });
+});
+
+
+describe('rework round 2: two amounts in one sentence', () => {
+  const P = (t: string) => parseRules(t, { today: '2026-11-09' });
+  it('the amount straight after the doing word is the spend, whatever else has a sign', () => {
+    expect(P('spent 12.50 on lunch, only £20 left').intent).toMatchObject({ type: 'log_spend', amount: 1250 });
+    expect(P('spent 25.00 on dinner plus a £5 tip').intent).toMatchObject({ type: 'log_spend', amount: 2500 });
+    expect(P('spent 20 on lunch, £5 left').intent).toMatchObject({ type: 'log_spend', amount: 2000 });
+    expect(P('paid 3000 naira for data, ₦500 left').intent).toMatchObject({ type: 'log_spend', amount: 300_000 });
+  });
+  it('a time is still never the amount, with or without a signed one', () => {
+    expect(P('caught the 7.45 train, cost me £12').intent).toMatchObject({ type: 'log_spend', amount: 1200 });
+    expect(P('paid £8 for parking till 6.30').intent).toMatchObject({ type: 'log_spend', amount: 800 });
+  });
+  it('a bare and a signed amount that disagree, with no doing word to say which: nothing is logged and both are offered', async () => {
+    const r = P('coffee 4.50 and a £3 muffin');
+    expect(r.intent.type).toBe('unknown');
+    expect(r.alternatives).toEqual([{ type: 'log_spend', amount: 300 }, { type: 'log_spend', amount: 450 }]);
+    const w = await world();
+    const before = w.state.txns.length;
+    const out = await w.say('coffee 4.50 and a £3 muffin');
+    expect(out[0].text).toContain('Did you mean');
+    expect(out[0].text).toContain('1 Log £3 you spent');
+    expect(out[0].text).toContain('2 Log £4.50 you spent');
+    expect(w.store.require(w.userId).txns).toHaveLength(before);
+  });
+  it('"spent 12.50 on lunch, only £20 left" and "spent 25.00 on dinner plus a £5 tip" never log the other amount', async () => {
+    for (const [text, pence] of [['spent 12.50 on lunch, only £20 left', 1250], ['spent 25.00 on dinner plus a £5 tip', 2500]] as const) {
+      const w = await world();
+      await w.say(text);
+      expect(w.store.require(w.userId).txns.at(-1)).toMatchObject({ amount: -pence });
+    }
+  });
+});
+
+describe('rework round 2: a plan word after a past spend is a comment, not a plan', () => {
+  it('past spends with "might", "will", "may" and "could" after them are spends', () => {
+    for (const t of ['I spent £20 on what might be the worst pizza', 'paid £12 for lunch, will do better tomorrow', 'bought a £30 top I may return', 'spent £8 on lunch, could have been worse']) {
+      const r = parseRules(t, { today: '2026-11-09' });
+      expect(r.notSpend, t).toBeUndefined();
+      expect(r.intent.type, t).toBe('log_spend');
+    }
+  });
+  it('a plan word BEFORE the spend word, or with no past spend, is still a plan', () => {
+    for (const t of ["I've got to spend £40 tomorrow", 'might spend £20 on a pizza', "I'll pay £30 tomorrow", 'going to buy a £50 jacket']) {
+      expect(parseRules(t, { today: '2026-11-09' }).notSpend?.kind, t).toBe('plan');
+    }
   });
 });
