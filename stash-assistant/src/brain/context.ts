@@ -8,13 +8,16 @@ import { dayState, tomorrowDaily } from '../engine/day';
 import { weeksUntil } from '../engine/goals';
 import { toLocalIsoDay, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
-import { floorToPound, formatExact, formatMoney } from '../money';
+import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
 import { memoryLines } from './memory';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
   const tz = timeZoneFor(state.profile);
   const today = toLocalIsoDay(now, tz);
-  const analysis = analyse({ txns: state.txns, asOf: today, rules: state.rules, prior: state.questions });
+  // The questions' wording (the own-account question's amount, the price-rise line) is written here, so it is written in THIS user's
+  // currency whoever is calling (a panel view, a re-link and a sync run outside any withCurrency): a naira user's question says
+  // ₦150,000, never £150,000 (task 2.4).
+  const analysis = withCurrency(state.profile.currency ?? currentCurrency(), () => analyse({ txns: state.txns, asOf: today, rules: state.rules, prior: state.questions }));
   state.analysis = analysis;
   state.questions = analysis.questions;
   const usualWeek = usualWeekOf(analysis);

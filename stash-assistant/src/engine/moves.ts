@@ -98,6 +98,28 @@ const INSTITUTIONS: { id: string; card?: RegExp; bank?: RegExp }[] = [
   { id: 'ulster', bank: /\bULSTER BANK\b/ },
   { id: 'clydesdale', bank: /\bCLYDESDALE\b/ },
   { id: 'building_society', bank: /\bBUILDING SOCIETY\b/ },
+  // Nigerian banks (task 2.4). A word that is also an ordinary word or a UK name (ACCESS, FIRST, UNION, UNITY, HERITAGE, STERLING,
+  // POLARIS, KEYSTONE, FIDELITY) names the bank ONLY with its bank wording ('ACCESS BANK', 'FIRSTBANK', 'UNION BANK'), so 'ACCESS
+  // STORAGE', 'FIRST BUS', 'HERITAGE FOODS' and 'UNITY GYM' are not banks. FAIL-SAFE both ways: a text read as a bank is asked about
+  // (a transfer out) or held (a credit): one extra question. Reading a bank as a shop or an employer would count it without asking.
+  { id: 'gtbank', bank: /\bGTBANK\b|\bGT BANK\b|\bGTB\b|\bGTCO\b|\bGUARANTY TRUST\b/ },
+  { id: 'access', bank: /\bACCESS ?BANK\b/ },
+  { id: 'zenith', bank: /\bZENITH\b/ },
+  { id: 'first_bank', bank: /\bFIRST ?BANK\b|\bFBN\b/ },
+  { id: 'uba', bank: /\bUBA\b|\bUNITED BANK FOR AFRICA\b/ },
+  { id: 'fidelity', bank: /\bFIDELITY ?BANK\b/ },
+  { id: 'union_bank', bank: /\bUNION ?BANK\b/ },
+  { id: 'sterling', bank: /\bSTERLING ?BANK\b/ },
+  { id: 'stanbic', bank: /\bSTANBIC\b|\bIBTC\b/ },
+  { id: 'ecobank', bank: /\bECO ?BANK\b/ },
+  { id: 'fcmb', bank: /\bFCMB\b|\bFIRST CITY MONUMENT\b/ },
+  { id: 'wema', bank: /\bWEMA\b|\bALAT\b/ },
+  { id: 'polaris', bank: /\bPOLARIS ?BANK\b/ },
+  { id: 'keystone', bank: /\bKEYSTONE ?BANK\b/ },
+  { id: 'providus', bank: /\bPROVIDUS\b/ },
+  { id: 'jaiz', bank: /\bJAIZ\b/ },
+  { id: 'heritage', bank: /\bHERITAGE ?BANK\b/ },
+  { id: 'unity', bank: /\bUNITY ?BANK\b/ },
 ];
 
 /** Which institution a text names, and whether as a card ('card') or as a bank ('bank'). */
@@ -295,15 +317,31 @@ const isGenericWord = (w: string): boolean =>
  *    'FASTER PAYMENT 2045 100', 'ONLINE PAYMENT REF 01/26'), nothing says who was paid, so the AMOUNT is part of the key: an answer
  *    covers payments of that same amount only, and any other amount is asked about (and counted meanwhile, UNCERTAIN_MONEY_RULE).
  *    The question, the stored answer and the lookup all read this one key, so they always agree.
+ *  - NUBAN_KEY_RULE (task 2.4): a 10-digit Nigerian account number is part of the key, so 'TRANSFER TO GTBANK 0123456789' and '... 9876543210'
+ *    are two payees (one answer never covers the other account: too broad a key is the unsafe direction), and a month or date after
+ *    it is dropped ('MOBILE TRANSFER TO 0123456789 SEPT' and '... OCT' are one payee). A month before the number stays (a person's name).
+ *  - NIP_COUNTERPARTY_RULE: Mono's 'NIP/GTB/JOHN DOE/TRF FOR RENT' is keyed on the counterparty (JOHN DOE), never on the sender's
+ *    changing reference. When unsure the key is the more specific one.
  */
 export function transferKey(t: Pick<Txn, 'description' | 'counterparty'> & { amount?: Pence }): string {
-  const name = merchantName(t);
+  const nip = (t.description ?? '').toUpperCase().trim().match(NIP_NARRATION);
+  if (nip) return transferKey({ description: nip[1].trim(), counterparty: t.counterparty, amount: t.amount });
   const whole = `${t.description} ${t.counterparty ?? ''}`.toUpperCase();
   const strip = (tok: string) => tok.replace(/^[-/.']+|[-/.']+$/g, '');
   const tokens = whole.replace(/[^A-Z0-9\-/.']+/g, ' ').split(' ').filter(Boolean);
+  // NUBAN_KEY_RULE: the account number (cleaning dropped it from the name), and the month or date written after it.
+  const stripped = tokens.map(strip);
+  const nubanAt = stripped.findIndex((tok) => NUBAN.test(tok));
+  const nuban = nubanAt >= 0 ? stripped[nubanAt] : undefined;
+  const nameParts = merchantName(t).split(' ').filter(Boolean);
+  if (nubanAt >= 0) {
+    const after = stripped.slice(nubanAt + 1);
+    while (nameParts.length > 1 && changesEachTime(strip(nameParts[nameParts.length - 1])) && after.includes(strip(nameParts[nameParts.length - 1]))) nameParts.pop();
+  }
+  const name = nameParts.join(' ');
   const words = name.split(' ').filter((w) => w && !/^\d/.test(w) && !isGenericWord(w));
   if (words.length > 0) {
-    if (!named(name)) return name;
+    if (!named(name)) return nuban && !nameParts.includes(nuban) ? `${name} ${nuban}` : name;
     // A named bank: who was paid is the bank and the account there, never the month (STABLE_TRANSFER_KEY_RULE). Only what comes
     // AFTER the bank's name can be a month or date: before it, a month word is a person's name ('TO APRIL CHASE', 'MAY LLOYDS').
     const parts = name.split(' ').filter(Boolean);
@@ -323,8 +361,12 @@ export function transferKey(t: Pick<Txn, 'description' | 'counterparty'> & { amo
   return wordingOnly && t.amount !== undefined ? `${key} ${(Math.abs(t.amount) / 100).toFixed(2)}` : key;
 }
 
-/** A sort code ('20-45-45', '204545') or an account number ('31204455'): who the money went to, kept in a transfer's key. */
-const SORT_CODE_OR_ACCOUNT = /^(?:\d{2}-\d{2}-\d{2}|\d{6}|\d{8})$/;
+/** A Nigerian bank account number (NUBAN, always 10 digits): who the money went to. Kept in a transfer's key, so two accounts at one bank are two payees. */
+const NUBAN = /^\d{10}$/;
+/** A sort code ('20-45-45', '204545'), an account number ('31204455') or a NUBAN ('0123456789'): who the money went to, kept in a transfer's key. */
+const SORT_CODE_OR_ACCOUNT = /^(?:\d{2}-\d{2}-\d{2}|\d{6}|\d{8}|\d{10})$/;
+/** Mono's instant-transfer narration: 'NIP/GTB/JOHN DOE/TRF FOR RENT' (bank, counterparty, then the sender's reference). UNVERIFIED against the live API. */
+const NIP_NARRATION = /^NIP\/[^/]+\/([^/]+)(?:\/.*)?$/;
 /** A date: '01/26', '10/11/2026', '2026-07-03', '10JUL26', 'JUL26'. */
 const DATE_TOKEN = /^(?:\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?|\d{0,2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[/.\-']?\d{2,4})$/;
 

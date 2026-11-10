@@ -3,7 +3,7 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, dueWhen, money, optionLines, singleQuestionMark } from './format';
+import { bold, billAmount, dueWhen, exampleMoney, money, optionLines, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -13,7 +13,7 @@ export function todayLine(d: DayState): string {
     return `You're ${bold(`${money(-d.remainingWeek)} past this week's amount`)}. ${NEXT_WEEK}`;
   }
   if (d.remainingWeek === 0) {
-    return `${bold('£0 to spend today.')} You've used all of this week's amount. ${NEXT_WEEK}`;
+    return `${bold(`${money(0)} to spend today.`)} You've used all of this week's amount. ${NEXT_WEEK}`;
   }
   if (d.overToday) {
     return `You've spent ${money(d.spentToday)} today, ${money(d.spentToday - d.allowanceToday)} over today's ${money(d.allowanceToday)}. `
@@ -103,7 +103,7 @@ function goalLine(g: Goal): string {
 
 export function goalsList(i: { goals: Goal[] }): string {
   const goals = i.goals.filter((g) => g.status !== 'pending_confirm');
-  if (goals.length === 0) return 'No goals yet. Text something like "save £400 for a holiday by March".';
+  if (goals.length === 0) return `No goals yet. Text something like "save ${exampleMoney('goal')} for a holiday by March".`;
   const shown = goals.slice(0, 5);
   const lines = shown.map(goalLine);
   if (goals.length > shown.length) lines.push(`and ${goals.length - shown.length} more`);
@@ -152,8 +152,8 @@ export function help(): string {
     '"what can I spend today" for today\'s amount',
     '"how am I doing" for your week so far',
     '"what\'s coming out" for bills due this week',
-    '"I spent £12 on lunch" to log cash',
-    '"save £400 for a holiday by March" to start a goal',
+    `"I spent ${exampleMoney('lunch')} on lunch" to log cash`,
+    `"save ${exampleMoney('goal')} for a holiday by March" to start a goal`,
     '"daily on" for a morning text, or "pause" to stop messages',
   ].join('\n');
 }
@@ -173,7 +173,7 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
   if (p.goalsWeekly > 0) lines.push(`🎯 Set aside for goals: ${money(p.goalsWeekly)} a week`);
   lines.push(`🛟 Small cushion: ${money(p.buffer)}`);
   if (p.shortfall || p.budget <= 0) {
-    lines.push('Your bills come to more than I can see coming in, so I\'ve set your week at £0 for now.');
+    lines.push(`Your bills come to more than I can see coming in, so I've set your week at ${money(0)} for now.`);
   }
   if (p.prorated) {
     lines.push(`You joined part way through the week, so ${money(p.available)} is left of it.`);

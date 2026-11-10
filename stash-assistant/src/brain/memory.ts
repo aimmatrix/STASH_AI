@@ -13,7 +13,7 @@
 // are skipped. Pure: today and now are always passed in.
 import type { IsoDay, IsoTime, Pence } from '../types';
 import { addDays, weekdayOf } from '../clock';
-import { floorToPound } from '../money';
+import { floorToPound, threshold } from '../money';
 import { normaliseText, parseTargetDate } from './rules';
 
 export type MemoryKind = 'event' | 'fact';
@@ -239,7 +239,7 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
       result.saved.push(item);
     }
     // 'Going out Friday' / 'drinks tmrw night 🍻': nothing else in it to answer.
-    result.eventOnly = !/\b(?:how much|can i|what can|afford|spent|spend|£|\d+\s*(?:quid|pounds?))\b/.test(t);
+    result.eventOnly = !/\b(?:how much|can i|what can|afford|spent|spend|£|₦|\d+\s*(?:quid|pounds?|naira))\b/.test(t);
   }
 
   for (const f of factsIn(t, question)) {
@@ -333,13 +333,13 @@ export interface EventRoom {
  * KEEP_SHARE of a normal day. Null when nothing is left.
  */
 export function eventRoom(pool: Pence, days: number): EventRoom | null {
-  if (!Number.isFinite(pool) || pool < 100 || days < 1) return null;
+  if (!Number.isFinite(pool) || pool < threshold('event_pool_min') || days < 1) return null;
   const usual = floorToPound(pool / days);
   const otherDays = days - 1;
   if (otherDays === 0) return { usual, stretch: usual, othersEach: null, otherDays: 0 };
   const keepEach = floorToPound(usual * KEEP_SHARE);
   let stretch = floorToPound(pool - keepEach * otherDays);
-  if (stretch < usual + 500) stretch = usual; // under £5 of room is not worth a second number
+  if (stretch < usual + threshold('event_stretch_min')) stretch = usual; // under £5 (N10,000) of room is not worth a second number
   const othersEach = floorToPound((pool - stretch) / otherDays);
   return { usual, stretch, othersEach, otherDays };
 }

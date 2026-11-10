@@ -26,24 +26,72 @@ export function sym(): string {
 
 const GROUPED = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 
+// ---------------------------------------------------------------------------
+// THRESHOLDS: every money cut-off, written once per currency (task 2.4). The engine's numbers are minor units, and a pound is
+// worth about 2,000 naira, so a limit written as '500' (five pounds) would be five naira for a naira user. Each value here is
+// in the currency's own minor units. GBP values are exactly what the code held before this table. NGN values default to about
+// 2,000 x the pound value rounded to a clean figure (OWNER QUESTION: confirm or change them; nothing else needs touching).
+// A new money cut-off is added HERE, never as a bare number in the engine, copy, brain or scheduler.
+// ---------------------------------------------------------------------------
+export const THRESHOLDS = {
+  /** The largest single amount a user can type (log, goal or goal top-up). GBP 1,000,000; NGN 2,000,000,000 (goals above N1,000,000 are fine). */
+  amount_cap: { GBP: 100_000_000, NGN: 200_000_000_000 },
+  /** The step daily and weekly figures are rounded to (floorToPound, ceilToPound, roundToPound): one whole unit of the currency. NGN is also one whole naira (OWNER QUESTION: round naira figures to N100?). */
+  round_step: { GBP: 100, NGN: 100 },
+  /** Below this, formatMoney still shows the minor unit ('£4.50'). NGN is pinned at N10 by test/linking.spec.ts ('₦4.50'); real naira amounts are far above it, so naira shows whole naira. */
+  show_minor_below: { GBP: 1000, NGN: 1000 },
+  /** A bill under this shows its pence ('Netflix £12.99'). Naira never shows kobo, so the NGN value has no visible effect. */
+  bill_exact_below: { GBP: 2000, NGN: 4_000_000 },
+  /** From this up a week's spent/left figure is rounded to a whole unit in the weekly review (spent up, left down). */
+  whole_figure_from: { GBP: 1000, NGN: 2_000_000 },
+  /** The weekly review calls a category "about usual" when it is within this much of usual. */
+  about_usual_band: { GBP: 300, NGN: 600_000 },
+  /** The weekly review's second bill is named only when it is at least this big. */
+  second_bill_min: { GBP: 2000, NGN: 4_000_000 },
+  /**
+   * Less than this left for an event day and the days after it: no event figure at all. It is a "one whole unit" guard (the figure is
+   * floored to whole units, so under one unit it would read 0), not a purchasing-power limit: so NGN is one naira, not 2,000 x. (An existing
+   * test, test/memory-product.spec.ts, also runs a naira user on pound-sized figures and needs a figure to show.)
+   */
+  event_pool_min: { GBP: 100, NGN: 100 },
+  /** An event day's one-off stretch is shown only when it beats the usual day by this much ("under £5 of room is not worth a second number"). */
+  event_stretch_min: { GBP: 500, NGN: 1_000_000 },
+  /** The smallest weekly amount Stash suggests putting into a goal when no date is given. */
+  goal_min_weekly: { GBP: 100, NGN: 200_000 },
+  /** Less than this left at the end of the week: no "put the rest in a goal" offer. */
+  leftover_min: { GBP: 100, NGN: 200_000 },
+  /** The control panel's scripted demo spends are written in these units (3, 15, 40... of them). */
+  scenario_unit: { GBP: 100, NGN: 200_000 },
+} as const satisfies Record<string, Record<CurrencyCode, Pence>>;
+
+export type ThresholdName = keyof typeof THRESHOLDS;
+
+/** A money cut-off in the minor units of `currency` (the current user's when not given). */
+export function threshold(name: ThresholdName, currency: CurrencyCode = currentCurrency()): Pence {
+  return THRESHOLDS[name][currency];
+}
+
 /** Pounds (may be fractional) to integer pence. */
 export function toPence(pounds: number): Pence {
   return Math.round(pounds * 100);
 }
 
-/** Round down to a whole pound (in pence). floorToPound(23032) === 23000. */
+/** Round down to a whole pound (whole naira for a naira user), in minor units. floorToPound(23032) === 23000. */
 export function floorToPound(p: Pence): Pence {
-  return Math.floor(p / 100) * 100;
+  const step = threshold('round_step');
+  return Math.floor(p / step) * step;
 }
 
 /** Round up to a whole pound (in pence). */
 export function ceilToPound(p: Pence): Pence {
-  return Math.ceil(p / 100) * 100;
+  const step = threshold('round_step');
+  return Math.ceil(p / step) * step;
 }
 
 /** Round half up to a whole pound (in pence). */
 export function roundToPound(p: Pence): Pence {
-  return Math.round(p / 100) * 100;
+  const step = threshold('round_step');
+  return Math.round(p / step) * step;
 }
 
 /**
@@ -55,31 +103,105 @@ export function formatMoney(p: Pence): string {
   const sign = p < 0 ? '-' : '';
   const abs = Math.abs(Math.round(p));
   const s = sym();
-  if (abs >= 1000) return `${sign}${s}${GROUPED.format(Math.round(abs / 100))}`;
+  if (abs >= threshold('show_minor_below')) return `${sign}${s}${GROUPED.format(Math.round(abs / 100))}`;
   if (abs % 100 === 0) return `${sign}${s}${abs / 100}`;
   return `${sign}${s}${(abs / 100).toFixed(2)}`;
 }
 
-/** Always to the penny when there are pence: '£12.99', '£1,234.50', '£850'. */
+/** Always to the penny when there are pence: '£12.99', '£1,234.50', '£850'. Naira: whole naira. */
 export function formatExact(p: Pence): string {
   const sign = p < 0 ? '-' : '';
   const abs = Math.abs(Math.round(p));
+  // Naira is always shown in whole naira with thousands commas, never kobo ('₦1,500,000').
+  if (currentCurrency() === 'NGN') return `${sign}${sym()}${GROUPED.format(Math.round(abs / 100))}`;
   const pounds = Math.floor(abs / 100);
   const rest = abs % 100;
   return `${sign}${sym()}${GROUPED.format(pounds)}${rest ? '.' + String(rest).padStart(2, '0') : ''}`;
 }
 
+// ---------------------------------------------------------------------------
+// Reading money out of a user's words. ONE pattern (MONEY_SOURCE) is used by parseMoney and by the amount patterns in
+// brain/rules.ts, so they always agree on what an amount is. Amounts come out as minor units (pence or kobo).
+//
+// What counts:
+//  - a sign before the number: '£12', '₦5,000', 'NGN 500000', 'NGN500,000', 'gbp 20' (the sign says the currency);
+//  - a word after it: '12 quid', '5 pounds', '500000 NGN', '2000 naira', '5k', '1.5m naira', '1.5 million naira';
+//  - k (thousand) with or without a sign or word; m / million (million) ONLY with a sign or a currency word ('2m' alone could be
+//    minutes or metres), so '£1.5m', '₦1.5m' and '1.5m naira' are 1,500,000;
+//  - a bare decimal with two places ('4.50'): the amount's currency is not said.
+// Thousands are commas ('₦1,500,000'). A SPACE as the thousands separator ('₦ 500 000', '500 000 naira') counts only straight
+// after a sign or straight before a currency word, and only in groups of exactly three digits: '£5 10 times' and 'spent 20 on 3
+// coffees' never merge. FAIL-SAFE: when the digits after a space are left over ('₦1500 000'), the text is ambiguous, so it is
+// not an amount at all (a user's sentence we are unsure of logs nothing; the caller asks).
+// ---------------------------------------------------------------------------
+const SP = '[ \\u00a0\\u202f]';
+const NUM = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)';
+const NUM_SP = `(?:\\d{1,3}(?:,\\d{3})+|\\d{1,3}(?:${SP}\\d{3})+(?![\\d])|\\d+)`;
+const WORD = 'quid|pounds?|gbp|naira|ngn';
+/** The amount pattern with named groups (scanning). */
+const MONEY_NAMED = [
+  // 1. a sign first: '£12', '₦1.5m', 'NGN 500,000', 'gbp20k'
+  `(?<pre>[£₦]|(?<![a-z])(?:ngn|gbp))\\s?(?<n1>${NUM_SP})(?:\\.(?<f1>\\d{1,2}))?\\s?(?<m1>k|mn|million|m)?(?![a-z0-9_])`,
+  // 2. a word or k/m after it: '12 quid', '500000 NGN', '5k', '1.5m naira'
+  `(?<![\\d.,£₦])(?<n2>${NUM_SP})(?:\\.(?<f2>\\d{1,2}))?(?:\\s*(?<m2>k|mn|million|m)(?:\\s*(?<w2>${WORD}))?|\\s*(?<w3>${WORD}))(?![a-z0-9_])`,
+  // 3. a bare decimal with two places: '4.50', '1,200.50'
+  `(?<![\\d.,])(?<n3>${NUM})\\.(?<f3>\\d{2})(?![\\d])\\b`,
+].join('|');
+/** The same pattern with no capturing groups, to embed in a larger expression without shifting its own group numbers. */
+export const MONEY_SOURCE = MONEY_NAMED.replace(/\(\?<(?![=!])[a-z0-9]+>/g, '(?:');
+
+/** One amount found in a text. `currency` is set only when the text said which one. */
+export interface MoneyMention { pence: Pence; currency?: CurrencyCode; index: number; end: number }
+
+const CURRENCY_OF: Record<string, CurrencyCode> = {
+  '£': 'GBP', gbp: 'GBP', quid: 'GBP', pound: 'GBP', pounds: 'GBP', '₦': 'NGN', ngn: 'NGN', naira: 'NGN',
+};
+const MULTIPLIER: Record<string, number> = { k: 1000, m: 1_000_000, mn: 1_000_000, million: 1_000_000 };
+
+/** Every amount in a text, left to right. */
+export function moneyMentions(text: string): MoneyMention[] {
+  const re = new RegExp(MONEY_NAMED, 'gi');
+  const out: MoneyMention[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const g = m.groups ?? {};
+    const whole = (g.n1 ?? g.n2 ?? g.n3 ?? '0').replace(/[,   ]/g, '');
+    const frac = g.f1 ?? g.f2 ?? g.f3;
+    const mult = (g.m1 ?? g.m2 ?? '').toLowerCase();
+    const word = (g.w2 ?? g.w3 ?? '').toLowerCase();
+    const pre = (g.pre ?? '').toLowerCase();
+    const sign = pre || word;
+    // 'm' / 'million' alone is not money ('2m', '5 m'): it needs a sign or a currency word.
+    if (MULTIPLIER[mult] === 1_000_000 && !sign) continue;
+    // FAIL-SAFE: digits left over after a space ('₦1500 000') are ambiguous: not an amount.
+    if (new RegExp(`^${SP}\\d{3}(?!\\d)`).test(text.slice(m.index + m[0].length))) continue;
+    let p = Number(whole) * 100 + (frac ? Number(frac.padEnd(2, '0')) : 0);
+    if (mult) p *= MULTIPLIER[mult];
+    if (!Number.isFinite(p) || p <= 0 || !Number.isSafeInteger(p)) continue;
+    const currency = sign ? CURRENCY_OF[sign] : undefined;
+    out.push({ pence: p, ...(currency ? { currency } : {}), index: m.index, end: m.index + m[0].length });
+  }
+  return out;
+}
+
 /**
  * Parse the first money amount in free text ('₦5,000' and '5000 naira' too): '£12', '12.50', '£1,200', '4.50 coffee',
- * '12 quid', '£2k'. Returns positive pence, or null when there is no amount.
+ * '12 quid', '£2k', '₦1.5m', 'NGN 500000', '₦ 500 000'. Returns positive minor units, or null when there is no amount.
  */
 export function parseMoney(text: string): Pence | null {
-  const m = text.match(/[£₦]\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*(k)?\b|(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*(k|quid|pounds?|gbp|naira|ngn)\b|\b(\d+)\.(\d{2})\b/i);
-  if (!m) return null;
-  const whole = (m[1] ?? m[4] ?? m[7] ?? '0').replace(/,/g, '');
-  const frac = m[2] ?? m[5] ?? m[8];
-  const k = (m[3] ?? m[6] ?? '').toLowerCase() === 'k';
-  let p = Number(whole) * 100 + (frac ? Number(frac.padEnd(2, '0')) : 0);
-  if (k) p *= 1000;
-  return Number.isFinite(p) && p > 0 ? p : null;
+  return moneyMentions(text)[0]?.pence ?? null;
+}
+
+/**
+ * The first amount in `text` that is written in a currency other than `mine` ('₦500,000' on a pound account, '£20' or '20 quid'
+ * on a naira one), or null. A bare number has no currency, so it is never foreign: it uses the account's.
+ */
+export function foreignMoney(text: string, mine: CurrencyCode = currentCurrency()): (MoneyMention & { currency: CurrencyCode }) | null {
+  const found = moneyMentions(text).find((m) => m.currency !== undefined && m.currency !== mine);
+  return found ? { ...found, currency: found.currency as CurrencyCode } : null;
+}
+
+/** An amount shown in a given currency, whoever is being served ('₦500,000' for a pound user's mistyped naira). */
+export function formatIn(currency: CurrencyCode, p: Pence): string {
+  return withCurrency(currency, () => formatMoney(p));
 }

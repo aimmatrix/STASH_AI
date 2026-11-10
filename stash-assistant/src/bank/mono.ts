@@ -57,10 +57,10 @@ const SELF_WORDS = /\b(?:SELF|OWN ACCOUNT|MY ACCOUNT|OWN ACCT|INTERNAL TRANSFER)
 /** 'TRANSFER FROM SAMUEL OLAMIDE', 'USSD TRANSFER TO ADA OBI - rent': an instant transfer, the person's name after TO or FROM. */
 const TRANSFER_NARRATION = /^(?:(?:USSD|MOBILE|MOB|INTERNET|WEB|NIP|FUND|ONLINE|BANK|INWARD|OUTWARD)\s+)?(?:TRANSFER|TRF|TFR)\s+(?:TO|FROM|FRM)\s+(.+)$/;
 /**
- * 'REV/POS PURCHASE SHOPRITE LEKKI', 'REVERSAL - WEB PURCHASE JUMIA', 'REVERSAL NIP/KUDA/ADA OBI/rent': a card payment or a failed
+ * 'REV/POS PURCHASE SHOPRITE LEKKI', 'REVERSAL - WEB PURCHASE JUMIA', 'REVERSAL OF STAMP DUTY', 'REVERSAL NIP/KUDA/ADA OBI/rent': a card payment, a charge or a failed
  * transfer given back. The longest word first, so 'REVERSAL' is never read as 'REV' + 'ERSAL'.
  */
-const REVERSAL_NARRATION = /^(?:REVERSAL|RVSL|REV)\b\s*[/:-]?\s*(.+)$/;
+const REVERSAL_NARRATION = /^(?:REVERSAL|RVSL|REV)\b\s*[/:-]?\s*(?:OF\s+)?(.+)$/;
 
 /**
  * Nigerian bank narrations: 'NIP/KUDA/SAMUEL OLAMIDE/TRANSFER 1' is an instant

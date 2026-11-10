@@ -3,10 +3,10 @@
 import type {
   CategorySpend, DayState, Goal, GoalProposal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan, WeekReview,
 } from '../types';
-import { ceilToPound, floorToPound } from '../money';
+import { ceilToPound, floorToPound, threshold } from '../money';
 import { formatDayMonth } from '../clock';
 import {
-  CATEGORY_EMOJI, LIMITS, billAmount, bold, dueWhen, money, optionLines, ordinal, shortWeekday,
+  CATEGORY_EMOJI, LIMITS, billAmount, bold, dueWhen, exampleMoney, money, optionLines, ordinal, shortWeekday,
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
 import { todayLine } from './replies';
@@ -79,7 +79,7 @@ function welcomeBody(
   const head: string[] = [];
   const from = plan.prorated ? plan.countFrom : plan.weekStart;
   if (plan.shortfall) {
-    head.push(`Your bills come to more than I can see coming in, so I've set your week at ${bold('£0')} for now.`);
+    head.push(`Your bills come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now.`);
   } else if (plan.prorated) {
     if (plan.countFrom >= plan.weekEnd) {
       head.push(`You've got ${bold(`${money(plan.available)} to spend today`)}`);
@@ -128,7 +128,7 @@ function welcomeBody(
 
   blocks.push(
     "Each Sunday I'll tell you how your week went and what you've got next.\n"
-    + 'Text me anytime, like "what can I spend today?" or "I spent £12 on lunch".',
+    + `Text me anytime, like "what can I spend today?" or "I spent ${exampleMoney('lunch')} on lunch".`,
   );
   return blocks.join('\n\n');
 }
@@ -245,8 +245,8 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   } else if (r.underBudget) {
     // Spent rounds up and left rounds down, so the two add up to the budget and the
     // 'left' figure matches the leftover offer (which moves whole pounds only).
-    const spentShown = r.spent >= 1000 ? ceilToPound(r.spent) : r.spent;
-    const leftShown = r.leftoverOffer ? r.leftoverOffer.amount : r.left >= 1000 ? floorToPound(r.left) : r.left;
+    const spentShown = r.spent >= threshold('whole_figure_from') ? ceilToPound(r.spent) : r.spent;
+    const leftShown = r.leftoverOffer ? r.leftoverOffer.amount : r.left >= threshold('whole_figure_from') ? floorToPound(r.left) : r.left;
     head = r.left > 0
       ? `${mine}: ${bold(`${money(spentShown)} of ${money(r.budget)}`)} 🎉 ${money(leftShown)} left${streak}.`
       : `${mine}: ${bold(`${money(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
@@ -257,7 +257,8 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
 
   if (o.category && r.topCategory) {
     const c = r.topCategory;
-    const cmp = c.diff > 300 ? `${money(c.diff)} more than usual` : c.diff < -300 ? `${money(-c.diff)} less than usual` : 'about usual';
+    const band = threshold('about_usual_band');
+    const cmp = c.diff > band ? `${money(c.diff)} more than usual` : c.diff < -band ? `${money(-c.diff)} less than usual` : 'about usual';
     lines.push(`${c.category} was ${money(c.spent)}, ${cmp}.`);
   }
 
@@ -268,7 +269,7 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   if (o.bills) {
     const bills = [...r.billsNextWeek].sort((a, b) => b.amount - a.amount);
     const picks = bills.slice(0, 1);
-    if (o.secondBill && bills[1] && bills[1].amount >= 2000) picks.push(bills[1]);
+    if (o.secondBill && bills[1] && bills[1].amount >= threshold('second_bill_min')) picks.push(bills[1]);
     for (const b of picks) next.push(`${cap(b.label)} ${billAmount(b.amount)} goes out ${fmtDay(b.due)}.`);
   }
   lines.push('', next.join(' '));

@@ -129,8 +129,11 @@ function payWording(description: string): boolean {
  * payer, and no employer is named: firmHolds below) is money moved or cashed out until the user says otherwise. Only names: never a word an employer or a bank's
  * routing text can carry (BANK, EXCHANGE, INVESTMENTS, PENSIONS, WEALTH, SECURITIES: 'BANK GIRO CREDIT', 'CORN EXCHANGE LTD',
  * 'TEACHERS PENSIONS' and 'ACME INVESTMENTS LTD' are pay).
+ * The Nigerian wallets OPay, Kuda, PalmPay and Moniepoint (and 'O PAY', 'PALM PAY', 'MONIE POINT') are money firms too (task 2.4; OWNER
+ * QUESTION, default build): a credit from one is money moved or cashed out of a wallet until the user says otherwise, held with ONE
+ * question like the other firms, unless it names an employer under the same rules (firmHolds). FAIL-SAFE: held, not counted as pay.
  */
-const MONEY_FIRMS = /\b(?:WISE|TRANSFERWISE|PAYPAL|COINBASE|KRAKEN|BINANCE|CRYPTO\.COM|TRADING ?212|FREETRADE|ETORO|NUTMEG|VANGUARD|HARGREAVES LANSDOWN|PAYONEER|SKRILL|NETELLER|REVOLUT)\b/;
+const MONEY_FIRMS = /\b(?:WISE|TRANSFERWISE|PAYPAL|COINBASE|KRAKEN|BINANCE|CRYPTO\.COM|TRADING ?212|FREETRADE|ETORO|NUTMEG|VANGUARD|HARGREAVES LANSDOWN|PAYONEER|SKRILL|NETELLER|REVOLUT|O ?PAY|KUDA|PALM ?PAY|MONIE ?POINT)\b/;
 const EXPENSES = /\bEXPENSES?\b/;
 /**
  * Words that may sit beside a bank's or card company's name in its own credit ('HSBC UK BANK PLC', 'AMERICAN EXPRESS SERVICES
@@ -177,7 +180,7 @@ const FIRM_FILLER = new Set([
   'INVESTMENTS', 'INVESTMENT', 'INVESTOR', 'SAVING', 'SAVINGS', 'EXCHANGE', 'MARKETS', 'WALLET', 'WITHDRAWAL', 'PAYOUT', 'PPWDL',
   'CLIENT', 'CLIENTS', 'TOPUP', 'TOP', 'UP', 'SIPP', 'BANK', 'BANKING', 'CARD', 'CARDS', 'CREDIT', 'SERVICES', 'FINANCIAL', 'FINANCE',
   'POT', 'POTS', 'ISA', 'ACCOUNT', 'ACC', 'CURRENT', 'INTEREST', 'CASHBACK', 'REWARD', 'REWARDS', 'MONEY', 'PAYMENT', 'PAYMENTS',
-  'DIRECT', 'ONLINE', 'MOBILE', 'SALARY', 'PAYROLL', 'PAY', 'WAGES',
+  'DIRECT', 'ONLINE', 'MOBILE', 'SALARY', 'PAYROLL', 'PAY', 'WAGES', 'MICROFINANCE', 'MFB',
 ]);
 /** Routing words: they end one name and start the next ('JOHN SMITH SENT FROM WISE', 'ACME LTD VIA WISE'). */
 const FIRM_ROUTING = new Set([

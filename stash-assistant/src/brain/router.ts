@@ -11,7 +11,7 @@ import { tomorrowDaily } from '../engine/day';
 import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
 import { YES_NO_KINDS, applyAnswer, skipQuestion } from '../engine/answers';
 import { nextQuestion } from '../engine/questions';
-import { floorToPound, formatExact, formatMoney, withCurrency } from '../money';
+import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, threshold, withCurrency } from '../money';
 import { toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
@@ -80,6 +80,13 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const { deps, state } = c;
   const sayIt: Say = (kind, text) => say(c, kind, text);
   if (await trialReply(deps, state, raw, c.now, sayIt)) return;
+  // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
+  // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
+  // gets one short line. A bare number has no currency, so it uses the account's. A paused user is not written to (route() handles
+  // that), so the line is not sent to them.
+  const mine = currentCurrency();
+  const foreign = state.profile.paused ? null : foreignMoney(raw, mine);
+  if (foreign) return sayIt('reply', afford.currencyMismatch({ typed: foreign.currency, mine, amount: foreign.pence }));
   if (isLinking(state)) {
     const used = await linkingReply(deps, state, raw, c.now, {
       say: sayIt,
@@ -576,7 +583,7 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
     flow.draft.name = name;
   } else if (flow.awaiting === 'target') {
     const target = parseBareAmount(raw) ?? amountOf(raw);
-    if (!target || target > 100_000_000) return say(c, 'reply', afford.goalTargetAgain());
+    if (!target || target > threshold('amount_cap')) return say(c, 'reply', afford.goalTargetAgain());
     flow.draft.target = target;
   } else if (flow.awaiting === 'date') {
     if (/^(?:skip|no rush|none|no date|not sure|dont know|don't know|later|whenever|no|nope|n\/a)$/.test(norm)) {

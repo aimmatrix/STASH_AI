@@ -1,6 +1,6 @@
 // Occurrence projection and the weekly review (PLAN.md 8.5).
 import { addDays, daysInMonth, diffDays } from '../clock';
-import { floorToPound } from '../money';
+import { floorToPound, threshold } from '../money';
 import type { Cadence, Category, Goal, IsoDay, Pence, Txn, WeekPlan, WeekReview } from '../types';
 import { spendEffect } from './filters';
 import { spentBetween } from './day';
@@ -98,7 +98,7 @@ export function weekReview(i: {
   const active = goals.filter(g => g.status === 'active');
   const goalProgress = active.map(g => ({ goalId: g.id, name: g.name, saved: g.saved, target: g.target }));
   const offerAmount = floorToPound(left);
-  const leftoverOffer = underBudget && offerAmount >= 100 && active.length > 0
+  const leftoverOffer = underBudget && offerAmount >= threshold('leftover_min') && active.length > 0
     ? { amount: offerAmount, goalId: active[0].id, goalName: active[0].name }
     : undefined;
 

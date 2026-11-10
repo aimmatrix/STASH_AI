@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import type { Category, Intent } from '../types';
 import { money } from '../copy/format';
+import { currentCurrency, threshold } from '../money';
 
 const CATEGORIES = [
   'Food', 'Transport', 'Housing', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Other',
@@ -11,7 +12,8 @@ const CATEGORIES = [
 
 /** Optional text field that tolerates null from a model and drops it. */
 const optText = z.string().nullish().transform((v) => v ?? undefined);
-const pence = z.number().int().positive().max(100_000_000);
+// The largest amount a user can type: per currency (THRESHOLDS.amount_cap), read when the model's JSON is checked, inside the user's currency.
+const pence = z.number().int().positive().refine((n) => n <= threshold('amount_cap', currentCurrency()), 'too large');
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const IntentSchema = z.discriminatedUnion('type', [

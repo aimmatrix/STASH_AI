@@ -2,7 +2,7 @@
 // traffic with no LLM. Pure functions only: the date comes in through ctx.today.
 import type { Category, FlowState, Intent, IntentResult, IsoDay, Pence, Question } from '../types';
 import { daysInMonth, addDays } from '../clock';
-import { parseMoney } from '../money';
+import { MONEY_SOURCE, moneyMentions, parseMoney } from '../money';
 import { guessCategory, intentKey } from './intents';
 
 // ---------------------------------------------------------------------------
@@ -58,25 +58,27 @@ export function amountOf(raw: string): Pence | null {
   const direct = parseMoney(raw);
   if (direct !== null) return direct;
   const t = normaliseText(raw);
-  const m = t.match(new RegExp(`\\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\\s+(?:up\\s+)?(?:about |around |roughly |only |just )?(\\d{1,6}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
+  const m = t.match(new RegExp(`\\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\\s+(?:up\\s+)?(?:about |around |roughly |only |just )?(\\d{1,9}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
   if (!m) return null;
   const p = Math.round(Number(m[1]) * 100);
   return p > 0 ? p : null;
 }
 
-/** A reply that is just an amount ('£400', '400', '12.50', '£2k'). */
+/** A reply that is just an amount ('£400', '400', '12.50', '£2k', '₦1.5m', 'NGN 500000', '₦ 500 000'), money.ts decides what an amount is. */
 export function parseBareAmount(raw: string): Pence | null {
   const t = normaliseText(raw).replace(/^(?:about|around|roughly|like|it'?s|its|maybe)\s+/, '');
-  if (!/^(?:[£₦]\s?)?\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp|naira|ngn)?(?:\s+(?:a|per)\s+week)?$/.test(t)) return null;
-  const direct = parseMoney(t);
-  if (direct !== null) return direct;
-  const m = t.match(/^(\d[\d,]*)(?:\.(\d{1,2}))?/);
+  const body = t.replace(/\s+(?:a|per)\s+week$/, '');
+  const found = moneyMentions(body)[0];
+  if (found && found.index === 0 && found.end === body.length) return found.pence;
+  if (!/^\d[\d,]*(?:\.\d{1,2})?$/.test(body)) return null;
+  const m = body.match(/^(\d[\d,]*)(?:\.(\d{1,2}))?/);
   if (!m) return null;
   const p = Number(m[1].replace(/,/g, '')) * 100 + (m[2] ? Number(m[2].padEnd(2, '0')) : 0);
   return p > 0 ? p : null;
 }
 
-const AMOUNT_TOKEN = /[£₦]\s?\d[\d,]*(?:\.\d{1,2})?\s*k?\b|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp|naira|ngn)\b|\b\d+(?:\.\d{1,2})?\b/g;
+/** Any amount (money.ts MONEY_SOURCE, so it always agrees with parseMoney) or a bare number. */
+const AMOUNT_TOKEN = new RegExp(`(?:${MONEY_SOURCE})|\\b\\d+(?:\\.\\d{1,2})?\\b`, 'gi');
 
 const LABEL_STOP = new Set([
   'i', "i've", 'ive', "i'd", 'just', 'spent', 'spend', 'spending', 'paid', 'pay', 'bought', 'buy', 'got', 'had', 'cost', 'costs', 'me',
@@ -178,7 +180,7 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
  */
 export function cleanGoalName(raw: string, original: string = raw): string | undefined {
   let n = raw.toLowerCase()
-    .replace(/(?:£|₦|\$|€)\s*\d[\d,]*(?:\.\d+)?\s*k?\b|\b\d[\d,]*(?:\.\d+)?\s*(?:k|quid|pounds?|naira|ngn)\b/g, ' ')
+    .replace(new RegExp(`${MONEY_SOURCE}|(?:\\$|€)\\s*\\d[\\d,]*(?:\\.\\d+)?\\s*k?\\b`, 'gi'), ' ')
     .replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/^(?:it'?s |its |that'?s |for |a |an |my |the |our |some )+/, '');
   n = n.replace(/\s+(?:goal|fund|pot|savings?)$/, '').trim();
@@ -202,7 +204,7 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   const out: { name?: string; target?: Pence; targetDate?: IsoDay } = {};
   let target = parseMoney(t);
   if (target === null) {
-    const m = t.match(new RegExp(`\\b(?:save|saving|aside|goal(?: of)?|target(?: of)?|need|want)\\s+(?:up\\s+)?(?:about |around |roughly )?(\\d{2,6}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}`));
+    const m = t.match(new RegExp(`\\b(?:save|saving|aside|goal(?: of)?|target(?: of)?|need|want)\\s+(?:up\\s+)?(?:about |around |roughly )?(\\d{2,9}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}`));
     if (m) target = Math.round(Number(m[1]) * 100);
   }
   // "£50 a week for a wedding" is how fast, not how much: leave the target to be asked.
@@ -226,7 +228,7 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   if (!out.name) {
     const bare = t.match(/^(?:new |start (?:a )?|set (?:a )?)?(?:savings? )?(?:goal|pot|fund)\b:?\s*(.+)$/);
     if (bare) {
-      const words = bare[1].replace(AMOUNT_TOKEN, ' ').replace(/£/g, ' ').split(/\s+/)
+      const words = bare[1].replace(AMOUNT_TOKEN, ' ').replace(/[£₦]/g, ' ').split(/\s+/)
         .filter((w) => w && !['for', 'of', 'to', 'a', 'an', 'my', 'the', 'by', 'in'].includes(w) && !MONTHS[w]);
       if (words.length >= 1 && words.length <= 3) {
         const name = cleanGoalName(words.join(' '), original);
@@ -387,7 +389,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   // Putting money into a goal (before goal creation: 'put £20 in holiday')
   if (amount !== null) {
-    const amt = '(?:[£₦]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?\\s*k?|\\d[\\d,]*(?:\\.\\d{1,2})?\\s*(?:k|quid|pounds?|gbp|naira|ngn)?)';
+    const amt = `(?:${MONEY_SOURCE}|\\d[\\d,]*(?:\\.\\d{1,2})?)`;
     const put = t.match(new RegExp(`\\b(?:put|add|move|pop|stick|transfer|chuck|throw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`\\b(?:save|set aside|put aside|stash)\\s+${amt}\\s+(?:into|towards?)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`^${amt}\\s+(?:in|into|to|towards?)\\s+(?:my\\s+|the\\s+)?(.+?)(?:\\s+(?:goal|pot|fund))?$`));

@@ -14,10 +14,13 @@ import { occurrencesBetween } from '../engine/week';
 import { getPersona } from '../fixtures/personas';
 import { MERCHANTS, lookupMerchant } from '../fixtures/merchants';
 import { advance, advanceTo } from './scheduler';
+import { threshold, withCurrency } from '../money';
+import { exampleMoney } from '../copy/format';
 
 type Everyday = Persona['everyday'][number];
 
-const POUND = 100;
+/** The size of a "pound" in the scripted demo spends: one pound, or its naira equivalent for a naira user (THRESHOLDS.scenario_unit). */
+const unitOf = (state: UserState): Pence => threshold('scenario_unit', state.profile.currency);
 const NO_FEED = { everyday: false } as const;
 
 // ---------------------------------------------------------------------------
@@ -150,9 +153,10 @@ async function runScenarioInner(deps: Deps, userId: string, id: ScenarioId): Pro
     case 'new_subscription': return newSubscription(deps, userId);
     case 'price_rise': return priceRise(deps, userId);
     case 'mystery_money': return mysteryMoney(deps, userId);
-    case 'set_goal': load(deps, userId); return say(deps, userId, 'I want to save £400 for a holiday by March');
-    case 'log_cash': load(deps, userId); return say(deps, userId, 'spent £8 cash on a haircut');
-    case 'ask_question': load(deps, userId); return say(deps, userId, 'can I afford a £60 jacket this week?');
+    // The text is typed in the user's own currency (a naira user is never sent "£400").
+    case 'set_goal': return say(deps, userId, withCurrency(load(deps, userId).state.profile.currency, () => `I want to save ${exampleMoney('goal')} for a holiday by March`));
+    case 'log_cash': return say(deps, userId, withCurrency(load(deps, userId).state.profile.currency, () => `spent ${exampleMoney('haircut')} cash on a haircut`));
+    case 'ask_question': return say(deps, userId, withCurrency(load(deps, userId).state.profile.currency, () => `can I afford a ${exampleMoney('jacket')} jacket this week?`));
     case 'pause': load(deps, userId); return say(deps, userId, 'STOP');
     case 'resume': load(deps, userId); return say(deps, userId, 'RESUME');
     case 'plus_day': load(deps, userId); await advance(deps, 1440); return;
@@ -203,20 +207,21 @@ async function normalDay(deps: Deps, userId: string): Promise<void> {
   if (isQuietHours(start, tz) || localMinutes(start, tz) < 9 * 60) await advanceTo(deps, nextAt(start, '09:00', tz), NO_FEED);
 
   const { state, persona, snap, now } = look(deps, userId);
+  const unit = unitOf(state);
   const remaining = snap.day.allowanceToday - snap.day.spentToday;
-  if (remaining < 3 * POUND) {
+  if (remaining < 3 * unit) {
     throw new Error("Today's amount is already used up, so a normal day would not fit. Try Morning for a fresh day.");
   }
 
   // 2 or 3 typical spends that together use at most 90% of what is left today.
-  const count = remaining >= 15 * POUND ? 3 : 2;
+  const count = remaining >= 15 * unit ? 3 : 2;
   const picks = Array.from({ length: count }, (_, i) => everydayPick(persona, snap.today, i));
   const typical = picks.reduce((s, p) => s + Math.abs(p.amount), 0);
   const room = Math.floor(remaining * 0.9);
   const scale = typical > room ? room / typical : 1;
   const amounts = picks.map((p) => {
     const a = Math.max(1, Math.floor(Math.abs(p.amount) * scale));
-    return a >= 100 ? Math.floor(a / 10) * 10 : a;
+    return a >= unit ? Math.floor(a / (unit / 10)) * (unit / 10) : a;
   });
 
   // Spread them over the rest of the day, then let it run to 20:30.
@@ -231,13 +236,14 @@ async function normalDay(deps: Deps, userId: string): Promise<void> {
 
 async function goOverToday(deps: Deps, userId: string): Promise<void> {
   const { state, persona, snap, now } = look(deps, userId);
-  const amount = Math.max(15 * POUND, snap.day.allowanceToday - snap.day.spentToday + 15 * POUND);
+  const unit = unitOf(state);
+  const amount = Math.max(15 * unit, snap.day.allowanceToday - snap.day.spentToday + 15 * unit);
   await inject(deps, userId, [spendTxn(state, persona, now, 0, everydayPick(persona, snap.today, 3), amount)]);
 }
 
 async function blowTheWeek(deps: Deps, userId: string): Promise<void> {
-  const { persona, snap, now } = look(deps, userId);
-  const total = Math.max(0, snap.day.remainingWeek) + 40 * POUND;
+  const { state, persona, snap, now } = look(deps, userId);
+  const total = Math.max(0, snap.day.remainingWeek) + 40 * unitOf(state);
   const amounts = split(total, [0.45, 0.35, 0.2]);
   for (let i = 0; i < amounts.length; i++) {
     const current = deps.store.require(userId);
@@ -258,13 +264,14 @@ async function weekOfSpending(deps: Deps, userId: string, share: number): Promis
     if (noon.getTime() > deps.clock.now().getTime()) await advanceTo(deps, noon, NO_FEED);
 
     const { state, persona, snap, now } = look(deps, userId);
-    let amount = Math.max(Math.round(snap.day.allowanceToday * share), 3 * POUND);
+    const unit = unitOf(state);
+    let amount = Math.max(Math.round(snap.day.allowanceToday * share), 3 * unit);
     // A day's allowance shrinks as the week is spent, so 150% of it every day never quite uses the
     // whole week up. A heavy week must end over: its last day takes whatever is left plus a bit more.
     if (share > 1 && addDays(day, 1) >= reviewDay) {
-      amount = Math.max(amount, Math.max(0, snap.day.remainingWeek) + Math.max(5 * POUND, Math.round(snap.plan.available * 0.1)));
+      amount = Math.max(amount, Math.max(0, snap.day.remainingWeek) + Math.max(5 * unit, Math.round(snap.plan.available * 0.1)));
     }
-    const parts = amount >= 6 * POUND ? split(amount, [0.6, 0.4]) : [amount];
+    const parts = amount >= 6 * unit ? split(amount, [0.6, 0.4]) : [amount];
     const txns = parts.map((p, i) => spendTxn(state, persona, now, i, everydayPick(persona, snap.today, i), p));
     await inject(deps, userId, txns);
   }

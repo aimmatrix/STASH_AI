@@ -1,17 +1,32 @@
 // Formatting helpers and the message checker for chat copy (PLAN.md section 9).
 // Pure functions only: no I/O, no clock reads, no randomness.
-import type { Category, IsoDay, OutboundKind, Pence, Question } from '../types';
+import type { Category, CurrencyCode, IsoDay, OutboundKind, Pence, Question } from '../types';
 import { diffDays, formatDayShort } from '../clock';
-import { formatExact, formatMoney } from '../money';
+import { currentCurrency, formatExact, formatMoney, threshold } from '../money';
 
 /** House money format: '£260', '£4.50'. */
 export function money(p: Pence): string {
   return formatMoney(p);
 }
 
-/** Bills under £20 show their pence ('Netflix £12.99'); £20 and over use the house format ('PureGym £25'). */
+/** Bills under £20 show their pence ('Netflix £12.99'); £20 and over use the house format ('PureGym £25'). (Naira shows whole naira either way.) */
 export function billAmount(p: Pence): string {
-  return p < 2000 ? formatExact(p) : formatMoney(p);
+  return p < threshold('bill_exact_below') ? formatExact(p) : formatMoney(p);
+}
+
+/**
+ * An example amount for a "like £150" hint, in the user's currency: the pound figure exactly as it was written, and a typical
+ * naira figure for the same thing (a naira user must never be told to text "£400"). Minor units; show it with money().
+ */
+const EXAMPLE_AMOUNTS = {
+  weekly: { GBP: 15_000, NGN: 7_500_000 },
+  goal: { GBP: 40_000, NGN: 20_000_000 },
+  lunch: { GBP: 1_200, NGN: 500_000 },
+  haircut: { GBP: 800, NGN: 400_000 },
+  jacket: { GBP: 6_000, NGN: 3_000_000 },
+} as const satisfies Record<string, Record<CurrencyCode, Pence>>;
+export function exampleMoney(name: keyof typeof EXAMPLE_AMOUNTS): string {
+  return formatMoney(EXAMPLE_AMOUNTS[name][currentCurrency()]);
 }
 
 /** 'Fri 14 Nov' */
