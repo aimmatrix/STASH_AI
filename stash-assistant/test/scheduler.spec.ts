@@ -3,7 +3,7 @@ import { createStore } from '../src/store/store';
 import { createClock, isQuietHours, londonAt, toIsoDay } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { afterNewTxns } from '../src/brain/events';
 import { refresh } from '../src/brain/context';
@@ -21,7 +21,7 @@ async function world(opts: { persona?: PersonaId; settle?: boolean; startIso?: s
   const store = createStore();
   const clock = createClock(opts.startIso ?? '2026-11-09T09:00:00Z');
   const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
-  const { userId } = await onboardUser(deps, {
+  const { userId } = await signUp(deps, {
     name: 'Sam', phone: '+447700900123', personaId: opts.persona ?? 'sam', consent: true,
   });
   const state = store.require(userId);
@@ -142,23 +142,32 @@ describe('13:00 bank feed', () => {
     expect(signupDay.some((t) => t.description.includes('KLARNA'))).toBe(true);
   });
 
+  // One lean (bills-and-pay-only) month for Sam, shared by the next two tests, which only READ it. The first
+  // advance stops at Mon 30 Nov 13:05 so that "pay has landed by payday" is read at the same instant as before.
+  let leanMonth: Promise<{ w: Awaited<ReturnType<typeof world>>; salaryLandedByPayday: boolean }> | undefined;
+  const lean = () => (leanMonth ??= (async () => {
+    const w = await world();
+    await advanceTo(w.deps, at('2026-11-30', '13:05'), NO_FEED);
+    const salaryLandedByPayday = w.state.txns.some((t) => t.description === 'ACME LTD SALARY' && t.date === '2026-11-30');
+    await advanceTo(w.deps, at('2026-12-01', '13:05'), NO_FEED);
+    return { w, salaryLandedByPayday };
+  })());
+
   it('everyday: false keeps only bills and pay, everyday: true adds the spending', async () => {
-    const lean = await world();
-    await advanceTo(lean.deps, at('2026-12-01', '13:05'), NO_FEED);
-    const leanOnDec1 = lean.state.txns.filter((t) => t.date >= '2026-11-10');
+    const { w: leanWorld } = await lean();
+    const leanOnDec1 = leanWorld.state.txns.filter((t) => t.date >= '2026-11-10');
     expect(leanOnDec1.length).toBeGreaterThan(0);
     expect(leanOnDec1.every((t) => !isEverydayDescription(t.description))).toBe(true);
     expect(leanOnDec1.some((t) => t.description === 'LANDLORD LTD RENT')).toBe(true);
 
+    // Everyday spending shows from the very first feed (Tue 10 Nov 13:00), so one more day is enough to see it.
     const full = await world();
-    await advanceTo(full.deps, at('2026-12-01', '13:05'));
+    await advanceTo(full.deps, at('2026-11-11', '13:05'));
     expect(full.state.txns.filter((t) => t.date >= '2026-11-10').some((t) => isEverydayDescription(t.description))).toBe(true);
   });
 
   it('pay lands on payday, so normal months just happen as time passes', async () => {
-    const { deps, state } = await world();
-    await advanceTo(deps, at('2026-11-30', '13:05'), NO_FEED);
-    expect(state.txns.some((t) => t.description === 'ACME LTD SALARY' && t.date === '2026-11-30')).toBe(true);
+    expect((await lean()).salaryLandedByPayday).toBe(true);
   });
 
   it('keeps landing while paused, and says nothing', async () => {

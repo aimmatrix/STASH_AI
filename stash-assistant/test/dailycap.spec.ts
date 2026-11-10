@@ -8,6 +8,7 @@ import { createStore } from '../src/store/store';
 import { createClock, createRealClock, isQuietHours, localAt, toLocalIsoDay } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { afterNewTxns } from '../src/brain/events';
 import { timeZoneFor } from '../src/bank/countries';
@@ -56,7 +57,7 @@ async function world(mode: Mode, o: { phone?: string; persona?: 'sam' | 'alex' |
   const store = createStore();
   const clock = mode === 'virtual' ? createClock(startIso) : createRealClock(() => new Date(t));
   const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: o.phone ?? UK_PHONE, personaId: o.persona ?? 'sam', consent: true });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: o.phone ?? UK_PHONE, personaId: o.persona ?? 'sam', consent: true });
   for (const q of store.require(userId).questions) q.status = 'answered';
   store.put(store.require(userId));
   const tz = timeZoneFor(store.require(userId).profile);

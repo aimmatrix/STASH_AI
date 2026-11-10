@@ -3,7 +3,7 @@ import { createStore } from '../src/store/store';
 import { createClock, londonAt } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { FakeLlm } from '../src/brain/llm';
 import { refresh } from '../src/brain/context';
@@ -23,7 +23,7 @@ async function world(opts: { persona?: PersonaId; settle?: boolean; startIso?: s
   const clock = createClock(opts.startIso ?? '2026-11-09T09:00:00Z');
   const logs: string[] = [];
   const deps: Deps = { store, clock, llm: opts.llm ?? null, send: createRecordingSender(store, clock), log: (l) => logs.push(l) };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: opts.persona ?? 'sam', consent: true });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: opts.persona ?? 'sam', consent: true });
   const state = () => store.require(userId);
   // 'settled': no question waiting, so nothing is read as an answer and queued questions stay quiet.
   if (opts.settle !== false) for (const q of state().questions) q.status = 'answered';
@@ -50,18 +50,41 @@ const spend = (id: string, day: string, pence: number): Txn => ({
 
 // ---------------------------------------------------------------------------
 
+// Jay's first bill_coming_up run is the slowest scenario there is (it walks three weeks forward), and two tests need exactly
+// that run on a fresh, settled Jay: the button check below and 'bill coming up: two days before...'. It is run once, on a
+// world nothing else touches, and both read it. (The second test then runs the scenario again on that same world.)
+let jayBill: Promise<{ w: Awaited<ReturnType<typeof world>>; sent: OutboundMessage[]; error: unknown }> | undefined;
+const jayBillFirstRun = () => (jayBill ??= (async () => {
+  const w = await world({ persona: 'jay' });
+  const before = w.state().outbox.length;
+  let error: unknown;
+  try { await runScenario(w.deps, w.userId, 'bill_coming_up'); } catch (err) { error = err; }
+  return { w, sent: w.state().outbox.slice(before), error };
+})());
+
 describe('every button on the panel is handled', () => {
   it('has an implementation for each scenario id', async () => {
     expect(SCENARIOS.length).toBe(26);
+    // Sign Jay up once; every scenario then gets its own fresh copy of that signed-up, settled user (a scenario
+    // changes its user and the clock, so none may share one). Signing up is not what this test is about.
+    const template = await world({ persona: 'jay' });
+    const signedUp = structuredClone(template.state());
     for (const { id } of SCENARIOS) {
-      const w = await world({ persona: 'jay' });
-      try {
-        await runScenario(w.deps, w.userId, id);
-      } catch (err) {
+      let error: unknown;
+      if (id === 'bill_coming_up') {
+        error = (await jayBillFirstRun()).error;
+      } else {
+        const store = createStore();
+        const clock = createClock('2026-11-09T09:00:00Z');
+        const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), log: () => {} };
+        store.put(structuredClone(signedUp));
+        try { await runScenario(deps, signedUp.profile.userId, id); } catch (err) { error = err; }
+      }
+      if (error !== undefined) {
         // Allowed: a plain sentence telling the panel why it does not apply. Never a crash.
-        expect(err).toBeInstanceOf(Error);
-        expect((err as Error).message, id).toMatch(/^[A-Z].*[.]$/);
-        expect((err as Error).message, id).not.toMatch(/Unknown user|undefined|TypeError/);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message, id).toMatch(/^[A-Z].*[.]$/);
+        expect((error as Error).message, id).not.toMatch(/Unknown user|undefined|TypeError/);
       }
     }
   });
@@ -390,8 +413,12 @@ describe('money in and out', () => {
   });
 
   it('bill coming up: two days before the biggest bill, 18:00 (Jay: a heads-up of its own)', async () => {
-    const w = await world({ persona: 'jay' });
-    const sent = await w.run('bill_coming_up');
+    const { w, sent, error } = await jayBillFirstRun();
+    expect(error).toBeUndefined();
+    for (const m of sent) { // the same copy checks w.run() makes
+      expect(checkMessage(m.text, m.kind), `${m.kind}: ${m.text}`).toEqual([]);
+      expect((m.text.match(/\?/g) ?? []).length, m.text).toBeLessThanOrEqual(1);
+    }
     expect(w.now()).toBe(iso('2026-11-30', '18:00')); // Car insurance £68 goes out Wed 2 Dec
     const headsUp = sent.filter((m) => m.kind === 'bill_heads_up');
     expect(headsUp).toHaveLength(1);

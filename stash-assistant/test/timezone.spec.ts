@@ -11,6 +11,7 @@ import { createStore, newUserState } from '../src/store/store';
 import { createClock, isQuietHours, localAt, localMinutes, localParts, londonAt, toIsoDay, toLocalIsoDay } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { afterNewTxns } from '../src/brain/events';
 import { refresh } from '../src/brain/context';
@@ -44,7 +45,7 @@ async function world(startIso: string, users: { phone: string; name: string }[],
   const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
   const ids: string[] = [];
   for (const u of users) {
-    const { userId } = await onboardUser(deps, { name: u.name, phone: u.phone, personaId: persona, consent: true });
+    const { userId } = await signUp(deps, { name: u.name, phone: u.phone, personaId: persona, consent: true });
     for (const q of store.require(userId).questions) q.status = 'answered';
     ids.push(userId);
   }

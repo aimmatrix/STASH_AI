@@ -3,7 +3,7 @@ import { createStore } from '../src/store/store';
 import { createClock, londonAt } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { shortenReply, MAX_REPLY_WORDS } from '../src/brain/guard';
@@ -132,7 +132,7 @@ describe('in the chat', () => {
     const store = createStore();
     const clock = createClock(startIso);
     const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
-    const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
+    const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
     const state = store.require(userId);
     for (const q of state.questions) q.status = 'skipped';
     const say = async (text: string) => {

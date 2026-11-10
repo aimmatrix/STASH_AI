@@ -3,7 +3,7 @@ import { createStore } from '../src/store/store';
 import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { FakeLlm } from '../src/brain/llm';
 import * as afford from '../src/copy/afford';
@@ -16,7 +16,7 @@ async function setup(opts: { persona?: PersonaId; llm?: LlmClient | null; startI
   const clock = createClock(opts.startIso ?? '2026-11-09T09:00:00Z');
   const logs: string[] = [];
   const deps: Deps = { store, clock, llm: opts.llm ?? null, send: createRecordingSender(store, clock), log: (l) => logs.push(l) };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: opts.persona ?? 'sam', consent: true });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: opts.persona ?? 'sam', consent: true });
   const state = store.require(userId);
   // 'settled': no question waiting, so unclear text is not read as an answer to one.
   if (opts.settled) for (const q of state.questions) q.status = 'skipped';

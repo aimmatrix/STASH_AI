@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { createStore } from '../src/store/store';
 import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { buildChatContext, refresh } from '../src/brain/context';
 import { captureMemories, memoryLines } from '../src/brain/memory';
@@ -49,7 +49,7 @@ async function userWithMemory(llm: LlmClient | null) {
   const store = createStore();
   const clock = createClock('2026-11-09T10:00:00Z');
   const deps: Deps = { store, clock, llm, send: createRecordingSender(store, clock) };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
   const state = store.require(userId);
   for (const q of state.questions) q.status = 'skipped';
   state.memories = [];

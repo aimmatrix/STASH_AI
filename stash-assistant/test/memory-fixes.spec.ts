@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createStore } from '../src/store/store';
 import { createClock, londonAt } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { buildChatContext, refresh } from '../src/brain/context';
@@ -19,7 +19,7 @@ async function setup(persona: PersonaId = 'sam', startIso = '2026-11-09T16:41:00
   const store = createStore();
   const clock = createClock(startIso);
   const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: persona, consent: true });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: persona, consent: true });
   const state = store.require(userId);
   const say = (text: string) => handleInbound(deps, { userId, text, channel: 'simulator' });
   return { deps, state, say, userId, store };

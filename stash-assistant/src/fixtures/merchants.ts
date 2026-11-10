@@ -218,11 +218,29 @@ export function inferMerchantCategory(text: string | null | undefined): Category
   return null;
 }
 
+/**
+ * Lookups are remembered because the same descriptions are matched against ~100 patterns over and over
+ * (every refresh re-reads the whole history). The table is fixed at start-up and every pattern is
+ * non-sticky, so a match depends only on the text: a remembered answer is always the one a fresh scan gives.
+ * The server is long-running and descriptions are unbounded, so the memory is capped: when it is full it is
+ * emptied and starts again.
+ */
+export const MERCHANT_LOOKUP_CACHE_LIMIT = 5000;
+const lookupCache = new Map<string, MerchantInfo | undefined>();
+
+/** How many lookups are remembered right now (never more than MERCHANT_LOOKUP_CACHE_LIMIT). */
+export function merchantLookupCacheSize(): number { return lookupCache.size; }
+export function clearMerchantLookupCache(): void { lookupCache.clear(); }
+
 /** The merchant in the table that matches a normalised key or a raw bank description. */
 export function lookupMerchant(keyOrDescription: string): MerchantInfo | undefined {
   if (!keyOrDescription) return undefined;
+  if (lookupCache.has(keyOrDescription)) return lookupCache.get(keyOrDescription);
+  let found: MerchantInfo | undefined;
   for (const entry of MERCHANTS) {
-    if (entry.pattern.test(keyOrDescription)) return entry.info;
+    if (entry.pattern.test(keyOrDescription)) { found = entry.info; break; }
   }
-  return undefined;
+  if (lookupCache.size >= MERCHANT_LOOKUP_CACHE_LIMIT) lookupCache.clear();
+  lookupCache.set(keyOrDescription, found);
+  return found;
 }

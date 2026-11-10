@@ -3,7 +3,7 @@ import { createStore } from '../src/store/store';
 import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { afterNewTxns } from '../src/brain/events';
 import { handleInbound } from '../src/brain/router';
 import type { Deps, OutboundMessage, Txn } from '../src/types';
@@ -12,7 +12,7 @@ async function setup(personaId: 'sam' | 'jay' = 'sam', startIso = '2026-11-09T09
   const store = createStore();
   const clock = createClock(startIso);
   const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId, consent: true });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId, consent: true });
   return { store, clock, deps, userId, state: store.require(userId) };
 }
 

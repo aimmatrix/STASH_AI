@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createStore } from '../src/store/store';
 import { createClock } from '../src/clock';
 import { createRecordingSender, recordInbound } from '../src/transport/outbox';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { allowedNumbers, buildChatContext, buildView, recomputePlan, refresh } from '../src/brain/context';
 import { extractNumbers } from '../src/brain/guard';
 import type { Deps, Goal, Txn } from '../src/types';
@@ -11,7 +11,7 @@ async function sam(startIso = '2026-11-09T09:00:00Z') {
   const store = createStore();
   const clock = createClock(startIso);
   const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
   return { store, clock, deps, state: store.require(userId), userId };
 }
 

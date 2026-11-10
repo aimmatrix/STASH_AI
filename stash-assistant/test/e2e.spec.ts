@@ -25,13 +25,21 @@ import type { OutboundMessage } from '../src/types';
 const ONE_A_DAY = ['eod_rebalance', 'weekly_review', 'bill_heads_up', 'income_landed'];
 const UNPROMPTED = ['daily_reminder', 'over_alert', ...ONE_A_DAY];
 
+// The plain scripted week (no model, no log) for a persona, run once and shared by every test that only READS it.
+// 'is deterministic' and the guard test still run their own fresh weeks, and the demo script is run by `npm run e2e`.
+const plainWeeks = new Map<string, Promise<WeekRun>>();
+const plainWeek = (id: string): Promise<WeekRun> => {
+  if (!plainWeeks.has(id)) plainWeeks.set(id, runWeek(id));
+  return plainWeeks.get(id)!;
+};
+
 const dayOf = (m: OutboundMessage) => toIsoDay(new Date(m.at));
 const time = (m: OutboundMessage) => m.at.slice(11, 16); // GMT in November = London
 
 describe.each(PERSONA_LIST.map((p) => [p.id, p] as const))('scripted week: %s', (id, persona) => {
   let run: WeekRun;
   beforeAll(async () => {
-    run = await runWeek(id);
+    run = await plainWeek(id);
   });
 
   it('runs end to end and the demo checks pass', () => {
@@ -123,7 +131,7 @@ describe.each(PERSONA_LIST.map((p) => [p.id, p] as const))('scripted week: %s', 
 
 describe('the four weeks side by side', () => {
   it('each persona gets a different welcome with their own numbers', async () => {
-    const runs = await Promise.all(PERSONA_LIST.map((p) => runWeek(p.id)));
+    const runs = await Promise.all(PERSONA_LIST.map((p) => plainWeek(p.id)));
     const welcomes = runs.map((r) => r.welcomeText);
     expect(new Set(welcomes).size).toBe(4);
     expect(welcomes[0]).toContain('£230 to spend this week'); // Sam, PLAN.md section 6
