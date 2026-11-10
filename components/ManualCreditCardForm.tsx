@@ -62,7 +62,6 @@ type ManualCardRow = {
 };
 
 interface ManualCreditCardFormProps {
-    mode: 'new' | 'edit';
     cardId?: string;
 }
 
@@ -75,9 +74,8 @@ function validCurrency(value: string | null | undefined): CurrencyCode {
     return value && value in SUPPORTED_CURRENCIES ? (value as CurrencyCode) : 'GBP';
 }
 
-export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps) {
+export function ManualCreditCardForm({ cardId }: ManualCreditCardFormProps) {
     const router = useRouter();
-    const isEdit = mode === 'edit';
 
     const goBack = useCallback(() => {
         safeGoBack('/connected-accounts' as Href);
@@ -100,8 +98,8 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
     const [currency, setCurrency] = useState<CurrencyCode>('GBP');
     const [cardColor, setCardColor] = useState<string | null>(null);
 
-    const title = isEdit ? 'Edit Manual Card' : 'Track Card Manually';
-    const submitLabel = isEdit ? 'Save details' : 'Save card';
+    const title = 'Edit Manual Card';
+    const submitLabel = 'Save details';
 
     const currencyMeta = SUPPORTED_CURRENCIES[currency];
 
@@ -125,66 +123,60 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
 
         setCurrency(validCurrency(profile?.currency_code));
 
-        if (isEdit && cardId) {
-            const { data, error } = await supabase
-                .from('bank_accounts')
-                .select('id, user_id, connection_id, account_name, card_name, card_network, currency, balance_minor, credit_limit_minor, last_statement_balance_minor, last_statement_date, minimum_payment_minor, payment_due_date, apr, is_manual, card_color')
-                .eq('id', cardId)
-                .eq('user_id', user.id)
-                .maybeSingle();
-
-            if (error || !data || !(data as ManualCardRow).is_manual) {
-                Alert.alert('Card not editable', 'Only manually tracked cards can be edited here.');
-                goBack();
-                return;
-            }
-
-            const card = data as ManualCardRow;
-            const cardCurrency = validCurrency(card.currency);
-            setCardName(card.card_name || card.account_name || '');
-            setCardNetwork(card.card_network || 'other');
-            setCurrency(cardCurrency);
-            setBalance(minorToInput(card.balance_minor, cardCurrency));
-            setCreditLimit(minorToInput(card.credit_limit_minor, cardCurrency));
-            setApr(card.apr == null ? '' : String(card.apr));
-            setStatementBalance(minorToInput(card.last_statement_balance_minor, cardCurrency));
-            setStatementDate(card.last_statement_date || '');
-            setMinimumPayment(minorToInput(card.minimum_payment_minor, cardCurrency));
-            setPaymentDueDate(card.payment_due_date || '');
-            setCardColor(sanitizeCardColor(card.card_color));
+        if (!cardId) {
+            setLoading(false);
+            Alert.alert('Card not editable', 'Only manually tracked cards can be edited here.');
+            goBack();
+            return;
         }
 
+        const { data, error } = await supabase
+            .from('bank_accounts')
+            .select('id, user_id, connection_id, account_name, card_name, card_network, currency, balance_minor, credit_limit_minor, last_statement_balance_minor, last_statement_date, minimum_payment_minor, payment_due_date, apr, is_manual, card_color')
+            .eq('id', cardId)
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+        if (error || !data || !(data as ManualCardRow).is_manual) {
+            Alert.alert('Card not editable', 'Only manually tracked cards can be edited here.');
+            goBack();
+            return;
+        }
+
+        const card = data as ManualCardRow;
+        const cardCurrency = validCurrency(card.currency);
+        setCardName(card.card_name || card.account_name || '');
+        setCardNetwork(card.card_network || 'other');
+        setCurrency(cardCurrency);
+        setBalance(minorToInput(card.balance_minor, cardCurrency));
+        setCreditLimit(minorToInput(card.credit_limit_minor, cardCurrency));
+        setApr(card.apr == null ? '' : String(card.apr));
+        setStatementBalance(minorToInput(card.last_statement_balance_minor, cardCurrency));
+        setStatementDate(card.last_statement_date || '');
+        setMinimumPayment(minorToInput(card.minimum_payment_minor, cardCurrency));
+        setPaymentDueDate(card.payment_due_date || '');
+        setCardColor(sanitizeCardColor(card.card_color));
+
         setLoading(false);
-    }, [cardId, isEdit, goBack]);
+    }, [cardId, goBack]);
 
     useEffect(() => {
         void loadInitial();
     }, [loadInitial]);
 
     const handleSave = async () => {
-        if (!userId || saving) return;
+        if (!userId || !cardId || saving) return;
         Keyboard.dismiss();
         setSaving(true);
         setSaveError(null);
         try {
-            let connectionId = '';
-            if (isEdit && cardId) {
-                const { data } = await supabase
-                    .from('bank_accounts')
-                    .select('connection_id')
-                    .eq('id', cardId)
-                    .eq('user_id', userId)
-                    .maybeSingle();
-                connectionId = (data as { connection_id?: string } | null)?.connection_id || '';
-            } else {
-                const { data, error } = await supabase.rpc('ensure_manual_bank_connection', {
-                    p_user_id: userId,
-                });
-                if (error || !data) {
-                    throw new Error(error?.message || 'Could not prepare manual card tracking.');
-                }
-                connectionId = String(data);
-            }
+            const { data: existing } = await supabase
+                .from('bank_accounts')
+                .select('connection_id')
+                .eq('id', cardId)
+                .eq('user_id', userId)
+                .maybeSingle();
+            const connectionId = (existing as { connection_id?: string } | null)?.connection_id || '';
 
             const payload = buildManualCreditCardPayload({
                 userId,
@@ -202,56 +194,38 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
                 cardColor,
             });
 
-            if (isEdit && cardId) {
-                const { error } = await supabase
-                    .from('bank_accounts')
-                    .update({
-                        account_name: payload.account_name,
-                        card_name: payload.card_name,
-                        card_network: payload.card_network,
-                        currency: payload.currency,
-                        balance_minor: payload.balance_minor,
-                        credit_limit_minor: payload.credit_limit_minor,
-                        available_credit_minor: payload.available_credit_minor,
-                        last_statement_balance_minor: payload.last_statement_balance_minor,
-                        last_statement_date: payload.last_statement_date,
-                        minimum_payment_minor: payload.minimum_payment_minor,
-                        payment_due_date: payload.payment_due_date,
-                        apr: payload.apr,
-                        last_balance_at: payload.last_balance_at,
-                        is_manual: true,
-                        card_color: payload.card_color,
-                    })
-                    .eq('id', cardId)
-                    .eq('user_id', userId)
-                    .eq('is_manual', true);
-
-                if (error) throw new Error(error.message);
-                // The home dashboard shows this account; realtime alone is not guaranteed.
-                emitDashboardInvalidate('credit-card-updated');
-                Alert.alert('Card updated', 'Your manual card details are up to date.');
-                router.replace(`/credit-card/${cardId}` as Href);
-                return;
-            }
-
-            const { data: inserted, error } = await supabase
+            const { error } = await supabase
                 .from('bank_accounts')
-                .insert(payload)
-                .select('id')
-                .single();
+                .update({
+                    account_name: payload.account_name,
+                    card_name: payload.card_name,
+                    card_network: payload.card_network,
+                    currency: payload.currency,
+                    balance_minor: payload.balance_minor,
+                    credit_limit_minor: payload.credit_limit_minor,
+                    available_credit_minor: payload.available_credit_minor,
+                    last_statement_balance_minor: payload.last_statement_balance_minor,
+                    last_statement_date: payload.last_statement_date,
+                    minimum_payment_minor: payload.minimum_payment_minor,
+                    payment_due_date: payload.payment_due_date,
+                    apr: payload.apr,
+                    last_balance_at: payload.last_balance_at,
+                    is_manual: true,
+                    card_color: payload.card_color,
+                })
+                .eq('id', cardId)
+                .eq('user_id', userId)
+                .eq('is_manual', true);
 
-            if (error || !inserted) throw new Error(error?.message || 'Could not save card.');
-
-            emitDashboardInvalidate('credit-card-created');
-            Alert.alert('Card saved', 'Your card is now tracked in Stash.');
-            router.replace(`/credit-card/${(inserted as { id: string }).id}` as Href);
+            if (error) throw new Error(error.message);
+            // The home dashboard shows this account; realtime alone is not guaranteed.
+            emitDashboardInvalidate('credit-card-updated');
+            Alert.alert('Card updated', 'Your manual card details are up to date.');
+            router.replace(`/credit-card/${cardId}` as Href);
         } catch (err) {
             const msg = err instanceof Error ? err.message : 'Please check the details and try again.';
             setSaveError(msg);
-            Alert.alert(
-                isEdit ? 'Could not update card' : 'Could not save card',
-                msg,
-            );
+            Alert.alert('Could not update card', msg);
         } finally {
             setSaving(false);
         }

@@ -16,8 +16,10 @@ import { useProStatus } from '../context/ProStatusContext';
 import { showStashBotEntry } from '../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { Pressable } from './Pressable';
+import { CHROME_FONT_SCALE } from './fontScaleCap';
 import { Text } from './Text';
 import { useAppTheme } from '../lib/theme/appTheme';
+import { WHITE_FAINT } from '../lib/theme/themeColors';
 import { StashBotMark } from './stashBot/StashBotFace';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
@@ -30,12 +32,16 @@ const ACTIVE = '#10B981';
 /** On the White theme the active tab is black, and white here is drawn as black. */
 const ACTIVE_PLAIN = '#FFFFFF';
 const INACTIVE = '#9CA3AF';
+/** White would draw INACTIVE as a dark grey beside the black active tab: fainter, so the active one stands out. */
+const INACTIVE_ON_WHITE = WHITE_FAINT;
 /** The tab screens' own background, so the dock floats over the same colour. */
 const SCREEN_BG = '#111827';
 
 export function StashDockTabBar({ state, descriptors, navigation, insets }: TabBarProps) {
     const router = useRouter();
-    const active = useAppTheme() === 'white' ? ACTIVE_PLAIN : ACTIVE;
+    const onWhite = useAppTheme() === 'white';
+    const active = onWhite ? ACTIVE_PLAIN : ACTIVE;
+    const inactive = onWhite ? INACTIVE_ON_WHITE : INACTIVE;
     const { viewerIsPro, proStatusLoading, proHint } = useProStatus();
     const showBot = showStashBotEntry({ isPro: viewerIsPro, proStatusLoading, proHint, isDemo: STASH_PET_DEMO });
     const focusedKey = state.routes[state.index]?.key;
@@ -59,7 +65,7 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                 {routes.map((route) => {
                     const { options } = descriptors[route.key];
                     const focused = route.key === focusedKey;
-                    const color = focused ? active : INACTIVE;
+                    const color = focused ? active : inactive;
                     const label = typeof options.title === 'string' ? options.title : route.name;
                     const badge = options.tabBarBadge;
                     const onPress = () => {
@@ -82,13 +88,13 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                                     {options.tabBarIcon?.({ focused, color, size: 22 })}
                                     {badge != null ? (
                                         <View style={[styles.badge, options.tabBarBadgeStyle as object, styles.badgeAnchor]}>
-                                            <Text translate={false} style={[styles.badgeText, badgeTextStyle(options.tabBarBadgeStyle)]}>
+                                            <Text translate={false} maxFontSizeMultiplier={CHROME_FONT_SCALE} style={[styles.badgeText, badgeTextStyle(options.tabBarBadgeStyle)]}>
                                                 {String(badge)}
                                             </Text>
                                         </View>
                                     ) : null}
                                 </View>
-                                <Text translate={false} numberOfLines={1} style={[styles.label, { color }]}>
+                                <Text translate={false} {...LABEL_FIT} style={[styles.label, focused && onWhite && styles.labelActiveOnWhite, { color }]}>
                                     {label}
                                 </Text>
                             </Pressable>
@@ -101,8 +107,8 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                                     style={({ pressed }) => [styles.tab, rail && styles.railTab, pressed && styles.pressed]}
                                 >
                                     {/* 24, not 22: the face fills less of its box than the other icons, and this lines its label up with theirs. */}
-                                    <StashBotMark size={24} color={INACTIVE} />
-                                    <Text translate={false} numberOfLines={1} style={[styles.label, { color: INACTIVE }]}>
+                                    <StashBotMark size={24} color={inactive} />
+                                    <Text translate={false} {...LABEL_FIT} style={[styles.label, { color: inactive }]}>
                                         Stash
                                     </Text>
                                 </Pressable>
@@ -114,6 +120,14 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
         </View>
     );
 }
+
+/**
+ * Tab labels sit in a fixed 64pt dock, five to a row (about 70pt each on a phone). They grow
+ * with the system text size only to CHROME_FONT_SCALE, and a label that still does not fit (a
+ * long translation) shrinks to fit on one line instead of truncating to "Da…". At the default
+ * size every English label fits, so nothing shrinks.
+ */
+const LABEL_FIT = { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.7, maxFontSizeMultiplier: CHROME_FONT_SCALE } as const;
 
 /** The badge colours live in tabBarBadgeStyle (a text+view style); keep only the text bits for the label. */
 function badgeTextStyle(style: unknown): StyleProp<TextStyle> {
@@ -153,6 +167,7 @@ const styles = StyleSheet.create({
     },
     pressed: { opacity: 0.7 },
     label: { fontSize: 10, fontWeight: '500' },
+    labelActiveOnWhite: { fontWeight: '700' },
     badge: {
         minWidth: 16,
         height: 16,

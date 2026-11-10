@@ -32,7 +32,7 @@ import { useRouter } from 'expo-router';
  * outlined (and tappable) when it isn't. The star is the whole affordance.
  */
 import { useEffect, useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { CalendarClock, CalendarDays, Check, ChevronRight, Plus, Star, Users } from 'lucide-react-native';
 import { Pressable } from './Pressable';
@@ -224,6 +224,10 @@ export function GoalProgressCard({
         barWidth.value = withTiming(pct, { duration: 550, easing: Easing.bezier(0.22, 1, 0.36, 1) });
     }, [pct, barWidth]);
     const barAnimatedStyle = useAnimatedStyle(() => ({ width: `${barWidth.value}%` }));
+    // Larger text: the saved / target figures may take a second line rather than cut the target
+    // to "£4…" beside the countdown and +. The default size keeps the one line it always had.
+    const { fontScale } = useWindowDimensions();
+    const amountLines = fontScale > 1 ? 2 : 1;
 
     return (
         <Pressable
@@ -310,7 +314,7 @@ export function GoalProgressCard({
 
             {/* ---- Money · state · add ---- */}
             <View style={styles.amountsRow}>
-                <Text style={styles.amounts} numberOfLines={1} translate={false}>
+                <Text style={styles.amounts} numberOfLines={amountLines} translate={false}>
                     <Text style={[styles.amountSaved, passed && styles.amountSavedPassed]} translate={false}>{formatMoney(goal.current_amount, goalCurrency)}</Text>
                     <Text style={styles.amountTarget} translate={false}> {translateUiString('of')} {formatMoney(goal.target_amount, goalCurrency)}</Text>
                 </Text>

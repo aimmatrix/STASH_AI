@@ -59,6 +59,8 @@ const ANOTHER_LABEL: Readonly<Record<BillKind, string>> = {
 };
 /** Past this text scale a row's amount drops under its name instead of squeezing beside it. */
 const STACK_ROWS_ABOVE = 1.3;
+/** Largest text scale for a row's name and its "Add": a single long word still fits one line. */
+export const ROW_NAME_MAX_SCALE = 1.5;
 
 /** A row's layout: tile, words, amount; stacked at large text; mirrored for right-to-left languages. */
 function rowStyleFor(stacked: boolean, isRtl: boolean) {
@@ -336,8 +338,10 @@ function AddRow({ kind, label, stacked, isRtl, onPress }: { kind: BillKind; labe
             <View style={s.tile}>
                 <Icon size={18} color={textToken.secondary} />
             </View>
-            <Text style={[s.name, p.rowFill]} maxFontSizeMultiplier={2}>{label}</Text>
-            <Text style={s.add} maxFontSizeMultiplier={2}>Add</Text>
+            {/* 1.5x, not 2x: one long word ("Subscriptions", "Suscripciones") must fit beside
+                "Add" on a phone, or iOS breaks it mid-word. */}
+            <Text style={[s.name, p.rowFill]} maxFontSizeMultiplier={ROW_NAME_MAX_SCALE}>{label}</Text>
+            <Text style={s.add} maxFontSizeMultiplier={ROW_NAME_MAX_SCALE}>Add</Text>
         </Pressable>
     );
 }
@@ -404,7 +408,7 @@ function BillEditor({
                     <Icon size={18} color={textToken.secondary} />
                 </View>
                 <View style={[s.copy, p.rowFill]}>
-                    <Text style={s.name} translate={false} maxFontSizeMultiplier={2}>{name}</Text>
+                    <Text style={s.name} translate={false} maxFontSizeMultiplier={ROW_NAME_MAX_SCALE}>{name}</Text>
                     <Text style={s.subtitle} translate={false} maxFontSizeMultiplier={1.6}>
                         {parts.map((part, i) => (
                             <Text key={part.text} translate={false} style={part.amber ? s.subtitleAmber : undefined}>{i > 0 ? ' · ' : ''}{part.text}</Text>

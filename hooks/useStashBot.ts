@@ -127,13 +127,17 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
     const reboots = pet?.reboots ?? 0;
     const dead = pet?.dead === true;
     const ready = !!pet;
-    // A new life is a different bot: never show the last one's words.
-    const seenLife = useRef(reboots);
-    if (seenLife.current !== reboots) {
+    // A new life is a different bot: never show the last one's words. Only a change between
+    // two loaded pets is a reboot; the pet arriving after a first paint without it is not.
+    const seenLife = useRef<number | null>(ready ? reboots : null);
+    useEffect(() => {
+        if (!ready) return;
+        const before = seenLife.current;
         seenLife.current = reboots;
+        if (before === null || before === reboots) return;
         if (userId) mindSeeds.delete(userId);
-        if (seen) setSeen(null);
-    }
+        setSeen(null);
+    }, [ready, reboots, userId]);
     useEffect(() => {
         let alive = true;
         proDenied.current = false;

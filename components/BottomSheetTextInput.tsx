@@ -10,6 +10,7 @@ import { BottomSheetTextInput as GorhomBottomSheetTextInput } from '@gorhom/bott
 import React, { forwardRef, useCallback, useRef } from 'react';
 import type { TextInput as RNTextInput } from 'react-native';
 import { useKeyboardDoneAccessory } from './KeyboardDoneBar';
+import { MAX_FONT_SCALE } from './fontScaleCap';
 
 type GorhomProps = Omit<React.ComponentProps<typeof GorhomBottomSheetTextInput>, 'ref'>;
 
@@ -26,6 +27,7 @@ export const BottomSheetTextInput = forwardRef<RNTextInput, AppBottomSheetTextIn
         returnKeyType,
         inputAccessoryViewID,
         inputAccessoryViewButtonLabel,
+        maxFontSizeMultiplier,
         ...props
     }, ref) => {
         const innerRef = useRef<RNTextInput | null>(null);
@@ -47,6 +49,8 @@ export const BottomSheetTextInput = forwardRef<RNTextInput, AppBottomSheetTextIn
                 <GorhomBottomSheetTextInput
                     ref={setRefs}
                     multiline={multiline}
+                    // The app-wide text-size cap (components/Text.tsx); a caller's own cap wins.
+                    maxFontSizeMultiplier={maxFontSizeMultiplier ?? MAX_FONT_SCALE}
                     returnKeyType={returnKeyType ?? (multiline ? undefined : 'done')}
                     {...props}
                     {...accessoryProps}

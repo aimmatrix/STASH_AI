@@ -1,4 +1,4 @@
-import { ITEM_CHOICE_LABELS, adjustedRequest, itemChoices, priceChoices } from '../lib/shoppingAdjust';
+import { ITEM_CHOICE_LABELS, adjustedRequest, itemChoices, itemOptions, priceChoices, sameItem } from '../lib/shoppingAdjust';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
 import type { ShoppingRequestV1 } from '../supabase/functions/_shared/shoppingContract';
@@ -28,6 +28,23 @@ describe('item choices', () => {
     });
     it('are empty for an item we have nothing narrower for', () => {
         expect(itemChoices('kettle')).toEqual([]);
+    });
+});
+
+describe('item options', () => {
+    it('lead with what was asked for, then the narrower kinds', () => {
+        expect(itemOptions('shoes')).toEqual(['Shoes', 'Trainers', 'Boots', 'Sandals', 'Smart shoes']);
+    });
+    it.each(['running trainers', 'Running Trainers', 'white trainers', 'chelsea boots', 'smart shoes'])(
+        'never repeat the item when it is already one of the kinds: %s', (query) => {
+            const options = itemOptions(query);
+            expect(new Set(options.map((o) => o.toLowerCase())).size).toBe(options.length);
+            expect(options[0]).toBe(query.charAt(0).toUpperCase() + query.slice(1));
+        },
+    );
+    it('compares ignoring case and spacing', () => {
+        expect(sameItem(' White trainers', 'white TRAINERS ')).toBe(true);
+        expect(sameItem('Trainers', 'White trainers')).toBe(false);
     });
 });
 

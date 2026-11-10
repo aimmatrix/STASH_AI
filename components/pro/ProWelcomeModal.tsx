@@ -49,6 +49,7 @@ import { SAMPLE_INTERVAL_MS as SHAKE_SAMPLE_INTERVAL_MS } from '../../lib/shakeD
 import type { ProWelcomePlan } from '../../lib/proWelcome';
 import { accent, surface, text as textTokens } from '../../constants/designTokens';
 import { getProFeatures } from '../../lib/proFeatures';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 /* ---------------------------------------------------------------- palette */
 
@@ -676,7 +677,7 @@ export function ProWelcomeModal({
 
                     {/* copy */}
                     <View style={styles.copy}>
-                        <Animated.Text style={[styles.h1, headStyle]} accessibilityRole="header">
+                        <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.h1, headStyle]} accessibilityRole="header">
                             {headline}
                         </Animated.Text>
                         <Animated.View style={subStyle}>

@@ -314,8 +314,10 @@ export default function Profile() {
                 .eq('id', user.id)
                 .single();
             if (cancelled) return;
-            setSummaryKnown(true);
+            // Stay unknown on a failed read: setting it here would show "Add your
+            // income" and the default "monthly on the 25th" as if they were the user's.
             if (data) {
+                setSummaryKnown(true);
                 const d = data as any;
                 setRegion(d.region || '');
                 setCurrencyCode(d.currency_code || '');
@@ -822,7 +824,7 @@ export default function Profile() {
                     last={!showStashBot}
                 />
                 {showStashBot ? (
-                    <Fact label="Stash Bot" value={translateUiString('Points and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
+                    <Fact label="Stash Bot" value={translateUiString('Stash Bucks and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
                 ) : null}
             </View>
         </View>
@@ -879,9 +881,9 @@ export default function Profile() {
 
                 {!wide && showStashBot ? (
                     <>
-                        <Section title="Your pet" />
+                        <Section title="Stash Bot" />
                         <Card>
-                            <Row ph-label="profile.stash-pet" label="Stash Bot" value={translateUiString('Points and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
+                            <Row ph-label="profile.stash-pet" label="Stash Bot" value={translateUiString('Stash Bucks and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
                         </Card>
                     </>
                 ) : null}

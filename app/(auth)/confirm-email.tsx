@@ -124,16 +124,16 @@ export default function ConfirmEmailScreen() {
             </View>
             <Text style={styles.title}>That link has already been used</Text>
             <Text style={styles.subtitle}>
-                Your email is likely already confirmed — just sign in to continue.
+                Your email is likely already confirmed. Log in to continue.
             </Text>
             <Pressable
                 style={styles.button}
                 onPress={() => router.replace('/(auth)/login')}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel="Sign in"
+                accessibilityLabel="Log in"
             >
-                <Text style={styles.buttonText}>Sign in</Text>
+                <Text style={styles.buttonText}>Log in</Text>
             </Pressable>
             <Text style={styles.secondaryHint}>
                 If you haven't confirmed yet, your answers are still saved — open the app and resend

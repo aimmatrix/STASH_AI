@@ -32,6 +32,19 @@ export function itemChoices(query: string): readonly string[] {
     return ITEM_CHOICES.find(([re]) => re.test(q))?.[1] ?? [];
 }
 
+/** The same item in other words' case or spacing: "White trainers" and "white trainers " are one. */
+export const sameItem = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The item chips: what the user first asked for (capitalised, in their own words), then the
+ * narrower kinds. A kind that is what they already asked for ("running trainers") is not offered
+ * twice: one chip, one key, one selected state.
+ */
+export function itemOptions(query: string): string[] {
+    const start = query.charAt(0).toUpperCase() + query.slice(1);
+    return [start, ...itemChoices(query).filter((choice) => !sameItem(choice, start))];
+}
+
 const LOWER_SHARES = [0.4, 0.7];
 /** Below this a lower limit is not worth offering. */
 const MIN_STEP_MINOR = 500;

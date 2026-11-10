@@ -16,6 +16,7 @@ import Animated, {
     withTiming,
     type SharedValue,
 } from 'react-native-reanimated';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 const LOOP = 3600;
 const COLS = 5, ROWS = 6, GX = 54, GY = 96, CELL = 38, PAD = 5;
@@ -137,7 +138,7 @@ export function MonthlyAuditScan() {
 
     return (
         <View style={styles.stage} pointerEvents="none">
-            <Animated.Text style={[styles.findLabel, labelStyle]}>Leaks found</Animated.Text>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.findLabel, labelStyle]}>Leaks found</Animated.Text>
             {cells}
             <Lens t={t} />
             {[0, 1, 2].map((i) => <LeakDot key={`leak${i}`} t={t} i={i} />)}

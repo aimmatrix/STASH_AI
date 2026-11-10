@@ -134,6 +134,7 @@ import { readCapturedReceiptImages, scanReceipt } from '../../lib/receiptScan';
 import { useStashCamera } from '../../components/StashCamera';
 import { AFFILIATE_DISCLOSURE, buildProductUrl, wrapAffiliate } from '../../lib/affiliate';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
+import { formatLimit } from '../../components/shopping/offerText';
 import { makeKeyedSingleFlight } from '../../lib/singleFlight';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../../lib/txnIdempotency';
 import { currencyCodeField, resolveWalletCurrency } from '../../lib/walletCurrency';
@@ -1437,7 +1438,8 @@ export default function Chat() {
     // never sent automatically. The template is translated first, then filled
     // (template literals never translate).
     const handleRefineSearch = (request: ShoppingRequestV1) => {
-        const tpl = refineTemplateFor(request, (n) => formatMoneyAnyCurrency(n, request.currency));
+        // The shopping text's own limit format: whole amounts read "£50", bidi-isolated.
+        const tpl = refineTemplateFor(request, (n) => formatLimit(Math.round(n * currencyMinorUnitFactor(request.currency)), request.currency));
         setInputText(fillTokens(translateUiString(tpl.template), tpl.tokens));
         requestAnimationFrame(() => composerRef.current?.focus());
     };
@@ -5713,6 +5715,12 @@ export default function Chat() {
                             <Text style={styles.emptySubtitle}>
                                 {translateUiString(personaMeta.introSubtitle)}
                             </Text>
+                        </View>
+                    ) : threadPending && !sending ? (
+                        // History is still loading: a quiet spinner in the same empty
+                        // list (composer and header stay put), instead of a blank thread.
+                        <View style={styles.olderLoadingRow} testID="assistant-thread-loading">
+                            <ActivityIndicator size="small" color={textTok.muted} />
                         </View>
                     ) : null
                 }

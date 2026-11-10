@@ -261,6 +261,27 @@ export default function BillingCalendar() {
         return marks;
     }, [subscriptionDates, windfallDates, paydayDates, selectedDate, heavyWeeks]);
 
+    // Which kinds of dot are on screen right now: the visible grid runs from the
+    // Sunday on or before the 1st to the Saturday on or after the last day, so
+    // the trailing days of the neighbouring months count too. The legend only
+    // names a dot you can actually see.
+    const legendKinds = useMemo(() => {
+        const year = currentMonth.getFullYear();
+        const month = currentMonth.getMonth();
+        const first = new Date(year, month, 1);
+        const last = new Date(year, month + 1, 0);
+        const start = new Date(year, month, 1 - first.getDay());
+        const end = new Date(year, month, last.getDate() + (6 - last.getDay()));
+        const kinds = { bill: false, windfall: false, payday: false };
+        for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+            const ds = toDateString(d);
+            if (subscriptionDates[ds]) kinds.bill = true;
+            if (windfallDates[ds]) kinds.windfall = true;
+            if (paydayDates[ds]) kinds.payday = true;
+        }
+        return kinds;
+    }, [currentMonth, subscriptionDates, windfallDates, paydayDates]);
+
     // Day detail for selected date
     const dayDetail = useMemo((): DayDetail | null => {
         if (!selectedDate) return null;
@@ -277,7 +298,7 @@ export default function BillingCalendar() {
 
     if (loading) {
         return (
-            <SafeAreaView style={styles.container} edges={['bottom']}>
+            <SafeAreaView style={styles.container} edges={[]}>
                 <View style={styles.fullBleed}>
                     <ActivityIndicator color="#10B981" size="large" />
                 </View>
@@ -286,7 +307,7 @@ export default function BillingCalendar() {
     }
 
     return (
-        <SafeAreaView style={styles.container} edges={['bottom']}>
+        <SafeAreaView style={styles.container} edges={[]}>
             <ScrollView style={{ flex: 1 }}>
                 <View style={styles.content}>
                     {/* Header */}
@@ -295,24 +316,32 @@ export default function BillingCalendar() {
                             <ArrowLeft size={24} color="#FFFFFF" />
                         </Pressable>
                         <CalendarDays size={22} color="#10B981" />
-                        <Text style={styles.headerTitle}>Billing Calendar</Text>
+                        <Text style={styles.headerTitle}>Bills</Text>
                     </View>
 
-                    {/* Legend */}
-                    <View style={styles.legend}>
-                        <View style={styles.legendItem}>
-                            <View style={[styles.dot, { backgroundColor: '#10B981' }]} />
-                            <Text style={styles.legendLabel}>Bill Due</Text>
+                    {/* Legend: only the kinds of dot in the month on show */}
+                    {(legendKinds.bill || legendKinds.windfall || legendKinds.payday) && (
+                        <View style={styles.legend}>
+                            {legendKinds.bill && (
+                                <View style={styles.legendItem}>
+                                    <View style={[styles.dot, { backgroundColor: '#10B981' }]} />
+                                    <Text style={styles.legendLabel}>Bill Due</Text>
+                                </View>
+                            )}
+                            {legendKinds.windfall && (
+                                <View style={styles.legendItem}>
+                                    <View style={[styles.dot, { backgroundColor: '#FBBF24' }]} />
+                                    <Text style={styles.legendLabel}>Windfall</Text>
+                                </View>
+                            )}
+                            {legendKinds.payday && (
+                                <View style={styles.legendItem}>
+                                    <View style={[styles.dot, { backgroundColor: '#3B82F6' }]} />
+                                    <Text style={styles.legendLabel}>Payday</Text>
+                                </View>
+                            )}
                         </View>
-                        <View style={styles.legendItem}>
-                            <View style={[styles.dot, { backgroundColor: '#FBBF24' }]} />
-                            <Text style={styles.legendLabel}>Windfall</Text>
-                        </View>
-                        <View style={styles.legendItem}>
-                            <View style={[styles.dot, { backgroundColor: '#3B82F6' }]} />
-                            <Text style={styles.legendLabel}>Payday</Text>
-                        </View>
-                    </View>
+                    )}
 
                     {/* Calendar */}
                     <View style={styles.calendarWrapper}>

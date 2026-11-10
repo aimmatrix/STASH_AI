@@ -107,6 +107,7 @@ import { Pressable } from './Pressable';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { SolonCharacterStrip } from './SolonCharacterPicker';
 import { Text } from './Text';
+import { MAX_FONT_SCALE } from './fontScaleCap';
 
 export interface RoastHeatSheetProps {
     visible: boolean;
@@ -937,10 +938,10 @@ export function RoastHeatSheet({
                     </View>
 
                     <View style={styles.labelBlock}>
-                        <Animated.Text style={[styles.levelName, nameStyle]}>
+                        <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.levelName, nameStyle]}>
                             {translateUiString(meta.label)}
                         </Animated.Text>
-                        <Animated.Text style={[styles.levelTagline, taglineStyle]}>
+                        <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.levelTagline, taglineStyle]}>
                             {translateUiString(meta.tagline)}
                         </Animated.Text>
                     </View>

@@ -198,7 +198,7 @@ describe('financial impact is never a claim without a figure', () => {
     const impactCase = (impact: OfferImpact) => allText(setup(state({ offers: [offer({ impact })] })));
 
     it('tight shows what is left', () => {
-        expect(impactCase({ kind: 'tight', remainingAfter: 12 })).toContain('Tight — leaves £12.00');
+        expect(impactCase({ kind: 'tight', remainingAfter: 12 })).toContain('Tight: leaves £12.00');
     });
 
     it('save_first says to save up first', () => {
@@ -469,10 +469,11 @@ describe('i18n', () => {
     it('renders translated sentences with the amount filled in (German)', () => {
         setActiveTranslationLanguage('de');
         const ui = setup(state({ offers: [offer({ deliveryMinor: 399, totalMinor: 4998, impact: { kind: 'tight', remainingAfter: 12 } })] }));
-        expect(hasMatch(ui, /^Knapp — es bleiben dir £12\.00$|^Knapp — es bleiben dir .*12/)).toBe(true);
+        expect(hasMatch(ui, /^Knapp: es bleiben dir .*£12\.00/)).toBe(true);
+        expect(hasMatch(ui, /—/)).toBe(false);
         expect(hasMatch(ui, /mit £3\.99 Lieferung/)).toBe(true);
         expect(has(ui, 'Preise heute gefunden')).toBe(true);
-        expect(hasMatch(ui, /Within your|Leaves|delivery/)).toBe(false);
+        expect(hasMatch(ui, /Leaves|delivery/)).toBe(false);
     });
 
     it('Arabic renders with the amount isolated left-to-right', () => {

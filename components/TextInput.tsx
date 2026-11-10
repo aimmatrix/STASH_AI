@@ -33,6 +33,7 @@ import {
 } from '../lib/i18n/translationStore';
 import { useKeyboardDoneAccessory } from './KeyboardDoneBar';
 import { useKeyboardSafeScroll } from './KeyboardSafeScroll';
+import { MAX_FONT_SCALE } from './fontScaleCap';
 
 export type AppTextInputProps = TextInputProps & {
     translate?: boolean;
@@ -64,6 +65,7 @@ export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppT
         inputAccessoryViewID,
         inputAccessoryViewButtonLabel,
         onFocus,
+        maxFontSizeMultiplier,
         ...props
     }, ref) => {
         // Re-render whenever the active language changes.
@@ -99,6 +101,9 @@ export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppT
                     accessibilityHint={translate === false || !accessibilityHint ? accessibilityHint : translateUiString(accessibilityHint)}
                     style={[baseStyles.input, style]}
                     multiline={multiline}
+                    // The same text-size cap as components/Text.tsx: typed text and the
+                    // placeholder stop growing at iOS's largest ordinary size. A caller's own cap wins.
+                    maxFontSizeMultiplier={maxFontSizeMultiplier ?? MAX_FONT_SCALE}
                     // Multiline keeps the platform default so return still inserts a newline.
                     returnKeyType={returnKeyType ?? (multiline ? undefined : 'done')}
                     {...props}

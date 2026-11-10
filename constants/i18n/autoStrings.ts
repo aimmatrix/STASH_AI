@@ -24,6 +24,7 @@ import { LANGUAGE_REPAIR_TRANSLATIONS } from './languageRepairStrings';
 // contents are identical to the previous eager version.
 
 import { RELEASE_CHECK_TRANSLATIONS } from './releaseCheckStrings';
+import { AUTH_RECOVERY_TRANSLATIONS } from './authRecoveryStrings';
 import { STASH_BOT_TRANSLATIONS } from './stashBotStrings';
 import { STASH_BOT_NUDGE_TRANSLATIONS } from './stashBotNudgeStrings';
 import { STASH_BOT_WIDGET_TRANSLATIONS } from './stashBotWidgetStrings';
@@ -477,6 +478,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Product offers under the affordability card (2026-11-05, budget product recommendations): search line,
     // delivery/total/impact wording, limit badge, freshness and the empty/error/rate-limit lines. Only new sources.
     Object.assign(table, PRODUCT_OFFERS_TRANSLATIONS[code]);
+    // Logged-out auth (2.3.6): plain sign-in errors, the Reset password wizard and reset-link screen. Only new sources.
+    Object.assign(table, AUTH_RECOVERY_TRANSLATIONS[code]);
     return table;
 }
 

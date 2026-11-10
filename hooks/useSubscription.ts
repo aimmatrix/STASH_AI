@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { getSubscriptionStatus } from '@/lib/subscription';
 import { subscribeToSubscriptionChanges } from '@/lib/subscriptionEvents';
@@ -7,25 +7,55 @@ interface SubscriptionState {
   isPro: boolean;
   loading: boolean;
   expiresAt: Date | null;
+  /**
+   * The user id whose entitlement was read successfully (RevenueCat, profile or
+   * the offline cache; not an error and not "unavailable"). null until then, and
+   * again the moment the signed-in user changes. For layout hints that must only
+   * be stored from a real read that belongs to the current user.
+   */
+  readOkUserId: string | null;
   refresh: () => Promise<void>;
 }
 
-export function useSubscription(): SubscriptionState {
-  const [isPro, setIsPro] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [expiresAt, setExpiresAt] = useState<Date | null>(null);
+interface Resolved {
+  /** The user this value belongs to. */
+  userId: string | null;
+  isPro: boolean;
+  loading: boolean;
+  expiresAt: Date | null;
+  ok: boolean;
+}
+
+export function useSubscription(userId: string | null = null): SubscriptionState {
+  const [read, setRead] = useState<Resolved>({ userId, isPro: false, loading: true, expiresAt: null, ok: false });
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
 
   const refresh = useCallback(async () => {
+    const forUser = userId;
+    // A read that lands after the signed-in user changed belongs to nobody now.
+    const stale = () => userIdRef.current !== forUser;
     try {
       const status = await getSubscriptionStatus({ forceSync: true });
-      setIsPro(status.isPro);
-      setExpiresAt(status.expiresAt);
+      if (stale()) return;
+      setRead({
+        userId: forUser,
+        isPro: status.isPro,
+        loading: false,
+        expiresAt: status.expiresAt,
+        ok: status.source !== 'unavailable',
+      });
     } catch {
-      setIsPro(false);
-    } finally {
-      setLoading(false);
+      if (stale()) return;
+      setRead((prev) => ({
+        userId: forUser,
+        isPro: false,
+        loading: false,
+        expiresAt: prev.userId === forUser ? prev.expiresAt : null,
+        ok: false,
+      }));
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     refresh();
@@ -48,5 +78,14 @@ export function useSubscription(): SubscriptionState {
     };
   }, [refresh]);
 
-  return { isPro, loading, expiresAt, refresh };
+  // A value read for another user is not this user's: until this user's own read
+  // lands, report the initial "not read yet" state instead of the previous user's.
+  const owned = read.userId === userId;
+  return {
+    isPro: owned ? read.isPro : false,
+    loading: owned ? read.loading : true,
+    expiresAt: owned ? read.expiresAt : null,
+    readOkUserId: owned && read.ok ? userId : null,
+    refresh,
+  };
 }

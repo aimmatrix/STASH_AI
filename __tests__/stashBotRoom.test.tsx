@@ -9,6 +9,7 @@ import { NO_HABITS } from '../lib/stashPet/habits';
 
 import StashScreen from '../app/stash';
 import { FEATURE_FLAGS } from '../constants/featureFlags';
+import { __resetStashBotRoomForTests } from '../hooks/useStashBotRoom';
 
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => {}), impactAsync: jest.fn(async () => {}), notificationAsync: jest.fn(async () => {}) }));
 jest.mock('expo-router', () => ({ useRouter: () => ({ replace: jest.fn(), back: jest.fn(), navigate: jest.fn() }) }));
@@ -40,7 +41,14 @@ jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: require('react-native').Pressable }));
 jest.mock('../components/ui/Disclosure', () => ({ Disclosure: () => null }));
 jest.mock('../lib/analytics', () => ({ track: jest.fn() }));
-jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s, fillTokens: (s: string) => s }));
+let mockLang = 'en';
+jest.mock('../lib/i18n/translationStore', () => ({
+    translateUiString: (s: string) => s,
+    fillTokens: (s: string, vars: Record<string, string>) => Object.entries(vars ?? {}).reduce((out, [k, v]) => out.split(k).join(v), s),
+    getActiveTranslationLanguage: () => mockLang,
+}));
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'user-a' } }) }));
+jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: jest.fn() }));
 jest.mock('../lib/referral', () => ({ shareStashBotInvite: jest.fn(async () => false) }));
 jest.mock('../lib/stashBot/words', () => ({ memoryLabel: () => '', moodName: () => 'Happy', personalityName: () => 'Ray of sunshine', roman: (n: number) => String(n) }));
@@ -54,7 +62,9 @@ const flags = FEATURE_FLAGS as { stashBotRoomForEveryone: boolean };
 afterEach(() => {
     jest.restoreAllMocks();
     flags.stashBotRoomForEveryone = false;
-    Object.assign(mockState, { created: false, life: 'ok', loggedToday: false });
+    Object.assign(mockState, { created: false, life: 'ok', loggedToday: false, balance: 105 });
+    mockLang = 'en';
+    __resetStashBotRoomForTests(); // a room remembered in one test must not carry into the next
 });
 
 async function open() {
@@ -128,6 +138,50 @@ describe('Stash Bot room layout', () => {
         mockState.life = 'low';
         await open();
         expect(screen.getByText('Stash Bot is sleepy. Log today to charge it.')).toBeTruthy();
+    });
+
+    it('shows no button that only repeats the Dress up door', async () => {
+        onWindow(390, 844);
+        flags.stashBotRoomForEveryone = true;
+        mockState.loggedToday = true; // nothing to log, no goal: the button used to be "Dress up Stash Bot"
+        await open();
+        expect(screen.getByRole('button', { name: 'Dress up' })).toBeTruthy();
+        expect(screen.queryByText('Dress up Stash Bot')).toBeNull();
+    });
+
+    it('keeps the Dress up button on the screen existing users know', async () => {
+        onWindow(390, 844);
+        mockState.loggedToday = true;
+        await open();
+        expect(screen.getByText('Dress up Stash Bot')).toBeTruthy();
+    });
+
+    it('reads out what each way to earn pays, in Stash Bucks', async () => {
+        onWindow(390, 844);
+        flags.stashBotRoomForEveryone = true;
+        await open();
+        expect(screen.getByRole('button', { name: 'Log today’s spending. Earns 10 Stash Bucks.' })).toBeTruthy();
+        fireEvent.press(screen.getByRole('button', { name: 'Earn' }));
+        expect(screen.getByRole('button', { name: 'Add money to a goal. Earns 20 Stash Bucks.' })).toBeTruthy();
+    });
+
+    it('writes Stash Bucks the way the app language does', async () => {
+        onWindow(390, 844);
+        mockLang = 'de';
+        mockState.balance = 1050;
+        await open();
+        expect(screen.getByText('1.050')).toBeTruthy();
+    });
+
+    it('keeps the clock light over the scene on a phone, and leaves it to the app on a wide screen', async () => {
+        const { StatusBar } = require('react-native');
+        onWindow(390, 844);
+        await open();
+        expect(screen.UNSAFE_getByType(StatusBar).props.barStyle).toBe('light-content');
+        screen.unmount();
+        onWindow(904, 640);
+        await open();
+        expect(screen.UNSAFE_queryByType(StatusBar)).toBeNull();
     });
 
     it('drops an unpaid try-on when Dress up closes', async () => {

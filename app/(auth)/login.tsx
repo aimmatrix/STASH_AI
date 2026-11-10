@@ -27,7 +27,7 @@ import { Text } from '../../components/Text';
 import { TextInput } from '../../components/TextInput';
 import { accent, spacing, type as typeScale } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
-import { isValidEmail } from '../../lib/authValidation';
+import { friendlySignInError, isValidEmail } from '../../lib/authValidation';
 
 export default function LoginScreen() {
     const [email, setEmail] = useState('');
@@ -53,9 +53,9 @@ export default function LoginScreen() {
         setLoading(true);
         try {
             const { error: signInError } = await signIn(email.trim(), password);
-            if (signInError) setError(signInError.message);
+            if (signInError) setError(friendlySignInError(signInError));
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+            setError(friendlySignInError(e));
         } finally {
             // signInWithPassword rethrows non-AuthError failures (network, etc.)
             // rather than returning { error }, so this has to be a finally.
@@ -87,7 +87,10 @@ export default function LoginScreen() {
                     icon={Mail}
                     placeholder="you@email.com"
                     value={email}
-                    onChangeText={setEmail}
+                    onChangeText={(next) => {
+                        setEmail(next);
+                        setError('');
+                    }}
                     autoCapitalize="none"
                     autoCorrect={false}
                     autoComplete="email"
@@ -106,7 +109,10 @@ export default function LoginScreen() {
                         secure
                         placeholder="Your password"
                         value={password}
-                        onChangeText={setPassword}
+                        onChangeText={(next) => {
+                            setPassword(next);
+                            setError('');
+                        }}
                         autoCapitalize="none"
                         autoCorrect={false}
                         spellCheck={false}
@@ -139,7 +145,9 @@ export default function LoginScreen() {
                 title="Log in"
                 onPress={handleLogin}
                 loading={loading}
-                disabled={!canSubmit}
+                // Grey until the form is complete, but still tappable: a tap
+                // says what's missing instead of doing nothing.
+                muted={!canSubmit}
                 style={error ? styles.actionAfterError : styles.action}
             />
 

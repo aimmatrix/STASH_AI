@@ -41,6 +41,7 @@ import { Check, Copy, Link, Send, Trash2 } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { accent, border, danger, surface, text } from '../../constants/designTokens';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 /** Matches the reference's `{ type: 'spring', stiffness: 600, damping: 25 }`. */
 const MORPH_SPRING = { stiffness: 600, damping: 25, mass: 1 } as const;
@@ -429,7 +430,7 @@ export function DeleteButton({
                 )}
             </View>
             {!iconOnly && !bare && (
-                <Animated.Text style={[styles.label, { color }]} numberOfLines={1}>
+                <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.label, { color }]} numberOfLines={1}>
                     {translateUiString(label)}
                 </Animated.Text>
             )}
@@ -459,7 +460,7 @@ function StaticMorphLabel({
         color: interpolateColor(progress.value, [0, 1], [restColor, activeColor]),
     }));
     return (
-        <Animated.Text style={[styles.label, colorStyle]} numberOfLines={1}>
+        <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.label, colorStyle]} numberOfLines={1}>
             {translateUiString(value)}
         </Animated.Text>
     );

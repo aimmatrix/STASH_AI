@@ -14,12 +14,21 @@
 // recovery session doesn't bounce the user to the dashboard mid-flow.
 
 import { useRouter } from 'expo-router';
+import { Lock } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
-import { Pressable } from '../../components/Pressable';
-import { TextInput } from '../../components/TextInput';
+import { ActivityIndicator, Linking, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Text } from '../../components/Text';
+import {
+    AuthButton,
+    AuthError,
+    AuthField,
+    AuthScreen,
+    AuthSpacer,
+    AuthSubtitle,
+    AuthTitle,
+} from '../../components/auth/AuthUI';
+import { TextInput } from '../../components/TextInput';
+import { accent, spacing } from '../../constants/designTokens';
 import { supabase } from '../../lib/supabase';
 import { notifyPasswordChanged } from '../../lib/accountEmails';
 import { isRecoverySessionGone } from '../../lib/recoverySessionError';
@@ -27,6 +36,7 @@ import { beginPasswordRecovery, endPasswordRecovery, isPasswordRecoveryInProgres
 import { extractAuthParams } from '../../lib/authLinkParams';
 import { PENDING_RECOVERY_KEY } from '../_layout';
 
+// Keep in step with the 'Use at least 6 characters' copy.
 const MIN_PASSWORD_LENGTH = 6;
 
 type Phase = 'verifying' | 'ready' | 'invalid' | 'done';
@@ -36,8 +46,6 @@ export default function ResetPasswordScreen() {
     const [phase, setPhase] = useState<Phase>('verifying');
     const [password, setPassword] = useState('');
     const [confirm, setConfirm] = useState('');
-    const [hidePassword, setHidePassword] = useState(true);
-    const [hideConfirm, setHideConfirm] = useState(true);
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
     const confirmRef = useRef<TextInput>(null);
@@ -138,11 +146,11 @@ export default function ResetPasswordScreen() {
     const handleSave = async () => {
         setError('');
         if (password.length < MIN_PASSWORD_LENGTH) {
-            setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+            setError('Use at least 6 characters for your password.');
             return;
         }
         if (password !== confirm) {
-            setError('Passwords do not match');
+            setError('The passwords do not match.');
             return;
         }
 
@@ -155,8 +163,8 @@ export default function ResetPasswordScreen() {
             if (updateErr) {
                 // If the recovery session lapsed while the user sat on this screen,
                 // updateUser fails with a session/JWT error rather than a validation
-                // one. Surface the dedicated "expired" state (with a "Request a New
-                // Link" CTA) instead of a dead-end raw error. Validation errors
+                // one. Surface the dedicated "expired" state (with a "Send a new
+                // code" CTA) instead of a dead-end raw error. Validation errors
                 // (weak password, etc.) keep the user here with the message.
                 if (isRecoverySessionGone(updateErr)) {
                     endPasswordRecovery();
@@ -189,290 +197,128 @@ export default function ResetPasswordScreen() {
         }
     };
 
-    const renderBody = () => {
-        if (phase === 'verifying') {
-            return (
-                <View style={styles.centerBlock}>
-                    <ActivityIndicator color="#10B981" />
-                    <Text style={styles.subtitle}>Verifying your reset link…</Text>
-                </View>
-            );
+    const subtitle = (() => {
+        switch (phase) {
+            case 'verifying':
+                return 'Checking your reset link…';
+            case 'ready':
+                return 'Choose a new password for your account.';
+            case 'invalid':
+                return 'This reset link is invalid or has expired.';
+            case 'done':
+                return 'Your password has been updated. You can now log in with it.';
         }
+    })();
 
-        if (phase === 'invalid') {
-            return (
-                <View style={styles.centerBlock}>
-                    <Text style={styles.successEmoji}>⏰</Text>
-                    <Text style={styles.successText}>
-                        This reset link is invalid or has expired.
-                    </Text>
-                    <Pressable
-                        style={styles.button}
-                        onPress={() => router.replace('/(auth)/forgot-password')}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Request a new reset link"
-                    >
-                        <Text style={styles.buttonText}>Request a New Link</Text>
-                    </Pressable>
-                </View>
-            );
+    const action = (() => {
+        switch (phase) {
+            case 'ready':
+                return { title: 'Update password', onPress: handleSave };
+            case 'invalid':
+                return { title: 'Send a new code', onPress: () => router.replace('/(auth)/forgot-password') };
+            case 'done':
+                return { title: 'Log in', onPress: () => router.replace('/(auth)/login') };
+            default:
+                return null;
         }
+    })();
 
-        if (phase === 'done') {
-            return (
-                <View style={styles.centerBlock}>
-                    <Text style={styles.successEmoji}>✅</Text>
-                    <Text style={styles.successText}>
-                        Your password has been updated.{'\n'}You can now sign in with it.
-                    </Text>
-                    <Pressable
-                        style={styles.button}
-                        onPress={() => router.replace('/(auth)/login')}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Back to sign in"
-                    >
-                        <Text style={styles.buttonText}>Sign In</Text>
-                    </Pressable>
-                </View>
-            );
-        }
+    return (
+        <AuthScreen>
+            <View style={styles.header}>
+                <AuthTitle>{phase === 'ready' ? 'New password' : 'Reset password'}</AuthTitle>
+                <AuthSubtitle>{subtitle}</AuthSubtitle>
+            </View>
 
-        // phase === 'ready'
-        return (
-            <View style={styles.form}>
-                {/* Show/Hide toggle + 'visible-password' keyboard — same pattern as the
-                    signup screen. A bare secureTextEntry + textContentType="newPassword"
-                    field gets hijacked by iOS Strong-Password AutoFill, which blocks
-                    typing; this gives the user a reliable way to type and see the value. */}
-                <View style={styles.inputRow}>
-                    <TextInput
-                        style={styles.inputField}
-                        placeholder="New password"
-                        placeholderTextColor="#666666"
+            {phase === 'verifying' ? (
+                <ActivityIndicator style={styles.spinner} color={accent.light} />
+            ) : null}
+
+            {phase === 'ready' ? (
+                // AuthField's eye toggle also swaps to the 'visible-password'
+                // keyboard, the escape hatch from iOS Strong-Password AutoFill
+                // hijacking a bare secure + newPassword field.
+                <View style={styles.form}>
+                    <AuthField
+                        label="New password"
+                        icon={Lock}
+                        secure
+                        placeholder="At least 6 characters"
                         value={password}
-                        onChangeText={setPassword}
-                        secureTextEntry={hidePassword}
+                        onChangeText={(next) => {
+                            setPassword(next);
+                            setError('');
+                        }}
                         autoCapitalize="none"
                         autoCorrect={false}
                         spellCheck={false}
                         autoComplete="new-password"
                         textContentType="newPassword"
-                        keyboardType={hidePassword ? 'default' : 'visible-password'}
                         returnKeyType="next"
                         submitBehavior="submit"
                         onSubmitEditing={() => confirmRef.current?.focus()}
-                        doneAccessory={false}
-                        accessible={true}
-                        accessibilityLabel="New password"
                     />
-                    <Pressable
-                        style={styles.inputToggle}
-                        onPress={() => setHidePassword((p) => !p)}
-                        hitSlop={8}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
-                    >
-                        <Text style={styles.inputToggleText}>{hidePassword ? 'Show' : 'Hide'}</Text>
-                    </Pressable>
-                </View>
-                <View style={styles.inputRow}>
-                    <TextInput
+                    <AuthField
                         ref={confirmRef}
-                        style={styles.inputField}
-                        placeholder="Confirm new password"
-                        placeholderTextColor="#666666"
+                        label="Confirm new password"
+                        icon={Lock}
+                        secure
+                        placeholder="Type it again"
                         value={confirm}
-                        onChangeText={setConfirm}
-                        secureTextEntry={hideConfirm}
+                        onChangeText={(next) => {
+                            setConfirm(next);
+                            setError('');
+                        }}
                         autoCapitalize="none"
                         autoCorrect={false}
                         spellCheck={false}
                         autoComplete="new-password"
                         textContentType="newPassword"
-                        keyboardType={hideConfirm ? 'default' : 'visible-password'}
                         returnKeyType="go"
                         onSubmitEditing={handleSave}
-                        doneAccessory={false}
-                        accessible={true}
-                        accessibilityLabel="Confirm new password"
                     />
-                    <Pressable
-                        style={styles.inputToggle}
-                        onPress={() => setHideConfirm((p) => !p)}
-                        hitSlop={8}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={hideConfirm ? 'Show confirm password' : 'Hide confirm password'}
-                    >
-                        <Text style={styles.inputToggleText}>{hideConfirm ? 'Show' : 'Hide'}</Text>
-                    </Pressable>
                 </View>
+            ) : null}
 
-                {error ? (
-                    <View style={styles.errorContainer}>
-                        <Text style={styles.errorText}>{error}</Text>
-                    </View>
-                ) : null}
-
-                <Pressable
-                    style={[styles.button, saving && styles.buttonDisabled]}
-                    onPress={handleSave}
-                    disabled={saving}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Update password"
-                >
-                    {saving ? (
-                        <ActivityIndicator color="#000000" />
-                    ) : (
-                        <Text style={styles.buttonText}>Update Password</Text>
-                    )}
-                </Pressable>
-            </View>
-        );
-    };
-
-    return (
-        <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.container}
-        >
-            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-                <View style={styles.inner}>
-                    <View style={styles.logoContainer}>
-                        <Image
-                            source={require('../../assets/images/logo-mark.png')}
-                            style={styles.logo}
-                        />
-                        <Text style={styles.title}>New Password</Text>
-                        <Text style={styles.subtitle}>
-                            {phase === 'ready' ? 'Choose a new password for your account' : ' '}
-                        </Text>
-                    </View>
-
-                    {renderBody()}
+            {error ? (
+                <View style={styles.errorSlot}>
+                    <AuthError message={error} />
                 </View>
-            </TouchableWithoutFeedback>
-        </KeyboardAvoidingView>
+            ) : null}
+
+            {action ? (
+                <AuthButton
+                    ph-label={`auth.reset-link-${phase}`}
+                    title={action.title}
+                    onPress={action.onPress}
+                    loading={saving}
+                    style={error ? styles.actionAfterError : styles.action}
+                />
+            ) : null}
+
+            <AuthSpacer />
+        </AuthScreen>
     );
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#111827',
+    header: {
+        marginTop: spacing.markToTitle,
     },
-    inner: {
-        flex: 1,
-        justifyContent: 'center',
-        paddingHorizontal: 24,
-    },
-    logoContainer: {
-        alignItems: 'center',
-        marginBottom: 48,
-    },
-    logo: {
-        width: 80,
-        height: 80,
-        borderRadius: 20,
-        marginBottom: 16,
-    },
-    title: {
-        fontSize: 28,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-        textAlign: 'center',
-    },
-    subtitle: {
-        fontSize: 15,
-        color: '#666666',
-        marginTop: 8,
-        textAlign: 'center',
-        lineHeight: 22,
+    spinner: {
+        marginTop: spacing.subtitleToForm,
     },
     form: {
-        gap: 16,
+        marginTop: spacing.subtitleToForm,
+        gap: spacing.field,
     },
-    centerBlock: {
-        alignItems: 'center',
-        gap: 16,
+    errorSlot: {
+        marginTop: spacing.formToAction,
     },
-    input: {
-        backgroundColor: '#1F2937',
-        borderRadius: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 16,
-        fontSize: 16,
-        color: '#FFFFFF',
-        borderWidth: 1,
-        borderColor: '#222222',
+    action: {
+        marginTop: spacing.formToAction,
     },
-    inputRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#1F2937',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#222222',
-        paddingLeft: 16,
-        paddingRight: 10,
-    },
-    inputField: {
-        flex: 1,
-        paddingVertical: 16,
-        fontSize: 16,
-        color: '#FFFFFF',
-    },
-    inputToggle: {
-        minWidth: 48,
-        paddingVertical: 8,
-        paddingHorizontal: 6,
-        alignItems: 'center',
-    },
-    inputToggleText: {
-        color: '#10B981',
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    button: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 16,
-        alignItems: 'center',
-        marginTop: 8,
-        alignSelf: 'stretch',
-    },
-    buttonDisabled: {
-        opacity: 0.7,
-    },
-    buttonText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '600',
-    },
-    successEmoji: {
-        fontSize: 48,
-        marginBottom: 8,
-    },
-    successText: {
-        fontSize: 15,
-        color: '#FFFFFF',
-        textAlign: 'center',
-        lineHeight: 22,
-    },
-    errorContainer: {
-        backgroundColor: 'rgba(239, 68, 68, 0.2)',
-        borderWidth: 1,
-        borderColor: '#EF4444',
-        borderRadius: 8,
-        padding: 12,
-    },
-    errorText: {
-        color: '#EF4444',
-        textAlign: 'center',
-        fontSize: 14,
+    actionAfterError: {
+        marginTop: spacing.field,
     },
 });

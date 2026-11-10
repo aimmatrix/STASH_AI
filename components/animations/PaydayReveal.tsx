@@ -16,6 +16,7 @@ import Animated, {
     withTiming,
 } from 'react-native-reanimated';
 import { Text } from '../Text';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 const END = 1700;
 const CX = 170, LEFTX = 104, RIGHTX = 236, PILEY = 206;
@@ -99,14 +100,14 @@ export function PaydayReveal({ amount, currencySymbol = '£', onDone }: { amount
 
     return (
         <View style={styles.stage} pointerEvents="none">
-            <Animated.Text style={[styles.amount, amtStyle]}>{currencySymbol}{display.toLocaleString()}</Animated.Text>
-            <Animated.Text style={[styles.payLabel, payLabel]}>Salary received</Animated.Text>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.amount, amtStyle]}>{currencySymbol}{display.toLocaleString()}</Animated.Text>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.payLabel, payLabel]}>Salary received</Animated.Text>
 
             <Animated.View style={[styles.glow, glowStyle]} />
             <Animated.View style={[styles.ring, ringStyle]} />
 
-            <Animated.Text style={[styles.lblSpend, labelStyle]}>Spend</Animated.Text>
-            <Animated.Text style={[styles.lblStash, labelStyle]}>Stash</Animated.Text>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.lblSpend, labelStyle]}>Spend</Animated.Text>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.lblStash, labelStyle]}>Stash</Animated.Text>
 
             {/* stash cup */}
             <Animated.View style={[styles.cup, cupStyle]}>

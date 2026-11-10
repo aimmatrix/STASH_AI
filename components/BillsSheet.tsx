@@ -73,7 +73,7 @@ export function BillsSheet({
             <Pressable style={styles.backdrop} onPress={onClose} testID="bills-sheet-backdrop" accessibilityLabel={translateUiString('Close')} />
             <View style={styles.sheet}>
                 <View style={styles.handle} />
-                <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} bounces={false}>
+                <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} bounces={false}>
                     <View style={styles.header}>
                         <Text style={styles.title} accessibilityRole="header">Reserved for bills</Text>
                         <Pressable
@@ -175,13 +175,15 @@ const styles = StyleSheet.create({
         borderBottomWidth: 0,
         borderColor: border.accent,
         paddingHorizontal: 16,
-        paddingBottom: 28,
         maxHeight: '100%',
         overflow: 'hidden',
     },
     handle: { width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(148,163,184,0.28)', alignSelf: 'center', marginTop: 10 },
     // flexGrow 0: the scroller is exactly as tall as its content up to the sheet's maxHeight.
     scroll: { flexGrow: 0 },
+    // The bottom breathing room lives INSIDE the scroller. As padding on the sheet it
+    // was a dead band under the scroll view, which clipped the last row mid-line.
+    scrollContent: { paddingBottom: 28 },
     header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 56, paddingLeft: 4 },
     title: { flexShrink: 1, color: text.primary, fontSize: 17, lineHeight: 22, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.2 },
     closeX: { width: 44, height: 44, marginRight: -8, alignItems: 'center', justifyContent: 'center' },

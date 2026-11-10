@@ -25,17 +25,32 @@
 // useProtectedRoute's "user in (auth) group → /(tabs)" redirect. AuthContext
 // exempts this route (alongside reset-password) so the wizard isn't bounced.
 
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { KeyRound, Lock, Mail } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import {
+    AuthButton,
+    AuthError,
+    AuthField,
+    AuthFooter,
+    AuthScreen,
+    AuthSpacer,
+    AuthSubtitle,
+    AuthTitle,
+} from '../../components/auth/AuthUI';
 import { Pressable } from '../../components/Pressable';
-import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
+import { TextInput } from '../../components/TextInput';
+import { accent, spacing, text as textColor, type as typeScale } from '../../constants/designTokens';
+import { friendlySignInError } from '../../lib/authValidation';
+import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { supabase } from '../../lib/supabase';
 import { suggestEmailCorrection } from '../../lib/emailSuggestion';
 import { isRecoverySessionGone } from '../../lib/recoverySessionError';
 import { beginPasswordRecovery, endPasswordRecovery, isPasswordRecoveryInProgress } from '../../lib/recoveryFlow';
 
+// Keep in step with the 'Use at least 6 characters' copy below.
 const MIN_PASSWORD_LENGTH = 6;
 // Supabase Auth issues email OTPs of configurable length within a 6–10 digit
 // range (GoTrue clamps anything outside that). We accept the whole range so the
@@ -50,13 +65,12 @@ type Phase = 'email' | 'code' | 'password' | 'done';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function ForgotPasswordScreen() {
+    const router = useRouter();
     const [phase, setPhase] = useState<Phase>('email');
     const [email, setEmail] = useState('');
     const [code, setCode] = useState('');
     const [password, setPassword] = useState('');
     const [confirm, setConfirm] = useState('');
-    const [hidePassword, setHidePassword] = useState(true);
-    const [hideConfirm, setHideConfirm] = useState(true);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [cooldown, setCooldown] = useState(0);
@@ -97,11 +111,11 @@ export default function ForgotPasswordScreen() {
         setError('');
         const trimmed = email.trim();
         if (!trimmed) {
-            setError('Please enter your email address');
+            setError('Enter your email address.');
             return;
         }
         if (!EMAIL_REGEX.test(trimmed)) {
-            setError('Please enter a valid email address');
+            setError('Enter a valid email address.');
             return;
         }
 
@@ -114,7 +128,7 @@ export default function ForgotPasswordScreen() {
         setLoading(false);
 
         if (sendErr) {
-            setError(sendErr.message);
+            setError(friendlySignInError(sendErr));
             return;
         }
         setEmail(trimmed);
@@ -149,7 +163,7 @@ export default function ForgotPasswordScreen() {
         });
         setLoading(false);
         if (sendErr) {
-            setError(sendErr.message);
+            setError(friendlySignInError(sendErr));
             return;
         }
         setCode('');
@@ -161,14 +175,14 @@ export default function ForgotPasswordScreen() {
         setError('');
         const token = code.trim();
         if (token.length < CODE_MIN_LENGTH) {
-            setError('Enter the full code from your email');
+            setError('Enter the full code from your email.');
             return;
         }
 
         // Flag the recovery flow BEFORE verifyOtp: it establishes a real session
         // that fires AuthContext's onAuthStateChange synchronously. The flag tells
         // AuthContext not to adopt it as an app login (which would remount this
-        // wizard back to the email step and let "Sign In" bypass the password).
+        // wizard back to the email step and let "Log in" bypass the password).
         beginPasswordRecovery();
         setLoading(true);
         const { error: verifyErr } = await supabase.auth.verifyOtp({
@@ -194,11 +208,11 @@ export default function ForgotPasswordScreen() {
     const savePassword = async () => {
         setError('');
         if (password.length < MIN_PASSWORD_LENGTH) {
-            setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+            setError('Use at least 6 characters for your password.');
             return;
         }
         if (password !== confirm) {
-            setError('Passwords do not match');
+            setError('The passwords do not match.');
             return;
         }
 
@@ -241,48 +255,50 @@ export default function ForgotPasswordScreen() {
     const subtitle = (() => {
         switch (phase) {
             case 'email':
-                return 'Enter your email and we\'ll send you a reset code';
+                return 'Enter your email and we’ll send you a reset code.';
             case 'code':
-                return `Enter the code we sent to ${email}`;
+                // Translate the template, then fill: a filled-in sentence never
+                // matches a translation key.
+                return fillTokens(translateUiString('Enter the code we sent to {email}'), { '{email}': email });
             case 'password':
-                return 'Choose a new password for your account';
+                return 'Choose a new password for your account.';
             case 'done':
-                return ' ';
+                return 'Your password has been updated. You can now log in with it.';
         }
     })();
 
-    const renderBody = () => {
+    // Back to the login screen this was opened from (or to login on a cold deep link).
+    const backToLogin = () => {
+        if (router.canGoBack()) router.back();
+        else router.replace('/(auth)/login');
+    };
+
+    const renderForm = () => {
         if (phase === 'email') {
             return (
-                <View style={styles.form}>
-                    <TextInput
+                <>
+                    <AuthField
                         ref={emailRef}
-                        style={styles.input}
-                        placeholder="Email"
-                        placeholderTextColor="#666666"
+                        label="Email"
+                        accessibilityLabel="Email address"
+                        icon={Mail}
+                        placeholder="you@email.com"
                         value={email}
-                        onChangeText={setEmail}
+                        onChangeText={(next) => {
+                            setEmail(next);
+                            setError('');
+                        }}
                         autoCapitalize="none"
                         autoCorrect={false}
+                        autoComplete="email"
                         keyboardType="email-address"
                         textContentType="emailAddress"
                         returnKeyType="go"
                         onSubmitEditing={sendCode}
-                        doneAccessory={false}
-                        accessible={true}
-                        accessibilityLabel="Email address"
                     />
-
-                    {error ? (
-                        <View style={styles.errorContainer}>
-                            <Text style={styles.errorText}>{error}</Text>
-                        </View>
-                    ) : null}
-
                     {emailSuggestion ? (
                         <Pressable
                             onPress={() => { setError(''); setEmail(emailSuggestion); }}
-                            accessible={true}
                             accessibilityRole="button"
                             accessibilityLabel={`Use suggested email ${emailSuggestion}`}
                         >
@@ -291,407 +307,201 @@ export default function ForgotPasswordScreen() {
                             </Text>
                         </Pressable>
                     ) : null}
-
-                    <Pressable
-                        style={[styles.button, loading && styles.buttonDisabled]}
-                        onPress={sendCode}
-                        disabled={loading}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Send reset code"
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#000000" />
-                        ) : (
-                            <Text style={styles.buttonText}>Send Reset Code</Text>
-                        )}
-                    </Pressable>
-                </View>
+                </>
             );
         }
 
         if (phase === 'code') {
             return (
-                <View style={styles.form}>
-                    <TextInput
-                        ref={codeRef}
-                        style={[styles.input, styles.codeInput]}
-                        placeholder="Enter code"
-                        placeholderTextColor="#444444"
-                        value={code}
-                        onChangeText={(t) => setCode(t.replace(/[^0-9]/g, '').slice(0, CODE_MAX_LENGTH))}
-                        keyboardType="number-pad"
-                        // Auth screens never take an accessory of ours (see
-                        // authScreensKeyboard.test.tsx). Nothing is lost: RN already
-                        // builds a native "Go" toolbar for a number pad whose
-                        // returnKeyType is in its own set, and that fires verifyCode.
-                        doneAccessory={false}
-                        textContentType="oneTimeCode"
-                        autoComplete="one-time-code"
-                        maxLength={CODE_MAX_LENGTH}
-                        returnKeyType="go"
-                        onSubmitEditing={verifyCode}
-                        accessible={true}
-                        accessibilityLabel="Reset code"
-                    />
-
-                    {error ? (
-                        <View style={styles.errorContainer}>
-                            <Text style={styles.errorText}>{error}</Text>
-                        </View>
-                    ) : null}
-
-                    <Pressable
-                        style={[styles.button, loading && styles.buttonDisabled]}
-                        onPress={verifyCode}
-                        disabled={loading}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Verify reset code"
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#000000" />
-                        ) : (
-                            <Text style={styles.buttonText}>Verify Code</Text>
-                        )}
-                    </Pressable>
-
-                    <Pressable
-                        onPress={resendCode}
-                        disabled={cooldown > 0 || loading}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Resend reset code"
-                    >
-                        <Text style={[styles.inlineLink, (cooldown > 0 || loading) && styles.inlineLinkMuted]}>
-                            {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Didn\'t get it? Resend code'}
-                        </Text>
-                    </Pressable>
-
-                    <Pressable
-                        onPress={goToEmailStep}
-                        hitSlop={8}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Wrong email? Change it"
-                    >
-                        <Text style={styles.inlineLink}>Wrong email? Change it</Text>
-                    </Pressable>
-                </View>
+                <AuthField
+                    ref={codeRef}
+                    label="Reset code"
+                    icon={KeyRound}
+                    placeholder="123456"
+                    value={code}
+                    onChangeText={(t) => {
+                        setCode(t.replace(/[^0-9]/g, '').slice(0, CODE_MAX_LENGTH));
+                        setError('');
+                    }}
+                    keyboardType="number-pad"
+                    textContentType="oneTimeCode"
+                    autoComplete="one-time-code"
+                    maxLength={CODE_MAX_LENGTH}
+                    returnKeyType="go"
+                    onSubmitEditing={verifyCode}
+                    style={styles.codeInput}
+                />
             );
         }
 
         if (phase === 'password') {
+            // AuthField's eye toggle also swaps to the 'visible-password' keyboard,
+            // the escape hatch from iOS Strong-Password AutoFill hijacking a bare
+            // secure + newPassword field.
             return (
-                <View style={styles.form}>
-                    {/* New-password fields mirror the signup screen exactly: a Show/Hide
-                        toggle that flips secureTextEntry AND swaps to the
-                        'visible-password' keyboard. Without that escape hatch, iOS
-                        Strong-Password AutoFill hijacks a bare secureTextEntry +
-                        textContentType="newPassword" field and the user can't type
-                        into it — which is what was happening here. */}
-                    <View style={styles.inputRow}>
-                        <TextInput
-                            style={styles.inputField}
-                            placeholder="New password"
-                            placeholderTextColor="#666666"
-                            value={password}
-                            onChangeText={setPassword}
-                            secureTextEntry={hidePassword}
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                            spellCheck={false}
-                            autoComplete="new-password"
-                            textContentType="newPassword"
-                            keyboardType={hidePassword ? 'default' : 'visible-password'}
-                            returnKeyType="next"
-                            submitBehavior="submit"
-                            onSubmitEditing={() => confirmRef.current?.focus()}
-                            doneAccessory={false}
-                            accessible={true}
-                            accessibilityLabel="New password"
-                        />
-                        <Pressable
-                            style={styles.inputToggle}
-                            onPress={() => setHidePassword((p) => !p)}
-                            hitSlop={8}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
-                        >
-                            <Text style={styles.inputToggleText}>{hidePassword ? 'Show' : 'Hide'}</Text>
-                        </Pressable>
-                    </View>
-                    <View style={styles.inputRow}>
-                        <TextInput
-                            ref={confirmRef}
-                            style={styles.inputField}
-                            placeholder="Confirm new password"
-                            placeholderTextColor="#666666"
-                            value={confirm}
-                            onChangeText={setConfirm}
-                            secureTextEntry={hideConfirm}
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                            spellCheck={false}
-                            autoComplete="new-password"
-                            textContentType="newPassword"
-                            keyboardType={hideConfirm ? 'default' : 'visible-password'}
-                            returnKeyType="go"
-                            onSubmitEditing={savePassword}
-                            doneAccessory={false}
-                            accessible={true}
-                            accessibilityLabel="Confirm new password"
-                        />
-                        <Pressable
-                            style={styles.inputToggle}
-                            onPress={() => setHideConfirm((p) => !p)}
-                            hitSlop={8}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={hideConfirm ? 'Show confirm password' : 'Hide confirm password'}
-                        >
-                            <Text style={styles.inputToggleText}>{hideConfirm ? 'Show' : 'Hide'}</Text>
-                        </Pressable>
-                    </View>
-
-                    {error ? (
-                        <View style={styles.errorContainer}>
-                            <Text style={styles.errorText}>{error}</Text>
-                        </View>
-                    ) : null}
-
-                    <Pressable
-                        style={[styles.button, loading && styles.buttonDisabled]}
-                        onPress={savePassword}
-                        disabled={loading}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Update password"
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#000000" />
-                        ) : (
-                            <Text style={styles.buttonText}>Update Password</Text>
-                        )}
-                    </Pressable>
-                </View>
+                <>
+                    <AuthField
+                        label="New password"
+                        icon={Lock}
+                        secure
+                        placeholder="At least 6 characters"
+                        value={password}
+                        onChangeText={(next) => {
+                            setPassword(next);
+                            setError('');
+                        }}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        autoComplete="new-password"
+                        textContentType="newPassword"
+                        returnKeyType="next"
+                        submitBehavior="submit"
+                        onSubmitEditing={() => confirmRef.current?.focus()}
+                    />
+                    <AuthField
+                        ref={confirmRef}
+                        label="Confirm new password"
+                        icon={Lock}
+                        secure
+                        placeholder="Type it again"
+                        value={confirm}
+                        onChangeText={(next) => {
+                            setConfirm(next);
+                            setError('');
+                        }}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        autoComplete="new-password"
+                        textContentType="newPassword"
+                        returnKeyType="go"
+                        onSubmitEditing={savePassword}
+                    />
+                </>
             );
         }
-
-        // phase === 'done'
-        return (
-            <View style={styles.successContainer}>
-                <Text style={styles.successEmoji}>✅</Text>
-                <Text style={styles.successText}>
-                    Your password has been updated.{'\n'}You can now sign in with it.
-                </Text>
-                <Link href="/(auth)/login" asChild>
-                    <Pressable
-                        style={styles.button}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Back to sign in"
-                    >
-                        <Text style={styles.buttonText}>Sign In</Text>
-                    </Pressable>
-                </Link>
-            </View>
-        );
+        return null;
     };
 
+    // `ready` greys the button (like Log in) until the step's input is complete; a
+    // tap still runs the handler, which says what is missing.
+    const action = (() => {
+        switch (phase) {
+            case 'email':
+                return { title: 'Send reset code', onPress: sendCode, ready: EMAIL_REGEX.test(email.trim()) };
+            case 'code':
+                return { title: 'Verify code', onPress: verifyCode, ready: code.trim().length >= CODE_MIN_LENGTH };
+            case 'password':
+                return { title: 'Update password', onPress: savePassword, ready: password.length > 0 && confirm.length > 0 };
+            case 'done':
+                return { title: 'Log in', onPress: backToLogin, ready: true };
+        }
+    })();
+
     return (
-        <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.container}
-        >
-            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-                <View style={styles.inner}>
-                    {/* Logo */}
-                    <View style={styles.logoContainer}>
-                        <Image
-                            source={require('../../assets/images/logo-mark.png')}
-                            style={styles.logo}
-                        />
-                        <Text style={styles.title}>Reset Password</Text>
-                        <Text style={styles.subtitle}>{subtitle}</Text>
-                    </View>
+        <AuthScreen>
+            <View style={styles.header}>
+                <AuthTitle>Reset password</AuthTitle>
+                <AuthSubtitle>{subtitle}</AuthSubtitle>
+            </View>
 
-                    {renderBody()}
+            {phase !== 'done' ? <View style={styles.form}>{renderForm()}</View> : null}
 
-                    {/* Footer */}
-                    {phase !== 'done' ? (
-                        <View style={styles.footer}>
-                            <Text style={styles.footerText}>Remember your password? </Text>
-                            <Link href="/(auth)/login" asChild>
-                                <Pressable
-                                    accessible={true}
-                                    accessibilityRole="link"
-                                    accessibilityLabel="Back to login"
-                                >
-                                    <Text style={styles.link}>Sign In</Text>
-                                </Pressable>
-                            </Link>
-                        </View>
-                    ) : null}
+            {error ? (
+                <View style={styles.errorSlot}>
+                    <AuthError message={error} />
                 </View>
-            </TouchableWithoutFeedback>
-        </KeyboardAvoidingView>
+            ) : null}
+
+            <AuthButton
+                ph-label={`auth.reset-${phase}`}
+                title={action.title}
+                onPress={action.onPress}
+                loading={loading}
+                muted={!action.ready}
+                style={error ? styles.actionAfterError : styles.action}
+            />
+
+            {phase === 'code' ? (
+                <View style={styles.secondaryLinks}>
+                    <Pressable
+                        onPress={resendCode}
+                        disabled={cooldown > 0 || loading}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="Resend reset code"
+                    >
+                        {cooldown > 0 ? (
+                            <Text style={[styles.secondaryLink, styles.secondaryLinkMuted]} translate={false}>
+                                {fillTokens(translateUiString('Resend code in {seconds}s'), { '{seconds}': String(cooldown) })}
+                            </Text>
+                        ) : (
+                            <Text style={styles.secondaryLink}>Didn’t get it? Resend code</Text>
+                        )}
+                    </Pressable>
+                    <Pressable
+                        onPress={goToEmailStep}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="Wrong email? Change it"
+                    >
+                        <Text style={styles.secondaryLink}>Wrong email? Change it</Text>
+                    </Pressable>
+                </View>
+            ) : null}
+
+            <AuthSpacer />
+
+            {phase !== 'done' ? (
+                <AuthFooter prompt="Remember your password?" action="Log in" onPress={backToLogin} />
+            ) : null}
+        </AuthScreen>
     );
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#111827',
-    },
-    inner: {
-        flex: 1,
-        justifyContent: 'center',
-        paddingHorizontal: 24,
-    },
-    logoContainer: {
-        alignItems: 'center',
-        marginBottom: 48,
-    },
-    logo: {
-        width: 80,
-        height: 80,
-        borderRadius: 20,
-        marginBottom: 16,
-    },
-    title: {
-        fontSize: 28,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-        textAlign: 'center',
-    },
-    subtitle: {
-        fontSize: 15,
-        color: '#666666',
-        marginTop: 8,
-        textAlign: 'center',
-        lineHeight: 22,
+    header: {
+        marginTop: spacing.markToTitle,
     },
     form: {
-        gap: 16,
-    },
-    input: {
-        backgroundColor: '#1F2937',
-        borderRadius: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 16,
-        fontSize: 16,
-        color: '#FFFFFF',
-        borderWidth: 1,
-        borderColor: '#222222',
+        marginTop: spacing.subtitleToForm,
+        gap: spacing.field,
     },
     codeInput: {
-        textAlign: 'center',
-        fontSize: 26,
+        fontSize: 20,
         letterSpacing: 4,
         fontWeight: '600',
     },
-    button: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 16,
-        alignItems: 'center',
-        marginTop: 8,
-        alignSelf: 'stretch',
-    },
-    buttonDisabled: {
-        opacity: 0.7,
-    },
-    buttonText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '600',
-    },
-    inlineLink: {
-        color: '#10B981',
-        fontSize: 14,
-        fontWeight: '600',
-        textAlign: 'center',
-    },
-    inlineLinkMuted: {
-        color: '#666666',
-    },
-    inputRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#1F2937',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#222222',
-        paddingLeft: 16,
-        paddingRight: 10,
-    },
-    inputField: {
-        flex: 1,
-        paddingVertical: 16,
-        fontSize: 16,
-        color: '#FFFFFF',
-    },
-    inputToggle: {
-        minWidth: 48,
-        paddingVertical: 8,
-        paddingHorizontal: 6,
-        alignItems: 'center',
-    },
-    inputToggleText: {
-        color: '#10B981',
-        fontSize: 14,
-        fontWeight: '600',
-    },
     suggestionHint: {
-        color: '#9CA3AF',
-        fontSize: 14,
-        textAlign: 'center',
-        marginTop: -4,
+        ...typeScale.label,
+        color: textColor.secondary,
     },
     suggestionEmail: {
-        color: '#10B981',
+        color: accent.light,
         fontWeight: '600',
     },
-    successContainer: {
+    errorSlot: {
+        marginTop: spacing.formToAction,
+    },
+    action: {
+        marginTop: spacing.formToAction,
+    },
+    actionAfterError: {
+        marginTop: spacing.field,
+    },
+    secondaryLinks: {
+        marginTop: spacing.field,
+        gap: 16,
         alignItems: 'center',
-        gap: 12,
     },
-    successEmoji: {
-        fontSize: 48,
-        marginBottom: 8,
-    },
-    successText: {
-        fontSize: 15,
-        color: '#FFFFFF',
+    secondaryLink: {
+        ...typeScale.label,
+        color: accent.light,
         textAlign: 'center',
-        lineHeight: 22,
+        paddingVertical: 4,
     },
-    footer: {
-        flexDirection: 'row',
-        justifyContent: 'center',
-        marginTop: 32,
-    },
-    footerText: {
-        color: '#666666',
-        fontSize: 14,
-    },
-    link: {
-        color: '#10B981',
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    errorContainer: {
-        backgroundColor: 'rgba(239, 68, 68, 0.2)',
-        borderWidth: 1,
-        borderColor: '#EF4444',
-        borderRadius: 8,
-        padding: 12,
-    },
-    errorText: {
-        color: '#EF4444',
-        textAlign: 'center',
-        fontSize: 14,
+    secondaryLinkMuted: {
+        color: textColor.muted,
     },
 });

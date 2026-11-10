@@ -103,7 +103,7 @@ export default function GoalDeadlinesCard({ goals, currencyCode, now }: GoalDead
                             </View>
 
                             <View style={[styles.rowLine, styles.rowLineLower]}>
-                                <Text style={styles.goalDate} numberOfLines={1}>
+                                <Text style={styles.goalDate}>
                                     {row.dateLabel}
                                     {' · '}
                                     <Text
@@ -183,8 +183,13 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         gap: 10,
     },
+    // Wraps: the date + countdown and the per-week amount share a line when
+    // they fit, and the amount drops to its own line (right-aligned) when they
+    // don't, instead of truncating "8 weeks left" to "8 week...".
     rowLineLower: {
         marginTop: 3,
+        flexWrap: 'wrap',
+        rowGap: 2,
     },
     goalName: {
         flexShrink: 1,
@@ -209,6 +214,7 @@ const styles = StyleSheet.create({
         color: '#EF4444',
     },
     goalPerWeek: {
+        marginLeft: 'auto',
         fontSize: 12.5,
         color: textToken.secondary,
         fontFamily: moneyFont,

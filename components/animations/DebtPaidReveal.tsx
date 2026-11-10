@@ -18,6 +18,7 @@ import Animated, {
     type SharedValue,
 } from 'react-native-reanimated';
 import { Text } from '../Text';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 const END = 2000;
 const BARW = 306;
@@ -106,7 +107,7 @@ export function DebtPaidReveal({ onDone }: { onDone?: () => void }) {
             </Animated.View>
             <Animated.View style={[styles.glow, glowStyle]} />
             <Animated.View style={[styles.ring, ringStyle]} />
-            <Animated.Text style={[styles.free, freeStyle]}>Debt free</Animated.Text>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.free, freeStyle]}>Debt free</Animated.Text>
             {[0, 1, 2, 3, 4].map((i) => <Particle key={`p${i}`} t={t} i={i} />)}
         </View>
     );

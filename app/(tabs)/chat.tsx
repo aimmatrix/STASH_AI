@@ -702,8 +702,11 @@ const styles = StyleSheet.create({
     sectionLabelGroup: {
         paddingTop: 22,
     },
+    // alignSelf, not width: '100%'. The White theme reads a percentage width on a
+    // filled view as a progress bar and tints it, which painted these rows as
+    // grey edge-to-edge bars. They are meant to sit flat on the page.
     rowTouch: {
-        width: '100%',
+        alignSelf: 'stretch',
         backgroundColor: COLORS.bg,
     },
     rowSelected: {
