@@ -58,8 +58,12 @@ describe('guardReply: numbers', () => {
     ok('Lunch was £12.5.');
   });
 
-  it('lets small plain counts through, but not small money or percentages', () => {
-    ok('You have 3 days left, with 2 bills to come.');
+  it('lets counts the engine supplied through, but not small money or percentages', () => {
+    // Task 4.3: a count is allowed because the engine gave it (days left, bills), never because it is small. This context gives 3 days and 2 bills.
+    const counted = { ...ctx, day: { ...ctx.day, daysLeftIncludingToday: 3 }, week: { ...ctx.week, billsThisWeek: [
+      { label: 'Rent', amount: 85000, due: '2026-11-10' }, { label: 'Gym', amount: 2500, due: '2026-11-11' },
+    ] } };
+    expect(guardReply('You have 3 days left, with 2 bills to come.', counted)).toMatchObject({ ok: true });
     ok('Seven days to go.');
     ok('That is 7 days.');
     rejected('You have 8 days left.');
@@ -69,10 +73,11 @@ describe('guardReply: numbers', () => {
   });
 
   it('does not read times and dates as figures', () => {
-    ok('Your rent goes out Mon 1 Dec.');
-    ok('I text at 8:30 each morning.');
-    ok('Rent goes out on 14 March.');
-    ok('Goal date is March 2027.');
+    // Task 4.3: a date is allowed because the context supplied it, so this context lists the three the sentences use.
+    const dated = { ...ctx, allowedDates: ['Mon 1 Dec', '14 March', 'March 2027'] };
+    for (const r of ['Your rent goes out Mon 1 Dec.', 'I text at 8:30 each morning.', 'Rent goes out on 14 March.', 'Goal date is March 2027.']) {
+      expect(guardReply(r, dated), r).toMatchObject({ ok: true });
+    }
   });
 
   it('rejects spelled-out large numbers', () => {
@@ -142,7 +147,8 @@ describe('extractNumbers', () => {
 });
 
 describe('guard: adversarial formats (fresh review, 8 Nov)', () => {
-  const ctx = { allowedNumbers: ['£230', '£32', '£12', '£4.50', '12'] } as unknown as Parameters<typeof guardReply>[1];
+  // Task 4.3: '3' is the days-to-go count and 'Mon 1 Dec' the date the context supplies for the two accepted sentences that use them.
+  const ctx = { allowedNumbers: ['£230', '£32', '£12', '£4.50', '12', '3'], allowedDates: ['Mon 1 Dec'] } as unknown as Parameters<typeof guardReply>[1];
   const rejected = [
     'You could spend fifty pounds on that.',
     'Twenty-five quid is fine.',

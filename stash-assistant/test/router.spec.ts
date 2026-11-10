@@ -232,8 +232,18 @@ describe('did you mean', () => {
     expect(state.flow).toBeUndefined();
   });
 
-  it('gibberish offers the two most useful things', async () => {
+  // Task 4.1 (item 4): with no model, gibberish gets a useful line (what Stash can do, with an example), not a menu of guesses.
+  // With a model the menu is still the fallback (the LLM tests below), so the two most useful things stay one tap away there.
+  it('gibberish with no model says what Stash can do, with an example', async () => {
     const { say, state } = await setup({ settled: true });
+    const out = await say('asdfgh');
+    expect(out[0].text).toBe('I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".');
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('gibberish with a model that offers nothing still gets the two most useful things', async () => {
+    const llm = new FakeLlm({ classify: null });
+    const { say, state } = await setup({ settled: true, llm });
     const out = await say('asdfgh');
     expect(out[0].text).toBe('Did you mean one of these?\n1 What you can spend today\n2 How your week is going');
     const picked = await say('2');

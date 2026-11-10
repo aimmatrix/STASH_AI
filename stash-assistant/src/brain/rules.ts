@@ -4,6 +4,7 @@ import type { Category, FlowState, Intent, IntentResult, IsoDay, Pence, Question
 import { daysInMonth, addDays } from '../clock';
 import { MONEY_SOURCE, moneyMentions, parseMoney } from '../money';
 import { guessCategory, intentKey } from './intents';
+import type { NotSpendKind } from '../copy/replies';
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -40,7 +41,7 @@ const NUMBER_WORDS: Record<string, number> = {
   a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
 
-const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|may|might|any)\b/;
+const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|may|might(?! (?:buy|spend|get|pay|order|treat|book|go))|any)\b/;
 
 /** True when the text reads as a question rather than a statement or command. */
 export function isOpenQuestion(raw: string): boolean {
@@ -91,7 +92,7 @@ const LABEL_STOP = new Set([
   'i', "i've", 'ive', "i'd", 'just', 'spent', 'spend', 'spending', 'paid', 'pay', 'bought', 'buy', 'got', 'had', 'cost', 'costs', 'me',
   'cash', 'card', 'on', 'for', 'at', 'a', 'an', 'some', 'the', 'my', 'about', 'around', 'roughly', 'today', 'earlier', 'this',
   'morning', 'afternoon', 'tonight', 'only', 'it', 'was', 'that', 'in', 'of', 'to', 'and', 'with', 'quid', 'pounds', 'pound', 'gbp', 'k',
-  'picked', 'up', 'grabbed', 'treated', 'myself', 'log', 'add', 'put', 'down',
+  'picked', 'up', 'grabbed', 'treated', 'myself', 'log', 'add', 'put', 'down', 'were', 'is', 'are',
 ]);
 
 function labelFrom(t: string): string | undefined {
@@ -262,7 +263,8 @@ export function isAdviceRequest(raw: string): boolean {
   return ADVICE_RE.test(t);
 }
 
-const AFFORD_RE = /\b(afford|can i (?:buy|get|spend|have|treat)|could i (?:buy|get|spend)|should i (?:buy|get|spend)|is it (?:ok|okay|alright|fine) to (?:buy|spend|get)|am i (?:ok|okay) to (?:buy|spend|get)|enough (?:for|to buy)|worth buying)\b/;
+// "is £12 ok for lunch?", "would £40 be too much?": asking, never logging (task 4.1).
+const AFFORD_RE = /\b(afford|can i (?:buy|get|spend|have|treat)|could i (?:buy|get|spend)|should i (?:buy|get|spend)|is it (?:ok|okay|alright|fine) to (?:buy|spend|get)|am i (?:ok|okay) to (?:buy|spend|get)|enough (?:for|to buy)|worth buying)\b|^(?:is|are|would|will|does|do)\b.{0,30}\b(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b/;
 const TIME_WORD = /^(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\b/;
 const LABEL_END = '(?=\\s+(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\\b|$)';
 
@@ -279,7 +281,7 @@ export function detectTopic(raw: string): Topic | null {
   if (AFFORD_RE.test(t) && amount !== null) {
     let label: string | undefined;
     const after = t.slice(t.search(AMOUNT_TOKEN) >= 0 ? t.search(AMOUNT_TOKEN) : 0)
-      .replace(AMOUNT_TOKEN, ' ').replace(/^[\s£₦]+/, '');
+      .replace(AMOUNT_TOKEN, ' ').replace(/^[\s£₦]+/, '').replace(/^(?:be |a |is )?(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b\s*/, '');
     const m = after.match(new RegExp(`^(?:on |for )?(?:a |an |the |some )?([a-z][a-z' -]{1,30}?)${LABEL_END}`));
     if (m && !LABEL_STOP.has(m[1].trim()) && !TIME_WORD.test(m[1].trim())) label = m[1].trim();
     if (!label) {
@@ -296,12 +298,25 @@ export function detectTopic(raw: string): Topic | null {
 // The parser
 // ---------------------------------------------------------------------------
 
-export interface RulesContext { pendingQuestion?: Question; flow?: FlowState; today: IsoDay }
+export interface RulesContext {
+  pendingQuestion?: Question; flow?: FlowState; today: IsoDay;
+  /** Stash's last message (sent a moment ago) ended in a question that no question or flow object is waiting on: a short reply with a number is its answer, not a spend. */
+  justAsked?: boolean;
+}
 
-type Res = IntentResult & { alternatives?: Intent[] };
+/**
+ * `notSpend`: the text has an amount in it that is NOT a spend (a bill, money in, a plan...): nothing is logged and the router says why.
+ * `specific`: the alternatives are real readings of the text (a lone amount, "daily"), not guesses: with no model they are still offered.
+ */
+type Res = IntentResult & { alternatives?: Intent[]; notSpend?: { kind: NotSpendKind; amount?: Pence }; specific?: true };
 
-function res(intent: Intent, confidence: number, alternatives?: Intent[]): Res {
-  return { intent, confidence, source: 'rules', ...(alternatives && alternatives.length ? { alternatives } : {}) };
+function res(intent: Intent, confidence: number, alternatives?: Intent[], specific?: true): Res {
+  return { intent, confidence, source: 'rules', ...(alternatives && alternatives.length ? { alternatives } : {}), ...(specific ? { specific } : {}) };
+}
+
+/** An amount that is not a spend: unknown, so nothing acts on it, with the reason for the reply. */
+function notSpendRes(kind: NotSpendKind, amount?: Pence): Res {
+  return { intent: { type: 'unknown' }, confidence: 0.3, source: 'rules', notSpend: { kind, ...(amount !== undefined ? { amount } : {}) } };
 }
 
 const PAUSE_RE = /^(?:stop|pause|unsubscribe|mute|quit|opt out|stop it)(?:\s+(?:it|all|messages?|texts?|texting|texting me|messaging|messaging me|everything|please|now|for now|the messages|the texts))*$|^(?:stop|leave me alone|stop messaging me|stop texting me)$/;
@@ -315,8 +330,65 @@ const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: ple
 const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
 
-const INCOME_STORY = /\b(got paid|paid me|paying me|pay ?day|salary|wage|wages|received|earned|owes? me|owed me|gave me|sent me|transferred me|refund(?:ed)?|paid back|paying back)\b/;
 const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed)\b/;
+
+// ---------------------------------------------------------------------------
+// What counts as a spend (task 4.1). A sentence with an amount in it is a spend only when it says the person spent it: money in,
+// a bill they are describing, a debt, a plan and a day that is not today are not. Each rule matches a MEANING ("is my rent",
+// "went up to", "owes me"), not one sentence.
+// FAIL-SAFE (a user's sentence): when it might not be a spend it logs NOTHING and gets one short line (copy/replies.ts notASpend).
+// Nothing is dropped quietly, and no amount is ever invented or changed.
+// ---------------------------------------------------------------------------
+
+/** Money coming in: pay, a bonus, a refund, "mum sent me", "got £15 back from Amazon". Held out of spending (money in is never a spend). */
+const MONEY_IN = /\b(?:got paid|get paid|gets paid|paid me|pays me|paying me|pay ?day|salary|wages?|bonus|received|earned|gave me|sent me|transferred me|refund(?:ed)?|cash ?back|reimburse\w*|money back|pocket money|earn(?:s|ed|ing)?|i'?m paid|i am paid|my (?:pay|income|allowance|stipend|pension|benefits?|earnings|commission)|back from)\b|\bgot\b.{0,30}\bback\b|\bgave\b.{0,15}\bback\b/;
+/** "got £20 from mum": money received. ("got a coffee £3" is a spend: only an amount straight after "got" and then "from" is money in.) */
+const GOT_FROM = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+from\\b`);
+/** Money between people: owed, lent, borrowed, paid back to someone. Neither the person's income nor their spending until they say so. */
+const OWED = /\b(?:owes? me|owed me|i owe|owe|lent|lend(?:ing)?|loaned?|borrow(?:ed|ing)?|iou)\b|\b(?:paid|pay|paying|repaid|repay)\b.{0,20}\bback\b/;
+/**
+ * Things people pay on a regular cycle. A sentence ABOUT one of these ("is my rent", "the broadband is", "rent went up to") WITHOUT a doing
+ * word describes a bill. Just the words and an amount ("rent £600") is not a statement and is read as it always was (a log).
+ */
+const BILL = '(?:rent|mortgage|bills?|council tax|broadband|wifi|internet|electric(?:ity)?|(?:gas|water|phone) bill|insurance|subscriptions?|membership|season ticket|direct debit|standing order|tuition|childcare)';
+const REGULAR_NOUN = new RegExp(
+  `\\b(?:my|our|the|his|her|their|your)\\s+(?:[a-z]+\\s+)?${BILL}\\b`
+  + `|\\b${BILL}(?:\\s+(?:is|are|was|were|went|goes|going|has|have|rose|rises|increased|dropped|now|will|comes?|costs?)|'s)\\b`
+  + `|\\b(?:is|are|was|were)\\s+(?:a\\s+)?${BILL}\\b`,
+);
+/** "£650 a month", "£50 every week": an amount with a cycle is a regular amount. */
+const RECURRING = new RegExp(`(?:${MONEY_SOURCE})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight|year)\\b`);
+/** A price or amount being described, not paid: "went up to", "is now", "now costs". */
+const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
+/** Said about the future: "going to spend", "might buy", "will cost", "tomorrow". */
+const PLAN = /\b(?:going to|gonna|about to|planning to|planning on|plan to|thinking of|thinking about|hoping to|want to|wanna|need to|have to|might|maybe|perhaps|i'?ll|i will|will|would like to|i'?d like to)\b.{0,25}\b(?:spend|spending|buy|buying|pay|paying|get|getting|treat|order|ordering|book|booking|splash|cost|put)\b|\btomorrow\b|\bnext (?:week|month|year|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/;
+const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
+/** A day that is not today: Stash logs spends for today only, so it never files "last friday" under today. ("yesterday" and "last night" are loosely today's: accepted limit.) */
+const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|${WEEKDAY})\\b|\\b(?:\\d+|a|an|one|two|three|few|couple of) (?:days?|weeks?|months?|years?) ago\\b|\\b(?:in|last|next|this|since|back in|during) ${MONTH_NAME}\\b|\\bon ${WEEKDAY}s?\\b|\\bon the \\d{1,2}(?:st|nd|rd|th)\\b`);
+/** The person did it: they spent, paid, bought, had. (Not "cost"/"costs": "my rent costs £650" describes a bill.) */
+const ACTION = /\b(?:spent|spend|spending|paid|pay|bought|buy|got|grabbed|picked up|had|treated|splashed|cost me|ordered)\b/;
+
+/** Why this text is not a spend, or null when it may be one. `acts`: the text has a doing word. */
+function notSpendKind(t: string, acts: boolean): NotSpendKind | null {
+  if (MONEY_IN.test(t) || GOT_FROM.test(t)) return 'money_in';
+  if (OWED.test(t)) return 'owed';
+  if (!acts && (REGULAR_NOUN.test(t) || RECURRING.test(t) || PRICE_CHANGE.test(t))) return 'regular';
+  if (PLAN.test(t)) return 'plan';
+  if (OTHER_DAY.test(t)) return 'other_day';
+  return null;
+}
+
+/**
+ * The amount in a text and whether it said what it is. A bare '8.30', '5k' or '12.05' (no sign or word) could be a time, a distance
+ * or a date: it counts as a spend only with a doing word ("spent 4.50 on coffee"). money.ts reads every amount: this adds no pattern.
+ */
+function readAmount(t: string): { pence: Pence; signed: boolean } | null {
+  const first = moneyMentions(t)[0];
+  if (first) return { pence: first.pence, signed: first.currency !== undefined };
+  const p = amountOf(t);
+  return p === null ? null : { pence: p, signed: false };
+}
 
 /**
  * "Yeah that works, and I want to set a goal…": a yes or no to the waiting
@@ -374,7 +446,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     && !/\b(amount|allowance|budget|spend|limit|figure|number|how much|what)\b/.test(t)) {
     if (/\b(off|disable|stop|cancel|no more|don'?t|dont|unsubscribe|quit|switch off|turn off|not)\b/.test(t)) return res({ type: 'daily_off' }, 0.95);
     if (/\b(on|enable|start|yes|switch on|turn on|please|send|want|give)\b/.test(t)) return res({ type: 'daily_on' }, 0.95);
-    return res({ type: 'unknown' }, 0.35, [{ type: 'daily_on' }, { type: 'daily_off' }]);
+    return res({ type: 'unknown' }, 0.35, [{ type: 'daily_on' }, { type: 'daily_off' }], true);
   }
 
   // Numbered replies and yes/no
@@ -399,7 +471,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   // Putting money into a goal (before goal creation: 'put £20 in holiday')
   if (amount !== null) {
     const amt = `(?:${MONEY_SOURCE}|\\d[\\d,]*(?:\\.\\d{1,2})?)`;
-    const put = t.match(new RegExp(`\\b(?:put|add|move|pop|stick|transfer|chuck|throw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
+    const put = t.match(new RegExp(`\\b(?:put|add(?:ed)?|mov(?:e|ed)|pop(?:ped)?|stick|stuck|transfer(?:red)?|chuck(?:ed)?|throw|threw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`\\b(?:save|set aside|put aside|stash)\\s+${amt}\\s+(?:into|towards?)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`^${amt}\\s+(?:in|into|to|towards?)\\s+(?:my\\s+|the\\s+)?(.+?)(?:\\s+(?:goal|pot|fund))?$`));
     if (put && !hasQ) {
@@ -447,7 +519,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   const wantsMoneyFor = (parseMoney(t) ?? amount) !== null && /\b(?:need|needs|want|wanna|hoping|trying|gotta)\b/.test(t)
     && /\b(?:for|towards?|to (?:go|travel|fly|visit|get away))\b/.test(t) && !SPEND_VERB.test(t);
   const saveWords = /\b(?:save|saving|savings goal|put aside|set aside|put away|putting away|stash away|squirrel away|save up)\b/.test(t);
-  if (!questionish && (startsGoal || saveWords || wantsMoneyFor) && !INCOME_STORY.test(t)) {
+  if (!questionish && (startsGoal || saveWords || wantsMoneyFor) && !MONEY_IN.test(t) && !OWED.test(t)) {
     const g = parseGoalPhrase(t, ctx.today, raw);
     const intent: Intent = {
       type: 'set_goal',
@@ -464,20 +536,35 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     return res({ type: 'answer', questionId: ctx.pendingQuestion.id, freeText: raw.trim() }, 0.75);
   }
 
-  // Logging a spend
-  if (amount !== null && !questionish) {
-    if (INCOME_STORY.test(t)) return res({ type: 'unknown' }, 0.3, weakSignals(t, amount));
+  // What counts as a spend (task 4.1). FAIL-SAFE: unsure means nothing is logged; the router says so in one line.
+  const reading = readAmount(t);
+  const acts = ACTION.test(t);
+  if (reading && !questionish) {
+    const why = notSpendKind(t, acts);
+    // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads it.
+    if (why && ctx.pendingQuestion && !acts) return res({ type: 'answer', questionId: ctx.pendingQuestion.id, freeText: raw.trim() }, 0.7);
+    if (why) return notSpendRes(why, reading.pence);
+  }
+  // Stash just asked something ("How much is your rent?") and nothing is waiting for the answer: "£650" or "650 rent" is that
+  // answer, not a spend. FAIL-SAFE: a short reply with a number, right after a question, is never logged.
+  if (ctx.justAsked && !acts && !questionish && /\d/.test(t) && t.split(' ').length <= 4) {
+    return notSpendRes('answer', reading?.pence);
+  }
+
+  // Logging a spend. A bare number ('8.30', '5k', '12.05') says nothing about what it is: it needs a doing word ('spent 4.50').
+  const loggable = reading && (reading.signed || acts) ? reading.pence : null;
+  if (loggable !== null && !questionish) {
     const label = labelFrom(t);
     const labelWords = label ? label.split(' ').length : 0;
-    const intent: Intent = { type: 'log_spend', amount, ...(label ? { label, category: guessCategory(label) as Category } : {}) };
+    const intent: Intent = { type: 'log_spend', amount: loggable, ...(label ? { label, category: guessCategory(label) as Category } : {}) };
     if (SPEND_VERB.test(t)) return res(intent, 0.9);
     if (labelWords >= 1 && labelWords <= 3) return res(intent, 0.85);
     if (labelWords === 0) {
-      const others = weakSignals(t, amount).filter((i) => i.type !== 'log_spend');
-      const alts: Intent[] = [{ type: 'goal_add_money', amount }, ...others];
-      return res(intent, 0.55, alts.slice(0, 2));
+      const others = weakSignals(t, loggable).filter((i) => i.type !== 'log_spend');
+      const alts: Intent[] = [{ type: 'goal_add_money', amount: loggable }, ...others];
+      return res(intent, 0.55, alts.slice(0, 2), true);
     }
-    return res({ type: 'unknown' }, 0.4, weakSignals(t, amount));
+    return res({ type: 'unknown' }, 0.4, weakSignals(t, loggable), true);
   }
 
   // Free text answering a question or flow
@@ -487,6 +574,6 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, freeText: raw.trim() }, 0.7);
   }
 
-  const alternatives = weakSignals(t, amount);
+  const alternatives = weakSignals(t, loggable);
   return res({ type: 'unknown' }, alternatives.length ? 0.3 : 0.15, alternatives);
 }

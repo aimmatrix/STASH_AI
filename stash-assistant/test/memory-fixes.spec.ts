@@ -70,7 +70,10 @@ describe('a waiting question is answered before memory reads the rest', () => {
 });
 
 describe('shortening keeps figures whole', () => {
-  const longTail = ' That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.'.repeat(3);
+  // Task 4.3: a model reply of more than three sentences is rejected, not cut, so the wordy replies here are three sentences at most
+  // (still over 40 words, so the cut to whole sentences still happens).
+  const tail = ' That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.';
+  const longTail = tail.repeat(2);
   function ctx(allowed: string[]): ChatContext {
     return { ...({} as ChatContext), allowedNumbers: allowed };
   }
@@ -82,21 +85,22 @@ describe('shortening keeps figures whole', () => {
     expect(ngn.ok && ngn.text.split(/\s+/).length).toBeLessThanOrEqual(MAX_REPLY_WORDS);
   });
   it('shortenReply never splits inside a figure or after an abbreviation', () => {
-    const t = `Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.${longTail}`;
+    const t = `Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.${tail.repeat(3)}`;
     const out = shortenReply(t)!;
     expect(out).toContain('£493.85');
     expect(out).toContain('₦1,250.50');
     expect(out.startsWith('Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.')).toBe(true);
-    expect(shortenReply(`Try e.g. a coffee.${longTail}`)!.startsWith('Try e.g. a coffee. That is plenty')).toBe(true);
+    expect(shortenReply(`Try e.g. a coffee.${tail.repeat(3)}`)!.startsWith('Try e.g. a coffee. That is plenty')).toBe(true);
   });
   it('a made-up figure is still rejected, before and after the cut', () => {
     expect(guardReply(`You have £493.85 this week.${longTail}`, ctx(['£493.80'])).ok).toBe(false);
-    expect(guardReply(`You have £493.85 this week.${longTail} Also £777.`, ctx(['£493.85'])).ok).toBe(false);
+    const lateFigure = guardReply(`You have £493.85 this week.${tail} Also £777 is a lot of money to have left over for a quiet week like this one.`, ctx(['£493.85']));
+    expect(!lateFigure.ok && lateFigure.reason).toContain('£777');
   });
   it('the figure check also runs on the text that is sent', async () => {
     const s = await setup('sam', '2026-11-09T10:00:00Z');
     const c = buildChatContext(s.state, refresh(s.state, new Date('2026-11-09T10:00:00Z')));
-    const v = guardReply(`You have £230 this week. ${'That is plenty for a quiet one. '.repeat(8)}`, c);
+    const v = guardReply(`You have £230 this week.${longTail}`, c);
     expect(v.ok && v.text.match(/£[\d,.]+/g)).toEqual(['£230']);
   });
 });
@@ -115,7 +119,8 @@ describe('forget and delete leave a waiting flow alone', () => {
     const s = await setup('sam');
     for (const q of s.state.questions) q.status = 'skipped';
     const out = await s.say('delete my account');
-    expect(out.map((m) => m.text)).toEqual(['Did you mean one of these?\n1 What you can spend today\n2 How your week is going']);
+    // Task 4.1 (item 4): with no model the unparsed text gets the "what I can do" line, not a menu (it is still not "I don't have that saved").
+    expect(out.map((m) => m.text)).toEqual(['I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".']);
   });
   it('"forget the night out" with a saved plan still removes it', async () => {
     const s = await setup('sam');
@@ -145,6 +150,7 @@ describe('forget inside a "did you mean" menu', () => {
     const s = await setup('sam', '2026-11-09T10:00:00Z');
     for (const q of s.state.questions) q.status = 'skipped';
     await s.say('just got back from uni');
+    await s.say('£12'); // task 4.1: unparsed text no longer opens a menu with no model; a lone amount still does
     expect(s.state.flow?.type).toBe('clarify');
     expect((await s.say('forget the university'))[0].text).toBe('Done, forgotten.');
   });
@@ -189,11 +195,12 @@ describe('round 2: the rest of "yes, …" is never dropped; a bare forget in a m
     const s = await setup('sam', '2026-11-09T10:00:00Z');
     for (const q of s.state.questions) q.status = 'skipped';
     await s.say('going out friday');
-    await s.say('hmm');
+    await s.say('£12'); // task 4.1: "hmm" no longer opens a menu with no model; a lone amount still does
     expect(s.state.flow?.type).toBe('clarify');
     const out = await s.say('forget it');
     expect(out[0].text).not.toContain('forgotten');
-    expect(out[0].text).toContain('Did you mean');
+    // Task 4.1 (item 4): with no model, "forget it" is unparsed text, so it gets the "what I can do" line instead of a second menu.
+    expect(out[0].text).toContain("I'm not sure what you mean");
     expect(s.state.memories?.[0].status).toBe('active');
   });
 });

@@ -533,11 +533,14 @@ describe('queued questions ride on messages that were going out anyway', () => {
 
   it('not twice in one day, and the next one waits for the next message', async () => {
     const w = await morning({ amount_changed: 'queued', p2p_in: 'queued' });
-    await advanceTo(w.deps, at('2026-11-10', '21:00'), NO_FEED); // reminder (question) + 20:30
+    // Task 4.1: a bare "2" only answers a question asked in the last OPEN_QUESTION_MS, so it is answered ten minutes after the
+    // 08:30 reminder (not twelve hours later, when it would just be noted). Everything the test checks is unchanged.
+    await advanceTo(w.deps, at('2026-11-10', '08:40'), NO_FEED); // reminder (question), sent at 08:30
     expect(w.ofKind('daily_reminder')[0].text).toContain('Quick one: You get about £200 from J SMITH');
-    expect(w.ofKind('eod_rebalance').filter((m) => m.at.startsWith('2026-11-10'))[0].text).not.toContain('Quick one');
-    // Answering frees the slot, but the day's one question has been used: tomorrow's message carries the next.
+    // Answering frees the slot, but the day's one question has been used: the evening message carries none, tomorrow's carries the next.
     await w.say('2');
+    await advanceTo(w.deps, at('2026-11-10', '21:00'), NO_FEED); // 20:30
+    expect(w.ofKind('eod_rebalance').filter((m) => m.at.startsWith('2026-11-10'))[0].text).not.toContain('Quick one');
     await advanceTo(w.deps, at('2026-11-11', '09:00'), NO_FEED);
     expect(w.ofKind('daily_reminder')[1].text).toContain('Quick one: Netflix');
   });

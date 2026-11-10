@@ -6,10 +6,11 @@ import { analyse, obligationTxnIds, usualWeekOf } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { weeksUntil } from '../engine/goals';
-import { toLocalIsoDay, weekStartOf } from '../clock';
+import { addDays, diffDays, formatDayShort, toLocalIsoDay, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
-import { memoryLines } from './memory';
+import { activeMemories, type MemoryItem } from './memory';
+import { splitMeaning } from './guard';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
   const tz = timeZoneFor(state.profile);
@@ -91,7 +92,72 @@ export function allowedNumbers(snap: Snapshot, goals: Goal[], extra: string[] = 
   for (const g of goals) {
     if (g.targetDate) out.add(String(weeksUntil(snap.today, g.targetDate)));
   }
-  for (const e of extra) out.add(e);
+  for (const e of extra) out.add(splitMeaning(e).figure);
+  return [...out];
+}
+
+/**
+ * What each figure the engine gave IS, as words the number guard can check a reply against ('£14 over', not just '£14'):
+ * the week's room is left or over, today's amounts are left, what was spent is spent, what comes in or goes to a goal is
+ * saved. A figure that is more than one thing (the same pence in two roles) simply has both. Extras the router tags
+ * itself ('£170 left', '£60 fits') are kept as given. Task 4.3.
+ */
+export function figureMeanings(snap: Snapshot, goals: Goal[], extra: string[] = []): string[] {
+  const out = new Set<string>();
+  const say = (p: Pence | undefined, word: string) => {
+    if (p === undefined || !Number.isFinite(p)) return;
+    out.add(`${formatExact(Math.abs(Math.round(p)))} ${word}`);
+  };
+  const { plan, day, analysis } = snap;
+  say(plan.budget, 'left'); say(plan.available, 'left');
+  say(day.remainingWeek, day.remainingWeek >= 0 ? 'left' : 'over');
+  say(day.allowanceToday, 'left');
+  say(floorToPound(Math.floor(Math.max(0, day.remainingWeek) / Math.max(1, day.daysLeftIncludingToday))), 'left');
+  say(tomorrowDaily(plan, day)?.amount, 'left');
+  say(day.spentToday, 'spent'); say(day.spentBeforeToday, 'spent'); say(day.spentBeforeToday + day.spentToday, 'spent');
+  if (day.spentToday > day.allowanceToday) say(day.spentToday - day.allowanceToday, 'over');
+  say(snap.usualWeek, 'spent');
+  say(plan.incomeWeekly, 'earned');
+  for (const s of analysis.incomes) { say(s.typicalAmount, 'earned'); say(s.weeklyEstimate, 'earned'); }
+  for (const o of analysis.obligations) { say(o.amount, 'spent'); say(o.weeklyEquivalent, 'spent'); }
+  say(plan.obligationsWeekly, 'spent');
+  for (const b of plan.billsThisWeek) say(b.amount, 'spent');
+  for (const c of analysis.spending) say(c.weeklyAverage, 'spent');
+  say(plan.goalsWeekly, 'saved');
+  for (const g of goals) { say(g.saved, 'saved'); say(g.weeklyContribution, 'saved'); say(g.target - g.saved, 'left'); }
+  for (const e of extra) { const m = splitMeaning(e).meaning; if (m) out.add(m); }
+  return [...out];
+}
+
+/** A day as words for a text or the model: 'today', 'tomorrow', 'Fri' (within the coming week), else 'Sat 15 Nov'. Never an ISO date. */
+export function dayWords(day: IsoDay, today: IsoDay): string {
+  const d = diffDays(today, day);
+  if (d === 0) return 'today';
+  if (d === 1) return 'tomorrow';
+  if (d >= 2 && d <= 6) return formatDayShort(day).split(' ')[0];
+  return formatDayShort(day);
+}
+
+/** One line per memory for the model: what they told Stash, never figures, and a day in words ('Night out on Fri'). */
+export function memoryLinesForPrompt(memories: MemoryItem[], today: IsoDay): string[] {
+  return activeMemories(memories, today).slice(0, 8).map((m) => (m.kind === 'event' && m.day ? `${m.label} on ${dayWords(m.day, today)}` : m.label));
+}
+
+/**
+ * Every date, day and time of day a reply may use, as words. The days are the ones the engine itself talks about: today, this
+ * week's first and last day and the Monday after, bill due dates, goal dates and the days of what the person told Stash.
+ * Each comes as the full 'Fri 13 Nov' and as the memory line's own wording ('Fri', 'tomorrow'). Task 4.3.
+ */
+export function allowedDates(snap: Snapshot, goals: Goal[], memories: MemoryItem[]): string[] {
+  const days = new Set<IsoDay>([snap.today, snap.day.date, snap.plan.weekStart, snap.plan.weekEnd, addDays(snap.plan.weekEnd, 1)]);
+  for (const b of snap.plan.billsThisWeek) days.add(b.due);
+  for (const g of goals) if (g.targetDate) days.add(g.targetDate);
+  for (const m of activeMemories(memories, snap.today)) {
+    if (m.day) days.add(m.day);
+    if (m.endDay) days.add(m.endDay);
+  }
+  const out = new Set<string>();
+  for (const d of days) { out.add(formatDayShort(d)); out.add(dayWords(d, snap.today)); }
   return [...out];
 }
 
@@ -121,8 +187,10 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     goals: state.goals,
     ...(pendingQuestion ? { pendingQuestion } : {}),
     allowedNumbers: allowedNumbers(snap, state.goals, extraNumbers),
+    figureMeanings: figureMeanings(snap, state.goals, extraNumbers),
+    allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
     recent: recentTurns(state),
-    memory: memoryLines(state.memories ?? [], snap.today),
+    memory: memoryLinesForPrompt(state.memories ?? [], snap.today),
   };
 }
 

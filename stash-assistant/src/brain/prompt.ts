@@ -54,6 +54,8 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
       ? { id: ctx.pendingQuestion.id, prompt: ctx.pendingQuestion.prompt, options: ctx.pendingQuestion.options.map((o) => `${o.key} ${o.label}`) }
       : null,
     allowedNumbers: ctx.allowedNumbers,
+    figureMeanings: ctx.figureMeanings ?? [],
+    allowedDates: ctx.allowedDates ?? [],
     recent: ctx.recent.slice(-8),
     knownAboutUser: ctx.memory ?? [],
   };
@@ -62,8 +64,11 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
 /** Words the guard rejects (copy/format.ts). Saying so up front means fewer replies thrown away. */
 const AVOID_WORDS = `Never use these words: ${BANNED_WORDS.join(', ')}.`;
 
+/** What the number guard (brain/guard.ts) also checks, said up front: a figure keeps its meaning, and a date or time must be one in CONTEXT. */
+const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, over, spent, saved). Use only the days and times in allowedDates, and keep to three sentences.';
+
 export function buildReplySystemPrompt(ctx: ChatContext): string {
-  return `${SYSTEM_PROMPT} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
+  return `${SYSTEM_PROMPT} ${GUARD_RULES} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
 }
 
 export const CLASSIFY_PROMPT = [

@@ -1,7 +1,7 @@
 // Short replies to things people text (kind 'reply' unless noted). Pure functions.
 // Every figure comes from the engine objects passed in.
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
-import { floorToPound } from '../money';
+import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
 import { bold, billAmount, dueWhen, exampleMoney, money, optionLines, singleQuestionMark } from './format';
 
@@ -219,8 +219,46 @@ export function leftoverKept(i: { amount: Pence }): string {
   return `Okay, ${bold(money(i.amount))} stays with you.`;
 }
 
+/**
+ * PLAN.md 8.2: when bills and goals come to more than the money Stash can see (the week is set at nothing), it asks this, once, straight
+ * after the welcome (or, for a user who linked a bank in the chat, where the first question would go). Same wording as the plan.
+ * OWNER QUESTION: the welcome / budget message has just said the first sentence too; drop it here if that reads as saying it twice.
+ */
 export function shortfallQuestion(): string {
   return "Your bills come to more than I can see coming in. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now";
+}
+
+/** "1 Yes" to the shortfall question. Nothing is counted on a word: Stash only counts money it can see (OWNER QUESTION: should "yes" ask for an amount?). */
+export function shortfallYes(): string {
+  return "Thanks for telling me. I can only count money I can see, so your week stays at nothing for now. I'll still keep track of what you spend.";
+}
+
+/** "2 No, it's tight right now". */
+export function shortfallNo(): string {
+  return "That's tough. I'll keep your week at nothing for now and keep track of what you spend, so you can see where it goes.";
+}
+
+/**
+ * Why a text with an amount in it was NOT logged as a spend (task 4.1). One short line, never a question, and it says plainly that
+ * nothing was counted. FAIL-SAFE (a user's sentence): when it might not be a spend it logs nothing and says so; it is never dropped quietly.
+ */
+export type NotSpendKind = 'regular' | 'money_in' | 'owed' | 'plan' | 'other_day' | 'answer';
+export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): string {
+  // The amount exactly as typed ('£12.99', not '£13'): this line says what was NOT counted, so it must not round it.
+  const it = i.amount === undefined ? 'that' : formatExact(i.amount);
+  switch (kind) {
+    case 'regular': return `That sounds like a regular bill, not spending, so I haven't counted ${it}.`;
+    case 'money_in': return `That's money coming in, not spending, so I haven't counted ${it}.`;
+    case 'owed': return `That's money between you and someone else, so I haven't counted ${it} as spending.`;
+    case 'plan': return `That sounds like a plan, so I haven't counted ${it} yet. Text me once you've spent it.`;
+    case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I only add what you spend today.`;
+    case 'answer': return `Thanks. I haven't counted ${it} as spending.`;
+  }
+}
+
+/** Nothing matched and no model is there to help: say what Stash can do, with an example in the user's currency (task 4.1). */
+export function notSure(): string {
+  return `I'm not sure what you mean. Try "I spent ${exampleMoney('lunch')} on lunch" or "what can I spend today".`;
 }
 
 export function system(text: string): string {

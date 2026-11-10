@@ -306,6 +306,14 @@ async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<
   await say('reply', lc.settledIn());
   const queued = state.questions.filter((q) => q.status === 'queued');
   const total = Math.min(FIRST_QUESTIONS, queued.length);
+  // PLAN.md 8.2: the budget message has just said the week is nothing because bills and goals come to more than Stash can see:
+  // "is there money I'm missing?" is the first question (one at a time; the others follow its answer).
+  if (refresh(state, now).plan.shortfall) {
+    await say('question', copy.shortfallQuestion());
+    state.flow = { type: 'shortfall', at: now.toISOString() };
+    state.flags.onboardingQuestionsAsked = 1;
+    return;
+  }
   const first = nextQuestion(state.questions);
   if (first) {
     await say('question', copy.question(first, 1, total));

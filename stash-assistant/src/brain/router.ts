@@ -43,6 +43,13 @@ interface Ctx {
   holdNextQuestion?: boolean;
 }
 
+/**
+ * How long after Stash asks something a bare reply ("1", "2", "yes", "no", "£650") still answers it (task 4.1). A question older than
+ * this goes back to the queue and a leftover menu or goal question is dropped, so an old question cannot capture a number.
+ * OWNER QUESTION: 30 minutes is the build default; change it here.
+ */
+export const OPEN_QUESTION_MS = 30 * 60 * 1000;
+
 /** The best-guess threshold below which Stash asks instead of acting (PLAN.md 7.1). */
 const ACT_ABOVE = 0.6;
 const RULES_SURE = 0.7;
@@ -143,12 +150,59 @@ function askedQuestion(state: UserState): Question | undefined {
   return state.questions.find((q) => q.status === 'asked');
 }
 
+function recent(at: string | undefined, now: Date, maxMs: number = OPEN_QUESTION_MS): boolean {
+  const t = at ? Date.parse(at) : NaN;
+  return Number.isFinite(t) && now.getTime() - t >= 0 && now.getTime() - t <= maxMs;
+}
+
+/**
+ * A sentence that answers a question in its own words ("it's my mum paying me back", "£150") is taken by the latest question for as long
+ * as it stays asked, as it always was (the 24 h skip in context.ts retires old ones). Only a BARE reply ("1", "yes") needs it to be recent.
+ */
+const FREE_TEXT_ANSWER_MS = Number.POSITIVE_INFINITY;
+
+/**
+ * The LATEST question Stash asked that was asked within `maxMs`. Every sender stamps `askedAt`; one with no time at all (a save from
+ * before the stamp existed) cannot be shown to be old, so it behaves as it always did and stays open (context.ts releaseStaleQuestion
+ * leaves it alone for the same reason).
+ */
+function latestAsked(state: UserState, now: Date, maxMs: number): Question | undefined {
+  let latest: Question | undefined;
+  for (const q of state.questions) if (q.status === 'asked' && (!latest || (q.askedAt ?? '') > (latest.askedAt ?? ''))) latest = q;
+  return latest && (!latest.askedAt || recent(latest.askedAt, now, maxMs)) ? latest : undefined;
+}
+
+/**
+ * The one question a bare reply ("1", "2", "yes", "no") may answer: the LATEST question Stash asked, and only while it is recent
+ * (OPEN_QUESTION_MS). FAIL-SAFE (a user's sentence): an older leftover question never captures a number; with none open the reply is
+ * just noted and nothing changes. (The question itself is left as it is: the 24 h skip in context.ts retires it, it is never re-asked.)
+ */
+function openQuestion(state: UserState, now: Date): Question | undefined {
+  return latestAsked(state, now, OPEN_QUESTION_MS);
+}
+
+function lastSent(state: UserState): OutboundMessage | undefined {
+  return state.outbox[state.outbox.length - 1];
+}
+
+/** Stash's last message, sent within OPEN_QUESTION_MS, ends in a question mark ("How much is your rent?"). */
+function askedJustNow(state: UserState, now: Date): boolean {
+  const last = lastSent(state);
+  return !!last && recent(last.at, now) && /\?[\s"'”’)\p{Extended_Pictographic}]*$/u.test(last.text.trim());
+}
+
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw) return;
   const { state } = c;
   const snap = refresh(state, c.now);
   expireSamePayment(c, snap.today);
-  const rr = parseRules(raw, { pendingQuestion: askedQuestion(state), flow: state.flow, today: snap.today });
+  const open = openQuestion(state, c.now);
+  const waiting = latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
+  const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked: !waiting && !state.flow && askedJustNow(state, c.now) });
+  // A menu or question left from earlier cannot take "1", "yes" or "no" now: the old flow is dropped and the reply is just noted.
+  const bare = rr.intent.type === 'confirm' || rr.intent.type === 'decline' || (rr.intent.type === 'answer' && !!rr.intent.optionKey);
+  // (A "same payment" question keeps its own lifetime: it ends with the user's day or a newer question, see expireSamePayment.)
+  if (bare && state.flow && state.flow.type !== 'same_payment' && !recent(lastSent(state)?.at, c.now)) state.flow = undefined;
 
   // 1. Paused: only RESUME / START gets through.
   if (state.profile.paused) {
@@ -181,7 +235,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // first, then handle the rest: memory (brain/memory.ts) and, when it is clearly a request of its
   // own, the usual routing. The next question waits its turn. Only for yes/no questions: a "yes"
   // to "what is this payment?" would just be asked again.
-  const pending = askedQuestion(state);
+  const pending = open;
   const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline'
     ? splitLeadingReply(raw) : null;
   if (split) {
@@ -222,6 +276,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   const { deps, state } = c;
   let rr: Rules = first;
 
+  // The text has an amount that is not a spend (a bill, money in, a plan...): never logged, never sent to a model to guess at; one line says why.
+  if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
+
   if (rr.confidence < RULES_SURE) {
     // Advice and "can I afford" are recognised by rules and never guessed at by a model.
     const topic = detectTopic(raw);
@@ -238,7 +295,11 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (topic && (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown')) return handleTopic(c, raw, topic, snap);
   }
 
-  if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') return clarify(c, raw, rr);
+  if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') {
+    // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses.
+    if (!deps.llm && !rr.specific) return say(c, 'reply', copy.notSure());
+    return clarify(c, raw, rr);
+  }
   return execute(c, rr.intent, raw, snap);
 }
 
@@ -379,7 +440,8 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
 
 /** A number, yes, no or free text with a question waiting. With nothing waiting it is just acknowledged. */
 async function answerOrStray(c: Ctx, intent: Intent): Promise<void> {
-  const q = askedQuestion(c.state);
+  // "1", "yes" and "no" need the question to be open and recent; a sentence in the person's own words is taken for up to a day.
+  const q = intent.type === 'answer' && !intent.optionKey ? latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS) : openQuestion(c.state, c.now);
   if (!q) return say(c, 'reply', afford.noted());
   if (intent.type === 'answer') {
     const skip = !intent.optionKey && intent.freeText !== undefined && /^skip$/i.test(intent.freeText.trim());
@@ -497,6 +559,16 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         return true;
       }
       return false;
+    }
+
+    case 'shortfall': {
+      // "Is there money coming in that I'm missing? 1 Yes 2 No". Anything else is a fresh message and the question is let go (not asked twice).
+      const answered = yes || optionKey === '1' ? copy.shortfallYes() : no || optionKey === '2' ? copy.shortfallNo() : null;
+      state.flow = undefined;
+      if (!answered) return false;
+      await say(c, 'reply', answered);
+      await askNextDuringOnboarding(c);
+      return true;
     }
 
     case 'same_payment': {

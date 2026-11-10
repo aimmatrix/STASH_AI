@@ -81,7 +81,8 @@ describe('shorter replies never let a model-made number through', () => {
   it('shortening only removes whole sentences, so it cannot add a figure', async () => {
     const { state } = await setup();
     const ctx = buildChatContext(state, refresh(state, new Date('2026-11-09T10:00:00Z')));
-    const long = `You have £230 this week. ${'That is plenty for a quiet one. '.repeat(8)}`;
+    // Task 4.3: three sentences at most (more is rejected, not cut); this one is still far over 40 words, so the cut happens.
+    const long = `You have £230 this week. ${'That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all. '.repeat(2)}`.trim();
     const v = guardReply(long, ctx);
     expect(v.ok).toBe(true);
     if (v.ok) {
@@ -97,11 +98,13 @@ describe('shorter replies never let a model-made number through', () => {
     const { state } = await setup();
     const ctx = buildChatContext(state, refresh(state, new Date('2026-11-09T10:00:00Z')));
     expect(guardReply('You have £777 this week.', ctx).ok).toBe(false);
-    expect(guardReply(`You have £777 this week. ${'Fine. '.repeat(30)}`, ctx).ok).toBe(false);
+    // Task 4.3: one long sentence after it (not thirty short ones, which would now be refused for length), so the figure is what is refused.
+    const wordy = guardReply(`You have £777 this week. ${'Fine and well '.repeat(15)}done.`, ctx);
+    expect(!wordy.ok && wordy.reason).toContain('£777');
   });
 
   it('a wordy model answer in the chat is cut to whole sentences and still passes the guard', async () => {
-    const llm = new FakeLlm({ reply: `A £60 jacket fits. ${'Treat yourself and enjoy it a lot. '.repeat(8)}` });
+    const llm = new FakeLlm({ reply: `A £60 jacket fits. ${'Treat yourself and enjoy it a lot, you have plenty of room for it this week without worrying. '.repeat(2)}`.trim() });
     const { say } = await setup(llm);
     const out = await say('can I afford a £60 jacket this week?');
     expect(out).toHaveLength(1);

@@ -338,7 +338,11 @@ export interface ChatContext {
   pendingQuestion?: Question;
   allowedNumbers: string[]; // every formatted figure the reply may mention
   recent: { from: 'user' | 'stash'; text: string }[]; // last 8 turns
-  memory?: string[];        // what they told Stash ('University student', 'Night out on 2026-11-13'); words only, never figures
+  memory?: string[];        // what they told Stash ('University student', 'Night out on Fri'); words only, never figures, dates as words
+  /** What each allowed figure IS, as the engine said it ('£14 over', '£230 left', '£18 spent'). The guard rejects a reply that gives a figure another meaning. */
+  figureMeanings?: string[];
+  /** The dates, days and times a reply may use, as words ('Fri', 'Sat 15 Nov'). The guard rejects any other date, day or time. */
+  allowedDates?: string[];
 }
 
 // ===========================================================================
@@ -424,7 +428,9 @@ export type FlowState =
   | { type: 'leftover'; amount: Pence; goalId: string }
   | { type: 'free_text_answer'; questionId: string; attempts: number }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
-  | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay };
+  | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
+  /** "Your bills come to more than I can see coming in. Is there money I'm missing? 1 Yes 2 No" asked once at sign-up when bills and goals come to more than the money Stash can see (PLAN.md 8.2). */
+  | { type: 'shortfall'; at: IsoTime };
 
 export interface UserFlags {
   sendToWhatsApp: boolean;        // control panel toggle; WhatsApp still needs the allow-list

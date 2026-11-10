@@ -105,9 +105,18 @@ export async function onboardUser(
     obligations: snap.analysis.obligations,
     spending: snap.analysis.spending,
     usualWeek: snap.usualWeek,
-    questionCount: total,
+    questionCount: snap.plan.shortfall ? Math.min(ONBOARDING_QUESTIONS, queued.length + 1) : total,
   }));
 
+  // PLAN.md 8.2: bills and goals come to more than the money Stash can see, so the week is nothing and the welcome has said so. The
+  // one question that matters most is the first: "is there money I'm missing?". One question at a time: the others follow its answer.
+  if (snap.plan.shortfall) {
+    await deps.send(userId, 'question', copy.shortfallQuestion());
+    state.flow = { type: 'shortfall', at: nowIso };
+    state.flags.onboardingQuestionsAsked = 1;
+    store.put(state);
+    return { userId };
+  }
   const first = nextQuestion(state.questions);
   if (first) {
     await deps.send(userId, 'question', copy.question(first, 1, total));

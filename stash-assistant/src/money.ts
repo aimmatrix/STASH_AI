@@ -183,6 +183,14 @@ const LEFTOVER = new RegExp(`^${SP}\\d{3}(?!\\d)`);
 const LEFTOVER_RUN = new RegExp(`^(?:${SP}*[\\d.,]*\\d)+[\\p{L}\\p{N}_]*`, 'u');
 const LEADING_DIGITS = new RegExp(`\\d${SP}+$`);
 
+const TIME_BEFORE = /\b(?:at|by|around|until|till|before|after|about|from|@)\s*$/i;
+const TIME_AFTER = /^\s*(?:am|pm|a\.m\.?|p\.m\.?|o'?clock|ish)(?![a-z])/i;
+/** '8.30' read as a time: an hour 0-23 and minutes 00-59, with 'at/by/until...' before it or 'am/pm' after it. A price like '12.99' (99 is not a minute) is never a time. */
+function isClockTime(text: string, start: number, end: number, hour: string, minute: string | undefined): boolean {
+  if (minute === undefined || Number(hour) > 23 || Number(minute) > 59) return false;
+  return TIME_BEFORE.test(text.slice(0, start)) || TIME_AFTER.test(text.slice(end));
+}
+
 /** Every amount in a text, left to right. */
 export function moneyMentions(text: string): MoneyMention[] {
   const re = new RegExp(MONEY_NAMED, 'gi');
@@ -212,6 +220,9 @@ export function moneyMentions(text: string): MoneyMention[] {
       // the end of a longer spaced number: unclear, so not an amount (never a smaller figure than written).
       if (!pre && LEADING_DIGITS.test(text.slice(0, m.index))) continue;
     }
+    // A bare decimal with no sign or word ('8.30') that is written as a clock time ('at 8.30', '8.30 pm') is a time, not money.
+    // FAIL-SAFE (a user's sentence): a time we mistake for money would be logged as a spend, so it is read as no amount.
+    if (g.n3 !== undefined && isClockTime(text, m.index, m.index + m[0].length, whole, frac)) continue;
     let p = Number(whole) * 100 + (frac ? Number(frac.padEnd(2, '0')) : 0);
     if (mult) p *= MULTIPLIER[mult];
     if (!Number.isFinite(p) || p <= 0 || !Number.isSafeInteger(p)) continue;

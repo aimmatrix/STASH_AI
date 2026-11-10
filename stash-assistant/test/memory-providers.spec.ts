@@ -58,7 +58,7 @@ async function userWithMemory(llm: LlmClient | null) {
   return { deps, state, userId };
 }
 
-const CONTEXT_LINES = ['Night out on 2026-11-13', 'University student'];
+const CONTEXT_LINES = ['Night out on Fri', 'University student'];
 
 describe('memory in the shared prompt', () => {
   it('the CONTEXT block lists what they told Stash, as words, and is empty with no memory', async () => {
@@ -88,7 +88,7 @@ describe.each(PROVIDERS)('memory reaches %s', (provider, make, systemOf) => {
     const system = systemOf(bodies[0]);
     expect(system.startsWith(SYSTEM_PROMPT)).toBe(true);
     expect(system).toBe(buildReplySystemPrompt(ctx));
-    expect(system).toContain('"knownAboutUser":["Night out on 2026-11-13","University student"]');
+    expect(system).toContain('"knownAboutUser":["Night out on Fri","University student"]');
   });
 
   it('classify: the intent prompt carries the memory lines too', async () => {
@@ -98,7 +98,7 @@ describe.each(PROVIDERS)('memory reaches %s', (provider, make, systemOf) => {
     await make(fn).classify('hmm', ctx);
     const system = systemOf(bodies[0]);
     expect(system).toBe(buildClassifySystemPrompt(ctx));
-    expect(system).toContain('"knownAboutUser":["Night out on 2026-11-13","University student"]');
+    expect(system).toContain('"knownAboutUser":["Night out on Fri","University student"]');
   });
 
   it('through the router: a real question reaches the client with the memory in its system prompt', async () => {
@@ -108,7 +108,7 @@ describe.each(PROVIDERS)('memory reaches %s', (provider, make, systemOf) => {
     expect(out.map((m) => m.text)).toEqual([REPLY]);
     const replyCall = bodies.map(systemOf).find((s) => s.startsWith(SYSTEM_PROMPT));
     expect(replyCall).toBeDefined();
-    expect(replyCall).toContain('"knownAboutUser":["Night out on 2026-11-13","University student"]');
+    expect(replyCall).toContain('"knownAboutUser":["Night out on Fri","University student"]');
   });
 });
 
@@ -121,7 +121,7 @@ describe('memory with the provider chain', () => {
     );
     const out = await handleInbound(deps, { userId, text: 'can I afford a £60 jacket this week?', channel: 'simulator' });
     expect(out.map((m) => m.text)).toEqual([REPLY]);
-    expect(second.bodies.at(-1).system).toContain('"knownAboutUser":["Night out on 2026-11-13","University student"]');
+    expect(second.bodies.at(-1).system).toContain('"knownAboutUser":["Night out on Fri","University student"]');
   });
 
   it('memoryTurn and the scheduler make no model call: a plan and an evening-before text work with no LLM at all', async () => {
