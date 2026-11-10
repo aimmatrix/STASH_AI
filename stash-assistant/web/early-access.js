@@ -1,6 +1,6 @@
 // stashai.co.uk/early-access: the static version of the waitlist page. The site
 // has no server, so "Pay £4.99 and join" goes to a Stripe Payment Link. The
-// mobile number (country code + number, UK/Canada/US) is checked here and
+// mobile number (country code + number, UK/Canada/US/Nigeria) is checked here and
 // travels to Stripe as the payment's client reference, with the app they had on
 // screen: "whatsapp_447700900123". Stripe takes the payment and the email, keeps
 // the receipt and sends them back with ?paid=… . Who paid lives in Stripe

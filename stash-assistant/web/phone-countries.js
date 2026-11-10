@@ -1,4 +1,4 @@
-// Where early access is open (the UK, Canada and the US; not the EU yet: it
+// Where early access is open (the UK, Canada, the US and Nigeria; not the EU yet: it
 // needs EU VAT registration first) and how to
 // turn "country + the number as people type it" into one E.164 number.
 // Shared by the prototype page (waitlist.js) and the live static page
@@ -9,6 +9,7 @@ export const COUNTRIES = [
   ['GB', 'United Kingdom', '44'],
   ['US', 'United States', '1'],
   ['CA', 'Canada', '1'],
+  ['NG', 'Nigeria', '234'],
 ].map(([iso, name, dial]) => ({ iso, name, dial }));
 
 const byIso = new Map(COUNTRIES.map((c) => [c.iso, c]));
@@ -16,7 +17,7 @@ const byDial = [...new Set(COUNTRIES.map((c) => c.dial))];
 
 /** Example number to show as the placeholder. */
 export function example(iso) {
-  return { GB: '07700 900123', US: '(201) 555-0123', CA: '(416) 555-0123' }[iso] ?? 'Your mobile number';
+  return { GB: '07700 900123', US: '(201) 555-0123', CA: '(416) 555-0123', NG: '0803 123 4567' }[iso] ?? 'Your mobile number';
 }
 
 /** The visitor's likely country from their browser languages (en-US → US), else the UK. */
@@ -49,7 +50,7 @@ export function toE164(iso, typed) {
   if (raw.startsWith('+') || digits.startsWith('00')) {
     if (digits.startsWith('00')) digits = digits.slice(2);
     const found = byDial.find((d) => digits.startsWith(d));
-    if (!found) return { error: 'Early access is for UK, Canadian and US numbers.' };
+    if (!found) return { error: 'Early access is for UK, Canadian, US and Nigerian numbers.' };
     dial = found;
     digits = digits.slice(found.length);
   } else if (dial === '1' && digits.length === 11 && digits.startsWith('1')) {
@@ -60,6 +61,7 @@ export function toE164(iso, typed) {
 
   const ok = dial === '44' ? /^7\d{9}$/.test(digits)        // UK mobiles: 07xxx xxxxxx
     : dial === '1' ? /^[2-9]\d{9}$/.test(digits)            // US and Canada: 10 digits
+    : dial === '234' ? /^[789][01]\d{8}$/.test(digits)      // Nigerian mobiles: 0803 123 4567
     : false;
   if (!ok) {
     const like = dial === country.dial && example(iso) !== 'Your mobile number' ? ` Try it like ${example(iso)}.` : '';
