@@ -19,6 +19,17 @@ const REST = await import(fn('_shared/geminiRest.ts'));
 const MODEL = await import(fn('_shared/geminiModel.ts'));
 const TOOL = await import(fn('_shared/nearbyToolTurn.ts'));
 const WT = await import(fn('_shared/withTimeout.ts'));
+const OAI = await import(fn('_shared/openAiFallback.ts'));
+
+/**
+ * OpenAI configs ("openai/gpt-4o-mini:minimal"): the turn runs the way
+ * geminiCall's OpenAI fallback runs it in prod (2026-11-10, while Gemini was
+ * unpaid every atlas_chat reply came from there): the same request through
+ * OpenAiGeminiClient, the caller's generationConfig as-is (no Gemini thinking
+ * or safety fields). The thinking part of the config is ignored.
+ */
+export const isOpenAiModel = (model) => /^openai\//i.test(model);
+const openAiModelId = (model) => model.replace(/^openai\//i, '');
 
 /** gemini-proxy/index.ts: the tool turn's budget and the regenerate headroom. */
 export const ATLAS_TOOL_CALL_BUDGET = { attemptMs: 16_000, totalMs: 25_000 };
@@ -37,9 +48,17 @@ export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex')
  * commit's builder; "@worktree" forces this worktree.
  */
 export function parseConfig(spec, defaultRef = null) {
-    const m = /^([\w.-]+)(?::([a-z]+\d*))?((?:\+[a-z]+)*)(?:@([\w./~^-]+))?$/i.exec(spec.trim());
+    const m = /^([\w./-]+)(?::([a-z]+\d*))?((?:\+[a-z]+)*)(?:@([\w./~^-]+))?$/i.exec(spec.trim());
     if (!m) throw new Error(`bad config "${spec}" (want model:thinking[+schema][@ref])`);
     const [, model, thinkRaw = 'minimal', flags, refRaw] = m;
+    if (isOpenAiModel(model)) {
+        const ref = refRaw === undefined ? defaultRef : refRaw === 'worktree' ? null : refRaw;
+        // Prod builds the atlas_chat request for its Gemini model and only then
+        // fails over, so the request (JSON mode on tool turns, routing) is built
+        // for that model; OpenAI is the transport only.
+        const buildModel = process.env.AI_EVAL_OPENAI_BUILD_MODEL?.trim() || 'gemini-3.8-flash';
+        return { id: spec.trim(), model, provider: 'openai', buildModel, gen: null, level: null, budget: null, schema: /\+schema\b/i.test(flags), ref, effective: { provider: 'openai', built_for: buildModel } };
+    }
     const gen = MODEL.modelGeneration(model);
     let level = null;
     let budget = null;
@@ -60,6 +79,7 @@ export function parseConfig(spec, defaultRef = null) {
 
 /** generationConfig for one call, exactly as generateWithModelFallback resolves it with policy.thinking. */
 export function applyThinking(config, generationConfig, withTools) {
+    if (config.provider === 'openai') return { ...(generationConfig ?? {}) };
     const out = MODEL.generationConfigFor(config.model, { ...(generationConfig ?? {}), thinking: config.level ?? 'minimal', withTools });
     if (config.level === null && config.budget !== null) {
         out.thinkingConfig = { thinkingBudget: config.budget };
@@ -74,6 +94,8 @@ export function applyThinking(config, generationConfig, withTools) {
  * thinking ('minimal'), not the config's level or budget.
  */
 export function callConfigFor(config, req) {
+    // The OpenAI fallback serves whatever model the builder routed the turn to.
+    if (config.provider === 'openai') return config;
     if (!req?.model || req.model === config.model) return config;
     return { ...config, model: req.model, level: 'minimal', budget: null };
 }
@@ -90,7 +112,7 @@ function isTransient(err) {
     const status = err?.status ?? null;
     if (status === 429 || (typeof status === 'number' && status >= 500)) return true;
     // No HTTP status at all: the connection failed.
-    return err?.name === 'GeminiRestError' && status === null;
+    return (err?.name === 'GeminiRestError' || err?.name === 'OpenAiRestError') && status === null;
 }
 
 function retryDelayMs(err, attempt) {
@@ -128,7 +150,10 @@ function parsesAsJsonObject(text) {
  */
 async function attemptTurn({ builder, input, req, config, apiKey, deadlineMs }) {
     const calls = [];
-    const client = new REST.GeminiRestClient(apiKey, {
+    const openai = config.provider === 'openai';
+    const Client = openai ? OAI.OpenAiGeminiClient : REST.GeminiRestClient;
+    const callModel = openai ? openAiModelId(config.model) : config.model;
+    const client = new Client(apiKey, {
         fetch: async (url, init) => {
             const t = Date.now();
             try {
@@ -149,7 +174,7 @@ async function attemptTurn({ builder, input, req, config, apiKey, deadlineMs }) 
     const remaining = () => budget.totalMs - (Date.now() - startedAt);
     const deadline = () => (deadlineMs === 0 ? undefined : deadlineMs ?? Math.max(MIN_RETRY_MS, Math.min(budget.attemptMs, remaining())));
     const timed = (p, ms, label) => (ms ? WT.withTimeout(p, ms, label) : p);
-    const safety = MODEL.GEMINI_SAFETY_SETTINGS;
+    const safety = openai ? undefined : MODEL.GEMINI_SAFETY_SETTINGS;
     let usage = { in: 0, out: 0, thought: 0, cached: 0 };
     const addUsage = (res) => {
         const u = usageOf(res);
@@ -164,7 +189,7 @@ async function attemptTurn({ builder, input, req, config, apiKey, deadlineMs }) 
     if (req.path === 'tools') {
         const ms = deadline();
         const model = client.getGenerativeModel(
-            { model: config.model, systemInstruction: req.systemInstruction, tools: req.tools, toolConfig: req.toolConfig, generationConfig: applyThinking(config, req.generationConfig, true), safetySettings: safety },
+            { model: callModel, systemInstruction: req.systemInstruction, tools: req.tools, toolConfig: req.toolConfig, generationConfig: applyThinking(config, req.generationConfig, true), ...(safety ? { safetySettings: safety } : {}) },
             ms ? { timeout: ms + 250 } : {},
         );
         let budgetMealsRan = false;
@@ -217,7 +242,7 @@ async function attemptTurn({ builder, input, req, config, apiKey, deadlineMs }) 
         const strict = async () => {
             const ms = deadline();
             const model = client.getGenerativeModel(
-                { model: config.model, systemInstruction: req.systemInstruction, generationConfig: applyThinking(config, req.strictGenerationConfig, false), safetySettings: safety },
+                { model: callModel, systemInstruction: req.systemInstruction, generationConfig: applyThinking(config, req.strictGenerationConfig, false), ...(safety ? { safetySettings: safety } : {}) },
                 ms ? { timeout: ms + 250 } : {},
             );
             const res = await timed(model.startChat({ history: input.history }).sendMessage(input.userMessage), ms, 'atlas_chat');
@@ -256,7 +281,7 @@ async function attemptTurn({ builder, input, req, config, apiKey, deadlineMs }) 
  * { transportError } (retried 3x first) or { modelError } / { timeout }.
  */
 export async function runTurn({ builder, input, config, apiKey, deadlineMs = null, onRetry }) {
-    const req = builder.buildAtlasRequest(input, { model: config.model, ...(config.schema ? { responseSchema: true } : {}) });
+    const req = builder.buildAtlasRequest(input, { model: config.buildModel ?? config.model, ...(config.schema ? { responseSchema: true } : {}) });
     const callConfig = callConfigFor(config, req);
     const firstBody = builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(callConfig, req.generationConfig, !!req.tools) });
     const ident = {
@@ -300,14 +325,15 @@ export async function runTurn({ builder, input, config, apiKey, deadlineMs = nul
  * 400 marks the config unsupported before the matrix burns calls on it.
  */
 export async function probe({ builder, input, config, apiKey }) {
-    const req = builder.buildAtlasRequest(input, { model: config.model, ...(config.schema ? { responseSchema: true } : {}) });
+    const req = builder.buildAtlasRequest(input, { model: config.buildModel ?? config.model, ...(config.schema ? { responseSchema: true } : {}) });
     const callConfig = callConfigFor(config, req);
     const body = builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(callConfig, req.generationConfig, !!req.tools) });
-    const client = new REST.GeminiRestClient(apiKey);
+    const openai = callConfig.provider === 'openai';
+    const client = openai ? new OAI.OpenAiGeminiClient(apiKey) : new REST.GeminiRestClient(apiKey);
     for (let attempt = 0; ; attempt++) {
         const t = Date.now();
         try {
-            const { response } = await client.request(callConfig.model, body, { timeout: 30_000 });
+            const { response } = await client.request(openai ? openAiModelId(callConfig.model) : callConfig.model, body, { timeout: 30_000 });
             return { ok: true, path: req.path, ms: Date.now() - t, modelVersion: response.modelVersion ?? null, finishReason: response.candidates?.[0]?.finishReason ?? null };
         } catch (err) {
             if (isTransient(err) && attempt < BACKOFF_MS.length) {

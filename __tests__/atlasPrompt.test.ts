@@ -366,11 +366,11 @@ describe('static first, per-turn data last', () => {
             userMessage: 'abeg I fit buy suya 2k today?', userSignals: signalsFixture(2), languageDirective: '\n\nLANGUAGE: Reply in French.',
         }));
         const at = (s: string) => prompt.indexOf(s);
-        // Global rules, then the user's (TRUST BOUNDARY is in the persona core),
-        // then this turn's (OUTPUT), then the live data (2026-11-10 layers).
-        expect(at('TRUST BOUNDARY')).toBeGreaterThan(ATLAS_GLOBAL_CORE.length - 1);
-        expect(at('OUTPUT (always')).toBeGreaterThan(at('TRUST BOUNDARY'));
-        expect(at('LIVE FINANCIAL CONTEXT:\n')).toBeGreaterThan(at('OUTPUT (always'));
+        // Global rules, then the user's, then OUTPUT, then the persona core
+        // (TRUST BOUNDARY) right before the live data, as before 2026-11-10.
+        expect(at('OUTPUT (always')).toBeGreaterThan(ATLAS_GLOBAL_CORE.length - 1);
+        expect(at('TRUST BOUNDARY')).toBeGreaterThan(at('OUTPUT (always'));
+        expect(at('LIVE FINANCIAL CONTEXT:\n')).toBeGreaterThan(at('TRUST BOUNDARY'));
         expect(at('USER SIGNALS (computed by Stash')).toBeGreaterThan(at('LIVE FINANCIAL CONTEXT:\n'));
         expect(at('=== PURCHASE CHECK')).toBeGreaterThan(at('USER SIGNALS (computed by Stash'));
         expect(prompt).toContain('THIN DATA');
@@ -1054,7 +1054,7 @@ describe('prompt size budgets (characters; about 4 per token)', () => {
 });
 
 describe('account rules ride only with the data they describe', () => {
-    const base = { currency: 'GBP', credit_cards: { cards: [] }, cash_accounts: [], debit_cards: [], debts: { count: 0, debts: [] }, overdrafts: { accounts: [] }, spending_history: null };
+    const base = { currency: 'GBP', credit_cards: { cards: [] }, cash_accounts: [], debit_cards: [], debts: { count: 0, debts: [] }, overdrafts: { accounts: [] }, spending_history: null, is_irregular_income: false };
     const ctx = (o: Record<string, unknown> = {}) => JSON.stringify({ ...base, ...o });
 
     it('a user with nothing tracked gets one NOT TRACKED line instead of the long rules', () => {
@@ -1128,6 +1128,19 @@ describe('account rules ride only with the data they describe', () => {
         const noDebtKeys = atlasAccountRules(atlasContextShape(JSON.stringify({ currency: 'GBP', credit_cards: { cards: [] }, cash_accounts: [], debit_cards: [], spending_history: null })));
         expect(noDebtKeys).toContain('DEBTS & OVERDRAFTS AWARENESS');
         expect(noDebtKeys).not.toContain('debts or overdrafts in Stash');
+    });
+
+    it('the app sends the two fields the irregular-income rules branch on (review, PR #243)', () => {
+        const src = fs.readFileSync(path.join(__dirname, '../lib/atlasContext.ts'), 'utf8');
+        expect(src).toMatch(/is_irregular_income: isIrregularIncome,/);
+        expect(src).toMatch(/has_income_estimate: hasEstimate,/);
+        expect(src).toMatch(/stretch_horizon_days: stretchHorizonDays,/);
+    });
+
+    it('keeps the irregular-income rules when the client never sent the flag, drops them only on an explicit false', () => {
+        expect(atlasAccountRules(atlasContextShape(JSON.stringify({ currency: 'NGN' })))).toContain('IRREGULAR INCOME RULES');
+        expect(atlasAccountRules(atlasContextShape(ctx({ is_irregular_income: false })))).not.toContain('IRREGULAR INCOME RULES');
+        expect(atlasAccountRules(atlasContextShape(ctx({ is_irregular_income: true })))).toContain('IRREGULAR INCOME RULES');
     });
 
     it('the never-say-which-debt-first safeguard stays on every turn, with or without tracked debts', () => {

@@ -222,7 +222,8 @@ export function readSource(ref, file) {
 }
 
 const BUILDER_FILE = 'supabase/functions/_shared/atlasPrompt.ts';
-const SNAPSHOT_PATHS = ['supabase/functions/_shared', 'supabase/functions/gemini-proxy', 'lib/voiceTurnLogic.ts', 'lib/gemini_v2.ts'];
+// constants/i18n: _shared/localizedCopy.ts and friends import it (since Oct 2026).
+const SNAPSHOT_PATHS = ['supabase/functions/_shared', 'supabase/functions/gemini-proxy', 'lib/voiceTurnLogic.ts', 'lib/gemini_v2.ts', 'constants/i18n'];
 
 /**
  * The commit whose builder grades `ref`. A ref from before the pure builder
@@ -248,7 +249,12 @@ export function builderCommitFor(ref) {
  */
 export function snapshotRef(sha, baseDir) {
     const dir = path.join(baseDir, sha.slice(0, 12));
-    if (fs.existsSync(path.join(dir, '.complete'))) return dir;
+    // The marker records the archived path set: a snapshot made before a path
+    // was added (constants/i18n, 2026-11-10) is rebuilt, not reused.
+    const marker = `${sha}\n${SNAPSHOT_PATHS.join('\n')}\n`;
+    try {
+        if (fs.readFileSync(path.join(dir, '.complete'), 'utf8') === marker) return dir;
+    } catch { /* no snapshot yet */ }
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     const paths = SNAPSHOT_PATHS.filter((p) => {
@@ -260,7 +266,7 @@ export function snapshotRef(sha, baseDir) {
         }
     });
     execSync(`git -C ${JSON.stringify(REPO)} archive --format=tar ${sha} ${paths.map((p) => JSON.stringify(p)).join(' ')} | tar -x -C ${JSON.stringify(dir)}`, { stdio: ['ignore', 'ignore', 'pipe'] });
-    fs.writeFileSync(path.join(dir, '.complete'), `${sha}\n`);
+    fs.writeFileSync(path.join(dir, '.complete'), marker);
     return dir;
 }
 
