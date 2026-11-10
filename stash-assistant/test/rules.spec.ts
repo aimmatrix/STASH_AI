@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  detectTopic, isAdviceRequest, parseBareAmount, parseGoalPhrase, parseRules, parseTargetDate, splitLeadingReply,
+  cleanGoalName, detectTopic, isAdviceRequest, parseBareAmount, parseGoalPhrase, parseRules, parseTargetDate, splitLeadingReply,
 } from '../src/brain/rules';
 import type { Intent, Question } from '../src/types';
 
@@ -324,5 +324,21 @@ describe('goal phrases and yes-plus-more (iMessage test, 9 Nov)', () => {
     expect(splitLeadingReply('no, and show my goals please')).toEqual({ reply: 'decline', rest: 'show my goals please' });
     expect(splitLeadingReply('yes please')).toBeNull();
     expect(splitLeadingReply('yesterday I spent £5 on lunch')).toBeNull();
+  });
+});
+
+describe('goal names with naira amounts', () => {
+  it('drops a ₦ amount from a goal name, like a £ one', () => {
+    expect(cleanGoalName('£500 lagos')).toBe('Lagos');
+    expect(cleanGoalName('₦500,000 lagos')).toBe('Lagos');
+    expect(cleanGoalName('₦500k lagos')).toBe('Lagos');
+  });
+  it('drops "naira" and "ngn" amounts from a goal name', () => {
+    expect(cleanGoalName('500000 naira lagos')).toBe('Lagos');
+    expect(cleanGoalName('500000 ngn lagos')).toBe('Lagos');
+  });
+  it('leaves existing £ and word cases as they were', () => {
+    expect(cleanGoalName('500 quid holiday')).toBe('Holiday');
+    expect(cleanGoalName('a holiday fund')).toBe('Holiday');
   });
 });

@@ -101,7 +101,7 @@ export function parseClassification(raw: string): IntentResult | null {
   return null;
 }
 
-const CATEGORISE_PROMPT = [
+export const CATEGORISE_PROMPT = [
   'You label bank transaction descriptions for a budgeting app. Each item has a key (cleaned wording), an example',
   '(raw bank text), whether money went out or in, and the country (GB or NG).',
   'For each item reply with {"key", "category", "kind", "confidence"}:',

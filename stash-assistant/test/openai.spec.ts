@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createLlm } from '../src/brain/llm';
+import { CATEGORISE_PROMPT } from '../src/brain/gemini';
 import { DEFAULT_OPENAI_MODEL, createOpenAiClient } from '../src/brain/openai';
 import type { ChatContext } from '../src/types';
 
@@ -67,5 +68,42 @@ describe('OpenAI client', () => {
     await createLlm({ GEMINI_API_KEY: 'g' }, g.fetchImpl)!.reply('hi', ctx);
     expect(g.calls[0].url).toContain('generativelanguage.googleapis.com');
     expect(createLlm({})).toBeNull();
+  });
+
+  describe('categorise', () => {
+    const items = [
+      { key: 'tesco', example: 'TESCO STORES 1234', direction: 'out' as const, country: 'GB' as const },
+      { key: 'chicken republic', example: 'CHICKEN REPUBLIC LEKKI', direction: 'out' as const, country: 'NG' as const },
+    ];
+
+    it('sends JSON mode with the shared categorise prompt and parses the items', async () => {
+      const f = fake('{"items":[{"key":"tesco","category":"Food","kind":"merchant","confidence":0.95},'
+        + '{"key":"chicken republic","category":"Food","kind":"merchant","confidence":0.9}]}');
+      const llm = createOpenAiClient({ apiKey: KEY, model: 'gpt-4o-mini', fetchImpl: f.fetchImpl });
+      expect(typeof llm.categorise).toBe('function');
+      const r = await llm.categorise!(items);
+      expect(r).toEqual([
+        { key: 'tesco', category: 'Food', kind: 'merchant', confidence: 0.95 },
+        { key: 'chicken republic', category: 'Food', kind: 'merchant', confidence: 0.9 },
+      ]);
+      const body = JSON.parse(String(f.calls[0].init.body));
+      expect(f.calls[0].url).toBe('https://api.openai.com/v1/chat/completions');
+      expect(body.response_format).toEqual({ type: 'json_object' });
+      expect(body.messages[0]).toEqual({ role: 'system', content: CATEGORISE_PROMPT });
+      expect(JSON.parse(body.messages[1].content)).toEqual({ items });
+      expect(body.max_completion_tokens).toBe(60 * items.length + 200);
+    });
+
+    it('returns [] for no items without calling the API, and null on a malformed or failed reply', async () => {
+      const none = fake('{"items":[]}');
+      expect(await createOpenAiClient({ apiKey: KEY, model: 'm', fetchImpl: none.fetchImpl }).categorise!([])).toEqual([]);
+      expect(none.calls).toHaveLength(0);
+      for (const bad of ['not json at all', '{"items":"nope"}', null]) {
+        const f = fake(bad);
+        expect(await createOpenAiClient({ apiKey: KEY, model: 'm', fetchImpl: f.fetchImpl }).categorise!(items)).toBeNull();
+      }
+      const down = fake('{"items":[]}', 500);
+      expect(await createOpenAiClient({ apiKey: KEY, model: 'm', fetchImpl: down.fetchImpl }).categorise!(items)).toBeNull();
+    });
   });
 });

@@ -178,7 +178,7 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
  */
 export function cleanGoalName(raw: string, original: string = raw): string | undefined {
   let n = raw.toLowerCase()
-    .replace(/(?:£|\$|€)\s*\d[\d,]*(?:\.\d+)?\s*k?\b|\b\d[\d,]*(?:\.\d+)?\s*(?:k|quid|pounds?)\b/g, ' ')
+    .replace(/(?:£|₦|\$|€)\s*\d[\d,]*(?:\.\d+)?\s*k?\b|\b\d[\d,]*(?:\.\d+)?\s*(?:k|quid|pounds?|naira|ngn)\b/g, ' ')
     .replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/^(?:it'?s |its |that'?s |for |a |an |my |the |our |some )+/, '');
   n = n.replace(/\s+(?:goal|fund|pot|savings?)$/, '').trim();
