@@ -251,11 +251,33 @@ function isGoingTo(ct: string): boolean {
 }
 const CANCEL_RE = /\b(?:not going(?: out)?|no longer going|isn'?t happening|not happening|cancell?ed|called off|off now|staying in|not going anymore|can'?t go|won'?t go|bailing|skipping)\b/;
 /**
- * "no drinks for me": takes off ONE plan, the one for the occasion it names (the words between "no" and "for me" must themselves name
- * the occasion, and the saved plan must be that occasion). "no starter for me at dinner friday" names no occasion, and "no drinks for me, I'm
- * driving" is not the birthday party. FAIL-SAFE: when unsure which plan, cancel nothing.
+ * "no drinks for me": takes off ONE plan, the one for the occasion it names. The words between "no" and "for me" must be ONLY the
+ * occasion ("no drinks for me", "no party for me saturday", "no more nights out for me"), optionally after more / any / the and before a
+ * day or time, and the saved plan must be that occasion. "no starter for me at dinner friday" names no occasion, "no drinks for me, I'm
+ * driving" is not the birthday party, an idiom ("No worries, drinks for me friday then", "no idea what dinner for me friday will cost")
+ * is not a "no", and "No, the party is for me" is an answer (read on the typed text, where the comma after "no" is still there).
+ * FAIL-SAFE (a call-off): when unsure, cancel nothing (at worst one evening text they can call off).
  */
-const NO_FOR_ME_RE = /\bno ([a-z ]{1,25}) for me\b/;
+const NO_FOR_ME_RE = /\bno\s+((?:(?:more|any|the|a|an)\s+)*)([a-z][a-z' -]{0,24}?)\s+for\s+me\b/;
+/** "no" that is not a no: these are taken out before "no ... for me" is read. */
+const NO_IDIOMS = /\bno\s+(?:worries|worry|problem|probs?|probz|rush|doubt|idea|clue|way|stress|bother|biggie|fuss|matter|chance|thanks|thank you|offen[cs]e|pressure|hurry|joke|kidding|lie|cap)\b/g;
+const OCCASION_TIME_TAIL = new RegExp(`\\s+(?:(?:this|next|on|at the|over the)\\s+)?(?:weekend|week|month|tonight|tomorrow|tmrw|today|night|${PAST_WEEKDAY})$`);
+/** The occasion a "no ... for me" names, or null when the words are anything but the occasion itself. */
+function noForMeOccasion(raw: string): string | null {
+  const typed = String(raw).toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').slice(0, 400).replace(NO_IDIOMS, ' ');
+  const m = typed.match(NO_FOR_ME_RE);
+  if (!m) return null;
+  const phrase = m[2].trim().replace(OCCASION_TIME_TAIL, '');
+  // "nights out", "parties": the plural of an occasion is the occasion.
+  const singular = phrase.split(' ').map((w) => w.replace(/ies$/, 'y').replace(/(?<=[a-z]{3})s$/, '')).join(' ');
+  for (const p of [phrase, singular]) {
+    for (const o of OCCASIONS) {
+      const hit = p.match(o.re);
+      if (hit && hit[0] === p) return o.label;
+    }
+  }
+  return null;
+}
 
 function occasionOf(t: string): string | null {
   for (const o of OCCASIONS) if (o.re.test(t)) return o.label;
@@ -341,14 +363,17 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
   const whole = ownWords(String(raw));
   const own = whole.own.slice(0, 400);
   const ownCancel = CANCEL_RE.test(own) || (whole.other && OWN_TOO_RE.test(own));
-  const noForMe = occasion && !ownCancel ? own.match(NO_FOR_ME_RE) : null;
+  const noForMe = ownCancel ? null : noForMeOccasion(String(raw));
+  // "no more nights out for me" names its occasion only in the plural, so the occasion (and its day) can come from the "no".
+  const offOccasion = occasion ?? noForMe;
+  const offWhen = when ?? (!occasion && noForMe ? parseEventDay(raw, today) : null);
   const sameOccasion = (label: string, named: string | null) => named !== null && (label === named || (label === 'Night out' && named === 'Drinks'));
-  if (occasion && (ownCancel || (noForMe && sameOccasion(occasion, occasionOf(noForMe[1]))))) {
+  if (offOccasion && (ownCancel || (noForMe && sameOccasion(offOccasion, noForMe)))) {
     for (const m of memories) {
       if (m.kind !== 'event' || m.status !== 'active') continue;
-      if (noForMe && !sameOccasion(m.label, occasion)) continue;
-      if (when && m.day !== when.day) continue;
-      if (!when && m.label !== occasion && !(m.label === 'Night out' && occasion === 'Drinks')) continue;
+      if (noForMe && !sameOccasion(m.label, offOccasion)) continue;
+      if (offWhen && m.day !== offWhen.day) continue;
+      if (!offWhen && m.label !== offOccasion && !(m.label === 'Night out' && offOccasion === 'Drinks')) continue;
       m.status = 'cancelled';
       m.at = at;
       result.cancelled.push(m);

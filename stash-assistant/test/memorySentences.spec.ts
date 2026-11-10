@@ -266,6 +266,39 @@ describe('"no X for me" takes off only the plan it names', () => {
     expect(state.memories?.[0].status).toBe('cancelled');
   });
 
+  // FAIL-SAFE (a call-off): "no ... for me" counts only when the words between are the occasion itself. An idiom ("no worries",
+  // "no problem", "no idea") or an answering "No," is not a call-off, so the plan and its evening text stay.
+  it.each([
+    ['drinks friday', 'No worries, drinks for me friday then', '2026-11-12'],
+    ['party on saturday', 'No, the party is for me on saturday', '2026-11-13'],
+    ['drinks friday', 'No problem, drinks for me friday is fine', '2026-11-12'],
+    ['dinner friday', 'no idea what dinner for me friday will cost', '2026-11-12'],
+    ['drinks friday', 'no worries drinks for me friday then', '2026-11-12'],
+    ['party on saturday', 'no, party for me saturday', '2026-11-13'],
+  ])('"%s" then "%s" is not a call-off: the plan and its evening text stay', async (plan, text, eveDay) => {
+    const { deps, say, state } = await setup();
+    await say(plan);
+    const out = await say(text);
+    expect(out.map((m) => m.text).join(' ')).not.toContain('taken it off');
+    expect(state.memories?.filter((m) => m.kind === 'event')).toMatchObject([{ status: 'active' }]);
+    const eve = (await advanceTo(deps, londonAt(eveDay, '18:30'), { everyday: false })).filter((m) => m.kind === 'event_eve');
+    expect(eve).toHaveLength(1);
+  });
+
+  it.each([
+    ['drinks on friday', 'no drinks for me friday', '2026-11-12'],
+    ['party on saturday', 'no party for me saturday', '2026-11-13'],
+    ['drinks on friday', 'no more drinks for me this week', '2026-11-12'],
+    ['going out friday', 'no more nights out for me', '2026-11-12'],
+  ])('"%s" then "%s" names only the occasion: it is taken off', async (plan, text, eveDay) => {
+    const { deps, say, state } = await setup();
+    await say(plan);
+    expect((await say(text))[0].text).toBe("No worries, I've taken it off.");
+    expect(state.memories?.filter((m) => m.kind === 'event')).toMatchObject([{ status: 'cancelled' }]);
+    const eve = (await advanceTo(deps, londonAt(eveDay, '18:30'), { everyday: false })).filter((m) => m.kind === 'event_eve');
+    expect(eve).toEqual([]);
+  });
+
   // A phone capitalises the first word: an occasion word or "Me" there is never read as another person's name.
   it.each([
     ['party on saturday', "Party's off now", '2026-11-13'],
