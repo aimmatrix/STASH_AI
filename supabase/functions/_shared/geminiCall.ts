@@ -266,9 +266,9 @@ export async function generateWithModelFallback(
     // With a budget the first attempt may not use more than its share, and
     // never less than MIN_RETRY_MS even when the request started late.
     const firstDeadline = budget ? Math.max(MIN_RETRY_MS, Math.min(budget.attemptMs, remainingMs())) : undefined;
-    const viaGemini = async (): Promise<GeminiCallResult> => {
+    const viaGemini = async (firstMs: number | undefined = firstDeadline): Promise<GeminiCallResult> => {
         try {
-            return await attempt(primaryModelId, null, firstDeadline);
+            return await attempt(primaryModelId, null, firstMs);
         } catch (err) {
             const fallbackId = policy.fallbackModelId !== undefined ? policy.fallbackModelId : fallbackModelFor(primaryModelId);
             const reason = fallbackReasonFor(err);
@@ -344,7 +344,9 @@ export async function generateWithModelFallback(
     }
 
     try {
-        const res = await viaGemini();
+        // After a failed OpenAI attempt, Gemini gets only what is left of the
+        // overall budget (checked above to be at least MIN_RETRY_MS).
+        const res = await viaGemini(openAiTried && budget ? Math.min(budget.attemptMs, remainingMs()) : firstDeadline);
         breaker?.recordSuccess();
         return res;
     } catch (err) {

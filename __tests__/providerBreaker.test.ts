@@ -333,6 +333,34 @@ describe('an account failure opens the switch', () => {
     });
 });
 
+describe('budgets', () => {
+    it('after a slow failed OpenAI attempt, Gemini only gets what is left of the overall budget', async () => {
+        setup();
+        const g = geminiClient();
+        g.set(async () => {
+            throw httpError(402);
+        });
+        let slowFail = false;
+        (global as any).fetch = jest.fn(async (_url: string, _init: any) => {
+            if (!slowFail) return { ok: true, status: 200, statusText: 'OK', json: async () => completion() } as any;
+            await new Promise((r) => setTimeout(r, 1_500));
+            return { ok: false, status: 503, statusText: 'Down', json: async () => ({}) } as any;
+        });
+        const db = fakeDb();
+        await generateWithModelFallback(g.client as any, 'gemini-2.5-flash', {}, run, tel(db)); // opens
+        slowFail = true;
+        g.set(async () => geminiOk());
+        g.client.getGenerativeModel.mockClear();
+        const res = await generateWithModelFallback(g.client as any, 'gemini-2.5-flash', {}, run, tel(db), true, {
+            budget: { attemptMs: 10_000, totalMs: 4_000 },
+        });
+        expect((res.response as any).text()).toBe('from gemini');
+        const geminiTimeout = (g.client.getGenerativeModel.mock.calls[0] as any[])[1].timeout;
+        // ~2.5 s left (+250 ms abort grace), not the 4 s first-attempt deadline.
+        expect(geminiTimeout).toBeLessThan(3_000);
+    });
+});
+
 describe('transient failures', () => {
     it('a 503 opens the switch for the short cool-down only', async () => {
         setup();

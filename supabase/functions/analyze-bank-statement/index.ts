@@ -1602,7 +1602,6 @@ Deno.serve(async (req: Request) => {
             // entirely, so without this one subscriber can loop the
             // server-held provider key. Statement scans are large multi-page
             // vision calls, so the ceiling is deliberately low.
-            const statementDayWindow = dailyAiCapWindow(STATEMENT_ACTION);
             const rateLimited = await assertUserRateLimit(
                 serviceClient,
                 userId,
@@ -1611,8 +1610,6 @@ Deno.serve(async (req: Request) => {
                     { bucket: 'ai:statement:hour', limit: 60, windowSecs: 3600 },
                     // Fair-use ceiling per rolling 30 days (see gemini-proxy).
                     { bucket: 'ai:statement:month', limit: 100, windowSecs: 30 * 24 * 3600 },
-                    // Per-day ceiling (userRateLimit.ts), like gemini-proxy's.
-                    ...(statementDayWindow ? [statementDayWindow] : []),
                 ],
                 getCorsHeaders(req),
             );
@@ -2078,6 +2075,17 @@ Deno.serve(async (req: Request) => {
         }
 
         // ── 6. GEMINI AI ANALYSIS ────────────────────────────────────────────
+        // Per-day AI ceiling (userRateLimit.ts), charged only here, where a
+        // model call is certain: cache hits and the CSV fast path returned
+        // above and never count. A free scan spent above is given back.
+        const statementDayWindow = dailyAiCapWindow(STATEMENT_ACTION);
+        if (statementDayWindow) {
+            const dayLimited = await assertUserRateLimit(serviceClient, userId, [statementDayWindow], getCorsHeaders(req));
+            if (dayLimited) {
+                await refundFreeScan?.('daily_ai_cap');
+                return dayLimited;
+            }
+        }
         const fileCount = fileTexts.length + filePdfs.length + fileImages.length;
         // Everything that rides Gemini's inline multimodal path, in a stable
         // order: statement PDFs first, then screenshots.
