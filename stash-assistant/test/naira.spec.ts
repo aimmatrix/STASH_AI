@@ -237,6 +237,98 @@ describe('1b. rework round 1: a single "m" is a million only when attached; a sp
 });
 
 // ===========================================================================
+describe('1c. rework round 3: an amount is read whole or not at all (never a shorter reading of the number written)', () => {
+  // The review's probes: on 832d6f35 an amount followed straight by '&' was refused and the regex backed off to '£2' or jumped to the
+  // second amount. The '&' rule now sits on the single 'm' only (M&S), and no pattern can back off to a prefix of the number.
+  const PROBES: [CurrencyCode, string, Pence][] = [
+    ['GBP', 'spent £2,000&£500 on rent', 200_000],
+    ['GBP', 'rent £600&bills £100', 60_000],
+    ['GBP', 'spent £20&£10 on lunch', 2_000],
+    ['GBP', '£5&£3 coffee', 500],
+    ['GBP', '£12&change', 1_200],
+    ['GBP', 'spent £5&tip', 500],
+    ['NGN', 'spent ₦2,000&₦500 on suya', 200_000],
+    ['NGN', '₦500&₦300 bread', 50_000],
+  ];
+
+  it.each(PROBES)('router (%s): %j logs the first amount in full (%i minor units)', async (currency, text, minor) => {
+    const w = await world(currency);
+    const before = w.store.require(w.userId).txns.length;
+    await w.say(text);
+    const txns = w.store.require(w.userId).txns;
+    expect(txns).toHaveLength(before + 1);
+    expect(txns.at(-1)!.amount).toBe(-minor);
+  });
+
+  it.each(PROBES)('parseMoney agrees (%s): %j is %i minor units', (_currency, text, minor) => {
+    expect(parseMoney(text)).toBe(minor);
+    expect(parseRules(text, { today: '2026-11-09' }).intent).toMatchObject({ type: 'log_spend', amount: minor });
+  });
+
+  // Each row: a number that a later part of the pattern rejects, or that has more digits after it. The reading is the FULL number or
+  // nothing (null), never a prefix ('2' of '2,000', '12' of '12.505', '1' of '1 500 000').
+  it.each([
+    ['£2,000x', null], ['₦2,000x', null], ['gbp 2,000x', null], ['NGN 2,000x', null], ['£1,234,567x', null],
+    ['£12.505', null], ['£12.50x', null], ['₦12.50x', null], ['£12,50m', null], ['£5,10', null], ['£5,000,00', null], ['₦1,50', null],
+    ['12.11.2026', null], ['₦1 500k', null], ['₦1500 500 naira', null], ['1500 500 naira', null], ['1 5000 naira', null],
+    ['£2,000&£500', 200_000], ['₦2,000&₦500', 200_000], ['£12.50&tip', 1_250], ['₦1,500,000&more', 150_000_000],
+    ['₦1.5m&₦2m', 150_000_000], ['£1.5m&£2m', 150_000_000], ['£5k&£3k', 500_000], ['12,500 quid&change', 1_250_000],
+  ] as [string, Pence | null][])('prefix-cut table: parseMoney(%j) is %s', (text, minor) => {
+    expect(parseMoney(text)).toBe(minor);
+    // an unclear number is not read anywhere in the text either (not its start, not its end: '₦1 500k' is never '500k')
+    if (minor === null) expect(moneyMentions(text)).toEqual([]);
+  });
+
+  it('GUARD (already right on 832d6f35): full readings and a spaced naira run-on stay as they were', () => {
+    expect(parseMoney('₦1 500 000x')).toBeNull();
+    expect(moneyMentions('₦1 500 000x')).toEqual([]);
+    expect(parseMoney('₦ 1 500 000 on rent')).toBe(150_000_000);
+    expect(parseMoney('£1,234.56')).toBe(123_456);
+    expect(parseMoney('4.50 coffee')).toBe(450);
+  });
+
+  it('the M&S rule still holds: a single m followed by "&" and a letter, a space or nothing is never a million', () => {
+    expect(parseMoney('£12M&S')).toBeNull();
+    expect(parseMoney('£1M& S')).toBeNull();
+    expect(parseMoney('£1m&')).toBeNull();
+    expect(parseMoney('spent ₦5m&s')).toBeNull();
+    // the 'm' of '1.5m&₦2m' is a million because the '&' starts a second amount (832d6f35 read nothing here, then logged ₦2m)
+    expect(parseMoney('spent ₦1.5m&₦2m on cars')).toBe(150_000_000);
+  });
+
+  it('router: a cut-off or run-on number logs nothing (never a smaller figure), and a stray "&" is not part of the label', async () => {
+    for (const [currency, text] of [['GBP', 'spent £2,000x on rent'], ['GBP', 'spent £12.505 on lunch'], ['NGN', 'spent ₦1 500k on rent'],
+      ['NGN', 'spent 1500 500 naira on rent']] as [CurrencyCode, string][]) {
+      const w = await world(currency);
+      const before = w.store.require(w.userId).txns.length;
+      await w.say(text);
+      expect(w.store.require(w.userId).txns, text).toHaveLength(before);
+    }
+    const cars = await world('NGN');
+    await cars.say('spent ₦1.5m&₦2m on cars');
+    expect(cars.store.require(cars.userId).txns.at(-1)).toMatchObject({ amount: -150_000_000 });
+    expect(parseRules('spent £20&£10 on lunch', { today: '2026-11-09' }).intent).toMatchObject({ amount: 2_000, label: 'lunch' });
+    expect(parseRules('£12&change', { today: '2026-11-09' }).intent).toMatchObject({ amount: 1_200, label: 'change' });
+    expect(parseRules('spent £12 on m&s', { today: '2026-11-09' }).intent).toMatchObject({ amount: 1_200, label: 'm&s' });
+  });
+
+  it('the rules parser\'s own bare-number patterns read the whole number or nothing', () => {
+    expect(parseGoalPhrase('I need 12,500 for a car', '2026-11-09').target).toBeUndefined(); // never £12
+    expect(parseGoalPhrase('want 12.505 for a car', '2026-11-09').target).toBeUndefined();
+    expect(parseGoalPhrase('I need 15 000 for school', '2026-11-09').target).toBeUndefined(); // never 15 of a spaced 15,000
+    expect(parseGoalPhrase('I want to save 400 for a bike', '2026-11-09').target).toBe(40_000);
+    expect(parseBareAmount('2,50')).toBeNull(); // never 250 for what may be 2.50
+    expect(parseBareAmount('1,2,3')).toBeNull();
+    expect(parseBareAmount('1,500,000')).toBe(150_000_000);
+    expect(parseBareAmount('12.5')).toBe(1_250);
+    expect(amountOf('spent 12,500 on rent')).toBeNull();
+    expect(amountOf('spent 15 000 on rent')).toBeNull();
+    expect(amountOf('spent 12.505 on rent')).toBeNull();
+    expect(amountOf('spent 40 on rent')).toBe(4_000);
+  });
+});
+
+// ===========================================================================
 describe('10. naira shows whole naira with thousands commas, never kobo, never £', () => {
   it('formatExact and formatMoney', () => {
     expect(NGN(() => formatExact(150_000_000))).toBe('₦1,500,000');

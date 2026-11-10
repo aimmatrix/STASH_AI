@@ -55,13 +55,16 @@ export function isOpenQuestion(raw: string): boolean {
 
 const BARE_FOLLOW = '(?=\\s+(?:on|for|at|in|into|to|towards?|cash|card|today|earlier|yesterday|this|last|and|just|so)\\b|$)';
 const NOT_AMOUNT_AFTER = '(?!\\s*(?:st|nd|rd|th|am|pm|%|days?|weeks?|months?|years?|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))';
+// A bare number read by the patterns below must be the WHOLE number written: never the '12' of '12,500', '12.505' or (a naira user's
+// spaced thousands) '15 000'. FAIL-SAFE (a user's sentence): when more of the number follows, read nothing (the caller asks).
+const NOT_CUT = '(?![.,]\\d|\\s\\d{3}(?!\\d))';
 
 /** First money amount in text: '£12', '4.50', '12 quid', or a bare number after 'spent/paid/...'. */
 export function amountOf(raw: string): Pence | null {
   const direct = parseMoney(raw);
   if (direct !== null) return direct;
   const t = normaliseText(raw);
-  const m = t.match(new RegExp(`\\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\\s+(?:up\\s+)?(?:about |around |roughly |only |just )?(\\d{1,9}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
+  const m = t.match(new RegExp(`\\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\\s+(?:up\\s+)?(?:about |around |roughly |only |just )?(\\d{1,9}(?:\\.\\d{1,2})?)\\b${NOT_CUT}${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
   if (!m) return null;
   const p = Math.round(Number(m[1]) * 100);
   return p > 0 ? p : null;
@@ -73,7 +76,8 @@ export function parseBareAmount(raw: string): Pence | null {
   const body = t.replace(/\s+(?:a|per)\s+week$/, '');
   const found = moneyMentions(body)[0];
   if (found && found.index === 0 && found.end === body.length) return found.pence;
-  if (!/^\d[\d,]*(?:\.\d{1,2})?$/.test(body)) return null;
+  // Commas only as thousands ('1,500,000'): '2,50' or '1,2,3' is unclear, so nothing (FAIL-SAFE: never 250 for what may be 2.50).
+  if (!/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(body)) return null;
   const m = body.match(/^(\d[\d,]*)(?:\.(\d{1,2}))?/);
   if (!m) return null;
   const p = Number(m[1].replace(/,/g, '')) * 100 + (m[2] ? Number(m[2].padEnd(2, '0')) : 0);
@@ -91,7 +95,9 @@ const LABEL_STOP = new Set([
 ]);
 
 function labelFrom(t: string): string | undefined {
-  const words = t.replace(AMOUNT_TOKEN, ' ').replace(/[£₦]/g, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+  // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch',
+  // '£12&change') is not part of the label.
+  const words = t.replace(AMOUNT_TOKEN, ' ').replace(/[£₦]/g, ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
   if (words.length === 0) return undefined;
   const label = words.join(' ').slice(0, 30).trim();
   return label.length > 0 ? label : undefined;
@@ -207,7 +213,7 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   const out: { name?: string; target?: Pence; targetDate?: IsoDay } = {};
   let target = parseMoney(t);
   if (target === null) {
-    const m = t.match(new RegExp(`\\b(?:save|saving|aside|goal(?: of)?|target(?: of)?|need|want)\\s+(?:up\\s+)?(?:about |around |roughly )?(\\d{2,9}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}`));
+    const m = t.match(new RegExp(`\\b(?:save|saving|aside|goal(?: of)?|target(?: of)?|need|want)\\s+(?:up\\s+)?(?:about |around |roughly )?(\\d{2,9}(?:\\.\\d{1,2})?)\\b${NOT_CUT}${NOT_AMOUNT_AFTER}`));
     if (m) target = Math.round(Number(m[1]) * 100);
   }
   // "£50 a week for a wedding" is how fast, not how much: leave the target to be asked.

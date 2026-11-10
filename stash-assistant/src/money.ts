@@ -145,21 +145,29 @@ const SP_FOLLOW = `(?=${SP}*$|[.,;:!?)]|${SP}+(?:on|for|at|in|to|and|from|per|ea
 const NUM_SP = `(?:\\d{1,3}(?:,\\d{3})+|\\d{1,3}(?:${SP}\\d{3})+(?![\\d])${SP_FOLLOW}|\\d+)`;
 const WORD = 'quid|pounds?|gbp|naira|ngn';
 // k, mn and million may follow a space ('£2 k', '₦1.5 million'); a single m only counts when it is attached to the number ('£1.5m')
-// and is not followed by a letter or '&': '£12 M&S', '£5 m and s' and '£4.50 M&S meal deal' are not millions.
-const MULT = (s: string) => `(?:(?<m${s}>m|\\s?(?:k|mn|million)))?`;
-const END = '(?![a-z0-9_&])';
+// and is not followed by a letter, a digit or an '&' that does not start another amount: '£12 M&S', '£1M&S', '£5 m and s' and
+// '£4.50 M&S meal deal' are not millions, but '₦1.5m&₦2m' is still ₦1.5m (the '&' there starts a second amount). The '&' rule lives on
+// the single m ONLY: every other amount may be followed by '&' ('£2,000&£500', '£12&change' are £2,000 and £12).
+const M_ALONE = 'm(?![a-z0-9_]|&(?!\\s*[£₦\\d]))';
+const MULT = (s: string) => `(?:(?<m${s}>${M_ALONE}|\\s?(?:k|mn|million)))?`;
+const END = '(?![a-z0-9_])';
+// WHOLE closes the number (after any decimal part): no digit and no ',' or '.' followed by a digit may come next. So when something later
+// in a pattern fails (a letter straight after the amount), the regex can NEVER back off to a shorter reading of the same number:
+// '£2,000x' is nothing (never £2), '£12.505' is nothing (never £12 or £12.50), '₦1,50' is nothing (never ₦1).
+// FAIL-SAFE (a user's sentence): an amount we cannot read whole reads as nothing, never as a smaller (or bigger) figure.
+const WHOLE = '(?![\\d]|[.,]\\d)';
 /** The amount pattern with named groups (scanning). */
 const MONEY_NAMED = [
   // 1. a pound sign first: '£12', '£1.5m', 'gbp20k'
-  `(?<pre>£|(?<![a-z])gbp)\\s?(?<n1>${NUM})(?:\\.(?<f1>\\d{1,2}))?${MULT('1')}${END}`,
+  `(?<pre>£|(?<![a-z])gbp)\\s?(?<n1>${NUM})(?:\\.(?<f1>\\d{1,2}))?${WHOLE}${MULT('1')}${END}`,
   // 1b. a naira sign first: '₦1.5m', 'NGN 500,000', '₦ 500 000'
-  `(?<pre2>₦|(?<![a-z])ngn)\\s?(?<n1b>${NUM_SP})(?:\\.(?<f1b>\\d{1,2}))?${MULT('1b')}${END}`,
+  `(?<pre2>₦|(?<![a-z])ngn)\\s?(?<n1b>${NUM_SP})(?:\\.(?<f1b>\\d{1,2}))?${WHOLE}${MULT('1b')}${END}`,
   // 2. a space-grouped number straight before a naira word: '500 000 naira'
-  `(?<![\\d.,£₦])(?<n2n>\\d{1,3}(?:${SP}\\d{3})+(?![\\d]))(?:\\.(?<f2n>\\d{1,2}))?\\s*(?<w2n>naira|ngn)${END}`,
+  `(?<![\\d.,£₦])(?<n2n>\\d{1,3}(?:${SP}\\d{3})+(?![\\d]))(?:\\.(?<f2n>\\d{1,2}))?${WHOLE}\\s*(?<w2n>naira|ngn)${END}`,
   // 3. a word or k/m after it: '12 quid', '500000 NGN', '5k', '1.5m naira'
-  `(?<![\\d.,£₦])(?<n2>${NUM})(?:\\.(?<f2>\\d{1,2}))?(?:(?<m2>m|\\s*(?:k|mn|million))(?:\\s*(?<w2>${WORD}))?|\\s*(?<w3>${WORD}))${END}`,
+  `(?<![\\d.,£₦])(?<n2>${NUM})(?:\\.(?<f2>\\d{1,2}))?${WHOLE}(?:(?<m2>${M_ALONE}|\\s*(?:k|mn|million))(?:\\s*(?<w2>${WORD}))?|\\s*(?<w3>${WORD}))${END}`,
   // 4. a bare decimal with two places: '4.50', '1,200.50'
-  `(?<![\\d.,])(?<n3>${NUM})\\.(?<f3>\\d{2})(?![\\d])\\b`,
+  `(?<![\\d.,])(?<n3>${NUM})\\.(?<f3>\\d{2})${WHOLE}\\b`,
 ].join('|');
 /** The same pattern with no capturing groups, to embed in a larger expression without shifting its own group numbers. */
 export const MONEY_SOURCE = MONEY_NAMED.replace(/\(\?<(?![=!])[a-z0-9]+>/g, '(?:');
@@ -171,6 +179,9 @@ const CURRENCY_OF: Record<string, CurrencyCode> = {
   '£': 'GBP', gbp: 'GBP', quid: 'GBP', pound: 'GBP', pounds: 'GBP', '₦': 'NGN', ngn: 'NGN', naira: 'NGN',
 };
 const MULTIPLIER: Record<string, number> = { k: 1000, m: 1_000_000, mn: 1_000_000, million: 1_000_000 };
+const LEFTOVER = new RegExp(`^${SP}\\d{3}(?!\\d)`);
+const LEFTOVER_RUN = new RegExp(`^(?:${SP}*[\\d.,]*\\d)+[\\p{L}\\p{N}_]*`, 'u');
+const LEADING_DIGITS = new RegExp(`\\d${SP}+$`);
 
 /** Every amount in a text, left to right. */
 export function moneyMentions(text: string): MoneyMention[] {
@@ -188,8 +199,19 @@ export function moneyMentions(text: string): MoneyMention[] {
     // 'm' / 'million' alone is not money ('2m', '5 m'): it needs a sign or a currency word.
     if (MULTIPLIER[mult] === 1_000_000 && !sign) continue;
     const currency = sign ? CURRENCY_OF[sign] : undefined;
-    // FAIL-SAFE (naira only): digits left over after a space ('₦1500 000', '₦200 100 times') are ambiguous: not an amount.
-    if (currency === 'NGN' && new RegExp(`^${SP}\\d{3}(?!\\d)`).test(text.slice(m.index + m[0].length))) continue;
+    if (currency === 'NGN') {
+      // FAIL-SAFE (naira only): digits left over after a space ('₦1500 000', '₦200 100 times') are ambiguous: not an amount. The scan
+      // then skips the whole run of leftover digits (and anything attached to them), so the END of an unclear number ('₦1 500k' ->
+      // '500k', '₦1500 500 naira' -> '500 naira') is never read as an amount of its own: that would be a smaller figure than written.
+      const after = text.slice(m.index + m[0].length);
+      if (LEFTOVER.test(after)) {
+        re.lastIndex = m.index + m[0].length + (LEFTOVER_RUN.exec(after)?.[0].length ?? 0);
+        continue;
+      }
+      // FAIL-SAFE (naira only): a naira-word amount straight after other digits and a space ('1 5000 naira', '1500 500 naira') may be
+      // the end of a longer spaced number: unclear, so not an amount (never a smaller figure than written).
+      if (!pre && LEADING_DIGITS.test(text.slice(0, m.index))) continue;
+    }
     let p = Number(whole) * 100 + (frac ? Number(frac.padEnd(2, '0')) : 0);
     if (mult) p *= MULTIPLIER[mult];
     if (!Number.isFinite(p) || p <= 0 || !Number.isSafeInteger(p)) continue;
