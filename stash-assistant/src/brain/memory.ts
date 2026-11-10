@@ -185,11 +185,17 @@ const SOMEONE_ELSE_RE = /\b(?:he|she|they)(?:'s|'re|\s+(?:is|are))?\s+(?:going|h
 const GREETING_RE = /\b(?:happy|merry) (?:birthday|b-?day|wedding|anniversary|christmas|xmas)\b|\b(?:congrats|congratulations)\b/;
 const FOOD_AT_HOME_RE = /\b(?:having|eating|eat|get|got|getting)\b[^.]{0,30}\bfor (?:dinner|lunch|brunch)\b/;
 /**
+ * What someone else is doing about a plan ("not going", "off sick", "heading home", "staying in", "skipping it"). "off now" is left out:
+ * it is the plan being off ("drinks friday? they're off now"), so it stays the person's own call-off.
+ */
+const OTHER_DOING = '(?:not\\s+|n\'?t\\s+)?(?:going|having|off(?!\\s+now\\b)|heading|planning|staying|skipping|bailing)\\b';
+/**
  * A plan named as someone else's: "Jo's going out saturday", "Sarah is having a party on friday", "Tom and Ana are going out friday" (a capitalised
  * name, or "X and Y", then 's / is / are going / having). "Jo and I are going out" and "drinks with Jo" are the person's own. Read on the text as
- * typed. A name typed in lower case is not caught (an accepted limit). Said about someone else, it neither saves a plan nor calls one off.
+ * typed. A name typed in lower case is not caught (an accepted limit). Said about someone else, it saves no plan, and it is never itself a call-off
+ * of the person's plan ("Jo's not going", "Jo's skipping drinks"): only the person's own words in the same message can call one off.
  */
-const NAMED_SUBJECT_RE = /\b([A-Z][a-z]+(?:\s+(?:and|&)\s+[A-Z][a-z]+)*)(?:'s|\u2019s|\s+is|\s+are)\s+(?:not\s+|n'?t\s+)?(?:going|having|off|heading|planning)\b/g;
+const NAMED_SUBJECT_RE = new RegExp(`\\b([A-Z][a-z]+(?:\\s+(?:and|&)\\s+[A-Z][a-z]+)*)(?:'s|\u2019s|\\s+is|\\s+are)\\s+${OTHER_DOING}`, 'g');
 /** The person themselves: a phone capitalises the first word, so "Me and Jo are not going" is the person's own call-off. */
 const FIRST_PERSON = new Set(['me', 'my', 'mine', 'myself', 'our', 'ours', 'us', 'we', 'i']);
 /**
@@ -204,16 +210,33 @@ const NOT_A_NAME = new Set([
   'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'tonight', 'tomorrow', 'today',
 ]);
 const isNotAName = (w: string): boolean => NOT_A_NAME.has(w.toLowerCase()) || occasionOf(w.toLowerCase()) !== null;
-/** Is the plan named as someone else's? Every word in the subject must look like a name, and none may be the person themselves. */
-function namedOther(rawText: string): boolean {
-  for (const m of rawText.matchAll(NAMED_SUBJECT_RE)) {
-    const names = m[1].split(/\s+(?:and|&)\s+/);
-    if (names.some((n) => FIRST_PERSON.has(n.toLowerCase()) || isNotAName(n))) continue;
-    return true;
-  }
-  return false;
+/** "she's going", "they're not going", "he is off sick", "they're staying in": someone else, on the normalised text. */
+const OTHER_PRONOUN_RE = new RegExp(`\\b(?:he|she|they)(?:'s|'re|\\s+(?:is|are)|\\s+(?:isn'?t|aren'?t))\\s+${OTHER_DOING}`, 'g');
+/**
+ * The person's own words: the text (normalised) with every subject that is someone else blanked out ("Jo's not going", "she's off",
+ * a named subject only when every word in it looks like a name and none is the person). `other` says whether any was found.
+ * "Jo's not going so I'm not going out friday either" leaves "so i'm not going out friday either" (the person's own call-off);
+ * "Jo's not going out friday" leaves "out friday" (nothing of the person's).
+ */
+function ownWords(rawText: string): { own: string; other: boolean } {
+  let other = false;
+  const named = rawText.replace(NAMED_SUBJECT_RE, (whole: string, subject: string) => {
+    const names = subject.split(/\s+(?:and|&)\s+/);
+    if (names.some((n) => FIRST_PERSON.has(n.toLowerCase()) || isNotAName(n))) return whole;
+    other = true;
+    return ' ';
+  });
+  const own = normaliseText(named).replace(OTHER_PRONOUN_RE, () => {
+    other = true;
+    return ' ';
+  });
+  return { own, other };
 }
-const OTHER_PRONOUN_RE = /\b(?:he|she|they)(?:'s|'re|\s+(?:is|are)|\s+(?:isn'?t|aren'?t))\s+(?:not\s+)?(?:going|having|off|heading|planning)\b/;
+/**
+ * The person's own "me too", said short after someone else's: "so neither am I", "me neither", "and I'm not either". Read only
+ * when someone else was named in the same message (on its own, "me neither" names no plan).
+ */
+const OWN_TOO_RE = /\b(?:me neither|(?:neither|nor) (?:am|will|can|are) (?:i|we)|(?:i'?m|i am|we'?re|we are) not (?:going )?either|(?:i|we) (?:won'?t|can'?t|am not|aren'?t) (?:go(?:ing)? )?either)\b/;
 const BOOKED_OUT_RE = /\b(?:table|reservation|restaurant|book(?:ed|ing)?)\b/;
 
 /** Is this clause the person GOING to the occasion (true), or past, negated, at home or doing it themselves (false)? */
@@ -310,14 +333,17 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
   const question = /\?\s*$/.test(clause.trim()) || (clause === String(raw) && /\?\s*$/.test(String(raw).trim()))
     || /^(?:are|is|do|does|can|could|should|would|will|what|when|where|how|why)\b/.test(ct);
 
-  // Someone else's plan ("Jo's going out saturday"): not the person's, so it neither saves nor takes one off.
-  const rawScope = clauseDay ? clause : String(raw);
-  if (occasion && (namedOther(rawScope) || OTHER_PRONOUN_RE.test(normaliseText(rawScope)))) return result;
-
   // Called off: 'not going out friday anymore', 'party's cancelled', 'no drinks for me this weekend' (that one plan only).
-  const noForMe = occasion && !CANCEL_RE.test(t) ? t.match(NO_FOR_ME_RE) : null;
+  // FAIL-SAFE (a call-off): read on the person's OWN words, with anyone else's "not going" / "off sick" / "skipping it" blanked out.
+  // When their own words say it is off ("Jo's not going so I'm not going out friday either", "Jo's off sick so drinks are cancelled
+  // friday", "Sam's not having the party saturday, it's cancelled"), it is cancelled; when only someone else is out ("Jo's not going
+  // out friday"), the person's plan stays (at worst one evening text they can call off).
+  const whole = ownWords(String(raw));
+  const own = whole.own.slice(0, 400);
+  const ownCancel = CANCEL_RE.test(own) || (whole.other && OWN_TOO_RE.test(own));
+  const noForMe = occasion && !ownCancel ? own.match(NO_FOR_ME_RE) : null;
   const sameOccasion = (label: string, named: string | null) => named !== null && (label === named || (label === 'Night out' && named === 'Drinks'));
-  if (occasion && (CANCEL_RE.test(t) || (noForMe && sameOccasion(occasion, occasionOf(noForMe[1]))))) {
+  if (occasion && (ownCancel || (noForMe && sameOccasion(occasion, occasionOf(noForMe[1]))))) {
     for (const m of memories) {
       if (m.kind !== 'event' || m.status !== 'active') continue;
       if (noForMe && !sameOccasion(m.label, occasion)) continue;
@@ -329,6 +355,10 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
     }
     return result;
   }
+
+  // Someone else's plan ("Jo's going out saturday", "Jo's not going out friday"): not the person's, so nothing is saved.
+  const rawScope = clauseDay ? clause : String(raw);
+  if (occasion && ownWords(rawScope).other) return result;
 
   // With a flow open the text is that flow's answer: a call-off above still applies, nothing new is saved.
   if (o.cancelOnly) return result;

@@ -290,6 +290,58 @@ describe('"no X for me" takes off only the plan it names', () => {
   });
 });
 
+// FAIL-SAFE (a call-off): when the person's own words say it is off for them, it is cancelled, even in a message that also says
+// someone else is not going; when only someone else is not going (or staying in, or skipping it), the person's plan stays.
+describe("a call-off in the person's own words counts even when someone else is named in the same message", () => {
+  it.each([
+    ['going out with Jo friday', "Jo's not going so I'm not going out friday either", '2026-11-12'],
+    ['going out friday', "Jo's not going out friday so I'm staying in", '2026-11-12'],
+    ['drinks on friday', "Jo's off sick so drinks are cancelled friday", '2026-11-12'],
+    ['dinner with Jo on friday', "Jo's heading home so dinner friday is cancelled", '2026-11-12'],
+    ["Sam's party on saturday", "Sam's not having the party saturday anymore, it's cancelled", '2026-11-13'],
+    ['going out friday', "she's not going so I'm not going out friday either", '2026-11-12'],
+    ['drinks on friday', "they're off sick so drinks are cancelled friday", '2026-11-12'],
+    // the person's own "me too", said short
+    ['going out friday', "Jo's not going out friday so neither am I", '2026-11-12'],
+    ['drinks on friday', "she's off sick friday, so no drinks for me", '2026-11-12'],
+    ['going out friday', "Jo's not going out friday and I'm not either", '2026-11-12'],
+    // "they" can be the plan itself: "they're off now" is the person calling it off
+    ['drinks on friday', "drinks friday? they're off now", '2026-11-12'],
+  ])('"%s" then "%s": the plan is cancelled and no evening text goes', async (plan, off, eveDay) => {
+    const { deps, say, state } = await setup();
+    await say(plan);
+    expect(state.memories?.filter((m) => m.kind === 'event')).toMatchObject([{ status: 'active' }]);
+    await say(off);
+    expect(state.memories?.filter((m) => m.kind === 'event')).toMatchObject([{ status: 'cancelled' }]);
+    const eve = (await advanceTo(deps, londonAt(eveDay, '18:30'), { everyday: false })).filter((m) => m.kind === 'event_eve');
+    expect(eve).toEqual([]);
+  });
+
+  it.each([
+    ['going out friday', "Jo's not going out friday", '2026-11-12'],
+    ['going out friday', "she's not going out friday", '2026-11-12'],
+    ['going out friday', "Jo's staying in friday", '2026-11-12'],
+    ['drinks on friday', "Jo's skipping drinks friday", '2026-11-12'],
+    ['going out friday', "they're staying in on friday", '2026-11-12'],
+    ['drinks on friday', "Jo's bailing on drinks friday", '2026-11-12'],
+    ['party on saturday', "she's skipping the party saturday", '2026-11-13'],
+  ])('"%s" then "%s" (only someone else is out): the plan and its evening text stay', async (plan, other, eveDay) => {
+    const { deps, say, state } = await setup();
+    await say(plan);
+    const out = await say(other);
+    expect(out.map((m) => m.text).join(' ')).not.toContain('taken it off');
+    expect(state.memories?.filter((m) => m.kind === 'event')).toMatchObject([{ status: 'active' }]);
+    const eve = (await advanceTo(deps, londonAt(eveDay, '18:30'), { everyday: false })).filter((m) => m.kind === 'event_eve');
+    expect(eve).toHaveLength(1);
+  });
+
+  it("someone else's plan alone still saves nothing, even with a call-off word about them", () => {
+    for (const text of ["Jo's going out saturday", "Jo's not going so she's cancelled drinks friday", "they're staying in friday"]) {
+      expect(events(text), text).toEqual([]);
+    }
+  });
+});
+
 describe('an answer to a question a flow just asked is never a plan', () => {
   it('answering "What\'s it for?" with "party on saturday" names the goal and saves no Saturday plan', async () => {
     const { deps, say, state } = await setup();
