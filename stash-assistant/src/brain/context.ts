@@ -99,7 +99,7 @@ export function allowedNumbers(snap: Snapshot, goals: Goal[], extra: string[] = 
 /**
  * What each figure the engine gave IS, as words the number guard can check a reply against ('£14 over', not just '£14'):
  * the week's room is left or over, today's amounts are left, what was spent is spent, what comes in or goes to a goal is
- * saved. A figure that is more than one thing (the same pence in two roles) simply has both. Extras the router tags
+ * saved ('amount' when it is neither). A figure that is more than one thing (the same pence in two roles) simply has both. Extras the router tags
  * itself ('£170 left', '£60 fits') are kept as given. Task 4.3.
  */
 export function figureMeanings(snap: Snapshot, goals: Goal[], extra: string[] = []): string[] {
@@ -109,11 +109,16 @@ export function figureMeanings(snap: Snapshot, goals: Goal[], extra: string[] = 
     out.add(`${formatExact(Math.abs(Math.round(p)))} ${word}`);
   };
   const { plan, day, analysis } = snap;
-  say(plan.budget, 'left'); say(plan.available, 'left');
+  // The week's amount and today's amount are "left" only while nothing has been spent against them. Once something has, they are just
+  // the amount ("£32 a day"): neither left nor over, so "£32 left" is refused (what is left is remainingWeek, said below).
+  const spentWeek = day.spentBeforeToday + day.spentToday;
+  const untouchedWeek = spentWeek === 0;
+  say(plan.budget, untouchedWeek ? 'left' : 'amount'); say(plan.available, untouchedWeek ? 'left' : 'amount');
   say(day.remainingWeek, day.remainingWeek >= 0 ? 'left' : 'over');
-  say(day.allowanceToday, 'left');
-  say(floorToPound(Math.floor(Math.max(0, day.remainingWeek) / Math.max(1, day.daysLeftIncludingToday))), 'left');
-  say(tomorrowDaily(plan, day)?.amount, 'left');
+  say(day.allowanceToday, day.spentToday === 0 ? 'left' : 'amount');
+  // A per-day figure is an amount a day, not what is left.
+  say(floorToPound(Math.floor(Math.max(0, day.remainingWeek) / Math.max(1, day.daysLeftIncludingToday))), 'amount');
+  say(tomorrowDaily(plan, day)?.amount, 'amount');
   say(day.spentToday, 'spent'); say(day.spentBeforeToday, 'spent'); say(day.spentBeforeToday + day.spentToday, 'spent');
   if (day.spentToday > day.allowanceToday) say(day.spentToday - day.allowanceToday, 'over');
   say(snap.usualWeek, 'spent');

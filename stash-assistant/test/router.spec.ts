@@ -149,7 +149,7 @@ describe('answering questions', () => {
     expect(kinds(first)).toEqual(['question']);
     expect(first[0].text).toContain("I'll ask that another way");
     expect(first[0].text).toContain('1 Part of my income');
-    expect(state.flow).toEqual({ type: 'free_text_answer', questionId: 'q_p2p_in_j_smith', attempts: 1 });
+    expect(state.flow).toEqual({ type: 'free_text_answer', questionId: 'q_p2p_in_j_smith', attempts: 1, at: '2026-11-09T09:00:00.000Z' }); // task 4.1 rework: every flow is stamped with when it asked
     const second = await say('blah again');
     expect(second[0].text).toContain("I'll leave that out for now");
     expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('skipped');

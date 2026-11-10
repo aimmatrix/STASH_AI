@@ -11,7 +11,8 @@
 // transaction list did not change.
 import { describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/store/store';
-import { createClock } from '../src/clock';
+import { createClock, londonAt } from '../src/clock';
+import { advanceTo } from '../src/scheduler/scheduler';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
 import { signUp } from './support/signUp';
@@ -22,6 +23,8 @@ import { createDemoBank } from '../src/bank';
 import { FakeLlm } from '../src/brain/llm';
 import { PERSONAS } from '../src/fixtures/personas';
 import { detectTopic, parseRules } from '../src/brain/rules';
+import { buildChatContext, refresh } from '../src/brain/context';
+import { splitMeaning } from '../src/brain/guard';
 import { moneyMentions, parseMoney } from '../src/money';
 import * as copy from '../src/copy/messages';
 import type { CurrencyCode, Deps, OutboundMessage } from '../src/types';
@@ -96,6 +99,8 @@ const SHOULD_LOG: LogRow[] = [
   ['£30 dinner out', 3000, 'dinner out'],
   ['spent £1,200 on a laptop', 120_000, 'laptop'],
   ['bought lunch for £7.50', 750, 'lunch'],
+  ['caught the 7.45 train, cost me £12', 1200, 'caught train'],
+  ['paid £8 for parking till 6.30', 800, 'parking till'],
   // a naira user: ₦ amounts, a bare number after "spent", and the word "naira"
   ['spent ₦2,500 on lunch', 250_000, 'lunch', 'NGN'],
   ['₦1,500 on transport', 150_000, 'transport', 'NGN'],
@@ -136,6 +141,12 @@ const SHOULD_NOT_LOG: NoLogRow[] = [
   ['might buy a £50 jacket', 'plan', '£50'],
   ["I'll pay £30 tomorrow", 'plan', '£30'],
   ['I want to buy a £50 jacket', 'plan', '£50'],
+  ['might go for a £20 meal', 'plan', '£20'],
+  ['might go to the cinema, £12', 'plan', '£12'],
+  ['thinking of getting a £40 haircut', 'plan', '£40'],
+  ['planning to treat myself to a £30 dinner', 'plan', '£30'],
+  ["maybe I'll grab a £5 coffee", 'plan', '£5'],
+  ["I'd like to try the £25 tasting menu", 'plan', '£25'],
   // not today
   ['holiday in june cost me 900', 'other_day', '£900'],
   ['it cost me £20 in march', 'other_day', '£20'],
@@ -621,5 +632,157 @@ describe('the shortfall question: bills and goals come to more than the money St
     expect(store.require(userId).flow).toMatchObject({ type: 'shortfall' });
     expect((await say('2'))[0].text).toBe(copy.shortfallNo());
     expect(store.require(userId).flow).toBeUndefined();
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// Rework round 1
+// ---------------------------------------------------------------------------
+
+describe('the amount is the one with a sign, never a time next to it', () => {
+  it('"caught the 7.45 train, cost me £12" is £12; "paid £8 for parking till 6.30" is £8', () => {
+    expect(parseRules('caught the 7.45 train, cost me £12', { today: '2026-11-09' }).intent).toMatchObject({ type: 'log_spend', amount: 1200 });
+    expect(parseRules('paid £8 for parking till 6.30', { today: '2026-11-09' }).intent).toMatchObject({ type: 'log_spend', amount: 800 });
+    expect(parseRules('my train was at 7.45 and it cost 12 quid', { today: '2026-11-09' }).intent).toMatchObject({ type: 'log_spend', amount: 1200 });
+  });
+  it('a time with no amount next to it is never an amount: "bought 2 tickets for the 7.30 showing" logs nothing', async () => {
+    expect(moneyMentions('bought 2 tickets for the 7.30 showing')).toHaveLength(0);
+    const w = await world();
+    const before = w.state.txns.length;
+    const out = await w.say('bought 2 tickets for the 7.30 showing');
+    expect(out[0].text).toMatch(REPLY.not_sure);
+    expect(w.store.require(w.userId).txns).toHaveLength(before);
+  });
+  it('a signed amount still wins when it comes first, and a price is still a price', () => {
+    expect(parseRules('£12 for the 7.45 train', { today: '2026-11-09' }).intent).toMatchObject({ type: 'log_spend', amount: 1200 });
+    expect(parseMoney('got it at 12.99')).toBe(1299);
+  });
+});
+
+describe('a plan is a plan whatever the verb (might, maybe, thinking of, planning to + any verb)', () => {
+  it.each([
+    'might go for a £20 meal', 'might go to the cinema, £12', 'maybe go out for a £15 pizza', 'thinking of heading to a £30 concert',
+    'planning to go to a £25 gig', 'may take a £10 cab', 'I could do a £14 lunch', 'fancy a £6 pastry',
+  ])('%s is not logged', (text) => {
+    const r = parseRules(text, { today: '2026-11-09' });
+    expect(r.notSpend?.kind).toBe('plan');
+    expect(r.intent.type).toBe('unknown');
+  });
+});
+
+describe('the answer to a newer question wins over an older flow (one open question at a time, the newest wins)', () => {
+  const NO_FEED = { everyday: false } as const;
+  const day = '2026-11-09';
+  /** Sam, Netflix queued (the others answered), daily texts on, nothing else waiting. */
+  async function samWithNetflixQueued() {
+    const w = await world();
+    for (const q of w.state.questions) q.status = q.kind === 'amount_changed' ? 'queued' : 'answered';
+    w.state.flags.onboardingQuestionsAsked = 3;
+    await w.say('daily on');
+    return w;
+  }
+  const netflix = (w: Awaited<ReturnType<typeof world>>) => w.store.require(w.userId).questions.find((q) => q.kind === 'amount_changed')!;
+
+  it('shortfall user, daily texts on: "2" at 20:35 answers the Netflix question the 20:30 message asked, not the shortfall question', async () => {
+    const real = PERSONAS.sam.history.bind(PERSONAS.sam);
+    const spy = vi.spyOn(PERSONAS.sam, 'history').mockImplementation((end) => real(end).filter((t) => t.amount < 0));
+    try {
+      const store = createStore();
+      const clock = createClock(START);
+      const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
+      const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
+      const st = () => store.require(userId);
+      expect(st().flow).toMatchObject({ type: 'shortfall' });
+      for (const q of st().questions) q.status = q.kind === 'amount_changed' ? 'queued' : 'answered';
+      const say = (text: string) => handleInbound(deps, { userId, text, channel: 'simulator' });
+      st().profile.dailyReminders = true; // daily texts are on, and the shortfall question is still open
+      await advanceTo(deps, londonAt(day, '20:31'), NO_FEED);
+      const withQuestion = st().outbox.filter((m) => m.at.startsWith(`${day}T20:30`) && m.text.includes('Quick one'));
+      expect(withQuestion.length, 'the 20:30 text asked the Netflix question').toBe(1);
+      expect(st().questions.find((q) => q.kind === 'amount_changed')?.status).toBe('asked');
+      clock.set(londonAt(day, '20:35').toISOString());
+      const out = await say('2');
+      expect(out.map((m) => m.text).join('\n')).not.toContain("That's tough");
+      expect(st().questions.find((q) => q.kind === 'amount_changed')?.status).toBe('answered');
+      expect(st().flow).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('A1: a "did you mean" menu from 17:00 cannot take "1" at 20:35; the newest question (Netflix) does, and nothing is logged', async () => {
+    const w = await samWithNetflixQueued();
+    await advanceTo(w.deps, londonAt(day, '17:00'), NO_FEED);
+    expect((await w.say('£12'))[0].text).toContain('Did you mean');
+    const txns = w.store.require(w.userId).txns.length;
+    await advanceTo(w.deps, londonAt(day, '20:31'), NO_FEED);
+    expect(netflix(w).status).toBe('asked');
+    w.clock.set(londonAt(day, '20:35').toISOString());
+    const out = await w.say('1');
+    expect(out[0].kind).toBe('answer_ack');
+    expect(netflix(w).status).toBe('answered');
+    expect(w.store.require(w.userId).txns).toHaveLength(txns);
+    expect(w.store.require(w.userId).flow).toBeUndefined();
+  });
+
+  it.each(['yes', '1'])('A2/A3: a goal confirmation from 17:00 cannot be started by "%s" at 20:35; Netflix is answered, no goal starts', async (reply) => {
+    const w = await samWithNetflixQueued();
+    await advanceTo(w.deps, londonAt(day, '17:00'), NO_FEED);
+    await w.say('save £400 for a holiday by march');
+    expect(w.store.require(w.userId).flow).toMatchObject({ type: 'goal', awaiting: 'confirm' });
+    await advanceTo(w.deps, londonAt(day, '20:31'), NO_FEED);
+    expect(netflix(w).status).toBe('asked');
+    w.clock.set(londonAt(day, '20:35').toISOString());
+    await w.say(reply);
+    expect(w.store.require(w.userId).goals).toHaveLength(0);
+    expect(netflix(w).status).toBe('answered');
+  });
+
+  it('a flow stamps when it asked: a goal question that is answered starts its own clock again', async () => {
+    const w = await world();
+    await w.say('save £400 for a holiday');
+    const first = (w.store.require(w.userId).flow as { at?: string }).at;
+    expect(first).toBeDefined();
+    w.clock.advanceMinutes(10);
+    await w.say('by march');
+    expect((w.store.require(w.userId).flow as { at?: string }).at! > first!).toBe(true);
+    w.clock.advanceMinutes(10);
+    await w.say('yes'); // 10 minutes after the proposal, 20 after the start: still fresh
+    expect(w.store.require(w.userId).goals).toHaveLength(1);
+  });
+});
+
+describe('"can I afford it?": every figure goes to the guard with what it is', () => {
+  it('an over-budget Sam asking about a £60 jacket: the context carries "£60 doesn\'t fit", and the over amount is "over", not "left"', async () => {
+    const llm = new FakeLlm({ reply: 'Yes, you can afford the £60 jacket.' });
+    const w = await world('GBP', { llm });
+    // Spend most of the week so the jacket does not fit.
+    w.state.txns.push({ id: 'big', date: '2026-11-09', amount: -22_000, description: 'BIG SPEND', type: 'card', category: 'Shopping' });
+    await w.say('can I afford a £60 jacket this week?');
+    expect(llm.replyCalls).toHaveLength(1);
+    const ctx = llm.replyCalls[0].ctx;
+    const meanings = ctx.figureMeanings ?? [];
+    const snap = refresh(w.store.require(w.userId), w.clock.now());
+    expect(snap.day.remainingWeek).toBeLessThan(6000);
+    expect(meanings).toContain("£60 doesn't fit");
+    expect(meanings).not.toContain('£60 fits');
+    const over = Math.abs(snap.day.remainingWeek - 6000);
+    expect(meanings.some((m) => m.endsWith(' over') && m.startsWith('£'))).toBe(true);
+    expect(over).toBeGreaterThan(0);
+    // the tag splits into the figure and its meaning the way the guard reads it
+    expect(splitMeaning("£60 doesn't fit")).toEqual({ figure: '£60', meaning: "£60 doesn't fit" });
+    expect(ctx.allowedNumbers).toContain('£60');
+  });
+
+  it('a jacket that fits is tagged "fits", and what is left "left"', async () => {
+    const llm = new FakeLlm({ reply: 'Yes, it fits.' });
+    const w = await world('GBP', { llm });
+    await w.say('can I afford a £60 jacket this week?');
+    const meanings = llm.replyCalls[0].ctx.figureMeanings ?? [];
+    expect(meanings).toContain('£60 fits');
+    expect(meanings.some((m) => m.endsWith(' left'))).toBe(true);
+    const ctx = buildChatContext(w.store.require(w.userId), refresh(w.store.require(w.userId), w.clock.now()));
+    expect(ctx.figureMeanings).not.toContain('£60 fits'); // only a question about it tags it
   });
 });

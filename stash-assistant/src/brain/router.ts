@@ -181,6 +181,19 @@ function openQuestion(state: UserState, now: Date): Question | undefined {
   return latestAsked(state, now, OPEN_QUESTION_MS);
 }
 
+/**
+ * A flow that must not take this reply. FAIL-SAFE (a user's sentence): one open question at a time, the newest wins.
+ *  - a question Stash asked AFTER the flow's own question (the daily "Quick one: ..." that came later) closes the flow, for any reply;
+ *  - for a bare "1" / "yes" / "no" the flow must also be younger than OPEN_QUESTION_MS (its own `at`; with none, Stash's last message).
+ */
+function flowSuperseded(state: UserState, now: Date, bare: boolean): boolean {
+  const flow = state.flow;
+  if (!flow) return false;
+  const at = flow.at ?? lastSent(state)?.at;
+  if (flow.at && state.questions.some((q) => q.status === 'asked' && q.askedAt && q.askedAt > flow.at!)) return true;
+  return bare && !recent(at, now);
+}
+
 function lastSent(state: UserState): OutboundMessage | undefined {
   return state.outbox[state.outbox.length - 1];
 }
@@ -200,9 +213,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const waiting = latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
   const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked: !waiting && !state.flow && askedJustNow(state, c.now) });
   // A menu or question left from earlier cannot take "1", "yes" or "no" now: the old flow is dropped and the reply is just noted.
-  const bare = rr.intent.type === 'confirm' || rr.intent.type === 'decline' || (rr.intent.type === 'answer' && !!rr.intent.optionKey);
   // (A "same payment" question keeps its own lifetime: it ends with the user's day or a newer question, see expireSamePayment.)
-  if (bare && state.flow && state.flow.type !== 'same_payment' && !recent(lastSent(state)?.at, c.now)) state.flow = undefined;
+  const bare = rr.intent.type === 'confirm' || rr.intent.type === 'decline' || (rr.intent.type === 'answer' && !!rr.intent.optionKey);
+  if (state.flow && state.flow.type !== 'same_payment' && flowSuperseded(state, c.now, bare)) state.flow = undefined;
 
   // 1. Paused: only RESUME / START gets through.
   if (state.profile.paused) {
@@ -332,17 +345,13 @@ async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
     options.push(intent);
     if (options.length === 2) break;
   }
-  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0 };
+  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0, at: nowIso(c) };
   await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
 }
 
 // ---------------------------------------------------------------------------
 // Topics: advice, "can I afford", other open questions
 // ---------------------------------------------------------------------------
-
-function figures(...pence: Pence[]): string[] {
-  return pence.flatMap((p) => [formatMoney(p), formatExact(p)]);
-}
 
 async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): Promise<void> {
   if (topic.kind === 'advice') return say(c, 'reply', copy.cantAdvise());
@@ -353,7 +362,17 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
     const days = snap.day.daysLeftIncludingToday;
     const perDay = left > 0 && days > 1 ? floorToPound(Math.floor(left / days)) : 0;
     const template = afford.afford({ amount: topic.amount, label: topic.label, remainingWeek: remaining, daysLeft: days });
-    return llmOrTemplate(c, raw, snap, figures(topic.amount, Math.abs(left), perDay, Math.max(0, remaining)), template);
+    // Each figure goes in with what it IS (task 4.3): the number guard then rejects a reply that says "yes, you can afford the £60 jacket"
+    // when the engine says it does not fit, or calls the amount over "left". Both forms of each figure ('£60' and '£60.00'-style exact).
+    const fit = remaining > 0 && left >= 0;
+    const tagged = (p: Pence, word: string) => [formatMoney(p), formatExact(p)].map((f) => `${f} ${word}`);
+    const extra = [
+      ...tagged(topic.amount, fit ? 'fits' : "doesn't fit"),
+      ...tagged(Math.abs(left), left >= 0 ? 'left' : 'over'),
+      ...tagged(perDay, 'left'),
+      ...tagged(Math.max(0, remaining), 'left'),
+    ];
+    return llmOrTemplate(c, raw, snap, extra, template);
   }
 
   // Any other open question: the LLM may answer from the context, otherwise what we know.
@@ -496,13 +515,13 @@ async function answerPending(
 
   // Asking for the amount for the first time. Once asked, "need an amount" is just "not understood".
   if (r.reason === 'need_amount' && !mode.amountAsked && mode.attempts < 1) {
-    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 0 };
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 0, at: nowIso(c) };
     return say(c, 'question', afford.askWeeklyAmount());
   }
 
   // Not understood: ask once more in simpler words, then let it go.
   if (mode.attempts < 1) {
-    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1 };
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
     return say(c, 'question', mode.amountAsked || r.reason === 'need_amount' ? afford.amountAgain() : copy.askAgainSimpler(q));
   }
   return skipPending(c, q);
@@ -600,7 +619,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
         if (no || optionKey === '3') return confirmGoal(c, snap, 'cancel');
         if (side) return false;
-        if (flow.proposal) await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal));
+        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal)); }
         return true;
       }
       if (side) return false;
@@ -634,6 +653,7 @@ async function startGoal(
   c.state.flow = {
     type: 'goal', awaiting: 'name',
     draft: { name: seed.name, target: seed.target, ...(seed.targetDate ? { targetDate: seed.targetDate } : {}) },
+    at: nowIso(c),
   };
   await advanceGoal(c, snap);
 }
@@ -641,6 +661,7 @@ async function startGoal(
 /** Ask for the next missing piece (name, then amount, then date), or show the plan once there is enough. */
 async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
   const flow = c.state.flow as GoalFlow;
+  flow.at = nowIso(c); // every goal question is a new question: the flow's clock starts again
   const d = flow.draft;
   const known = { name: d.name, target: d.target };
   if (!d.name) { flow.awaiting = 'name'; return say(c, 'reply', copy.goalAsk('name', known)); }
@@ -738,7 +759,7 @@ async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Penc
   } else {
     // More than one goal and none named: ask which, never pick one.
     const options: Intent[] = open.slice(0, 4).map((g) => ({ type: 'goal_add_money', goalName: g.name, amount }));
-    state.flow = { type: 'clarify', originalText: '', options, attempts: 0 };
+    state.flow = { type: 'clarify', originalText: '', options, attempts: 0, at: nowIso(c) };
     return say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
   }
   const updated = addToGoal(goal, amount);

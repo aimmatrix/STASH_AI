@@ -460,7 +460,7 @@ function heldReviewPart(c: Ctx): Part | null {
     kind: 'review', lead: copy.weeklyReview(held.review, undefined, { late: true }), noQueuedQuestion: true,
     fit: (max) => copy.weeklyReview(held.review, max, { late: true }),
     done: () => {
-      if (held.flow) c.state.flow = { type: 'leftover', ...held.flow };
+      if (held.flow) c.state.flow = { type: 'leftover', ...held.flow, at: c.at.toISOString() };
       delete flags.heldReview;
     },
   };
@@ -749,7 +749,7 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
     noQueuedQuestion: !!review.leftoverOffer,
     done: () => {
       settle();
-      if (review.leftoverOffer) state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId };
+      if (review.leftoverOffer) state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, at: c.at.toISOString() };
     },
     unsent: () => {
       settle();

@@ -422,11 +422,16 @@ export interface Persona {
 }
 
 /** Multi-turn conversation state kept per user (brain). */
+/**
+ * Every flow carries `at`: when its latest question was put to the person. A flow older than OPEN_QUESTION_MS cannot take a bare "1" or
+ * "yes", and a flow older than the latest question Stash asked is dropped (the newest question wins). A flow with no `at` (a save from
+ * before it existed) is judged by the time of Stash's last message instead.
+ */
 export type FlowState =
-  | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal }
-  | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number }
-  | { type: 'leftover'; amount: Pence; goalId: string }
-  | { type: 'free_text_answer'; questionId: string; attempts: number }
+  | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
+  | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime }
+  | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
+  | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
   /** "Your bills come to more than I can see coming in. Is there money I'm missing? 1 Yes 2 No" asked once at sign-up when bills and goals come to more than the money Stash can see (PLAN.md 8.2). */

@@ -16,6 +16,8 @@ import type { ChatContext, Deps } from '../src/types';
 function hand(o: Partial<ChatContext> & { allowedNumbers: string[] }): ChatContext {
   return { ...({} as ChatContext), recent: [], ...o };
 }
+/** The same Sam on the same Monday, but nothing spent: £230 left for the week, £32 left today. */
+const plainSam = (llm: FakeLlm | null = null) => overSam(llm, false);
 const reasonOf = (reply: string, ctx: ChatContext) => {
   const r = guardReply(reply, ctx);
   return r.ok ? null : r.reason;
@@ -28,7 +30,7 @@ function accepts(ctx: ChatContext, replies: string[]) {
 }
 
 /** Sam on Monday 9 Nov, after spending £250 on shoes (£20 over this week's amount, £218 over today) and planning a night out on Friday. */
-async function overSam(llm: FakeLlm | null = null) {
+async function overSam(llm: FakeLlm | null = null, spend = true) {
   const store = createStore();
   const clock = createClock('2026-11-09T10:00:00Z');
   const deps: Deps = { store, clock, llm, send: createRecordingSender(store, clock) };
@@ -36,7 +38,7 @@ async function overSam(llm: FakeLlm | null = null) {
   const state = store.require(userId);
   for (const q of state.questions) q.status = 'skipped';
   const say = (text: string) => handleInbound(deps, { userId, text, channel: 'simulator' });
-  await say('spent £250 on shoes');
+  if (spend) await say('spent £250 on shoes');
   await say('going out friday');
   const snap = () => refresh(state, clock.now());
   return { deps, state, say, snap, ctx: (extra: string[] = []) => buildChatContext(state, snap(), extra) };
@@ -163,14 +165,17 @@ describe('hole 5: a figure keeps the meaning the engine gave it', () => {
     const c = ctx();
     expect(c.figureMeanings).toContain('£20 over');
     refuses(c, ['You have £20 left this week.', "You're £20 under this week's amount.", 'That leaves £20 spare.', "You're £20 ahead.", 'You are £218 under today.', 'You have £218 left today.']);
-    accepts(c, ["You're £20 over this week's amount.", 'You are over by £20.', "Today is £218 over, and the week is £20 over.", 'You have £32 left today.', 'You had £230 to spend this week.']);
+    // Rework round 1: after spending, £32 and £230 are the amounts, no longer "left" or "to spend". The first version of this test
+    // ACCEPTED "£32 left today" and "£230 to spend this week" for this over-spent Sam, which is the defect, so they are refusals now.
+    refuses(c, ['You have £32 left today.', 'You still have £230 left this week.', 'You have £230 to spend this week.', 'You had £230 to spend this week.']);
+    accepts(c, ["You're £20 over this week's amount.", 'You are over by £20.', "Today is £218 over, and the week is £20 over.", 'About £32 a day.', 'Your week is £230.']);
   });
 
   it('"saved" against "spent"', async () => {
     const { ctx } = await overSam();
     const c = ctx();
     refuses(c, ['You saved £250 today.', 'You have saved £250 on shoes.', 'You spent £230 so far.', 'That is £230 spent.']);
-    accepts(c, ['You spent £250 on shoes.', 'That is £250 spent today.', 'You have £230 to spend this week.']);
+    accepts(c, ['You spent £250 on shoes.', 'That is £250 spent today.']);
   });
 
   it('"can afford" against "can\'t afford", from the meaning the router gives the figure', async () => {
@@ -266,16 +271,156 @@ describe('hole 8: three sentences at most', () => {
   });
 });
 
+describe('rework 1, fix 1: the engine said it fits or it does not, with or without a figure in the reply', () => {
+  // Contexts built the way the router builds them: the item's price tagged fits / doesn't fit, and what it leaves tagged left / over.
+  it('over-budget Sam asking about £60 (£80 over): "can afford", "fits", "go for it" are refused', async () => {
+    const { ctx } = await overSam();
+    const c = ctx(["£60 doesn't fit", '£80 over']);
+    refuses(c, ['Yes, you can afford the £60 jacket.', 'Go for it, you can afford it.', 'Go ahead, it fits.', 'That is affordable.', 'Go for it!', 'Yes, it fits this week.']);
+    accepts(c, ["No, you can't afford the £60 jacket: it would put you £80 over.", "It doesn't fit this week, you'd be £80 over.", 'I would not go for it.']);
+  });
+
+  it('plain Sam asking about £300 (£70 over): "can afford ... you would still have £70 left" is refused', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx(["£300 doesn't fit", '£70 over']);
+    refuses(c, ["Yes, you can afford the £300 jacket, you'd still have £70 left.", 'Yes, you can afford the £300 jacket.', 'Go for it.']);
+    accepts(c, ["That £300 jacket doesn't fit, it would put you £70 over."]);
+  });
+
+  it('the reverse: when the engine says it fits, "can\'t afford", "won\'t fit" and "don\'t go for it" are refused', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx(['£60 fits', '£170 left']);
+    refuses(c, ["You can't afford it.", "That won't fit this week.", "Don't go for it.", 'You cannot afford the £60 jacket.']);
+    accepts(c, ['Yes, you can afford the £60 jacket, you would still have £170 left.', 'Go for it.']);
+  });
+
+  it('through the router with a model: the three over-budget replies are refused and the plain reply goes out', async () => {
+    // These pass once the router tags the afford figures ("£60 doesn't fit", "£80 over"), which the 4.1 builder owns.
+    const cases: [boolean, string, string][] = [
+      [true, 'can I afford a £60 jacket this week?', 'Yes, you can afford the £60 jacket.'],
+      [true, 'can I afford a £60 jacket this week?', 'Go for it, you can afford it.'],
+      [false, 'can I afford a £300 jacket this week?', "Yes, you can afford the £300 jacket, you'd still have £70 left."],
+    ];
+    for (const [spend, ask, reply] of cases) {
+      const { say, state } = await overSam(new FakeLlm({ reply }), spend);
+      const out = await say(ask);
+      expect(out[0].text, reply).not.toBe(reply);
+      expect(state.guardLog, reply).toHaveLength(1);
+    }
+  });
+});
+
+describe('rework 1, fix 2: after spending, today\'s amount and the week\'s amount are not "left"', () => {
+  it('over-budget Sam: "£32 left today", "£230 left this week" and "£230 to spend" are refused, "£32 a day" is not', async () => {
+    const { ctx } = await overSam();
+    const c = ctx();
+    expect(c.figureMeanings).toContain('£32 amount');
+    expect(c.figureMeanings).not.toContain('£32 left');
+    refuses(c, ['You have £32 left today.', 'You still have £230 left this week.', 'You have £230 to spend this week.']);
+    accepts(c, ['That is about £32 a day.', 'Your amount for the week is £230.']);
+  });
+  it('plain Sam keeps all three', async () => {
+    const { ctx } = await plainSam();
+    accepts(ctx(), ['You have £32 left today.', 'You still have £230 left this week.', 'You have £230 to spend this week.']);
+  });
+  it('part-spent Sam: what is left is the remaining figure, the week\'s amount is only an amount', async () => {
+    const { ctx, say } = await plainSam();
+    await say('spent £50 on shoes');
+    const c = ctx();
+    refuses(c, ['You have £230 left this week.']);
+    accepts(c, ['You have £180 left this week.']);
+  });
+});
+
+describe('rework 1, fix 3: "over this week" is not a way to hide a flip', () => {
+  it('plain Sam (£230 left) is not "over this week", "over this month", "past this week\'s amount" or "in the red"', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx();
+    refuses(c, ["You're £230 over this week.", "You're £230 over this month.", "You're £230 past this week's amount.", "You're £230 in the red.", "You're £230 more than your amount."]);
+    accepts(c, ['You have £230 to spend, about £32 a day over 7 days.']);
+  });
+  it('a naira account too', () => {
+    const ngn = hand({ allowedNumbers: ['₦230'], figureMeanings: ['₦230 left'], profile: { currency: 'NGN' } as ChatContext['profile'] });
+    refuses(ngn, ["You're ₦230 over this week.", "You're ₦230 in the red."]);
+    accepts(ngn, ['You have ₦230 left this week.']);
+  });
+  it('over-budget Sam really is over this week', async () => {
+    const { ctx } = await overSam();
+    accepts(ctx(), ["You're £20 over this week.", "You're £20 over this month's amount."]);
+  });
+});
+
+describe('rework 1, fix 4: an over figure said as left in other words', () => {
+  it('over-budget Sam: "still got £20", "£20 to play with", "£20 up on the week", "still got £218 today" are refused', async () => {
+    const { ctx } = await overSam();
+    const c = ctx();
+    refuses(c, ["You've still got £20 this week.", "You've got £20 to play with this week.", "You're £20 up on the week.", "You've still got £218 today."]);
+    accepts(c, ["You're £20 over.", 'You are over by £20.', "You're £20 past this week's amount.", "You're £20 in the red this week.", 'You are £218 over today.']);
+  });
+});
+
+describe('rework 1, fix 5: a currency that is not the account\'s own', () => {
+  it('dollars, euros and the rest are refused on a pound account, and on a naira one', async () => {
+    const { ctx } = await plainSam();
+    const c = ctx();
+    refuses(c, ['You have $230 left.', 'You have 230 dollars left.', 'You have 230 bucks left.', 'You have USD 230 left.', '€32 a day.', 'You are €20 over.', 'You have 230 euros.', 'About 32 USD a day.']);
+    accepts(c, ['You have £230 left.']);
+    expect(reasonOf('You have $230 left.', c)).toContain('wrong currency');
+    const ngn = hand({ allowedNumbers: ['₦230'], profile: { currency: 'NGN' } as ChatContext['profile'] });
+    refuses(ngn, ['You have $230 left.', 'You have 230 dollars.']);
+  });
+});
+
+describe('rework 1, fix 6: zero, nought, nil; half and double wherever they are', () => {
+  const ctx = hand({ allowedNumbers: ['£230', '£0'], day: { date: '2026-11-09', daysLeftIncludingToday: 5 } as ChatContext['day'] });
+  it('zero, nought and nil are spelled-out numbers', () => {
+    refuses(ctx, ['You have zero left today.', 'You have nought left.', 'You have nil left.']);
+  });
+  it('half, double, twice need no money word beside them', () => {
+    refuses(ctx, ["You've used half already.", "That's half of what you had.", "That's half your week gone.", 'It went up double.', 'That is twice as fast.']);
+    accepts(ctx, ['I text you twice a week.', 'Give it half an hour.', 'Double-check that one.']);
+  });
+});
+
+describe('rework 1, fix 7: tomorrow, tonight, midnight and noon are read', () => {
+  it('"tomorrow" is refused unless the context holds tomorrow, and accepted when it does', () => {
+    const none = hand({ allowedNumbers: [], allowedDates: ['Fri 13 Nov'] });
+    refuses(none, ['Rent is due tomorrow.', 'Rent is due tonight.', "I'll text you at midnight.", "I'll text you at noon.", 'Rent was due yesterday.']);
+    accepts(hand({ allowedNumbers: [], allowedDates: ['Fri 13 Nov', 'tomorrow'] }), ['Rent is due tomorrow.']);
+    accepts(hand({ allowedNumbers: [], allowedDates: ['today'] }), ['Rent is due tonight.', 'Rent is due today.']);
+    const dated = hand({ allowedNumbers: [], day: { date: '2026-11-09', daysLeftIncludingToday: 5 } as ChatContext['day'], allowedDates: ['Tue 10 Nov'] });
+    accepts(dated, ['Rent is due tomorrow.', 'Rent is due today.']);
+    refuses(dated, ['Rent was due yesterday.']);
+  });
+  it('in the real context: tomorrow is refused when nothing falls on it, today is fine', async () => {
+    const { ctx } = await overSam();
+    const c = ctx();
+    refuses(c, ['Rent is due tomorrow.', "I'll text you at midnight."]);
+    accepts(c, ['Today is £218 over.']);
+    expect(c.allowedDates).toContain('today');
+  });
+  it('a time said as a word: midnight is 00:00 and noon 12:00, allowed only when given', () => {
+    accepts(hand({ allowedNumbers: [], allowedDates: ['00:00', '12:00'] }), ["I'll text you at midnight.", "I'll text you at noon."]);
+  });
+});
+
 describe('what the guard must keep accepting: a correct reply in the engine\'s own figures and words', () => {
   it('Sam, a plain week', async () => {
-    const { ctx } = await overSam();
+    const { ctx } = await plainSam();
     accepts(ctx(), [
       'You have £230 to spend this week, about £32 a day.',
-      'You spent £250 today, which is £218 over today.',
-      "You're £20 over this week's amount. A quiet few days will sort it.",
       'Your night out is on Friday, so I will keep that in mind.',
       'You have 7 days left this week.',
       'Hi! You have £32 to spend today. Anything I can help with?',
+    ]);
+  });
+
+  it('Sam after a £250 spend', async () => {
+    const { ctx } = await overSam();
+    accepts(ctx(), [
+      'You spent £250 today, which is £218 over today.',
+      "You're £20 over this week's amount. A quiet few days will sort it.",
+      'Your night out is on Friday, so I will keep that in mind.',
     ]);
   });
 

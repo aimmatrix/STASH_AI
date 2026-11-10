@@ -41,7 +41,7 @@ const NUMBER_WORDS: Record<string, number> = {
   a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
 
-const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|may|might(?! (?:buy|spend|get|pay|order|treat|book|go))|any)\b/;
+const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|any)\b/;
 
 /** True when the text reads as a question rather than a statement or command. */
 export function isOpenQuestion(raw: string): boolean {
@@ -360,8 +360,12 @@ const REGULAR_NOUN = new RegExp(
 const RECURRING = new RegExp(`(?:${MONEY_SOURCE})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight|year)\\b`);
 /** A price or amount being described, not paid: "went up to", "is now", "now costs". */
 const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
-/** Said about the future: "going to spend", "might buy", "will cost", "tomorrow". */
-const PLAN = /\b(?:going to|gonna|about to|planning to|planning on|plan to|thinking of|thinking about|hoping to|want to|wanna|need to|have to|might|maybe|perhaps|i'?ll|i will|will|would like to|i'?d like to)\b.{0,25}\b(?:spend|spending|buy|buying|pay|paying|get|getting|treat|order|ordering|book|booking|splash|cost|put)\b|\btomorrow\b|\bnext (?:week|month|year|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/;
+/**
+ * Said about the future or not for sure: a plan word ("going to", "might", "maybe", "thinking of", "planning to", "I'll", "would like to",
+ * "fancy") followed by ANY verb, or "tomorrow" / "next week". The meaning is "not done yet", so the verb does not matter ("might go for a
+ * £20 meal", "might go to the cinema, £12"). FAIL-SAFE: a plan with an amount in it is never logged as spent.
+ */
+const PLAN = /\b(?:going to|gonna|about to|planning to|planning on|plan to|thinking of|thinking about|considering|hoping to|want to|wanna|need to|have to|might|maybe|perhaps|may(?! \d)|could|fancy|i'?ll|i will|will|would like to|i'?d like to)\b.{0,40}\b[a-z]{2,}\b|\btomorrow\b|\bnext (?:week|month|year|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/;
 const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
 /** A day that is not today: Stash logs spends for today only, so it never files "last friday" under today. ("yesterday" and "last night" are loosely today's: accepted limit.) */
@@ -384,7 +388,9 @@ function notSpendKind(t: string, acts: boolean): NotSpendKind | null {
  * or a date: it counts as a spend only with a doing word ("spent 4.50 on coffee"). money.ts reads every amount: this adds no pattern.
  */
 function readAmount(t: string): { pence: Pence; signed: boolean } | null {
-  const first = moneyMentions(t)[0];
+  // A mention with a sign or a currency word beats a bare number anywhere in the text ("caught the 7.45 train, cost me £12" is £12).
+  const mentions = moneyMentions(t);
+  const first = mentions.find((m) => m.currency !== undefined) ?? mentions[0];
   if (first) return { pence: first.pence, signed: first.currency !== undefined };
   const p = amountOf(t);
   return p === null ? null : { pence: p, signed: false };

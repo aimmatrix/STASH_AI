@@ -397,7 +397,7 @@ describe('Sunday 18:00 weekly review', () => {
     await advanceTo(w.deps, at('2026-11-15', '18:00'), NO_FEED);
     const [review] = w.ofKind('weekly_review');
     expect(review.text).toMatch(/Move the £\d+ you didn't spend into Holiday\?/);
-    expect(w.state.flow).toEqual({ type: 'leftover', amount: expect.any(Number), goalId: w.state.goals[0].id });
+    expect(w.state.flow).toEqual({ type: 'leftover', amount: expect.any(Number), goalId: w.state.goals[0].id, at: expect.any(String) }); // task 4.1 rework: every flow is stamped with when it asked
     expect((w.state.flow as { amount: number }).amount).not.toBe(100);
     const out = await w.say('1');
     expect(out[0].text).toContain('moved into Holiday');

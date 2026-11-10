@@ -183,8 +183,10 @@ const LEFTOVER = new RegExp(`^${SP}\\d{3}(?!\\d)`);
 const LEFTOVER_RUN = new RegExp(`^(?:${SP}*[\\d.,]*\\d)+[\\p{L}\\p{N}_]*`, 'u');
 const LEADING_DIGITS = new RegExp(`\\d${SP}+$`);
 
-const TIME_BEFORE = /\b(?:at|by|around|until|till|before|after|about|from|@)\s*$/i;
-const TIME_AFTER = /^\s*(?:am|pm|a\.m\.?|p\.m\.?|o'?clock|ish)(?![a-z])/i;
+// "at 8.30", "the 7.45 train", "till 6.30", "8.30 pm", "the 7.30 showing": a time of day, not a price. A price follows a doing word
+// ("spent 4.50") or has a sign. (A price after "the" or before one of these nouns is read as a time: FAIL-SAFE, nothing is logged.)
+const TIME_BEFORE = /\b(?:at|by|around|until|till|before|after|about|from|@|the)\s*$/i;
+const TIME_AFTER = /^\s*(?:am|pm|a\.m\.?|p\.m\.?|o'?clock|ish|train|bus|tram|coach|flight|ferry|showing|screening|film|movie|show|performance|meeting|call|class|lesson|session|appointment|game|match|kick-?off|booking|reservation|slot|service|lecture|shift|tonight|this evening)(?![a-z])/i;
 /** '8.30' read as a time: an hour 0-23 and minutes 00-59, with 'at/by/until...' before it or 'am/pm' after it. A price like '12.99' (99 is not a minute) is never a time. */
 function isClockTime(text: string, start: number, end: number, hour: string, minute: string | undefined): boolean {
   if (minute === undefined || Number(hour) > 23 || Number(minute) > 59) return false;

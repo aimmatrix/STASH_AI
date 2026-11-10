@@ -147,8 +147,8 @@ describe('extractNumbers', () => {
 });
 
 describe('guard: adversarial formats (fresh review, 8 Nov)', () => {
-  // Task 4.3: '3' is the days-to-go count and 'Mon 1 Dec' the date the context supplies for the two accepted sentences that use them.
-  const ctx = { allowedNumbers: ['£230', '£32', '£12', '£4.50', '12', '3'], allowedDates: ['Mon 1 Dec'] } as unknown as Parameters<typeof guardReply>[1];
+  // Task 4.3: '3' is the days-to-go count, 'Mon 1 Dec' the date and 'today' the day the context supplies for the accepted sentences that use them.
+  const ctx = { allowedNumbers: ['£230', '£32', '£12', '£4.50', '12', '3'], allowedDates: ['Mon 1 Dec', 'today'] } as unknown as Parameters<typeof guardReply>[1];
   const rejected = [
     'You could spend fifty pounds on that.',
     'Twenty-five quid is fine.',
