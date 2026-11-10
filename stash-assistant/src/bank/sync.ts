@@ -469,7 +469,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
   state.txns = m.kept;
   let fresh = m.added;
   if (deps.library && fresh.length > 0) {
-    fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now })).txns;
+    fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
   }
   if (!sameRecord()) return discarded();
   if (failed.length === 0) bank.lastSyncDay = today;
@@ -509,7 +509,7 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
   state.txns = m.kept;
   let fresh = m.added;
   if (deps.library && fresh.length > 0) {
-    fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now })).txns;
+    fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
   }
   const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
   if (next) {

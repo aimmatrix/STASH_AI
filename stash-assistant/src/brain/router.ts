@@ -23,6 +23,7 @@ import { lookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { samePaymentAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
 import { trialReply } from './trial';
 import { learnFromUser } from '../engine/categoryLibrary';
+import { normaliseKey, slugKey } from '../engine/normalise';
 import { memoryTurn, touchesMemory } from './memoryTurn';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
@@ -410,10 +411,14 @@ async function answerPending(
   const r = applyAnswer({ analysis, questionId: q.id, optionKey: input.optionKey, freeText: input.freeText, at: nowIso(c) });
 
   if (r.ok) {
-    // "That's food": the user's answer teaches the shared category library (merchant questions only).
+    // "That's food": the answer applies to this user at once (it is their rule, below). It counts toward other users in the same
+    // country only through the library's promotion rule, and only for a key that is safe to share (merchant questions only).
+    // `bankTypes` are the payment types this user has under that key; the library refuses anything but card or direct debit.
     if (c.deps.library && q.kind === 'unknown_merchant') {
       for (const rule of r.rules) {
-        if (rule.meaning === 'category' && rule.category && !state.rules.includes(rule)) learnFromUser(c.deps.library, rule.key, rule.category, c.now);
+        if (rule.meaning !== 'category' || !rule.category || state.rules.includes(rule)) continue;
+        const bankTypes = state.txns.filter((t) => t.amount < 0 && slugKey(normaliseKey(t)) === slugKey(rule.key)).map((t) => t.type);
+        learnFromUser(c.deps.library, { userId: c.userId, country: state.profile.country ?? 'GB', key: rule.key, category: rule.category, now: c.now, bankTypes });
       }
     }
     state.rules = r.rules;

@@ -314,7 +314,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
 
     if (deps.library) {
       const res = await categoriseWithLibrary(txns, {
-        library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now,
+        library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules,
       });
       state.txns = [...res.txns, ...cash];
       deps.log?.(`categorise ${userId}: rules ${res.stats.fromRules}, library ${res.stats.fromLibrary}, ai ${res.stats.fromAi}, unknown ${res.stats.unresolved}, ai calls ${res.stats.aiCalls}`);

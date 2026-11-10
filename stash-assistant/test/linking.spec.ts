@@ -233,11 +233,11 @@ describe('category library', () => {
     expect(first.txns[0]).toMatchObject({ category: 'Food', categoryFrom: 'library' });
     expect(first.txns[1].category).toBeUndefined(); // low confidence: stays a question
     expect(first.stats).toMatchObject({ fromAi: 1, unresolved: 1 });
-    expect(library.get('SHOPRITE LEKKI')).toMatchObject({ category: 'Food', source: 'ai', country: 'NG' });
+    expect(library.get('SHOPRITE LEKKI', 'NG')).toMatchObject({ category: 'Food', source: 'ai', country: 'NG' });
 
     const second = await categoriseWithLibrary([txn('3', 'SHOPRITE LEKKI')], { library, llm: llmWith(null), country: 'NG', now: new Date(START) });
     expect(second.stats).toMatchObject({ fromLibrary: 1, aiCalls: 0 });
-    expect(library.get('SHOPRITE LEKKI')?.hits).toBe(1);
+    expect(library.get('SHOPRITE LEKKI', 'NG')?.hits).toBe(1);
   });
 
   it('never stores people or own transfers (they are names)', async () => {
@@ -256,10 +256,11 @@ describe('category library', () => {
   });
 
   it("a user's answer beats the AI and isn't overwritten by it", async () => {
+    // Task 2.5: one user's answer stays with that user; it beats the AI for everyone only once PROMOTION_MIN_USERS users agree.
     const library = createCategoryLibrary();
-    learnFromUser(library, 'BOLT', 'Transport', new Date(START));
-    library.set('BOLT', { category: 'Food', kind: 'merchant', source: 'ai', confidence: 0.9, example: 'BOLT', updatedAt: START });
-    expect(library.get('BOLT')).toMatchObject({ category: 'Transport', source: 'user' });
+    for (const userId of ['u1', 'u2', 'u3']) learnFromUser(library, { userId, country: 'GB', key: 'BOLT', category: 'Transport', now: new Date(START), bankTypes: ['card'] });
+    library.set('BOLT', { category: 'Food', kind: 'merchant', source: 'ai', confidence: 0.9, example: 'BOLT', country: 'GB', updatedAt: START, bankType: 'card' });
+    expect(library.get('BOLT', 'GB')).toMatchObject({ category: 'Transport', source: 'user' });
   });
 
   it('a library category stops the "what kind of spending is it?" question', () => {
@@ -394,7 +395,7 @@ describe('a Nigerian user sees naira', () => {
     expect(digest.text).toContain('₦');
     expect(digest.text).not.toContain('£');
     expect(digest.text).toContain('Food');
-    expect(library.get('SHOPRITE LEKKI')).toMatchObject({ category: 'Food' });
+    expect(library.get('SHOPRITE LEKKI', 'NG')).toMatchObject({ category: 'Food' });
     const next = await say(deps, userId, 'skip');
     expect(next[1].text).toContain('₦');
     expect(next[1].text).not.toContain('£');

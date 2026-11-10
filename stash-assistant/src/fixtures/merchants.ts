@@ -227,6 +227,12 @@ export function inferMerchantCategory(text: string | null | undefined): Category
  * non-sticky, so a match depends only on the text: a remembered answer is always the one a fresh scan gives.
  * The server is long-running and descriptions are unbounded, so the memory is capped: when it is full it is
  * emptied and starts again.
+ *
+ * CONTEXT_FREE_MEMO (task 2.5): the memo is keyed on the text alone because the lookup depends on nothing else: not the country, not
+ * the user. The category library (per country) and a user's own answers (per user) are applied by the CALLERS (categorise with the
+ * user's rules; categoriseWithLibrary with the country), never in here. If a lookup ever needs country or user, they MUST become
+ * part of the memo key (and of the signature), or one user's answer would be served to another from the memory.
+ * test/categoryLibrarySafety.spec.ts guards this: one text parameter, and this file does not import the library.
  */
 export const MERCHANT_LOOKUP_CACHE_LIMIT = 5000;
 const lookupCache = new Map<string, MerchantInfo | undefined>();
