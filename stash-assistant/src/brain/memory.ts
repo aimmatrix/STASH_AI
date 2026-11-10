@@ -189,7 +189,30 @@ const FOOD_AT_HOME_RE = /\b(?:having|eating|eat|get|got|getting)\b[^.]{0,30}\bfo
  * name, or "X and Y", then 's / is / are going / having). "Jo and I are going out" and "drinks with Jo" are the person's own. Read on the text as
  * typed. A name typed in lower case is not caught (an accepted limit). Said about someone else, it neither saves a plan nor calls one off.
  */
-const NAMED_OTHER_RE = /\b(?!(?:It|That|This|There|Here|What|Who|We|You|Everything|Everyone|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Tonight|Tomorrow|Today)\b)[A-Z][a-z]+(?:\s+(?:and|&)\s+[A-Z][a-z]+)*(?:'s|\u2019s|\s+is|\s+are)\s+(?:not\s+|n'?t\s+)?(?:going|having|off|heading|planning)\b/;
+const NAMED_SUBJECT_RE = /\b([A-Z][a-z]+(?:\s+(?:and|&)\s+[A-Z][a-z]+)*)(?:'s|\u2019s|\s+is|\s+are)\s+(?:not\s+|n'?t\s+)?(?:going|having|off|heading|planning)\b/g;
+/** The person themselves: a phone capitalises the first word, so "Me and Jo are not going" is the person's own call-off. */
+const FIRST_PERSON = new Set(['me', 'my', 'mine', 'myself', 'our', 'ours', 'us', 'we', 'i']);
+/**
+ * Capitalised words that are not a person's name: an occasion word ("Party's off now", "Dinner is not going ahead", "Drinks are off"),
+ * a day or time word, and common words a phone capitalises at the start of a message. FAIL-SAFE: a capitalised first word of an ordinary
+ * sentence is never read as another person, because that would ignore the person's own call-off; a real name that is also one of these
+ * words is read as the person's own plan (one possible extra evening text, which they can call off).
+ */
+const NOT_A_NAME = new Set([
+  'it', 'that', 'this', 'the', 'these', 'those', 'there', 'here', 'what', 'who', 'you', 'everything', 'everyone', 'everybody', 'nothing', 'nobody',
+  'all', 'both', 'some', 'none', 'work', 'date', 'night', 'day', 'evening', 'weekend', 'meal', 'food', 'plans', 'plan', 'things', 'money', 'rent', 'bills',
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'tonight', 'tomorrow', 'today',
+]);
+const isNotAName = (w: string): boolean => NOT_A_NAME.has(w.toLowerCase()) || occasionOf(w.toLowerCase()) !== null;
+/** Is the plan named as someone else's? Every word in the subject must look like a name, and none may be the person themselves. */
+function namedOther(rawText: string): boolean {
+  for (const m of rawText.matchAll(NAMED_SUBJECT_RE)) {
+    const names = m[1].split(/\s+(?:and|&)\s+/);
+    if (names.some((n) => FIRST_PERSON.has(n.toLowerCase()) || isNotAName(n))) continue;
+    return true;
+  }
+  return false;
+}
 const OTHER_PRONOUN_RE = /\b(?:he|she|they)(?:'s|'re|\s+(?:is|are)|\s+(?:isn'?t|aren'?t))\s+(?:not\s+)?(?:going|having|off|heading|planning)\b/;
 const BOOKED_OUT_RE = /\b(?:table|reservation|restaurant|book(?:ed|ing)?)\b/;
 
@@ -289,7 +312,7 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
 
   // Someone else's plan ("Jo's going out saturday"): not the person's, so it neither saves nor takes one off.
   const rawScope = clauseDay ? clause : String(raw);
-  if (occasion && (NAMED_OTHER_RE.test(rawScope) || OTHER_PRONOUN_RE.test(normaliseText(rawScope)))) return result;
+  if (occasion && (namedOther(rawScope) || OTHER_PRONOUN_RE.test(normaliseText(rawScope)))) return result;
 
   // Called off: 'not going out friday anymore', 'party's cancelled', 'no drinks for me this weekend' (that one plan only).
   const noForMe = occasion && !CANCEL_RE.test(t) ? t.match(NO_FOR_ME_RE) : null;

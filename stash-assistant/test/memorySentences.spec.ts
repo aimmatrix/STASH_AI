@@ -48,6 +48,9 @@ export const SAVE: [text: string, label: string, day: IsoDay][] = [
   ['leaving do on friday', 'Leaving do', '2026-11-13'],
   ['Jo and I are going out saturday', 'Night out', '2026-11-14'],
   ['drinks with Jo on thursday', 'Drinks', '2026-11-12'],
+  ['Me and Jo are going out saturday', 'Night out', '2026-11-14'],
+  ['Party on saturday', 'Party', '2026-11-14'],
+  ['Dinner with Mum on friday', 'Meal out', '2026-11-13'],
   ['got tickets for a gig on thursday', 'Gig', '2026-11-12'],
   // money in the sentence, both currencies
   ['going out tonight, got about £50 for it', 'Night out', MON],
@@ -95,6 +98,7 @@ export const NOT_PLANS: string[] = [
   "Jo's going out saturday",
   'Sarah is having a party on friday',
   'Tom and Ana are going out friday',
+  'Mum and Dad are going out friday',
   'happy birthday to my mum today',
   'having pasta for dinner tonight',
   'i watched the game on friday',
@@ -260,6 +264,22 @@ describe('"no X for me" takes off only the plan it names', () => {
     await say('drinks on saturday');
     expect((await say('no drinks for me this weekend'))[0].text).toBe("No worries, I've taken it off.");
     expect(state.memories?.[0].status).toBe('cancelled');
+  });
+
+  // A phone capitalises the first word: an occasion word or "Me" there is never read as another person's name.
+  it.each([
+    ['party on saturday', "Party's off now", '2026-11-13'],
+    ['dinner with mum on friday', 'Dinner is not going ahead friday', '2026-11-12'],
+    ['drinks on saturday', 'Drinks are off now', '2026-11-13'],
+    ['Jo and I are going out saturday', 'Me and Jo are not going out saturday anymore', '2026-11-13'],
+  ])('"%s" then "%s": the plan is cancelled and no evening text goes', async (plan, off, eveDay) => {
+    const { deps, say, state } = await setup();
+    await say(plan);
+    expect(state.memories?.[0].status).toBe('active');
+    await say(off);
+    expect(state.memories?.[0].status).toBe('cancelled');
+    const eve = (await advanceTo(deps, londonAt(eveDay, '18:30'), { everyday: false })).filter((m) => m.kind === 'event_eve');
+    expect(eve).toEqual([]);
   });
 
   it("someone else's \"not going\" does not take off the person's own plan", async () => {
