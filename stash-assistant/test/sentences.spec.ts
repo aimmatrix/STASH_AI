@@ -107,6 +107,24 @@ const SHOULD_LOG: LogRow[] = [
   ['paid £12 for lunch, will do better tomorrow', 1200, 'lunch will do better tomorrow'],
   ['bought a £30 top I may return', 3000, 'top may return'],
   ['spent £8 on lunch, could have been worse', 800, 'lunch could have been worse'],
+  // task 4.1 fixer: the doing word's own number, a price beside a count, a plan word after a past spend, and a spend before a plan
+  ['spent 20 on lunch', 2000, 'lunch'],
+  ['paid 15 for lunch', 1500, 'lunch'],
+  ['bought 2 coffees for £7', 700, 'coffees'],
+  ['spent £15 on the best burger I could find', 1500, 'best burger could find'],
+  ['paid £40 for petrol, will last the week', 4000, 'petrol will last week'],
+  ['spent £25 on a gift she will love', 2500, 'gift she will love'],
+  ['bought a £5 coffee, fancy one', 500, 'coffee fancy one'],
+  ['got a £6 sandwich, might get a drink later', 600, 'sandwich might get drink later'],
+  ['bought lunch for £8, will spend £30 tonight', 800, 'lunch will'],
+  ['got a £3 coffee, going to spend £20 on dinner later', 300, 'coffee going dinner later'],
+  // ...and ten of the fixer's own, mixing counts, prices, plans and past spends
+  ['spent ₦2,000 on suya, will spend ₦5,000 tomorrow', 200_000, 'suya will tomorrow', 'NGN'],
+  ['got a ₦1,500 shawarma, might get drinks later', 150_000, 'shawarma might get drinks late', 'NGN'],
+  ['bought 2 pints for £9, going to get 2 more', 900, 'pints going get more'],
+  ['paid £12, will pay 20 tomorrow', 1200, 'will tomorrow'],
+  ['had a £10 pizza, might get dessert', 1000, 'pizza might get dessert'],
+  ['paid £4 for 3 coffees', 400, 'coffees'],
   // a naira user: ₦ amounts, a bare number after "spent", and the word "naira"
   ['spent ₦2,500 on lunch', 250_000, 'lunch', 'NGN'],
   ['₦1,500 on transport', 150_000, 'transport', 'NGN'],
@@ -153,6 +171,15 @@ const SHOULD_NOT_LOG: NoLogRow[] = [
   ['planning to treat myself to a £30 dinner', 'plan', '£30'],
   ["maybe I'll grab a £5 coffee", 'plan', '£5'],
   ["I'd like to try the £25 tasting menu", 'plan', '£25'],
+  // task 4.1 fixer: the amount comes after a plan word, or sits beside "tomorrow" / "next week": a plan, even after a past spend
+  ['got a haircut, might buy a £60 jacket', 'plan', '£60'],
+  ['paid for lunch, going to spend £25 on drinks', 'plan', '£25'],
+  ['spent the morning shopping, will pay £80 for shoes later', 'plan', '£80'],
+  ['bought tickets, £40 hotel next week', 'plan', '£40'],
+  // ...and the fixer's own
+  ['bought 4, will pay £12 later', 'plan', '£12'],
+  ['spend ₦10,000 on drinks tonight', 'plan', '₦10,000', 'NGN'],
+  ['got a coffee, ₦8,000 dinner next week', 'plan', '₦8,000', 'NGN'],
   // not today
   ['holiday in june cost me 900', 'other_day', '£900'],
   ['it cost me £20 in march', 'other_day', '£20'],
@@ -177,6 +204,26 @@ const SHOULD_NOT_LOG: NoLogRow[] = [
   ['spent £20 on lunch', 'currency', '£20', 'NGN'],
 ];
 
+type AskRow = [text: string, first: string, second: string, currency?: CurrencyCode];
+/**
+ * Sentences with a COUNT straight after the doing word and a different price (task 4.1 fixer): never the count. Nothing is logged and
+ * the two-option "Did you mean" menu offers the price first and the bare number second.
+ */
+const SHOULD_ASK: AskRow[] = [
+  ['bought 4 for £12', '£12', '£4'],
+  ['bought 2 for £5', '£5', '£2'],
+  ['pay 4 for the cinema, £36', '£36', '£4'],
+  ['bought 2 on offer for £6', '£6', '£2'],
+  ['paid 2 for the bus, £4 total', '£4', '£2'],
+  ['bought 3 for 2 at £10', '£10', '£3'],
+  ['bought 10 for ₦5,000', '₦5,000', '₦10', 'NGN'],
+  ['spent 20 on lunch, £5 left', '£5', '£20'],
+  // the fixer's own
+  ['bought 6 for ₦3,000', '₦3,000', '₦6', 'NGN'],
+  ['paid 3 for parking, ₦1,500', '₦1,500', '₦3', 'NGN'],
+  ['spent 20 on lunch, paid £5 for parking', '£5', '£20'],
+];
+
 describe('the sentence table', () => {
   it('is big enough: 5 from the task plus 40 more, half and half', () => {
     expect(SHOULD_LOG.length + SHOULD_NOT_LOG.length).toBeGreaterThanOrEqual(45);
@@ -197,6 +244,17 @@ describe('the sentence table', () => {
     const txns = w.store.require(w.userId).txns;
     expect(txns).toHaveLength(before + 1);
     expect(txns.at(-1)).toMatchObject({ amount: -amount, type: 'cash_manual', description: (label ?? 'cash spend').toUpperCase() });
+  });
+
+  it.each(SHOULD_ASK)('does NOT log "%s": asks which, %s or %s (never the count on its own)', async (text, first, second, currency) => {
+    const w = await world(currency ?? 'GBP');
+    const before = w.state.txns.length;
+    const out = await w.say(text);
+    expect(out, 'one reply').toHaveLength(1);
+    expect(out[0].text).toMatch(/^Did you mean one of these\?/);
+    expect(out[0].text).toContain(`1 Log ${first} you spent`);
+    expect(out[0].text).toContain(`2 Log ${second} you spent`);
+    expect(w.store.require(w.userId).txns).toHaveLength(before);
   });
 
   it.each(SHOULD_NOT_LOG)('does NOT log "%s": reply kind %s', async (text, reply, shows, currency) => {
@@ -799,7 +857,9 @@ describe('rework round 2: two amounts in one sentence', () => {
   it('the amount straight after the doing word is the spend, whatever else has a sign', () => {
     expect(P('spent 12.50 on lunch, only £20 left').intent).toMatchObject({ type: 'log_spend', amount: 1250 });
     expect(P('spent 25.00 on dinner plus a £5 tip').intent).toMatchObject({ type: 'log_spend', amount: 2500 });
-    expect(P('spent 20 on lunch, £5 left').intent).toMatchObject({ type: 'log_spend', amount: 2000 });
+    // Task 4.1 fixer: a BARE whole number after the doing word no longer beats a different signed amount (it may be a count, as in
+    // "bought 4 for £12"), so "spent 20 on lunch, £5 left" now asks which (nothing logged): the safe direction. See SHOULD_ASK below.
+    expect(P('spent 20 on lunch, £5 left')).toMatchObject({ intent: { type: 'unknown' }, alternatives: [{ type: 'log_spend', amount: 500 }, { type: 'log_spend', amount: 2000 }] });
     expect(P('paid 3000 naira for data, ₦500 left').intent).toMatchObject({ type: 'log_spend', amount: 300_000 });
   });
   it('a time is still never the amount, with or without a signed one', () => {
@@ -824,6 +884,47 @@ describe('rework round 2: two amounts in one sentence', () => {
       await w.say(text);
       expect(w.store.require(w.userId).txns.at(-1)).toMatchObject({ amount: -pence });
     }
+  });
+});
+
+describe('task 4.1 fixer: which amount was spent (rules.ts readAmount, one decision)', () => {
+  const P = (t: string) => parseRules(t, { today: '2026-11-09' });
+  it('"got a coffee, £30 dinner tomorrow": £30 sits beside "tomorrow", so it is a plan; through the router nothing is logged', async () => {
+    expect(P('got a coffee, £30 dinner tomorrow')).toMatchObject({ intent: { type: 'unknown' }, notSpend: { kind: 'plan', amount: 3000 } });
+    const w = await world();
+    const before = w.state.txns.length;
+    const out = await w.say('got a coffee, £30 dinner tomorrow'); // (memory notes the dinner as an event: task 4.4's reply)
+    expect(out[0].text).not.toMatch(/^Got it/);
+    expect(w.store.require(w.userId).txns).toHaveLength(before);
+  });
+  it('a count straight after the doing word is never the amount: with a different price beside it, both are offered and nothing is chosen', () => {
+    for (const [t, price, count] of [['bought 4 for £12', 1200, 400], ['pay 4 for the cinema, £36', 3600, 400], ['bought 3 for 2 at £10', 1000, 300]] as const) {
+      const r = P(t);
+      expect(r.intent.type, t).toBe('unknown');
+      expect(r.alternatives, t).toEqual([{ type: 'log_spend', amount: price }, { type: 'log_spend', amount: count }]);
+    }
+  });
+  it('a real money mention straight after the doing word still decides on its own (decimal, sign, k, currency word)', () => {
+    expect(P('spent 12.50 on lunch, only £20 left').intent).toMatchObject({ type: 'log_spend', amount: 1250 });
+    expect(P('spent 5k on a car, £200 left').intent).toMatchObject({ type: 'log_spend', amount: 500_000 });
+    expect(P('paid 20 quid for lunch, £5 left').intent).toMatchObject({ type: 'log_spend', amount: 2000 });
+    // ...and a bare number that agrees with the signed one is not a conflict
+    expect(P('paid 20 for lunch, £20 total').intent).toMatchObject({ type: 'log_spend', amount: 2000 });
+  });
+  it('the plan\'s own verb is never the spend: with a spend before the plan word, the spend is logged; with none, it is a plan', () => {
+    expect(P('bought lunch for £8, will spend £30 tonight').intent).toMatchObject({ type: 'log_spend', amount: 800 });
+    expect(P('got a £3 coffee, going to spend £20 on dinner later').intent).toMatchObject({ type: 'log_spend', amount: 300 });
+    for (const [t, pence] of [['got a haircut, might buy a £60 jacket', 6000], ['paid for lunch, going to spend £25 on drinks', 2500],
+      ['spent the morning shopping, will pay £80 for shoes later', 8000], ['bought tickets, £40 hotel next week', 4000]] as const) {
+      expect(P(t), t).toMatchObject({ intent: { type: 'unknown' }, notSpend: { kind: 'plan', amount: pence } });
+    }
+  });
+  it('"tomorrow" in another part of the sentence, or a past doing word that owns the amount, leaves the spend alone', () => {
+    expect(P('spent £12 on lunch, meeting tomorrow').intent).toMatchObject({ type: 'log_spend', amount: 1200 });
+    expect(P('had a £30 dinner, back tomorrow').intent).toMatchObject({ type: 'log_spend', amount: 3000 });
+    expect(P('ok, spent £5 on lunch, see you tomorrow').intent).toMatchObject({ type: 'log_spend', amount: 500 });
+    // "maybe" straight after a past doing word is a guess at the price, not a plan
+    expect(P('spent maybe £20 on lunch').intent).toMatchObject({ type: 'log_spend', amount: 2000 });
   });
 });
 

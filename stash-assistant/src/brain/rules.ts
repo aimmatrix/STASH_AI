@@ -27,14 +27,22 @@ export function normaliseText(s: string): string {
 const LEADING_FILLER = /^(?:hey|hi|hello|hiya|yo|ok|okay|so|um|erm|well|stash|please|pls|just|lol|haha+|lmao|right so|quick question|help me(?: to)?|can you tell me|could you tell me|can you|could you|tell me|i want to know|i'?d like to know|id like to know)\s+/;
 const TRAILING_FILLER = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
 
-function stripFiller(t: string): string {
+/** The text without leading and trailing filler, and where it starts in `t` (so a position in it can be found in `t`). */
+function stripFillerAt(t: string): { text: string; start: number } {
   let out = t;
+  let start = 0;
   for (let i = 0; i < 3; i++) {
-    const next = out.replace(LEADING_FILLER, '').replace(TRAILING_FILLER, '');
+    const lead = out.replace(LEADING_FILLER, '');
+    const next = lead.replace(TRAILING_FILLER, '');
     if (next === out || next.length === 0) break;
+    start += out.length - lead.length;
     out = next;
   }
-  return out;
+  return { text: out, start };
+}
+
+function stripFiller(t: string): string {
+  return stripFillerAt(t).text;
 }
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -360,12 +368,6 @@ const REGULAR_NOUN = new RegExp(
 const RECURRING = new RegExp(`(?:${MONEY_SOURCE})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight|year)\\b`);
 /** A price or amount being described, not paid: "went up to", "is now", "now costs". */
 const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
-/**
- * Said about the future or not for sure: a plan word ("going to", "might", "maybe", "thinking of", "planning to", "I'll", "would like to",
- * "fancy") followed by ANY verb, or "tomorrow" / "next week". The meaning is "not done yet", so the verb does not matter ("might go for a
- * £20 meal", "might go to the cinema, £12"). FAIL-SAFE: a plan with an amount in it is never logged as spent.
- */
-const PLAN = /\b(?:going to|gonna|about to|planning to|planning on|plan to|thinking of|thinking about|considering|hoping to|want to|wanna|need to|have to|might|maybe|perhaps|may(?! \d)|could|fancy|i'?ll|i will|will|would like to|i'?d like to)\b.{0,40}\b[a-z]{2,}\b|\btomorrow\b|\bnext (?:week|month|year|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/;
 const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
 /** A day that is not today: Stash logs spends for today only, so it never files "last friday" under today. ("yesterday" and "last night" are loosely today's: accepted limit.) */
@@ -373,52 +375,127 @@ const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|${WEEKDAY})\\b|
 /** The person did it: they spent, paid, bought, had. (Not "cost"/"costs": "my rent costs £650" describes a bill.) */
 const ACTION = /\b(?:spent|spend|spending|paid|pay|bought|buy|got|grabbed|picked up|had|treated|splashed|cost me|ordered)\b/;
 
-/** A past doing word ("spent", "paid", "bought", "cost me", "got" (not "got to")) earlier in the text: what follows is a comment on a spend, not a plan. */
-const DONE_BEFORE = /\b(?:spent|paid|bought|cost me|got(?! to\b)|grabbed|treated)\b/;
-/** The text is about the future. A plan word that comes AFTER a past doing word ("paid £12 for lunch, will do better tomorrow") does not make the spend a plan. */
-function isPlan(t: string): boolean {
-  const m = PLAN.exec(t);
-  return !!m && !DONE_BEFORE.test(t.slice(0, m.index));
+// ---------------------------------------------------------------------------
+// WHICH AMOUNT WAS SPENT (task 4.1). One decision, read top to bottom. A sentence has at most one amount the person SPENT, picked by
+// where it sits: after a doing word, before or after a plan word, in the same part of the sentence as "tomorrow".
+// FAIL-SAFE (a user's sentence): never a count ("bought 4 for £12"), never a planned amount ("will spend £30 tonight"), never a figure
+// the person did not say they spent. Anything unclear logs NOTHING: the plan line or the two-option "Did you mean" menu.
+//
+//  Words:  PLAN WORD    going to, might, will, I'll, fancy, could, maybe... ("spent maybe £20" is a guess at the price, not a plan)
+//          FUTURE TIME  tomorrow, later, next week/month/friday..., and "tonight" with a not-yet doing word ("spend £30 tonight")
+//          PAST DOING   spent, paid, bought, cost me, got (not "got to"), grabbed, treated, had (not "had to"), ordered, picked up
+//          DOING        spent, spend, paid, pay, bought, buy, cost (me), put, save, saved, saving, add, aside (amountOf's own list)
+//          A PART       of the sentence: the words between commas, full stops, '?', '!' or ';' ("got a coffee, £30 dinner tomorrow")
+//
+//  Is it a plan?                                                              -> nothing logged, the plan line
+//   P1  a plan word, and no past doing word before it                         "might buy a £50 jacket", "I'll pay £30 tomorrow"
+//   P2  an amount after a plan word is planned                                "bought lunch for £8, will spend £30 tonight": £30
+//   P3  an amount in the same part as a future-time word is planned, unless   "got a coffee, £30 dinner tomorrow": £30
+//       it comes straight after a past doing word ("spent £12 ... tomorrow")
+//   P4  every amount is planned                                               "got a haircut, might buy a £60 jacket"
+//  Which amount did they spend? (only amounts P2/P3 kept, only doing words before the first plan word)
+//   S1  a real money mention (sign, currency word, k, or two decimals)        "spent 12.50 on lunch, only £20 left": £12.50
+//       straight after the first doing word that has a number after it         "paid £8 for parking till 6.30": £8
+//   S2  a bare whole number straight after that doing word: the amount,       "spent 20 on lunch": £20; "bought 2 coffees for £7": £7 (S3:
+//       but if a DIFFERENT signed amount was also spent -> conflict (menu)      "2 coffees" is not a bare amount); "bought 4 for £12": menu
+//   S3  no doing word decides: the first signed amount; a different            "caught the 7.45 train, cost me £12": £12; "coffee 4.50 and a
+//       unsigned one -> conflict (menu)                                          £3 muffin": menu
+//   S4  the first unsigned amount ('4.50', '5k'): the caller logs it only with a doing word
+// ---------------------------------------------------------------------------
+
+const PLAN_WORD = /\b(?:going to|gonna|about to|planning to|planning on|plan to|thinking of|thinking about|considering|hoping to|want to|wanna|need to|have to|might|(?<!\b(?:spent|paid|bought|cost|cost me|was|were) )(?:maybe|perhaps)|may(?! \d)|could|fancy|i'?ll|i will|will|would like to|i'?d like to)\b(?=.{0,40}\b[a-z]{2,}\b)/;
+const FUTURE_TIME = new RegExp(`\\b(?:tomorrow|later|next (?:week|month|year|weekend|${WEEKDAY}))\\b`);
+const NOT_YET_DOING = /\b(?:spend|spending|pay|paying|buy|buying)\b/;
+const PAST_DOING = /\b(?:spent|paid|bought|cost me|got(?! to\b)|grabbed|treated|had(?! to\b)|ordered|picked up)\b/;
+/** An amount owned by a past doing word: "spent £12", "had a £30 dinner", "bought another 2 pints" (the text before the amount ends so). */
+const PAST_OWNS = /\b(?:spent|paid|bought|cost me|got|grabbed|had|ordered|picked up|treated myself to)\s+(?:(?:a|an|the|some|my|another|about|around|roughly|only|just|maybe|perhaps)\s+)*$/;
+const DOING = /\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\s+(?:(?:about|around|roughly|only|just|up|maybe|perhaps)\s+)*/g;
+const BARE_AT = new RegExp(`^(\\d{1,9}(?:\\.\\d{1,2})?)\\b${NOT_CUT}${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`);
+/** Where the parts of a sentence break: ", ", ". ", "? ", "! ", "; " (not before a digit: '₦500, 000' stays one number). */
+const PART_BREAK = /(?:[,;!?]+|\.)\s+(?!\d)/;
+
+/**
+ * The start of each part after the first, as positions in `t` (the normalised text from `start` on). Each part is normalised on its own;
+ * if they do not join back into exactly the whole normalised text, the sentence is read as one part (FAIL-SAFE: P3 then reaches every
+ * amount next to a future-time word, so it only ever logs less).
+ */
+function partStarts(raw: string, base: string, start: number): number[] {
+  const parts = raw.split(PART_BREAK).map(normaliseText).filter(Boolean);
+  if (parts.join(' ') !== base) return [];
+  const out: number[] = [];
+  let at = 0;
+  for (const p of parts) {
+    if (at - start > 0) out.push(at - start);
+    at += p.length + 1;
+  }
+  return out;
 }
 
-/** Why this text is not a spend, or null when it may be one. `acts`: the text has a doing word. */
-function notSpendKind(t: string, acts: boolean): NotSpendKind | null {
+type Amount = { pence: Pence; index: number; signed: boolean; unsigned: boolean; afterDoing: boolean };
+/** What readAmount found. `plan`: every amount was planned (P1-P4). `conflict`: two spent amounts disagree (S2, S3): ask, log nothing. */
+type Reading = { pence: Pence; signed: boolean; conflict?: Pence; plan?: true };
+
+/** The decision in the table above. `parts`: where the parts of `t` start (partStarts). */
+function readAmount(t: string, parts: number[] = []): Reading | null {
+  // Every amount, left to right: a money mention, or a bare number straight after a doing word ('spent 20', 'bought 4').
+  const amounts: Amount[] = moneyMentions(t).map((x) => ({ pence: x.pence, index: x.index, signed: x.currency !== undefined, unsigned: x.currency === undefined, afterDoing: false }));
+  DOING.lastIndex = 0;
+  for (let m = DOING.exec(t); m; m = DOING.exec(t)) {
+    const at = m.index + m[0].length;
+    const mention = amounts.find((a) => a.index === at);
+    if (mention) { mention.afterDoing = true; continue; }
+    const bare = t.slice(at).match(BARE_AT);
+    if (bare && Number(bare[1]) > 0) amounts.push({ pence: Math.round(Number(bare[1]) * 100), index: at, signed: false, unsigned: false, afterDoing: true });
+  }
+  if (amounts.length === 0) return null;
+  amounts.sort((a, b) => a.index - b.index);
+
+  const planWord = PLAN_WORD.exec(t);
+  const planAt = planWord ? planWord.index : Infinity;
+  // P1: a plan word with no past doing word before it: the whole sentence is not done yet.
+  if (planWord && !PAST_DOING.test(t.slice(0, planAt))) return { pence: amounts[0].pence, signed: amounts[0].signed, plan: true };
+
+  const partOf = (i: number) => parts.filter((p) => p <= i).length;
+  const ends = [...parts, t.length + 1];
+  const partText = (k: number) => t.slice(k === 0 ? 0 : parts[k - 1], ends[k] - 1);
+  const futurePart = (k: number) => {
+    const words = partText(k);
+    return FUTURE_TIME.test(words) || (/\btonight\b/.test(words) && NOT_YET_DOING.test(words) && !PAST_DOING.test(words));
+  };
+  const planned = (a: Amount) => a.index > planAt // P2
+    || (futurePart(partOf(a.index)) && !PAST_OWNS.test(t.slice(0, a.index))); // P3
+  const spent = amounts.filter((a) => !planned(a));
+  // P4: nothing left that was spent.
+  if (spent.length === 0) {
+    const first = amounts[0];
+    return { pence: first.pence, signed: first.signed, plan: true };
+  }
+
+  // S1 / S2: the first doing word (before any plan word) with a number straight after it.
+  const doing = spent.find((a) => a.afterDoing);
+  if (doing && !doing.unsigned && !doing.signed) {
+    // S2: a bare whole number. A different signed amount that was also spent ("bought 4 for £12", "spent 20 on lunch, £5 left"): ask.
+    // (The signed amount is offered first; the bare number second. Neither is logged until the person picks.)
+    const other = spent.find((a) => a.signed && a.pence !== doing.pence);
+    return other ? { pence: other.pence, signed: true, conflict: doing.pence } : { pence: doing.pence, signed: false };
+  }
+  if (doing) return { pence: doing.pence, signed: doing.signed }; // S1
+  // S3: the first signed amount; a different unsigned one ('coffee 4.50 and a £3 muffin') is a conflict.
+  const signed = spent.find((a) => a.signed);
+  const unsigned = spent.find((a) => a.unsigned);
+  if (signed) return { pence: signed.pence, signed: true, ...(unsigned && unsigned.pence !== signed.pence ? { conflict: unsigned.pence } : {}) };
+  // S4
+  return unsigned ? { pence: unsigned.pence, signed: false } : null;
+}
+
+/** Why this text is not a spend, or null when it may be one. `acts`: the text has a doing word. `reading`: readAmount's decision. */
+function notSpendKind(t: string, acts: boolean, reading: Reading): NotSpendKind | null {
   if (MONEY_IN.test(t) || GOT_FROM.test(t)) return 'money_in';
   if (OWED.test(t)) return 'owed';
   if (!acts && (REGULAR_NOUN.test(t) || RECURRING.test(t) || PRICE_CHANGE.test(t))) return 'regular';
-  if (isPlan(t)) return 'plan';
+  if (reading.plan) return 'plan';
   if (OTHER_DAY.test(t)) return 'other_day';
   return null;
-}
-
-/**
- * The amount in a text, whether it said what it is, and (when two readings disagree) the other one.
- * A bare '8.30', '5k' or '12.05' (no sign or word) could be a time, a distance or a date: it counts as a spend only with a doing word
- * ("spent 4.50 on coffee"). money.ts reads every amount (and drops a clock time like "the 7.45 train"): this adds no pattern. Order:
- *  1. the amount straight after a doing word ("spent 12.50", "paid £8", "cost me 900") is the spend, whatever else is in the text
- *     ("spent 12.50 on lunch, only £20 left" is £12.50; "spent 25.00 on dinner plus a £5 tip" is £25);
- *  2. otherwise an amount with a sign or a currency word ("caught the 7.45 train, cost me £12"... the time is already dropped);
- *  3. a bare amount and a signed one that disagree, with neither rule deciding, are `conflict`: the caller logs NOTHING and asks which.
- */
-const DOING_BEFORE_AMOUNT = /\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?)\s+(?:(?:about|around|roughly|only|just|up)\s+)*/g;
-function readAmount(t: string): { pence: Pence; signed: boolean; conflict?: Pence } | null {
-  const mentions = moneyMentions(t);
-  DOING_BEFORE_AMOUNT.lastIndex = 0;
-  for (let m = DOING_BEFORE_AMOUNT.exec(t); m; m = DOING_BEFORE_AMOUNT.exec(t)) {
-    const at = m.index + m[0].length;
-    const direct = mentions.find((x) => x.index === at);
-    if (direct) return { pence: direct.pence, signed: direct.currency !== undefined };
-    // a bare whole number straight after the doing word ("spent 20 on lunch"): amountOf's own verb-and-number reading
-    // (same follow-on rules as amountOf: "bought 2 tickets" is a count, "spent 20 on lunch" is an amount)
-    const bare = t.slice(at).match(new RegExp(`^(\\d{1,9}(?:\\.\\d{1,2})?)\\b${NOT_CUT}${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
-    if (bare && Number(bare[1]) > 0) return { pence: Math.round(Number(bare[1]) * 100), signed: false };
-  }
-  const signed = mentions.find((x) => x.currency !== undefined);
-  const bare = mentions.find((x) => x.currency === undefined);
-  if (signed) return { pence: signed.pence, signed: true, ...(bare && bare.pence !== signed.pence ? { conflict: bare.pence } : {}) };
-  if (bare) return { pence: bare.pence, signed: false };
-  const p = amountOf(t);
-  return p === null ? null : { pence: p, signed: false };
 }
 
 /**
@@ -461,7 +538,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   const base = normaliseText(raw ?? '');
   if (!base) return res({ type: 'unknown' }, 0);
   const hasQ = (raw ?? '').includes('?');
-  const t = stripFiller(base);
+  const { text: t, start } = stripFillerAt(base);
   const amount = amountOf(t);
   const hasContext = Boolean(ctx.pendingQuestion || ctx.flow);
 
@@ -568,10 +645,10 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   }
 
   // What counts as a spend (task 4.1). FAIL-SAFE: unsure means nothing is logged; the router says so in one line.
-  const reading = readAmount(t);
+  const reading = readAmount(t, partStarts(raw ?? '', base, start));
   const acts = ACTION.test(t);
   if (reading && !questionish) {
-    const why = notSpendKind(t, acts);
+    const why = notSpendKind(t, acts, reading);
     // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads it.
     if (why && ctx.pendingQuestion && !acts) return res({ type: 'answer', questionId: ctx.pendingQuestion.id, freeText: raw.trim() }, 0.7);
     if (why) return notSpendRes(why, reading.pence);
