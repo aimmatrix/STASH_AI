@@ -659,6 +659,7 @@ const ATLAS_MULTI_MONTH_RULE = `MULTI-MONTH SPENDING HISTORY: contextJSON.spendi
 - If months_covered is 1 (or the only data is a partial current month), you do NOT have a full multi-month picture: say "based on your spending so far" and don't present monthly_average as a settled run-rate or push aggressive cuts off it.
 - When latest_month_partial is true, the newest month is still in progress — frame it as "so far this month", not a complete month. Only when spending_history is null/absent should you fall back to spent_this_month / cashflow and say a full multi-month history isn't available yet.`;
 const ATLAS_MULTI_CURRENCY_RULE = `MULTI-CURRENCY AWARENESS: Each entry in cards / debit_cards / cash_accounts carries its OWN \`currency\` field, and the formatted amounts (balance, credit_limit, spend_30d, etc.) already include the correct currency symbol for that row. Quote these strings as-is — DO NOT relabel a $-amount as £ or vice versa. When summing or comparing across currencies (e.g. "how much do I owe in total?"), call out that the totals span multiple currencies; never silently add amounts in different currencies. If a LIVE_EXCHANGE_RATE is present, use it to convert; otherwise say honestly that the totals span N currencies. The user's primary currency lives at the top of contextJSON in \`currency\` — that's the currency for safe_to_spend, wallet_balance, monthly_income, etc.`;
+const ATLAS_MULTI_MONTH_NOT_LOADED_LINE = 'MULTI-MONTH SPENDING HISTORY: it could not be loaded this time. For questions about several months, answer from spent_this_month and cashflow and say the longer history did not load; never say they have no history.';
 const ATLAS_NO_MULTI_MONTH_LINE = 'MULTI-MONTH SPENDING HISTORY: none is available for this user yet. For questions about several months, answer from spent_this_month and cashflow and say a full multi-month history is not available yet.';
 
 /**
@@ -673,6 +674,18 @@ export interface AtlasContextShape {
     spendingHistory: boolean;
     multiCurrency: boolean;
     irregularIncome: boolean;
+    /**
+     * Kinds whose read FAILED (data_incomplete_fields, or 'all'). The client
+     * sends an empty list for a failed read, so an empty list is only "none
+     * tracked" when the kind is not listed here.
+     */
+    failed: {
+        cards: boolean;
+        cashAccounts: boolean;
+        debitCards: boolean;
+        debtsOrOverdrafts: boolean;
+        spendingHistory: boolean;
+    };
 }
 
 const nonEmptyArray = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
@@ -698,6 +711,8 @@ export function atlasContextShape(contextJSON: string): AtlasContextShape | null
         return c !== '' && c !== home;
     });
     const debtCount = Number(o.debts?.count);
+    const missing = new Set(Array.isArray(o.data_incomplete_fields) ? o.data_incomplete_fields.map((f: unknown) => String(f)) : []);
+    const failedRead = (...fields: string[]) => missing.has('all') || fields.some((f) => missing.has(f));
     return {
         cards: nonEmptyArray(cards),
         cashAccounts: nonEmptyArray(o.cash_accounts),
@@ -706,7 +721,33 @@ export function atlasContextShape(contextJSON: string): AtlasContextShape | null
         spendingHistory: o.spending_history != null,
         multiCurrency,
         irregularIncome: o.is_irregular_income === true,
+        failed: {
+            cards: failedRead('credit_cards'),
+            cashAccounts: failedRead('cash_accounts'),
+            debitCards: failedRead('debit_cards'),
+            // Overdrafts are read from the cash accounts.
+            debtsOrOverdrafts: failedRead('debts', 'cash_accounts'),
+            spendingHistory: failedRead('spending_history'),
+        },
     };
+}
+
+/** The account kinds with no data: confirmed empty (none) vs not loaded this time (failed). */
+function emptyKinds(shape: AtlasContextShape): { none: string[]; failed: string[] } {
+    const kinds: [boolean, boolean, string][] = [
+        [shape.cards, shape.failed.cards, 'credit cards'],
+        [shape.cashAccounts, shape.failed.cashAccounts, 'cash accounts'],
+        [shape.debitCards, shape.failed.debitCards, 'debit cards'],
+        [shape.debtsOrOverdrafts, shape.failed.debtsOrOverdrafts, 'debts or overdrafts'],
+    ];
+    return {
+        none: kinds.filter(([has, failed]) => !has && !failed).map(([, , n]) => n),
+        failed: kinds.filter(([has, failed]) => !has && failed).map(([, , n]) => n),
+    };
+}
+
+function notLoadedLine(failed: string[]): string {
+    return `NOT LOADED: this user's ${listWords(failed)} could not be loaded this time, so an empty list here is NOT proof they have none. If asked, say that part of their data did not load and to try again shortly; never say they have none and never invent one.`;
 }
 
 function listWords(items: string[]): string {
@@ -726,16 +767,14 @@ export function atlasAccountRules(shape: AtlasContextShape | null): string {
     if (all || shape.cashAccounts) parts.push(ATLAS_PER_ACCOUNT_RULE);
     if (all || shape.debitCards) parts.push(ATLAS_PER_DEBIT_CARD_RULE);
     if (all || shape.debtsOrOverdrafts) parts.push(ATLAS_DEBTS_RULE);
-    parts.push(all || shape.spendingHistory ? ATLAS_MULTI_MONTH_RULE : ATLAS_NO_MULTI_MONTH_LINE);
+    parts.push(all || shape.spendingHistory
+        ? ATLAS_MULTI_MONTH_RULE
+        : shape.failed.spendingHistory ? ATLAS_MULTI_MONTH_NOT_LOADED_LINE : ATLAS_NO_MULTI_MONTH_LINE);
     if (all || shape.multiCurrency) parts.push(ATLAS_MULTI_CURRENCY_RULE);
     if (!all) {
-        const none = [
-            !shape.cards ? 'credit cards' : '',
-            !shape.cashAccounts ? 'cash accounts' : '',
-            !shape.debitCards ? 'debit cards' : '',
-            !shape.debtsOrOverdrafts ? 'debts or overdrafts' : '',
-        ].filter(Boolean);
+        const { none, failed } = emptyKinds(shape);
         if (none.length) parts.push(`NOT TRACKED: this user has no ${listWords(none)} in Stash (the empty lists in the context mean exactly that). If they ask about one, say none is tracked yet. Never invent one, and never guess or state card or account digits.`);
+        if (failed.length) parts.push(notLoadedLine(failed));
     }
     return parts.join('\n\n');
 }
@@ -1061,13 +1100,9 @@ export function solonAccountRules(shape: AtlasContextShape | null): string {
     if (all || shape.debtsOrOverdrafts) parts.push(SOLON_DEBTS_RULE);
     if (all || shape.spendingHistory) parts.push(SOLON_MULTI_MONTH_RULE);
     if (!all) {
-        const none = [
-            !shape.cards ? 'credit cards' : '',
-            !shape.cashAccounts ? 'cash accounts' : '',
-            !shape.debitCards ? 'debit cards' : '',
-            !shape.debtsOrOverdrafts ? 'debts or overdrafts' : '',
-        ].filter(Boolean);
+        const { none, failed } = emptyKinds(shape);
         if (none.length) parts.push(`NOT TRACKED: this user has no ${listWords(none)} in Stash. If they ask about one, say none is tracked yet; never invent one.`);
+        if (failed.length) parts.push(notLoadedLine(failed));
     }
     return parts.join('\n');
 }

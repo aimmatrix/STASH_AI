@@ -1091,6 +1091,22 @@ describe('account rules ride only with the data they describe', () => {
         expect(rules).toContain('no credit cards or debit cards in Stash');
     });
 
+    it('a failed read is never presented as "none tracked" (review, PR #240)', () => {
+        const failed = ctx({ data_incomplete: true, data_incomplete_fields: ['credit_cards', 'debts', 'spending_history'] });
+        for (const rules of [atlasAccountRules(atlasContextShape(failed)), solonAccountRules(atlasContextShape(failed))]) {
+            expect(rules).toContain("NOT LOADED: this user's credit cards or debts or overdrafts could not be loaded this time");
+            expect(rules).toContain('NOT TRACKED: this user has no cash accounts or debit cards in Stash');
+            expect(rules).not.toMatch(/NOT TRACKED[^\n]*credit cards/);
+        }
+        expect(atlasAccountRules(atlasContextShape(failed))).toContain('MULTI-MONTH SPENDING HISTORY: it could not be loaded this time');
+        // The client's whole-context fallback marks everything missing.
+        const all = atlasAccountRules(atlasContextShape(ctx({ data_incomplete: true, data_incomplete_fields: ['all'] })));
+        expect(all).not.toContain('NOT TRACKED');
+        expect(all).toContain("NOT LOADED: this user's credit cards, cash accounts, debit cards or debts or overdrafts");
+        // A failed cash-account read leaves overdrafts unknown too.
+        expect(atlasAccountRules(atlasContextShape(ctx({ data_incomplete_fields: ['cash_accounts'] })))).toContain("NOT LOADED: this user's cash accounts or debts or overdrafts");
+    });
+
     it('a context that is not JSON keeps every rule', () => {
         const rules = atlasAccountRules(atlasContextShape('not json'));
         expect(atlasContextShape('not json')).toBeNull();
