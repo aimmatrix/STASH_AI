@@ -149,3 +149,51 @@ describe('forget inside a "did you mean" menu', () => {
     expect((await s.say('forget the university'))[0].text).toBe('Done, forgotten.');
   });
 });
+
+describe('round 2: the rest of "yes, …" is never dropped; a bare forget in a menu goes to the menu', () => {
+  async function jayWithYesNo() {
+    const s = await setup('jay');
+    const q = s.state.questions.find((x) => x.status === 'asked' && YES_NO_KINDS.has(x.kind))!;
+    expect(q).toBeDefined();
+    return { ...s, q };
+  }
+
+  it('"yes, can I afford drinks tomorrow?": answer_ack plus the afford answer, one question at most', async () => {
+    const { say, state, q } = await jayWithYesNo();
+    const out = await say('yes, can I afford drinks tomorrow?');
+    expect(out[0].kind).toBe('answer_ack');
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
+    expect(out.length).toBeGreaterThanOrEqual(2);
+    expect(out[1].kind).toBe('reply');
+    expect(out[1].text).toContain("Here's what I know");
+    expect(questions(out)).toBeLessThanOrEqual(1);
+  });
+
+  it('"yes, going out friday" still answers, saves the plan and notes it', async () => {
+    const { say, state } = await jayWithYesNo();
+    const out = await say('yes, going out friday');
+    expect(out.map((m) => m.kind)).toEqual(['answer_ack', 'reply']);
+    expect(out[1].text).toMatch(/night out on Fri/);
+    expect(state.memories?.some((m) => m.kind === 'event' && m.day === '2026-11-13')).toBe(true);
+  });
+
+  it('"yes, I\'m at uni" answers, saves the fact quietly and adds nothing', async () => {
+    const { say, state, q } = await jayWithYesNo();
+    const out = await say("yes, I'm at uni");
+    expect(out.map((m) => m.kind)).toEqual(['answer_ack']);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
+    expect(state.memories?.map((m) => m.label)).toEqual(['University student']);
+  });
+
+  it('a bare "forget it" in an open "did you mean" menu re-shows the menu and keeps the plan', async () => {
+    const s = await setup('sam', '2026-11-09T10:00:00Z');
+    for (const q of s.state.questions) q.status = 'skipped';
+    await s.say('going out friday');
+    await s.say('hmm');
+    expect(s.state.flow?.type).toBe('clarify');
+    const out = await s.say('forget it');
+    expect(out[0].text).not.toContain('forgotten');
+    expect(out[0].text).toContain('Did you mean');
+    expect(s.state.memories?.[0].status).toBe('active');
+  });
+});

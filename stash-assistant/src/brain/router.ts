@@ -136,7 +136,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
       const after = refresh(state, c.now);
       const remembered = memoryTurn(state, split.rest, { snap: after, now: c.now, flowActive: !!state.flow, rulesSure: rest.confidence >= RULES_SURE, intent: rest.intent.type });
       if (remembered) return say(c, 'reply', remembered);
-      if (own) return dispatch(c, split.rest, rest, after);
+      // Memory had nothing to say: a request or a question in the rest ("can I afford drinks
+      // tomorrow?") still gets its normal answer. A rest that only told Stash something ("I'm at
+      // uni") was noted quietly and the yes was the whole reply.
+      if (own || detectTopic(split.rest)) return dispatch(c, split.rest, rest, after);
       return;
     }
   }

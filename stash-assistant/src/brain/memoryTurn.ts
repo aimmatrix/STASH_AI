@@ -4,6 +4,7 @@
 // else carries on to the normal routing, with the memory saved quietly.
 import type { IsoDay, Snapshot, UserState } from '../types';
 import { addDays, londonParts } from '../clock';
+import { normaliseText } from './rules';
 import * as copy from '../copy/memory';
 import { activeMemories, asksWhatIRemember, captureMemories, eventRoom, forgetRequest, type EventRoom, type MemoryItem } from './memory';
 
@@ -49,7 +50,7 @@ export function memoryTurn(
   // With a flow waiting for an answer ("forget it" to a goal amount), the flow reads the text. (A
   // "did you mean" menu is not that: it only offers picks, so "forget the drinks" still works.) A
   // forget that matches nothing saved is not for memory either: routing carries on.
-  if (!o.flowActive || state.flow?.type === 'clarify') {
+  if (!o.flowActive || (state.flow?.type === 'clarify' && namesATarget(raw))) {
     const forgot = forgetRequest(memories, raw, o.now);
     if (forgot !== null) return copy.forgotten(forgot);
   }
@@ -83,4 +84,12 @@ export function touchesMemory(state: UserState, raw: string, today: IsoDay, now:
   if (forgetRequest(copyOf, raw, now) !== null || asksWhatIRemember(raw)) return true;
   const got = captureMemories(copyOf, raw, today, now);
   return got.saved.length > 0 || got.cancelled.length > 0;
+}
+
+/** "forget the drinks" / "forget everything": a named target. A bare "forget it" / "forget that" is not. */
+function namesATarget(raw: string): boolean {
+  const m = normaliseText(raw).match(/^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering)\s+(.*)$/);
+  if (!m) return false;
+  if (/\b(?:everything|all|all of it)\b/.test(m[1])) return true;
+  return m[1].replace(/\b(?:about|the|my|that|it|this|please|pls)\b/g, ' ').trim() !== '';
 }
