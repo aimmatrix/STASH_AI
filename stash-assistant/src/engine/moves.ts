@@ -110,6 +110,8 @@ function named(text: string): { id: string; as: 'card' | 'bank' } | undefined {
   return undefined;
 }
 const issuerOf = (text: string): string | undefined => named(text)?.id;
+/** The text names a card company, bank or building society from INSTITUTIONS (read by engine/income.ts: a bank's credit is not pay). */
+export const namesInstitution = (text: string): boolean => named(text) !== undefined;
 /** A payment's text pays a credit card ('card': card wording or a card company), names a bank ('bank'), or neither. */
 function paymentKind(t: Txn): 'card' | 'bank' | undefined {
   const text = textOf(t);

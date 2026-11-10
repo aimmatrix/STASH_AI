@@ -124,6 +124,202 @@ export function isLastWorkingDayPattern(days: IsoDay[]): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// UK working days and pay-day anchors (task 2.3)
+// ---------------------------------------------------------------------------
+
+function iso(y: number, m: number, d: number): IsoDay {
+  return `${y}-${pad(m)}-${pad(d)}`;
+}
+
+/** The nth (1-4) given weekday (1 = Mon ... 7 = Sun) of a month. */
+function nthWeekday(y: number, m: number, weekday: number, nth: number): IsoDay {
+  let d = iso(y, m, 1);
+  while (weekdayOf(d) !== weekday) d = addDays(d, 1);
+  return addDays(d, 7 * (nth - 1));
+}
+
+/** The last given weekday of a month. */
+function lastWeekday(y: number, m: number, weekday: number): IsoDay {
+  let d = lastDayOfMonth(y, m);
+  while (weekdayOf(d) !== weekday) d = addDays(d, -1);
+  return d;
+}
+
+/** Easter Sunday (Meeus/Jones/Butcher). */
+function easterSunday(y: number): IsoDay {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return iso(y, month, day);
+}
+
+/** One-off moves of an ordinary bank holiday, and extra days (England and Wales). */
+const HOLIDAYS_REMOVED = new Set<IsoDay>(['2020-05-04', '2022-05-30']);
+const HOLIDAYS_ADDED = ['2020-05-08', '2022-06-02', '2022-06-03', '2022-09-19', '2023-05-08'];
+
+const holidayCache = new Map<number, Set<IsoDay>>();
+
+/**
+ * England and Wales bank holidays of a year: New Year, Good Friday, Easter Monday, early May, spring, summer, Christmas and
+ * Boxing Day (a weekend one moves to the next weekday), plus the one-off 2020-2023 days. Scotland and Northern Ireland keep a
+ * few different days (2 Jan, 12 Jul...): a pay date they move is simply not matched, and the fixed-date check below then falls
+ * back to the plain date.
+ */
+export function ukBankHolidays(year: number): Set<IsoDay> {
+  const cached = holidayCache.get(year);
+  if (cached) return cached;
+  const set = new Set<IsoDay>();
+  const sub = (day: IsoDay): IsoDay => (weekdayOf(day) === 6 ? addDays(day, 2) : weekdayOf(day) === 7 ? addDays(day, 1) : day);
+  // New Year's Day on a weekend moves to the Monday. Christmas Day and Boxing Day on a Saturday or Sunday each move two days
+  // on (to the 27th and 28th, a Monday or Tuesday).
+  set.add(sub(iso(year, 1, 1)));
+  for (const day of [iso(year, 12, 25), iso(year, 12, 26)]) set.add(weekdayOf(day) >= 6 ? addDays(day, 2) : day);
+  const easter = easterSunday(year);
+  set.add(addDays(easter, -2));
+  set.add(addDays(easter, 1));
+  set.add(nthWeekday(year, 5, 1, 1));
+  set.add(lastWeekday(year, 5, 1));
+  set.add(lastWeekday(year, 8, 1));
+  for (const d of HOLIDAYS_REMOVED) set.delete(d);
+  for (const d of HOLIDAYS_ADDED) if (d.startsWith(`${year}-`)) set.add(d);
+  holidayCache.set(year, set);
+  return set;
+}
+
+/** Monday to Friday and not a bank holiday. */
+export function isUkWorkingDay(day: IsoDay): boolean {
+  return weekdayOf(day) <= 5 && !ukBankHolidays(parts(day).y).has(day);
+}
+
+/** `day` itself when it is a working day, otherwise the working day before it (UK payroll moves pay earlier, never later). */
+export function previousUkWorkingDay(day: IsoDay): IsoDay {
+  let d = day;
+  while (!isUkWorkingDay(d)) d = addDays(d, -1);
+  return d;
+}
+
+/**
+ * When a monthly payment is due in a month, said once:
+ *  - 'date': a fixed day of the month (1-31; 29-31 mean that day or the last day of a shorter month, so 31 is "the last
+ *    day"). The bank pays on the working day before it when it falls on a weekend or a bank holiday: 'the 28th', 'the 1st',
+ *    'the last working day'.
+ *  - 'weekday': the nth (1-4) or the last given weekday (1 = Mon ... 7 = Sun) of the month: 'the last Friday'. Four or five
+ *    weeks apart, never a fixed number of days, so it is NOT four-weekly.
+ */
+export type MonthlyAnchor =
+  | { kind: 'date'; day: number }
+  | { kind: 'weekday'; weekday: number; nth: number | 'last' };
+
+function rawAnchorDay(a: MonthlyAnchor, y: number, m: number): IsoDay {
+  if (a.kind === 'date') return iso(y, m, Math.min(a.day, daysInMonth(y, m)));
+  return a.nth === 'last' ? lastWeekday(y, m, a.weekday) : nthWeekday(y, m, a.weekday, a.nth);
+}
+
+/** The day the bank pays for month (y, m): the anchor day, moved to the working day before when it is not one. */
+export function anchorDue(a: MonthlyAnchor, y: number, m: number): IsoDay {
+  return previousUkWorkingDay(rawAnchorDay(a, y, m));
+}
+
+/** First due day of the anchor that is after `last` and on or after `asOf`. */
+export function nextAnchored(a: MonthlyAnchor, last: IsoDay, asOf: IsoDay): IsoDay | undefined {
+  const { y, m } = parts(last);
+  const start = y * 12 + (m - 1) - 1; // a payment moved early can belong to the next month: start a month before
+  for (let k = 0; k <= 30; k++) {
+    const idx = start + k;
+    const d = anchorDue(a, Math.floor(idx / 12), (idx % 12) + 1);
+    if (d > last && d >= asOf) return d;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the "pay on the same day each month" rule behind a run of payments, so a pay that is 28 or 35 days apart, or moved
+ * earlier by a weekend or bank holiday, reads as monthly: the last Friday of each month (28, 28, 35 days...), the last
+ * working day, the 28th or the 1st (paid the Friday before when it is a weekend, even in the month before).
+ * Every payment must be the anchor's day for its own month (the working day before also counts), one per month, in
+ * consecutive months. A run of 6 or more may miss one in five (a month with no data, a day the employer paid late).
+ * Weekday anchors need 2 payments, fixed dates 3 (two dates always fit some date). Undefined when no rule fits.
+ */
+export function detectMonthlyAnchor(dates: IsoDay[]): { anchor: MonthlyAnchor; regularity: number } | undefined {
+  const days = [...new Set(dates)].sort();
+  if (days.length < 2) return undefined;
+  // Pure, and the same history is read again on every message: remember the answer for a run of dates.
+  const memoKey = days.join(',');
+  if (anchorMemo.has(memoKey)) return anchorMemo.get(memoKey);
+  const found = findMonthlyAnchor(days);
+  if (anchorMemo.size >= 2000) anchorMemo.clear();
+  anchorMemo.set(memoKey, found);
+  return found;
+}
+
+const anchorMemo = new Map<string, { anchor: MonthlyAnchor; regularity: number } | undefined>();
+
+function findMonthlyAnchor(days: IsoDay[]): { anchor: MonthlyAnchor; regularity: number } | undefined {
+  const n = days.length;
+  // Two payments in one calendar month are never "once a month" (a weekday rule can only put one there by moving the other).
+  if (n === 2 && days[0].slice(0, 7) === days[1].slice(0, 7)) return undefined;
+  const candidates = new Map<string, MonthlyAnchor>();
+  for (const d of days) {
+    const { y, m, d: dom } = parts(d);
+    const weekday = weekdayOf(d);
+    if (weekday > 5) continue; // nobody is paid on "the first Sunday": a weekend day only ever comes from a moved date, which the date rules cover
+    if (dom + 7 > daysInMonth(y, m)) candidates.set(`w${weekday}last`, { kind: 'weekday', weekday, nth: 'last' });
+    const nth = Math.ceil(dom / 7);
+    if (nth <= 4) candidates.set(`w${weekday}${nth}`, { kind: 'weekday', weekday, nth });
+  }
+  if (n >= 3) for (let day = 1; day <= 31; day++) candidates.set(`d${day}`, { kind: 'date', day });
+
+  const allowedMisses = n >= 6 ? Math.floor(n * 0.2) : 0;
+  let best: { anchor: MonthlyAnchor; hits: number; exact: number } | undefined;
+  for (const anchor of candidates.values()) {
+    let hits = 0;
+    let exact = 0;
+    let misses = 0;
+    const nominal: (number | undefined)[] = [];
+    for (const d of days) {
+      if (misses > allowedMisses) break; // most candidates fail on the first or second payment
+      const { y, m } = parts(d);
+      let idx: number | undefined;
+      for (const off of [0, 1]) {
+        const at = y * 12 + (m - 1) + off;
+        const ay = Math.floor(at / 12);
+        const am = (at % 12) + 1;
+        const raw = rawAnchorDay(anchor, ay, am);
+        if (d === raw || d === anchorDue(anchor, ay, am)) { idx = at; if (d === raw) exact++; break; }
+      }
+      nominal.push(idx);
+      if (idx !== undefined) hits++;
+      else misses++;
+    }
+    if (misses > allowedMisses) continue;
+    let ordered = true;
+    for (let i = 1; i < n && ordered; i++) {
+      const a = nominal[i - 1];
+      const b = nominal[i];
+      if (a !== undefined && b !== undefined && b - a !== 1) ordered = false;
+    }
+    if (!ordered) continue;
+    // Most payments matched; on a tie a fixed date beats a weekday rule (a few payments moved by weekends and holidays can look
+    // like "the 4th Friday", but most pay is a fixed date: a longer run settles it); then the most on the plain day (fewest moves).
+    // Between two fixed dates that fit equally, the later one: 'the 30th' and 'the last day' fit three payments alike, and the
+    // last day is the commoner rule.
+    const better = !best || hits > best.hits || (hits === best.hits && (anchor.kind !== best.anchor.kind
+      ? anchor.kind === 'date'
+      : exact !== best.exact
+        ? exact > best.exact
+        : anchor.kind === 'date' && best.anchor.kind === 'date' && anchor.day > best.anchor.day));
+    if (better) best = { anchor, hits, exact };
+  }
+  if (!best) return undefined;
+  return { anchor: best.anchor, regularity: best.hits / n };
+}
+
+// ---------------------------------------------------------------------------
 // Cadence detection
 // ---------------------------------------------------------------------------
 
@@ -135,7 +331,7 @@ const STUDENT_LOAN_HINT = /SLC|STUDENT LOAN|STUDENT FINANCE/i;
  *   four_weekly 27-29 d AND the day of month drifts (a monthly payer's day stays put)
  *   monthly: consecutive payments one calendar month apart, 28-31 d or the same
  *            day of month +-3 after weekend (working-day) shifts
- *   quarterly 85-97 d, yearly 355-375 d
+ *   quarterly 85-97 d, yearly 350-380 d (about 12 months: a renewal can be taken a week or two early)
  *   termly: payer key matches SLC|STUDENT LOAN|STUDENT FINANCE, or 3+ sightings
  *           at gaps of 70-200 d with a median of 90-150 d
  * regularity = share of intervals that sit inside the chosen band.
@@ -144,6 +340,25 @@ const STUDENT_LOAN_HINT = /SLC|STUDENT LOAN|STUDENT FINANCE/i;
 export function detectCadence(
   dates: IsoDay[],
   opts: { keyHint?: string } = {},
+): { cadence: Cadence; intervalDays: number; regularity: number } {
+  const base = detectCadenceByInterval(dates, opts);
+  // Pay on "the last Friday", "the last working day", "the 1st, or the Friday before": 28 or 35 days, 30 or 33. A run that
+  // the interval bands call four-weekly or cannot place is read again by the day it is due each month (detectMonthlyAnchor).
+  // Three or four payments that are ALL 27-29 days apart fit a four-weekly pay and a last-Friday pay equally well (a 28-day cycle
+  // can land on four last Fridays in a row): the interval reading stays until a 35-day gap (or a 5th payment) tells them apart.
+  const days = [...new Set(dates)].sort();
+  const allAboutFourWeeks = days.every((d, i) => i === 0 || (diffDays(days[i - 1], d) >= 27 && diffDays(days[i - 1], d) <= 29));
+  if (base.cadence === 'irregular' || (base.cadence === 'four_weekly' && !allAboutFourWeeks)) {
+    const found = detectMonthlyAnchor(days);
+    if (found) return { cadence: 'monthly', intervalDays: base.intervalDays || 30, regularity: found.regularity };
+  }
+  return base;
+}
+
+/** The cadence the interval bands give, before the pay-day rules (detectMonthlyAnchor) re-read it. */
+export function detectCadenceByInterval(
+  dates: IsoDay[],
+  opts: { keyHint?: string },
 ): { cadence: Cadence; intervalDays: number; regularity: number } {
   const days = [...new Set(dates)].sort();
   if (days.length < 2) return { cadence: 'irregular', intervalDays: 0, regularity: 0 };
@@ -177,9 +392,21 @@ export function detectCadence(
   if (monthlyHits / intervals.length >= 0.5) return result('monthly', monthlyHits / intervals.length);
 
   if (med >= 85 && med <= 97) return result('quarterly', share(85, 97));
-  if (med >= 355 && med <= 375) return result('yearly', share(355, 375));
+  if (med >= 350 && med <= 380) return result('yearly', share(350, 380));
   if (n >= 3 && med >= 90 && med <= 150 && share(70, 200) === 1) return result('termly', 1);
   return result('irregular', 0);
+}
+
+/**
+ * The due-day rule to project a monthly series with, or undefined to use the plain "same day of the month" projection.
+ * Two payments that the interval bands already call monthly can share a weekday by chance (1 Feb and 1 Mar 2026 are both
+ * Sundays): that is not a "first Sunday" pay, so a weekday rule needs 3 payments unless the bands could not place them.
+ */
+export function monthlyAnchorFor(dates: IsoDay[]): MonthlyAnchor | undefined {
+  const found = detectMonthlyAnchor(dates);
+  if (!found) return undefined;
+  if (found.anchor.kind === 'weekday' && new Set(dates).size < 3 && detectCadenceByInterval(dates, {}).cadence === 'monthly') return undefined;
+  return found.anchor;
 }
 
 /**
@@ -250,6 +477,7 @@ export interface ProjectOpts {
   lastWorkingDay?: boolean;     // pay on the last working day of each month
   intervalDays?: number;        // for irregular series (and termly when known)
   previousWorkingDay?: boolean; // shift a weekend due date back to Friday
+  anchor?: MonthlyAnchor;       // monthly only: the due-day rule found by monthlyAnchorFor (last Friday, the 1st moved early...)
 }
 
 function projectNth(last: IsoDay, cadence: Cadence, n: number, opts: ProjectOpts): IsoDay | undefined {
@@ -273,6 +501,7 @@ export function projectNext(last: IsoDay, cadence: Cadence, opts: ProjectOpts = 
 
 /** The first projected payment on or after `asOf` (rolls forward from `last`). */
 export function nextOnOrAfter(last: IsoDay, cadence: Cadence, asOf: IsoDay, opts: ProjectOpts = {}): IsoDay | undefined {
+  if (opts.anchor && cadence === 'monthly') return nextAnchored(opts.anchor, last, asOf);
   for (let n = 1; n <= 600; n++) {
     const d = projectNth(last, cadence, n, opts);
     if (!d) return undefined;

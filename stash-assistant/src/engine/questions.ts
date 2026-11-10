@@ -122,6 +122,11 @@ function cadencePhrase(c: Obligation['cadence']): string {
   }
 }
 
+/** One pay-like credit seen once (engine/income.ts singleSalaryLike): the only way a payer that is not a person has one sighting. */
+function isSinglePay(s: IncomeStream): boolean {
+  return s.txnIds.length === 1 && s.kind !== 'person';
+}
+
 function incomePhrase(s: IncomeStream): string {
   switch (s.cadence) {
     case 'weekly': return 'most weeks';
@@ -165,7 +170,9 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
   for (const s of incomes) {
     // A person, or any other payer Stash left uncounted and cannot place: never left in limbo without a question. (Two payments
     // on a cycle from a non-person are asked as few_sightings below instead.)
-    const limbo = s.kind !== 'person' && s.status === 'needs_answer' && !s.counted && !(s.txnIds.length === 2 && s.cadence !== 'irregular');
+    // A pay seen once is asked about as few_sightings below, so it is never asked twice.
+    const limbo = s.kind !== 'person' && s.status === 'needs_answer' && !s.counted && !isSinglePay(s)
+      && !(s.txnIds.length === 2 && s.cadence !== 'irregular');
     if ((s.kind !== 'person' && !limbo) || s.status !== 'needs_answer' || hasRule(rules, s.key, 'in')) continue;
     const n = s.txnIds.length;
     const about = s.pattern === 'fixed' ? '' : 'about ';
@@ -284,7 +291,17 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       [obligationEffect(o, 'confirmed', true), obligationEffect(o, 'excluded', false)], o.weeklyEquivalent));
   }
   for (const s of incomes) {
-    if (s.txnIds.length !== 2 || s.cadence === 'irregular' || s.kind === 'person' || hasRule(rules, s.key, 'in')) continue;
+    if (s.kind === 'person' || hasRule(rules, s.key, 'in')) continue;
+    // A pay seen once (still waiting): its own wording; the answer is the same two options as for two sightings.
+    if (isSinglePay(s)) {
+      if (s.status !== 'needs_answer') continue;
+      out.push(ask('few_sightings', s.key,
+        `${s.key} paid you ${formatMoney(s.typicalAmount)}, and I've only seen it once. Is it your regular pay?`,
+        ["Yes, it's my regular pay", 'No, a one-off'],
+        [incomeEffect(s, 'confirmed', true), incomeEffect(s, 'excluded', false)], s.weeklyEstimate));
+      continue;
+    }
+    if (s.txnIds.length !== 2 || s.cadence === 'irregular') continue;
     out.push(ask('few_sightings', s.key,
       `I've only seen the ${formatMoney(s.typicalAmount)} from ${s.key} twice. Is it a regular payment?`,
       ["Yes, it's regular", 'No, a one-off'],

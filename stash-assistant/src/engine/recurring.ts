@@ -24,6 +24,11 @@ const HOUSING_WORDS = /\b(?:RENT|MORTGAGE|LANDLORD|LETTINGS?|HALLS)\b/i;
 const BILL_WORDS = /COUNCIL TAX|ENERGY|WATER|ELECTRIC|BROADBAND|MOBILE|INSURANCE|TV LICEN/i;
 const DEBT_WORDS = /KLARNA|CLEARPAY|\bLOAN\b|PAY IN 3|PAYPAL CREDIT/i;
 const SAVINGS_WORDS = /\bSAVINGS?\b|\bISA\b/i;
+// Things bought once a year by card from a merchant the library does not know: a domain, hosting, a licence, a membership or
+// policy renewal. Two card payments at one of these about 12 months apart are a yearly bill, not everyday spending.
+const YEARLY_WORDS = /\b(?:RENEWAL|RENEW|ANNUAL|YEARLY|DOMAINS?|HOSTING|LICEN[CS]E|MEMBERSHIP|NAMECHEAP|GODADDY|123[- ]?REG|IONOS|PORKBUN|GANDI|HOVER|CLOUDFLARE|SQUARESPACE|WIX|HOSTINGER|BLUEHOST|SITEGROUND)\b/i;
+const YEARLY_SUBSCRIPTION_WORDS = /\b(?:DOMAINS?|HOSTING|NAMECHEAP|GODADDY|123[- ]?REG|IONOS|PORKBUN|GANDI|HOVER|CLOUDFLARE|SQUARESPACE|WIX|HOSTINGER|BLUEHOST|SITEGROUND)\b/i;
+const YEARLY_AMOUNT_SPREAD = 1.5; // the dearest renewal at most 1.5 x the cheapest (prices move, a different purchase does not)
 
 function ruleFor(key: string, rules: AnswerRule[]): AnswerRule | undefined {
   const slug = slugKey(key);
@@ -60,6 +65,7 @@ function inferKind(
   if (DEBT_WORDS.test(text)) return 'debt';
   if (BILL_WORDS.test(text)) return 'bill';
   if (SAVINGS_WORDS.test(text)) return 'savings';
+  if (YEARLY_SUBSCRIPTION_WORDS.test(text)) return 'subscription';
   return 'other';
 }
 
@@ -95,21 +101,57 @@ function paymentsLeft(descriptions: string[]): number | undefined {
   return undefined;
 }
 
+/**
+ * YEARLY_RENEWAL_RULE: card payments at a merchant the library does not know are a yearly bill (a domain, a licence, a
+ * policy) when ALL of its payments are about 12 months apart (detectCadence 'yearly') and of a similar size (the dearest at
+ * most 1.5 x the cheapest) AND the text says it is a renewal (RENEWAL, ANNUAL, MEMBERSHIP, LICENCE, a domain or hosting company):
+ * a shop or restaurant visited once a year is not a bill however regular, whether it is two visits or ten. A payment whose
+ * refunds (credits with `refundOf`) cover all of it is not a payment; a part refund leaves it one.
+ */
+function isYearlyRenewal(list: Txn[]): boolean {
+  if (list.length < 2) return false;
+  const amounts = list.map((t) => Math.abs(t.amount));
+  if (Math.max(...amounts) > YEARLY_AMOUNT_SPREAD * Math.min(...amounts)) return false;
+  const dates = list.map((t) => t.date).sort();
+  // Every gap is about a year (the yearly band of detectCadence): cheap to test, and it is the only thing that can pass.
+  for (let i = 1; i < dates.length; i++) {
+    const gap = diffDays(dates[i - 1], dates[i]);
+    if (gap < 350 || gap > 380) return false;
+  }
+  return list.some((t) => YEARLY_WORDS.test(`${t.description ?? ''} ${t.counterparty ?? ''}`));
+}
+
 export function detectObligations(
   txns: Txn[], asOf: IsoDay, opts: { rules?: AnswerRule[]; incomeWeekly?: number } = {},
 ): Obligation[] {
   const rules = opts.rules ?? [];
   const groups = new Map<string, Txn[]>();
+  // Card payments at a merchant the library does not know: never an obligation, unless they turn out to be a yearly renewal.
+  const maybeYearly = new Map<string, Txn[]>();
   for (const t of txns) {
     if (t.date > asOf || t.amount >= 0) continue;
     const key = normaliseKey(t);
     if (!key) continue;
     const rule = ruleFor(key, rules);
     const info = lookupMerchant(`${t.description ?? ''} ${t.counterparty ?? ''}`.trim());
-    if (!isCandidate(t, info, !!rule && KEEP_RULES.has(rule.meaning))) continue;
+    if (!isCandidate(t, info, !!rule && KEEP_RULES.has(rule.meaning))) {
+      if (t.type === 'card' && !info && !rule && !isPersonToPerson(t)) {
+        const list = maybeYearly.get(key);
+        if (list) list.push(t);
+        else maybeYearly.set(key, [t]);
+      }
+      continue;
+    }
     const list = groups.get(key);
     if (list) list.push(t);
     else groups.set(key, [t]);
+  }
+  // A payment is given back only when the refunds against it cover all of it; a part refund leaves a payment.
+  const refundedOf = new Map<string, number>();
+  for (const t of txns) if (t.refundOf && t.amount > 0) refundedOf.set(t.refundOf, (refundedOf.get(t.refundOf) ?? 0) + t.amount);
+  for (const [key, list] of maybeYearly) {
+    const kept = list.filter((t) => (refundedOf.get(t.id) ?? 0) < Math.abs(t.amount));
+    if (!groups.has(key) && isYearlyRenewal(kept)) groups.set(key, kept);
   }
 
   const out: Obligation[] = [];
@@ -137,9 +179,11 @@ export function detectObligations(
       intervalDays: cad.intervalDays, knownMerchant: !!info?.kind, p2p,
     });
 
-    const dom = ['monthly', 'quarterly', 'yearly'].includes(cad.cadence)
+    let dom = ['monthly', 'quarterly', 'yearly'].includes(cad.cadence)
       ? Math.round(modeOrMedian(dates.map(dayOfMonthOf)))
       : undefined;
+    // A renewal date drifts (taken early, a weekend): the latest payment is the best guide to the next, not the average day.
+    if (cad.cadence === 'yearly') dom = dayOfMonthOf(lastSeen);
     const stopped = isStopped(lastSeen, asOf, cad.cadence, cad.intervalDays);
 
     const reasons: string[] = [`${formatExact(amount)} ${cadenceWords(cad.cadence)}, seen ${g.length} times`];

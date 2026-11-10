@@ -63,7 +63,7 @@ function notCountedLine(plan: WeekPlan, questionCount: number): string | null {
   if (items.length === 0) return null;
   if (items.length === 1) {
     const it = items[0];
-    return `I haven't counted the ${money(it.amount)} from ${it.label} yet.${questionCount > 0 ? ' Question below.' : ''}`;
+    return `I haven't counted the ${money(it.amount)} from ${cleanIncomeLabel(it.label)} yet.${questionCount > 0 ? ' Question below.' : ''}`;
   }
   return `I haven't counted ${items.length} things yet.${questionCount > 0 ? ' Questions below.' : ''}`;
 }

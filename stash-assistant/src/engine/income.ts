@@ -7,15 +7,20 @@
 // counted, EXCEPT gig/wages income, which is counted at its conservative
 // estimate (a gig worker would otherwise get 0). Person income is never counted
 // until answered. Answer rules override everything.
+//
+// Edge cases (task 2.3): pay that is due on a rule rather than every N days (the last Friday, the last working day, the 1st
+// moved early) is monthly (cadence.ts monthlyAnchorFor); pay with no rhythm (freelance) is planned on a low calendar month, not
+// a weekly median that is zero (irregularMonthlyWeekly); ONE clearly pay-like credit is kept and asked about (singleSalaryLike).
 import { OCCURRENCES_PER_YEAR } from '../types';
 import type { AnswerRule, IncomeStream, IsoDay, Pence, Txn } from '../types';
 import { addDays, diffDays, formatDayMonth, weekStartOf } from '../clock';
 import { lookupMerchant } from '../fixtures/merchants';
 import {
   cadenceWords, coefficientOfVariation, confidenceScore, dayOfMonthOf, detectCadence, isLastWorkingDayPattern,
-  isStopped, median, modeOrMedian, nextOnOrAfter, percentile,
+  detectCadenceByInterval, isStopped, median, modeOrMedian, monthlyAnchorFor, nextOnOrAfter, percentile,
 } from './cadence';
-import { isFamilyKey, isPersonToPerson, normaliseKey, slugKey, titleCaseKey } from './normalise';
+import { REFUND_WORDS, isFamilyKey, isPersonToPerson, normaliseKey, slugKey, titleCaseKey } from './normalise';
+import { namesInstitution } from './moves';
 import { provisionalTreatment } from './uncertain';
 
 const STUDENT_LOAN = /\b(?:SLC|STUDENT LOAN|STUDENT FINANCE)\b/;
@@ -54,6 +59,105 @@ function irregularWeekly(streamTxns: Txn[], historyStart: IsoDay, asOf: IsoDay):
     totals.push(sum);
   }
   return Math.round(median(totals) * 0.9);
+}
+
+// Kinds whose irregular pay is planned by calendar month (freelance and other pay with no rhythm). Gig platforms keep the weekly
+// median above, and so does pay that comes every week: most of its weeks are not zero.
+const MONTHLY_PLAN_KINDS = new Set<IncomeStream['kind']>(['salary', 'wages', 'other']);
+const PLAN_MONTHS = 6;
+
+const monthOf = (day: IsoDay): string => day.slice(0, 7);
+
+/**
+ * The full calendar months to plan on: the last 6 before asOf's month that begin on or after the history's first day (a month the
+ * history only partly covers would look like a low month). Oldest first, as 'YYYY-MM'.
+ */
+function planMonths(historyStart: IsoDay, asOf: IsoDay): string[] {
+  const [hy, hm, hd] = historyStart.split('-').map(Number);
+  const [ay, am] = asOf.split('-').map(Number);
+  const firstIdx = hd === 1 ? hy * 12 + (hm - 1) : hy * 12 + hm; // the 1st of the month is the only day that starts a full one
+  const lastIdx = ay * 12 + (am - 1) - 1; // the month before this one
+  const out: string[] = [];
+  for (let idx = Math.max(firstIdx, lastIdx - PLAN_MONTHS + 1); idx <= lastIdx; idx++) {
+    out.push(`${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, '0')}`);
+  }
+  return out;
+}
+
+function monthTotals(txns: Txn[], months: string[]): number[] {
+  const byMonth = new Map<string, number>(months.map((m) => [m, 0]));
+  for (const t of txns) {
+    const m = monthOf(t.date);
+    if (byMonth.has(m)) byMonth.set(m, (byMonth.get(m) ?? 0) + t.amount);
+  }
+  return months.map((m) => byMonth.get(m) ?? 0);
+}
+
+/**
+ * IRREGULAR_MONTHLY_RULE: what to plan on, per month, for pay that comes one to three times a month, at no fixed time and no
+ * fixed size (freelance work, a few clients). A weekly median is zero for it (most weeks have no payment), so it was planned as
+ * £0. The rule: take each of the last 6 FULL calendar months (zero months included) and plan on the LOW QUARTILE, never the
+ * mean: the lowest month when there are 3 or 4 of them, the second lowest when there are 5 or 6 (one dry month does not
+ * zero the plan). A good month, or two, never lifts the figure; only a pattern of good months can. With only 1 or 2 full
+ * months there is no low point to find, so plan on half of the lowest. With no full month: undefined (the weekly median above
+ * still applies). Pence per month.
+ */
+export function irregularMonthlyPlan(totals: number[]): number | undefined {
+  if (totals.length === 0) return undefined;
+  const sorted = [...totals].sort((a, b) => a - b);
+  if (sorted.length < 3) return sorted[0] / 2;
+  return sorted[Math.floor((sorted.length - 1) / 4)];
+}
+
+const monthlyToWeekly = (perMonth: number): Pence => Math.max(0, Math.round((perMonth * 12) / 52));
+
+/**
+ * PAY_WORDING: a credit says it is pay. SALARY, WAGES or PAYROLL on their own; PAY or SAL (a Nigerian bank's short form) only
+ * beside a company marker (LTD, LIMITED, PLC, LLP, INC): 'ACME LTD PAY'. Never 'PAY BACK', 'PAY OUT', 'PAY FOR', 'APPLE PAY',
+ * 'MONZO PAY', 'TOP UP', 'CLAIM' or 'EXPENSES' (money back, not pay).
+ */
+const PAY_NOT_WAGES = /\bPAY\s*(?:BACK|OUT|IN|FOR|ME|TO|UP|NOW|BY)\b|\b(?:APPLE|GOOGLE|SAMSUNG|MONZO|PAYPAL|VINTED|AMAZON)\s*PAY\b|\bCLAIMS?\b|\bTOP\s?UP\b|\bEXPENSES?\b/;
+const COMPANY_MARK = /\b(?:LTD|LIMITED|PLC|LLP|INC)\b/;
+function payWording(description: string): boolean {
+  const up = description.toUpperCase();
+  if (PAY_NOT_WAGES.test(up)) return false;
+  if (/\b(?:SALARY|WAGES?|PAYROLL)\b/.test(up)) return true;
+  return COMPANY_MARK.test(up) && /\b(?:PAY|SAL)\b/.test(up);
+}
+/** Banks, e-money and investment firms, and expense money: their credits are never pay, whatever the amount or the wording. */
+const MONEY_FIRMS = /\b(?:WISE|TRANSFERWISE|PAYPAL|COINBASE|KRAKEN|BINANCE|CRYPTO|TRADING ?212|FREETRADE|ETORO|NUTMEG|VANGUARD|HARGREAVES|PAYONEER|SKRILL|NETELLER|REVOLUT|BANK|BUILDING SOCIETY|INVEST(?:MENTS?|ING)?|SECURITIES|BROKERS?|EXCHANGE|WEALTH|PENSIONS?|EXPENSES?)\b/;
+/**
+ * The credit comes from a bank, e-money or investment firm, or is expenses: money that is not pay however it repeats. A bank or
+ * building society EMPLOYER is the exception: SALARY or PAYROLL beside a company marker (LTD, LIMITED, PLC, LLP, INC) or BUILDING
+ * SOCIETY is pay ('BARCLAYS BANK UK PLC SALARY'). 'FROM MONZO SALARY' (a move from the user's own bank) has no marker and stays out.
+ */
+const notPayer = (text: string): boolean => {
+  const up = text.toUpperCase();
+  if (/\bEXPENSES?\b/.test(up)) return true;
+  if (/\b(?:SALARY|PAYROLL)\b/.test(up) && (COMPANY_MARK.test(up) || /\bBUILDING SOCIETY\b/.test(up))) return false;
+  return MONEY_FIRMS.test(up) || namesInstitution(text);
+};
+const SALARY_LIKE = /\b(?:SALARY|PAYROLL|SAL)\b/;
+/**
+ * A single pay-like credit stays in the list (and is asked about) only while it could still be the first of a series: within
+ * 45 days of today (a month's pay, plus two weeks' grace). An older one with no second payment is a one-off.
+ */
+const SINGLE_PAY_DAYS = 45;
+
+/**
+ * SINGLE_SALARY_RULE: ONE credit by bank transfer (BACS or Faster Payment) from a payer that is not a person, saying SALARY,
+ * WAGES, PAYROLL or PAY, and not a refund, a student loan, a benefit or a gig platform. A new account shows one pay and nothing
+ * more. It is not assumed to repeat: it is listed, NOT counted (uncertain money in), and one `few_sightings` question asks if it
+ * is regular pay.
+ */
+function singleSalaryLike(t: Txn, key: string, asOf: IsoDay): boolean {
+  if (t.type !== 'bacs' && t.type !== 'faster_payment') return false;
+  if (diffDays(t.date, asOf) > SINGLE_PAY_DAYS) return false;
+  const text = (t.description ?? '').toUpperCase();
+  if (!payWording(text) || notPayer(`${key} ${text}`) || REFUND_WORDS.test(text)) return false;
+  if (STUDENT_LOAN.test(key) || GIG.test(key) || BENEFIT.test(key)) return false;
+  const info = lookupMerchant(key) ?? lookupMerchant(t.description);
+  return !(info?.kind === 'gig' || info?.kind === 'benefit' || info?.kind === 'student_loan');
 }
 
 const TERMLY_CYCLE_DAYS = 400;
@@ -100,10 +204,15 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
   }
 
   const streams: IncomeStream[] = [];
+  // Counted streams that plan by calendar month (irregularMonthlyPlan): their estimates are set together once all are known.
+  const monthlyPlanned: { stream: IncomeStream; txns: Txn[] }[] = [];
+  const months = planMonths(historyStart, asOf);
   for (const [key, list] of groups) {
     const g = [...list].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
     const p2p = mostly(g, isPersonToPerson);
-    if (g.length < 2 && !p2p) continue; // a single credit is not a stream (unless it is a person)
+    // A single credit is not a stream, unless it is a person (asked about) or clearly pay (singleSalaryLike).
+    const single = g.length === 1 && !p2p;
+    if (single && !singleSalaryLike(g[0], key, asOf)) continue;
 
     const dates = g.map((t) => t.date);
     const amounts = g.map((t) => t.amount);
@@ -131,6 +240,7 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
       const fixed = cv < 0.05 && (cad.cadence === 'monthly' || cad.cadence === 'four_weekly');
       kind = fixed && g.every((t) => t.type === 'bacs') ? 'salary' : 'wages';
     } else kind = 'other';
+    if (single) kind = SALARY_LIKE.test(g[0].description.toUpperCase()) ? 'salary' : 'wages';
 
     // --- pattern ---
     // Gig pay is irregular by nature: a weekly payout with missed weeks has a
@@ -141,15 +251,20 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
 
     // --- timing ---
     const lastWorkingDay = cad.cadence === 'monthly' && isLastWorkingDayPattern(dates);
-    const dom = ['monthly', 'quarterly', 'yearly'].includes(cad.cadence)
+    // Pay due on a rule (the last Friday, the 1st moved early): project by the rule, and do not claim "around the 27th".
+    const anchor = cad.cadence === 'monthly' ? monthlyAnchorFor(dates) : undefined;
+    let dom = ['monthly', 'quarterly', 'yearly'].includes(cad.cadence)
       ? Math.round(modeOrMedian(dates.map(dayOfMonthOf)))
       : undefined;
+    if (cad.cadence === 'yearly') dom = dayOfMonthOf(lastSeen); // a renewal date drifts: the latest one is the best guide
+    if (anchor?.kind === 'weekday') dom = undefined;
+    else if (anchor && anchor.day <= 28) dom = anchor.day;
     const cycle = cad.cadence === 'termly' ? termlyCycle(dates, lastSeen) : undefined;
     let nextExpected: IsoDay | undefined;
     if (cycle && cycle.size >= 3) nextExpected = nextTermlyAfter(cycle, addDays(asOf, -1));
     else if (regularCadence) {
       nextExpected = nextOnOrAfter(lastSeen, cad.cadence, asOf, {
-        dayOfMonth: dom, lastWorkingDay, intervalDays: cad.intervalDays,
+        dayOfMonth: dom, lastWorkingDay, intervalDays: cad.intervalDays, anchor,
         previousWorkingDay: cad.cadence === 'monthly' && dom !== undefined && dom >= 28,
       });
     }
@@ -158,7 +273,12 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
 
     // --- conservative weekly estimate ---
     let weeklyEstimate: Pence;
-    if (kind === 'student_loan' && cad.cadence === 'termly') {
+    let planByMonth = false;
+    if (single) {
+      // One pay seen once: if it is regular, monthly is the lowest common rhythm (12 a year, not 13, 26 or 52), so the figure
+      // can only be too low, never too high. It is not counted until the user says it is regular (status below).
+      weeklyEstimate = monthlyToWeekly(latest);
+    } else if (kind === 'student_loan' && cad.cadence === 'termly') {
       const nextAfterLast = cycle ? nextTermlyAfter(cycle, lastSeen) : undefined;
       const spanDays = nextAfterLast ? diffDays(lastSeen, nextAfterLast) : 122;
       weeklyEstimate = Math.round(latest / Math.max(1, Math.round(spanDays / 7)));
@@ -170,6 +290,11 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
       // Not counted, but the question needs a sensible "how far could this move the budget".
       const weeks = Math.max(4, diffDays(dates[0], asOf) / 7);
       weeklyEstimate = Math.round((0.9 * amounts.reduce((a, b) => a + b, 0)) / weeks);
+    } else if (MONTHLY_PLAN_KINDS.has(kind) && cad.cadence !== 'weekly' && months.length > 0) {
+      // Pay with no rhythm and no fixed size: plan by calendar month (irregularMonthlyPlan), not by a weekly median of zeros.
+      const perMonth = irregularMonthlyPlan(monthTotals(g, months));
+      weeklyEstimate = monthlyToWeekly(perMonth ?? 0);
+      planByMonth = true;
     } else {
       weeklyEstimate = irregularWeekly(g, historyStart, asOf);
     }
@@ -181,14 +306,29 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     });
 
     // --- reasons ---
-    const reasons: string[] = [`${g.length} payments, ${cadenceWords(cad.cadence)}`];
-    if (pattern === 'fixed') reasons.push('The amount stays the same');
+    const reasons: string[] = [single
+      ? 'Paid once so far, and it looks like pay'
+      : `${g.length} payments, ${cadenceWords(cad.cadence)}`];
+    if (planByMonth) reasons.push('Paid at no fixed time, so I plan on a quiet month');
+    if (single) { /* one payment says nothing about its size or rhythm */ }
+    else if (pattern === 'fixed') reasons.push('The amount stays the same');
     else if (pattern === 'variable') reasons.push('The amount changes a little each time');
     else reasons.push('The amount changes a lot');
-    if (lastWorkingDay) reasons.push('Paid on the last working day of the month');
+    if (anchor?.kind === 'weekday') reasons.push(`Paid on the ${anchor.nth === 'last' ? 'last' : ORDINALS[anchor.nth]} ${weekdayWord(anchor.weekday)} of the month`);
+    else if (lastWorkingDay || (anchor?.kind === 'date' && anchor.day === 31)) reasons.push('Paid on the last working day of the month');
     if (kind === 'allowance') reasons.push('A regular payment from family');
     if (kind === 'person') reasons.push('Comes from a person, so it could be income, paying back or a gift');
     if (stopped) reasons.push(`Last paid ${formatDayMonth(lastSeen)}, so it may have stopped`);
+
+    // Pay planned by month counts before an answer only when its credits say they are pay and the payer is not a money firm.
+    const anyPayWording = g.some((t) => payWording(t.description));
+    const moneyFirm = g.some((t) => notPayer(`${key} ${t.description}`));
+    const paysByPlan = anyPayWording && !moneyFirm;
+    // Credits that are not clearly pay wait for an answer whatever their rhythm: from a money firm; or, with fewer than 4
+    // payments, a rhythm only the weekday rule found (two payments 35 days apart on a first Tuesday) with no pay wording.
+    const weekdayOnly = cad.cadence === 'monthly' && anchor?.kind === 'weekday' && detectCadenceByInterval(dates, {}).cadence !== 'monthly';
+    const unplaced = ['salary', 'wages', 'other'].includes(kind)
+      && (moneyFirm || (weekdayOnly && g.length < 4 && !anyPayWording));
 
     // --- status ---
     let status: IncomeStream['status'];
@@ -201,8 +341,11 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     } else if (rule) {
       status = 'excluded'; counted = false;
       reasons.push(`You told me this is not income (${rule.meaning.replace('_', ' ')})`);
-    } else if (kind === 'person' || stopped) {
-      // Uncertain money in is not income until answered (UNCERTAIN_MONEY_RULE, engine/uncertain.ts).
+    } else if (kind === 'person' || stopped || single || (planByMonth && (months.length < 3 || !paysByPlan)) || unplaced) {
+      // Uncertain money in is not income until answered (UNCERTAIN_MONEY_RULE, engine/uncertain.ts). One pay seen once is
+      // uncertain too: it is not assumed to repeat until the user says it is regular. So is pay with no rhythm and fewer than 3
+      // full months to show its quiet months (one or two good months would set the plan), and so is pay that does not say it is
+      // pay (PAY_WORDING) or comes from a bank, e-money or investment firm or is expenses: the user is asked first.
       status = 'needs_answer'; counted = provisionalTreatment('in') === 'count';
     } else if (confidence >= 0.8) {
       status = 'assumed'; counted = true;
@@ -213,20 +356,49 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
       status = 'needs_answer'; counted = false;
     }
 
+    // One pay the user has called regular: plan it as monthly (see the estimate above) from the day it was paid.
+    let cadence = cad.cadence;
+    if (single && status === 'confirmed') {
+      cadence = 'monthly'; pattern = 'fixed'; dom = dayOfMonthOf(lastSeen);
+      nextExpected = nextOnOrAfter(lastSeen, 'monthly', asOf, { dayOfMonth: dom, previousWorkingDay: dom >= 28 });
+    }
+
     const label = incomeLabel(kind, key, info?.label);
     const stream: IncomeStream = {
       id: `inc_${slugKey(key)}`, key, label, kind,
-      cadence: cad.cadence, pattern, typicalAmount, weeklyEstimate,
+      cadence, pattern, typicalAmount, weeklyEstimate,
       txnIds: g.map((t) => t.id), confidence, status, counted, reasons,
     };
     if (dom !== undefined) stream.dayOfMonth = dom;
     if (nextExpected) stream.nextExpected = nextExpected;
     streams.push(stream);
+    if (planByMonth && counted && rule?.weeklyEstimate === undefined) monthlyPlanned.push({ stream, txns: g });
+  }
+
+  // Counted pay planned by calendar month shares ONE plan: the quiet months of all such streams together (a freelancer with
+  // three clients who each pay now and then is steady in total), split between the streams by how much each paid. The parts add
+  // up to that one figure, so counting every stream never counts a month twice. Streams not counted (still being asked about)
+  // keep their own standalone figure above.
+  if (monthlyPlanned.length > 1) {
+    const together = months.length > 0
+      ? irregularMonthlyPlan(monthTotals(monthlyPlanned.flatMap((p) => p.txns), months))
+      : undefined;
+    if (together !== undefined) {
+      const paid = monthlyPlanned.map((p) => monthTotals(p.txns, months).reduce((a, b) => a + b, 0));
+      const all = paid.reduce((a, b) => a + b, 0);
+      monthlyPlanned.forEach((p, i) => {
+        p.stream.weeklyEstimate = monthlyToWeekly(all > 0 ? (together * paid[i]) / all : 0);
+      });
+    }
   }
 
   return streams.sort((a, b) =>
     Number(b.counted) - Number(a.counted) || b.weeklyEstimate - a.weeklyEstimate || a.id.localeCompare(b.id));
 }
+
+const ORDINALS = ['', 'first', 'second', 'third', 'fourth'];
+const WEEKDAY_WORDS = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const weekdayWord = (weekday: number): string => WEEKDAY_WORDS[weekday];
 
 function incomeLabel(kind: IncomeStream['kind'], key: string, merchantLabel?: string): string {
   switch (kind) {
