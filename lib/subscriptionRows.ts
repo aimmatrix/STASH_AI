@@ -5,9 +5,9 @@
 
 import { STASH_PRO_NAME } from './proFeatures';
 import type { Subscription } from './subscriptionDetector';
+import { calendarDaysBetween } from '../utils/calendarDays';
 import { parseLocalDate } from '../utils/paydayLogic';
 
-const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
 /** At or below this many days out, the countdown is highlighted. */
 export const URGENT_DAYS = 3;
@@ -17,8 +17,14 @@ export interface SubscriptionRow {
     merchant: string;
     /** "Jul 22", or "Day 22" when the row has no concrete next billing date. */
     dateLabel: string;
-    /** "2d" / "Due today", or null when there is no date to count down to. */
+    /**
+     * English source for the countdown ("Due today", "Tomorrow", "{count} days"), or null
+     * when there is no date to count down to. Translate, then fill {count} with daysLeft.
+     * Not Intl's unit format: Hermes renders it as "2 day".
+     */
     daysLabel: string | null;
+    /** Whole calendar days to the next bill (0 or less = due), or null when undated. */
+    daysLeft: number | null;
     urgent: boolean;
     amount: number;
     currency: string;
@@ -59,9 +65,8 @@ export function buildSubscriptionRows(
     return subscriptions
         .map((sub, index) => {
             const nextDate = sub.next_billing_date ? parseLocalDate(sub.next_billing_date) : null;
-            const daysLeft = nextDate
-                ? Math.ceil((nextDate.getTime() - now.getTime()) / MS_PER_DAY)
-                : null;
+            // Calendar days, not ms / 86 400 000: the clock-change day is 23 or 25 hours long.
+            const daysLeft = nextDate ? calendarDaysBetween(now, nextDate) : null;
 
             return {
                 row: {
@@ -71,7 +76,8 @@ export function buildSubscriptionRows(
                         ? nextDate.toLocaleDateString(locale, { month: 'short', day: 'numeric' })
                         : `Day ${sub.billing_day}`,
                     daysLabel:
-                        daysLeft === null ? null : daysLeft <= 0 ? 'Due today' : locale === 'en-US' ? `${daysLeft}d` : new Intl.NumberFormat(locale, { style: 'unit', unit: 'day', unitDisplay: 'short' }).format(daysLeft),
+                        daysLeft === null ? null : daysLeft <= 0 ? 'Due today' : daysLeft === 1 ? 'Tomorrow' : '{count} days',
+                    daysLeft,
                     urgent: daysLeft !== null && daysLeft <= URGENT_DAYS,
                     amount: Number(sub.amount),
                     // Store-billed rows carry their own currency — show it,

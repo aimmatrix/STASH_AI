@@ -784,8 +784,9 @@ describe('Save (vNext layout)', () => {
             expect(email).toBeTruthy();
             const json = texts(ui);
             expect(json.indexOf('Continue with email')).toBeLessThan(json.indexOf('By continuing'));
-            expect(json.indexOf('By continuing')).toBeLessThan(json.indexOf('How did you hear about Stash?'));
             expect(json.indexOf('By continuing')).toBeLessThan(json.indexOf('Have a code?'));
+            // "Have a code?" sits above the chips, so it is never the half-visible line under the footer.
+            expect(json.indexOf('Have a code?')).toBeLessThan(json.indexOf('How did you hear about Stash?'));
             ui.unmount();
         }
     });

@@ -228,6 +228,8 @@ export function GoalProgressCard({
     // to "£4…" beside the countdown and +. The default size keeps the one line it always had.
     const { fontScale } = useWindowDimensions();
     const amountLines = fontScale > 1 ? 2 : 1;
+    // The Atlas line is a full sentence: give it a third line at large text instead of "…see t…".
+    const atlasLines = fontScale > 1.2 ? 3 : 2;
 
     return (
         <Pressable
@@ -244,7 +246,7 @@ export function GoalProgressCard({
                 </View>
 
                 <View style={styles.nameRow}>
-                    <Text style={styles.name} numberOfLines={1} translate={false}>{goal.name}</Text>
+                    <Text style={styles.name} numberOfLines={2} translate={false}>{goal.name}</Text>
 
                     {/* Priority is a bare flame, and only for HIGH — the list
                         already sorts by priority, so badging every card would
@@ -369,7 +371,7 @@ export function GoalProgressCard({
             {/* ---- The accepted plan, read-only (personal goals) ---- */}
             {planLine && !shared ? (
                 <View style={styles.planRow}>
-                    <Text style={styles.atlasText} numberOfLines={2} translate={false}>{planLine}</Text>
+                    <Text style={styles.atlasText} numberOfLines={atlasLines} translate={false}>{planLine}</Text>
                 </View>
             ) : null}
 
@@ -391,7 +393,7 @@ export function GoalProgressCard({
                         : `${translateUiString('Ask Atlas about')} ${goal.name}`}
                 >
                     <Text style={styles.atlasName}>{shared ? translateUiString('Group plan') : 'Atlas'}</Text>
-                    <Text style={styles.atlasText} numberOfLines={2} translate={false}>{shared ? (planLine ?? atlasLine) : atlasLine}</Text>
+                    <Text style={styles.atlasText} numberOfLines={atlasLines} translate={false}>{shared ? (planLine ?? atlasLine) : atlasLine}</Text>
                     <ChevronRight color="#A5B4FC" size={14} strokeWidth={2} />
                 </Pressable>
             )}

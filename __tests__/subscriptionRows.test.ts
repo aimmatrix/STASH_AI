@@ -42,7 +42,34 @@ const NOW = new Date(2026, 6, 20); // Monday 20 July 2026
 describe('buildSubscriptionRows', () => {
     it('counts down the days to the next bill', () => {
         const [row] = buildSubscriptionRows([sub({ id: 'a', next_billing_date: '2026-07-22' })], 'GBP', NOW);
-        expect(row.daysLabel).toBe('2d');
+        expect(row.daysLabel).toBe('{count} days');
+        expect(row.daysLeft).toBe(2);
+    });
+
+    it('says "Tomorrow" for one day, never Intl\'s "1 day" / Hermes\'s "2 day"', () => {
+        const [row] = buildSubscriptionRows([sub({ id: 'a', next_billing_date: '2026-07-21' })], 'GBP', NOW, 'en');
+        expect(row.daysLabel).toBe('Tomorrow');
+        expect(row.daysLeft).toBe(1);
+        const [later] = buildSubscriptionRows([sub({ id: 'b', next_billing_date: '2026-07-30' })], 'GBP', NOW, 'de');
+        expect(later.daysLabel).toBe('{count} days');
+        expect(later.daysLeft).toBe(10);
+    });
+
+    it('counts calendar days across the October clock change', () => {
+        // 25 Oct 2026 is 25 hours long in the UK. From 00:30 that day to a bill on the 26th is
+        // 24.5 hours, which ms / day rounds up to 2; it is 1 calendar day ("Tomorrow").
+        const tz = process.env.TZ;
+        process.env.TZ = 'Europe/London';
+        try {
+            // Guard: the clock really changes in this zone (jest otherwise runs in UTC).
+            expect(new Date(2026, 9, 24).getTimezoneOffset()).not.toBe(new Date(2026, 9, 26).getTimezoneOffset());
+            const justAfterMidnight = new Date(2026, 9, 25, 0, 30);
+            const [row] = buildSubscriptionRows([sub({ id: 'a', next_billing_date: '2026-10-26' })], 'GBP', justAfterMidnight);
+            expect(row.daysLeft).toBe(1);
+            expect(row.daysLabel).toBe('Tomorrow');
+        } finally {
+            process.env.TZ = tz;
+        }
     });
 
     it('says "Due today" on the billing day and for anything overdue', () => {
