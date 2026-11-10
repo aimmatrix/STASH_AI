@@ -136,14 +136,14 @@ function scanAll(text: string): Scanned {
     blank(m.index!, m[0].length);
   }
 
-  // 1c. Times said without am/pm or a colon: "at 3", "11 o'clock". They could be either half of the day.
+  // 1c. Times said without am/pm or a colon: "at 3", "by 3", "before 11", "11 o'clock". They could be either half of the day.
   const bothHalves = (h: number) => (h === 12 ? [720, 0] : h === 0 ? [0] : h < 12 ? [h * 60, h * 60 + 720] : [h * 60]);
   for (const m of [...w.matchAll(/(?<![\d.,])\b(\d{1,2})\s*o['’]?\s*clock\b/gi)]) {
     if (+m[1] > 12) { ambiguous.push(m[0]); blank(m.index!, m[0].length); continue; }
     times.push({ text: m[0], minutes: bothHalves(+m[1]) });
     blank(m.index!, m[0].length);
   }
-  for (const m of [...w.matchAll(/\bat\s+(\d{1,2})(?![\d:.,]|\s*(?:%|percent|p\b|pence|pounds?|quid|naira|kobo|k\b|m\b|am\b|pm\b|a\s+(?:day|week|month)|per\b|each\b|days?\b|weeks?\b|months?\b|years?\b|bills?\b|goals?\b|payments?\b))/gi)]) {
+  for (const m of [...w.matchAll(/\b(?:at|before|by|after|around|until|till|from)\s+(\d{1,2})(?![\d:.,]|\s*(?:%|percent|p\b|pence|pounds?|quid|naira|kobo|k\b|m\b|am\b|pm\b|a\s+(?:day|week|month)|per\b|each\b|days?\b|weeks?\b|months?\b|years?\b|bills?\b|goals?\b|payments?\b))/gi)]) {
     const h = +m[1];
     if (h > 23) continue;
     times.push({ text: m[0], minutes: bothHalves(h) });
@@ -556,6 +556,11 @@ const CLAIM_SCOPE = `(?:your\\s+|the\\s+|this\\s+|this\\s+week'?s\\s+|the\\s+wee
 const OVER_CLAIM = new RegExp(`\\b(?:over|above|past|beyond|exceeded|blown|bust(?:ed)?)\\s+${CLAIM_SCOPE}(?:budget|amount|limit|plan|allowance)\\b|\\bin the red\\b|\\boverspen[dt]\\w*|\\b(?:you|we)(?:'re|\\s+are|'ve|\\s+have)\\s+(?:still\\s+|now\\s+|already\\s+|a bit\\s+|a little\\s+|slightly\\s+|gone\\s+|went\\s+)?(?:behind|over)\\b(?!\\s*(?:by\\s+)?(?:about\\s+|around\\s+)?[£₦\\d])(?:\\s+today)?`, 'gi');
 const UNDER_CLAIM = new RegExp(`\\b(?:under|within|below|inside)\\s+${CLAIM_SCOPE}(?:budget|amount|limit|plan|allowance)\\b(?:\\s+today)?|\\bon\\s+(?:the\\s+right\\s+)?track\\b(?:\\s+today)?|\\bin the black\\b|\\b(?:you|we)(?:'re|\\s+are)\\s+(?:still\\s+|now\\s+)?(?:ahead|fine|good|ok|okay|sorted|covered|doing (?:well|great|fine|ok))\\b(?:\\s+today)?`, 'gi');
 
+// Review round 3: room, afford and reassurance said with no figure ('You can afford a treat', 'Plenty of room', "You haven't gone over",
+// 'Treat yourself'). Read as 'not over' and checked against the week (or today) like UNDER_CLAIM, but only when the engine gave no
+// fit meaning of its own (an afford ask that fits is checked by the fit rules; one that does not fit never reaches the model).
+const ROOM_CLAIM = new RegExp(`\\bcan\\s+(?:still\\s+|easily\\s+|totally\\s+)?afford\\b(?:[^.!?;,\\n]*?\\btoday\\b)?|\\baffordable\\b|\\bgo for it\\b|\\bgo ahead\\b|\\btreat yourself\\b|\\blooking good\\b|\\bon budget\\b|\\b(?:plenty|lots|loads|bit|some|enough|still)\\s+(?:of\\s+)?(?:room|space|headroom|money)\\b|\\b(?:got|have|has|there'?s|there is)\\s+(?:still\\s+)?(?:got\\s+)?(?:some\\s+|plenty\\s+|enough\\s+)?(?:room|space|headroom|left)\\b(?:[^.!?;,\\n]*?\\btoday\\b)?|\\b(?:haven'?t|have not|hasn'?t|didn'?t|did not)\\s+(?:gone|go|been)\\s+over\\b`, 'gi');
+
 const DATE_WORDS = /\b(?:week-?end|end of (?:the |this |next )?(?:month|week)|month[- ]end|christmas(?: day| eve)?|boxing day|new year(?:'s|’s)?(?: day| eve)?|easter|bank holiday|half[- ]term|payday|pay day)\b/gi;
 
 const FOREIGN_CURRENCY = /[$€¥₹₩₽₺₱฿₫₴₪]|\b(?:usd|eur|cad|aud|inr|jpy|zar|ghs|kes)\s*\d|\d\s*(?:k\s*)?(?:dollars?|bucks?|euros?|cents?|usd|eur|cad|aud|inr|jpy|rupees?|yen|rand|zar|cedis?|ghs|kes|shillings?|pesos?|francs?|d[oó]lar(?:es)?|libras?|rupias?|reais|reales|yuan|rmb|liras?|dirhams?|riyals?|rials?|won|baht|ringgit|zlot(?:y|ys|e)|kron(?:a|e|er|or)|forints?|centavos?|c[eé]ntimos?|eurocents?)(?![\p{L}])/iu;
@@ -747,7 +752,9 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
 
   // An over or under claim with no figure ('You're over budget', "You're on track") must match the engine: the week's room, or today's
   // when the claim says today. FAIL-SAFE: with no week to check against, or a claim that is negated, asked or hedged, it is refused.
-  for (const [re, saysOver] of [[OVER_CLAIM, true], [UNDER_CLAIM, false]] as const) {
+  const claims: [RegExp, boolean][] = [[OVER_CLAIM, true], [UNDER_CLAIM, false]];
+  if (!allowed.fit.fits && !allowed.fit.nofit) claims.push([ROOM_CLAIM, false]);
+  for (const [re, saysOver] of claims) {
     for (const m of plain.matchAll(re)) {
       const day = ctx.day;
       const today = /\btoday\b/i.test(m[0]);

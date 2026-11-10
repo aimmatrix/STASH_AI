@@ -683,3 +683,32 @@ describe('fixer round 2, finding 7: an over or under claim with no figure must m
     refuses(hand({ allowedNumbers: ['£230'] }), ["You're under budget this week."]);
   });
 });
+
+describe('review round 3: room and afford said with no figure; times after by, before, around', () => {
+  it('over-budget Sam (no afford ask): "can afford", "go for it", "plenty of room", "haven\'t gone over" are refused', async () => {
+    const { ctx } = await overSam();
+    refuses(ctx(), [
+      'You can afford a treat today.', 'Yes, go for it, you can afford it.', "You've still got room this week.", 'Plenty of room this week.',
+      "You haven't gone over this week.", "You're right on budget.", "You've still got some left this week.", 'Looking good this week, keep it up.',
+      "Treat yourself, you've earned it.",
+    ]);
+    accepts(ctx(), ["You're £20 over this week's amount.", "You're £20 over the week and £218 over today."]);
+  });
+  it('plain Sam (£230 left): the same words are true, so they pass', async () => {
+    const { ctx } = await plainSam();
+    accepts(ctx(), ['You can afford a treat today.', 'Plenty of room this week.', "You haven't gone over this week.", 'Go for it, you have £230 left.']);
+  });
+  it('through the router: an over-budget "can I get a jacket" answered "Yes, you can afford it." is refused and logged once', async () => {
+    const llm = new FakeLlm({ reply: 'Yes, you can afford it.' });
+    const { say, state } = await overSam(llm);
+    const out = await say('can I get a jacket this week?');
+    expect(llm.replyCalls).toHaveLength(1);
+    expect(out[0].text).not.toBe('Yes, you can afford it.');
+    expect(state.guardLog).toHaveLength(1);
+  });
+  it('a time after "by", "before", "after", "until" that only equals an engine figure is refused', async () => {
+    const { ctx } = await plainSam();
+    refuses(ctx(), ['Rent leaves your account before 11 on Sun.', "I'll check in by 3 on Fri.", 'Your night out starts after 11 on Fri.', 'The bill is open until 3 on Sun.']);
+    accepts(ctx(), ['You have £230 left, about £32 a day for 7 days.']);
+  });
+});
