@@ -23,9 +23,9 @@
 
 **09:00 Stash · question**
 > One thing so I get this right (1 of 3):
-> Your Deliveroo pay changes a lot. I'll plan on £194 a week, your quieter weeks. OK?
+> Your pay from Deliveroo and Uber changes a lot, so I'll plan on £194 a week for Deliveroo and £107 for Uber (your quieter weeks). OK?
 > 1 Yes, that works
-> 2 Use a different amount
+> 2 No, ask me one by one
 
 _Sign-up: welcome and first question_
 
@@ -35,22 +35,10 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll plan on £194 a week from Deliveroo. Your week stays *£247*.
+> Got it, I'll plan on £194 a week from Deliveroo and £107 from Uber. Your week stays *£247*.
 
 **09:00 Stash · question**
 > One thing so I get this right (2 of 3):
-> Your Uber pay changes a lot. I'll plan on £107 a week, your quieter weeks. OK?
-> 1 Yes, that works
-> 2 Use a different amount
-
-**09:00 You**
-> 1
-
-**09:00 Stash · answer_ack**
-> Got it. I'll plan on £107 a week from Uber. Your week stays *£247*.
-
-**09:00 Stash · question**
-> One thing so I get this right (3 of 3):
 > K AHMED has sent you about £300 twice. What is it?
 > 1 Part of my income
 > 2 Someone paying me back
@@ -60,7 +48,19 @@ _Answer the questions_
 > 2
 
 **09:00 Stash · answer_ack**
-> Got it. I won't count K AHMED as income. Your week stays *£247*.
+> Got it, I won't count K AHMED as income. Your week stays *£247*.
+
+**09:00 Stash · question**
+> One thing so I get this right (3 of 3):
+> ASOS.COM paid you £45. Was it a refund?
+> 1 Yes, a refund
+> 2 No, it's income
+
+**09:00 You**
+> 1
+
+**09:00 Stash · answer_ack**
+> Got it, I won't count the £45 as income. Your week stays *£247*.
 
 _Normal day (Monday)_
 
@@ -93,10 +93,6 @@ _Morning_
 
 **08:30 Stash · daily_reminder**
 > Morning Jay ☀️ *£35 to spend today.* £176 left this week.
->
-> Quick one: ASOS.COM paid you £45. Was it a refund?
-> 1 Yes, a refund
-> 2 No, it's income
 
 _Set a goal_
 

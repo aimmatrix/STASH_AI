@@ -127,9 +127,10 @@ describe('answering questions', () => {
     expect(state.questions.find((q) => q.kind === 'variable_income')?.status).toBe('answered');
   });
 
-  it('three questions during onboarding, one per message, and the rest stay queued', async () => {
-    const { say, state } = await setup({ persona: 'jay' }); // Jay has four
-    expect(state.questions.filter((q) => q.status !== 'answered')).toHaveLength(4);
+  it('three questions during onboarding, one per message', async () => {
+    // task 6.3: Jay's Deliveroo and Uber pay are ONE question now, so he has three (not four). "The fourth waits" is kept in test/onboardingTrim.spec.ts.
+    const { say, state } = await setup({ persona: 'jay' });
+    expect(state.questions.filter((q) => q.status !== 'answered')).toHaveLength(3);
     const second = await say('1');
     expect(kinds(second)).toEqual(['answer_ack', 'question']);
     expect(second[1].text).toContain('(2 of 3)');
@@ -137,9 +138,9 @@ describe('answering questions', () => {
     expect(kinds(third)).toEqual(['answer_ack', 'question']);
     expect(third[1].text).toContain('(3 of 3)');
     const last = await say('1');
-    expect(kinds(last)).toEqual(['answer_ack']); // the fourth is left for the scheduler to piggyback
+    expect(kinds(last)).toEqual(['answer_ack']);
     expect(state.flags.onboardingQuestionsAsked).toBe(3);
-    expect(state.questions.filter((q) => q.status === 'queued')).toHaveLength(1);
+    expect(state.questions.filter((q) => q.status === 'queued')).toHaveLength(0);
     expect(state.questions.filter((q) => q.status === 'asked')).toHaveLength(0);
   });
 

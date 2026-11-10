@@ -23,7 +23,7 @@
 
 **09:00 Stash · question**
 > One thing so I get this right (1 of 2):
-> Your pay from BEAN THERE CAFE LTD changes a lot. I'll plan on £83 a week, your quieter weeks. OK?
+> Your pay from BEAN THERE CAFE LTD changes a lot, so I'll plan on £83 a week (your quieter weeks). OK?
 > 1 Yes, that works
 > 2 Use a different amount
 
@@ -35,7 +35,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll plan on £83 a week from BEAN THERE CAFE LTD. Your week stays *£187*.
+> Got it, I'll plan on £83 a week from BEAN THERE CAFE LTD. Your week stays *£187*.
 
 **09:00 Stash · question**
 > One thing so I get this right (2 of 2):
@@ -47,7 +47,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll keep counting both. Your week stays *£187*.
+> Got it, I'll keep counting both. Your week stays *£187*.
 
 _Normal day (Monday)_
 

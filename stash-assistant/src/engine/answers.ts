@@ -3,11 +3,11 @@
 // answers ("it's my rent", "mate paying me back", "£150 a week").
 // Pure: no I/O, no clock reads (the answer time is passed in).
 import { QUESTION_OPTION_KEYS } from '../types';
-import type { Analysis, AnswerRule, Category, IsoTime, Pence, Question, QuestionKind, Txn } from '../types';
+import type { Analysis, AnswerRule, Category, IncomeStream, IsoTime, Pence, Question, QuestionKind, Txn } from '../types';
 import { formatExact, formatMoney, parseMoney } from '../money';
 import { normaliseKey, slugKey } from './normalise';
 import { transferKey } from './moves';
-import { bankName } from './questions';
+import { bankName, joinList } from './questions';
 
 export type AnswerResult =
   | { ok: true; question: Question; rules: AnswerRule[]; note: string }   // rules = FULL new rule list (old + new)
@@ -208,7 +208,8 @@ export function applyAnswer(i: {
   if (!optionKey || !q.options.some((o) => o.key === optionKey)) return { ok: false, reason: 'unknown_option', question: q };
   const meaning = QUESTION_OPTION_KEYS[q.kind].find((o) => o.key === optionKey)?.meaning ?? '';
 
-  if (q.kind === 'variable_income' && meaning === 'different_amount' && amount === null) {
+  // A merged question (several payers, engine/questions.ts) takes no amount: its second option asks about them one by one.
+  if (q.kind === 'variable_income' && meaning === 'different_amount' && amount === null && mergedStreams(analysis, q).length < 2) {
     amount = i.freeText ? weeklyAmountFrom(i.freeText) : null;
     if (amount === null) return { ok: false, reason: 'need_amount', question: q };
   }
@@ -223,6 +224,18 @@ export function applyAnswer(i: {
 }
 
 const IN_KINDS = new Set<QuestionKind>(['p2p_in', 'maybe_refund', 'variable_income']);
+
+/**
+ * The pay streams a MERGED variable_income question is about (subjectId 'ROOFOODS LTD+UBER BV'), or [] for an ordinary one. A subject that
+ * is exactly one stream's key is never split, even if that key has a '+' in it. FAIL-SAFE: when the parts do not name at least two known
+ * streams, nothing is treated as merged and the ordinary single-stream path runs (one pinned figure, never a guess for another payer).
+ */
+function mergedStreams(a: Analysis, q: Question): IncomeStream[] {
+  if (q.kind !== 'variable_income' || a.incomes.some((s) => s.key === q.subjectId)) return [];
+  const keys = q.subjectId.split('+');
+  const streams = keys.map((k) => a.incomes.find((s) => s.key === k));
+  return streams.length >= 2 && streams.every((s): s is IncomeStream => s !== undefined) ? streams : [];
+}
 
 function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | null): Outcome {
   const key = q.subjectId;
@@ -257,10 +270,17 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const amt = credit ? formatMoney(credit.amount) : 'that credit';
       return meaning === 'refund'
         ? { rules: [rule('ignore')], note: `I won't count the ${amt} as income.` }
-        : { rules: [rule('income')], note: `One payment on its own won't change your week.` };
+        : { rules: [rule('income')], note: `I'll count it, but one payment on its own won't change your week.` };
     }
 
     case 'variable_income': {
+      const many = mergedStreams(a, q);
+      if (many.length >= 2) {
+        if (meaning !== 'accept_estimate') return { rules: [], note: `I'll ask about them one by one.` };
+        // "Yes": each stream is pinned at the figure the question showed for it (the same pin as the single question), and only its own key.
+        const said = many.map((s, n) => `${formatMoney(s.weeklyEstimate)}${n === 0 ? ' a week' : ''} from ${s.label.replace(/^(?:salary|wages|pay|money|payouts?) from /i, '')}`);
+        return { rules: many.map((s) => rule('income', { weeklyEstimate: s.weeklyEstimate }, s.key)), note: `I'll plan on ${joinList(said)}.` };
+      }
       const label = (income?.label ?? key).replace(/^(?:salary|wages|pay|money|payouts?) from /i, "");
       if (meaning === 'accept_estimate') {
         const w = income ? formatMoney(income.weeklyEstimate) : 'the quieter weeks';

@@ -298,7 +298,7 @@ describe('the launch conversation (UK number, demo bank)', () => {
     expect(state.outbox.map((m) => m.kind)).toEqual(['intro', 'link']);
     expect(state.outbox[0].text).toContain('7 days free');
     expect(state.outbox[1].text).toContain(`https://stash.test/link/${state.onboarding!.linkToken}`);
-    expect(state.outbox[1].text).toContain("UK number, so I'll use UK banks. Banking in Nigeria instead? Reply 2.");
+    expect(state.outbox[1].text).toContain("I'll use UK banks, or reply 2 if you bank in Nigeria."); // task 6.3: shorter link text
     expect(state.profile).toMatchObject({ country: 'GB', currency: 'GBP', personaId: 'bank' });
     expect(state.profile.trialEndsAt).toBe('2026-11-16T09:00:00.000Z');
 
@@ -310,20 +310,21 @@ describe('the launch conversation (UK number, demo bank)', () => {
     state = store.require(userId);
     const after = state.outbox.slice(3);
     expect(after.map((m) => m.kind)).toEqual(['bank_linked', 'digest']);
-    expect(after[0].text).toContain('approved the link. I can see 1 account.');
+    expect(after[0].text).toContain('approved the link, and I can see 1 account.'); // task 6.3: two sentences
     expect(after[1].text).toContain("Here's your last month:");
     expect(after[1].text).toContain('came in');
     expect(after[1].text).toContain("Is there something you're saving for?");
     expect(state.onboarding!.step).toBe('goal');
 
+    // task 6.3: no separate "no problem" text, so a turn is never more than two messages
     const budgetAndSubs = await say(deps, userId, 'skip');
-    expect(budgetAndSubs.map((m) => m.kind)).toEqual(['reply', 'budget', 'subscriptions']);
-    expect(budgetAndSubs[1].text).toMatch(/You can spend about \*£\d+\* this week, roughly \*£\d+\* a day\./);
-    expect(budgetAndSubs[2].text).toContain('Want a reminder the day before each one?');
+    expect(budgetAndSubs.map((m) => m.kind)).toEqual(['budget', 'subscriptions']);
+    expect(budgetAndSubs[0].text).toMatch(/You can spend about \*£\d+\* this week, roughly \*£\d+\* a day\./);
+    expect(budgetAndSubs[1].text).toContain('Want a reminder the day before each one?');
     expect(store.require(userId).onboarding!.step).toBe('reminders');
 
     const done = await say(deps, userId, 'yes');
-    expect(done.map((m) => m.kind)).toEqual(['reply', 'reply', 'question']);
+    expect(done.map((m) => m.kind)).toEqual(['reply', 'question']); // task 6.3: the "each Sunday" text moved into the intro
     state = store.require(userId);
     expect(state.flags.subReminders).toBe(true);
     expect(state.onboarding!.step).toBe('done');
@@ -343,8 +344,9 @@ describe('the launch conversation (UK number, demo bank)', () => {
     expect(proposal.at(-1)?.kind).toBe('goal_confirm');
     expect(store.require(userId).onboarding!.step).toBe('goal_flow');
     const next = await say(deps, userId, '1');
-    expect(next.map((m) => m.kind)).toEqual(['goal_update', 'budget', 'subscriptions']);
-    expect(next[1].text).toContain('goes to your holiday goal');
+    // task 6.3: the budget message carries the goal, so the goal's own "Done" text is left out while linking (two messages, not three)
+    expect(next.map((m) => m.kind)).toEqual(['budget', 'subscriptions']);
+    expect(next[0].text).toContain('goes to your holiday goal');
   });
 
   it('switches to Nigeria when they reply 2, and a failed link sends a fresh one', async () => {
@@ -379,7 +381,7 @@ describe('a Nigerian user sees naira', () => {
     llm.categorise = async (items) => items.map((i) => ({ key: i.key, category: /SHOPRITE/.test(i.key) ? 'Food' : 'Bills', kind: 'merchant', confidence: 0.9 }));
     const { store, deps, library } = setup({ llm });
     const { userId } = await onboardUser(deps, { name: 'Ada', phone: '+2348012345678', personaId: 'bank', consent: true, email: 'Test.User@Example.com ' });
-    expect(store.require(userId).outbox[1].text).toContain("Nigerian number, so I'll use Nigerian banks");
+    expect(store.require(userId).outbox[1].text).toContain("I'll use Nigerian banks, or reply 1 if you bank in the UK."); // task 6.3: shorter link text
 
     const txns: Txn[] = [];
     for (let d = 1; d <= 60; d++) {

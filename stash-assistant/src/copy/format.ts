@@ -126,6 +126,19 @@ export function bold(s: string): string {
   return `*${s}*`;
 }
 
+/**
+ * THE name rule (one place, used at sign-up and by every text that greets someone). A name is written the way the person typed
+ * it, with spaces tidied: 'Sam', 'McDonald', 'DJ' and 'AMMAD' are left alone. Only a name typed ALL in lower case gets a capital
+ * on the first letter of each word (and of each part after a hyphen): 'sam' -> 'Sam', 'mary-jane smith' -> 'Mary-Jane Smith'.
+ * A letter after an apostrophe is left as typed ("o'brien" -> "O'brien"), and a name is never lower-cased or re-cased otherwise.
+ * Idempotent, so a name already stored in lower case reads the same as one cleaned at sign-up.
+ */
+export function displayName(raw: string): string {
+  const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (name !== name.toLowerCase()) return name;
+  return name.replace(/(^|[\s-])(\p{L})/gu, (_m, lead: string, ch: string) => `${lead}${ch.toLocaleUpperCase('en-GB')}`);
+}
+
 /** 'today', 'tomorrow', or 'on Mon 1 Dec' (as a clause) / 'Mon 1 Dec' (as a list label). */
 export function dueWhen(due: IsoDay, today: IsoDay, asClause = true): string {
   const d = diffDays(today, due);

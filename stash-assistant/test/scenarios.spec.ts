@@ -155,10 +155,10 @@ describe('answer for me', () => {
     });
   }
 
-  it('Jay: three questions in the first chat, the fourth waits to ride on a message', async () => {
+  it('Jay: three questions in the first chat (the two gig pays are one question, task 6.3)', async () => {
     const w = await world({ persona: 'jay', settle: false });
     await w.run('answer_for_me');
-    expect(w.state().questions.filter((q) => q.status === 'queued')).toHaveLength(1);
+    expect(w.state().questions.filter((q) => q.status === 'queued')).toHaveLength(0);
     expect(w.state().inbox).toHaveLength(3);
   });
 

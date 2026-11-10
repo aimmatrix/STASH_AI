@@ -473,7 +473,7 @@ describe('questions', () => {
     expect(copy.answerAck({ before: 23000, after: 21800 })).toBe('Got it. Your week is now *£218*, down £12.');
     expect(copy.answerAck({ before: 23000, after: 23000 })).toBe('Got it. Your week stays *£230*.');
     expect(copy.answerAck({ before: 23000, after: 23000, note: "I won't count J SMITH as income." })).toBe(
-      "Got it. I won't count J SMITH as income. Your week stays *£230*.",
+      "Got it, I won't count J SMITH as income. Your week stays *£230*.", // task 6.3: "Got it," joins the note, so the text stays two sentences
     );
   });
 });

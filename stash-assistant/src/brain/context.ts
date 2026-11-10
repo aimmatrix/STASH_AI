@@ -18,7 +18,7 @@ function build(state: UserState, now: Date, replan: boolean): Snapshot {
   // The questions' wording (the own-account question's amount, the price-rise line) is written here, so it is written in THIS user's
   // currency whoever is calling (a panel view, a re-link and a sync run outside any withCurrency): a naira user's question says
   // ₦150,000, never £150,000 (task 2.4).
-  const analysis = withCurrency(state.profile.currency ?? currentCurrency(), () => analyse({ txns: state.txns, asOf: today, rules: state.rules, prior: state.questions }));
+  const analysis = withCurrency(state.profile.currency ?? currentCurrency(), () => analyse({ txns: state.txns, asOf: today, rules: state.rules, prior: state.questions, mergeVariableIncome: true }));
   state.analysis = analysis;
   state.questions = analysis.questions;
   const usualWeek = usualWeekOf(analysis);

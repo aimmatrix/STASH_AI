@@ -5,7 +5,8 @@
 //   -> digest + "saving for something?" -> (goal) -> weekly budget
 //   -> subscriptions with dates + "reminders?" -> first clarifying question -> done
 //
-// Each step waits for their reply, so it reads as a conversation, never a burst.
+// Each step waits for their reply, so it reads as a conversation, never a burst: at most TWO messages from Stash in a row before
+// they can reply, each at most two short sentences (test/onboardingTrim.spec.ts holds the measure).
 // Every figure comes from the engine; copy/linking.ts holds the words.
 import type { Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
@@ -250,7 +251,7 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
       return true;
     case 'goal': {
       if (SKIP.test(norm)) {
-        await h.say('reply', lc.goalSkipped());
+        // No separate "no problem" text: the budget follows at once, and a turn is never more than two messages (test/onboardingTrim.spec.ts).
         await continueAfterGoal(deps, state, now, h.say);
         return true;
       }
@@ -313,10 +314,12 @@ export async function continueAfterGoal(deps: Deps, state: UserState, now: Date,
   });
 }
 
-/** Done linking: how Stash keeps in touch, then the first clarifying question (if any). */
+/**
+ * Done linking: the first clarifying question (if any). The "each Sunday... text me anytime" text that used to go first is part of the
+ * intro now, so a turn that ends here is the reminder answer plus this question: two messages, never three.
+ */
 async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<void> {
   state.onboarding!.step = 'done';
-  await say('reply', lc.settledIn());
   const queued = state.questions.filter((q) => q.status === 'queued');
   const total = Math.min(FIRST_QUESTIONS, queued.length);
   // PLAN.md 8.2: the budget message has just said the week is nothing because bills and goals come to more than Stash can see:

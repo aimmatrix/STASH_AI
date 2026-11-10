@@ -34,7 +34,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll keep setting £650 aside for R JONES. Your week stays *£283*.
+> Got it, I'll keep setting £650 aside for R JONES. Your week stays *£283*.
 
 **09:00 Stash · question**
 > One thing so I get this right (2 of 3):
@@ -46,7 +46,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll leave the £900 at CURRYS ONLINE out of your usual spending. Your week stays *£283*.
+> Got it, I'll leave the £900 at CURRYS ONLINE out of your usual spending. Your week stays *£283*.
 
 **09:00 Stash · question**
 > One thing so I get this right (3 of 3):
@@ -58,7 +58,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I've stopped setting money aside for Disney+. Your week stays *£283*.
+> Got it, I've stopped setting money aside for Disney+. Your week stays *£283*.
 
 _Normal day (Monday)_
 

@@ -26,6 +26,12 @@ export interface BuildQuestionsInput {
   spending: CategorySpend[];
   asOf: IsoDay;
   rules: AnswerRule[];
+  /**
+   * Ask ONE variable_income question for every pay that changes a lot (instead of one each), for the chat (brain/context.ts). Off by default
+   * so the per-stream questions stay what the engine's own tests and the control panel's analysis read. Fewer questions, never fewer answers:
+   * see the merged question below.
+   */
+  mergeVariableIncome?: boolean;
 }
 
 // Thresholds from PLAN.md section 4.
@@ -125,6 +131,12 @@ function cadencePhrase(c: Obligation['cadence']): string {
 /** One pay-like credit seen once (engine/income.ts singleSalaryLike): the only way a payer that is not a person has one sighting. */
 function isSinglePay(s: IncomeStream): boolean {
   return s.txnIds.length === 1 && s.kind !== 'person';
+}
+
+/** 'A', 'A and B', 'A, B and C'. */
+export function joinList(parts: string[]): string {
+  if (parts.length <= 1) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
 function incomePhrase(s: IncomeStream): string {
@@ -272,13 +284,29 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
   }
 
   // --- 5. variable_income: a counted income that changes a lot ---
-  for (const s of incomes) {
-    if (!s.counted || s.kind === 'person' || s.pattern === 'fixed' || hasRule(rules, s.key, 'in')) continue;
-    const name = s.kind === 'gig' ? `Your ${s.label} pay` : `Your pay from ${s.key}`;
-    out.push(ask('variable_income', s.key,
-      `${name} changes a lot. I'll plan on ${formatMoney(s.weeklyEstimate)} a week, your quieter weeks. OK?`,
-      ["Yes, that works", 'Use a different amount'],
-      [incomeEffect(s, 'confirmed', true), { type: 'ask_free_text' }], s.weeklyEstimate));
+  const variable = incomes.filter((s) => s.counted && s.kind !== 'person' && s.pattern !== 'fixed' && !hasRule(rules, s.key, 'in'));
+  const mergedSubject = variable.map((s) => s.key).sort().join('+');
+  // "No, one by one" on the merged question (below) puts the streams back to one question each: they are asked, never dropped.
+  const askedOneByOne = prior.some((p) => p.id === questionId('variable_income', mergedSubject) && p.status === 'answered' && p.answer === '2');
+  if (i.mergeVariableIncome && variable.length >= 2 && !askedOneByOne) {
+    // ONE question for all of them (the first chat is very short: two near-identical questions in a row read as spam). The answer applies
+    // to every stream named in subjectId (engine/answers.ts, as duplicate_sub does). "Yes" pins each stream at the figure shown; the other
+    // option does NOT guess one figure for several payers: it asks about them one by one.
+    const streams = [...variable].sort((a, b) => a.key.localeCompare(b.key));
+    const plan = streams.map((s, n) => `${n === 0 ? `${formatMoney(s.weeklyEstimate)} a week` : formatMoney(s.weeklyEstimate)} for ${s.kind === 'gig' ? s.label : s.key}`);
+    const names = streams.map((s) => (s.kind === 'gig' ? s.label : s.key));
+    out.push(ask('variable_income', mergedSubject,
+      `Your pay from ${joinList(names)} changes a lot, so I'll plan on ${joinList(plan)} (your quieter weeks). OK?`,
+      ['Yes, that works', 'No, ask me one by one'],
+      [{ type: 'none' }, { type: 'none' }], streams.reduce((sum, s) => sum + s.weeklyEstimate, 0)));
+  } else {
+    for (const s of variable) {
+      const name = s.kind === 'gig' ? `Your ${s.label} pay` : `Your pay from ${s.key}`;
+      out.push(ask('variable_income', s.key,
+        `${name} changes a lot, so I'll plan on ${formatMoney(s.weeklyEstimate)} a week (your quieter weeks). OK?`,
+        ["Yes, that works", 'Use a different amount'],
+        [incomeEffect(s, 'confirmed', true), { type: 'ask_free_text' }], s.weeklyEstimate));
+    }
   }
 
   // --- 6. few_sightings: only two sightings of a possible cycle (not a person) ---

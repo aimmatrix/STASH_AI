@@ -3,6 +3,7 @@
 import type { Channel, Deps, Profile, UserState } from '../types';
 import * as copy from '../copy/messages';
 import { alreadySetUp } from '../copy/linking';
+import { displayName } from '../copy/format';
 import { nextQuestion } from '../engine/questions';
 import { isQuietHours, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
@@ -41,7 +42,8 @@ export async function onboardUser(
    */
   o: { userId?: string } = {},
 ): Promise<{ userId: string; existing?: true }> {
-  const name = (i.name ?? '').trim().replace(/\s+/g, ' ');
+  // THE name rule (copy/format.ts displayName): as typed, except an all-lower-case name gets its capitals. Stored this way, so every text reads the same.
+  const name = displayName(i.name ?? '');
   if (name.length === 0) throw new Error('Add the name you would like me to use.');
   if (name.length > 40) throw new Error('Use a shorter name, up to 40 letters.');
   const phone = normalisePhone(String(i.phone ?? ''));

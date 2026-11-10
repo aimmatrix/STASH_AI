@@ -3,7 +3,7 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, dueWhen, exampleMoney, money, optionLines, singleQuestionMark } from './format';
+import { bold, billAmount, displayName, dueWhen, exampleMoney, money, optionLines, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -219,8 +219,7 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
 }
 
 export function smalltalk(i: { name: string }): string {
-  const name = i.name.trim().replace(/^\p{Ll}/u, (ch) => ch.toUpperCase());
-  return `Hi ${name} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
+  return `Hi ${displayName(i.name)} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
 }
 
 /** Exactly one '?'. */
@@ -265,7 +264,7 @@ export function shortfallQuestion(): string {
 
 /** "1 Yes" to the shortfall question. Nothing is counted on a word: Stash only counts money it can see (OWNER QUESTION: should "yes" ask for an amount?). */
 export function shortfallYes(): string {
-  return "Thanks for telling me. I can only count money I can see, so your week stays at nothing for now. I'll still keep track of what you spend.";
+  return "Thanks for telling me. I can only count money I can see, so your week stays at nothing for now, but I'll keep track of what you spend.";
 }
 
 /** "2 No, it's tight right now". */

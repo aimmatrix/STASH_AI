@@ -34,7 +34,7 @@ _Answer the questions_
 > 2
 
 **09:00 Stash · answer_ack**
-> Got it. I won't count J SMITH as income. Your week stays *£230*.
+> Got it, I won't count J SMITH as income. Your week stays *£230*.
 
 **09:00 Stash · question**
 > One thing so I get this right (2 of 2):
@@ -46,7 +46,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll plan on Netflix at £12.99 from now on. Your week stays *£230*.
+> Got it, I'll plan on Netflix at £12.99 from now on. Your week stays *£230*.
 
 _Normal day (Monday)_
 

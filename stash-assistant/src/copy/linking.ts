@@ -6,7 +6,7 @@ import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan }
 import { OCCURRENCES_PER_YEAR } from '../types';
 import { COUNTRIES, COUNTRY_LIST } from '../bank/countries';
 import { addDays, diffDays } from '../clock';
-import { bold, billAmount, CATEGORY_EMOJI, day, money, plural } from './format';
+import { bold, billAmount, CATEGORY_EMOJI, day, displayName, money, plural } from './format';
 import { sym } from '../money';
 import { isRefundCredit } from '../engine/filters';
 
@@ -23,11 +23,14 @@ export function alreadySetUp(): string {
   return "You're already set up. Just text me anytime.";
 }
 
+/**
+ * The first text of the launch flow: two sentences (the onboarding rule, test/onboardingTrim.spec.ts). The first says what Stash is for
+ * and carries what the older "settled in" text said (a Sunday recap, and that they can text any time), so that text is not a third message.
+ */
 export function intro(name: string): string {
   return [
-    `Hey ${name} 👋 I'm Stash.`,
-    "I look at how your money moves, tell you what you can spend each week (and roughly each day), and remind you before subscriptions and bills come out.",
-    `You've got ${TRIAL_DAYS} days free. No card needed.`,
+    `Hey ${displayName(name)} 👋 I'm Stash: I'll tell you what you can spend each week, send a recap every Sunday, and answer when you text me.`,
+    `You get ${TRIAL_DAYS} days free, no card needed.`,
   ].join('\n');
 }
 
@@ -35,16 +38,16 @@ export function askCountry(): string {
   return `Which country do you bank in?\n${COUNTRY_LIST.map((c) => `${c.replyKey} ${c.name.replace(/^the /, 'The ')}`).join('\n')}`;
 }
 
-/** The link, plus the one-tap way out when the phone number guessed the wrong country. */
+/** The link, plus the one-tap way out when the phone number guessed the wrong country. Two sentences at most. */
 export function linkAsk(country: CountryCode, url: string, guessed: boolean): string {
   const c = COUNTRIES[country];
   const other = COUNTRY_LIST.find((x) => x.code !== country);
   const lines = [
-    "First, let's link your bank. It's read-only, so I can't move money.",
+    "Let's link your bank (read-only, so I can't move money):",
     url,
   ];
   if (guessed && other) {
-    lines.push('', `You're on a ${country === 'GB' ? 'UK' : 'Nigerian'} number, so I'll use ${c.banks}. Banking in ${other.name} instead? Reply ${other.replyKey}.`);
+    lines.push('', `I'll use ${c.banks}, or reply ${other.replyKey} if you bank in ${other.name}.`);
   }
   return lines.join('\n');
 }
@@ -63,7 +66,7 @@ export function readingNudge(): string {
 
 /** The bank-linking approval notification. */
 export function bankLinked(i: { institution: string; accounts: number }): string {
-  return `✅ ${i.institution} approved the link. I can see ${plural(i.accounts, 'account', 'accounts')}.\nReading your last few months now, give me a moment.`;
+  return `✅ ${i.institution} approved the link, and I can see ${plural(i.accounts, 'account', 'accounts')}.\nReading your last few months now, give me a moment.`;
 }
 
 export function linkFailed(reason: string, url: string): string {
@@ -170,11 +173,7 @@ export function digest(f: DigestFigures): string {
   return lines.join('\n');
 }
 
-export function goalSkipped(): string {
-  return 'No problem, you can set one anytime.';
-}
-
-/** The weekly budget, with roughly-a-day. */
+/** The weekly budget, with roughly-a-day. Two sentences at most: the headline, then what is already set aside (and for a goal). */
 export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[] }): string {
   const { plan } = i;
   if (plan.shortfall || plan.budget <= 0) {
@@ -183,9 +182,11 @@ export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]
   const lines = [
     `You can spend about ${bold(money(plan.available))} this week, roughly ${bold(money(i.allowanceToday))} a day.`,
   ];
-  if (plan.obligationsWeekly > 0) lines.push(`I've already set aside ${money(plan.obligationsWeekly)} a week for rent, bills and subscriptions.`);
+  const aside = plan.obligationsWeekly > 0 ? `I've already set aside ${money(plan.obligationsWeekly)} a week for rent, bills and subscriptions` : '';
   const active = i.goals.filter((g) => g.status === 'active' && g.weeklyContribution > 0);
-  if (active.length > 0) lines.push(`And ${money(plan.goalsWeekly)} a week goes to ${active.length === 1 ? `your ${active[0].name.toLowerCase()} goal` : 'your goals'}.`);
+  const goal = active.length > 0 ? `${money(plan.goalsWeekly)} a week goes to ${active.length === 1 ? `your ${active[0].name.toLowerCase()} goal` : 'your goals'}` : '';
+  if (aside && goal) lines.push(`${aside}, and ${goal}.`);
+  else if (aside || goal) lines.push(`${aside || goal}.`);
   return lines.join('\n');
 }
 
@@ -208,7 +209,7 @@ export function subscriptions(a: Analysis, today: IsoDay): string | null {
 }
 
 export function remindersOn(): string {
-  return "Done. I'll text you the day before each one comes out. Reply \"reminders off\" anytime to stop them.";
+  return "Done, I'll text you the day before each one comes out. Reply \"reminders off\" anytime to stop.";
 }
 
 export function remindersOff(): string {
@@ -217,10 +218,6 @@ export function remindersOff(): string {
 
 export function remindersAgain(): string {
   return 'Just reply yes or no: want a reminder the day before each subscription?';
-}
-
-export function settledIn(): string {
-  return 'Each Sunday I\'ll tell you how your week went. Text me anytime, like "what can I spend today?" or "I spent 12 on lunch".';
 }
 
 /** The day-before reminder. */

@@ -753,9 +753,15 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
   return advanceGoal(c, snap);
 }
 
+/**
+ * A goal named while linking (the first chat): the budget message that follows says what the goal does to the week (and the goal's own
+ * line), so its own "Done, it's on" text would be a third message in a row. Only then is it left out (brain/linking.ts continueAfterGoal).
+ */
+const linkingGoal = (c: Ctx): boolean => c.state.onboarding?.step === 'goal_flow';
+
 async function cancelGoalFlow(c: Ctx): Promise<boolean> {
   c.state.flow = undefined;
-  await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled' }));
+  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled' }));
   return true;
 }
 
@@ -792,7 +798,7 @@ async function activate(c: Ctx, proposal: GoalProposal): Promise<void> {
   state.flow = undefined;
   remember(c, { kind: 'goal_new', goalId: goal.id, goalName: goal.name });
   const change = recomputePlan(state, c.now);
-  await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget }));
+  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget }));
 }
 
 async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Pence): Promise<void> {

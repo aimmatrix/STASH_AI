@@ -6,7 +6,7 @@ import type {
 import { ceilToPound, floorToPound, threshold } from '../money';
 import { formatDayMonth } from '../clock';
 import {
-  CATEGORY_EMOJI, LIMITS, billAmount, bold, dueWhen, exampleMoney, money, optionLines, ordinal, shortWeekday,
+  CATEGORY_EMOJI, LIMITS, billAmount, bold, displayName, dueWhen, exampleMoney, money, optionLines, ordinal, shortWeekday,
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
 import { todayLine } from './replies';
@@ -73,7 +73,7 @@ function welcomeBody(
 ): string {
   const { plan } = i;
   const blocks: string[] = [];
-  blocks.push(`Hey ${i.name} 👋 I'm Stash. I've read your last 12 months so you don't have to.`);
+  blocks.push(`Hey ${displayName(i.name)} 👋 I'm Stash. I've read your last 12 months so you don't have to.`);
 
   // Headline
   const head: string[] = [];
@@ -167,10 +167,15 @@ export function appendQuestion(text: string, q: Question): string {
   return `${text}\n\nQuick one: ${singleQuestionMark(q.prompt)}\n${optionLines(q)}`;
 }
 
-/** After an answer: what changed. `note` goes before the figure. */
+/**
+ * After an answer: what changed, in two sentences at most ("Got it, I'll plan on £194 a week from Deliveroo. Your week stays *£247*.").
+ * `note` goes before the figure. A note that starts with "I" ("I'll...", "I won't...", "I've...") joins "Got it" with a comma, so the
+ * text stays two sentences; any other note keeps "Got it." as its own (a third short sentence, as it was).
+ */
 export function answerAck(i: { before: Pence; after: Pence; note?: string }): string {
-  const note = i.note ? ` ${i.note.trim()}` : '';
-  return `Got it.${note} ${weekChange(i.before, i.after)}`;
+  const note = i.note?.trim() ?? '';
+  const lead = /^I(?:'ll|\u2019ll| won't| won\u2019t|'ve|\u2019ve| will| have)\b/.test(note) ? `Got it, ${note}` : note ? `Got it. ${note}` : 'Got it.';
+  return `${lead} ${weekChange(i.before, i.after)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +186,7 @@ export function dailyReminder(i: {
   name: string; day: DayState; billsSoon: { label: string; amount: Pence; due: IsoDay }[]; today: IsoDay;
   heldOver?: { spent: Pence; allowance: Pence };
 }): string {
-  const lines: string[] = [`Morning ${i.name} ☀️ ${todayLine(i.day)}`];
+  const lines: string[] = [`Morning ${displayName(i.name)} ☀️ ${todayLine(i.day)}`];
   if (i.heldOver && i.heldOver.spent > i.heldOver.allowance) {
     lines.push(
       `Yesterday you spent ${money(i.heldOver.spent)}, ${money(i.heldOver.spent - i.heldOver.allowance)} over your ${money(i.heldOver.allowance)}. `
