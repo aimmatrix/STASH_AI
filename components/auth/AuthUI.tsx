@@ -232,9 +232,9 @@ export function AuthError({ message }: { message: string }) {
     if (!message) return null;
     return (
         <View style={styles.error} accessibilityLiveRegion="polite">
-            <Text style={styles.errorText} translate={false}>
-                {message}
-            </Text>
+            {/* Translated like any Text: callers pass English source strings, and a
+                server message with no translation passes through unchanged. */}
+            <Text style={styles.errorText}>{message}</Text>
         </View>
     );
 }
@@ -246,18 +246,22 @@ export function AuthButton({
     onPress,
     loading = false,
     disabled = false,
+    muted = false,
     style,
 }: {
     title: string;
     onPress: () => void;
     loading?: boolean;
     disabled?: boolean;
+    /** Looks disabled but stays tappable, so the screen can say what's missing. */
+    muted?: boolean;
     style?: StyleProp<ViewStyle>;
 }) {
     const inert = disabled || loading;
+    const grey = inert || muted;
     return (
         <Pressable
-            style={[styles.button, inert && styles.buttonDisabled, style]}
+            style={[styles.button, grey && styles.buttonDisabled, style]}
             onPress={onPress}
             disabled={inert}
             accessibilityRole="button"
@@ -267,7 +271,7 @@ export function AuthButton({
             {loading ? (
                 <ActivityIndicator color={disabled ? textColor.secondary : accent.onAccent} />
             ) : (
-                <Text style={[styles.buttonText, inert && styles.buttonTextDisabled]}>{title}</Text>
+                <Text style={[styles.buttonText, grey && styles.buttonTextDisabled]}>{title}</Text>
             )}
         </Pressable>
     );

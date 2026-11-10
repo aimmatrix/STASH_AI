@@ -10,7 +10,7 @@
 // checkbox, both of which had to be answered before the sign-in buttons came
 // alive. That is two forms in front of a decision the student already made on
 // the previous screen. It is now ONE sentence stating what continuing means,
-// sitting directly under the buttons and ending in an "Under 13?" way out — so
+// sitting directly under the buttons (above the optional source chips and code) and ending in an "Under 13?" way out — so
 // the affirmation is still explicit and still refusable, without gating.
 // "Under 13?" shows the ineligible card and leaves the estimate one screen back.
 //
@@ -816,15 +816,16 @@ export function SavePlanScreen({
                         </View>
                     </View>
                 ) : null}
-                {/* The ways in follow the title directly; the free space, if any, falls below the code
-                    link, above the legal line, so it never opens a hole in the middle of the page. */}
+                {/* The ways in follow the title directly, and the legal line follows them: what tapping
+                    Apple, Google or email agrees to is read with the buttons, never after scrolling past
+                    the optional "How did you hear" chips and code link (which sit below it). */}
                 <View style={p.stack12}>
                     {signInChoices}
                     {errorNode}
+                    {consentLine}
                 </View>
                 {sourceBlock}
                 {codeBlock}
-                <View style={styles.pushDown}>{consentLine}</View>
             </>
         ) : (
             <>
@@ -833,8 +834,8 @@ export function SavePlanScreen({
                     <View style={p.stack12}>
                         {signInChoices}
                         {errorNode}
-                        {sourceBlock}
                         {consentLine}
+                        {sourceBlock}
                     </View>
                 ) : null}
             </>

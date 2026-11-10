@@ -68,3 +68,40 @@ export {
     type EmailVerdict,
     type EmailClassification,
 } from '../supabase/functions/_shared/emailValidation';
+
+/** Supabase errors carry `code` / `status` on the Error object; plain Errors don't. */
+type AuthErrorLike = { message?: unknown; code?: unknown; status?: unknown; name?: unknown };
+
+/**
+ * Turns a sign-in failure into one line the person can act on (English source;
+ * translated at render by AuthError). Never shows Supabase's raw wording, e.g.
+ * "Invalid login credentials".
+ */
+export function friendlySignInError(error: unknown): string {
+    const e = (error && typeof error === 'object' ? error : {}) as AuthErrorLike;
+    const code = typeof e.code === 'string' ? e.code : '';
+    const status = typeof e.status === 'number' ? e.status : undefined;
+    const msg = typeof e.message === 'string' ? e.message : typeof error === 'string' ? error : '';
+
+    if (code === 'invalid_credentials' || /invalid login credentials/i.test(msg)) {
+        return 'That email and password don’t match. Check them, or tap Forgot password?';
+    }
+    if (code === 'email_not_confirmed' || /email not confirmed/i.test(msg)) {
+        return 'Confirm your email first. Tap the link we sent you, then log in.';
+    }
+    if (
+        status === 429
+        || code === 'over_request_rate_limit'
+        || code === 'over_email_send_rate_limit'
+        || /rate limit|too many requests/i.test(msg)
+    ) {
+        return 'Too many tries. Wait a minute, then try again.';
+    }
+    if (
+        e.name === 'AuthRetryableFetchError'
+        || /network request failed|failed to fetch|network|timed? ?out|offline/i.test(msg)
+    ) {
+        return 'Couldn’t reach Stash. Check your connection and try again.';
+    }
+    return 'Something went wrong. Please try again.';
+}
