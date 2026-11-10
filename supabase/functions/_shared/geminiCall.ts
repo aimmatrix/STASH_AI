@@ -39,7 +39,7 @@ import {
     providerFailureReason,
     requestNeedsGemini,
 } from './openAiFallback.ts';
-import { getGeminiBreaker } from './providerBreaker.ts';
+import { classifyProviderDown, getGeminiBreaker } from './providerBreaker.ts';
 
 /**
  * LEGACY config for callers without a policy. Every full-tier call suppresses
@@ -213,7 +213,10 @@ export async function generateWithModelFallback(
         // reached it and writes no row.
         const describeError = (err: unknown) => {
             if (err instanceof OpenAiUnsupportedError) return { skip: true };
-            return isProviderFailure(err) ? { meta: { provider_failure: providerFailureReason(err) } } : null;
+            // Only failures that say something about the whole account are
+            // labelled, so a feature-specific 403 cannot seed other instances.
+            const down = classifyProviderDown(err);
+            return down ? { meta: { provider_failure: down.reason } } : null;
         };
         return timedAiCall(
             tel.serviceClient,

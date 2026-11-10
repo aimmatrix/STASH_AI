@@ -133,10 +133,21 @@ afterEach(() => {
 describe('classifying a failure', () => {
     it('billing and key failures are account-level; 429, 5xx and dropped connections are transient', () => {
         expect(classifyProviderDown(httpError(402))).toEqual({ kind: 'account', reason: 'billing' });
-        expect(classifyProviderDown(httpError(403))).toEqual({ kind: 'account', reason: 'key' });
+        const billing403 = httpError(403, 'Forbidden');
+        billing403.message += ': There are issues with your billing account, please resolve / pay your outstanding balance for project: projects/1';
+        expect(classifyProviderDown(billing403)).toEqual({ kind: 'account', reason: 'key' });
+        const badKey403 = httpError(403, 'Forbidden');
+        badKey403.message += ': API key not valid. Please pass a valid API key. API_KEY_INVALID';
+        expect(classifyProviderDown(badKey403)).toEqual({ kind: 'account', reason: 'key' });
         expect(classifyProviderDown(httpError(401))).toEqual({ kind: 'account', reason: 'key' });
         expect(classifyProviderDown(httpError(429))).toEqual({ kind: 'transient', reason: 'rate_limit' });
         expect(classifyProviderDown(httpError(503))).toEqual({ kind: 'transient', reason: 'server' });
+    });
+
+    it('a 403 for one model or feature is not an account failure', () => {
+        const modelOnly = httpError(403, 'Forbidden');
+        modelOnly.message += ': Permission denied on resource (or it may not exist) for model gemini-9-preview';
+        expect(classifyProviderDown(modelOnly)).toBeNull();
     });
 
     it('a 400, a timeout and a safety block say nothing about the account', () => {
@@ -330,6 +341,27 @@ describe('an account failure opens the switch', () => {
         const res = await generateWithModelFallback(g.client as any, 'gemini-2.5-flash', {}, audioRun as any, tel(db));
         expect((res.response as any).text()).toBe('from gemini');
         expect(db.rows.map((r) => r.provider)).toEqual(['gemini']);
+    });
+});
+
+describe('a feature-specific 403', () => {
+    it('falls over for that request but does not move other calls off Gemini, or label the row', async () => {
+        setup();
+        const g = geminiClient();
+        const forbidden = httpError(403, 'Forbidden');
+        forbidden.message += ': The caller does not have permission for this model';
+        g.set(async () => {
+            throw forbidden;
+        });
+        (global as any).fetch = openAiFetch().fn;
+        const db = fakeDb();
+        const res = await generateWithModelFallback(g.client as any, 'gemini-2.5-flash', {}, run, tel(db));
+        expect((res.response as any).text()).toBe('from openai');
+        expect(db.rows[0].meta?.provider_failure).toBeUndefined();
+        g.set(async () => geminiOk());
+        const next = await generateWithModelFallback(g.client as any, 'gemini-2.5-flash', {}, run, tel(db));
+        expect((next.response as any).text()).toBe('from gemini');
+        expect(g.calls).toHaveLength(2);
     });
 });
 

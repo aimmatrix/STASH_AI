@@ -47,10 +47,31 @@ export const SEED_TIMEOUT_MS = 400;
 
 const ACCOUNT_REASONS = new Set(['billing', 'key']);
 
-/** Account-level vs transient failure, or null when the error says nothing about the provider. */
+/**
+ * A 403 also comes back for one model or one feature the account may not use
+ * (a Gemini-only tool, a preview model), and that must not move every other
+ * user's traffic off Gemini. Only a 403 whose text names the account itself
+ * counts: Google's billing message ("issues with your billing account",
+ * 2 Nov 2026), depleted prepay credit, or an invalid / revoked / suspended
+ * key or project.
+ */
+const ACCOUNT_WIDE_403 = /billing|prepay|credits? (are )?depleted|outstanding balance|api[ _-]?key|API_KEY_INVALID|key (was )?(revoked|expired|invalid)|suspended|project (has been )?(disabled|deleted)|consumer .*(suspended|disabled)/i;
+
+function httpStatus(err: unknown): number | null {
+    const s = (err as { status?: unknown })?.status;
+    if (typeof s === 'number') return s;
+    const m = String((err as { message?: string })?.message ?? '').match(/\[(\d{3}) [^\]]*\]/);
+    return m ? Number(m[1]) : null;
+}
+
+/**
+ * Account-level vs transient failure, or null when the error says nothing
+ * about the whole account (including a 403 for one model or feature).
+ */
 export function classifyProviderDown(err: unknown): { kind: ProviderDownKind; reason: string } | null {
     if (!isProviderFailure(err)) return null;
     const reason = providerFailureReason(err);
+    if (httpStatus(err) === 403 && !ACCOUNT_WIDE_403.test(String((err as { message?: string })?.message ?? err))) return null;
     return { kind: ACCOUNT_REASONS.has(reason) ? 'account' : 'transient', reason };
 }
 
