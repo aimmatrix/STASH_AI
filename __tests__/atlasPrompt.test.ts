@@ -1130,6 +1130,13 @@ describe('account rules ride only with the data they describe', () => {
         expect(noDebtKeys).not.toContain('debts or overdrafts in Stash');
     });
 
+    it('the app sends the two fields the irregular-income rules branch on (review, PR #243)', () => {
+        const src = fs.readFileSync(path.join(__dirname, '../lib/atlasContext.ts'), 'utf8');
+        expect(src).toMatch(/is_irregular_income: isIrregularIncome,/);
+        expect(src).toMatch(/has_income_estimate: hasEstimate,/);
+        expect(src).toMatch(/stretch_horizon_days: stretchHorizonDays,/);
+    });
+
     it('keeps the irregular-income rules when the client never sent the flag, drops them only on an explicit false', () => {
         expect(atlasAccountRules(atlasContextShape(JSON.stringify({ currency: 'NGN' })))).toContain('IRREGULAR INCOME RULES');
         expect(atlasAccountRules(atlasContextShape(ctx({ is_irregular_income: false })))).not.toContain('IRREGULAR INCOME RULES');
