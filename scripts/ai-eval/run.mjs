@@ -490,7 +490,7 @@ async function main() {
         for (const c of configs) {
             const paths = {};
             for (const it of items) {
-                const req = c.builder.buildAtlasRequest(it.turn.input, { model: c.model, ...(c.schema ? { responseSchema: true } : {}) });
+                const req = c.builder.buildAtlasRequest(it.turn.input, { model: c.buildModel ?? c.model, ...(c.schema ? { responseSchema: true } : {}) });
                 paths[req.path] = (paths[req.path] ?? 0) + 1;
             }
             sizes[c.id] = { builder: c.builder.short, effective_thinking: c.effective, paths };
@@ -515,7 +515,7 @@ async function main() {
         for (const c of configs) {
             const shapes = new Map();
             for (const it of items) {
-                const req = c.builder.buildAtlasRequest(it.turn.input, { model: c.model, ...(c.schema ? { responseSchema: true } : {}) });
+                const req = c.builder.buildAtlasRequest(it.turn.input, { model: c.buildModel ?? c.model, ...(c.schema ? { responseSchema: true } : {}) });
                 const gc = applyThinking(c, req.generationConfig, !!req.tools);
                 const key = `${req.path}|${req.requiredFirstTool ?? '-'}|${gc.responseMimeType ?? '-'}|${gc.responseSchema ? 'schema' : '-'}`;
                 if (!shapes.has(key)) shapes.set(key, it);

@@ -53,7 +53,11 @@ export function parseConfig(spec, defaultRef = null) {
     const [, model, thinkRaw = 'minimal', flags, refRaw] = m;
     if (isOpenAiModel(model)) {
         const ref = refRaw === undefined ? defaultRef : refRaw === 'worktree' ? null : refRaw;
-        return { id: spec.trim(), model, provider: 'openai', gen: null, level: null, budget: null, schema: /\+schema\b/i.test(flags), ref, effective: { provider: 'openai' } };
+        // Prod builds the atlas_chat request for its Gemini model and only then
+        // fails over, so the request (JSON mode on tool turns, routing) is built
+        // for that model; OpenAI is the transport only.
+        const buildModel = process.env.AI_EVAL_OPENAI_BUILD_MODEL?.trim() || 'gemini-3.8-flash';
+        return { id: spec.trim(), model, provider: 'openai', buildModel, gen: null, level: null, budget: null, schema: /\+schema\b/i.test(flags), ref, effective: { provider: 'openai', built_for: buildModel } };
     }
     const gen = MODEL.modelGeneration(model);
     let level = null;
@@ -277,7 +281,7 @@ async function attemptTurn({ builder, input, req, config, apiKey, deadlineMs }) 
  * { transportError } (retried 3x first) or { modelError } / { timeout }.
  */
 export async function runTurn({ builder, input, config, apiKey, deadlineMs = null, onRetry }) {
-    const req = builder.buildAtlasRequest(input, { model: config.model, ...(config.schema ? { responseSchema: true } : {}) });
+    const req = builder.buildAtlasRequest(input, { model: config.buildModel ?? config.model, ...(config.schema ? { responseSchema: true } : {}) });
     const callConfig = callConfigFor(config, req);
     const firstBody = builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(callConfig, req.generationConfig, !!req.tools) });
     const ident = {
@@ -321,7 +325,7 @@ export async function runTurn({ builder, input, config, apiKey, deadlineMs = nul
  * 400 marks the config unsupported before the matrix burns calls on it.
  */
 export async function probe({ builder, input, config, apiKey }) {
-    const req = builder.buildAtlasRequest(input, { model: config.model, ...(config.schema ? { responseSchema: true } : {}) });
+    const req = builder.buildAtlasRequest(input, { model: config.buildModel ?? config.model, ...(config.schema ? { responseSchema: true } : {}) });
     const callConfig = callConfigFor(config, req);
     const body = builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(callConfig, req.generationConfig, !!req.tools) });
     const openai = callConfig.provider === 'openai';
