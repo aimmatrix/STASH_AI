@@ -243,6 +243,13 @@ export async function timedAiCall<T>(
     base: Omit<AiCallRecord, 'latencyMs' | 'ok' | 'errorClass'>,
     fn: () => Promise<T>,
     describe?: (out: T) => AiCallOutcome | null | undefined,
+    /**
+     * Reads a failure into its row: extra meta (numbers / enums only), or
+     * skip: true when the attempt never reached a provider and must not be
+     * counted (e.g. a request OpenAI cannot represent). If it throws, the row
+     * is written without it.
+     */
+    describeError?: (err: unknown) => { meta?: Record<string, unknown> | null; skip?: boolean } | null | undefined,
 ): Promise<T> {
     const started = Date.now();
     try {
@@ -264,8 +271,18 @@ export async function timedAiCall<T>(
         });
         return out;
     } catch (err) {
+        let extra: { meta?: Record<string, unknown> | null; skip?: boolean } | null | undefined = null;
+        if (describeError) {
+            try {
+                extra = describeError(err);
+            } catch (e) {
+                console.warn('[aiTelemetry] describeError threw', { action: base.action, e: String(e) });
+            }
+        }
+        if (extra?.skip) throw err;
         recordAiCall(serviceClient, {
             ...base,
+            meta: mergeMeta(base.meta, extra?.meta),
             latencyMs: Date.now() - started,
             ok: false,
             errorClass: classifyAiError(err),

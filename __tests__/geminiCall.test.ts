@@ -22,6 +22,7 @@ import {
     LITE_GEMINI_MODEL,
 } from '../supabase/functions/_shared/geminiModel';
 import { TimeoutError } from '../supabase/functions/_shared/withTimeout';
+import { __resetGeminiBreakerForTests } from '../supabase/functions/_shared/providerBreaker';
 
 type Behaviour = (modelId: string, call: number) => Promise<GeminiCallResult>;
 
@@ -68,6 +69,8 @@ const httpError = (status: number, text: string) =>
 let errSpy: jest.SpyInstance;
 beforeEach(() => {
     errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    // The dead-account breaker is instance-wide: start every test closed.
+    __resetGeminiBreakerForTests();
 });
 afterEach(() => errSpy.mockRestore());
 

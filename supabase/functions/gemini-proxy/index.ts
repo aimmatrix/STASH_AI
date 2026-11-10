@@ -8,7 +8,7 @@ import { parseShoppingPlan, resolveShoppingContext, SHOPPING_MAX_ITEMS, type Sho
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { accessRequiredResponse, isCoreAccessEnforced } from '../_shared/accessGate.ts';
-import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
+import { assertUserRateLimit, dailyAiCapWindow } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import { buildFreeScanReport, hashScanImages, parseScanRequestId, scanOutcomeToHttp, type FreeScanReport } from '../_shared/freeScanRequest.ts';
 import { atlasOutcomeToHttp, hashAtlasMessage, isMissingRpcError, parseAtlasRequestId } from '../_shared/atlasRequest.ts';
@@ -587,6 +587,7 @@ Deno.serve(async (req: Request) => {
         // subscriber can loop the server-held Gemini key (denial-of-wallet).
         // Vision actions cost multiples of a text turn, so they get their own
         // tighter bucket on top of the shared one.
+        const dailyCapWindow = dailyAiCapWindow(action);
         const rateLimited = await assertUserRateLimit(
             authContext.serviceClient,
             authContext.user.id,
@@ -603,6 +604,8 @@ Deno.serve(async (req: Request) => {
                 ...(action === 'scan_transactions' || action === 'scan_receipt_items'
                     ? [{ bucket: 'ai:gemini:vision:min', limit: 10, windowSecs: 60 }]
                     : []),
+                // Per-day ceiling per action group (chat / scans / other).
+                ...(dailyCapWindow ? [dailyCapWindow] : []),
             ],
             getCorsHeaders(req),
         );
