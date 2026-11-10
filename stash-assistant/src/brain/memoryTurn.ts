@@ -1,0 +1,69 @@
+// One inbound text through Stash's memory (brain/memory.ts), for the router and the scheduler.
+// Every text is read for things worth remembering; Stash only REPLIES about memory when the text
+// was about it (forget, "what do you remember", or just telling Stash about a plan). Anything
+// else carries on to the normal routing, with the memory saved quietly.
+import type { IsoDay, Snapshot, UserState } from '../types';
+import { addDays, londonParts } from '../clock';
+import * as copy from '../copy/memory';
+import { activeMemories, asksWhatIRemember, captureMemories, eventRoom, forgetRequest, type EventRoom, type MemoryItem } from './memory';
+
+/** The evening-before text goes at 18:00 London; after that a plan for tomorrow gets its figures straight away. */
+export const EVE_HOUR = 18;
+
+export function memoriesOf(state: UserState): MemoryItem[] {
+  if (!Array.isArray(state.memories)) state.memories = [];
+  return state.memories;
+}
+
+/**
+ * The event day's money, or 'outside' when that day is not in this week's plan (the Sunday
+ * review handles a Monday plan from next week's figures). Only today and tomorrow are priced:
+ * further ahead the week can still change, so Stash waits for the evening before.
+ */
+export function roomForDay(snap: Snapshot, eventDay: IsoDay): EventRoom | null | 'outside' {
+  const { plan, day } = snap;
+  if (eventDay < day.date || eventDay > plan.weekEnd) return 'outside';
+  if (eventDay === day.date) return eventRoom(plan.available - day.spentBeforeToday, day.daysLeftIncludingToday);
+  if (eventDay === addDays(day.date, 1)) {
+    return eventRoom(plan.available - day.spentBeforeToday - day.spentToday, day.daysLeftIncludingToday - 1);
+  }
+  return 'outside';
+}
+
+/**
+ * Rules intents a plain plan statement may override: 'going out friday' trips the bills and
+ * smalltalk matchers on the word 'out', but it is not a question about either.
+ */
+const OVERRIDABLE = new Set(['upcoming_bills', 'week_status', 'spend_today', 'smalltalk', 'help', 'explain', 'unknown']);
+
+/**
+ * Reads the text into memory. Returns a reply when the text was about memory itself, else null
+ * (routing carries on). With a flow waiting for an answer, or a sure rules intent that is a real
+ * request (a spend, a goal), a plan in the text is remembered without its own reply.
+ */
+export function memoryTurn(
+  state: UserState, raw: string, o: { snap: Snapshot; now: Date; flowActive: boolean; rulesSure: boolean; intent: string },
+): string | null {
+  const memories = memoriesOf(state);
+  const today = o.snap.today;
+  const forgot = forgetRequest(memories, raw, o.now);
+  if (forgot !== null) return copy.forgotten(forgot);
+  if (asksWhatIRemember(raw)) return copy.remembered(activeMemories(memories, today), today);
+
+  const got = captureMemories(memories, raw, today, o.now);
+  if (o.flowActive) return null;
+  const mayAnswer = !o.rulesSure || OVERRIDABLE.has(o.intent);
+  if (got.cancelled.length > 0) return mayAnswer ? copy.eventOff() : null;
+  const ev = got.saved.find((m) => m.kind === 'event' && m.day);
+  if (!ev || !ev.day || !got.eventOnly || !mayAnswer) return null;
+
+  const tomorrow = addDays(today, 1);
+  const lateForEve = ev.day === tomorrow && londonParts(o.now).hour >= EVE_HOUR;
+  if (ev.day === today || lateForEve) {
+    ev.nudgedAt = o.now.toISOString();
+    const room = roomForDay(o.snap, ev.day);
+    if (room === 'outside') return copy.eventReviewLine({ label: ev.label, room: null });
+    return copy.eventNow({ label: ev.label, room, lead: ev.day === today ? 'today' : 'tomorrow' });
+  }
+  return copy.eventNoted({ label: ev.label, day: ev.day, today });
+}

@@ -6,6 +6,29 @@ import type { ChatContext } from '../types';
 import { checkMessage } from '../copy/format';
 
 export const MAX_REPLY_CHARS = 600;
+/** A chat reply is a text, not an essay (owner, 9 Nov 2026): whole sentences up to this many words are kept. */
+export const MAX_REPLY_WORDS = 40;
+
+const wordCount = (t: string) => t.split(/\s+/).filter(Boolean).length;
+
+/**
+ * Keeps whole sentences, in order, while the total stays within MAX_REPLY_WORDS. The answer comes
+ * first (the prompt asks for that), so what goes is the padding at the end. A question that
+ * would be cut is kept only if it fits. Null when even the first sentence is too long.
+ */
+export function shortenReply(text: string): string | null {
+  if (wordCount(text) <= MAX_REPLY_WORDS) return text;
+  const sentences = text.match(/[^.!?\n]+(?:[.!?]+|$)\s*/g)?.map((x) => x.trim()).filter(Boolean) ?? [text];
+  const kept: string[] = [];
+  let words = 0;
+  for (const sentence of sentences) {
+    const n = wordCount(sentence);
+    if (words + n > MAX_REPLY_WORDS) break;
+    kept.push(sentence);
+    words += n;
+  }
+  return kept.length > 0 ? kept.join(' ') : null;
+}
 
 const MONTH_WORDS = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 
@@ -133,5 +156,7 @@ export function guardReply(reply: string, ctx: ChatContext): { ok: true; text: s
   // Shame words, broken values and the like (the same checker the templates pass).
   const problems = checkMessage(text, 'reply').filter((p) => !p.startsWith('too long') && !p.startsWith("more than one '?'"));
   if (problems.length > 0) return { ok: false, reason: problems[0] };
-  return { ok: true, text };
+  const short = shortenReply(text);
+  if (short === null) return { ok: false, reason: `too wordy: first sentence over ${MAX_REPLY_WORDS} words` };
+  return { ok: true, text: short };
 }

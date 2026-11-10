@@ -3,6 +3,8 @@
 // All money is integer pence. Days are 'YYYY-MM-DD' in Europe/London.
 // Times (IsoTime) are UTC ISO strings, e.g. Date#toISOString().
 
+import type { MemoryItem } from './brain/memory';
+
 export type Pence = number;     // minor units: pence for GBP, kobo for NGN
 export type CurrencyCode = 'GBP' | 'NGN';
 export type CountryCode = 'GB' | 'NG';
@@ -215,7 +217,8 @@ export type Channel = 'whatsapp' | 'imessage';
 export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_reminder'
   | 'over_alert' | 'eod_rebalance' | 'weekly_review' | 'goal_confirm' | 'goal_update'
   | 'bill_heads_up' | 'income_landed' | 'reply' | 'system'
-  | 'intro' | 'link' | 'bank_linked' | 'digest' | 'budget' | 'subscriptions' | 'sub_reminder' | 'trial';
+  | 'intro' | 'link' | 'bank_linked' | 'digest' | 'budget' | 'subscriptions' | 'sub_reminder' | 'trial'
+  | 'event_eve';            // 18:00 the day before a plan they told Stash about (brain/memory.ts)
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -264,6 +267,7 @@ export interface ChatContext {
   pendingQuestion?: Question;
   allowedNumbers: string[]; // every formatted figure the reply may mention
   recent: { from: 'user' | 'stash'; text: string }[]; // last 8 turns
+  memory?: string[];        // what they told Stash ('University student', 'Night out on 2026-11-13'); words only, never figures
 }
 
 // ===========================================================================
@@ -389,6 +393,8 @@ export interface UserState {
   onboarding?: OnboardingState;
   flags: UserFlags;
   guardLog: { at: IsoTime; reply: string; reason: string }[];
+  /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
+  memories?: MemoryItem[];
 }
 
 export interface StoreMeta { clockIso?: IsoTime }

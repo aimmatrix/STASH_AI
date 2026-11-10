@@ -1,0 +1,323 @@
+// Stash's memory: what it notices in a text without being told to remember (owner, 9 Nov 2026).
+//
+//   "going out for an event on Friday"  -> an EVENT on Friday's date. The evening before, Stash
+//                                          texts what that day can take, with a one-off stretch.
+//   "just got back from uni"            -> a lasting FACT ("Student"), never the trip itself.
+//   "back from the gym, knackered"      -> nothing.
+//
+// Deterministic on purpose: it runs on every text with no model call, works when the LLM is
+// off, and can only ever store what these patterns name. Facts are a short whitelist (student,
+// work, car, pet, home), so nothing sensitive (health, religion, relationships, other people)
+// can be inferred: there is no pattern for it. Events need BOTH a day phrase and an occasion
+// word in the user's own message; questions, hypotheticals, habits and other people's plans
+// are skipped. Pure: today and now are always passed in.
+import type { IsoDay, IsoTime, Pence } from '../types';
+import { addDays, weekdayOf } from '../clock';
+import { floorToPound } from '../money';
+import { normaliseText, parseTargetDate } from './rules';
+
+export type MemoryKind = 'event' | 'fact';
+export type MemoryStatus = 'active' | 'cancelled' | 'forgotten';
+
+export interface MemoryItem {
+  id: string;
+  kind: MemoryKind;
+  /** Dedupe key: 'event:<day>:<label>' or 'fact:<key>'. */
+  key: string;
+  /** Short and user-facing: 'Night out', 'Birthday drinks', 'Student'. */
+  label: string;
+  /** event: the day it happens (a weekend's Saturday). */
+  day?: IsoDay;
+  /** event: last day for a weekend. */
+  endDay?: IsoDay;
+  at: IsoTime;
+  status: MemoryStatus;
+  /** event: when the evening-before text went out (never twice). */
+  nudgedAt?: IsoTime;
+}
+
+export interface Captured {
+  /** New or refreshed memories from this text. */
+  saved: MemoryItem[];
+  /** Events this text called off. */
+  cancelled: MemoryItem[];
+  /** The text was only telling Stash about an event (nothing else to answer). */
+  eventOnly: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Days
+// ---------------------------------------------------------------------------
+
+const WEEKDAY_NUM: Record<string, number> = {
+  monday: 1, mon: 1, tuesday: 2, tue: 2, tues: 2, wednesday: 3, wed: 3, weds: 3, thursday: 4, thu: 4, thur: 4, thurs: 4,
+  friday: 5, fri: 5, saturday: 6, sat: 6, sunday: 7, sun: 7,
+};
+const WEEKDAY_WORD = '(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|weds?|thur?s?|fri|sat|sun)';
+
+/** Habits are not a day: 'every Friday', 'on Fridays', 'most weekends'. */
+const HABIT_RE = new RegExp(`\\b(?:every|each|most|usually|always)\\s+(?:${WEEKDAY_WORD}|weekend|night|week)\\b|\\b(?:mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays|weekends)\\b`);
+
+/**
+ * The day (or a weekend) a phrase points at, from the user's own today. A bare or 'this'
+ * weekday is the next one on or after today; 'next <weekday>' is the one after that if it
+ * would otherwise fall in the next three days (what people usually mean), else the coming one.
+ * Short forms ('fri', 'sat') need a lead word ('on fri', 'this sat') so 'sat on the sofa'
+ * is never a date.
+ */
+export function parseEventDay(text: string, today: IsoDay): { day: IsoDay; endDay?: IsoDay } | null {
+  const t = normaliseText(text);
+  if (HABIT_RE.test(t)) return null;
+  if (/\b(?:tonight|today|this evening|later tonight)\b/.test(t)) return { day: today };
+  if (/\b(?:day after tomorrow)\b/.test(t)) return { day: addDays(today, 2) };
+  if (/\b(?:tomorrow|tmrw|tmr|tomoz|2moro|2morrow)\b/.test(t)) return { day: addDays(today, 1) };
+  const we = t.match(/\b(this|next|the|at the|on the)\s+weekend\b/);
+  if (we) {
+    const wd = weekdayOf(today);
+    let sat = wd === 7 ? addDays(today, -1) : addDays(today, 6 - wd);
+    if (we[1] === 'next') sat = addDays(sat, 7);
+    const start = sat < today ? today : sat;
+    return { day: start, endDay: addDays(sat, 1) };
+  }
+  const m = t.match(new RegExp(`\\b(this|next|on|coming|this coming)?\\s*\\b${WEEKDAY_WORD}\\b(?:\\s+(?:night|evening|afternoon|morning))?`));
+  if (m) {
+    const lead = m[1];
+    const word = m[2];
+    if (word.length <= 4 && !lead) return null;
+    const target = WEEKDAY_NUM[word];
+    if (target) {
+      const ahead = (target - weekdayOf(today) + 7) % 7;
+      let day = addDays(today, ahead);
+      if (lead === 'next' && ahead <= 3) day = addDays(day, 7);
+      return { day };
+    }
+  }
+  const explicit = parseTargetDate(t, today);
+  // Only a real date ('21 Nov', 'in 3 days'), never 'summer' or 'next year'.
+  if (explicit && /\d/.test(t) && explicit <= addDays(today, 90)) return { day: explicit };
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+/** Occasion words, in priority order, with the label Stash uses. */
+const OCCASIONS: { re: RegExp; label: string }[] = [
+  { re: /\bbirthday (?:drinks|meal|dinner|party|night)\b|\bb-?day (?:drinks|party)\b/, label: 'Birthday plans' },
+  { re: /\bhen do\b|\bhen party\b/, label: 'Hen do' },
+  { re: /\bstag do\b|\bstag party\b/, label: 'Stag do' },
+  { re: /\bwedding\b/, label: 'Wedding' },
+  { re: /\bfestival\b/, label: 'Festival' },
+  { re: /\bconcert\b|\bgig\b/, label: 'Gig' },
+  { re: /\b(?:christmas|xmas|work|office) (?:do|party|meal|drinks)\b/, label: 'Work do' },
+  { re: /\bleaving do\b|\bleaving drinks\b/, label: 'Leaving do' },
+  { re: /\bgraduation\b|\bprom\b|\bball\b|\bformal\b/, label: 'Big night' },
+  { re: /\bbirthday\b|\bb-?day\b/, label: 'Birthday' },
+  { re: /\bparty\b|\bhouse party\b|\bpres\b|\bpre-?drinks\b/, label: 'Party' },
+  { re: /\bclubbing\b|\bclub night\b|\brave\b/, label: 'Night out' },
+  { re: /\bnight out\b|\bgoing out\b|\bgo(?:ing)? out out\b|\bheading out\b|\bout for drinks\b|\bout tonight\b/, label: 'Night out' },
+  { re: /\bdrinks\b|\bpub\b|\bbar crawl\b|\bpub crawl\b/, label: 'Drinks' },
+  { re: /\bdate night\b|\bon a date\b|\bfirst date\b/, label: 'Date' },
+  { re: /\bdinner\b|\bmeal out\b|\brestaurant\b|\bbrunch\b/, label: 'Meal out' },
+  { re: /\bfootball\b|\bthe match\b|\bthe game\b|\bmatch day\b/, label: 'The match' },
+  { re: /\bcinema\b|\btheatre\b|\ba show\b|\bcomedy\b/, label: 'Show' },
+  { re: /\breunion\b|\bmeet ?up\b|\bday out\b|\bday trip\b/, label: 'Day out' },
+  { re: /\bevent\b/, label: 'Event' },
+];
+
+/** Not the user's plan, or not a plan at all. */
+const NOT_A_PLAN = [
+  /\b(?:spent|paid|bought|cost me|was)\b/, // logging money already gone, not a plan
+  /\b(?:if|in case|might not|unless|maybe not|thinking (?:about|of) not)\b.*\b(?:go|going|out|party|drinks)\b/,
+  /\b(?:my|his|her|their) (?:brother|sister|mum|mom|dad|son|daughter|kids?|flatmate|housemate|partner|boyfriend|girlfriend|bf|gf|friend|mate)(?:'?s)? (?:is|are|has|'s) (?:going|having|got)\b/,
+  /\b(?:went|was|were|did|had)\b.*\b(?:last night|yesterday|last week|at the weekend)\b/,
+];
+const CANCEL_RE = /\b(?:not going(?: out)?|no longer going|isn'?t happening|not happening|cancell?ed|called off|off now|staying in|not going anymore|can'?t go|won'?t go|bailing|skipping)\b/;
+
+function occasionOf(t: string): string | null {
+  for (const o of OCCASIONS) if (o.re.test(t)) return o.label;
+  return null;
+}
+
+function eventKey(day: IsoDay, label: string): string {
+  return `event:${day}:${label.toLowerCase().replace(/[^a-z]+/g, '_')}`;
+}
+
+// ---------------------------------------------------------------------------
+// Lasting facts (whitelist)
+// ---------------------------------------------------------------------------
+
+const THIRD_PARTY = /\b(?:my|his|her|their|our) (?:brother|sister|mum|mom|dad|son|daughter|kids?|cousin|flatmate|housemate|partner|boyfriend|girlfriend|bf|gf|friend|mate|wife|husband)\b/;
+const PAST = /\b(?:used to|when i was|graduated|dropped out|finished (?:uni|university|college)|left (?:uni|university|college)|quit my job|lost my job)\b/;
+
+const FACTS: { key: string; label: string; re: RegExp }[] = [
+  { key: 'student', label: 'University student', re: /\b(?:uni|university|uni lectures?|my lectures?|seminars?|my dissertation|halls|freshers|student loan|my course|campus|my modules?|my exams?|revision week)\b/ },
+  { key: 'student', label: 'Student', re: /\b(?:college|sixth form|i'?m a student|as a student)\b/ },
+  { key: 'shifts', label: 'Works shifts', re: /\b(?:my shift|on shift|night shifts?|late shift|early shift|double shift|shifts? (?:at|tonight|tomorrow|this week)|clocked (?:in|off))\b/ },
+  { key: 'job', label: 'Has a job', re: /\b(?:after work|at work|from work|my job|my boss|my manager|part[- ]time job|payday at work|work tomorrow|work tonight|work today)\b/ },
+  { key: 'car', label: 'Drives', re: /\b(?:my car|petrol|diesel|filled up the car|car insurance|the mot|my mot|parking ticket|car park)\b/ },
+  { key: 'pet', label: 'Has a pet', re: /\b(?:my (?:dog|cat|puppy|kitten|pet|rabbit|hamster))\b/ },
+  { key: 'home', label: 'Lives at home', re: /\b(?:live (?:with|at) (?:my )?(?:parents|mum|mom|dad|home)|living at home)\b/ },
+  { key: 'home', label: 'Rents', re: /\b(?:my landlord|my flatmates?|my housemates?|the landlord)\b/ },
+];
+
+function factsIn(t: string, question: boolean): { key: string; label: string }[] {
+  if (PAST.test(t) || question) return [];
+  const out: { key: string; label: string }[] = [];
+  for (const f of FACTS) {
+    const m = t.match(f.re);
+    if (!m || out.some((o) => o.key === f.key)) continue;
+    // 'my brother's at uni' is about the brother.
+    const before = t.slice(Math.max(0, (m.index ?? 0) - 24), m.index ?? 0);
+    if (THIRD_PARTY.test(before)) continue;
+    out.push({ key: f.key, label: f.label });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Capture
+// ---------------------------------------------------------------------------
+
+function newId(now: Date, n: number): string {
+  return `m_${now.getTime().toString(36)}_${n}`;
+}
+
+/**
+ * Reads one inbound text and updates `memories` in place (dedupe by key; a re-mention refreshes
+ * it). Returns what changed. Never throws.
+ */
+export function captureMemories(memories: MemoryItem[], raw: string, today: IsoDay, now: Date): Captured {
+  const result: Captured = { saved: [], cancelled: [], eventOnly: false };
+  const t = normaliseText(String(raw ?? '')).slice(0, 400);
+  if (!t) return result;
+  const at = now.toISOString();
+  // Read the clause that names the plan, so 'what can I spend today? going out friday' is Friday.
+  const clause = String(raw).split(/[.?!;\n]+|,\s*(?=(?:and |but |also )?(?:i'?m |we'?re |going|off|out|drinks|party))/i)
+    .find((part) => occasionOf(normaliseText(part)) !== null) ?? String(raw);
+  const ct = normaliseText(clause);
+  const occasion = occasionOf(t);
+  const when = occasion ? (parseEventDay(clause, today) ?? parseEventDay(raw, today)) : null;
+  // normaliseText drops '?', so read it from the raw text: 'are you going out friday?' is not a plan.
+  const question = /\?\s*$/.test(clause.trim()) || (clause === String(raw) && /\?\s*$/.test(String(raw).trim()))
+    || /^(?:are|is|do|does|can|could|should|would|will|what|when|where|how|why)\b/.test(ct);
+
+  // Called off: 'not going out friday anymore', 'party's cancelled'.
+  if (occasion && CANCEL_RE.test(t)) {
+    for (const m of memories) {
+      if (m.kind !== 'event' || m.status !== 'active') continue;
+      if (when && m.day !== when.day) continue;
+      if (!when && m.label !== occasion && !(m.label === 'Night out' && occasion === 'Drinks')) continue;
+      m.status = 'cancelled';
+      m.at = at;
+      result.cancelled.push(m);
+    }
+    return result;
+  }
+
+  // 'what can I spend on my night out tomorrow?' is a question AND their plan.
+  const ownSpendQuestion = /\b(?:how much (?:can|should) i|what can i spend|can i afford|what'?s safe|what have i got)\b/.test(t);
+  if (occasion && when && when.day >= today && (!question || ownSpendQuestion) && !NOT_A_PLAN.some((re) => re.test(ct))) {
+    const key = eventKey(when.day, occasion);
+    const existing = memories.find((m) => m.key === key && m.status === 'active');
+    if (existing) {
+      existing.at = at;
+      result.saved.push(existing);
+    } else {
+      const item: MemoryItem = {
+        id: newId(now, memories.length), kind: 'event', key, label: occasion, day: when.day,
+        ...(when.endDay ? { endDay: when.endDay } : {}), at, status: 'active',
+      };
+      memories.push(item);
+      result.saved.push(item);
+    }
+    // 'Going out Friday' / 'drinks tmrw night 🍻': nothing else in it to answer.
+    result.eventOnly = !/\b(?:how much|can i|what can|afford|spent|spend|£|\d+\s*(?:quid|pounds?))\b/.test(t);
+  }
+
+  for (const f of factsIn(t, question)) {
+    const key = `fact:${f.key}`;
+    const existing = memories.find((m) => m.key === key && m.status === 'active');
+    if (existing) {
+      existing.at = at;
+      if (f.label.length > existing.label.length) existing.label = f.label; // 'University student' beats 'Student'
+      continue;
+    }
+    const item: MemoryItem = { id: newId(now, memories.length), kind: 'fact', key, label: f.label, at, status: 'active' };
+    memories.push(item);
+    result.saved.push(item);
+  }
+  return result;
+}
+
+/** 'forget that' / 'forget the party' / 'forget everything'. Returns how many were forgotten, or null when it isn't a forget request. */
+export function forgetRequest(memories: MemoryItem[], raw: string, now: Date): number | null {
+  const t = normaliseText(raw);
+  const m = t.match(/^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering)\s+(.*)$/);
+  if (!m) return null;
+  const what = m[1].replace(/\b(?:about|the|my|that|it|this|please|pls)\b/g, ' ').trim();
+  const active = memories.filter((x) => x.status === 'active');
+  let hit: MemoryItem[];
+  if (/\b(?:everything|all|all of it)\b/.test(m[1])) hit = active;
+  else if (!what) hit = active.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 1); // 'forget that' = the latest
+  else hit = active.filter((x) => what.split(/\s+/).some((w) => w.length > 2 && x.label.toLowerCase().includes(w)));
+  for (const x of hit) { x.status = 'forgotten'; x.at = now.toISOString(); }
+  return hit.length;
+}
+
+export function asksWhatIRemember(raw: string): boolean {
+  return /\bwhat (?:do|did) you (?:know|remember)(?: about me)?\b|\bwhat have you (?:saved|remembered)\b|\bwhat do you have on me\b/.test(normaliseText(raw));
+}
+
+/** Active memories, events first by date, for a reply or the LLM context. */
+export function activeMemories(memories: MemoryItem[], today: IsoDay): MemoryItem[] {
+  return memories
+    .filter((m) => m.status === 'active' && (m.kind === 'fact' || (m.endDay ?? m.day ?? '') >= today))
+    .sort((a, b) => (a.kind === b.kind ? (a.day ?? a.at).localeCompare(b.day ?? b.at) : a.kind === 'event' ? -1 : 1));
+}
+
+/** One line per memory for the LLM: what the user told Stash, never figures. */
+export function memoryLines(memories: MemoryItem[], today: IsoDay): string[] {
+  return activeMemories(memories, today).slice(0, 8).map((m) => (m.kind === 'event' ? `${m.label} on ${m.day}` : m.label));
+}
+
+/** Events happening on `day` that have not had their evening-before text. */
+export function eventsOn(memories: MemoryItem[], day: IsoDay): MemoryItem[] {
+  return memories.filter((m) => m.kind === 'event' && m.status === 'active' && m.day === day && !m.nudgedAt);
+}
+
+// ---------------------------------------------------------------------------
+// Event money: the usual day and a one-off stretch
+// ---------------------------------------------------------------------------
+
+/** The other days keep at least this share of a normal day when the event day stretches. */
+export const KEEP_SHARE = 0.6;
+
+export interface EventRoom {
+  /** What the event day gets on a normal split. */
+  usual: Pence;
+  /** The most the event day can take as a one-off (>= usual). */
+  stretch: Pence;
+  /** What each other day gets if the event day takes the full stretch; null when the event is the last day. */
+  othersEach: Pence | null;
+  otherDays: number;
+}
+
+/**
+ * `pool` is what is left for the event day and every day after it this week (bills and goal
+ * money are already out of it); `days` counts the event day and the days after it. The stretch
+ * comes from the other days, never from bills or goals, and leaves each of them at least
+ * KEEP_SHARE of a normal day. Null when nothing is left.
+ */
+export function eventRoom(pool: Pence, days: number): EventRoom | null {
+  if (!Number.isFinite(pool) || pool < 100 || days < 1) return null;
+  const usual = floorToPound(pool / days);
+  const otherDays = days - 1;
+  if (otherDays === 0) return { usual, stretch: usual, othersEach: null, otherDays: 0 };
+  const keepEach = floorToPound(usual * KEEP_SHARE);
+  let stretch = floorToPound(pool - keepEach * otherDays);
+  if (stretch < usual + 500) stretch = usual; // under £5 of room is not worth a second number
+  const othersEach = floorToPound((pool - stretch) / otherDays);
+  return { usual, stretch, othersEach, otherDays };
+}
