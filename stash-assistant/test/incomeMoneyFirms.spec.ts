@@ -88,6 +88,30 @@ const SWEEP: [Source, string, Pence][] = [
   ['mono', 'SAL ACME NIG LTD', NGN_8F70],
   ['mono', 'NIP TRF FROM FEDERAL MINISTRY OF FINANCE VIA CBN', NGN_8F70],
   ['mono', 'ACME NIG LTD PENSION FUND ADMINISTRATORS', NGN_8F70],
+  // Fix round (task 2.3): employers whose names contain a money firm's name, or a firm only in their reference. The firm is not the
+  // payer, so the pay counts as at 8f70eb35.
+  ['raw', 'WISE OWL NURSERY LTD', GBP_8F70],
+  ['raw', 'THE WISE GROUP', GBP_8F70],
+  ['tl', 'BGC THE WISE GROUP', GBP_8F70],
+  ['raw', 'KRAKEN TECHNOLOGIES LTD', GBP_8F70],
+  ['raw', 'VANGUARD SECURITY LTD', GBP_8F70],
+  ['raw', 'NUTMEG RESTAURANTS LTD', GBP_8F70],
+  ['mono', 'NIP TRF FROM WISE LOGISTICS NIG LTD', NGN_8F70],
+  ['raw', 'ACME LTD REF PAYPAL FEES', GBP_8F70],
+  ['raw', 'ACME LTD SALARY AND EXPENSES', GBP_8F70],
+  // Probes: more employer names holding a firm's or bank's name (all counted by 8f70eb35, checked on a `git archive` copy).
+  ['raw', 'WISEMAN BUILDERS LTD', GBP_8F70],
+  ['raw', 'PAYPOINT LTD', GBP_8F70],
+  ['raw', 'REVOLUTION FITNESS LTD', GBP_8F70],
+  ['raw', 'BINANCE CAFE LTD', GBP_8F70],
+  ['raw', 'SKRILLEX TOURING LTD', GBP_8F70],
+  ['raw', 'VANGUARD HEALTHCARE LTD', GBP_8F70],
+  ['raw', 'NUTMEG TREE NURSERY', GBP_8F70],
+  ['raw', 'COINBASE COFFEE LTD', GBP_8F70],
+  ['raw', 'ETORO RESTAURANT GROUP', GBP_8F70],
+  ['raw', 'FREETRADE MOTORS LTD', GBP_8F70],
+  ['raw', 'KRAKEN PLUMBING LTD', GBP_8F70],
+  ['raw', 'PAYONEER EVENTS LTD', GBP_8F70],
 ];
 
 describe('MONEY_FIRM_RULE reads the payer, not routing words: steady pay counts as it did before task 2.3', () => {
@@ -116,6 +140,30 @@ describe('MONEY_FIRM_RULE still holds back money that is not clearly pay', () =>
       expect(counted(txns), description).toEqual({ incomeWeekly: 0, questions: 1 });
       expect(detectIncome(txns, ASOF)[0], description).toMatchObject({ status: 'needs_answer', counted: false });
     }
+  });
+
+  it('a firm with nothing beside its name but firm words, legal form or routing is still the payer: £0 and one question', () => {
+    for (const [src, description] of [
+      ['raw', 'TRADING 212 UK LTD'], ['raw', 'PAYPAL UK LTD'], ['raw', 'PAYPAL EUROPE SARL ET CIE SCA'], ['raw', 'WISE EUROPE SA'],
+      ['raw', 'TRANSFERWISE'], ['raw', 'FROM WISE'], ['raw', 'PAYPAL PAYMENT'], ['raw', 'HARGREAVES LANSDOWN'], ['raw', 'CRYPTO.COM'],
+      ['mono', 'NIP TRF FROM WISE'],
+    ] as [Source, string][]) {
+      const txns = monthly(src, description);
+      expect(counted(txns), description).toEqual({ incomeWeekly: 0, questions: 1 });
+      expect(detectIncome(txns, ASOF)[0], description).toMatchObject({ status: 'needs_answer', counted: false });
+    }
+  });
+
+  it('SALARY with a company marker wins over EXPENSES; EXPENSES alone still waits', () => {
+    expect(counted(monthly('raw', 'ACME LTD SALARY AND EXPENSES'))).toEqual({ incomeWeekly: GBP_8F70, questions: 0 });
+    expect(detectIncome(monthly('raw', 'ACME LTD SALARY AND EXPENSES'), ASOF)[0]).toMatchObject({ status: 'assumed', counted: true });
+    expect(counted(monthly('raw', 'ACME LTD EXPENSES'))).toEqual({ incomeWeekly: 0, questions: 1 });
+    expect(detectIncome(monthly('raw', 'ACME LTD EXPENSES'), ASOF)[0]).toMatchObject({ status: 'needs_answer', counted: false });
+  });
+
+  it('a firm named only in the reference of a credit with no other payer still waits; an employer\'s reference naming a firm does not', () => {
+    expect(counted(monthly('tl', 'BANK GIRO CREDIT REF WISE PAYMENTS LTD'))).toEqual({ incomeWeekly: 0, questions: 1 });
+    expect(counted(monthly('raw', 'ACME LTD REF PAYPAL FEES'))).toEqual({ incomeWeekly: GBP_8F70, questions: 0 });
   });
 
   it('a bank employer whose credit says SALARY with a company marker is still pay', () => {
