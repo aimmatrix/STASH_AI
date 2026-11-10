@@ -21,6 +21,7 @@ import { ActivityIndicator, Keyboard, StyleSheet, Switch, View, type LayoutChang
 import Animated, { Easing, Extrapolation, FadeInDown, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
 import { CalendarDays, Check, ChevronRight, Lock, Mic, Receipt, Smartphone, Users, Wallet, WifiOff } from 'lucide-react-native';
 import { Pressable } from './Pressable';
+import { CHROME_FONT_SCALE } from './fontScaleCap';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
 import { CATEGORIES } from '../constants/Categories';
@@ -252,9 +253,11 @@ export function ExpenseEntry({
                 </View>
             ) : null}
             <Animated.View key={`${runKey}-amount`} entering={land(0)} style={styles.amountRow}>
-                <Text style={styles.currency} translate={false}>{currencySymbol}</Text>
+                {/* Already display-size (56pt): grows only to CHROME_FONT_SCALE so a long amount stays inside its 300pt. */}
+                <Text style={styles.currency} translate={false} maxFontSizeMultiplier={CHROME_FONT_SCALE}>{currencySymbol}</Text>
                 <TextInput
                     ref={amountRef}
+                    maxFontSizeMultiplier={CHROME_FONT_SCALE}
                     style={styles.amount}
                     value={amount}
                     onChangeText={onAmountChange}
@@ -555,7 +558,9 @@ function ScanCard({ icon, label, onPress, disabled }: { icon: ReactNode; label: 
             accessibilityState={{ disabled }}
         >
             <View style={styles.scanIcon}>{icon}</View>
-            <Text style={styles.scanLabel} numberOfLines={2}>{label}</Text>
+            {/* Three tiles share one row (about 100pt of text width each): past CHROME_FONT_SCALE the
+                longest word ("transactions") no longer fits and iOS breaks it mid-word. */}
+            <Text style={styles.scanLabel} numberOfLines={2} maxFontSizeMultiplier={CHROME_FONT_SCALE}>{label}</Text>
         </Pressable>
     );
 }

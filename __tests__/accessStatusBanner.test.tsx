@@ -189,8 +189,11 @@ describe('P5 the ending-soon banner', () => {
         render(<AccessStatusBanner />);
         await settle();
         const line = screen.getByLabelText(/£3\.99 for your first month, then £6\.99 a month/);
-        const prices = line.props.children.filter((part: unknown) => typeof part === 'object');
-        expect(prices.map((p: { props: { children: string } }) => p.props.children)).toEqual(['£3.99', '£6.99']);
+        // A Text with its own text-size cap hands it to its spans through a provider.
+        const kids = line.props.children;
+        const parts: unknown[] = Array.isArray(kids) ? kids : kids.props.children;
+        const prices = parts.filter((part: unknown) => typeof part === 'object') as { props: { children: string; style?: unknown } }[];
+        expect(prices.map((p) => p.props.children)).toEqual(['£3.99', '£6.99']);
         expect(flat(prices[0])).toEqual(flat(prices[1]));
         expect(screen.queryByText('Nothing is charged unless you choose to subscribe.')).toBeNull();
     });

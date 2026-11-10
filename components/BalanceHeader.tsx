@@ -7,6 +7,7 @@ import { accountPagerPages, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID } fr
 import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Pressable } from './Pressable';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
+import { CHROME_FONT_SCALE, cappedFontScale, FontScaleCap, MAX_FONT_SCALE } from './fontScaleCap';
 import { Text } from './Text';
 import { RollingMoney } from './RollingMoney';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
@@ -46,6 +47,8 @@ const RING_STROKE = 12;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 // Usable width inside the stroke for centred content (pager pages, amount).
 const RING_INNER_WIDTH = 150;
+// One pager page (caption, figure, caption) at the default text size; scaled with the ring's capped text.
+const PAGER_HEIGHT = 72;
 
 // Colour tiers as the day's allowance drains — same ramp as the credit
 // utilisation bar: calm emerald, amber warning, red when nearly (or fully)
@@ -180,7 +183,9 @@ function SafeToSpendRing({
                     strokeDashoffset={dashOffset}
                 />
             </Svg>
-            <View style={styles.ringCenter}>{children}</View>
+            {/* A fixed 210pt medallion: its text grows with the system size only to
+                CHROME_FONT_SCALE (components/Text.tsx), so the three lines always fit inside. */}
+            <View style={styles.ringCenter}><FontScaleCap max={CHROME_FONT_SCALE}>{children}</FontScaleCap></View>
         </View>
     );
     return pulseStyle ? <HeroPulseView style={pulseStyle}>{ring}</HeroPulseView> : ring;
@@ -456,6 +461,11 @@ const BalanceHeaderImpl = ({
     // sizes the line looks exactly as before.
     const { fontScale } = useWindowDimensions();
     const reasonLineHeight = fontScale > 1.3 ? { lineHeight: undefined } : null;
+    // Text inside the ring renders at most CHROME_FONT_SCALE (SafeToSpendRing), so the boxes sized
+    // around it scale by that, not by the raw system scale (3.1 at the largest size pushed the
+    // figure's 124pt box out through the bottom of the ring). 1 at the default size.
+    const ringTextScale = cappedFontScale(fontScale, CHROME_FONT_SCALE);
+    const pagerHeight = Math.round(PAGER_HEIGHT * ringTextScale);
     const [pageIdx, setPageIdx] = useState(0);
     const scrollRef = useRef<ScrollView | null>(null);
 
@@ -1247,7 +1257,7 @@ const BalanceHeaderImpl = ({
                             scrollEventThrottle={onPagerScroll ? 16 : 32}
                             decelerationRate="fast"
                             nestedScrollEnabled
-                            style={[styles.pageScroll, { width: pageWidth }]}
+                            style={[styles.pageScroll, { width: pageWidth, height: pagerHeight }]}
                             contentContainerStyle={styles.pageScrollInner}
                         >
                             {pages.map((p, pageIndex) => {
@@ -1274,7 +1284,7 @@ const BalanceHeaderImpl = ({
                                 return (
                                     <View
                                         key={p.id}
-                                        style={[styles.pageItem, { width: pageWidth }]}
+                                        style={[styles.pageItem, { width: pageWidth, height: pagerHeight }]}
                                         accessible={true}
                                         accessibilityLabel={pageA11yLabel(p, pageIndex)}
                                     >
@@ -1292,6 +1302,8 @@ const BalanceHeaderImpl = ({
                                                 numberOfLines={1}
                                                 adjustsFontSizeToFit
                                                 minimumFontScale={0.35}
+                                                // react-native's Animated.Text skips components/Text: same ring cap by hand.
+                                                maxFontSizeMultiplier={CHROME_FONT_SCALE}
                                             >
                                                 {formatted}
                                             </Animated.Text>
@@ -1384,7 +1396,7 @@ const BalanceHeaderImpl = ({
                     ) : (
                         <RollingMoney
                             text={formatMoney(displayedAmount, currencyCode as CurrencyCode)}
-                            lineHeight={40 * fontScale}
+                            lineHeight={40 * ringTextScale}
                             style={[
                                 styles.safeToSpendAmount,
                                 { color: amountColorFor(displayedAmount) },
@@ -1451,6 +1463,7 @@ const BalanceHeaderImpl = ({
 
             {adjustedNoteText && lineShown('adjusted') ? (
                 <Animated.Text
+                    maxFontSizeMultiplier={MAX_FONT_SCALE}
                     style={[styles.adjustedNote, { opacity: adjustedNoteOpacity }]}
                     accessibilityLiveRegion="polite"
                 >
@@ -1799,7 +1812,7 @@ const styles = StyleSheet.create({
         // use flexGrow/flexShrink: 0 + height to actually constrain it.
         flexGrow: 0,
         flexShrink: 0,
-        height: 72,
+        height: PAGER_HEIGHT,
     },
     pageScrollInner: {
         alignItems: 'center',
@@ -1808,7 +1821,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 4,
-        height: 72,
+        height: PAGER_HEIGHT,
     },
     pageCaption: {
         fontSize: 11,

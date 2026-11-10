@@ -1487,11 +1487,14 @@ const styles = StyleSheet.create({
         minHeight: 56,
     },
     title: {
+        // Shrinks before the close button does: at large text sizes an unshrinkable title pushed the X off the sheet.
+        flexShrink: 1,
         fontSize: 20,
         fontWeight: '600',
         color: text.primary,
     },
     modeSegment: {
+        flexShrink: 1,
         flexDirection: 'row',
         backgroundColor: surface.track,
         borderRadius: 12,

@@ -11,14 +11,23 @@
 // language switch re-translates every mounted <Text> instantly (no remount).
 //
 // Opt out per-Text with `translate={false}` (e.g. for user-entered content).
+//
+// Text size cap (components/fontScaleCap.tsx): every app Text stops growing with the
+// system text size at MAX_FONT_SCALE unless the caller sets its own maxFontSizeMultiplier.
+// A nested app Text inherits the cap of the Text it sits in, so a tighter cap on a parent
+// (the tab labels, the ring figure) is never loosened by a child span; FontScaleCap sets
+// the default for a whole subtree.
 
-import React, { forwardRef, useSyncExternalStore } from 'react';
+import React, { forwardRef, useContext, useSyncExternalStore } from 'react';
 import { Text as RNText, type TextProps } from 'react-native';
 import {
     getActiveTranslationLanguage,
     subscribeActiveLanguage,
     translateUiString,
 } from '../lib/i18n/translationStore';
+import { FontScaleCapContext } from './fontScaleCap';
+
+export { CHROME_FONT_SCALE, cappedFontScale, FontScaleCap, MAX_FONT_SCALE } from './fontScaleCap';
 
 function translateChildren(children: React.ReactNode): React.ReactNode {
     if (typeof children === 'string') return translateUiString(children);
@@ -41,16 +50,23 @@ function translateChildren(children: React.ReactNode): React.ReactNode {
 export type AppTextProps = TextProps & { translate?: boolean };
 
 export const Text = forwardRef<React.ComponentRef<typeof RNText>, AppTextProps>(
-    ({ children, translate, accessibilityLabel, accessibilityHint, ...props }, ref) => {
+    ({ children, translate, accessibilityLabel, accessibilityHint, maxFontSizeMultiplier, ...props }, ref) => {
         // Re-render this Text whenever the active language changes.
         useSyncExternalStore(subscribeActiveLanguage, getActiveTranslationLanguage, getActiveTranslationLanguage);
+        const inheritedCap = useContext(FontScaleCapContext);
+        const cap = maxFontSizeMultiplier ?? inheritedCap;
         const content = translate === false ? children : translateChildren(children);
+        // Plain strings (most Text) need no provider; nested elements inherit this Text's cap.
+        const nested = content != null && typeof content !== 'string' && typeof content !== 'number' && typeof content !== 'boolean';
         return (
             <RNText ref={ref} {...props}
+                maxFontSizeMultiplier={cap}
                 accessibilityLabel={translate === false || !accessibilityLabel ? accessibilityLabel : translateUiString(accessibilityLabel)}
                 accessibilityHint={translate === false || !accessibilityHint ? accessibilityHint : translateUiString(accessibilityHint)}
             >
-                {content}
+                {nested && cap !== inheritedCap
+                    ? <FontScaleCapContext.Provider value={cap}>{content}</FontScaleCapContext.Provider>
+                    : content}
             </RNText>
         );
     },

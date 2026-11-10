@@ -9,7 +9,9 @@
 // morning and done modes). lib/plan/firstUseCard.ts holds the rule.
 //
 // Position: bottom 30, 56pt tall, so it occupies 30-86pt above the tab bar. Home's scroll
-// content keeps 100pt (124pt on focused Home) of bottom padding, which clears it.
+// content keeps 100pt (124pt on focused Home) of bottom padding, which clears it. It stays
+// 56pt at every text size: the label is one line and capped (components/Text.tsx MAX_FONT_SCALE:
+// 16pt x 1.35 = 21.6pt, about a 26pt line inside 28pt of vertical padding).
 
 import * as Haptics from 'expo-haptics';
 import { Plus } from 'lucide-react-native';
@@ -50,7 +52,9 @@ export function HomeAddExpenseFab({ editMode = false, firstUseCardMode = null, s
             accessibilityLabel="Add expense"
         >
             <Plus color="#000000" size={22} strokeWidth={2.5} />
-            <Text style={styles.fabLabel}>Add expense</Text>
+            {/* One line, always: two lines made the button taller than the scroll room Home keeps for it (at
+                the largest text sizes it wrapped over the card above). A long translation shrinks to fit instead. */}
+            <Text style={styles.fabLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>Add expense</Text>
         </Pressable>
     );
 }

@@ -608,7 +608,7 @@ const styles = StyleSheet.create({
     },
     focusedCta: {
         marginTop: 14,
-        height: 44,
+        minHeight: 44,
         borderRadius: 12,
         borderWidth: 1.5,
         borderColor: COLORS.emerald,

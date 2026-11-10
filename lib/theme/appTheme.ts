@@ -9,6 +9,13 @@ import type { ThemeId } from './themeColors';
 const STORAGE_KEY = 'app_color_theme';
 /** First paint waits on this read, so a stalled read must not hold the app. */
 const LOAD_TIMEOUT_MS = 1000;
+/**
+ * A stored theme that lands after the cap is still applied, but only up to this
+ * long after the read began. Applying it remounts the app, which would wipe what
+ * someone has started typing (login email, chat draft); past this the session
+ * stays on the default and the next launch picks the stored theme up.
+ */
+const LATE_APPLY_LIMIT_MS = 3000;
 
 export const THEMES: readonly { id: ThemeId; label: string }[] = [
     { id: 'stash', label: 'Stash' },
@@ -64,6 +71,7 @@ export function loadAppTheme(): Promise<ThemeId> {
     if (!loading) {
         loading = (async () => {
             let timer: ReturnType<typeof setTimeout> | undefined;
+            const startedAt = Date.now();
             // A failed read stays on the default: it must never block the app.
             const read = Promise.resolve().then(() => AsyncStorage.getItem(STORAGE_KEY)).then(
                 (v) => (isThemeId(v) ? v : null),
@@ -76,9 +84,13 @@ export function loadAppTheme(): Promise<ThemeId> {
             ]);
             clearTimeout(timer);
             if (stored === late) {
-                // First paint went ahead on Stash. When the read lands, apply it
-                // like a theme change rather than leave this session on Stash.
+                // First paint went ahead on Stash. When the read lands soon after,
+                // apply it like a theme change rather than leave this session on
+                // Stash. Later than LATE_APPLY_LIMIT_MS from the start it would
+                // remount the app under someone mid-typing, so it waits for the
+                // next launch.
                 void read.then((next) => {
+                    if (Date.now() - startedAt > LATE_APPLY_LIMIT_MS) return;
                     if (next && !chosen && next !== current) publish(next);
                 });
             } else if (stored && !chosen) {

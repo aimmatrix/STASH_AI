@@ -230,6 +230,7 @@ import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
 import { clearImportHistoryOpenRequest, requestImportHistoryOpen, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
+import { peekRunwaySetupSeed, readRunwaySetupSeed, runwaySetupSeedToStore, showSeededRunwaySetup, writeRunwaySetupSeed } from '../../lib/homeSlotSeed';
 import { isFocusedHomeEnabled } from '../../lib/homeFocused';
 import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
 import { NEXT_STEP_PRIORITY, catchUpNoticeAllowed, catchUpRowAllowed, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
@@ -2922,6 +2923,34 @@ export default function DashboardScreen() {
         { quietDays: inQuietDays },
       ))
     : null;
+  // The "Loan just landed?" card is fourth in the slot, so it waited for three candidates above
+  // it to resolve one after another (5-10 s on a cold start) and then pushed the cards below it
+  // down. When it held the slot last visit, draw it as soon as its own rule holds; the slot's
+  // decision is unchanged (lib/homeSlotSeed.ts).
+  const [runwaySetupSeed, setRunwaySetupSeed] = useState<boolean>(() => peekRunwaySetupSeed(user?.id) === true);
+  useEffect(() => {
+    if (!focusedHome || !user?.id) return;
+    let cancelled = false;
+    setRunwaySetupSeed(peekRunwaySetupSeed(user.id) === true);
+    void readRunwaySetupSeed(user.id).then((seeded) => { if (!cancelled) setRunwaySetupSeed(seeded); });
+    return () => { cancelled = true; };
+  }, [focusedHome, user?.id]);
+  const slotDecided = slotWinner !== null || NEXT_STEP_PRIORITY.every((id) => slotEligibility[id] === false || (inQuietDays && !isQuietDayCandidate(id)));
+  const runwaySetupSeedNext = runwaySetupSeedToStore({ slotEnabled, slotBlocked: slotLatched || slotLostShown, slotDecided, slotWinner });
+  useEffect(() => {
+    if (runwaySetupSeedNext === null || !user?.id) return;
+    writeRunwaySetupSeed(user.id, runwaySetupSeedNext);
+  }, [runwaySetupSeedNext, user?.id]);
+  const runwaySetupSeeded = showSeededRunwaySetup({
+    seeded: runwaySetupSeed,
+    slotEnabled,
+    slotBlocked: slotLatched || slotLostShown,
+    slotWinner,
+    runwaySetupEligible,
+    quietDayAllowed: !inQuietDays || isQuietDayCandidate('runway_setup'),
+  });
+  /** The setup card is drawn: it won the slot, or it is seeded while the slot is still deciding. */
+  const runwaySetupInSlot = (slotWinner === 'runway_setup' && slotMount.runway_setup) || runwaySetupSeeded;
   // The first-use card is drawn inside the hero (firstUseCardElement below); while it shows, in any mode, the floating Add
   // expense button is not. The button sat on top of the card's buttons, links and source chips, so every mode carries its
   // own way to add spending (a button, or the quiet "Add an expense" link in the morning and done modes).
@@ -2958,6 +2987,7 @@ export default function DashboardScreen() {
   const dismissRunwaySetup = useCallback(() => {
     if (user?.id) {
       AsyncStorage.setItem(`${RUNWAY_SETUP_DISMISSED_PREFIX}${user.id}`, '1').catch(() => {});
+      writeRunwaySetupSeed(user.id, false);
     }
     setRunwaySetupDismissed(true);
     dismissSlot('runway_setup');
@@ -3823,7 +3853,7 @@ export default function DashboardScreen() {
                 remount it and refetch), so the setup card shows here, above the tip, not after it. */}
             {focusedHome && user ? (
               <View
-                style={activeRunwayState || (runwayReadFailed && !unavailableOnly) || (slotWinner === 'runway_setup' && slotMount.runway_setup) ? undefined : styles.slotCollapsed}
+                style={activeRunwayState || (runwayReadFailed && !unavailableOnly) || runwaySetupInSlot ? undefined : styles.slotCollapsed}
                 pointerEvents={unavailableOnly ? 'none' : 'auto'}
               >
                 <RunwayWidget
@@ -3833,7 +3863,7 @@ export default function DashboardScreen() {
                   refreshing={refreshing}
                   compact
                   focused
-                  onDismiss={slotWinner === 'runway_setup' && slotMount.runway_setup ? dismissRunwaySetup : undefined}
+                  onDismiss={runwaySetupInSlot ? dismissRunwaySetup : undefined}
                 />
               </View>
             ) : null}
@@ -4324,7 +4354,7 @@ export default function DashboardScreen() {
                   <View style={styles.transactions}>
                     {activities.slice(0, 2).map((activity) => (
                       <View key={activity.id} style={styles.transaction}>
-                        <Text style={styles.transactionDesc} numberOfLines={1}>
+                        <Text style={styles.transactionDesc} numberOfLines={2}>
                           {activity.description}
                         </Text>
                         <Text style={[styles.transactionAmount, activity.amount < 0 && styles.transactionNegative]}>
@@ -5419,6 +5449,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   transactionDesc: {
     fontSize: 13,
@@ -5430,6 +5461,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#10B981',
     fontWeight: '600',
+    flexShrink: 0,
     fontFamily: 'Inter_600SemiBold',
   },
   transactionNegative: {

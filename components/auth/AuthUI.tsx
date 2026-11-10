@@ -568,6 +568,8 @@ const styles = StyleSheet.create({
 
     footer: {
         flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 4,
         alignItems: 'center',
         justifyContent: 'center',
         paddingTop: spacing.divider,

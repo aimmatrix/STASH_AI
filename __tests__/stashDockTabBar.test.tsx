@@ -72,6 +72,13 @@ test('a tab press emits tabPress and navigates only to a different tab', () => {
     expect(navigate).not.toHaveBeenCalled();
 });
 
+test('labels grow only to the chrome cap and shrink to fit rather than truncate ("Da…")', () => {
+    const { getByText } = setup('index');
+    for (const label of ['Dashboard', 'Goals', 'Stash', 'Chat', 'Profile']) {
+        expect(getByText(label).props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true, maxFontSizeMultiplier: 1.2 });
+    }
+});
+
 test('shows tab badges', () => {
     const { getByText } = setup('index', { chat: 3 });
     expect(getByText('3')).toBeTruthy();

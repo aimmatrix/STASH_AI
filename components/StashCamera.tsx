@@ -6,13 +6,12 @@
 //
 // Before this, four surfaces did four different things: split-bill and Atlas
 // launched ImagePicker.launchCameraAsync (system sheet, one shot, no framing
-// help), chore proofs were library-only with no camera at all, and
-// app/summer/camera.tsx had the only real in-app camera. Summer keeps its own
-// screen — its GPS lock and no-gallery rule are anti-cheat, not chrome.
+// help), and chore proofs were library-only with no camera at all. This is now
+// the one in-app camera (the Summer camera screen it once sat beside is gone).
 //
-// expo-camera is a native module, so it is require()d lazily behind the same
-// guard summer/camera.tsx uses: a dev client built before the module landed
-// shows a card instead of crashing on import.
+// expo-camera is a native module, so it is require()d lazily behind a guard:
+// a dev client built before the module landed shows a card instead of
+// crashing on import.
 //
 // Framing brackets here are STATIC guides. Edge detection and auto-capture
 // need native vision work (expo-camera exposes no rectangle detection), so the
