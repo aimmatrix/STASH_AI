@@ -16,7 +16,9 @@ import {
 import { createOpenAiClient } from '../src/brain/openai';
 import { createClaudeClient } from '../src/brain/claude';
 import { createGeminiClient } from '../src/brain/gemini';
-import { categoriseWithLibrary, createCategoryLibrary } from '../src/engine/categoryLibrary';
+import { categoriseWithLibrary, createCategoryLibrary, hasAccountLikeText } from '../src/engine/categoryLibrary';
+import { maskForModel } from '../src/brain/prompt';
+import { mapMonoTxn, type MonoTxn } from '../src/bank/mono';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { buildEvalCases, promptBefore, promptNow, sizeReport, type EvalCase } from '../scripts/eval-replies';
 import { formatMoney } from '../src/money';
@@ -373,6 +375,54 @@ describe('MAY_LABEL_WITH_AI: the labelling call', () => {
     const t = transport();
     await categoriseWithLibrary(PRIVATE_TXNS, { library: createCategoryLibrary(), llm: client('gemini', t.fn), country: 'GB', now: new Date('2026-11-09T09:00:00Z') });
     expect(t.sent).toHaveLength(0);
+  });
+});
+
+describe('rework round 1 (task 8.4)', () => {
+  const mono = (id: string, narration: string): MonoTxn => ({ id, narration, amount: 250_000, type: 'debit', date: '2026-11-05T10:00:00Z' });
+
+  it('an UNPROVEN card payment (a plain Mono debit) under a person-like name is never sent to the labelling call', async () => {
+    const txns = ['OKAFOR CHIDI EMEKA JOHN', 'OLUWASEUN', 'OPAY ADA NGOZI OBI'].map((n, i) => mapMonoTxn(mono(`u${i}`, n)));
+    for (const x of txns) expect(x, x.description).toMatchObject({ type: 'card', cardProven: false });
+    const t = transport();
+    const r = await categoriseWithLibrary(txns, { library: createCategoryLibrary(), llm: client('openai', t.fn), country: 'NG', now: new Date('2026-11-09T09:00:00Z') });
+    expect(t.sent).toHaveLength(0);
+    expect(r.txns.every((x) => x.category === undefined)).toBe(true);
+    // A plain debit under a company word still goes (one call), so NG shops keep being labelled.
+    const shop = transport();
+    await categoriseWithLibrary([mapMonoTxn(mono('c', 'ZQX HOLDINGS'))], { library: createCategoryLibrary(), llm: client('openai', shop.fn), country: 'NG', now: new Date('2026-11-09T09:00:00Z') });
+    expect(shop.sent).toHaveLength(1);
+  });
+
+  const MASKED = ['(020) 7946 0018', '(0803) 123 4567', '07700  900123', '07700.900.123', '1234 5678', '20 45 45', '204545'];
+  const KEPT = ['£1,234.56', '₦250,000', '2026-11-12', '12 Nov', '£20 30', '4.50 on coffee', '250000 naira'];
+
+  it('brackets, dots, double spaces, 8-digit spaced accounts and spaced or bare sort codes are masked; money and dates are not', () => {
+    for (const m of MASKED) {
+      expect(hasAccountLikeText(`call ${m} ok`), m).toBe(true);
+      const out = maskForModel(`call ${m} ok`);
+      expect(out, m).toMatch(/^call \[(?:phone|number)\] ok$/);
+    }
+    for (const k of KEPT) {
+      expect(hasAccountLikeText(`spent ${k} today`), k).toBe(false);
+      expect(maskForModel(`spent ${k} today`), k).toBe(`spent ${k} today`);
+    }
+  });
+
+  it('the thread line and the labelling call: none of those formats reaches a request body', async () => {
+    const t = transport('Sounds good.');
+    const w = await world({ llm: client('openai', t.fn), settle: true });
+    recordInbound(w.store, w.clock, w.userId, 'my landlord is on (020) 7946 0018, acc 1234 5678 sort 20 45 45', 'simulator');
+    await w.say('is it normal to spend this much on food?');
+    expect(t.sent.length).toBeGreaterThanOrEqual(1);
+    for (const s of t.sent) for (const bad of ['(020) 7946 0018', '7946', '1234 5678', '20 45 45']) expect(s.raw, bad).not.toContain(bad);
+
+    const label = transport();
+    await categoriseWithLibrary(
+      [d('x1', 'TESCO (020) 7946 0018', 'card'), d('x2', 'ZQX CAFE (020) 7946 0018', 'card'), d('x3', 'ACME LTD 204545', 'bacs'), d('x4', 'QWERTY LTD 07700.900.123', 'card')],
+      { library: createCategoryLibrary(), llm: client('openai', label.fn), country: 'GB', now: new Date('2026-11-09T09:00:00Z') },
+    );
+    expect(label.sent).toHaveLength(0);
   });
 });
 

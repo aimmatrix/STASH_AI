@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import type { AnswerRule, Category, CategoriseItem, CountryCode, DescriptionKind, IsoTime, LlmClient, Txn, TxnType } from '../types';
 import { categorise } from './categorise';
+import { lookupMerchant } from '../fixtures/merchants';
 import { isCompanyName, isFamilyKey, isPersonToPerson, looksLikePerson, normaliseKey } from './normalise';
 
 export interface LibraryEntry {
@@ -170,41 +171,57 @@ export function shareableAiLabel(key: string, o: { kind: DescriptionKind; confid
 
 /** An email address: any word with an @ in it. */
 const EMAIL_TEXT = /[^\s@<>()"']+@[^\s@<>()"']+/g;
-/** A phone written with its country code ('+234 803 123 4567', '+447700900123'). */
-const PLUS_PHONE = /\+\s?\d(?:[\s-]?\d){6,}/g;
-/** Ten or more digits in one run, with single spaces or dashes allowed between them: a phone ('0803 123 4567') or account and sort code. */
-const SPACED_DIGITS = /\d(?:[\s-]?\d){9,}/g;
-/** Eight or more digits in a row: a UK account number (8), a NUBAN (10), a phone (11), a card number (16). */
-const LONG_DIGITS = /\d{8,}/g;
-/** A sort code ('20-45-45'). */
-const SORT_CODE = /\b\d{2}-\d{2}-\d{2}\b/g;
-const ACCOUNT_LIKE: readonly RegExp[] = [EMAIL_TEXT, PLUS_PHONE, SPACED_DIGITS, LONG_DIGITS, SORT_CODE];
+/**
+ * No digit run starts right after a currency sign, a digit, a decimal point or a thousands comma, so money ('£1,234.56', '₦250,000',
+ * '£20 30') is never read as an account or a phone.
+ */
+const NOT_AFTER = String.raw`(?<![\d£₦$€.,])`;
+/**
+ * DIGIT_RUN: eight or more digits in one run, the groups joined by up to three spaces, dots, dashes or brackets, with an optional
+ * '+' in front: a phone ('(020) 7946 0018', '07700  900123', '07700.900.123', '+234 803 123 4567'), a UK account number
+ * ('31204455', '1234 5678'), a NUBAN, a card number, or an account with its sort code.
+ */
+const DIGIT_RUN = new RegExp(String.raw`${NOT_AFTER}(?:\+\s?)?\(?\d(?:[\s.\-()]{0,3}\d){7,}\)?`, 'g');
+/** A sort code written in three pairs with the same space or dash between them ('20-45-45', '20 45 45'). */
+const SORT_CODE = new RegExp(String.raw`${NOT_AFTER}\b\d{2}([ -])\d{2}\1\d{2}\b`, 'g');
+/**
+ * A sort code written as six digits ('ACME LTD 204545'), or any 6 or 7 digit number on its own. A number followed by a currency
+ * word ('250000 naira') is money and stays. SAFE DIRECTION: an unmarked six-digit number is treated as account-like.
+ */
+const SIX_DIGITS = new RegExp(String.raw`${NOT_AFTER}\b\d{6,7}\b(?!\s?(?:naira|ngn|pounds?|quid|gbp|k)\b)`, 'gi');
+/** An ISO date ('2026-11-12'): taken out before the digit patterns are read, so a date is never masked. */
+const ISO_DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
+const ACCOUNT_LIKE: readonly RegExp[] = [EMAIL_TEXT, DIGIT_RUN, SORT_CODE, SIX_DIGITS];
 
 /**
- * ACCOUNT_LIKE_TEXT: the text carries an email, a phone number, an account number, a NUBAN, a card number or a sort code. Store
- * numbers and dates ('TESCO STORES 3317', '14/03') are shorter and are not caught. SAFE DIRECTION: a longer digit run is treated as
- * account-like whatever it really is (a payment then stays with the question system instead of going to a model).
+ * ACCOUNT_LIKE_TEXT: the text carries an email, a phone number, an account number, a NUBAN, a card number or a sort code, in any of
+ * the usual ways of writing them (spaces, dots, dashes, brackets). Store numbers, dates and money ('TESCO STORES 3317', '14/03',
+ * '2026-11-12', '£1,234.56') are not caught. SAFE DIRECTION: a long digit run is treated as account-like whatever it really is (a
+ * payment then stays with the question system instead of going to a model).
  */
 export function hasAccountLikeText(text: string): boolean {
-  return ACCOUNT_LIKE.some((re) => { re.lastIndex = 0; return re.test(text); });
+  const t = text.replace(ISO_DATE, ' ');
+  return ACCOUNT_LIKE.some((re) => { re.lastIndex = 0; return re.test(t); });
 }
 
 /**
  * The same text with every email, phone, account number, NUBAN, card number and sort code replaced by '[email]', '[phone]' or
- * '[number]'. For text that goes to a model (the conversation, a question's wording); money figures ('£1,250', '₦150,000') are short
- * runs with separators and are kept.
+ * '[number]'. For text that goes to a model (the conversation, a question's wording). Money figures ('£1,250', '₦150,000', '£20 30')
+ * and dates ('2026-11-12', '12 Nov') are kept.
  */
 export function maskAccountLike(text: string): string {
   const phoneOr = (m: string) => {
     const digits = m.replace(/\D/g, '').length;
-    return /^[+0]/.test(m) && digits >= 10 && digits <= 13 ? '[phone]' : '[number]';
+    return /^(?:\+|\(?0)/.test(m) && digits >= 10 && digits <= 13 ? '[phone]' : '[number]';
   };
+  const dates: string[] = [];
   return text
+    .replace(ISO_DATE, (d) => `\u0000${dates.push(d) - 1}\u0000`)
     .replace(EMAIL_TEXT, '[email]')
-    .replace(PLUS_PHONE, '[phone]')
-    .replace(SPACED_DIGITS, phoneOr)
-    .replace(LONG_DIGITS, phoneOr)
-    .replace(SORT_CODE, '[number]');
+    .replace(DIGIT_RUN, phoneOr)
+    .replace(SORT_CODE, '[number]')
+    .replace(SIX_DIGITS, '[number]')
+    .replace(/\u0000(\d+)\u0000/g, (_m, i: string) => dates[Number(i)]);
 }
 
 /**
@@ -215,8 +232,9 @@ export function maskAccountLike(text: string): string {
  *  - a payment to or from a person ('J SMITH' by faster payment or standing order);
  *  - a key shaped like a person's name, unless the payment is a provider-proven card payment and AI_PERSON_SHAPED_CARD_EXEMPTION
  *    is on (the same two-signal rule the shared library uses: 'SHOPRITE LEKKI' on a POS payment);
- *  - a bank transfer, standing order, bacs payment or an unknown type, unless the name has a company word (LTD, COUNCIL, ENERGY...).
- * A card payment (proven or not) or a direct debit under a name that is not person-shaped is sent.
+ *  - a bank transfer, standing order, bacs payment, an unknown type or an UNPROVEN card payment (Mono's plain debit), unless the
+ *    name has a company word (LTD, COUNCIL, ENERGY...) or is a known merchant.
+ * A provider-proven card payment or a direct debit under a name that is not person-shaped is sent.
  * SAFE DIRECTION: when unsure it is NOT sent. The payment is still counted as spending and stays with the question system (an
  * "unknown shop" question), exactly as when no model is set; the cost is one question, never a name or an account at a model provider.
  */
@@ -224,8 +242,10 @@ export function mayLabelWithAi(t: Txn, key: string): boolean {
   if (hasAccountLikeText(t.description ?? '') || hasAccountLikeText(t.counterparty ?? '') || hasAccountLikeText(key)) return false;
   if (isHardPrivateKey(key) || isPersonToPerson(t)) return false;
   if (isPersonShapedKey(key) || looksLikePerson(t)) return AI_PERSON_SHAPED_CARD_EXEMPTION && t.type === 'card' && t.cardProven !== false;
-  if (t.type === 'card' || t.type === 'direct_debit') return true;
-  return isCompanyName(key);
+  // UNPROVEN_CARD: a 'card' payment the provider did not prove (Mono's type for a plain debit, Txn.cardProven === false) is as unsure
+  // as a transfer: it may be to a person ('OKAFOR CHIDI EMEKA JOHN', 'OLUWASEUN'), so it goes only under a company word or a known merchant.
+  if ((t.type === 'card' && t.cardProven !== false) || t.type === 'direct_debit') return true;
+  return isCompanyName(key) || !!lookupMerchant(key);
 }
 
 // ---------------------------------------------------------------------------
