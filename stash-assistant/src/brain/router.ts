@@ -34,7 +34,7 @@ import { handleOptOut } from './stop';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, splitLeadingReply,
+  amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
 } from './rules';
 
@@ -341,7 +341,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (deps.llm && normaliseText(raw) && !rulesHaveTheAnswer(first)) {
       // A text with an amount in it is most likely a spend log: the model gets the last message only (prompt.ts THREAD_TURNS).
       const result = await deps.llm.classify(raw, buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify'));
-      const verified = result ? verifyLlm(result, raw) : null;
+      const verified = result ? verifyLlm(result, raw, snap.today) : null;
       if (verified && verified.intent.type !== 'unknown' && verified.confidence > rr.confidence) {
         rr = { ...verified, alternatives: first.alternatives };
       }
@@ -373,12 +373,21 @@ function rulesHaveTheAnswer(rr: Rules): boolean {
     && alts.every((a) => a.type === 'log_spend') && new Set(alts.map((a) => (a.type === 'log_spend' ? a.amount : -1))).size === 2;
 }
 
-/** An LLM intent is only trusted when it is valid and its figures are ones the user actually typed. */
-function verifyLlm(r: IntentResult, raw: string): IntentResult | null {
-  const intent = parseIntent(r.intent);
+/**
+ * An LLM intent is only trusted when it is valid and its figures are ones the user actually typed. A log's DAY is never the model's: the
+ * rules read it from the text (rework round 1 of 8.6): yesterday only puts it on yesterday (logSpend checks the week), another day (or
+ * yesterday and today together) refuses the model's log. FAIL-SAFE: never filed under today.
+ */
+function verifyLlm(r: IntentResult, raw: string, today: IsoDay): IntentResult | null {
+  let intent = parseIntent(r.intent);
   if (!intent) return null;
   const typed = amountOf(raw);
   if ((intent.type === 'log_spend' || intent.type === 'goal_add_money') && intent.amount !== typed) return null;
+  if (intent.type === 'log_spend') {
+    const when = spendDayIn(raw, today);
+    if (when === 'other') return null;
+    intent = { ...intent, ...(when.day ? { day: when.day } : {}) };
+  }
   if (intent.type === 'set_goal' && intent.target !== undefined && intent.target !== typed) return null;
   let confidence = Math.max(0, Math.min(1, r.confidence));
   // Pausing someone's messages on a guess would be a bad surprise.

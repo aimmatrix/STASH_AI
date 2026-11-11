@@ -79,7 +79,8 @@ const NOT_CUT = "(?![.,'’]\\d|\\s\\d{3}(?!\\d))";
  */
 export function amountOf(raw: string): Pence | null {
   const reading = readAmount(normaliseText(raw ?? ''));
-  if (reading && (reading.unclear || reading.ask)) return null;
+  // (and for two figures offered: no model reading may pick one of them, rework round 1)
+  if (reading && (reading.unclear || reading.ask || reading.offer)) return null;
   const direct = parseMoney(raw);
   if (direct !== null) return direct;
   const t = normaliseText(raw);
@@ -363,49 +364,72 @@ const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|pi
 // Nothing is dropped quietly, and no amount is ever invented or changed.
 // ---------------------------------------------------------------------------
 
+/** Money coming in: pay, a bonus, a refund, "mum sent me", "got £15 back from Amazon". Held out of spending (money in is never a spend). */
+const MONEY_IN = /\b(?:got paid|get paid|gets paid|paid me|pays me|paying me|pay ?day|salary|wages?|bonus|received|earned|gave me|sent me|transferred me|refund(?:ed)?|cash ?back|reimburse\w*|money back|pocket money|earn(?:s|ed|ing)?|i'?m paid|i am paid|my (?:pay|income|allowance|stipend|pension|benefits?|earnings|commission)|back from)\b|\bgot\b.{0,30}\bback\b|\bgave\b.{0,15}\bback\b/;
 /**
- * Money coming in: pay, a bonus, a refund, "mum sent me", "got £15 back from Amazon", and (task 8.6) money that came from selling,
- * winning, finding or returning something ("sold my bike for £100", "won £50", "found £10", "returned the jacket, £50 back", "made £40 in
- * tips", "got sent £20", "my student loan came in"). Held out of spending (money in is never a spend).
+ * Task 8.6: money that came from selling, winning, finding or returning something ("sold my bike for £100", "won £50", "found £10",
+ * "made £40 in tips", "got sent £20", "took the shoes back, got £60"). Each is read by meaning and NOT when the speaker's own doing word
+ * owns the amount ("sold my bike and spent £20 on lunch" logs the £20). Rework round 1: "spent £5 in tips", "found a £15 top in the sale",
+ * "made a £20 donation" are spends (a tip, an item's price, a payment): "in tips" needs a getting word, "found" needs a note or a place,
+ * "won/made" need the amount straight after them.
  */
-const MONEY_IN = new RegExp(
-  "\\b(?:got paid|get paid|gets paid|paid me|pays me|paying me|pay ?day|salary|wages?|bonus|received|earned|gave me|sent me|transferred me|refund(?:ed)?|cash ?back|reimburse\\w*|money back|pocket money|earn(?:s|ed|ing)?|i'?m paid|i am paid|my (?:pay|income|allowance|stipend|pension|benefits?|earnings|commission)|back from)\\b|\\bgot\\b.{0,30}\\bback\\b|\\bgave\\b.{0,15}\\bback\\b"
-  + "|\\b(?:sold|flogged|pawned)\\b(?!\\s+out)|\\b(?:winnings|prize money|inherit\\w*|bursary|scholarship|in tips)\\b|\\b(?:got|get|gets|was|were|been)\\s+sent\\b"
+const MONEY_IN_86 = new RegExp(
+  "\\b(?:sold|flogged|pawned)\\b(?!\\s+out)|\\b(?:winnings|prize money|inherit\\w*|bursary|scholarship)\\b|\\b(?:got|get|gets|was|were|been)\\s+sent\\b"
+  + "|\\b(?:made|earned|got|took home|received)\\b.{0,25}\\bin tips\\b"
   + "|\\b(?:venmoed|paypall?ed|revoluted|e-?transferred) me\\b"
-  + `|\\b(?:won|found|made|raised|inherited)\\s+(?:(?:a|an|another|about|around|me|us|an extra)\\s+)?(?:${MONEY_SOURCE})`
+  + `|\\b(?:won|made|raised|inherited)\\s+(?:(?:about|around|another|an extra|me|us)\\s+)?(?:${MONEY_SOURCE})`
+  + `|\\bfound\\s+(?:(?:a|an|another|about|around)\\s+)?(?:${MONEY_SOURCE})(?=\\s*$|[.,!]|\\s+(?:note|coin|on the (?:floor|street|ground|pavement|bus|train)|in (?:my|a|an|the|his|her|an old) (?:pocket|coat|jacket|jeans|bag|wallet|purse|drawer)|down (?:the|a|my) |lying|today|yesterday|earlier|this morning)\\b)`
   + "|\\bwon\\b(?!').{0,30}\\b(?:prize|raffle|bet|lottery|lotto|competition|scratch ?card|bingo|quiz)\\b"
   // "took the shoes back, got £60": something returned and money got for it ("took the train back, £12" stays a spend).
   + `|\\b(?:took|brought|sent|returned|taken)\\b.{0,30}\\bback\\b.{0,15}\\bgot\\s+(?:${MONEY_SOURCE})`,
 );
 /**
- * "got £20 from mum", "got £100 for my old phone": money received. ("got a coffee £3" and "got lunch for £8" are spends: only an amount
- * straight after "got", then "from" / "for" / "as a gift", counts. "got £20 for petrol" is unsure too, so it is not logged.)
+ * "got £20 from mum", "got £100 for my old phone": money received. ("got a coffee £3", "got lunch for £8" and "got £20 for petrol" are
+ * spends: only an amount straight after "got", then "from" / "for my..." / "as a gift", counts.)
  */
-const GOT_FROM = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:from|for|as a (?:gift|present))\\b`);
-/** "£50 back", "returned the jacket", "it came in", "landed": money coming back, unless the sentence also says the person paid. */
-const BACK_IN = new RegExp(`(?:${MONEY_SOURCE})\\s+back\\b|\\breturned\\b|\\b(?:came in|landed|hit my account|went into my account)\\b`);
+const GOT_FROM = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+from\\b`);
+const GOT_FOR_MINE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:for (?:my|our|his|her) |as a (?:gift|present)\\b)`);
+/**
+ * "£50 back", "£1,800 landed", "it went into my account": money coming back or in, unless the sentence also says the person paid.
+ * (Rework round 1: "landed at Heathrow", "returned to work", "came in on the train" are about a trip, not money: the money must be what lands.)
+ */
+const BACK_IN = new RegExp(`(?:${MONEY_SOURCE})\\s+(?:back|(?:has\\s+|just\\s+)?(?:came in|come in|landed|arrived|cleared))\\b|\\b(?:landed|went|came|arrived|cleared) (?:in|into) my (?:account|bank)\\b|\\bhit my (?:account|bank)\\b`);
 /** Doing words that say the person paid: then "back" or "returned" is about a debt or a trip, not money in ("paid £20 back to Sam"). */
 const STRONG_SPEND = /\b(?:spent|spend|spending|paid|pay|paying|repaid|repay|bought|buy|cost me|ordered|grabbed|treated|splashed|gave|give|sent|send|lent|owe|owed)\b/;
 /** Money between people: owed, lent, borrowed, paid back to someone. Neither the person's income nor their spending until they say so. */
 const OWED = /\b(?:owes? me|owed me|i owe|owe|lent|lend(?:ing)?|loaned?|borrow(?:ed|ing)?|iou)\b|\b(?:paid|pay|paying|repaid|repay)\b.{0,20}\bback\b/;
+/** The speaker's own doing word owns the amount: "spent £20", "and paid £30", "I bought a £5 coffee" (never "Jo paid £12"). */
+const SPEAKER_OWNS = /(?:^|\b(?:i|we|i've|ive|we've|just|also|then|and|already|so|but|i also|i just|finally)\s+)(?:spent|paid|bought|cost me|ordered|grabbed|splashed)\s+(?:out\s+)?(?:(?:a|an|the|some|my|another|about|around|roughly|only|just)\s+)*$/;
 /**
  * Someone else moved the money (task 8.6): "Sam sent £15 for the pizza", "my mum paid £20", "he bought the drinks, £30". The doer is the
  * first word of the sentence (after "my/the..."), or of a part after "and/but/then/so", or he/she/they anywhere; it is never the speaker
- * ("I", "we", "just", "already"...). Sending or giving is money in; paying or buying is money between people. FAIL-SAFE (a user's
- * sentence): money another person moved is never logged as the person's own spend.
+ * ("I", "we", "just", "already"...). Sending or giving is money in. Paying or buying is money between people ONLY when the doer is a
+ * person (a family or friend word, he/she/they) or the sentence says it was for the speaker ("Jo paid £12 for my lunch"): rework round 1,
+ * "lunch paid £12", "card paid £30 for petrol", "uber paid £20" are the speaker's spends. A sentence where the speaker also paid ("me and
+ * Sam paid £30", "he paid for drinks and I paid £20 for food") is the speaker's. FAIL-SAFE: unsure who paid means it is read as a spend
+ * (money out is counted), never dropped with a line.
  */
 const OTHER_DOER = /(?:^|\b(?:and|but|then|so|because|cos|coz)\s+)(?:(?:my|our|his|her|their|the)\s+)?([a-z][a-z']*)\s+(?:(?:just|already|also|kindly|finally|then)\s+)?(sent|transferred|e-?transferred|venmoed|paypall?ed|gave|paid|bought|covered|chipped in|treated)\b|\b(he|she|they)\s+(?:(?:just|already|also|kindly)\s+)?(sent|transferred|gave|paid|bought|covered|chipped in|treated)\b/;
 const SPEAKER = new Set(['i', 'we', "i've", 'ive', "we've", 'weve', "i'd", 'id', "i'm", 'im', 'just', 'already', 'also', 'finally', 'then', 'and', 'so', 'only',
   'actually', 'literally', 'have', 'had', 'today', 'earlier', 'yesterday', 'you', 'u', 'ok', 'okay', 'oh', 'lol', 'never', 'not', 'still', 'once', 'twice',
-  'it', 'that', 'this', 'which', 'who', 'what', 'when', 'well', 'yeah', 'yes', 'no']);
-/** 'in' when another person sent or gave the money, 'between' when they paid or bought, null when the speaker did. */
+  'it', 'that', 'this', 'which', 'who', 'what', 'when', 'well', 'yeah', 'yes', 'no', 'me']);
+/** Words for a person who is not the speaker. */
+const PERSON = new Set(['mum', 'mom', 'mam', 'mummy', 'mommy', 'mother', 'dad', 'daddy', 'father', 'parents', 'nan', 'nana', 'nanna', 'gran', 'granny', 'grandma',
+  'grandad', 'granddad', 'grandpa', 'brother', 'bro', 'sister', 'sis', 'aunt', 'auntie', 'aunty', 'uncle', 'cousin', 'son', 'daughter', 'wife', 'husband', 'partner',
+  'gf', 'bf', 'girlfriend', 'boyfriend', 'fiance', 'fiancee', 'friend', 'mate', 'mates', 'pal', 'bestie', 'flatmate', 'housemate', 'roommate', 'colleague', 'boss',
+  'someone', 'somebody', 'everyone', 'he', 'she', 'they', 'him', 'her', 'them']);
+/** The speaker paid too, or with them: "I paid", "we spent", "me and Sam". */
+const SPEAKER_TOO = /\b(?:i|we|i've|ive|we've)\s+(?:(?:just|also|then|already|only|finally)\s+)?(?:paid|spent|bought|got|had|grabbed|ordered|picked up|treated myself)\b|\bme and\b|\band me\b|\band i\b/;
+/** 'in' when another person sent or gave the money, 'between' when another person paid or bought, null when the speaker did. */
 function otherDoer(t: string): 'in' | 'between' | null {
+  if (SPEAKER_TOO.test(t)) return null;
   const m = t.match(OTHER_DOER);
   if (!m) return null;
   const who = m[1] ?? m[3];
   const verb = m[2] ?? m[4];
   if (m[1] !== undefined && SPEAKER.has(who)) return null;
-  return /^(?:sent|transferred|e-?transferred|venmoed|paypall?ed|gave)$/.test(verb) ? 'in' : 'between';
+  if (/^(?:sent|transferred|e-?transferred|venmoed|paypall?ed|gave)$/.test(verb)) return 'in';
+  return PERSON.has(who) || /\b(?:for|bought|treated|got) (?:me|my|us|our)\b/.test(t) ? 'between' : null;
 }
 /**
  * Things people pay on a regular cycle. A sentence ABOUT one of these ("is my rent", "the broadband is", "rent went up to") WITHOUT a doing
@@ -435,10 +459,23 @@ const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
  */
 const YESTERDAY = /\b(?<!before )(?:yesterday(?:'s)?(?:\s+(?:morning|afternoon|evening|night))?|last night)\b/g;
 const withoutYesterday = (t: string): string => t.replace(YESTERDAY, ' ').replace(/\s+/g, ' ').trim();
-/** Yesterday's day when the sentence names yesterday and no other day, else undefined. */
+/** Words that say today. A sentence naming both yesterday and today ("£10 yesterday and £5 today") asks (rework round 1). */
+const TODAY_WORD = /\b(?:today|tonight|this (?:morning|afternoon|evening|lunchtime)|earlier today|just now)\b/;
+/** Yesterday's day when the sentence names yesterday and no other day (not today either), else undefined. */
 function yesterdayIn(t: string, today: IsoDay): IsoDay | undefined {
   const rest = withoutYesterday(t);
-  return rest !== t && !OTHER_DAY.test(rest) ? addDays(today, -1) : undefined;
+  return rest !== t && !OTHER_DAY.test(rest) && !TODAY_WORD.test(rest) ? addDays(today, -1) : undefined;
+}
+/**
+ * The day a spend in this text is on, for a reading that did not come from these rules (a model's log, router.ts verifyLlm): `{ day }` for
+ * yesterday only, `{}` for today, 'other' when the text names another day, or yesterday and today together. FAIL-SAFE: a model's log for
+ * 'other' is not accepted (never filed under today).
+ */
+export function spendDayIn(raw: string, today: IsoDay): { day?: IsoDay } | 'other' {
+  const t = normaliseText(raw ?? '');
+  const day = yesterdayIn(t, today);
+  if (day) return { day };
+  return OTHER_DAY.test(t) ? 'other' : {};
 }
 const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|night|${WEEKDAY})\\b|\\byesterday'?s?\\b|\\b(?:the )?(?:night|day|evening) before(?: last| yesterday)?\\b|\\bthe other (?:day|night)\\b|\\b(?:over|at) the weekend\\b|\\bthe previous (?:day|night|evening)\\b|\\bearlier (?:this|in the) week\\b|\\b(?:\\d+|a|an|one|two|three|few|couple of) (?:days?|nights?|weeks?|months?|years?) ago\\b|\\b(?:in|last|next|this|since|back in|during) ${MONTH_NAME}\\b|\\bon ${WEEKDAY}s?\\b|\\bon the \\d{1,2}(?:st|nd|rd|th)\\b`);
 /** The person did it: they spent, paid, bought, had. (Not "cost"/"costs": "my rent costs £650" describes a bill.) */
@@ -454,8 +491,19 @@ const ASIDE_AFTER = /^\s+(?:aside|away|by|to one side|in (?:my |the |a )?(?:savi
 const BALANCE_AFTER = /^\s+(?:left|remaining|spare|to last|to spend|to my name|in (?:my |the )?(?:account|bank|wallet|purse|pocket|current account|savings)|on me|in hand|cash (?:left|on me|in hand))\b/;
 /** "I've got £50 in cash", "I have £20", "down to £15", "there's £300". */
 const HAVE_BEFORE = /\b(?:i'?ve got|i have|i'?ve still got|i still have|have got|still got|only got|i'?m down to|down to|there'?s|there is|i'?m left with|left with)\s+(?:(?:only|about|around|just|still|like|roughly|exactly)\s+)*$/;
-/** "took out £50 cash", "withdrew £100", "got £20 out", "£50 from the cashpoint": cash taken out is not spent yet. */
-const WITHDRAW = new RegExp(`\\bwithdr[ae]w\\w*|\\bcash ?withdrawals?\\b|\\b(?:from|at|out of) (?:the |an? )?(?:atm|cash ?point|cash machine|hole in the wall)\\b|\\b(?:took|take|taken|taking|got|get|getting|drew|draw|drawn)\\s+out\\s+(?:(?:about|around|another|an extra|some)\\s+)?(?:${MONEY_SOURCE})|\\b(?:took|take|got|get|drew|draw)\\s+(?:(?:about|around|another)\\s+)?(?:${MONEY_SOURCE})\\s+(?:in cash\\s+|cash\\s+)?out\\b`);
+/**
+ * "took out £50 cash", "withdrew £100", "got £20 out", "£50 from the cashpoint": cash taken out is not spent yet. Read at the amount itself
+ * (rework round 1): "took out £50 and spent £30 on drinks" logs the £30, and "cash withdrawal fee £2" is a spend (the fee).
+ */
+const WITHDRAW_BEFORE = /\b(?:withdr[ae]w\w*|cash ?withdrawals?(?: of)?|(?:took|take|taken|taking|got|get|getting|drew|draw|drawn)\s+out)\s+(?:(?:about|around|another|an extra|some)\s+)?$/;
+const OUT_VERB_BEFORE = /\b(?:took|take|taken|got|get|drew|draw)\s+(?:(?:about|around|another)\s+)?$/;
+const OUT_AFTER = /^\s+(?:in cash\s+|cash\s+)?out\b/;
+const ATM_AFTER = /^\s+(?:in cash\s+|cash\s+)?(?:out\s+)?(?:from|at|out of) (?:the |an? )?(?:atm|cash ?point|cash machine|hole in the wall)\b/;
+function withdrawnAt(t: string, a: { index: number; end: number }): boolean {
+  const before = t.slice(0, a.index);
+  const after = t.slice(a.end);
+  return WITHDRAW_BEFORE.test(before) || (OUT_VERB_BEFORE.test(before) && OUT_AFTER.test(after)) || ATM_AFTER.test(after);
+}
 /** "a pint is £6 here", "the tickets are £40 each", "it's £5 to get in": a price quoted, with no doing word in the sentence. */
 const PRICE_BEFORE = /\b(?:is|are|it'?s|its|they'?re|theyre|costs|goes for|go for|sells for|priced at)\s+(?:(?:only|about|around|like|just|roughly|still)\s+)*$/;
 /**
@@ -577,6 +625,13 @@ function savedAt(t: string, a: { index: number; end: number }): boolean {
   const before = t.slice(0, a.index);
   return SAVE_BEFORE.test(before) || (PUT_BEFORE.test(before) && ASIDE_AFTER.test(t.slice(a.end)));
 }
+/** An amount that is not spent where it stands: saved, or cash taken out. */
+const keptAt = (t: string, a: { index: number; end: number }): boolean => savedAt(t, a) || withdrawnAt(t, a);
+/** After a bare number: another figure as a range or a choice ('spent 10 to 15', 'paid 20-25', '10 or 12'). */
+const BARE_RANGE_AFTER = /^\s*(?:-|to|or|\/)\s*(?:£|₦)?\d/;
+/** A bare figure listed after another one: 'spent 12 on lunch and 5 on coffee', 'paid 30 for petrol, 5 for parking'. */
+// (after a joining word, or straight after a word: the normalised text has lost the comma of 'lunch, 5 on coffee')
+const LISTED_BARE = /(?:\b(?:and|plus|then|also)\s+(?:another\s+)?|(?<=[a-z] ))(\d{1,9}(?:\.\d{1,2})?)(?![\d.,'’])\s+(?:on|for)\s+(?=[a-z])/g;
 
 /** The decision in the table above. `parts`: where the parts of `t` start (partStarts). */
 function readAmount(t: string, parts: number[] = []): Reading | null {
@@ -591,7 +646,22 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
     const mention = amounts.find((a) => a.index === at);
     if (mention) { mention.afterDoing = true; continue; }
     const bare = t.slice(at).match(BARE_AT);
-    if (bare && Number(bare[1]) > 0) amounts.push({ pence: Math.round(Number(bare[1]) * 100), index: at, end: at + bare[1].length, signed: false, unsigned: false, afterDoing: true });
+    if (bare && Number(bare[1]) > 0) {
+      // U1 for a bare number: 'spent 10 to 15 on lunch' is a range, never the 10.
+      if (BARE_RANGE_AFTER.test(t.slice(at + bare[1].length))) return { pence: 0, signed: false, at: 0, end: 0, unclear: true };
+      amounts.push({ pence: Math.round(Number(bare[1]) * 100), index: at, end: at + bare[1].length, signed: false, unsigned: false, afterDoing: true });
+    }
+  }
+  // A bare figure listed after another ('... and 5 on coffee', 'spent 12 on lunch, 5 on coffee'): a second amount
+  // spent (M2). Only once a doing word has a bare number of its own.
+  if (amounts.some((a) => a.afterDoing)) {
+    // (the joining words hold no digit, so the first place the figure appears in the match is the figure)
+    const listed = [...t.matchAll(LISTED_BARE)].map((m) => ({ at: (m.index ?? 0) + m[0].indexOf(m[1]), n: m[1] }));
+    for (const { at, n } of listed) {
+      if (Number(n) > 0 && !amounts.some((a) => at >= a.index && at < a.end)) {
+        amounts.push({ pence: Math.round(Number(n) * 100), index: at, end: at + n.length, signed: false, unsigned: false, afterDoing: false });
+      }
+    }
   }
   if (amounts.length === 0) return null;
   amounts.sort((a, b) => a.index - b.index);
@@ -627,25 +697,34 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
   }
 
   // S1 / S2: the first doing word (before any plan word) with a number straight after it, that is not a saving.
-  const doing = spent.find((a) => a.afterDoing && !savedAt(t, a));
-  if (doing && !doing.unsigned && !doing.signed) {
+  const doing = spent.find((a) => a.afterDoing && !keptAt(t, a));
+  const bareDoing = doing !== undefined && !doing.unsigned && !doing.signed;
+  if (doing && bareDoing) {
     // S2: a bare whole number. A different signed amount that was also spent ("bought 4 for £12", "spent 20 on lunch, £5 left"): ask.
     // (The signed amount is offered first; the bare number second. Neither is logged until the person picks.)
     const other = spent.find((a) => a.signed && a.pence !== doing.pence);
-    return other ? { ...pick(other), signed: true, conflict: doing.pence } : pick(doing);
+    if (other) return { ...pick(other), signed: true, conflict: doing.pence };
   }
   // M1: two or more signed amounts spent ("a £2 coffee and a £3 cake"): never only the first. The sum is offered first, the first second.
   // Not M1: an amount that is "left", a saving, a figure said NOT to be it ("£15 not £9"), or one glued to '&' (GLUED_AMPERSAND_RULE).
-  const several = spent.filter((a) => a.signed && !BALANCE_AFTER.test(t.slice(a.end)) && !savedAt(t, a) && !NOT_BEFORE.test(t.slice(0, a.index)));
+  const counted = (a: Amount) => !BALANCE_AFTER.test(t.slice(a.end)) && !keptAt(t, a) && !NOT_BEFORE.test(t.slice(0, a.index));
+  const several = spent.filter((a) => a.signed && counted(a));
   if (several.length >= 2 && !several.some((a) => GLUED_AMPERSAND.test(t.slice(a.end)))) {
     const first = doing && doing.signed ? doing : several[0];
     if (spent.some((a) => CHANGE_AFTER.test(t.slice(a.end)))) return { ...pick(first), ask: true };
     const sum = several.reduce((n, a) => n + a.pence, 0);
     return { ...pick(first), offer: [sum, several[0].pence] };
   }
+  // M2 (rework round 1): no signed amount, and two or more plain figures spent ("spent 12 on lunch and 5 on coffee", "lunch 8.99 and
+  // coffee 3.50", "paid 1500 for transport and 700 for data"): the sum first, the first second. Never only the first.
+  const plain = spent.filter((a) => !a.signed && counted(a));
+  if (!spent.some((a) => a.signed) && plain.length >= 2) {
+    if (spent.some((a) => CHANGE_AFTER.test(t.slice(a.end)))) return { ...pick(plain[0]), ask: true };
+    return { ...pick(plain[0]), offer: [plain.reduce((n, a) => n + a.pence, 0), plain[0].pence] };
+  }
   if (doing) return pick(doing); // S1
   // S3: the first signed amount (not a saving, when there is another); a different unsigned one ('coffee 4.50 and a £3 muffin') is a conflict.
-  const signed = spent.find((a) => a.signed && !savedAt(t, a)) ?? spent.find((a) => a.signed);
+  const signed = spent.find((a) => a.signed && !keptAt(t, a)) ?? spent.find((a) => a.signed);
   const unsigned = spent.find((a) => a.unsigned);
   if (signed) return { ...pick(signed), ...(unsigned && unsigned.pence !== signed.pence ? { conflict: unsigned.pence } : {}) };
   // S4
@@ -662,14 +741,17 @@ function notSpendKind(t: string, acts: boolean, reading: Reading): NotSpendKind 
   const before = t.slice(0, reading.at);
   const after = t.slice(reading.end);
   const strong = STRONG_SPEND.test(t);
-  const other = otherDoer(t);
-  if (MONEY_IN.test(t) || GOT_FROM.test(t) || (BACK_IN.test(t) && !strong) || other === 'in') return 'money_in';
+  // The 8.6 readings (money in by meaning, another person paying) never take an amount the speaker's own doing word owns ("sold my bike,
+  // spent £20 on lunch" logs the £20). FAIL-SAFE: money out the person says they spent is counted, never dropped with a line.
+  const owned = SPEAKER_OWNS.test(before);
+  const other = owned ? null : otherDoer(t);
+  if (MONEY_IN.test(t) || GOT_FROM.test(t) || (!owned && (MONEY_IN_86.test(t) || GOT_FOR_MINE.test(t))) || (BACK_IN.test(t) && !strong) || other === 'in') return 'money_in';
   if (OWED.test(t) || other === 'between') return 'owed';
   if (!acts && (REGULAR_NOUN.test(t) || RECURRING.test(t) || PRICE_CHANGE.test(t))) return 'regular';
   // Task 8.6, only where the amount would otherwise be logged (a signed amount, or a doing word): a bare '12.05' stays "not sure".
   if (reading.signed || acts) {
     if (SAVE_BEFORE.test(before) || (PUT_BEFORE.test(before) && ASIDE_AFTER.test(after))) return 'answer'; // saved, not spent
-    if (WITHDRAW.test(t)) return 'answer'; // cash taken out, not spent yet
+    if (withdrawnAt(t, { index: reading.at, end: reading.end })) return 'answer'; // cash taken out, not spent yet
     if (!strong && (/\bbalance\b/.test(t) || BALANCE_AFTER.test(after) || HAVE_BEFORE.test(before))) return 'answer'; // money the person has
     if (!acts && PRICE_BEFORE.test(before)) return 'answer'; // a price quoted ("a pint is £6 here")
   }
@@ -893,6 +975,8 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (reading?.unclear && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (reading && !questionish) {
     const why = notSpendKind(t, acts, reading);
+    // Two days in one sentence ("£10 yesterday and £5 today"): which amount is which day is not said, so ask (rework round 1).
+    if (!why && withoutYesterday(t) !== t && TODAY_WORD.test(withoutYesterday(t))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads
     // it, but only when the sentence is about THAT question's money (answersWaiting). Otherwise it gets its own not-spend line and the
     // question stays asked.

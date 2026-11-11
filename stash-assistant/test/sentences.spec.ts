@@ -143,6 +143,27 @@ const SHOULD_LOG: LogRow[] = [
   // ...and what is still today, or still one spend
   ['spent £20 on lunch this morning', 2000, 'lunch'],
   ['saved £5 and spent £12 on lunch', 1200, 'saved lunch'],
+  // 8.6 rework round 1: a first word that is a thing, not a person, did not pay for someone else; the speaker's spend is counted
+  ['lunch paid £12', 1200, 'lunch'],
+  ['petrol paid £40', 4000, 'petrol'],
+  ['rent paid £1,250', 125_000, 'rent'],
+  ['uber paid £20', 2000, 'uber'],
+  ['card paid £30 for petrol', 3000, 'petrol'],
+  ['me and Sam paid £30 for dinner', 3000, 'sam dinner'],
+  ['he paid for drinks and I paid £20 for food', 2000, 'he drinks food'],
+  // ...a tip, an item found in a sale, a payment, a donation and a trip are spends, not money in
+  ['spent £5 in tips', 500, 'tips'],
+  ['paid £10 in tips', 1000, 'tips'],
+  ['found a £15 top in the sale', 1500, 'found top sale'],
+  ['made a £50 payment on my credit card', 5000, 'made payment credit'],
+  ['made a £20 donation to charity', 2000, 'made donation charity'],
+  ['landed at Heathrow, taxi £60', 6000, 'landed heathrow taxi'],
+  ['returned to work, lunch £8', 800, 'returned work lunch'],
+  ['came in on the train, £12', 1200, 'came train'],
+  // ...cash taken out is not spent, but the spend beside it is (and a withdrawal fee is a spend)
+  ['took out £50 and spent £30 on drinks', 3000, 'took out drinks'],
+  ['got £20 cash out and bought lunch £8', 800, 'out lunch'],
+  ['cash withdrawal fee £2', 200, 'withdrawal fee'],
 ];
 
 type NoLogRow = [text: string, reply: keyof typeof REPLY, shows?: string, currency?: CurrencyCode];
@@ -237,6 +258,19 @@ const SHOULD_NOT_LOG: NoLogRow[] = [
   ['spent £5 each on 3 coffees for me and 2 mates', 'not_sure'],
   ['tickets ₦4,000 each', 'not_sure_ngn', undefined, 'NGN'],
   ['paid £20 and got £5 change', 'not_sure'],
+  // 8.6 rework round 1: digits after a space that a reader could take as thousands, whatever word follows: ask, never the £1 or £5
+  ['£1 500 rent', 'not_sure'],
+  ['paid £1 500 rent', 'not_sure'],
+  ['£5 000 car', 'not_sure'],
+  ['£2 500 laptop', 'not_sure'],
+  // ...a range of bare numbers: ask, never the lower figure
+  ['spent 10 to 15 on lunch', 'not_sure'],
+  ['paid 20 to 25 for a taxi', 'not_sure'],
+  ['spent 1000 to 1500 on suya', 'not_sure_ngn', undefined, 'NGN'],
+  ['paid 5000 to 7000 for rent', 'not_sure_ngn', undefined, 'NGN'],
+  // ...two days in one sentence: which amount is which day is not said
+  ['spent £10 yesterday and £5 today', 'not_sure'],
+  ['£5 today and £10 yesterday', 'not_sure'],
   // task 8.6: money in, by meaning: selling, winning, finding, a return, someone else sending it
   ['returned the jacket, £50 back', 'money_in', '£50'],
   ['Sam sent £15 for the pizza', 'money_in', '£15'],
@@ -305,6 +339,12 @@ const SHOULD_ASK: AskRow[] = [
   ['spent £2 on coffee and £3 on cake', '£5', '£2'],
   ['£12 lunch and £12 drinks', '£24', '£12'],
   ['spent ₦2,000 on suya and ₦500 on water', '₦2,500', '₦2,000', 'NGN'],
+  // 8.6 rework round 1: two plain figures spent: never only the first (the menu shows the exact figure it would log)
+  ['spent 12 on lunch and 5 on coffee', '£17', '£12'],
+  ['paid 30 for petrol and 5 for parking', '£35', '£30'],
+  ['spent 12 on lunch, 5 on coffee', '£17', '£12'],
+  ['lunch 8.99 and coffee 3.50', '£12.49', '£8.99'],
+  ['paid 1500 for transport and 700 for data', '₦2,200', '₦1,500', 'NGN'],
 ];
 
 describe('the sentence table', () => {
@@ -470,6 +510,30 @@ describe('task 8.6 follow-up (DATED_SPEND): "yesterday" and "last night" go on y
     await w.say('coffee and cake seven quid');
     expect(cash(w).every((t) => t.date !== '2026-11-10')).toBe(true);
   });
+});
+
+describe('8.6 rework round 1: a model\'s log never picks a day or one of two figures (the rules read the day; another day refuses it)', () => {
+  const WED = '2026-11-11T10:00:00Z'; // signed up Monday (START): yesterday (Tue 10) is a counted day
+  const firstFigure = () => new FakeLlm({ classify: (t: string) => {
+    const n = parseMoney(t) ?? Math.round(Number(t.match(/\d+(?:\.\d{1,2})?/)?.[0] ?? 1) * 100);
+    return { intent: { type: 'log_spend', amount: n }, confidence: 0.95, source: 'llm' };
+  } });
+  const cash = (w: Awaited<ReturnType<typeof world>>) => w.store.require(w.userId).txns.filter((t) => t.type === 'cash_manual');
+  it.each([
+    ['lunch yesterday 8.99', 899], ['coffee 3.50 yesterday', 350], ['8.99 lunch yesterday', 899], ['yesterday groceries 45.20', 4520],
+  ])('%s: the model\'s figure goes on yesterday, never today', async (text, amount) => {
+    const w = await world('GBP', { llm: firstFigure() });
+    w.clock.set(WED);
+    await w.say(text);
+    expect(cash(w)).toEqual([expect.objectContaining({ amount: -amount, date: '2026-11-10' })]);
+  });
+  it.each([['lunch 8.99 on monday'], ['lunch 8.99 and coffee 3.50'], ['spent 12 on lunch and 5 on coffee'], ['8.99 yesterday and 3.50 today']])(
+    '%s: no model log is taken', async (text) => {
+      const w = await world('GBP', { llm: firstFigure() });
+      w.clock.set(WED);
+      await w.say(text);
+      expect(cash(w)).toHaveLength(0);
+    });
 });
 
 describe('task 8.6 follow-up: an unclear amount is never shown back as a part of it, and a model never sees it', () => {

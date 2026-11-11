@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import type { Category, Intent } from '../types';
 import { money } from '../copy/format';
-import { currentCurrency, threshold } from '../money';
+import { currentCurrency, formatExact, threshold } from '../money';
 
 const CATEGORIES = [
   'Food', 'Transport', 'Housing', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Other',
@@ -86,9 +86,10 @@ export function intentLabel(intent: Intent): string {
     case 'spend_today': return 'What you can spend today';
     case 'week_status': return 'How your week is going';
     case 'upcoming_bills': return "What's coming out this week";
+    // The exact figure that would be logged ('£12.49', never '£12' for it): a menu offers what it will save (rework round 1 of 8.6).
     case 'log_spend': return `${intent.label
-      ? `Log ${money(intent.amount)} on ${intent.label}`
-      : `Log ${money(intent.amount)} you spent`}${intent.day ? ' yesterday' : ''}`; // (the rules set a day only for yesterday)
+      ? `Log ${formatExact(intent.amount)} on ${intent.label}`
+      : `Log ${formatExact(intent.amount)} you spent`}${intent.day ? ' yesterday' : ''}`; // (the rules set a day only for yesterday)
     case 'set_goal': return 'Start a savings goal';
     case 'goals_list': return 'See your goals';
     case 'goal_add_money': return intent.goalName

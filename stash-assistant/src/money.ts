@@ -196,8 +196,12 @@ const MULTIPLIER: Record<string, number> = {
 const LEFTOVER = new RegExp(`^${SP}\\d{3}(?!\\d)`);
 const LEFTOVER_RUN = new RegExp(`^(?:${SP}*[\\d.,]*\\d)+[\\p{L}\\p{N}_]*`, 'u');
 const LEADING_DIGITS = new RegExp(`\\d${SP}+$`);
-/** Digits left over after a pound amount that a reader could take as its thousands ('£ 1 500 on rent', '£1500 000'). */
-const CUT_AFTER = new RegExp(`^${SP}\\d{3}(?![\\d])${SP_FOLLOW}`);
+/**
+ * Digits left over after a pound amount that a reader could take as its thousands ('£ 1 500 on rent', '£1500 000', '£1 500 rent', '£5 000
+ * car'): three digits after a space, unless a count or a unit follows them ('£5 100 times', '£20 200 miles', '£12 200ml', '£15 100%':
+ * test/naira.spec.ts pins those as the first amount). Rework round 1: any word may follow, not only a linking word.
+ */
+const CUT_AFTER = new RegExp(`^${SP}\\d{3}(?![\\d])(?!${SP}*(?:%|(?:times?|x|miles?|km|kms|metres?|meters?|calories|cals?|kcal|ml|l|g|kg|grams?|steps|people|followers|views|points|pages|words|minutes?|mins?|hours?|hrs?|days?|weeks?|seconds?|secs?)(?![a-z])))`, 'i');
 /** A scale word straight after an amount that the pattern did not take: '₦5 m', '£1.5 m', '₦5 thousands', '£2 mil', '£3 bil'. */
 const SCALE_AFTER = /^\s*(?:m|mil|mill|mio|mln|mn|millions?|b|bil|bn|billions?|thousands?|grand|k|tn|trillions?)(?![a-z0-9_])/i;
 /** A shop written with an '&' or 'and' between two letters ('m&s', 'm and s', "m'n's", 'b&q'): a name, not a scale. */
