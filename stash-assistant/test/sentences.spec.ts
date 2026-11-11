@@ -373,6 +373,126 @@ describe('task 8.6: a model never logs a figure the rules would not (amountOf is
   });
 });
 
+describe('task 8.6 follow-up (DATED_SPEND): "yesterday" and "last night" go on yesterday when this week counts it, else ask; never today', () => {
+  // Signed up on Monday 9 Nov (START); the clock moves to Wednesday 11 Nov, so yesterday (Tue 10) is a counted day of this week.
+  const WED = '2026-11-11T10:00:00Z';
+  const wednesday = async (currency: CurrencyCode = 'GBP') => { const w = await world(currency); w.clock.set(WED); return w; };
+  const cash = (w: Awaited<ReturnType<typeof world>>) => w.store.require(w.userId).txns.filter((t) => t.type === 'cash_manual');
+
+  it.each([
+    ['spent £20 on lunch yesterday', 2000, 'LUNCH', /^Got it, £20 on lunch yesterday\. /, 'GBP'],
+    ['spent £20 on drinks last night', 2000, 'DRINKS', /^Got it, £20 on drinks yesterday\. /, 'GBP'],
+    ['spent £12 yesterday', 1200, 'CASH SPEND', /^Got it, £12 yesterday\. /, 'GBP'],
+    ['had a £9 pizza yesterday evening', 900, 'PIZZA', /^Got it, £9 on pizza yesterday\. /, 'GBP'],
+    ['spent ₦20 on suya yesterday', 2000, 'SUYA', /^Got it, ₦20 on suya yesterday\. /, 'NGN'],
+  ] as [string, number, string, RegExp, CurrencyCode][])('%s: logged on Tue 10 Nov, today untouched', async (text, amount, desc, reply, currency) => {
+    const w = await wednesday(currency);
+    const out = await w.say(text);
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toMatch(reply);
+    expect(cash(w)).toEqual([expect.objectContaining({ amount: -amount, date: '2026-11-10', description: desc })]);
+    // the daily figure sees the right day: nothing spent today, yesterday's spend in the week so far, and the reply's figure is the engine's
+    const snap = refresh(w.state, w.clock.now());
+    expect(snap.day.spentToday).toBe(0);
+    expect(snap.day.spentBeforeToday).toBeGreaterThanOrEqual(amount);
+    expect(out[0].text).toContain(`${formatMoney(Math.max(0, snap.day.allowanceToday - snap.day.spentToday)).slice(1)} left for today`); // (sign is the user's)
+  });
+
+  it('a big spend yesterday: the reply carries the over-the-week line and marks it said; today is not called over', async () => {
+    const w = await wednesday();
+    const out = await w.say('spent £500 on rent yesterday');
+    expect(out[0].text).toMatch(/^Got it, £500 on rent yesterday\. That puts you £\d+ past this week's amount\./);
+    const snap = refresh(w.state, w.clock.now());
+    expect(snap.day.overWeek).toBe(true);
+    expect(w.state.flags.overWeekAlertWeek).toBe(snap.plan.weekStart);
+    expect(w.state.flags.overAlertDay).toBeUndefined(); // nothing was spent today
+    expect(cash(w)[0].date).toBe('2026-11-10');
+  });
+
+  it('undo takes the yesterday spend back, and "that\'s wrong" then "£15" puts it back on yesterday, not today', async () => {
+    const w = await wednesday();
+    await w.say('spent £20 on lunch yesterday');
+    expect((await w.say('undo'))[0].text).toMatch(/^Removed: £20 on lunch\./);
+    expect(cash(w)).toHaveLength(0);
+    await w.say('spent £20 on lunch yesterday');
+    await w.say("that's wrong");
+    await w.say('£15');
+    expect(cash(w)).toEqual([expect.objectContaining({ amount: -1500, date: '2026-11-10' })]);
+  });
+
+  it('a menu for two amounts said about yesterday logs the pick on yesterday', async () => {
+    const w = await wednesday();
+    expect((await w.say('a £2 coffee and a £3 cake yesterday'))[0].text).toContain('1 Log £5 you spent yesterday');
+    await w.say('1');
+    expect(cash(w)).toEqual([expect.objectContaining({ amount: -500, date: '2026-11-10' })]);
+  });
+
+  it('yesterday not in this week (Monday: Sunday was last week), or before they joined: nothing logged, one line (never today)', async () => {
+    const monday = await world(); // START is a Monday
+    const a = await monday.say('spent £20 on lunch yesterday');
+    expect(a[0].text).toMatch(REPLY.other_day);
+    expect(cash(monday)).toHaveLength(0);
+    const store = createStore();
+    const clock = createClock(WED);
+    const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
+    const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true }); // joined Wednesday
+    for (const q of store.require(userId).questions) q.status = 'skipped';
+    const out = await handleInbound(deps, { userId, text: 'spent £20 on drinks last night', channel: 'simulator' });
+    expect(out[0].text).toMatch(REPLY.other_day);
+    expect(store.require(userId).txns.filter((t) => t.type === 'cash_manual')).toHaveLength(0);
+  });
+
+  it('yesterday on or before the last Sunday review is not logged either', async () => {
+    const w = await wednesday();
+    await w.deps.send(w.userId, 'weekly_review', 'Your week in review.'); // a review sent now (Wednesday): yesterday is before it
+    expect((await w.say('spent £20 on lunch yesterday'))[0].text).toMatch(REPLY.other_day);
+    expect(cash(w)).toHaveLength(0);
+  });
+
+  it('"this morning" and "earlier today" are today; "the night before", "on Monday", "the other day", "at the weekend" ask', async () => {
+    for (const text of ['spent £20 on lunch this morning', 'spent £20 on lunch earlier today']) {
+      const w = await wednesday();
+      await w.say(text);
+      expect(cash(w), text).toEqual([expect.objectContaining({ amount: -2000, date: '2026-11-11' })]);
+    }
+    for (const text of ['spent £15 on food the night before', 'spent £15 on lunch on monday', 'spent £15 on lunch the other day',
+      'spent £15 at the weekend', 'spent £15 on food the day before yesterday']) {
+      const w = await wednesday();
+      expect((await w.say(text))[0].text, text).toMatch(REPLY.other_day);
+      expect(cash(w), text).toHaveLength(0);
+    }
+  });
+
+  it('a model never dates a spend: its log has no day (the schema drops one), so it goes on today', async () => {
+    const llm = new FakeLlm({ classify: () => ({ intent: { type: 'log_spend', amount: 700, day: '2026-11-10' } as never, confidence: 0.95, source: 'llm' }) });
+    const w = await world('GBP', { llm });
+    w.clock.set(WED);
+    await w.say('coffee and cake seven quid');
+    expect(cash(w).every((t) => t.date !== '2026-11-10')).toBe(true);
+  });
+});
+
+describe('task 8.6 follow-up: an unclear amount is never shown back as a part of it, and a model never sees it', () => {
+  it('a naira person typing "£ 1 500": the not-sure line, never "£1"; "£1 500" (read whole) gets the currency line with £1,500', async () => {
+    const w = await world('NGN');
+    const out = await w.say('spent £ 1 500 on rent');
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toMatch(REPLY.not_sure_ngn);
+    expect(out[0].text).not.toMatch(/£1\b(?!,)/);
+    expect((await w.say('spent £1 500 on rent'))[0].text).toBe("Your Stash is in naira, so I can't add £1,500. Send it in ₦?");
+    expect(w.store.require(w.userId).txns.filter((t) => t.type === 'cash_manual')).toHaveLength(0);
+  });
+
+  it.each([['£10-15 on lunch'], ['spent £ 1 500 on rent'], ['tickets £40 each'], ['paid £20 and got £5 change']])(
+    'with a model on, %s gets the not-sure line and no model call', async (text) => {
+      const llm = new FakeLlm({ classify: (t: string) => ({ intent: { type: 'log_spend', amount: parseMoney(t) ?? 100 }, confidence: 0.95, source: 'llm' }) });
+      const w = await world('GBP', { llm });
+      const out = await w.say(text);
+      expect(out[0].text).toMatch(REPLY.not_sure);
+      expect(llm.classifyCalls).toHaveLength(0);
+    });
+});
+
 // ---------------------------------------------------------------------------
 // 2. The meanings behind the table (sentences the table does not hold)
 // ---------------------------------------------------------------------------

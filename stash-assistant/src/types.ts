@@ -365,7 +365,7 @@ export interface InboundMessage {
 export type Intent =
   | { type: 'answer'; questionId?: string; optionKey?: string; freeText?: string }
   | { type: 'spend_today' } | { type: 'week_status' } | { type: 'upcoming_bills' }
-  | { type: 'log_spend'; amount: Pence; label?: string; category?: Category }
+  | { type: 'log_spend'; amount: Pence; label?: string; category?: Category; /** The day it was spent, when the person named one ("yesterday"); today when absent. Set by the rules only, never by a model. */ day?: IsoDay }
   | { type: 'set_goal'; name?: string; target?: Pence; targetDate?: IsoDay }
   | { type: 'confirm' } | { type: 'decline' }
   | { type: 'goals_list' } | { type: 'goal_add_money'; goalName?: string; amount: Pence }
@@ -499,7 +499,7 @@ export type FlowState =
    * reply is not an answer or comes too late: the item stays as it is now.
    */
   | { type: 'redo'; at: IsoTime; left: string; /** The amount that was taken back: "it was £15 not £12" names it. */ was: Pence;
-      item: { kind: 'spend'; label?: string; category?: Category } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence } };
+      item: { kind: 'spend'; label?: string; category?: Category; /** the day the spend was on, when it was not today */ day?: IsoDay } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence } };
 
 /**
  * One thing Stash changed because of the user's own message, kept so "undo" and "that's wrong" can put it back (task 4.2). Only

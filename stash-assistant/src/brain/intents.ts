@@ -86,9 +86,9 @@ export function intentLabel(intent: Intent): string {
     case 'spend_today': return 'What you can spend today';
     case 'week_status': return 'How your week is going';
     case 'upcoming_bills': return "What's coming out this week";
-    case 'log_spend': return intent.label
+    case 'log_spend': return `${intent.label
       ? `Log ${money(intent.amount)} on ${intent.label}`
-      : `Log ${money(intent.amount)} you spent`;
+      : `Log ${money(intent.amount)} you spent`}${intent.day ? ' yesterday' : ''}`; // (the rules set a day only for yesterday)
     case 'set_goal': return 'Start a savings goal';
     case 'goals_list': return 'See your goals';
     case 'goal_add_money': return intent.goalName

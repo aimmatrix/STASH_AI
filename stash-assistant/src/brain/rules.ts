@@ -331,7 +331,7 @@ export interface RulesContext {
  * `notSpend`: the text has an amount in it that is NOT a spend (a bill, money in, a plan...): nothing is logged and the router says why.
  * `specific`: the alternatives are real readings of the text (a lone amount, "daily"), not guesses: with no model they are still offered.
  */
-type Res = IntentResult & { alternatives?: Intent[]; notSpend?: { kind: NotSpendKind; amount?: Pence }; specific?: true };
+type Res = IntentResult & { alternatives?: Intent[]; notSpend?: { kind: NotSpendKind; amount?: Pence }; specific?: true; /** an amount the rules will not log and no model may read: the router sends the not-sure line */ unsure?: true };
 
 function res(intent: Intent, confidence: number, alternatives?: Intent[], specific?: true): Res {
   return { intent, confidence, source: 'rules', ...(alternatives && alternatives.length ? { alternatives } : {}), ...(specific ? { specific } : {}) };
@@ -424,12 +424,22 @@ const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?
 const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
 /**
- * A day that is not today: Stash logs spends for today only, so it never files "last friday" under today. Task 8.6: "yesterday", "last
- * night", "the night before", "the other day" and "at the weekend" are not today either (they used to log today). A spend from another
- * day is not logged and gets one line; the person can log it and say "that was yesterday" (the correction moves it within the week).
- * OWNER QUESTION (DATED_SPEND): logging "yesterday" straight onto yesterday needs a day on the log intent (types.ts, router.ts logSpend).
- * "this morning", "earlier", "tonight" and "today" are today.
+ * A day that is not today: Stash logs spends for today only, so it never files "last friday" under today. Task 8.6: "the night before",
+ * "the other day" and "at the weekend" are not today either (they used to log today): not logged, one line. "yesterday" and "last night"
+ * alone are dated yesterday (DATED_SPEND above). "this morning", "earlier", "tonight" and "today" are today.
  */
+/**
+ * DATED_SPEND (task 8.6 follow-up): "yesterday", "yesterday evening", "last night" name the day before today. A sentence that names it and
+ * no other day is a spend on yesterday (the router logs it there when yesterday is a counted day of this budget week, and asks otherwise).
+ * Not "the day before yesterday", and not "the night before" (before what?): those stay other days, which ask. FAIL-SAFE: never today.
+ */
+const YESTERDAY = /\b(?<!before )(?:yesterday(?:'s)?(?:\s+(?:morning|afternoon|evening|night))?|last night)\b/g;
+const withoutYesterday = (t: string): string => t.replace(YESTERDAY, ' ').replace(/\s+/g, ' ').trim();
+/** Yesterday's day when the sentence names yesterday and no other day, else undefined. */
+function yesterdayIn(t: string, today: IsoDay): IsoDay | undefined {
+  const rest = withoutYesterday(t);
+  return rest !== t && !OTHER_DAY.test(rest) ? addDays(today, -1) : undefined;
+}
 const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|night|${WEEKDAY})\\b|\\byesterday'?s?\\b|\\b(?:the )?(?:night|day|evening) before(?: last| yesterday)?\\b|\\bthe other (?:day|night)\\b|\\b(?:over|at) the weekend\\b|\\bthe previous (?:day|night|evening)\\b|\\bearlier (?:this|in the) week\\b|\\b(?:\\d+|a|an|one|two|three|few|couple of) (?:days?|nights?|weeks?|months?|years?) ago\\b|\\b(?:in|last|next|this|since|back in|during) ${MONTH_NAME}\\b|\\bon ${WEEKDAY}s?\\b|\\bon the \\d{1,2}(?:st|nd|rd|th)\\b`);
 /** The person did it: they spent, paid, bought, had. (Not "cost"/"costs": "my rent costs £650" describes a bill.) */
 const ACTION = /\b(?:spent|spend|spending|paid|pay|bought|buy|got|grabbed|picked up|had|treated|splashed|cost me|ordered)\b/;
@@ -664,7 +674,7 @@ function notSpendKind(t: string, acts: boolean, reading: Reading): NotSpendKind 
     if (!acts && PRICE_BEFORE.test(before)) return 'answer'; // a price quoted ("a pint is £6 here")
   }
   if (reading.plan) return 'plan';
-  if (OTHER_DAY.test(t)) return 'other_day';
+  if (OTHER_DAY.test(withoutYesterday(t))) return 'other_day'; // a yesterday-only sentence is dated instead (DATED_SPEND)
   return null;
 }
 
@@ -880,7 +890,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   const acts = ACTION.test(t);
   // U1 (task 8.6): a figure that cannot be read whole ('£10-15', '£ 1 500', '£1.5 m') logs nothing, and no line names a part of it. The
   // router asks (amountOf is null for it, so no model reading can log it either). FAIL-SAFE (a user's sentence).
-  if (reading?.unclear && !questionish) return res({ type: 'unknown' }, 0.2);
+  if (reading?.unclear && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (reading && !questionish) {
     const why = notSpendKind(t, acts, reading);
     // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads
@@ -902,19 +912,21 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   // FAIL-SAFE: never pick one of two amounts for the person.
   const pair = reading?.offer ?? (reading?.conflict !== undefined ? [reading.pence, reading.conflict] : undefined);
   if (pair && !questionish) {
-    const both: Intent[] = [{ type: 'log_spend', amount: pair[0] }, { type: 'log_spend', amount: pair[1] }];
+    const on = yesterdayIn(t, ctx.today);
+    const both: Intent[] = [{ type: 'log_spend', amount: pair[0], ...(on ? { day: on } : {}) }, { type: 'log_spend', amount: pair[1], ...(on ? { day: on } : {}) }];
     return res({ type: 'unknown' }, 0.4, both, true);
   }
   // E1 / M1 with no figure worth offering ('tickets £40 each', '£5 per person', 'paid £20, £5 change'): log nothing and ask. amountOf is
   // null for these, so no model reading can log the price on its own. FAIL-SAFE (a user's sentence).
-  if (reading?.ask && !questionish) return res({ type: 'unknown' }, 0.2);
+  if (reading?.ask && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
 
   // Logging a spend. A bare number ('8.30', '5k', '12.05') says nothing about what it is: it needs a doing word ('spent 4.50').
   const loggable = reading && !reading.unclear && !reading.ask && !reading.offer && (reading.signed || acts) ? reading.pence : null;
   if (loggable !== null && !questionish) {
-    const label = labelFrom(t);
+    const on = yesterdayIn(t, ctx.today);
+    const label = labelFrom(on ? withoutYesterday(t) : t);
     const labelWords = label ? label.split(' ').length : 0;
-    const intent: Intent = { type: 'log_spend', amount: loggable, ...(label ? { label, category: guessCategory(label) as Category } : {}) };
+    const intent: Intent = { type: 'log_spend', amount: loggable, ...(label ? { label, category: guessCategory(label) as Category } : {}), ...(on ? { day: on } : {}) };
     if (SPEND_VERB.test(t)) return res(intent, 0.9);
     if (labelWords >= 1 && labelWords <= 3) return res(intent, 0.85);
     if (labelWords === 0) {

@@ -303,7 +303,11 @@ export function parseMoney(text: string): Pence | null {
  * on a naira one), or null. A bare number has no currency, so it is never foreign: it uses the account's.
  */
 export function foreignMoney(text: string, mine: CurrencyCode = currentCurrency()): (MoneyMention & { currency: CurrencyCode }) | null {
-  const found = moneyMentions(text).find((m) => m.currency !== undefined && m.currency !== mine);
+  // FAIL-SAFE (task 8.6): a text with an amount that cannot be read whole ('£ 1 500' to a naira person) never has a figure shown back
+  // from it (that would be £1): no currency line; the rules then give the not-sure line and log nothing.
+  const scan = scanMoney(text);
+  if (scan.unclear) return null;
+  const found = scan.found.find((m) => m.currency !== undefined && m.currency !== mine);
   return found ? { ...found, currency: found.currency as CurrencyCode } : null;
 }
 

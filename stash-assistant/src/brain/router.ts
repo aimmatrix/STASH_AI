@@ -329,6 +329,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
 
   // The text has an amount that is not a spend (a bill, money in, a plan...): never logged, never sent to a model to guess at; one line says why.
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
+  // An amount the rules cannot take as typed ('£10-15', '£ 1 500', 'tickets £40 each'): never sent to a model to guess a figure; the
+  // not-sure line asks the person to say it again (task 8.6). FAIL-SAFE (a user's sentence): nothing logged.
+  if (first.unsure) return say(c, 'reply', copy.notSure());
 
   if (rr.confidence < RULES_SURE) {
     // Advice and "can I afford" are recognised by rules and never guessed at by a model.
@@ -893,9 +896,11 @@ async function resolveSamePayment(c: Ctx, flow: SamePaymentFlow, yes: boolean): 
 
 /** A reply that carried the over-budget line counts as today's over alert (and the week's, when it said the week is over). */
 function overSaid(state: UserState, after: Snapshot): void {
+  // spendFigure says the week is over whenever it is, so that counts as the week's alert even when today is not over (a spend dated
+  // yesterday that takes the week over, DATED_SPEND). For a spend today, over the week always means over today too, as before.
+  if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
   if (!after.day.overToday) return;
   state.flags.overAlertDay = after.today;
-  if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
 }
 
 /**
@@ -914,12 +919,28 @@ function sentenceCase(raw: string): string {
   return w.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()) || 'payment';
 }
 
-async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; category?: Category }, raw = ''): Promise<void> {
+/**
+ * DATED_SPEND (task 8.6 follow-up): may a spend the person dated ("yesterday") go on that day? Only a day of this budget week that Stash
+ * counts: not before the week's first counted day (the week start, or the join day), not on or before the last Sunday review, never after
+ * today. The same rule as moving a spend's day ("that was yesterday").
+ */
+function datedSpendAllowed(c: Ctx, day: IsoDay, snap: Snapshot): boolean {
+  const reviewed = lastReviewDay(c);
+  return day >= snap.plan.countFrom && day >= snap.plan.weekStart && day <= snap.today && !(reviewed !== undefined && day <= reviewed);
+}
+
+async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; category?: Category; day?: IsoDay }, raw = ''): Promise<void> {
   const { state, deps } = c;
   const label = intent.label?.trim() || undefined;
+  const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
+  // A day that is not today and not a counted day of this week: nothing is logged, one line (FAIL-SAFE: never filed under today).
+  const dated = intent.day !== undefined && intent.day !== today ? intent.day : undefined;
+  if (dated !== undefined && !datedSpendAllowed(c, dated, refresh(state, c.now))) {
+    return say(c, 'reply', copy.notASpend('other_day', { amount: intent.amount }));
+  }
   const txn: Txn = {
     id: `cash_${c.now.getTime().toString(36)}_${state.txns.length}`,
-    date: toLocalIsoDay(c.now, timeZoneFor(state.profile)),
+    date: dated ?? today,
     amount: -Math.abs(intent.amount),
     description: (label ?? 'cash spend').toUpperCase(),
     type: 'cash_manual',
@@ -943,7 +964,10 @@ async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; categor
     await say(c, 'question', `${copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) })} ${ask}`);
     return;
   }
-  await say(c, 'reply', copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow }));
+  // A spend put on yesterday says so ("Got it, £20 on lunch yesterday."); the figure after it is today's, with yesterday's spend counted.
+  const logged = copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) });
+  await say(c, 'reply', dated ? `${logged.replace(/\.$/, ' yesterday.')} ${copy.spendFigure({ day: after.day, tomorrow })}`
+    : copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow }));
   overSaid(state, after);
 }
 
@@ -1158,7 +1182,8 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       const label = itemLabel(c, ch.txn);
       const d = ch.txn.description.toLowerCase();
       return reply(copy.undoneSpend({ amount: -ch.txn.amount, label, figure: standing(c) }), {
-        item: { kind: 'spend', ...(d !== 'cash spend' ? { label: d } : {}), ...(ch.txn.category ? { category: ch.txn.category } : {}) },
+        item: { kind: 'spend', ...(d !== 'cash spend' ? { label: d } : {}), ...(ch.txn.category ? { category: ch.txn.category } : {}),
+          ...(ch.txn.date !== toLocalIsoDay(c.now, timeZoneFor(state.profile)) ? { day: ch.txn.date } : {}) },
         left: copy.staysRemoved({ what: `the ${formatExact(-ch.txn.amount)}${label ? ` on ${label}` : ''}` }), was: -ch.txn.amount,
       });
     }
@@ -1240,7 +1265,7 @@ async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, 
   }
   if (amount > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
   const item = flow.item;
-  if (item.kind === 'spend') await logSpend(c, { amount, ...(item.label ? { label: item.label } : {}), ...(item.category ? { category: item.category } : {}) });
+  if (item.kind === 'spend') await logSpend(c, { amount, ...(item.label ? { label: item.label } : {}), ...(item.category ? { category: item.category } : {}), ...(item.day ? { day: item.day } : {}) });
   else if (item.kind === 'goal_add') await addMoneyToGoal(c, item.goalName, amount);
   else await fixItem(c, { type: 'amount', to: amount, from: item.from, explicit: true }, snap);
   return true;
