@@ -136,4 +136,3 @@ Every open question, once. The numbers are stable because other files cite them:
 117. D11: the founder's first-message line (`introFounderLine`: "You have early access, so Stash is free until three months after launch, no card needed." / "…free until 15 April 2027…"), and that a founder whose own free week ends on or after the founder end gets the normal "7 days free" line (`founderIntro`). Right words?
 
 That is 98 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 30 from Phase 8 (73 to 107, less 82, 85, 86, 105 and 106), 2 from the final review (108 and 110) and 7 from building the owner's decisions of 11 Nov 2026 (111 to 117). Ten questions (69, 70, 71, 72, 82, 85, 86, 105, 106 and 109) were settled by the owner on 11 Nov 2026, nine from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's earlier answers, and eleven earlier ones before that (section 14.5).
-

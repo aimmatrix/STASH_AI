@@ -21,7 +21,6 @@ docs/
 vitest.config.ts
 Dockerfile
 .dockerignore
-railway.json
 
 # Git and editor files.
 .git

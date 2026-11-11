@@ -135,12 +135,14 @@ describe('POST /api/signup in waitlist holding mode (WAITLIST_MODE=1)', () => {
     await t.app.close();
   });
 
-  it('the answer is exactly { ok, textFirst, chat, beta }: the same shape as the beta, with the holding note in `beta`', async () => {
+  it('the answer includes a public holding state and waitlist link, alongside the compatible beta note', async () => {
     founders();
     const t = await boot(HOLD);
     const body = (await signup(t.app, form())).json();
     expect(body).toEqual({
       ok: true,
+      holding: true,
+      waitlist: WAITLIST_URL,
       textFirst: TEXT_FIRST_LINE,
       chat: { href: 'https://wa.me/14155238886?text=Hi%20Stash', to: '+14155238886', text: 'Hi Stash' },
       beta: waitlistSignupNote(WAITLIST_URL),
@@ -148,7 +150,9 @@ describe('POST /api/signup in waitlist holding mode (WAITLIST_MODE=1)', () => {
     expect(body.beta).not.toBe(betaSignupNote(WAITLIST_URL));
     const im = (await signup(t.app, form({ app: 'imessage', phone: '+447700900444', email: 'x@example.com' }))).json();
     expect(im.chat).toEqual({ href: 'sms:+14155550199&body=Hi%20Stash', to: '+14155550199', text: 'Hi Stash' });
-    expect(Object.keys(im).sort()).toEqual(['beta', 'chat', 'ok', 'textFirst']);
+    expect(Object.keys(im).sort()).toEqual(['beta', 'chat', 'holding', 'ok', 'textFirst', 'waitlist']);
+    expect(im.holding).toBe(true);
+    expect(im.waitlist).toBe(WAITLIST_URL);
     await t.app.close();
   });
 

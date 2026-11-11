@@ -490,7 +490,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     // about the number or the email, so the answer and its timing say nothing about either.
     if (waitlistMode(env)) {
       log('public sign-up: waitlist holding mode (no account made)');
-      return { ok: true, textFirst: TEXT_FIRST_LINE, chat: startLink(env, b.app), beta: waitlistSignupNote(waitlistPageUrl(env)) };
+      return {
+        ok: true, holding: true, waitlist: waitlistPageUrl(env),
+        textFirst: TEXT_FIRST_LINE, chat: startLink(env, b.app), beta: waitlistSignupNote(waitlistPageUrl(env)),
+      };
     }
     const list = appAllowList(env, b.app);
     // Who may be made an account: a number written in the app's list by hand (as today), or anyone through `*` (from launch; in the beta
