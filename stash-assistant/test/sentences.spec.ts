@@ -62,6 +62,7 @@ const REPLY: Record<string, RegExp> = {
   other_day: /^That doesn't sound like today, so I haven't counted /,
   answer: /^Thanks\. I haven't counted /,
   not_sure: /^I'm not sure what you mean\. Try "I spent £12 on lunch" or "what can I spend today"\.$/,
+  not_sure_ngn: /^I'm not sure what you mean\. Try "I spent ₦5,000 on lunch" or "what can I spend today"\.$/,
   afford: /would leave you|would use up|more than the|already used/,
   goal: /You don't have a goal yet/,
   currency: /^Your Stash is in /,
@@ -131,6 +132,17 @@ const SHOULD_LOG: LogRow[] = [
   ['₦1,500 on transport', 150_000, 'transport', 'NGN'],
   ['paid 3000 naira for data', 300_000, 'data', 'NGN'],
   ['spent 3000 on suya', 300_000, 'suya', 'NGN'],
+  // task 8.6: a figure is read WHOLE: spaced thousands, thousand / grand / billion (never the £1 of £1 500 or the ₦5 of ₦5 thousand)
+  ['spent £1 500 on rent', 150_000, 'rent'],
+  ['spent £5 000 on a car', 500_000, 'car'],
+  ['paid 2 500 quid for the car', 250_000, 'car'],
+  ['spent £3 grand on a car', 300_000, 'car'],
+  ['spent ₦5 thousand on food', 500_000, 'food', 'NGN'],
+  ['paid 5 thousand naira for data', 500_000, 'data', 'NGN'],
+  ['paid ₦2 billion for land', 200_000_000_000, 'land', 'NGN'],
+  // ...and what is still today, or still one spend
+  ['spent £20 on lunch this morning', 2000, 'lunch'],
+  ['saved £5 and spent £12 on lunch', 1200, 'saved lunch'],
 ];
 
 type NoLogRow = [text: string, reply: keyof typeof REPLY, shows?: string, currency?: CurrencyCode];
@@ -203,12 +215,70 @@ const SHOULD_NOT_LOG: NoLogRow[] = [
   ['moved £100 into savings', 'goal'],
   // a naira user typing pounds: one short line, nothing logged
   ['spent £20 on lunch', 'currency', '£20', 'NGN'],
+  ['spent £1 500 on lunch', 'currency', '£1,500', 'NGN'],
+  // task 8.6. A figure that cannot be read whole: nothing logged, and no line names a part of it (FAIL-SAFE)
+  ['spent £ 1 500 on rent', 'not_sure'],
+  ["spent £1'500 on rent", 'not_sure'],
+  ['spent £1.5 m on a house', 'not_sure'],
+  ['£1.5 m', 'not_sure'],
+  ['spent ₦5 m on rent', 'not_sure_ngn', undefined, 'NGN'],
+  ['paid ₦50 thousands for rent', 'not_sure_ngn', undefined, 'NGN'],
+  // ...a range or a choice of two figures
+  ['spent £10-15 on lunch', 'not_sure'],
+  ['£10-15 on lunch', 'not_sure'],
+  ['spent £10 to £15 on lunch', 'not_sure'],
+  ['spent about £10–15 on lunch', 'not_sure'],
+  ['spent between £10 and £15 on lunch', 'not_sure'],
+  ['lunch was 10-15 quid', 'not_sure'],
+  ['spent £10 or £15 on lunch', 'not_sure'],
+  ['spent ₦5k-7k on suya', 'not_sure_ngn', undefined, 'NGN'],
+  // ...a price each with no clear total, and change after paying
+  ['paid £10 per person', 'not_sure'],
+  ['spent £5 each on 3 coffees for me and 2 mates', 'not_sure'],
+  ['tickets ₦4,000 each', 'not_sure_ngn', undefined, 'NGN'],
+  ['paid £20 and got £5 change', 'not_sure'],
+  // task 8.6: money in, by meaning: selling, winning, finding, a return, someone else sending it
+  ['returned the jacket, £50 back', 'money_in', '£50'],
+  ['Sam sent £15 for the pizza', 'money_in', '£15'],
+  ['sold my bike for £100', 'money_in', '£100'],
+  ['won £50', 'money_in', '£50'],
+  ['found £10', 'money_in', '£10'],
+  ['took the shoes back, got £60', 'money_in', '£60'],
+  ['made £40 in tips tonight', 'money_in', '£40'],
+  ['my mate transferred £30 for the tickets', 'money_in', '£30'],
+  ['got sent ₦20,000 by my aunt', 'money_in', '₦20,000', 'NGN'],
+  ['sold my old phone for ₦80,000', 'money_in', '₦80,000', 'NGN'],
+  ['got £100 for my old phone', 'money_in', '£100'],
+  ['flogged my bike for £60', 'money_in', '£60'],
+  // ...someone else paid
+  ['Jo paid £12 for my lunch', 'owed', '£12'],
+  ['my brother bought the drinks, ₦6,000', 'owed', '₦6,000', 'NGN'],
+  // ...savings, money the person has, cash taken out, a price quoted: not counted, one line
+  ['I saved £50', 'answer', '£50'],
+  ['put £20 aside', 'answer', '£20'],
+  ['saved up £200', 'answer', '£200'],
+  ['stashed ₦5,000 for christmas', 'answer', '₦5,000', 'NGN'],
+  ['my balance is £340', 'answer', '£340'],
+  ["I've got £50 in cash", 'answer', '£50'],
+  ['I have £20 left', 'answer', '£20'],
+  ['took out £50 cash', 'answer', '£50'],
+  ['withdrew ₦10,000', 'answer', '₦10,000', 'NGN'],
+  ['the tickets are £40 each', 'answer', '£40'],
+  ['a pint is £6 here', 'answer', '£6'],
+  // ...another day: never filed under today
+  ['spent £20 on lunch yesterday', 'other_day', '£20'],
+  ['spent £20 on drinks last night', 'other_day', '£20'],
+  ['spent £15 on food the night before', 'other_day', '£15'],
+  ['had a ₦3,000 shawarma yesterday evening', 'other_day', '₦3,000', 'NGN'],
+  // ...and a question about a price each is asked about as its total, never the price alone
+  ['can I afford 3 at £5 each?', 'afford', '£15'],
 ];
 
 type AskRow = [text: string, first: string, second: string, currency?: CurrencyCode];
 /**
  * Sentences with a COUNT straight after the doing word and a different price (task 4.1 fixer): never the count. Nothing is logged and
- * the two-option "Did you mean" menu offers the price first and the bare number second.
+ * the two-option "Did you mean" menu offers the price first and the bare number second. Task 8.6 adds a price each (the total first)
+ * and two amounts spent (the sum first): nothing is logged until the person picks.
  */
 const SHOULD_ASK: AskRow[] = [
   ['bought 4 for £12', '£12', '£4'],
@@ -223,6 +293,18 @@ const SHOULD_ASK: AskRow[] = [
   ['bought 6 for ₦3,000', '₦3,000', '₦6', 'NGN'],
   ['paid 3 for parking, ₦1,500', '₦1,500', '₦3', 'NGN'],
   ['spent 20 on lunch, paid £5 for parking', '£5', '£20'],
+  // task 8.6: a price each with one clear count: never the price alone; the total first, the price second
+  ['3 coffees at £2.50 each', '£7.50', '£2.50'],
+  ['bought 3 coffees at £2.50 each', '£7.50', '£2.50'],
+  ['£3 coffee x2', '£6', '£3'],
+  ['four beers at £5 each', '£20', '£5'],
+  ['bought 2 tickets at £20 per ticket', '£40', '£20'],
+  ['bought 4 suya at ₦1,500 each', '₦6,000', '₦1,500', 'NGN'],
+  // ...two amounts spent: never only the first; the sum first, the first second
+  ['a £2 coffee and a £3 cake', '£5', '£2'],
+  ['spent £2 on coffee and £3 on cake', '£5', '£2'],
+  ['£12 lunch and £12 drinks', '£24', '£12'],
+  ['spent ₦2,000 on suya and ₦500 on water', '₦2,500', '₦2,000', 'NGN'],
 ];
 
 describe('the sentence table', () => {
@@ -267,6 +349,27 @@ describe('the sentence table', () => {
     if (shows) expect(out[0].text).toContain(shows);
     expect(w.store.require(w.userId).txns).toHaveLength(before);
     expect(out[0].text).not.toMatch(/^Got it/);
+  });
+});
+
+describe('task 8.6: a model never logs a figure the rules would not (amountOf is null for an unclear amount or a price each)', () => {
+  // A "dumb" model that always logs the FIRST figure in the text, sure of itself. The rules' asks must still log nothing.
+  const firstFigure = () => new FakeLlm({ classify: (t: string) => ({ intent: { type: 'log_spend', amount: parseMoney(t) ?? 100 }, confidence: 0.95, source: 'llm' }) });
+  it.each([
+    ['£10-15 on lunch'], ['spent £10 to £15 on lunch'], ['spent £ 1 500 on rent'], ['spent £1.5 m on a house'], ['paid £10 per person'],
+    ['tickets £40 each'], ['paid £20 and got £5 change'], ['3 coffees at £2.50 each'], ['a £2 coffee and a £3 cake'], ["spent £1'500 on rent"],
+  ])('%s: nothing logged', async (text) => {
+    const w = await world('GBP', { llm: firstFigure() });
+    const before = w.state.txns.length;
+    const out = await w.say(text);
+    expect(out).toHaveLength(1);
+    expect(w.store.require(w.userId).txns).toHaveLength(before);
+  });
+  it('...and spent ₦5 m on rent (naira) logs nothing either', async () => {
+    const w = await world('NGN', { llm: firstFigure() });
+    const before = w.state.txns.length;
+    await w.say('spent ₦5 m on rent');
+    expect(w.store.require(w.userId).txns).toHaveLength(before);
   });
 });
 

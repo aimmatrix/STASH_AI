@@ -126,48 +126,60 @@ export function formatExact(p: Pence): string {
 // What counts:
 //  - a sign before the number: '£12', '₦5,000', 'NGN 500000', 'NGN500,000', 'gbp 20' (the sign says the currency);
 //  - a word after it: '12 quid', '5 pounds', '500000 NGN', '2000 naira', '5k', '1.5m naira', '1.5 million naira';
-//  - k (thousand) with or without a sign or word; m / mn / million (million) ONLY with a sign or a currency word ('2m' alone could be
-//    minutes or metres), so '£1.5m', '₦1.5m', '₦1.5 million' and '1.5m naira' are 1,500,000. A single m must be attached to the
-//    number and not followed by a letter or '&' ('£12 M&S', '£5 m and s', '£4.50 M&S meal deal' are not millions);
+//  - a scale (task 8.6): k, thousand and grand (x1,000) with or without a sign or word; m / mn / million (x1,000,000) and bn / billion
+//    (x1,000,000,000) ONLY with a sign or a currency word ('2m' alone could be minutes or metres), so '£1.5m', '₦1.5 million', '₦5 thousand',
+//    '₦2 billion', '£3 grand' and '1.5m naira' are read whole. A single m must be attached to the number and not followed by a letter or
+//    '&' ('£12 M&S', '£5 m and s', '£4.50 M&S meal deal' are not millions);
 //  - a bare decimal with two places ('4.50'): the amount's currency is not said.
-// Thousands are commas ('₦1,500,000'). A SPACE as the thousands separator ('₦ 500 000', '500 000 naira') counts only for NAIRA
-// (never for pounds), only straight after the naira sign or straight before a naira word, only in groups of exactly three digits,
-// and only when a currency word, a linking word ('on', 'for'), punctuation or the end follows: '₦200 100 times', '£5 10 times' and
-// 'spent 20 on 3 coffees' never merge. FAIL-SAFE: when digits after a space are left over on a naira amount ('₦1500 000'), the text
-// is ambiguous, so it is not an amount at all (a user's sentence we are unsure of logs nothing; the caller asks).
+// Thousands are commas ('₦1,500,000'). A SPACE as the thousands separator counts only in groups of exactly three digits, and only when a
+// currency word, a linking word ('on', 'for'), punctuation or the end follows: '₦200 100 times', '£5 10 times' and 'spent 20 on 3 coffees'
+// never merge. For NAIRA it counts straight after the sign (with or without a space) or straight before a naira word ('₦ 500 000',
+// '500 000 naira'). For POUNDS (task 8.6) it counts when the digits touch the sign ('£1 500 on rent', '£5 000') or come straight before a
+// pound word ('1 500 quid'); '£ 500 000' (a space after the sign) is still read as before (£500), and is reported unclear (below).
+//
+// FAIL-SAFE (a user's sentence: log nothing when unsure). An amount that cannot be read WHOLE is never read as a smaller (or bigger)
+// figure: it is not an amount at all, or it is read but flagged, and `hasUnclearMoney` says so, so the rules log nothing and ask:
+//  - digits left over after a space ('₦1500 000', '£ 1 500 on rent', '£1500 000');
+//  - a scale word the pattern did not take ('₦5 m', '£1.5 m', '₦5 thousands', '£2 mil'; a whole pound amount before a lone 'm' is read
+//    as before, '£12 m' is £12, pinned by test/naira.spec.ts);
+//  - another thousands separator ('£1'500', '₦5.000.000' reads nothing); a sign or currency word with digits next to it that no amount
+//    covers ('£12M&S', '£2,000x');
+//  - a range ('£10-15', '£10 to £15', '10–15 quid', 'between £10 and £15', '£10 or £15', '£10/15').
 // ---------------------------------------------------------------------------
-const SP = '[ \\u00a0\\u202f]';
+const SP = '[ \\u00a0\\u2007\\u2009\\u202f]';
 const NUM = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)';
-// A space between groups of three is read ONLY for naira (a pound user's "£5 100 times" is £5 and "100 times", as it always was), and
-// only when what comes after the digits is the end, punctuation, a currency word or a plain linking word ('₦500 000 for rent'):
-// '₦200 100 times' is not ₦200,100 (a count of times), it is unsure, so it is not merged (FAIL-SAFE: never a bigger figure).
-const SP_FOLLOW = `(?=${SP}*$|[.,;:!?)]|${SP}+(?:on|for|at|in|to|and|from|per|each|by|with|via|today|yesterday|tonight|this|last|naira|ngn)\\b)`;
-const NUM_SP = `(?:\\d{1,3}(?:,\\d{3})+|\\d{1,3}(?:${SP}\\d{3})+(?![\\d])${SP_FOLLOW}|\\d+)`;
+// A space between groups of three is read only when what comes after the digits is the end, punctuation, a currency word or a plain linking
+// word ('₦500 000 for rent', '£1 500 on rent'): '₦200 100 times' is not ₦200,100 (a count of times), it is unsure, so it is not merged
+// (FAIL-SAFE: never a bigger figure).
+const SP_FOLLOW = `(?=${SP}*$|[.,;:!?)]|${SP}+(?:on|for|at|in|to|and|from|per|each|by|with|via|today|yesterday|tonight|this|last|naira|ngn|quid|pounds?|gbp)\\b)`;
+const SPACED = `\\d{1,3}(?:${SP}\\d{3})+(?![\\d])${SP_FOLLOW}`;
+const NUM_SP = `(?:\\d{1,3}(?:,\\d{3})+|${SPACED}|\\d+)`;
 const WORD = 'quid|pounds?|gbp|naira|ngn';
-// k, mn and million may follow a space ('£2 k', '₦1.5 million'); a single m only counts when it is attached to the number ('£1.5m')
-// and is not followed by a letter, a digit or an '&' that does not start another amount: '£12 M&S', '£1M&S', '£5 m and s' and
-// '£4.50 M&S meal deal' are not millions, but '₦1.5m&₦2m' is still ₦1.5m (the '&' there starts a second amount). The '&' rule lives on
-// the single m ONLY: every other amount may be followed by '&' ('£2,000&£500', '£12&change' are £2,000 and £12).
+// k, thousand, grand, mn, million, bn and billion may follow a space ('£2 k', '₦1.5 million', '₦5 thousand'); a single m only counts when it is
+// attached to the number ('£1.5m') and is not followed by a letter, a digit or an '&' that does not start another amount: '£12 M&S',
+// '£1M&S', '£5 m and s' and '£4.50 M&S meal deal' are not millions, but '₦1.5m&₦2m' is still ₦1.5m (the '&' there starts a second amount).
+// The '&' rule lives on the single m ONLY: every other amount may be followed by '&' ('£2,000&£500', '£12&change' are £2,000 and £12).
 const M_ALONE = 'm(?![a-z0-9_]|&(?!\\s*[£₦\\d]))';
-const MULT = (s: string) => `(?:(?<m${s}>${M_ALONE}|\\s?(?:k|mn|million)))?`;
+const SCALE = 'k|thousand|grand|mn|million|bn|billion';
+const MULT = (s: string) => `(?:(?<m${s}>${M_ALONE}|\\s?(?:${SCALE})))?`;
 const END = '(?![a-z0-9_])';
-// WHOLE closes the number (after any decimal part): no digit and no ',' or '.' followed by a digit may come next. So when something later
-// in a pattern fails (a letter straight after the amount), the regex can NEVER back off to a shorter reading of the same number:
-// '£2,000x' is nothing (never £2), '£12.505' is nothing (never £12 or £12.50), '₦1,50' is nothing (never ₦1).
+// WHOLE closes the number (after any decimal part): no digit and no ',', '.' or apostrophe followed by a digit may come next. So when
+// something later in a pattern fails (a letter straight after the amount), the regex can NEVER back off to a shorter reading of the same
+// number: '£2,000x' is nothing (never £2), '£12.505' is nothing (never £12 or £12.50), '₦1,50' is nothing (never ₦1), '£1'500' is nothing.
 // FAIL-SAFE (a user's sentence): an amount we cannot read whole reads as nothing, never as a smaller (or bigger) figure.
-const WHOLE = '(?![\\d]|[.,]\\d)';
+const WHOLE = "(?![\\d]|[.,'’]\\d)";
 /** The amount pattern with named groups (scanning). */
 const MONEY_NAMED = [
-  // 1. a pound sign first: '£12', '£1.5m', 'gbp20k'
-  `(?<pre>£|(?<![a-z])gbp)\\s?(?<n1>${NUM})(?:\\.(?<f1>\\d{1,2}))?${WHOLE}${MULT('1')}${END}`,
+  // 1. a pound sign first: '£12', '£1.5m', 'gbp20k', '£1 500' (spaced thousands only when the digits touch the sign)
+  `(?<pre>£|(?<![a-z])gbp)(?:(?<n1>${NUM_SP})|\\s(?<n1s>${NUM}))(?:\\.(?<f1>\\d{1,2}))?${WHOLE}${MULT('1')}${END}`,
   // 1b. a naira sign first: '₦1.5m', 'NGN 500,000', '₦ 500 000'
   `(?<pre2>₦|(?<![a-z])ngn)\\s?(?<n1b>${NUM_SP})(?:\\.(?<f1b>\\d{1,2}))?${WHOLE}${MULT('1b')}${END}`,
-  // 2. a space-grouped number straight before a naira word: '500 000 naira'
-  `(?<![\\d.,£₦])(?<n2n>\\d{1,3}(?:${SP}\\d{3})+(?![\\d]))(?:\\.(?<f2n>\\d{1,2}))?${WHOLE}\\s*(?<w2n>naira|ngn)${END}`,
-  // 3. a word or k/m after it: '12 quid', '500000 NGN', '5k', '1.5m naira'
-  `(?<![\\d.,£₦])(?<n2>${NUM})(?:\\.(?<f2>\\d{1,2}))?${WHOLE}(?:(?<m2>${M_ALONE}|\\s*(?:k|mn|million))(?:\\s*(?<w2>${WORD}))?|\\s*(?<w3>${WORD}))${END}`,
+  // 2. a space-grouped number straight before a currency word: '500 000 naira', '1 500 quid'
+  `(?<![\\d.,£₦'’])(?<n2n>\\d{1,3}(?:${SP}\\d{3})+(?![\\d]))(?:\\.(?<f2n>\\d{1,2}))?${WHOLE}\\s*(?<w2n>${WORD})${END}`,
+  // 3. a word or a scale after it: '12 quid', '500000 NGN', '5k', '5 thousand', '1.5m naira'
+  `(?<![\\d.,£₦'’])(?<n2>${NUM})(?:\\.(?<f2>\\d{1,2}))?${WHOLE}(?:(?<m2>${M_ALONE}|\\s*(?:${SCALE}))(?:\\s*(?<w2>${WORD}))?|\\s*(?<w3>${WORD}))${END}`,
   // 4. a bare decimal with two places: '4.50', '1,200.50'
-  `(?<![\\d.,])(?<n3>${NUM})\\.(?<f3>\\d{2})${WHOLE}\\b`,
+  `(?<![\\d.,'’])(?<n3>${NUM})\\.(?<f3>\\d{2})${WHOLE}\\b`,
 ].join('|');
 /** The same pattern with no capturing groups, to embed in a larger expression without shifting its own group numbers. */
 export const MONEY_SOURCE = MONEY_NAMED.replace(/\(\?<(?![=!])[a-z0-9]+>/g, '(?:');
@@ -178,10 +190,24 @@ export interface MoneyMention { pence: Pence; currency?: CurrencyCode; index: nu
 const CURRENCY_OF: Record<string, CurrencyCode> = {
   '£': 'GBP', gbp: 'GBP', quid: 'GBP', pound: 'GBP', pounds: 'GBP', '₦': 'NGN', ngn: 'NGN', naira: 'NGN',
 };
-const MULTIPLIER: Record<string, number> = { k: 1000, m: 1_000_000, mn: 1_000_000, million: 1_000_000 };
+const MULTIPLIER: Record<string, number> = {
+  k: 1000, thousand: 1000, grand: 1000, m: 1_000_000, mn: 1_000_000, million: 1_000_000, bn: 1_000_000_000, billion: 1_000_000_000,
+};
 const LEFTOVER = new RegExp(`^${SP}\\d{3}(?!\\d)`);
 const LEFTOVER_RUN = new RegExp(`^(?:${SP}*[\\d.,]*\\d)+[\\p{L}\\p{N}_]*`, 'u');
 const LEADING_DIGITS = new RegExp(`\\d${SP}+$`);
+/** Digits left over after a pound amount that a reader could take as its thousands ('£ 1 500 on rent', '£1500 000'). */
+const CUT_AFTER = new RegExp(`^${SP}\\d{3}(?![\\d])${SP_FOLLOW}`);
+/** A scale word straight after an amount that the pattern did not take: '₦5 m', '£1.5 m', '₦5 thousands', '£2 mil', '£3 bil'. */
+const SCALE_AFTER = /^\s*(?:m|mil|mill|mio|mln|mn|millions?|b|bil|bn|billions?|thousands?|grand|k|tn|trillions?)(?![a-z0-9_])/i;
+/** A shop written with an '&' or 'and' between two letters ('m&s', 'm and s', "m'n's", 'b&q'): a name, not a scale. */
+const SHOP_AFTER = /^\s*[a-z]\s*(?:&|and|'?n'?)\s*[a-z](?![a-z0-9_])/i;
+/** Two figures given as a range or a choice ('£10-15', '£10 to £15', '£10 or 15', '£10/15'): which one was spent is not said. */
+const RANGE_AFTER = /^\s*(?:-|–|—|~|\/|to|or|till|until)\s*(?:£|₦|gbp|ngn)?\s?\d/i;
+const RANGE_BEFORE = /\d\s?(?:k|m|bn)?\s*(?:-|–|—|~|\/|to|or)\s*$/i;
+const BETWEEN = /\bbetween\s+(?:£|₦|gbp\s?|ngn\s?)?\d[\d,.]*\s?(?:k|m|bn|quid|pounds?|naira)?\s+and\s+(?:£|₦|gbp\s?|ngn\s?)?\d/i;
+/** A currency sign, or a currency word, with a digit next to it: an amount must cover it, or the text holds an amount we could not read. */
+const SIGN_DIGIT = /(?:£|₦|(?<![a-z])(?:gbp|ngn))\s?\d|\d\s?(?:quid|pounds?|naira|ngn|gbp)(?![a-z])/gi;
 
 // "at 8.30", "the 7.45 train", "till 6.30", "8.30 pm", "the 7.30 showing": a time of day, not a price. A price follows a doing word
 // ("spent 4.50") or has a sign. (A price after "the" or before one of these nouns is read as a time: FAIL-SAFE, nothing is logged.)
@@ -193,34 +219,43 @@ function isClockTime(text: string, start: number, end: number, hour: string, min
   return TIME_BEFORE.test(text.slice(0, start)) || TIME_AFTER.test(text.slice(end));
 }
 
-/** Every amount in a text, left to right. */
-export function moneyMentions(text: string): MoneyMention[] {
+/** Every amount in a text, and whether some amount in it could not be read whole (FAIL-SAFE list above). */
+function scanMoney(text: string): { found: MoneyMention[]; unclear: boolean } {
   const re = new RegExp(MONEY_NAMED, 'gi');
   const out: MoneyMention[] = [];
+  let unclear = false;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const g = m.groups ?? {};
-    const whole = (g.n1 ?? g.n1b ?? g.n2n ?? g.n2 ?? g.n3 ?? '0').replace(/[,   ]/g, '');
+    const whole = (g.n1 ?? g.n1s ?? g.n1b ?? g.n2n ?? g.n2 ?? g.n3 ?? '0').replace(/[,\s    ]/g, '');
     const frac = g.f1 ?? g.f1b ?? g.f2n ?? g.f2 ?? g.f3;
     const mult = (g.m1 ?? g.m1b ?? g.m2 ?? '').trim().toLowerCase();
     const word = (g.w2n ?? g.w2 ?? g.w3 ?? '').toLowerCase();
     const pre = (g.pre ?? g.pre2 ?? '').toLowerCase();
     const sign = pre || word;
-    // 'm' / 'million' alone is not money ('2m', '5 m'): it needs a sign or a currency word.
-    if (MULTIPLIER[mult] === 1_000_000 && !sign) continue;
+    const after = text.slice(m.index + m[0].length);
+    // A million or a billion alone is not money ('2m', '5 m'): it needs a sign or a currency word.
+    if ((MULTIPLIER[mult] ?? 0) >= 1_000_000 && !sign) continue;
     const currency = sign ? CURRENCY_OF[sign] : undefined;
     if (currency === 'NGN') {
       // FAIL-SAFE (naira only): digits left over after a space ('₦1500 000', '₦200 100 times') are ambiguous: not an amount. The scan
       // then skips the whole run of leftover digits (and anything attached to them), so the END of an unclear number ('₦1 500k' ->
       // '500k', '₦1500 500 naira' -> '500 naira') is never read as an amount of its own: that would be a smaller figure than written.
-      const after = text.slice(m.index + m[0].length);
       if (LEFTOVER.test(after)) {
         re.lastIndex = m.index + m[0].length + (LEFTOVER_RUN.exec(after)?.[0].length ?? 0);
+        unclear = true;
         continue;
       }
-      // FAIL-SAFE (naira only): a naira-word amount straight after other digits and a space ('1 5000 naira', '1500 500 naira') may be
-      // the end of a longer spaced number: unclear, so not an amount (never a smaller figure than written).
-      if (!pre && LEADING_DIGITS.test(text.slice(0, m.index))) continue;
+    }
+    // FAIL-SAFE: an amount before a currency word or scale, straight after other digits and a space ('1 5000 naira', '1500 500 quid',
+    // '3 12 quid') may be the end of a longer spaced number: unclear, so not an amount (never a smaller figure than written).
+    if (!pre && (word || mult) && LEADING_DIGITS.test(text.slice(0, m.index))) { unclear = true; continue; }
+    // FAIL-SAFE (task 8.6): a scale word the pattern did not take ('₦5 m', '£1.5 m', '₦5 thousands'): the figure may be a million times
+    // bigger, so it is not an amount. A shop name ('£5 m and s', 'b&q') is not a scale. A whole pound amount before a lone 'm' ('£12 m')
+    // is read as before (test/naira.spec.ts pins it), and so is every amount whose scale was taken ('£2 k').
+    if (!mult && SCALE_AFTER.test(after) && !SHOP_AFTER.test(after)) {
+      const loneM = /^\s*m(?![a-z0-9_])/i.test(after);
+      if (!(loneM && currency === 'GBP' && frac === undefined)) { unclear = true; continue; }
     }
     // A bare decimal with no sign or word ('8.30') that is written as a clock time ('at 8.30', '8.30 pm') is a time, not money.
     // FAIL-SAFE (a user's sentence): a time we mistake for money would be logged as a spend, so it is read as no amount.
@@ -228,9 +263,31 @@ export function moneyMentions(text: string): MoneyMention[] {
     let p = Number(whole) * 100 + (frac ? Number(frac.padEnd(2, '0')) : 0);
     if (mult) p *= MULTIPLIER[mult];
     if (!Number.isFinite(p) || p <= 0 || !Number.isSafeInteger(p)) continue;
+    // Read, but not whole for certain: digits left after a pound amount ('£ 1 500 on rent'), or one end of a range ('£10-15').
+    if (currency !== 'NGN' && CUT_AFTER.test(after)) unclear = true;
+    if (RANGE_AFTER.test(after) || RANGE_BEFORE.test(text.slice(0, m.index))) unclear = true;
     out.push({ pence: p, ...(currency ? { currency } : {}), index: m.index, end: m.index + m[0].length });
   }
-  return out;
+  if (BETWEEN.test(text)) unclear = true;
+  // A sign or currency word with a digit beside it that no amount covers ('£12M&S', '£2,000x', '£1'500', '1'500 quid'): not read whole.
+  for (const s of text.matchAll(SIGN_DIGIT)) {
+    const at = s.index ?? 0;
+    if (!out.some((x) => at >= x.index && at < x.end)) unclear = true;
+  }
+  return { found: out, unclear };
+}
+
+/** Every amount in a text, left to right. */
+export function moneyMentions(text: string): MoneyMention[] {
+  return scanMoney(text).found;
+}
+
+/**
+ * True when the text holds an amount that cannot be read whole (FAIL-SAFE list above: digits left after a space, a scale word not taken,
+ * another thousands separator, a sign no amount covers, a range). The rules log nothing for such a sentence and ask instead.
+ */
+export function hasUnclearMoney(text: string): boolean {
+  return scanMoney(text).unclear;
 }
 
 /**

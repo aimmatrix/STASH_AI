@@ -8,10 +8,10 @@ Live server 4400 (PID 79226) and 4401 (PID 79149) up, untouched. Stray 4410 (PID
 |---|---|---|---|---|
 | 8.1 WhatsApp window/templates | PASS (round 1) | 97c44a6b + 7d315f11 | 1 | done |
 | 8.3 billing | PASS (round 1) | 97c44a6b + 7d315f11 | 1 | done |
-| 8.2 public sign-up | building (wave 2) | | 0 | |
-| 8.4 AI context | building (wave 2) | | 0 | |
+| 8.2 public sign-up | PASS (round 1) | d4b34454 + 3dffbc20 | 1 | done |
+| 8.4 AI context | rework round 2 (comma/dot before digit run leaks) | 0ae2cbde + 50b445ea | 2 | re-review |
 | 8.5 reminder | todo | | | |
-| 8.6 sentences | todo | | | |
+| 8.6 sentences | building | | 0 | |
 | 8.7 small fixes | todo | | | |
 | 8.9 waitlist holding mode (added by owner mid-run, via peer session) | todo, after 8.2, before 8.8 | | | |
 | 8.8 documents | todo | | | |
@@ -25,3 +25,4 @@ Rework 1 (8.1 held over-alert; 8.3 late founder end): gates typecheck 0; vitest 
 8.1 and 8.3 share one wip commit (8.1's scheduler uses 8.3's founder clock; neither typechecks alone).
 Wave 2 wip gates: typecheck 0; vitest 0, 79 files, 4,174 passed, 1 skipped; e2e 0 (out/ unchanged). package.json: one scripts line (eval:replies).
 Rework 1 wave 2 (8.2 STOP/admission, phone-only founders, disputed sign-up; 8.4 unproven card, masking): typecheck 0; vitest 0, 79 files, 4,184 passed, 1 skipped; e2e 0.
+8.4 rework 2 + 8.6 build: typecheck 0; vitest 0, 79 files, 4,264 passed, 1 skipped; e2e 0.
