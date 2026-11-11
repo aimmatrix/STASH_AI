@@ -1,5 +1,7 @@
 # Owner decisions, website and hosting continuation
 
+> **Current owner decision: use the Railway trial.** This supersedes the earlier Hobby approval. Do not submit the paid checkout without a new explicit request.
+
 11 November 2026. Continues the owner's request after Run 5, base `8d569c3a`.
 
 ## Implemented
@@ -43,14 +45,18 @@ A following small change adds public holding-state fields so the website leads w
 - Service code: `d52e688c`, Railway deployment `a4594871-5e5b-4f9d-bc49-56247a577641`, SUCCESS. Public health: https://stash-assistant-production.up.railway.app/api/health. Real clock, encrypted store OK, providers all unconfigured.
 - Website code: `81eee16e`, Vercel deployment `dpl_4fMTcwW7kGsanhJwwYQS1KXTjERP`, READY and aliased to https://stashai.co.uk. New page: https://stashai.co.uk/start. Existing marketing files were based on verified current origin/main `1b789c56`; no other homepage or paid-waitlist changes were included.
 - Full suite after the holding-state change: 86 files, 4,654 passed, 1 skipped; typecheck and E2E exit 0. Website has 6 passing DOM tests.
-- Railway account UI shows Limited Trial, 30 days or $5 usage, with network restrictions. Hobby is $5 monthly minimum including $5 usage, with extra resource usage billed afterwards. The owner APPROVED Hobby at $5 minimum/month plus extra usage in this thread. Do not ask for price approval again. Activation is still pending: native browser control first failed with a capture error and a timeout, then refused a stale action while the owner was using Safari. The Railway Plans tab remains available, but no checkout submission or confirmed paid-plan change occurred. Managed backup schedules and custom-domain setup remain pending.
+- Railway account UI shows Limited Trial, 30 days or $5 usage, with network restrictions. Hobby is $5 monthly minimum including $5 usage, with extra resource usage billed afterwards. The owner initially approved Hobby, then chose to stay on the trial instead. The paid upgrade must not be completed. Earlier activation was blocked: native browser control first failed with a capture error and a timeout, then refused a stale action while the owner was using Safari. The Railway Plans tab remains available, but no checkout submission or confirmed paid-plan change occurred. Managed backup schedules and custom-domain setup remain pending.
 - Generated key recovery file: `~/.config/stash-assistant/production.keys.env` (owner-only permissions, outside git). Keep a separate secure backup. Keys were never printed or included in deployments' source files.
 - Twilio and LoopMessage setup remains with the owner; Stripe/TrueLayer/Mono/model credentials and real-provider checks remain outstanding. No real message, bank operation or payment was sent. The old local server on 4400/4401 was not switched over or stopped.
 
 ## Resume point
 
-Complete the already-approved Hobby upgrade when the Railway browser tab is available. Approval persists. Then verify the plan is active, configure managed volume backups if offered, and keep providers off until credentials and real-provider tests are ready. The website and service remain live in holding mode; the trial is still limited to 30 days or $5 usage. The async browser-coordination question has not been answered yet.
+Continue on the existing Railway trial; do not buy Hobby. The trial last showed 30 days or $5 usage, with network restrictions. Keep providers off until credentials and real-provider tests are ready. Managed backups and custom-domain setup remain outstanding.
 
 ## Hobby checkout reached
 
-The owner made the Railway tab available. Checkout at `https://railway.com/workspace/upgrade` shows Hobby, $5 upfront and $5 monthly minimum plus usage above included $5. No saved payment card is present; Subscribe is disabled. The owner was asked to enter card details directly in Safari and confirm when ready (or complete subscription themselves). No charge or active Hobby plan has been confirmed. Existing approval persists; do not request it again.
+The owner made the Railway tab available. Checkout at `https://railway.com/workspace/upgrade` shows Hobby, $5 upfront and $5 monthly minimum plus usage above included $5. No saved payment card is present; Subscribe is disabled. The owner was asked to enter card details directly in Safari and confirm when ready (or complete subscription themselves). No charge or active Hobby plan has been confirmed. That earlier approval was subsequently superseded by the owner choosing the trial.
+
+## Trial decision confirmed
+
+The owner said “lets do the trail” and then asked to continue. No paid checkout submission was made by the assistant. A read-only checkout check before interruption showed Subscribe enabled, but it was not clicked. Browser control later failed (`Sky Computer Use native pipe startup failed`), so the paid checkout could not be closed and current billing state could not be re-read. Latest observed plan remains trial. Live service health was checked again: status OK, version `d52e688c`, encrypted store OK, real clock, WhatsApp/iMessage off. No application changes or redeploy were needed.

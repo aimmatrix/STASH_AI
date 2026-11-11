@@ -1,3 +1,5 @@
+> Current hosting decision: stay on the Railway trial. The owner superseded the earlier Hobby approval; do not submit the paid upgrade.
+
 > Latest continuation (11 November 2026): owner decisions implemented, `/start` website and Railway waitlist service deployed. See [RUN6-STATE.md](RUN6-STATE.md) for live versions, checks and remaining provider/hosting-plan setup. All remaining owner questions: [OWNER-QUESTIONS.md](OWNER-QUESTIONS.md).
 
 # Build summary (10–11 Nov 2026, after run 5)
