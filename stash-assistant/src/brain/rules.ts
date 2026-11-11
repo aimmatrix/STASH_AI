@@ -718,6 +718,7 @@ const NEUTRAL = new Set([
   'on', 'at', 'by', 'from', 'to', 'for', 'with', 'without', 'and', 'or', 'but', 'so', 'then', 'plus', 'also', 'still', 'too', 'already', 'again',
   'now', 'here', 'there', 'today', 'tonight', 'yesterday', 'earlier', 'later', 'tomorrow', 'week', 'month', 'year', 'day', 'night', 'morning',
   'afternoon', 'evening', 'lol', 'haha', 'x', 'xx', 'yay', 'ok', 'okay', 'nice', 'finally', 'innit', 'mate', 'please', 'thanks', 'ta', 'stash',
+  "there's", 'theres', "here's", 'heres', 'balance', 'current',
   'i', "i've", 'ive', "i'm", 'im', "i'd", 'we', "we've", 'you', 'me', 'us', 'my', 'our', 'his', 'her', 'their', 'your', 'it', "it's", 'its',
   'that', "that's", 'thats', 'this', 'is', 'are', 'be', 'been', 'being', 'am', 'has', 'have', 'had', 'got', 'get', 'gets', 'getting', 'gotten',
   'back', 'left', 'remaining', 'spare', 'cash', 'quid', 'pounds', 'pound', 'naira', 'k', 'away', 'aside', 'out', 'up', 'down', 'off', 'not',
@@ -760,8 +761,14 @@ function spendAt(t: string, parts: number[], a: { index: number; end: number }):
   const before = t.slice(s, a.index).trim();
   const after = t.slice(a.end, Math.max(a.end, e)).trim().replace(/^(?:worth\s+)?of\s+/, '');
   const thing = (w: string | undefined) => w !== undefined && /^\p{L}[\p{L}'-]*$/u.test(w) && !NEUTRAL.has(w);
-  return thing(before.split(' ').pop()) || thing(after.split(' ')[0]) || SPEND_BEFORE.test(before);
+  // A word beside the amount is no spend signal when money coming in or held follows within two words ("£12 uber refund", "£500 christmas
+  // bonus", "£30 lunch money", "there's £80 in my account"). A spending doing word still is.
+  // FAIL-SAFE: such a text keeps its money-in or balance reading (held, never logged as a spend).
+  const near = !INCOME_NEAR.test(t.slice(a.end, Math.max(a.end, e)));
+  return (near && (thing(before.split(' ').pop()) || thing(after.split(' ')[0]))) || SPEND_BEFORE.test(before);
 }
+/** Money in or held named within two words after an amount (spendAt). */
+const INCOME_NEAR = new RegExp(`^(?:\\s+[\\p{L}'-]+){0,2}?\\s+(?:${INCOME_NOUN}|rebate|bursary|scholarship|grant|student loan|refunded|reimburse\\w*|[\\p{L}]+ money|in (?:my|the) (?:account|bank))(?![\\p{L}])`, 'u');
 /** "my balance is £300", "I've got £20", "£20 left": money the person HAS at this amount. Never summed with, or picked over, a spend. */
 const BALANCE_BEFORE = /\bbalance\s+(?:is|was|of|now|is now|says)\s+(?:(?:only|about|around|just|still)\s+)*$/;
 const heldAt = (t: string, a: { index: number; end: number }): boolean => {

@@ -1506,3 +1506,27 @@ describe('rework round 2: a plan word after a past spend is a comment, not a pla
     }
   });
 });
+
+describe('8.6 confirmation review: a shop or noun beside money IN is no spend signal (never logged as spending, with or without a model)', () => {
+  // A "dumb" model that always logs the first figure, sure of itself.
+  const firstFigure = () => new FakeLlm({ classify: (t: string) => ({ intent: { type: 'log_spend', amount: parseMoney(t) ?? 100 }, confidence: 0.95, source: 'llm' }) });
+  it.each([
+    ['£12 uber refund', 'money_in'], ['£30 amazon refund came in', 'money_in'], ['£500 christmas bonus', 'money_in'], ['got a £10 tesco refund', 'money_in'],
+    ['dad sent £30 lunch money', 'money_in'], ['sam sent £25 pizza money', 'money_in'], ["there's £80 in my account", 'answer'], ['my current balance £420', 'answer'], ['got £100 student bursary', 'money_in'],
+  ])('%s: nothing logged, the %s line', async (text, kind) => {
+    for (const llm of [undefined, firstFigure()]) {
+      const w = await world('GBP', llm ? { llm } : {});
+      const before = w.state.txns.length;
+      const out = await w.say(text);
+      expect(out, text).toHaveLength(1);
+      expect(out[0].text, text).toMatch(REPLY[kind]);
+      expect(w.store.require(w.userId).txns, text).toHaveLength(before);
+    }
+  });
+  it.each([['spent my £20 birthday money on a game', 2000], ['taxi £12 back home', 1200], ['paid £15 into the bank for the fees', 1500]])(
+    '%s is still the spend it was', async (text, pence) => {
+      const w = await world();
+      await w.say(text);
+      expect(w.store.require(w.userId).txns.filter((t) => t.type === 'cash_manual').map((t) => -t.amount), text).toEqual([pence]);
+    });
+});
