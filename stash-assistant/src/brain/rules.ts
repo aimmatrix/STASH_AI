@@ -390,7 +390,18 @@ const MONEY_IN_86 = new RegExp(
 const GOT_FROM = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+from\\b`);
 // Rework round 2: "got £X for my …" is money in only for an occasion or a thing sold ("for my birthday", "for my old phone", "for my bike").
 // "got £8 for my lunch", "got £30 for my mum's present" could be a spend: GOT_FOR_UNSURE asks (the not-sure line), never the money-in line.
-const GOT_FOR_MINE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:for (?:my|our|his|her) (?:birthday|bday|b'?day|christmas|xmas|eid|graduation|anniversary|old|used|second-?hand|bike|phone|iphone|car|laptop|ps\\d|xbox|console|camera|guitar|tv|sofa|bed|desk|watch|ipad|tablet|trainers|clothes)\\b|as a (?:gift|present)\\b)`);
+// Fixer: the occasion or the thing must END the phrase. "got £30 for my phone bill", "got £45 for my watch strap", "got £30 for my christmas
+// shopping", "got £20 for her birthday present" are things paid for, so they ask. Only filler may follow ("today", "lol"), a person after an
+// occasion ("for my birthday from nan"), or a selling site after a thing ("for my bike on ebay"). An occasion is "my" only ("got £20 for her
+// birthday" may be a present bought); a thing is "my" or "our". FAIL-SAFE (a user's sentence): anything else after the word is not money
+// in; GOT_FOR_UNSURE asks, so real money out is never told it was not counted.
+const GOT_FOR_TAIL = "(?:\\s+(?:today|tonight|yesterday|earlier|finally|at last|this (?:morning|afternoon|evening|week)|last (?:night|week)|lol|haha+|lmao|yay|woo+|x+|innit|please|pls|thanks|ta|mate|stash))*$";
+const GOT_FOR_PERSON = "from (?:(?:my|our|the) )?(?:mum|mom|mam|mummy|dad|daddy|parents|nan|nana|nanna|gran|granny|grandma|grandad|grandpa|grandparents|aunt|auntie|aunty|uncle|cousin|brother|sister|bro|sis|family|godmother|godfather|godparents|boyfriend|girlfriend|partner|husband|wife|friends?|mates?|boss|work)";
+const GOT_FOR_SITE = "(?:on|at|from|to|through) (?:ebay|vinted|depop|gumtree|cex|(?:facebook |fb )?marketplace)";
+const GOT_FOR_MINE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:`
+  + `for my (?:\\d+(?:st|nd|rd|th) )?(?:birthday|bday|b'?day|christmas|xmas|eid|graduation|anniversary)(?: ${GOT_FOR_PERSON})?`
+  + `|for (?:my|our) (?:(?:old|used|second-?hand) )?(?:bike|phone|iphone|car|laptop|ps\\d|xbox|console|camera|guitar|tv|sofa|bed|desk|watch|ipad|tablet|trainers|clothes)(?: ${GOT_FOR_SITE})?`
+  + `|as a (?:gift|present)(?: ${GOT_FOR_PERSON})?)${GOT_FOR_TAIL}`);
 const GOT_FOR_UNSURE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+for (?:my|our|his|her) `);
 /**
  * "£50 back", "£1,800 landed", "it went into my account": money coming back or in, unless the sentence also says the person paid.
