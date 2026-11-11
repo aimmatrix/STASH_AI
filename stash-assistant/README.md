@@ -49,7 +49,11 @@ Names and meanings are in `.env.example`; `PLAN.md` section 12.5 explains them.
 | A model (optional) | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_REASONING_EFFORT`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ANTHROPIC_EFFORT`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `LLM_PROVIDERS` |
 
 `WAITLIST_MODE=1` is the holding mode for the time the system is live but the beta is not open: every
-text, from anyone, gets one holding reply ever and then nothing (no model, no account).
+text, from anyone, gets one holding reply ever and then nothing (no model, no account). In that mode the
+public sign-up (`POST /api/signup`) makes no account and answers with one fixed note in its `beta` field
+("Stash isn't open yet. If you're on the waitlist, we'll message you as soon as it opens."), and "delete
+my data" is actioned: a number with an account gets the normal delete flow, a number with none has its
+record cut down to its opt-out and gets one confirmation.
 
 ## Commands
 
@@ -127,13 +131,26 @@ different one.
 
 ## Early access buyers (stashai.co.uk/early-access)
 The live page sells early access through a Stripe Payment Link, so the list of
-who paid lives in Stripe. To pull it (read-only):
+who paid lives in Stripe. The buyers are the founders (matched by phone only).
+
+The running server keeps the list fresh by itself: with `STRIPE_SECRET_KEY` set it
+reads the buyers from Stripe at start and about every 10 minutes (read-only) and
+rewrites `data/early-access-buyers.csv` (or `EARLY_ACCESS_BUYERS_FILE`), so a new
+buyer is let in without anyone running anything. A refresh that fails, or comes
+back empty while the file holds buyers, keeps the last good list.
+
+A founder who already has a live subscription is not charged during the founder
+period: the server pauses collection on it at Stripe until the end of their last
+free day (not yet checked against real Stripe).
+
+To pull the list by hand (read-only):
 
 `npx tsx scripts/early-access-buyers.ts` → prints e.g. "12 paid, 1 refunded, 11
 owed beta access + 3 free months (WhatsApp 8, iMessage 3, unknown 0)" and writes
-`data/early-access-buyers.csv` (gitignored: it holds numbers and emails). Needs
-`STRIPE_SECRET_KEY`; a restricted key with read access to Payment Links,
-Checkout Sessions and Charges is enough.
+`data/early-access-buyers.csv` (gitignored: it holds numbers and emails; or
+`EARLY_ACCESS_BUYERS_FILE`). Needs `STRIPE_SECRET_KEY`; for this script a restricted
+key with read access to Payment Links, Checkout Sessions and Charges is enough (the
+server's key also needs to update and cancel Subscriptions).
 
 What each buyer is owed (the page's terms, `/early-access#terms`):
 1. **Beta invite** by text to the number they gave Stripe, before public launch.

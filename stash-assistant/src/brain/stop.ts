@@ -118,20 +118,8 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
   }
 
   // 3. "Delete my data". Works from every state, a stopped one included: it is the person's own request, and the reply goes to them.
-  if (state.flags.deleteAskedAt && !DELETE_ASK_RE.test(t)) {
-    const asked = Date.parse(state.flags.deleteAskedAt);
-    const live = Number.isFinite(asked) && now.getTime() - asked >= 0 && now.getTime() - asked <= DELETE_CONFIRM_WINDOW_MS;
-    state.flags.deleteAskedAt = undefined; // answered, or let go: either way the request is over
-    if (DELETE_CONFIRM_RE.test(t) && live) return erase(deps, state, sent);
-    if (NO_RE.test(t)) { await say(deleteCancelled()); return done(); }
-    // Anything else: the request is off and the text is read as normal (a stopped person gets no reply, below).
-  }
-  if (DELETE_ASK_RE.test(t)) {
-    state.flags.deleteAskedAt = now.toISOString();
-    // Deleting cancels a live subscription too (task 8.3), so the ask says so; it never points to BILLING (gone after the delete).
-    await say(billingRuns(state.profile, now) || cancellable(state) ? bc.deleteAskSubscribed() : deleteAsk({ paid: false }));
-    return done();
-  }
+  const del = await deleteStep(deps, state, t, now, sent);
+  if (del) return del;
 
   // 4. A stopped person gets nothing back but HELP's one line.
   if (state.profile.stopped) {
@@ -139,6 +127,42 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     return done();
   }
   return { handled: false, sent };
+}
+
+/**
+ * The "delete my data" step on its own: the ask, and the answer to it (DELETE inside the window removes the person; a plain no says
+ * nothing was deleted). Null = this text is not part of it: an awaited DELETE answer that was anything else has ended the request
+ * (FAIL-SAFE: nothing is ever deleted on an unclear text), and the caller reads the text as it would any other.
+ */
+async function deleteStep(deps: Deps, state: UserState, t: string, now: Date, sent: OutboundMessage[]): Promise<OptOutResult | null> {
+  const say = async (text: string): Promise<void> => { sent.push(await deps.send(state.profile.userId, 'optout', text)); };
+  if (state.flags.deleteAskedAt && !DELETE_ASK_RE.test(t)) {
+    const asked = Date.parse(state.flags.deleteAskedAt);
+    const live = Number.isFinite(asked) && now.getTime() - asked >= 0 && now.getTime() - asked <= DELETE_CONFIRM_WINDOW_MS;
+    state.flags.deleteAskedAt = undefined; // answered, or let go: either way the request is over
+    if (DELETE_CONFIRM_RE.test(t) && live) return erase(deps, state, sent);
+    if (NO_RE.test(t)) { await say(deleteCancelled()); return { handled: true, sent }; }
+    // Anything else: the request is off and the text is read as normal (a stopped person gets no reply).
+  }
+  if (DELETE_ASK_RE.test(t)) {
+    state.flags.deleteAskedAt = now.toISOString();
+    // Deleting cancels a live subscription too (task 8.3), so the ask says so; it never points to BILLING (gone after the delete).
+    await say(billingRuns(state.profile, now) || cancellable(state) ? bc.deleteAskSubscribed() : deleteAsk({ paid: false }));
+    return { handled: true, sent };
+  }
+  return null;
+}
+
+/**
+ * Waitlist holding mode (WAITLIST_MODE=1; waitlist/holding.ts, server/inbound.ts): ONLY the "delete my data" step, for a number that has
+ * an account. The brain never reads a text in that mode, so this is the one part of it that still runs: the same ask, the same DELETE
+ * window, the same erase (bank link ended, subscription cancelled, removeUser, the one confirmation). `handled: false` = the text was not
+ * part of the delete flow (an awaited answer that was neither DELETE nor a no has ended the request): the caller sends nothing for it.
+ * No model is ever called from here.
+ */
+export async function handleDeleteOnly(deps: Deps, state: UserState, raw: string): Promise<OptOutResult> {
+  const sent: OutboundMessage[] = [];
+  return (await deleteStep(deps, state, plain(raw), deps.clock.now(), sent)) ?? { handled: false, sent };
 }
 
 /**

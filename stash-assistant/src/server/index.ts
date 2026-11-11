@@ -17,7 +17,7 @@ import { channelOf, createSender, imessageStatus, whatsappStatus } from '../tran
 import { imessageAllowList, loopConfig } from '../transport/loopmessage';
 import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
-import { receiveInbound } from './inbound';
+import { receiveHoldingDelete, receiveInbound } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
 import { versionFrom } from './health';
 import { createProviders } from '../bank';
@@ -27,6 +27,7 @@ import { handleStripeEvent } from '../billing/stripeEvents';
 import { createBilling } from '../billing/portal';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
 import { registerLinkRoutes } from './linkRoutes';
+import { FOUNDERS_REFRESH_MS, startFoundersRefresh } from './foundersRefresh';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
 
@@ -112,6 +113,8 @@ const handlers: AppHandlers = {
       && imessageAllowList(env).includes(normalisePhone(i.phone)) && loopConfig(env) !== null,
   }),
   inbound: (i) => receiveInbound(deps, send, i),
+  // Waitlist holding mode: a "delete my data" from a number with an account still runs the normal delete flow (and only that).
+  holdingDelete: (i) => receiveHoldingDelete(deps, { env }, i),
   view: (userId) => {
     const state = store.require(userId);
     const now = clock.now();
@@ -152,6 +155,10 @@ const app = await buildServer({
   onStripeEvent: (event) => handleStripeEvent(deps, env, event),
 });
 if (ticker) app.addHook('onClose', async () => { await ticker.stop(); });
+// The founders list (the early-access buyers CSV) refreshes itself from Stripe: once now, then about every ten minutes (foundersRefresh.ts).
+// Started, never awaited: it cannot hold start-up or a request. No STRIPE_SECRET_KEY: nothing runs, the file is the by-hand script's.
+const foundersRefresh = startFoundersRefresh({ env, log });
+if (foundersRefresh) app.addHook('onClose', async () => { await foundersRefresh.stop(); });
 let closing = false;
 const shutDown = () => {
   if (closing) return;
@@ -172,4 +179,7 @@ if (ticker) {
 say('info', 'startup', simulatorOn(env)
   ? 'Simulator and control panel: ON, behind ADMIN_SECRET (open / and enter the secret)'
   : 'Simulator and control panel: off (SIMULATOR is not 1); webhooks, /waitlist and the link pages only');
+say('info', 'startup', foundersRefresh
+  ? `Founders list: refreshed from Stripe now and every ${Math.round(FOUNDERS_REFRESH_MS / 60_000)} minutes`
+  : 'Founders list: not refreshed (no STRIPE_SECRET_KEY); it is the file scripts/early-access-buyers.ts last wrote');
 say('info', 'startup', `Bank linking: UK ${providers.truelayer.configured ? 'TrueLayer ready' : 'not set up'}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}; category library: ${library.size()} entries`);

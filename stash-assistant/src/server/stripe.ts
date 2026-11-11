@@ -147,6 +147,42 @@ export async function cancelSubscriptionNow(cfg: StripeConfig, subscriptionId: s
   }
 }
 
+/**
+ * Pauses collection on a subscription (a founder's, for the founder period: billing/founderPause.ts). POST /v1/subscriptions/{id} with
+ * `pause_collection[behavior]=void` (invoices made while paused are voided: nothing is charged, nothing is owed later) and, when the end
+ * is known, `pause_collection[resumes_at]` (Unix seconds): Stripe then resumes by itself. With no `resumesAtS` the pause has no end until
+ * it is set again with one, or resumed. Calling it again with a new time replaces the pause. The subscription stays `active`.
+ * UNVERIFIED against real Stripe (written from its documentation). A subscription Stripe does not have (404) has nothing to charge, so
+ * that counts as done. Throws StripeError on anything else.
+ */
+export async function pauseSubscriptionCollection(cfg: StripeConfig, subscriptionId: string, resumesAtS: number | null, f: Fetch = fetch): Promise<void> {
+  if (!/^[A-Za-z0-9_]{3,100}$/.test(subscriptionId)) throw new StripeError('bad subscription id');
+  if (resumesAtS !== null && (!Number.isInteger(resumesAtS) || resumesAtS <= 0)) throw new StripeError('bad resume time');
+  try {
+    await call<{ status?: string }>(cfg, f, 'POST', `/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+      'pause_collection[behavior]': 'void',
+      ...(resumesAtS !== null ? { 'pause_collection[resumes_at]': String(resumesAtS) } : {}),
+    });
+  } catch (err) {
+    if (err instanceof StripeError && err.status === 404) return;
+    throw err;
+  }
+}
+
+/**
+ * Ends a pause set by pauseSubscriptionCollection: POST /v1/subscriptions/{id} with `pause_collection=` (an empty value unsets it), so
+ * the next invoice is collected as normal. UNVERIFIED against real Stripe. A 404 counts as done (nothing there to resume).
+ */
+export async function resumeSubscriptionCollection(cfg: StripeConfig, subscriptionId: string, f: Fetch = fetch): Promise<void> {
+  if (!/^[A-Za-z0-9_]{3,100}$/.test(subscriptionId)) throw new StripeError('bad subscription id');
+  try {
+    await call<{ status?: string }>(cfg, f, 'POST', `/subscriptions/${encodeURIComponent(subscriptionId)}`, { pause_collection: '' });
+  } catch (err) {
+    if (err instanceof StripeError && err.status === 404) return;
+    throw err;
+  }
+}
+
 /** A subscription Checkout session as Stripe returns it (the first four fields are read here; applyCheckoutSession reads the rest). */
 export type SubSession = { id: string; url?: string | null; status?: string | null; metadata?: Record<string, string> | null } & Record<string, unknown>;
 

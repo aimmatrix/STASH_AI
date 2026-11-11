@@ -1,14 +1,16 @@
 // One inbound text from any app, before the brain sees it.
 import { handleInbound } from '../brain/router';
 import { hasHeld, type Sender } from '../transport';
-import { recordInbound } from '../transport/outbox';
-import { isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
+import { recordDelivery, recordInbound, recordOutbound } from '../transport/outbox';
+import { handleDeleteOnly, isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
 import { betaOpen, founderList, isFounder, type FounderEnv, type FounderProfile } from '../billing/founders';
 import { signUpFirst, waitlistFirst } from '../copy/replies';
-import { imessageAllowList } from '../transport/loopmessage';
-import { allowList } from '../transport/twilio';
+import { imessageAllowList, loopConfig, sendIMessage } from '../transport/loopmessage';
+import { allowList, sendWhatsApp, twilioConfig } from '../transport/twilio';
 import { allowListAdmits, type AllowList } from '../transport/trust';
-import type { Deps, InboundMessage, Store } from '../types';
+import { maskUserId } from '../log';
+import { normalisePhone } from '../store/store';
+import type { Deps, InboundMessage, OutboundKind, OutboundMessage, Store } from '../types';
 import { waitlistMode } from '../waitlist/holding';
 
 /**
@@ -23,6 +25,18 @@ import { waitlistMode } from '../waitlist/holding';
  */
 const lanes = new WeakMap<object, Map<string, Promise<void>>>();
 
+/** Runs `work` after whatever this person's lane already holds (one text at a time, in the order they arrived). */
+function inLane(store: Store, id: string, work: () => Promise<void>): Promise<void> {
+  let lane = lanes.get(store);
+  if (!lane) { lane = new Map(); lanes.set(store, lane); }
+  const mine = lane;
+  const run = (mine.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
+  mine.set(id, run);
+  const clear = () => { if (mine.get(id) === run) mine.delete(id); };
+  run.then(clear, clear);
+  return run;
+}
+
 export function receiveInbound(
   deps: Deps,
   send: Pick<Sender, 'flushHeld'>,
@@ -30,14 +44,59 @@ export function receiveInbound(
 ): Promise<void> {
   const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
   if (!id) return handleOne(deps, send, i);
-  let lane = lanes.get(deps.store);
-  if (!lane) { lane = new Map(); lanes.set(deps.store, lane); }
-  const mine = lane;
-  const run = (mine.get(id) ?? Promise.resolve()).catch(() => {}).then(() => handleOne(deps, send, i));
-  mine.set(id, run);
-  const clear = () => { if (mine.get(id) === run) mine.delete(id); };
-  run.then(clear, clear);
-  return run;
+  return inLane(deps.store, id, () => handleOne(deps, send, i));
+}
+
+/** What became of a holding-mode text handed to the delete step: the person was removed, or they are still there. */
+export type HoldingDeleteResult = 'deleted' | 'kept';
+
+/**
+ * Waitlist holding mode (WAITLIST_MODE=1): "delete my data", and the answer to its ask, from a number that HAS an account (made before
+ * holding mode, or by hand). The brain never reads a text in this mode, so waitlist/holding.ts hands exactly these texts here and only
+ * the delete step runs (brain/stop.ts handleDeleteOnly): the ask, DELETE inside the confirm window, the bank link ended, the subscription
+ * cancelled, removeUser, the one confirmation. Never a model (llm is null here), never the rest of the brain, no held sign-up flush.
+ *
+ * The replies go straight to the provider on the app the text came in on, the way the holding reply does: holding mode does not read the
+ * allow-lists, and the number has just texted on that app, so it is proven and its WhatsApp window is open. They are recorded in the
+ * person's thread like any other message. FAIL-SAFE: only the delete flow's own lines ('optout') are ever sent from here; anything else
+ * is recorded and not sent.
+ */
+export function receiveHoldingDelete(
+  deps: Deps,
+  o: { env: FounderEnv; fetchImpl?: typeof fetch },
+  i: { phone: string; text: string; channel: 'whatsapp' | 'imessage' },
+): Promise<HoldingDeleteResult> {
+  const first = deps.store.findByPhone(i.phone);
+  if (!first) return Promise.resolve('kept');
+  const userId = first.profile.userId;
+  let result: HoldingDeleteResult = 'kept';
+  return inLane(deps.store, userId, async () => {
+    const state = deps.store.get(userId);
+    if (!state) return; // removed by an earlier text in the lane (a second DELETE): nothing to do
+    recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
+    const phone = normalisePhone(state.profile.phone);
+    const fetchImpl = o.fetchImpl ?? fetch;
+    const send = (async (to: string, kind: OutboundKind, text: string): Promise<OutboundMessage> => {
+      const message = recordOutbound(deps.store, deps.clock, to, kind, text);
+      const none: NonNullable<OutboundMessage['delivery']> = { channel: i.channel, ok: false, status: 'unverified' };
+      if (kind !== 'optout') return { ...message, delivery: none };
+      const r = i.channel === 'whatsapp'
+        ? await (async () => { const cfg = twilioConfig(o.env); return cfg ? sendWhatsApp(cfg, phone, text, fetchImpl) : null; })()
+        : await (async () => { const cfg = loopConfig(o.env); return cfg ? sendIMessage(cfg, phone, text, fetchImpl) : null; })();
+      const delivery: NonNullable<OutboundMessage['delivery']> = r
+        ? { channel: i.channel, ok: r.ok, ...(r.providerId ? { providerId: r.providerId } : {}), ...(r.error ? { error: r.error } : {}), ...(!r.ok && r.refused ? { status: 'refused' as const } : {}) }
+        : none;
+      deps.log?.(`${i.channel} ${kind} to ${maskUserId(to)}: ${r?.ok ? 'sent' : `not sent${r?.code ? ` (${r.code})` : ''}`}`);
+      if (deps.store.get(to)) recordDelivery(deps.store, to, message.id, delivery);
+      return { ...message, delivery };
+    }) as Deps['send'];
+    try {
+      if ((await handleDeleteOnly({ ...deps, llm: null, send }, state, i.text)).deleted) result = 'deleted';
+    } finally {
+      // A person removed during this turn must not be saved back (the same guard as the router's).
+      if (result !== 'deleted' && deps.store.get(userId) === state) deps.store.put(state);
+    }
+  }).then(() => result);
 }
 
 async function handleOne(

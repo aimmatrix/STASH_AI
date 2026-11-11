@@ -11,6 +11,8 @@
 import type { Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
+import { longDay } from '../copy/billing';
+import { founderIntro } from '../billing/founders';
 import { bankStateFrom } from '../bank/state';
 import { mergeFetched } from '../bank/sync';
 import { COUNTRIES, countryFromPhone, parseCountryReply, syncTimeZone, timeZoneFor } from '../bank/countries';
@@ -195,7 +197,9 @@ export async function startBankOnboarding(
   track(deps, state, 'signed_up', { flow: 'bank' }, 'signed_up');
 
   await withCurrency(profile.currency, async () => {
-    await deps.send(i.userId, 'intro', lc.intro(profile.name));
+    // A founder is free for months, not 7 days: their first message says so (no date in the beta). Everyone else: the free-week line.
+    const founder = founderIntro(profile);
+    await deps.send(i.userId, 'intro', lc.intro(profile.name, founder ? { until: founder.endDay ? longDay(founder.endDay) : null } : undefined));
     if (country) await deps.send(i.userId, 'link', lc.linkAsk(country, linkUrl(deps, state.onboarding!.linkToken), true));
     else await deps.send(i.userId, 'link', lc.askCountry());
   });

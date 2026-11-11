@@ -30,10 +30,11 @@ What the prototype became (one line per phase; details in the phase reports):
 - **Phase 6, ready to run:** an encrypted SQLite store with backup and migration, analytics events and two metrics, structured logs, a health route, WhatsApp template texts (not submitted), a shorter first chat.
 - **Phase 7, the plan:** `PLAN.md` rewritten as the description of the code as it is.
 - **Phase 8, the owner's gaps (run 5):** the WhatsApp 24-hour window and templates (34 texts, none submitted); a public sign-up (`POST /api/signup`), an open allow-list (`*`) and a beta gate for founders; founders, `LAUNCH_DATE`, the ₦6,000 Nigerian price, cancel on delete and on refund, a Stripe timeout and one payment-provider interface; a smaller, masked context for the AI service; an important-only morning reminder; spend sentences read by meaning; small fixes (Node 22.5, the clock mode in `/api/health`, the panel's Pause); waitlist holding mode (one welcome, one holding reply, then silence).
+- **The owner's decisions of 11 Nov 2026:** in waitlist holding mode the public sign-up makes no accounts and "delete my data" is actioned; a founder with a live subscription has its collection paused for the founder period; the founders list refreshes itself from Stripe; a founder's first message no longer says "7 days free". Ten owner questions settled (`PLAN.md` 14.5), seven new ones (111 to 117).
 
 **Not verified:** nothing has ever talked to a real Twilio, LoopMessage, TrueLayer, Mono, Stripe or model account. The
 list of provider behaviours written from documents is `PLAN.md` section 14.2; Phase 8 adds three: Twilio's Content API
-as built, Stripe's subscription cancel (and NGN checkout), and LoopMessage's "init conversations". **Not done:** no template
+as built, Stripe's subscription cancel (and NGN checkout), and LoopMessage's "init conversations"; the decisions of 11 Nov add Stripe's pause of collection. **Not done:** no template
 has been submitted (a WhatsApp message outside the 24-hour window is recorded `no_template` and stays owed until its SID is set),
 and nothing posts to `POST /api/signup` yet (the marketing form is not in this folder). Both are in `PLAN.md` section 14.3.
 
@@ -94,8 +95,8 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - Stopped people's bank feeds still sync (data kept, nothing sent). STOP clears an owed re-link text, so after START a person whose bank needs re-linking is not told.
 - A "past due" update in the same second as a later paid invoice can send one wrong "didn't go through" note (access is kept). An `active` subscription whose cancel or delete event is lost keeps access (an event that cannot be placed never cuts a payer).
 - A person never seen by a tick while their country had no price (a sign-up, then an outage of 7 or more days starting within a minute) is not restarted when a price is set; they get the link on their next text. If a Nigerian price is removed and restored after a priced trial ended unpaid, the person gets a fresh end and a second first link.
-- A Stripe 404 on a cancel counts as already cancelled, and a cancel that fails (no payments set up, an error, a time-out) leaves the subscription live until the owner cancels it by hand from the one operator log line, which carries the Stripe subscription id (`PLAN.md` 9.6, 10.3; questions 81 and 84). A founder who has a live subscription is still charged through the founder months (question 82).
-- A founder who joins so late that their own free week ends after the founder end is told "free founder months end tomorrow" about their own free week (question 83). The first chat's intro still says "7 days free" to a founder (question 85).
+- A Stripe 404 on a cancel counts as already cancelled, and a cancel that fails (no payments set up, an error, a time-out) leaves the subscription live until the owner cancels it by hand from the one operator log line, which carries the Stripe subscription id (`PLAN.md` 9.6, 10.3; questions 81 and 84). A founder who has a live subscription is not charged during the founder period: collection on it is paused at Stripe, once, and a failed pause is retried every 6 hours with one operator line (`PLAN.md` 9.8; not verified against real Stripe, and nothing is said to the person: questions 111 and 112).
+- A founder who joins so late that their own free week ends after the founder end is told "free founder months end tomorrow" about their own free week (question 83). A founder's first message has its own line and never says "7 days free" (`PLAN.md` 5.2; its words are question 117).
 - A sub-second race can remain where the reviewer judged it unrealistic; every webhook, link, re-link, slot, return page and refund path checks that the record is still there before saving.
 
 **Messages, sending and sign-up** (Phase 8 tasks 8.1, 8.2, 8.5, 8.9)
@@ -107,7 +108,8 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - A template send that times out uses the day's template and the day's message, though it may not have gone (question 79).
 - With `*` in the allow-list, the "one sign-up line a day per number" and "500 lines a day" counters are in memory and reset on restart (`DOOR_LINE_PER_PHONE`, `DOOR_LINES_PER_DAY`).
 - A squatter's name stays on a never-texted number if the number's real owner never signs up themselves; a second, different sign-up clears it only on an account with nothing at stake (`CLEAR_DISPUTED_SIGN_UP`, question 87).
-- Waitlist holding mode: `npm run waitlist:welcome` needs the server stopped (one database lock); "delete my data" in that mode only opts the number out and deletes nothing, so a data-deletion request is not actioned; START gets no reply; the ledger key is an unsalted SHA-256 of the number; `POST /api/signup` still creates accounts (questions 101, 103, 105, 106, 107).
+- Waitlist holding mode: `npm run waitlist:welcome` needs the server stopped (one database lock); START gets no reply; the ledger key is an unsalted SHA-256 of the number (questions 101, 103, 107). Since 11 Nov 2026 the public sign-up makes no accounts in that mode and "delete my data" is actioned there; what is left: a number whose ledger entry is already only its opt-out gets no confirmation, a refused confirmation is not retried, and a delete outside holding mode leaves the ledger entry (questions 115 and 116).
+- The founders list is refreshed from Stripe every ten minutes, so a new buyer can wait about that long; an empty answer from Stripe never replaces a list that has buyers (question 113).
 
 **Fixed in Phase 8** (no longer limits; listed so nobody looks for them)
 - WhatsApp's 24-hour window: outside it only an approved template goes, one a day, and a refused send leaves the day free (`PLAN.md` 3.7, 4.1).
@@ -123,17 +125,15 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 
 ## Open decisions and what's next
 
-**Open decisions.** 98 questions for the owner are listed once, de-duplicated, in `PLAN.md` section 14.1 (numbers 1 to 107, with nine settled by the owner's answers of 11 Nov 2026 left unused; 39 of them are new in Phase 8). Each has a built default, so nothing is
-blocked on them. The ones that change what people see first: the daily-cap defaults (1), reply length (7), the Nigerian price
-₦6,000 and whether the Stripe account can charge it (69), the launch date and the founders' three months (70), the beta gate (71),
-the WhatsApp template choices (75 to 79, 97), whether to email waitlist buyers an invite (74), founders matched by phone only (86), and what is
-sent to a model (68).
+**Open decisions.** 98 questions for the owner are listed once, de-duplicated, in `PLAN.md` section 14.1 (numbers 1 to 117; the ones the owner has settled are left unused and listed in section 14.5, ten of them on 11 Nov 2026: 69, 70, 71, 72, 82, 85, 86, 105, 106 and 109; 111 to 117 are what building those decisions left open). Each has a built default, so nothing is
+blocked on them. The ones that change what people see first: the daily-cap defaults (1), reply length (7), the WhatsApp template choices (75 to 79, 97), whether to email waitlist buyers an invite (74), whether to tell a founder their subscription is paused (111),
+the words of the new lines (114, 115, 117), and what is sent to a model (68).
 
 **Before real users** (`PLAN.md` section 14.3 has the full list):
-1. Accounts and keys: a paid Twilio account and WhatsApp sender, a paid LoopMessage sender (with "init conversations" if the iMessage welcome is wanted), live TrueLayer and Mono, Stripe (a live key that may cancel subscriptions, the webhook with every event, the customer portal, NGN charging), and `STORE_KEY`, `BANK_TOKEN_KEY` and `ANALYTICS_KEY` generated and backed up.
+1. Accounts and keys: a paid Twilio account and WhatsApp sender, a paid LoopMessage sender (with "init conversations" if the iMessage welcome is wanted), live TrueLayer and Mono, Stripe (a live key that may cancel and update subscriptions and read Payment Links, Checkout Sessions and Charges, the webhook with every event, the customer portal, NGN charging), and `STORE_KEY`, `BANK_TOKEN_KEY` and `ANALYTICS_KEY` generated and backed up.
 2. Hosting with `CLOCK_MODE=real`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, Node 22.5 or newer, a persistent disk, one process.
 3. WhatsApp: submit the 34 templates in `docs/whatsapp-templates.md` (68 submissions, including `waitlist_welcome`, `stash_daily_morning_why` and the founder templates) and set each SID. Until then a WhatsApp message outside the 24-hour window is not sent (recorded `no_template`, kept owed).
-4. The marketing site's sign-up form posting to `POST /api/signup`, the allow-lists set to `*`, `SIGNUP_ALLOWED_ORIGINS`, `SIGNUP_PAGE_URL` and `WAITLIST_PAGE_URL`, the founders' buyers CSV on the host (`scripts/early-access-buyers.ts`), and `LAUNCH_DATE` set on the day.
+4. The marketing site's sign-up form posting to `POST /api/signup`, the allow-lists set to `*`, `SIGNUP_ALLOWED_ORIGINS`, `SIGNUP_PAGE_URL` and `WAITLIST_PAGE_URL`, and `LAUNCH_DATE` set on the day. The founders' buyers CSV needs no step: with `STRIPE_SECRET_KEY` the server writes it from Stripe at start and every ten minutes.
 5. A sandbox check of every provider behaviour in `PLAN.md` section 14.2 before real banks and real billing are switched on.
 6. Moving the live server on port 4400 (old code) to this code. Nothing in the build touches it.
 

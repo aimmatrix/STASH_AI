@@ -34,3 +34,7 @@ Rework 1 wave 3 (8.6 eight findings; 8.5 pay-landed held, promised parts not blo
 8.6 reviewer-proven fix: typecheck 0; vitest 0, 81 files, 4,550 passed, 1 skipped; e2e 0.
 Phase 8 final gates on 82e6c80b: typecheck 0; vitest 0, 81 files, 4,550 passed, 1 skipped; e2e 0. PHASE-8.md committed.
 Fable final review: PASS round 1. PHASE-8 final-review section, PLAN 14.1 questions 108-110, BUILD-SUMMARY updated. Run complete.
+
+## Owner-requested continuation after Run 5
+
+The original run is complete. See `RUN6-STATE.md` for the subsequent waitlist, founder billing, website and hosting work requested on 11 November.

@@ -32,6 +32,14 @@ export interface PaymentProvider {
   cancelSubscription(subscriptionId: string): Promise<void>;
   /** Which invoice a payment belongs to (the refund lookup); null when the provider has no such payment. */
   invoiceOfPayment(paymentIntentId: string): Promise<string | null>;
+  /**
+   * Stops charging a subscription without ending it (a founder's, for the founder period: billing/founderPause.ts). `resumesAt` is when
+   * charging starts again by itself; null = no end set yet. Resolves when the provider has no such subscription either. Optional: a
+   * provider without it cannot pause (the caller logs the operator line and tries again later).
+   */
+  pauseCollection?(subscriptionId: string, resumesAt: Date | null): Promise<void>;
+  /** Ends a pause set by pauseCollection, so the next payment is collected as normal. */
+  resumeCollection?(subscriptionId: string): Promise<void>;
 }
 
 /** The full provider behind deps.billing, or undefined when there is none (no key) or it is not a full one. */

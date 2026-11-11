@@ -67,7 +67,8 @@ import {
   stripeConfig, stripeWhy, verifyStripeSignature, type CheckoutSession, type Fetch,
 } from './stripe';
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
-import { createHolding, type WaitlistApp } from '../waitlist/holding';
+import { createHolding, waitlistMode, type WaitlistApp } from '../waitlist/holding';
+import { waitlistSignupNote } from '../copy/waitlist';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
@@ -79,6 +80,12 @@ export interface AppHandlers {
   reset(userId?: string): Promise<void>;
   setWhatsApp(userId: string, on: boolean): void;
   setIMessage(userId: string, on: boolean): void;
+  /**
+   * Waitlist holding mode only (WAITLIST_MODE=1): "delete my data" and the answer to its ask, from a number that has an account. Runs ONLY
+   * the brain's delete step (server/inbound.ts receiveHoldingDelete), never the rest of the brain and never a model. Absent: such a
+   * request only opts the number out and nothing is sent (waitlist/holding.ts).
+   */
+  holdingDelete?(i: { phone: string; text: string; channel: 'whatsapp' | 'imessage' }): Promise<'deleted' | 'kept'>;
 }
 
 export interface BuildServerOptions {
@@ -281,7 +288,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const providerFetch = o.providerFetch ?? fetch;
   // Waitlist holding mode (task 8.9, WAITLIST_MODE=1; admitInbound gives the door 'holding'). It never waits: the webhook answers 200 at
   // once, and the reply is claimed in the ledger before the provider is asked, so a provider retry or a second text cannot send it twice.
-  const holding = createHolding({ store, clock, env, fetchImpl: providerFetch, log });
+  const holding = createHolding({
+    store, clock, env, fetchImpl: providerFetch, log,
+    accountDelete: handlers.holdingDelete ? (i) => handlers.holdingDelete!(i) : undefined,
+  });
   const runHolding = (app: WaitlistApp, phone: string, text: string): void => {
     void holding.receive({ app, phone, text }).catch((err) => { log(`waitlist holding on ${app} failed (${errorName(err)})`); });
   };
@@ -474,6 +484,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (!signupByPhone.take(phone).ok) throw tooManyTries();
 
     const at = clock.now();
+    // WAITLIST HOLDING MODE (WAITLIST_MODE=1; owner decision of 11 Nov 2026, question 105): Stash is not open, so the form makes no
+    // account and sends nothing, for anyone (a founder, a number listed by hand, a number that already has an account: all the same).
+    // The answer keeps its shape, with one fixed note in `beta`. FAIL-SAFE: nothing is created, nothing is sent, nothing is looked up
+    // about the number or the email, so the answer and its timing say nothing about either.
+    if (waitlistMode(env)) {
+      log('public sign-up: waitlist holding mode (no account made)');
+      return { ok: true, textFirst: TEXT_FIRST_LINE, chat: startLink(env, b.app), beta: waitlistSignupNote(waitlistPageUrl(env)) };
+    }
     const list = appAllowList(env, b.app);
     // Who may be made an account: a number written in the app's list by hand (as today), or anyone through `*` (from launch; in the beta
     // only a founder, matched by this phone or this email). Nobody else: nothing is made. A known number is never changed beyond what

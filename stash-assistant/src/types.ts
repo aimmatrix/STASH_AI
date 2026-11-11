@@ -271,6 +271,23 @@ export interface SubscriptionRecord {
   pastDueNotified?: string[];
   /** The one "your subscription has ended" note, once sent: `${subscriptionId}:${how it ended}`. */
   endNoticeKey?: string;
+  /**
+   * A FOUNDER's subscription whose collection Stash asked the payment provider to pause for the founder period (billing/founderPause.ts;
+   * owner decision of 11 Nov 2026, question 82). Remembered here so it is asked once per subscription, not on every tick.
+   */
+  founderPause?: FounderPauseRecord;
+}
+
+/** What Stash last asked the payment provider about pausing a founder's subscription (billing/founderPause.ts). */
+export interface FounderPauseRecord {
+  /** When the provider accepted the pause. Absent: not paused by Stash (yet). */
+  pausedAt?: IsoTime;
+  /** The time collection resumes that the provider was given: the end of the founder's last free day. Null: none given (the beta, no launch date yet). */
+  resumesAt?: IsoTime | null;
+  /** When the provider accepted a resume (the person is no longer a founder, or the founder period ended with no resume time set). */
+  resumedAt?: IsoTime;
+  /** The last try that failed. The next try waits FOUNDER_PAUSE_RETRY_MS from it. Cleared by a try that works. */
+  failedAt?: IsoTime;
 }
 
 /**

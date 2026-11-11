@@ -26,12 +26,23 @@ export function alreadySetUp(): string {
 /**
  * The first text of the launch flow: two sentences (the onboarding rule, test/onboardingTrim.spec.ts). The first says what Stash is for
  * and carries what the older "settled in" text said (a Sunday recap, and that they can text any time), so that text is not a third message.
+ *
+ * A FOUNDER (a paid-waitlist buyer, billing/founders.ts) is free for months, not 7 days, so their second sentence is their own
+ * (owner decision, 11 Nov 2026): `founder.until` null = the beta, where no end date is named; otherwise their last free day, written
+ * out ("15 April 2027"). The caller decides who is a founder (billing/founders.ts founderIntro); everyone else gets the free-week line.
  */
-export function intro(name: string): string {
+export function intro(name: string, founder?: { until: string | null }): string {
   return [
     `Hey ${displayName(name) || 'there'} 👋 I'm Stash: I'll tell you what you can spend each week, send a recap every Sunday, and answer when you text me.`,
-    `You get ${TRIAL_DAYS} days free, no card needed.`,
+    founder ? introFounderLine(founder.until) : `You get ${TRIAL_DAYS} days free, no card needed.`,
   ].join('\n');
+}
+
+/** A founder's own second sentence of the intro: free until their last free day, or (the beta, no date yet) until three months after launch. */
+export function introFounderLine(until: string | null): string {
+  return until
+    ? `You have early access, so Stash is free until ${until}, no card needed.`
+    : 'You have early access, so Stash is free until three months after launch, no card needed.';
 }
 
 export function askCountry(): string {

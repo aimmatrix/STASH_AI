@@ -3,11 +3,14 @@
 //   npx tsx scripts/early-access-buyers.ts            # summary + data/early-access-buyers.csv
 //
 // Needs STRIPE_SECRET_KEY in .env (a restricted, read-only key is enough).
-// The CSV holds names, numbers and emails: it lands in data/, which is gitignored.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// The CSV holds names, numbers and emails: it lands in data/, which is gitignored (or in EARLY_ACCESS_BUYERS_FILE when that is set,
+// the same file the server reads founders from).
+//
+// The running server now does this by itself (src/server/foundersRefresh.ts: at start and about every ten minutes, when it has
+// STRIPE_SECRET_KEY). This script is still the way to do it by hand, and the only one that writes an EMPTY list over a list that has
+// buyers (the server keeps the last good list when Stripe answers with none).
 import { listBuyers, summarise, toCsv } from '../src/server/earlyAccessBuyers';
+import { buyersFile, writeBuyersFile } from '../src/server/foundersRefresh';
 
 const key = process.env.STRIPE_SECRET_KEY?.trim();
 if (!key) {
@@ -16,8 +19,7 @@ if (!key) {
 }
 
 const buyers = await listBuyers(key);
-const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'data', 'early-access-buyers.csv');
-mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, toCsv(buyers));
+const out = buyersFile(process.env);
+writeBuyersFile(out, toCsv(buyers)); // a temp file, then a rename: the server never reads half a list
 console.log(summarise(buyers));
 console.log(`Written to ${out}`);

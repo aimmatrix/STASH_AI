@@ -1,0 +1,82 @@
+# Hosting Stash Assistant on Railway
+
+One always-on container built from `Dockerfile`, with a Railway volume at `/app/data` (the database and a few plain files). `railway.json` holds the build and deploy settings. The Railway facts below were read from docs.railway.com and Railway staff answers on 11 Nov 2026. The image was built and run with Docker on a laptop only: nothing here has been run on Railway yet. Lines marked **(not verified)** are the ones to watch on the first deploy.
+
+Before deployment, run `docker build -t stash-assistant:readiness .` and `node scripts/check-hosting.mjs`. These checks use disposable synthetic data and call no providers.
+
+## 1. Create the service and the volume
+
+1. Railway: New project, Deploy from GitHub repo, pick this repo and branch.
+2. Service Settings: set **Root Directory** to `/stash-assistant`, and the **config file path** to `/stash-assistant/railway.json` (Railway does not look inside the root directory for it by itself).
+3. Add a **volume** (right-click the canvas, or Cmd+K, "Volume"), attach it to the service, mount path `/app/data`.
+4. Set the variables in section 2, then deploy.
+
+`railway.json` gives: the Dockerfile build, a health check on `/api/health` (Railway waits up to 5 minutes for it), one replica (a volume allows only one), restart on failure (10 tries), 30 seconds between "stop" and "kill" so the shutdown save finishes, and a rebuild only when `stash-assistant/` changes.
+
+## 2. Variables
+
+Names and meanings are in `.env.example`. Set them in the service's Variables tab, never in a file in git.
+
+- **Always:** `STORE_KEY`, `BANK_TOKEN_KEY`, `ANALYTICS_KEY`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, `RAILWAY_RUN_UID`.
+- **Sign-up and launch:** `SIGNUP_ALLOWED_ORIGINS`, `SIGNUP_PAGE_URL`, `WAITLIST_PAGE_URL`, `ALLOWED_WHATSAPP_NUMBERS`, `ALLOWED_IMESSAGE_NUMBERS`, `LAUNCH_DATE`, `WAITLIST_MODE`.
+- **Providers you use:** `TWILIO_*`, `WA_TEMPLATE_*`, `LOOPMESSAGE_*`, `TRUELAYER_*`, `MONO_SECRET_KEY`, `STRIPE_*`, and a model key if wanted.
+- **Do not set:** `SIMULATOR`, `ADMIN_SECRET`, `HOST`, `CLOCK_MODE`, `PORT`, `DATA_DB`, `GIT_SHA`. The image sets `HOST=0.0.0.0`, `CLOCK_MODE=real` and the commit; Railway provides `PORT`.
+
+Values that are the same for everyone:
+
+- `PUBLIC_BASE_URL=https://assistant.stashai.co.uk` (no trailing slash; Twilio signatures and every link use it).
+- `SIGNUP_ALLOWED_ORIGINS=https://stashai.co.uk` (the marketing site, where the sign-up page `/start` lives; add `https://www.stashai.co.uk` too if the site also answers there).
+- `RAILWAY_RUN_UID=0`. Railway mounts a volume owned by root, and the image runs as the non-root user `node`. With this set the container starts as root, hands `/app/data` to `node` and drops to `node` before the server starts. Without it the server stops with a line that says so.
+- `TRUST_PROXY=2` **(not verified)**. Railway's edge throws away any `X-Forwarded-For` a caller sends and writes its own: the caller first, then sometimes one Railway address. `2` finds the caller in both shapes. Railway says the number of entries is not fixed and recommends its `X-Real-IP` header, which this server does not read yet. Section 4 has a two-minute check.
+
+Keep a copy of `STORE_KEY` and `BANK_TOKEN_KEY` somewhere safe outside Railway. Without `STORE_KEY` the database and every backup of it cannot be read.
+
+## 3. Domain
+
+1. Service Settings, Networking, **Custom Domain**: `assistant.stashai.co.uk`. If asked for a port, pick the one in the start-up log line `Stash Assistant on http://localhost:<port>`.
+2. Railway shows a **CNAME** and a **TXT** record. The DNS for `stashai.co.uk` is at Squarespace: Domains, `stashai.co.uk`, DNS settings, Custom records **(menu names not verified)**. Add both. For the CNAME the host is `assistant` and the value is the `...up.railway.app` name Railway shows; copy the TXT host and value as Railway shows them (if Squarespace adds `.stashai.co.uk` to the host itself, leave that ending off). With only the CNAME the address answers 404. Change no other record: the website and the email use them.
+3. Wait for the green tick in Railway; the certificate is automatic, usually within the hour.
+4. Point the provider webhooks (Twilio, LoopMessage, Stripe) and the TrueLayer redirect at this address.
+
+## 4. Check it is healthy
+
+- `curl https://assistant.stashai.co.uk/api/health` shows `"status":"ok"`, `"clock":"real"` and the commit as `version`.
+- A missing Railway volume stops startup; the deploy log must have no `Stash did not start` line and says "Simulator and control panel: off".
+- `TRUST_PROXY`: run this once. It sends 11 empty sign-ups, which create nothing: `for i in $(seq 11); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://assistant.stashai.co.uk/api/signup -H 'content-type: application/json' -d '{}'; done`. It should print `400` ten times, then `429`. Then sign up on the page from a phone on mobile data (Wi-Fi off). If the phone is told "too many tries", every caller looks the same to the server: raise `TRUST_PROXY` by one and try again. (The limit clears after an hour, or at a redeploy.)
+- Railway calls the health check only while deploying, not afterwards. Put an uptime monitor on the health address.
+
+## 5. One-off commands
+
+`railway ssh` (Railway CLI, after `railway link`) opens a shell inside the running container. Run `cd /app` first.
+
+- **Backup, safe while the server runs:** `npm run backup -- /app/data/backups/2026-11-11.sqlite`, then copy it off with `scp <service domain>@ssh.railway.com:/app/data/backups/2026-11-11.sqlite .` (the name before the `@` is the service's Railway domain, or its Service Instance ID from Cmd+K).
+- **`npm run waitlist:welcome` and `npm run migrate:json` need the server stopped** (only one process may open the database), and the shell lives inside the server's container. So set the variable `RUN_BEFORE_START` to the command and let Railway redeploy: the container runs it first, then starts the server. Read the result in the deploy log, then **delete the variable**, or it runs again at every start.
+  - Dry run: `RUN_BEFORE_START=npm run waitlist:welcome`. Real send: `npm run waitlist:welcome -- --send`.
+  - `RUN_BEFORE_START=npm run migrate:json -- /app/data/state.json /app/data/stash.sqlite`. Usually not needed: a `state.json` copied into `/app/data` (with `scp`) is moved in by itself on the first start with an empty database.
+  - A failed or timed-out command stops startup: inspect its logs and correct it before restarting. The command is stopped after 4 minutes, within the health-check window. iMessage welcomes go 2 minutes apart, so large batches can exceed that window. For them, run the command in a dedicated maintenance session with the server stopped. Never increase the startup deadline beyond the host health-check window. Claimed welcomes are not sent twice.
+- Files made from the shell may belong to root **(not verified)**; the next start hands them back to `node`.
+
+## 6. Volume backups
+
+Service, **Backups** tab: turn on Daily (kept 6 days), Weekly (27 days) and Monthly (89 days). To restore: Backups tab, Restore, review the staged change, Deploy. Railway mounts a new volume made from the backup and keeps the old one, unmounted. Wiping a volume deletes its backups, so also keep a copy outside Railway now and then (section 5).
+
+## 7. Roll back
+
+Deployments tab, the last good deployment, the three dots, **Rollback**. That puts back the earlier image and the variables it ran with (check `RUN_BEFORE_START` did not come back with them). The volume is not rolled back: the data stays as it is now. Every deploy, redeploy and rollback has a short gap, because only one container may hold the volume at a time.
+
+## Not verified
+
+- The first deploy itself. Checked with Docker on a laptop only: health, the server running as `node`, a clean stop in under a second, the same database after a restart, a root-owned disk (refused as `node`, fine when started as root), and `RUN_BEFORE_START` with its time limit.
+- `TRUST_PROXY=2`, the Squarespace menu names, and which user `railway ssh` runs as (all above).
+- Whether `railway ssh` gives the shell the service's variables. `npm run backup` does not need them.
+- What Railway does when a new deployment misses its health check on a service with a volume (the old one is already stopped, so assume nothing is running until the next good deploy).
+- `version` shows the commit only for deploys started from GitHub; `railway up` from a laptop shows the package version.
+- The server prints no line when it shuts down. A clean stop shows as exit code 0, and `stash.sqlite-wal` is gone from `/app/data`.
+
+## Verified references
+
+- [Railway volumes and run UID](https://docs.railway.com/volumes)
+- [Railway proxy headers](https://docs.railway.com/networking/public-networking/specs-and-limits)
+- [Railway SSH and file transfer](https://docs.railway.com/cli/ssh)
+
+Client-IP behavior still needs verification on the deployed service; do not open sign-up broadly until independent clients have separate limits.

@@ -37,6 +37,7 @@ import * as copy2 from '../copy/linking';
 import { dueTomorrow, isLinking, relinkMessage } from '../brain/linking';
 import { promisedLater } from '../brain/promised';
 import { founderClock, settleTrialPrice, trialDue, trialPhase, updatesStopped } from '../brain/trial';
+import { founderPausePlan, settleFounderPause } from '../billing/founderPause';
 import { billingDue } from '../billing/notes';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
@@ -218,6 +219,13 @@ export async function tickUser(deps: Deps, userId: string, now: Date, opts: Tick
   const state = deps.store.get(userId);
   if (!state) return [];
   if (settleTrialPrice(state, now)) deps.store.put(state);
+  // A founder with a live subscription is not charged during the founder period (billing/founderPause.ts): asked of the payment provider
+  // once per subscription and remembered. Nothing is awaited unless a step is due, so every other tick is exactly as before. A person
+  // deleted while the provider was being asked is gone: nothing more runs for them (and nothing is saved back).
+  if (founderPausePlan(state, now)) {
+    await settleFounderPause(deps, state, now);
+    if (deps.store.get(userId) !== state) return [];
+  }
   const { day, runs } = planTick({ userId, now, tz: timeZoneFor(state.profile), fired: state.flags.slotsFired, graceMinutes: opts.graceMinutes });
   const firstSight = state.flags.slotsFired === undefined;
   // Days the service missed entirely: their bank data lands now, silently (before today's keys are recorded).

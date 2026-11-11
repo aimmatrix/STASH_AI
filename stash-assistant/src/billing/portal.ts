@@ -1,9 +1,10 @@
 // The Stripe PaymentProvider (billing/provider.ts): checkout, the customer portal for the CANCEL / BILLING texts, cancelling a
-// subscription now, and the refund lookup (tasks 5.2, 8.3). Built from the environment; nothing here reads a person's data.
+// subscription now, the refund lookup (tasks 5.2, 8.3), and pausing a founder's subscription for the founder period (founderPause.ts). Built from the environment; nothing here reads a person's data.
 // Every call has the STRIPE_TIMEOUT_MS limit (server/stripe.ts).
 import type { PaymentProvider } from './provider';
 import {
-  cancelSubscriptionNow, createPortalSession, createSubscriptionCheckout, invoiceOfPayment, retrieveSubscriptionCheckout, stripeConfig, type Fetch,
+  cancelSubscriptionNow, createPortalSession, createSubscriptionCheckout, invoiceOfPayment, pauseSubscriptionCollection, resumeSubscriptionCollection,
+  retrieveSubscriptionCheckout, stripeConfig, type Fetch,
 } from '../server/stripe';
 
 /**
@@ -30,5 +31,8 @@ export function createBilling(o: { env: Record<string, string | undefined>; base
     portalUrl: (customerId) => createPortalSession(cfg, { customerId, returnUrl }, f()),
     cancelSubscription: (subscriptionId) => cancelSubscriptionNow(cfg, subscriptionId, f()),
     invoiceOfPayment: (paymentIntentId) => invoiceOfPayment(cfg, paymentIntentId, f()),
+    pauseCollection: (subscriptionId, resumesAt) =>
+      pauseSubscriptionCollection(cfg, subscriptionId, resumesAt ? Math.floor(resumesAt.getTime() / 1000) : null, f()),
+    resumeCollection: (subscriptionId) => resumeSubscriptionCollection(cfg, subscriptionId, f()),
   };
 }

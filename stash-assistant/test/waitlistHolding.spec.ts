@@ -13,7 +13,7 @@ import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { createClock } from '../src/clock';
 import { setFounderList } from '../src/billing/founders';
 import { checkMessage } from '../src/copy/format';
-import { WAITLIST_HOLDING, WAITLIST_WELCOME } from '../src/copy/waitlist';
+import { WAITLIST_DELETED, WAITLIST_HOLDING, WAITLIST_WELCOME } from '../src/copy/waitlist';
 import { admitInbound, receiveInbound } from '../src/server/inbound';
 import { buildServer, type AppHandlers } from '../src/server/routes';
 import type { Buyer } from '../src/server/earlyAccessBuyers';
@@ -320,14 +320,20 @@ describe('the holding reply (WAITLIST_MODE=1)', () => {
     await t.app.close();
   });
 
-  it('STOP after the holding reply: nothing more, and "delete my data" is never answered either', async () => {
+  // Changed on 11 Nov 2026 (owner decision, question 106): "delete my data" used to get nothing and only opt the number out. It is now
+  // actioned: a number with no account gets ONE confirmation and is opted out (test/waitlistDelete.spec.ts has the rest). STOP is as before.
+  it('STOP after the holding reply: nothing more; "delete my data" gets its one confirmation, never a holding reply, and opts the number out', async () => {
     const t = await boot(HOLD);
     await twilio(t.app, STRANGER, 'hi', 'SM_d1');
     await settled();
     await twilio(t.app, STRANGER, 'stop', 'SM_d2');
     await twilio(t.app, OTHER, 'delete my data', 'SM_d3');
     await settled();
-    expect(t.calls).toHaveLength(1);
+    const sent = twilioBodies(t.calls);
+    expect(sent.map((p) => [p.get('To'), p.get('Body')])).toEqual([
+      [`whatsapp:${STRANGER}`, WAITLIST_HOLDING],
+      [`whatsapp:${OTHER}`, WAITLIST_DELETED],
+    ]);
     expect(waitlistOptedOut(t.store, STRANGER)).toBe(true);
     expect(waitlistOptedOut(t.store, OTHER)).toBe(true);
     await t.app.close();

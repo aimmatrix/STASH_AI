@@ -1,7 +1,8 @@
 // Founders, the beta and the launch date (task 8.3).
 //
-// A FOUNDER is someone who paid for early access on the waitlist (matched EXACTLY by phone or email against the early-access buyers file,
-// scripts/early-access-buyers.ts; refunded buyers are not in it), or someone who paid before subscriptions were tracked (`paidAt` set and
+// A FOUNDER is someone who paid for early access on the waitlist (matched EXACTLY by phone against the early-access buyers file, which the
+// running server refreshes from Stripe, server/foundersRefresh.ts, and scripts/early-access-buyers.ts writes by hand; refunded buyers are
+// not in it), or someone who paid before subscriptions were tracked (`paidAt` set and
 // no subscription record: OWNER ASSUMPTION, they are treated as founders too).
 //
 // LAUNCH_DATE (env, an ISO day such as 2027-01-15) starts the clock. OWNER ASSUMPTION B: "3 months" = three CALENDAR months from it.
@@ -16,7 +17,7 @@
 //  - a day the target month does not have (31 Jan + 3 months) moves LATER, to the first day of the next month, never earlier;
 //  - a buyers file that cannot be read keeps the last list that could (founders are never dropped by a read error);
 //  - matching is exact after normalisation (E.164 phone, lower-cased trimmed email): never a partial match, so a stranger is never
-//    taken for a founder. By phone only while FOUNDER_MATCH_BY_EMAIL is false (an email is never verified; owner question).
+//    taken for a founder. By phone only: FOUNDER_MATCH_BY_EMAIL is false (an email is never verified; the owner's decision of 11 Nov 2026).
 import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { IsoDay, Profile } from '../types';
@@ -28,10 +29,10 @@ export type FounderEnv = Record<string, string | undefined>;
 export type FounderProfile = Pick<Profile, 'paidAt' | 'subscription'> & Partial<Pick<Profile, 'phone' | 'email' | 'country' | 'currency' | 'tz'>>;
 
 /**
- * OWNER QUESTION (task 8.2 rework): may a founder be matched by EMAIL? Assumption F said "by phone or email", but Stash never verifies an
- * email: anyone who knows a founder's address could sign up their own phone with it and get founder access (and learn the address is on
- * the waitlist). A phone is proven the moment its owner texts Stash from it. SAFE DEFAULT: phone only, until emails are verified. This one
- * constant governs everything (admission at sign-up and inbound, isFounder, accessOf, the free-period end).
+ * May a founder be matched by EMAIL? No: OWNER DECISION of 11 Nov 2026, founders are matched by PHONE ONLY (phone works better and is
+ * safer). Assumption F had said "by phone or email", but Stash never verifies an email: anyone who knows a founder's address could sign
+ * up their own phone with it and get founder access (and learn the address is on the waitlist). A phone is proven the moment its owner
+ * texts Stash from it. This one constant governs everything (admission at sign-up and inbound, isFounder, accessOf, the free-period end).
  */
 export const FOUNDER_MATCH_BY_EMAIL = false;
 
@@ -39,7 +40,7 @@ export const FOUNDER_MATCH_BY_EMAIL = false;
 export const FOUNDER_FREE_MONTHS = 3;
 /** The zone the launch day is read in for `betaOpen` (the company's own; a person's free period uses their own zone). */
 export const LAUNCH_ZONE = 'Europe/London';
-/** Where scripts/early-access-buyers.ts writes the buyers (gitignored). EARLY_ACCESS_BUYERS_FILE overrides it. */
+/** Where the buyers CSV lives (gitignored): written by the server's own refresh and by scripts/early-access-buyers.ts. EARLY_ACCESS_BUYERS_FILE overrides it. */
 export const BUYERS_FILE_DEFAULT = fileURLToPath(new URL('../../data/early-access-buyers.csv', import.meta.url));
 /** How often the buyers file is looked at again (its modification time), so a refreshed list is picked up without a restart. */
 export const BUYERS_RECHECK_MS = 60_000;
@@ -196,6 +197,25 @@ export function founderFreeNow(profile: FounderProfile, now: Date, env: FounderE
   const end = founderEndDay(env);
   if (!end) return true;
   return toLocalIsoDay(now, timeZoneFor({ phone: profile.phone ?? '', country: profile.country, currency: profile.currency, tz: profile.tz })) < end;
+}
+
+/**
+ * What a founder's FIRST message may promise (brain/linking.ts, copy/linking.ts intro): undefined = say the normal free-week line (not a
+ * founder, or a founder whose own free week ends on or after the founder end, so "7 days free" is the true promise for them);
+ * `{ endDay: null }` = a founder in the beta (no end date exists yet, so none is named); `{ endDay }` = their last free day.
+ * FAIL-SAFE: a date is only named when it is the launch-date end and it is LATER than their own free week's last day, so the first
+ * message never promises less than they get and never names a day before their access really ends.
+ */
+export function founderIntro(
+  profile: FounderProfile & Partial<Pick<Profile, 'trialEndsAt'>>, env: FounderEnv = process.env, list?: FounderList,
+): { endDay: IsoDay | null } | undefined {
+  if (!isFounder(profile, list ?? founderList(env))) return undefined;
+  const end = founderEndDay(env);
+  if (!end) return { endDay: null };
+  const own = profile.trialEndsAt ? new Date(profile.trialEndsAt) : null;
+  if (!own || !Number.isFinite(own.getTime())) return { endDay: end };
+  const ownDay = toLocalIsoDay(own, timeZoneFor({ phone: profile.phone ?? '', country: profile.country, currency: profile.currency, tz: profile.tz }));
+  return end > ownDay ? { endDay: end } : undefined;
 }
 
 /**

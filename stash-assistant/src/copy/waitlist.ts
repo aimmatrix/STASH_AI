@@ -13,3 +13,23 @@ export const WAITLIST_WELCOME =
 /** The one reply anyone who texts Stash gets, once ever, buyer or not (waitlist/holding.ts). */
 export const WAITLIST_HOLDING =
   "Thanks for your message! Stash isn't live yet, so I can't chat just now, sorry. We'll let you know as soon as it's up and running.";
+
+/**
+ * The note on the public sign-up page's answer in holding mode (POST /api/signup with WAITLIST_MODE=1; owner decision, 11 Nov 2026). The
+ * SAME words for everyone, so the page never says whether a typed number or email has an account or is on the waitlist. It goes in the
+ * answer's `beta` field, the one the beta note uses, so the sign-up page shows it with no change. `waitlistUrl` is the server's own
+ * setting (WAITLIST_PAGE_URL), never anything about the person.
+ */
+export function waitlistSignupNote(waitlistUrl: string | null): string {
+  const base = "Stash isn't open yet. If you're on the waitlist, we'll message you as soon as it opens.";
+  return waitlistUrl ? `${base} Not on it yet? Join the waitlist: ${waitlistUrl}` : base;
+}
+
+/**
+ * The one confirmation a number with NO account gets when it texts "delete my data" in holding mode (waitlist/holding.ts): sent once, as
+ * free text (the number has just texted, so the window is open), and nothing is ever sent to it from here again. It says only what is
+ * true: the messaging record is gone and this number will not be texted. (A paid-waitlist payment stays with Stripe; the last sentence
+ * says where to ask about anything else.)
+ */
+export const WAITLIST_DELETED =
+  "I've cleared your messaging history and won't message you again. For payment or waitlist records, email support@stashai.co.uk.";

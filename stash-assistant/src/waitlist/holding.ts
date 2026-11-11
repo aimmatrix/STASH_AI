@@ -15,7 +15,16 @@
 //     re-run never sends twice.
 //   - A definite refusal (the provider answered 4xx: certainly not sent) gives the claim back. A timeout, a 5xx or no answer KEEPS the
 //     claim: the message may have reached the person, and a second one is worse than a lost one ('unsure', never retried).
-//   - A user's sentence: STOP (or "delete my data") gets nothing back and marks the number opted out; when unsure, nothing is sent.
+//   - A user's sentence: STOP gets nothing back and marks the number opted out; when unsure, nothing is sent.
+//   - "Delete my data" (owner decision, 11 Nov 2026) is ACTIONED in this mode, and a number that asked for it is opted out from that
+//     moment, so it never gets a holding reply or a welcome afterwards:
+//       a number with an account     the normal delete flow, and only that (server/inbound.ts receiveHoldingDelete -> brain/stop.ts): the
+//                                    ask, DELETE inside the confirm window, the bank link ended, the subscription cancelled, removeUser,
+//                                    the one confirmation. When the account is gone the ledger entry is cut down like the next line's.
+//       a number with no account     everything the ledger holds about it is removed except the minimum needed never to text it again
+//                                    (the hashed key and `optedOutAt`), and ONE short confirmation goes (WAITLIST_DELETED, free text: the
+//                                    number has just texted). The cut-down entry is saved BEFORE the provider is asked, and it is itself
+//                                    the claim: a second "delete my data" (or two at once) finds nothing left to delete and gets nothing.
 import { createHash } from 'node:crypto';
 import type { Clock, IsoTime, Store, UserState } from '../types';
 import { normalisePhone } from '../store/store';
@@ -23,7 +32,7 @@ import { isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
 import { maskPhone } from '../log';
 import { isQuietHours } from '../clock';
 import { timeZoneFor } from '../bank/countries';
-import { WAITLIST_HOLDING } from '../copy/waitlist';
+import { WAITLIST_DELETED, WAITLIST_HOLDING } from '../copy/waitlist';
 import { createPacer, loopConfig, sendIMessage } from '../transport/loopmessage';
 import { sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from '../transport/twilio';
 import { templateLanguage, WAITLIST_WELCOME_TEMPLATE } from '../transport/templates';
@@ -63,7 +72,10 @@ export interface WaitlistEntry {
   welcomedAt?: IsoTime;
   /** The last welcome result. 'failed', 'no_template' and 'cannot_initiate' leave welcomedAt unset, so a re-run tries again. */
   welcome?: 'claimed' | 'sent' | 'unsure' | 'failed' | 'no_template' | 'cannot_initiate';
-  /** When this number texted STOP (or asked to delete its data) in holding mode: nothing more is ever sent to it from here. */
+  /**
+   * When this number texted STOP (or asked to delete its data) in holding mode: nothing more is ever sent to it from here. After a
+   * "delete my data" this is the ONLY field left in the entry (the minimum needed never to text the number again).
+   */
   optedOutAt?: IsoTime;
 }
 
@@ -84,6 +96,21 @@ function writeEntry(store: Store, phone: string, patch: Partial<WaitlistEntry>):
   store.setMeta({ waitlist: all });
 }
 
+/**
+ * "Delete my data" for the ledger: the number's entry becomes `{ optedOutAt }` and nothing else (the time it first opted out, else now).
+ * Returns true when that removed something or opted the number out for the first time, false when the entry was already just that
+ * (nothing left to delete: the caller then sends nothing). Can throw (a failed save).
+ */
+function scrubEntry(store: Store, phone: string, now: Date): boolean {
+  const all = { ...ledger(store) };
+  const key = numberKey(phone);
+  const had = all[key];
+  if (had?.optedOutAt && Object.keys(had).length === 1) return false;
+  all[key] = { optedOutAt: had?.optedOutAt ?? now.toISOString() };
+  store.setMeta({ waitlist: all });
+  return true;
+}
+
 /** Has this number opted out: STOP in holding mode, or an account that has stopped? */
 export function waitlistOptedOut(store: Store, phone: string): boolean {
   return Boolean(waitlistEntry(store, phone)?.optedOutAt) || Boolean(store.findByPhone(phone)?.profile.stopped);
@@ -92,46 +119,85 @@ export function waitlistOptedOut(store: Store, phone: string): boolean {
 // ---- the holding reply -----------------------------------------------------------------------------------------------------------
 
 /**
- * What became of one inbound text: 'replied' (the line went), 'already' (a reply was claimed before: nothing), 'opted_out' (it was STOP or
- * "delete my data": nothing, number marked), 'silent' (an opted-out number: nothing), 'ignored' (not a whole number, the app not set up,
- * or the ledger could not be saved: nothing), 'refused' (the provider said no: the claim is given back), 'unsure' (no answer: kept).
+ * What became of one inbound text: 'replied' (the line went), 'already' (a reply was claimed before: nothing), 'opted_out' (it was STOP:
+ * nothing, number marked), 'silent' (an opted-out number: nothing), 'ignored' (not a whole number, the app not set up, or the ledger
+ * could not be saved: nothing), 'refused' (the provider said no: the claim is given back), 'unsure' (no answer: kept).
+ * "Delete my data": 'deleted' (no account: the ledger entry was cut down and the one confirmation went, or could not be sent; the entry
+ * stays cut down either way), 'account_deleted' (the account's delete flow removed the person), 'account_kept' (the account's delete flow
+ * ran and the person is still there: the ask went, or they said no, or the request lapsed).
  */
-export type HoldingOutcome = 'replied' | 'already' | 'opted_out' | 'silent' | 'ignored' | 'refused' | 'unsure';
+export type HoldingOutcome = 'replied' | 'already' | 'opted_out' | 'silent' | 'ignored' | 'refused' | 'unsure' | 'deleted' | 'account_deleted' | 'account_kept';
 
 export interface Holding {
   receive(i: { app: WaitlistApp; phone: string; text: string }): Promise<HoldingOutcome>;
 }
 
 /**
+ * The account delete flow (server/inbound.ts receiveHoldingDelete, wired by server/index.ts through AppHandlers.holdingDelete): runs ONLY
+ * the "delete my data" step of the brain for a number that has an account, and says whether the person was removed.
+ */
+export type AccountDelete = (i: { phone: string; text: string; channel: WaitlistApp }) => Promise<'deleted' | 'kept'>;
+
+/**
  * The holding path. It sends straight to the provider (as server/routes.ts sendDoorLine does) because there is no account and none is
  * made, so the per-account sender has nothing to send for. Its gates are kept here instead: STOP and an opted-out number get nothing, and
  * the line is a reply to the text that just arrived, so the WhatsApp window is open and the iMessage number has just texted Stash.
  */
-export function createHolding(o: { store: Store; clock: Clock; env: Env; fetchImpl?: typeof fetch; log?: (line: string) => void }): Holding {
+export function createHolding(o: {
+  store: Store; clock: Clock; env: Env; fetchImpl?: typeof fetch; log?: (line: string) => void;
+  /**
+   * The delete flow for a number that has an account. Absent (a server built without it, older tests): such a number's "delete my data"
+   * only opts it out and sends nothing, as before the owner's decision (FAIL-SAFE: never confirm a deletion that did not happen).
+   */
+  accountDelete?: AccountDelete;
+}): Holding {
   const { store, clock, env, log } = o;
   const fetchImpl = o.fetchImpl ?? fetch;
   const say = (app: WaitlistApp, phone: string, what: string) => log?.(`waitlist holding on ${app} from ${maskPhone(phone)}: ${what}`);
+  const optOut = (phone: string): void => {
+    if (!waitlistEntry(store, phone)?.optedOutAt) writeEntry(store, phone, { optedOutAt: clock.now().toISOString() });
+  };
 
   /** Everything up to the claim is synchronous: no await may come before the claim is saved. */
-  const decide = (i: { app: WaitlistApp; phone: string; text: string }): HoldingOutcome | 'go' => {
+  const decide = (i: { app: WaitlistApp; phone: string; text: string }): HoldingOutcome | 'go' | 'confirm_delete' | 'account_delete' => {
     const phone = normalisePhone(i.phone);
     if (!E164.test(phone)) return 'ignored';
     const account: UserState | undefined = store.findByPhone(phone);
-    // A user's sentence. FAIL-SAFE: STOP or "delete my data" is never answered here, and the number is never texted from here again.
-    if (isStopText(i.text) || isDeleteAskText(i.text)) {
-      if (!waitlistEntry(store, phone)?.optedOutAt) writeEntry(store, phone, { optedOutAt: clock.now().toISOString() });
-      if (account && isStopText(i.text) && !account.profile.stopped) {
+    // A user's sentence. FAIL-SAFE: STOP is never answered here, and the number is never texted from here again.
+    if (isStopText(i.text)) {
+      optOut(phone);
+      if (account) {
         // An account made before holding mode: stopped as brain/stop.ts would, without the confirmation (STOP gets nothing in this mode).
-        account.profile.stopped = true;
-        account.profile.stoppedAt = clock.now().toISOString();
-        account.profile.paused = true;
-        account.flags.pausedNoticeSent = true;
-        store.put(account);
+        // STOP also ends a "delete my data" still waiting for its DELETE, as it does in the brain: nothing is deleted after a STOP.
+        const awaited = account.flags.deleteAskedAt !== undefined;
+        account.flags.deleteAskedAt = undefined;
+        if (!account.profile.stopped) {
+          account.profile.stopped = true;
+          account.profile.stoppedAt = clock.now().toISOString();
+          account.profile.paused = true;
+          account.flags.pausedNoticeSent = true;
+          store.put(account);
+        } else if (awaited) {
+          store.put(account);
+        }
       }
       return 'opted_out';
     }
+    // "Delete my data" (see the top of this file). A number that asks is opted out from here on, whatever happens next (FAIL-SAFE: never
+    // a holding reply or a welcome to a number that asked for deletion). The opt-out is saved before anything is awaited.
+    if (account) {
+      // The ask itself, or any text while its DELETE answer is awaited (a stopped account included: it is the person's own request).
+      if (isDeleteAskText(i.text) || account.flags.deleteAskedAt) {
+        try { optOut(phone); } catch { /* a ledger that cannot be saved never stops a person's own delete request */ }
+        return o.accountDelete ? 'account_delete' : isDeleteAskText(i.text) ? 'opted_out' : 'silent';
+      }
+    } else if (isDeleteAskText(i.text)) {
+      // No account: clear the messaging ledger NOW (also the claim for one confirmation). Payment/waitlist records are separate.
+      if (!scrubEntry(store, phone, clock.now())) return 'silent'; // already just the opt-out: nothing left to delete, nothing sent
+      return (i.app === 'whatsapp' ? twilioConfig(env) : loopConfig(env)) ? 'confirm_delete' : 'deleted';
+    }
     if (waitlistOptedOut(store, phone)) return 'silent';
-    if (account && isOptOutInput(account, i.text)) return 'silent'; // e.g. a "delete my data" still waiting for its DELETE
+    if (account && isOptOutInput(account, i.text)) return 'silent';
     if (waitlistEntry(store, phone)?.holdingRepliedAt) return 'already';
     if (i.app === 'whatsapp' ? !twilioConfig(env) : !loopConfig(env)) return 'ignored';
     writeEntry(store, phone, { holdingRepliedAt: clock.now().toISOString(), holding: 'claimed' }); // THE CLAIM
@@ -140,23 +206,46 @@ export function createHolding(o: { store: Store; clock: Clock; env: Env; fetchIm
 
   return {
     receive(i) {
-      let d: HoldingOutcome | 'go';
+      let d: ReturnType<typeof decide>;
       try {
         d = decide(i);
       } catch {
         say(i.app, i.phone, 'not sent, the ledger could not be saved');
         return Promise.resolve('ignored'); // FAIL-SAFE: no claim saved, nothing sent
       }
+      const phone = normalisePhone(i.phone);
+      if (d === 'account_delete') {
+        // The brain's delete step only (never the rest of the brain, never a model). Its replies are its own; nothing else goes.
+        return (async (): Promise<HoldingOutcome> => {
+          const r = await o.accountDelete!({ phone, text: i.text, channel: i.app });
+          if (r !== 'deleted') { say(i.app, phone, 'delete flow, the account is still there'); return 'account_kept'; }
+          // The account is gone: the ledger keeps only what is needed never to text the number again.
+          try { scrubEntry(store, phone, clock.now()); } catch { /* the opt-out saved before the flow ran still stands */ }
+          say(i.app, phone, 'delete flow, the account was removed');
+          return 'account_deleted';
+        })();
+      }
+      if (d === 'confirm_delete') {
+        // The one confirmation. Its claim (the cut-down entry) is already saved; whatever the provider answers, it is never sent again.
+        return (async (): Promise<HoldingOutcome> => {
+          const r = i.app === 'whatsapp'
+            ? await sendWhatsApp(twilioConfig(env)!, phone, WAITLIST_DELETED, fetchImpl)
+            : await sendIMessage(loopConfig(env)!, phone, WAITLIST_DELETED, fetchImpl);
+          say(i.app, phone, `deleted, confirmation ${r.ok ? 'sent' : `not sent (${r.code ?? 'error'})`}`);
+          return 'deleted';
+        })();
+      }
       if (d !== 'go') {
-        if (d !== 'ignored') say(i.app, i.phone, d === 'already' ? 'nothing, already answered once' : `nothing (${d.replace('_', ' ')})`);
+        if (d !== 'ignored') say(i.app, i.phone, d === 'already' ? 'nothing, already answered once' : d === 'deleted' ? 'deleted, no confirmation (the app is not set up)' : `nothing (${d.replace('_', ' ')})`);
         return Promise.resolve(d);
       }
-      const phone = normalisePhone(i.phone);
       return (async (): Promise<HoldingOutcome> => {
         let r: SendResult;
         if (i.app === 'whatsapp') r = await sendWhatsApp(twilioConfig(env)!, phone, WAITLIST_HOLDING, fetchImpl);
         else r = await sendIMessage(loopConfig(env)!, phone, WAITLIST_HOLDING, fetchImpl);
         try {
+          // "Delete my data" arrived while the provider was being asked: the entry was cut down, and nothing is written back into it.
+          if (!waitlistEntry(store, phone)?.holdingRepliedAt) { say(i.app, phone, r.ok ? 'sent' : `not sent (${r.code ?? 'error'})`); return r.ok ? 'replied' : 'unsure'; }
           if (r.ok) { writeEntry(store, phone, { holding: 'sent' }); say(i.app, phone, 'sent'); return 'replied'; }
           if (r.refused) {
             // Certainly not sent: the claim is given back, so their next text may get the line.

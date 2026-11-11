@@ -1,0 +1,31 @@
+# Kept out of the image and the build context. The Dockerfile copies only what the server needs
+# (package files, tsconfig.json, scripts/, src/, web/).
+
+# Secrets and saved data: never in an image.
+.env
+.env.*
+**/.env
+**/.env.*
+data/
+out/
+
+# Installed inside the image by npm ci.
+node_modules/
+**/node_modules/
+
+# Not needed to run.
+test/
+reports/
+docs/
+*.md
+vitest.config.ts
+Dockerfile
+.dockerignore
+railway.json
+
+# Git and editor files.
+.git
+.gitignore
+.gitattributes
+.DS_Store
+**/.DS_Store
