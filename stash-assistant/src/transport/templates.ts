@@ -22,6 +22,7 @@ import { billAmount, day as dayText, displayName, dueWhen, money } from '../copy
 import { ceilToPound, floorToPound, threshold } from '../money';
 import { normalisePhone } from '../store/store';
 import { reminderWhy } from '../copy/messages';
+import { WAITLIST_WELCOME } from '../copy/waitlist';
 import type { ReminderReason } from '../scheduler/proactive';
 
 // ---------------------------------------------------------------------------
@@ -323,6 +324,24 @@ export function templateSid(env: Env, name: string, lang: TemplateLang): string 
   const v = env[templateEnvName(name as TemplateName, lang)]?.trim();
   return v && SID.test(v) ? v : null;
 }
+
+/**
+ * Task 8.9: the one welcome to paid-waitlist buyers before the beta opens (scripts/waitlist-welcome.ts). Stash texts first, so on WhatsApp
+ * it can only go as this approved template: UTILITY, no variables, an en_GB and an en copy, the body WAITLIST_WELCOME word for word.
+ * It is not in TEMPLATES because no OutboundKind sends it: it goes to buyers who have no account, never through the sender.
+ * Env: WA_TEMPLATE_WAITLIST_WELCOME_EN_GB / _EN. FAIL-SAFE: no SID (or a value that is not one) means it is not sent (no_template).
+ */
+export const WAITLIST_WELCOME_TEMPLATE = {
+  name: 'waitlist_welcome',
+  body: WAITLIST_WELCOME,
+  vars: [] as readonly string[],
+  category: OTHER_CATEGORY,
+  envName: (lang: TemplateLang): string => `WA_TEMPLATE_WAITLIST_WELCOME_${lang.toUpperCase()}`,
+  sid: (env: Env, lang: TemplateLang): string | null => {
+    const v = env[`WA_TEMPLATE_WAITLIST_WELCOME_${lang.toUpperCase()}`]?.trim();
+    return v && SID.test(v) ? v : null;
+  },
+} as const;
 
 /**
  * Is this template call one Stash may send as `kind`? The name must be one the table allows for the kind, and the variables must be

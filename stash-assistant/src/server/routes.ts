@@ -67,6 +67,7 @@ import {
   stripeConfig, stripeWhy, verifyStripeSignature, type CheckoutSession, type Fetch,
 } from './stripe';
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
+import { createHolding, type WaitlistApp } from '../waitlist/holding';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
@@ -276,6 +277,12 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const doorLineByPhone = createRateLimiter({ ...DOOR_LINE_PER_PHONE, now });
   const doorLinesAll = createRateLimiter({ ...DOOR_LINES_PER_DAY, now });
   const providerFetch = o.providerFetch ?? fetch;
+  // Waitlist holding mode (task 8.9, WAITLIST_MODE=1; admitInbound gives the door 'holding'). It never waits: the webhook answers 200 at
+  // once, and the reply is claimed in the ledger before the provider is asked, so a provider retry or a second text cannot send it twice.
+  const holding = createHolding({ store, clock, env, fetchImpl: providerFetch, log });
+  const runHolding = (app: WaitlistApp, phone: string, text: string): void => {
+    void holding.receive({ app, phone, text }).catch((err) => { log(`waitlist holding on ${app} failed (${errorName(err)})`); });
+  };
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
   // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=<hops> makes the rate limits use the address the
   // last trusted proxy saw (server/proxy.ts). Never the left-most X-Forwarded-For: the caller writes that one. Off by default.
@@ -665,7 +672,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
 
   // ---- Twilio webhook -------------------------------------------------------
   // Order matters, and every step before the work refuses by changing nothing:
-  //   signature -> allow-list -> replay (MessageSid) -> per-sender rate limit -> the brain.
+  //   signature -> allow-list -> replay (MessageSid) -> per-sender rate limit -> the brain (WAITLIST_MODE=1: the holding path instead).
   // The signed URL comes from PUBLIC_BASE_URL. Only the simulator (SIMULATOR=1) may fall back to the request's own
   // Host / X-Forwarded-Proto headers; a live server with no PUBLIC_BASE_URL refuses every Twilio webhook.
   app.post(WEBHOOK_PATH, async (req, reply) => {
@@ -692,6 +699,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (sid && !replay.firstTime('twilio', sid)) return xml(reply);
     // Too many texts from one number in a minute: dropped, no reply (a "slow down" text could itself be a loop or land in quiet hours).
     if (!inboundBySender.take(from).ok) { log('inbound rate limit: dropped a whatsapp text'); return xml(reply); }
+    if (door === 'holding') { runHolding('whatsapp', from, body); return xml(reply); } // task 8.9: never the brain
 
     // Replies go out through the REST API (so they land in the outbox), not TwiML.
     // Wait for the brain, but never past the cap: Twilio times out at 15 seconds.
@@ -729,6 +737,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (door === 'ignore') return { ok: true };
     if (ev.messageId && !replay.firstTime('loopmessage', `msg:${ev.messageId}`)) return { ok: true }; // same text, new webhook id
     if (!inboundBySender.take(ev.phone).ok) { log('inbound rate limit: dropped an imessage text'); return { ok: true }; }
+    if (door === 'holding') { runHolding('imessage', ev.phone, ev.text); return { ok: true }; } // task 8.9: never the brain
 
     const work = Promise.resolve()
       .then(() => door === 'brain' ? handlers.inbound({ phone: ev.phone, text: ev.text, channel: 'imessage' }) : sendDoorLine(door, 'imessage', ev.phone, ev.text))

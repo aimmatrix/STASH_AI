@@ -332,6 +332,21 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 - **Env:** `WA_TEMPLATE_BANK_RELINKED_EN_GB`, `WA_TEMPLATE_BANK_RELINKED_EN`
 - **Sent by:** `bank/sync.ts completeRelink` (kind `reply`), `bankRelinkedTemplate()`.
 
+### Waitlist (task 8.9)
+
+Not in the table above: no `OutboundKind` sends it. `scripts/waitlist-welcome.ts` sends it once to each paid-waitlist buyer before the
+beta opens (Stash texts first, so on WhatsApp it can only be a template). In the code it is `WAITLIST_WELCOME_TEMPLATE` in
+`src/transport/templates.ts`, and its body is `WAITLIST_WELCOME` in `src/copy/waitlist.ts`; `test/waitlistHolding.spec.ts` checks this
+section against both. **Submit it before running `npm run waitlist:welcome -- --send`**: with no SID nothing goes (`no_template`).
+
+#### waitlist_welcome
+- **Category:** UTILITY. A notice about the service the person paid to join (their place on the waitlist), with no offer in it. **[check]** Meta may move a welcome to MARKETING; if it does, the footer below is what PECR needs.
+- **Body:** `Hi, it's Stash 👋 Thank you for joining the Stash Assistant waitlist. You're in. We'll keep you posted as we build and message you here as soon as the beta is ready for you. When it's live, Stash tells you what you can safely spend this week and each day, answers quick questions like 'can I afford this?' or 'spent £12 on lunch', warns you when a day goes over, and sends a short recap every Sunday. Nothing to do for now. Speak soon!`
+- **Variables:** none.
+- **Footer:** `Text STOP to stop these messages`
+- **Env:** `WA_TEMPLATE_WAITLIST_WELCOME_EN_GB`, `WA_TEMPLATE_WAITLIST_WELCOME_EN`
+- **Sent by:** `scripts/waitlist-welcome.ts` (`src/waitlist/holding.ts runWelcome`), once ever per number, claimed before Twilio is asked.
+
 ## 5. How the code uses them (task 8.1)
 
 1. **The window.** `windowOpen(flags.lastInboundAt, now)`: open only when their last WhatsApp message is less than 24 hours old. No time,

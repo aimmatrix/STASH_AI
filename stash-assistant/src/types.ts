@@ -611,6 +611,8 @@ export interface StoreMeta {
   clockIso?: IsoTime;
   /** Webhook / provider message ids already handled ("twilio:SM..."), with the wall-clock ms they were first seen (server/replayGuard.ts). */
   seenWebhookIds?: Record<string, number>;
+  /** Waitlist holding mode (task 8.9, waitlist/holding.ts): one entry per number, keyed by a hash of the E.164 number (never the number). */
+  waitlist?: Record<string, import('./waitlist/holding').WaitlistEntry>;
 }
 
 export type StoreEvent =

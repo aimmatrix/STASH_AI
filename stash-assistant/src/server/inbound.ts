@@ -9,6 +9,7 @@ import { imessageAllowList } from '../transport/loopmessage';
 import { allowList } from '../transport/twilio';
 import { allowListAdmits, type AllowList } from '../transport/trust';
 import type { Deps, InboundMessage, Store } from '../types';
+import { waitlistMode } from '../waitlist/holding';
 
 /**
  * Someone's first text ("Hi Stash") releases the sign-up messages held for them since sign-up (the welcome and first
@@ -64,9 +65,10 @@ async function handleOne(
  *  - 'brain'          read it as today;
  *  - 'signup_line'    no account: at most one short line a day with the sign-up address, nothing else (no account is made);
  *  - 'waitlist_line'  the beta is on and this is not a founder: at most one short line a day with the waitlist address, nothing else;
- *  - 'ignore'         nothing at all (an empty 200), as an unlisted number is today.
+ *  - 'ignore'         nothing at all (an empty 200), as an unlisted number is today;
+ *  - 'holding'        WAITLIST_MODE=1 (task 8.9): the holding path only (waitlist/holding.ts), for every number, never the brain.
  */
-export type InboundDoor = 'brain' | 'signup_line' | 'waitlist_line' | 'ignore';
+export type InboundDoor = 'brain' | 'signup_line' | 'waitlist_line' | 'ignore' | 'holding';
 
 const E164 = /^\+\d{8,15}$/;
 
@@ -100,6 +102,9 @@ export function openDoorLetsIn(env: FounderEnv, now: Date, who: FounderProfile):
  */
 export function admitInbound(o: { env: FounderEnv; store: Store; now: Date; app: 'whatsapp' | 'imessage'; phone: string; text?: string }): InboundDoor {
   if (!E164.test(o.phone)) return 'ignore';
+  // Task 8.9: in waitlist holding mode every whole number gets the same treatment, buyer or not, listed or not (the reply never shows
+  // whether a number is on the waitlist). FAIL-SAFE: nothing reaches the brain; holding.ts sends at most one line per number, ever.
+  if (waitlistMode(o.env)) return 'holding';
   const list = appAllowList(o.env, o.app);
   if (listedByHand(list, o.phone)) return 'brain';
   if (!list.all) return 'ignore';
