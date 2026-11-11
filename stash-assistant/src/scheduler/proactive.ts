@@ -102,6 +102,8 @@ export interface Part {
   templateDone?: () => void;
   /** The full text after its template already went (and was counted as sent): it is not counted a second time. */
   followsTemplate?: true;
+  /** Called with the message once it has been handed to the sender, if this part was in it (to check it really went). */
+  afterSend?: (m: import('../types').OutboundMessage) => void;
 }
 
 export interface Composed {

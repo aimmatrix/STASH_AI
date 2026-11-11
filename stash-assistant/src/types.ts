@@ -535,6 +535,8 @@ export interface UserFlags {
   overAlertDay?: IsoDay;          // day an over_alert was sent (once per day)
   overWeekAlertWeek?: IsoDay;     // weekStart for which the over-the-week alert was sent
   heldOverAlert?: boolean;        // over_alert raised in quiet hours, merged into the 08:00 message
+  /** The held over-alert's own figures, kept from its first try until it is told (task 8.1: one that cannot go is not dropped). */
+  heldOverInfo?: { day: IsoDay; spent: Pence; allowance: Pence; overWeek: boolean; weekStart: IsoDay };
   lastProactiveDay?: IsoDay;      // day a proactive message (not over_alert) was sent (a send refused or not attempted does not set it)
   lastTemplateDay?: IsoDay;       // local day a WhatsApp template went outside the 24-hour window (at most one a day: transport/templates.ts)
   lastQueuedQuestionDay?: IsoDay; // day a queued question piggybacked

@@ -21,4 +21,5 @@ Parked: none.
 Wave-1 file split: `.env.example` and `src/types.ts` belong to 8.1; 8.3 lists its env lines and adds them after 8.1 lands.
 
 Wave 1 wip gates: typecheck 0; vitest 0, 77 files, 4,111 passed, 1 skipped; e2e 0 (out/ unchanged). package files unchanged.
+Rework 1 (8.1 held over-alert; 8.3 late founder end): gates typecheck 0; vitest 0, 77 files, 4,122 passed, 1 skipped; e2e 0.
 8.1 and 8.3 share one wip commit (8.1's scheduler uses 8.3's founder clock; neither typechecks alone).

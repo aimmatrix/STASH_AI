@@ -104,6 +104,10 @@ export const TEMPLATES = T({
     body: "You've gone {{1}} past this week's {{2}}. No stress, it happens. Next week starts fresh on Monday.",
     vars: ['past the week', "this week's amount"],
   },
+  stash_over_on_day: {
+    body: 'Heads up: on {{1}} you spent {{2}}, {{3}} over your {{4}} for that day. No stress, your amounts already take it into account.',
+    vars: ['the day it happened', 'spent that day', 'over', "that day's amount"],
+  },
   stash_over_yesterday: {
     body: "Morning {{1}} ☀️ Yesterday you spent {{2}}, {{3}} over your {{4}}. No stress, today's amount already takes it into account.",
     vars: ['their name as stored', 'spent yesterday', 'over', "yesterday's amount"],
@@ -254,8 +258,14 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   welcome: only('held until their first text, which opens the window'),
   question: only('a queued question waits for their next text; never a template'),
   answer_ack: only('a reply to their answer'),
-  daily_reminder: { outside: 'template', templates: ['stash_daily_morning', 'stash_over_week'], fill: 'dailyMorningTemplate (DayState)' },
-  over_alert: { outside: 'template', templates: ['stash_over_today', 'stash_over_week', 'stash_over_yesterday'], fill: 'overAlertTemplate, overYesterdayTemplate (DayState)' },
+  daily_reminder: {
+    outside: 'template', templates: ['stash_daily_morning', 'stash_over_week', 'stash_over_today', 'stash_over_yesterday', 'stash_over_on_day'],
+    fill: 'dailyMorningTemplate (DayState); with an over-alert held, the alert\'s own template (heldOverTemplate) instead',
+  },
+  over_alert: {
+    outside: 'template', templates: ['stash_over_today', 'stash_over_week', 'stash_over_yesterday', 'stash_over_on_day'],
+    fill: 'overAlertTemplate, overYesterdayTemplate, overOnDayTemplate (DayState, the held alert\'s figures)',
+  },
   eod_rebalance: { outside: 'template', templates: ['stash_evening_new_daily', 'stash_evening_week_left', 'stash_evening_week_over'], fill: 'eveningTemplate (DayState, tomorrowDaily)' },
   weekly_review: { outside: 'template', templates: ['stash_weekly_recap', 'stash_weekly_recap_late'], fill: 'weeklyRecapTemplate (WeekReview)' },
   goal_confirm: only('answers their own goal text'),
@@ -372,6 +382,12 @@ export function overAlertTemplate(d: DayState): TemplateCall | null {
 export function overYesterdayTemplate(name: string, spent: Pence, allowance: Pence): TemplateCall | null {
   if (spent <= allowance) return null;
   return call('stash_over_yesterday', [displayName(name), money(spent), money(spent - allowance), money(allowance)]);
+}
+
+/** A held over-alert told two or more days after it happened (it could not go before): the day is named. */
+export function overOnDayTemplate(day: IsoDay, spent: Pence, allowance: Pence): TemplateCall | null {
+  if (spent <= allowance) return null;
+  return call('stash_over_on_day', [dayText(day), money(spent), money(spent - allowance), money(allowance)]);
 }
 
 /** 20:30: the rebalance. Same branches as copy eodRebalance. */

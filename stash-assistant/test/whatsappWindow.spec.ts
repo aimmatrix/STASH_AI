@@ -811,3 +811,104 @@ describe('13. bank/sync.ts: "You\'re linked again" outside the window', () => {
   });
 });
 
+
+// =====================================================================================================================
+// Rework round 1: a held over-alert (raised in quiet hours) is never dropped when the morning send cannot go.
+describe('14. the held over-alert stays held until it really goes, and goes once', () => {
+  const lateSpend = async (w: Awaited<ReturnType<typeof world>>, day: string, amount: number) => {
+    await w.goTo(londonAt(day, '23:00'));
+    await afterNewTxns(w.deps, w.id, [{ id: `late_${day}`, date: day, amount: -amount, description: 'ZARA UK', type: 'card', category: 'Shopping' }], { source: 'bank' });
+    expect(w.state().flags.heldOverAlert).toBe(true); // quiet hours: held for the morning
+  };
+  const varsOf = (c: { params: URLSearchParams }) => Object.values(JSON.parse(c.params.get('ContentVariables')!) as Record<string, string>);
+
+  it('P1: no SIDs on Thursday morning: it stays held (not told); once the SIDs are set it goes on Friday, naming Wednesday, once', async () => {
+    const w = await world({ env: {} });
+    await lateSpend(w, WED, 6000);
+    await w.goTo(londonAt('2026-11-12', '08:05'));
+    expect(w.state().outbox.at(-1)).toMatchObject({ kind: 'over_alert', delivery: { status: 'no_template' } });
+    expect(w.state().flags.heldOverAlert).toBe(true);
+    expect(w.state().flags.overAlertDay).toBeUndefined();
+    Object.assign(w.env, sids());
+    await w.goTo(londonAt('2026-11-13', '08:05'));
+    const told = w.templates('stash_over_on_day');
+    expect(told).toHaveLength(1);
+    expect(varsOf(told[0]).slice(0, 2)).toEqual(['Wed 11 Nov', '£60']);
+    expect(w.state().flags.heldOverAlert).toBe(false);
+    expect(w.state().flags.overAlertDay).toBe(WED);
+    await w.goTo(londonAt('2026-11-15', '09:00'));
+    expect(w.templates('stash_over_on_day')).toHaveLength(1);
+    expect(w.templates('stash_over_yesterday')).toHaveLength(0);
+  });
+
+  it('P6: Saturday night, all SIDs: Sunday\'s template is the review\'s, so the alert waits; it goes on Monday naming Saturday, once', async () => {
+    const w = await world();
+    await lateSpend(w, '2026-11-14', 15000);
+    await w.goTo(londonAt(SUN, '08:05'));
+    expect(w.state().flags.heldOverAlert).toBe(true);
+    expect(w.state().flags.overAlertDay).toBeUndefined();
+    await w.goTo(londonAt(SUN, '18:05'));
+    expect(w.on(SUN).map((c) => c.params.get('ContentSid'))).toEqual([sidOf('stash_weekly_recap', 'en_GB')]);
+    await w.goTo(londonAt('2026-11-16', '08:05'));
+    const told = w.templates('stash_over_on_day');
+    expect(told).toHaveLength(1);
+    expect(varsOf(told[0]).slice(0, 2)).toEqual(['Sat 14 Nov', '£150']);
+    expect(w.state().flags.heldOverAlert).toBe(false);
+    await w.goTo(londonAt('2026-11-18', '21:00'));
+    expect(w.templates('stash_over_on_day')).toHaveLength(1);
+  });
+
+  it('P2: daily texts on, all SIDs: the 08:30 template is the alert (stash_over_yesterday with its figures), not the plain morning one', async () => {
+    const w = await world();
+    await w.text('daily on');
+    await lateSpend(w, WED, 6000);
+    await w.goTo(londonAt('2026-11-12', '08:35'));
+    const thu = w.on('2026-11-12');
+    expect(thu.map((c) => c.params.get('ContentSid'))).toEqual([sidOf('stash_over_yesterday', 'en_GB')]);
+    expect(varsOf(thu[0]).slice(0, 2)).toEqual(['Sam', '£60']);
+    expect(w.state().flags.heldOverAlert).toBe(false);
+    expect(w.state().flags.overAlertDay).toBe(WED);
+    await w.goTo(londonAt('2026-11-13', '08:35'));
+    expect(w.templates('stash_over_yesterday')).toHaveLength(1);
+    expect(w.templates('stash_over_on_day')).toHaveLength(0);
+  });
+
+  it('P2b: daily texts on, the alert\'s template has no SID: the reminder does not go and the alert is NOT cleared; it goes the next morning', async () => {
+    const w = await world({ env: sids(TEMPLATE_NAMES.filter((n) => n !== 'stash_over_yesterday')) });
+    await w.text('daily on');
+    await lateSpend(w, WED, 6000);
+    await w.goTo(londonAt('2026-11-12', '08:35'));
+    expect(w.on('2026-11-12')).toHaveLength(0);
+    expect(w.state().flags.heldOverAlert).toBe(true);
+    expect(w.state().flags.overAlertDay).toBeUndefined();
+    await w.goTo(londonAt('2026-11-13', '08:35'));
+    expect(w.templates('stash_over_on_day')).toHaveLength(1);
+    expect(w.state().flags.heldOverAlert).toBe(false);
+  });
+
+  it('inside the window the reminder carries yesterday\'s line as before, and clears the hold', async () => {
+    const w = await world({ env: {} });
+    await w.text('daily on');
+    await lateSpend(w, WED, 6000);
+    await w.text('thanks'); // Wed 23:00: the window is open on Thursday morning
+    await w.goTo(londonAt('2026-11-12', '08:35'));
+    const morning = w.on('2026-11-12').map((c) => c.params.get('Body') ?? '');
+    expect(morning).toHaveLength(1);
+    expect(morning[0]).toContain('Yesterday you spent £60');
+    expect(w.state().flags.heldOverAlert).toBe(false);
+  });
+
+  it('a held alert that cannot go for HELD_OVER_DAYS mornings is dropped, never told late', async () => {
+    const w = await world({ env: {} });
+    await lateSpend(w, WED, 6000);
+    await w.goTo(londonAt('2026-11-13', '08:05')); // Thu and Fri mornings: no SID
+    expect(w.state().flags.heldOverAlert).toBe(true);
+    await w.goTo(londonAt('2026-11-14', '08:05')); // Sat: three days on, too old to tell
+    expect(w.state().flags.heldOverAlert).toBe(false);
+    expect(w.state().flags.heldOverInfo).toBeUndefined();
+    Object.assign(w.env, sids());
+    await w.goTo(londonAt('2026-11-16', '09:00'));
+    expect(w.templates('stash_over_on_day')).toHaveLength(0);
+    expect(w.templates('stash_over_yesterday')).toHaveLength(0);
+  });
+});

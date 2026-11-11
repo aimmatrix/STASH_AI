@@ -54,8 +54,8 @@ waits until the person next texts.
 | `welcome` | none | Only inside the 24-hour window (held until the person's first text, which opens it) |
 | `question` | none | Only inside the 24-hour window. A queued question waits for the next time they text; it is never sent as a template |
 | `answer_ack` | none | Only inside the 24-hour window (a reply to their answer) |
-| `daily_reminder` | `stash_daily_morning`, `stash_over_week` | Template (they asked for it with "daily on"); it never takes the day's template from a promised message due later that day |
-| `over_alert` | `stash_over_today`, `stash_over_week`, `stash_over_yesterday` | Template (after a bank feed, `brain/events.ts`, or the 08:00 held alert). Not when a promised message is due later that day: then it is held for 08:00. One that cannot go is not marked told and is held for 08:00 |
+| `daily_reminder` | `stash_daily_morning`, `stash_over_week`, `stash_over_today`, `stash_over_yesterday`, `stash_over_on_day` | Template (they asked for it with "daily on"); with an over-alert held, the alert's own template instead (the alert is cleared only when it really went); it never takes the day's template from a promised message due later that day |
+| `over_alert` | `stash_over_today`, `stash_over_week`, `stash_over_yesterday`, `stash_over_on_day` | Template (after a bank feed, `brain/events.ts`, or the 08:00 held alert). Not when a promised message is due later that day: then it is held. One that cannot go is not marked told: it stays held, with its own figures, and is tried each morning for two days (`HELD_OVER_DAYS`); after a day it names the day (`stash_over_on_day`) |
 | `eod_rebalance` | `stash_evening_new_daily`, `stash_evening_week_left`, `stash_evening_week_over` | Template |
 | `weekly_review` | `stash_weekly_recap`, `stash_weekly_recap_late` | Template with the headline and next week; the full review (category, bills, goals, leftover offer) waits and goes inside the window after their reply |
 | `goal_confirm` | none | Only inside the 24-hour window (answers their own goal text) |
@@ -119,6 +119,13 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 - **Variables:** 1 past the week, e.g. `£12`; 2 this week's amount, e.g. `£230`
 - **Env:** `WA_TEMPLATE_OVER_WEEK_EN_GB`, `WA_TEMPLATE_OVER_WEEK_EN`
 - **Sent by:** `overAlertTemplate` / `dailyMorningTemplate` when the week is over.
+
+#### stash_over_on_day
+- **Category:** UTILITY. A held over-alert that could not go the next morning (the window was closed with no template, or the day's template had gone): told up to two days after, naming the day.
+- **Body:** `Heads up: on {{1}} you spent {{2}}, {{3}} over your {{4}} for that day. No stress, your amounts already take it into account.`
+- **Variables:** 1 the day it happened, e.g. `Wed 11 Nov`; 2 spent that day, e.g. `£60`; 3 over, e.g. `£28`; 4 that day's amount, e.g. `£32`
+- **Env:** `WA_TEMPLATE_OVER_ON_DAY_EN_GB`, `WA_TEMPLATE_OVER_ON_DAY_EN`
+- **Sent by:** `scheduler.ts tellHeldOver` / the 08:30 reminder, `overOnDayTemplate(day, spent, allowance)` from the alert's kept figures (`flags.heldOverInfo`). Inside the window the same words go as free text.
 
 #### stash_over_yesterday
 - **Category:** UTILITY. The over-alert held back overnight (quiet hours 21:30 to 08:00).

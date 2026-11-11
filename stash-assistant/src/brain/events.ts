@@ -85,6 +85,7 @@ export async function afterNewTxns(
           flags.overAlertDay = today;
           if (after.day.overWeek) flags.overWeekAlertWeek = after.plan.weekStart;
           flags.heldOverAlert = false;
+          delete flags.heldOverInfo; // a held alert's kept figures go with it
           overSent = true;
         }
       }

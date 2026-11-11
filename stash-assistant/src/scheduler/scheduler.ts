@@ -266,7 +266,7 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
   // The bank feed keeps landing while paused (the world goes on); nothing is sent.
   if (hhmm === FEED) await bankFeed(c, opts);
   else if (state.profile.paused) {
-    if (hhmm === HELD) state.flags.heldOverAlert = false;
+    if (hhmm === HELD) { state.flags.heldOverAlert = false; delete state.flags.heldOverInfo; }
   } else if (hhmm === HELD) {
     await heldOver(c);
     // Anything still owed from yesterday goes now (an event text, a subscription reminder, a review that could not go),
@@ -337,6 +337,7 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
   const message = await claimDayAndSend(c, exempt, () => send(c, composed.kind, text));
+  for (const p of composed.carried) p.afterSend?.(message);
   // The weekly review, whether it led the message or rode on one (the pay link's, say). Once per review: the day is the key, and a review
   // is kept for the next allowed time only until it is sent (flags.reviewSentWeek / heldReview), so it cannot be sent twice.
   if (composed.carried.some((p) => p.kind === 'review' && !p.followsTemplate) && !wasRefused(message)) track(c.deps, state, 'review_sent', {}, `review_sent:${c.day}`);
@@ -399,6 +400,7 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
   for (const p of others) p.unsent?.();
   if (others.length > 0) deps.log?.(`whatsapp ${maskUserId(c.userId)}: template ${template.name} carries its lead only; ${others.length} other part(s) wait or stay owed`);
   const message = await claimDayAndSend(c, exempt, () => send(c, kind, text, { template }));
+  lead.afterSend?.(message);
   if (lead.kind === 'review' && !wasRefused(message)) track(deps, state, 'review_sent', {}, `review_sent:${c.day}`);
   return true;
 }
@@ -783,31 +785,85 @@ function yesterdayOver(snap: Snapshot, priorPlan: UserState['plan'], today: IsoD
   return y.overToday ? { spent: y.spentToday, allowance: y.allowanceToday, overWeek: y.overWeek, weekStart: priorPlan.weekStart } : undefined;
 }
 
-/** 08:00: an over-alert held in quiet hours goes out now (when reminders are on, the 08:30 message carries it). */
+/** A held over-alert is told for this many days after the day it happened, then dropped (logged): a stale alert only confuses. */
+const HELD_OVER_DAYS = 2;
+
+type HeldOver = NonNullable<UserState['flags']['heldOverInfo']>;
+
+/**
+ * The over-alert that is held (raised in quiet hours, or one that could not go: task 8.1), with its own figures. They are worked out
+ * once, at the first try, and kept until it is told, so a later try still says the right day and amounts. Undefined when nothing is held,
+ * or it is more than HELD_OVER_DAYS old (then it is dropped, with a log line).
+ */
+function heldOverNow(c: Ctx, snap: Snapshot, priorPlan: UserState['plan']): HeldOver | undefined {
+  const flags = c.state.flags;
+  if (!flags.heldOverAlert) { delete flags.heldOverInfo; return undefined; }
+  let info = flags.heldOverInfo;
+  if (!info) {
+    const y = yesterdayOver(snap, priorPlan, c.day);
+    if (y) info = { day: addDays(c.day, -1), spent: y.spent, allowance: y.allowance, overWeek: y.overWeek, weekStart: y.weekStart };
+    // It happened after midnight: today's own figures tell it.
+    else if (snap.day.overToday) info = { day: c.day, spent: snap.day.spentToday, allowance: snap.day.allowanceToday, overWeek: snap.day.overWeek, weekStart: snap.plan.weekStart };
+  }
+  if (!info || c.day > addDays(info.day, HELD_OVER_DAYS)) {
+    if (info) c.deps.log?.(`${maskUserId(c.userId)}: held over-alert for ${info.day} dropped, too old to tell`);
+    flags.heldOverAlert = false;
+    delete flags.heldOverInfo;
+    return undefined;
+  }
+  flags.heldOverInfo = info;
+  return info;
+}
+
+/** The held alert has been told: the hold ends and the day it was about counts as alerted. Only after a send that went. */
+function heldOverTold(c: Ctx, info: HeldOver): void {
+  const flags = c.state.flags;
+  flags.heldOverAlert = false;
+  delete flags.heldOverInfo;
+  if (flags.overAlertDay === undefined || flags.overAlertDay < info.day) flags.overAlertDay = info.day;
+  if (info.overWeek) flags.overWeekAlertWeek = info.weekStart;
+}
+
+/** The held alert as a template: today's form, yesterday's, or the dated one for an older day. */
+function heldOverTemplate(c: Ctx, info: HeldOver, snap: Snapshot) {
+  if (info.day === c.day) return tpl.overAlertTemplate(snap.day);
+  if (info.day === addDays(c.day, -1)) return tpl.overYesterdayTemplate(c.state.profile.name, info.spent, info.allowance);
+  return tpl.overOnDayTemplate(info.day, info.spent, info.allowance);
+}
+
+/**
+ * Tells the held alert on its own (08:00, or 08:30 when the reminder could not carry it). FAIL-SAFE: it stays held, with its figures,
+ * until a send really goes (task 8.1): outside the window with a promised message due later today it does not take the day's template
+ * and is not even tried; a send that did not go (no_window, no_template, template_cap, refused) keeps it held. A timeout counts as told.
+ */
+async function tellHeldOver(c: Ctx, info: HeldOver, snap: Snapshot): Promise<void> {
+  const { state } = c;
+  const template = heldOverTemplate(c, info, snap);
+  if (c.deps.send.route?.(c.userId).via === 'template' && promisedLater(state, c.at, snap)) {
+    c.deps.log?.(`${maskUserId(c.userId)}: held over-alert kept: a promised message gets today's template`);
+    return;
+  }
+  const text = info.day === c.day
+    ? copy.overAlert({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) })
+    : info.day === addDays(c.day, -1)
+      ? copy.dailyReminder({ name: state.profile.name, day: snap.day, billsSoon: [], today: c.day, heldOver: { spent: info.spent, allowance: info.allowance } })
+      // Older: the dated template's own words (templates.ts), the same inside the window as outside it.
+      : template ? tpl.renderTemplate(template) : null;
+  if (!text) return;
+  const m = await send(c, 'over_alert', text, withTemplate(template));
+  if (tpl.deliveryNotSent(m)) c.deps.log?.(`${maskUserId(c.userId)}: held over-alert not sent (${m.delivery?.status}): kept for the next morning`);
+  else heldOverTold(c, info);
+}
+
+/** 08:00: an over-alert held in quiet hours (or one that could not go) goes out now (when reminders are on, the 08:30 message carries it). */
 async function heldOver(c: Ctx): Promise<void> {
   const { state } = c;
-  const flags = state.flags;
-  if (!flags.heldOverAlert) return;
+  if (!state.flags.heldOverAlert) return;
   if (state.profile.dailyReminders) return;
   const priorPlan = state.plan;
   const snap = refresh(state, c.at);
-  const held = yesterdayOver(snap, priorPlan, c.day);
-  flags.heldOverAlert = false;
-  // Outside the WhatsApp window the alert may take the day's one template only when no promised message is still due today.
-  const mayTemplate = c.deps.send.route?.(c.userId).via === 'template' ? !promisedLater(state, c.at, snap) : true;
-  const alertTemplate = (t: ReturnType<typeof tpl.overAlertTemplate>) => withTemplate(mayTemplate ? t : null);
-  if (held) {
-    await send(c, 'over_alert', copy.dailyReminder({
-      name: state.profile.name, day: snap.day, billsSoon: [], today: c.day, heldOver: { spent: held.spent, allowance: held.allowance },
-    }), alertTemplate(tpl.overYesterdayTemplate(state.profile.name, held.spent, held.allowance)));
-    flags.overAlertDay = addDays(c.day, -1);
-    if (held.overWeek) flags.overWeekAlertWeek = held.weekStart;
-  } else if (snap.day.overToday) {
-    // It happened after midnight: today's own figures tell it.
-    await send(c, 'over_alert', copy.overAlert({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) }), alertTemplate(tpl.overAlertTemplate(snap.day)));
-    flags.overAlertDay = c.day;
-    if (snap.day.overWeek) flags.overWeekAlertWeek = snap.plan.weekStart;
-  }
+  const info = heldOverNow(c, snap, priorPlan);
+  if (info) await tellHeldOver(c, info, snap);
 }
 
 /** 08:30: the opt-in daily reminder, with bills due today or tomorrow and any held over-alert. */
@@ -817,26 +873,33 @@ async function dailyReminder(c: Ctx): Promise<void> {
   if (!state.profile.dailyReminders || flags.reminderSentDay === c.day) return;
   const priorPlan = state.plan;
   const snap = refresh(state, c.at);
-  const held = flags.heldOverAlert ? yesterdayOver(snap, priorPlan, c.day) : undefined;
+  const held = heldOverNow(c, snap, priorPlan);
+  // The free text carries a held alert from yesterday (its line) or from today (todayLine says it); an older one it cannot.
+  const yesterday = held !== undefined && held.day === addDays(c.day, -1);
+  const textCarries = held !== undefined && (yesterday || held.day === c.day);
 
   const billsSoon = snap.analysis.obligations
     .filter((o) => o.counted)
     .flatMap((o) => occurrencesBetween(o, c.day, addDays(c.day, 1)).map((due) => ({ label: o.label, amount: o.amount, due })));
   const base = copy.dailyReminder({
     name: state.profile.name, day: snap.day, billsSoon, today: c.day,
-    ...(held ? { heldOver: { spent: held.spent, allowance: held.allowance } } : {}),
+    ...(held && yesterday ? { heldOver: { spent: held.spent, allowance: held.allowance } } : {}),
   });
-  // The opt-in reminder is not counted by the daily cap, and it carries a promised event text still owed today.
-  const reminder: Part = { kind: 'reminder', lead: base, template: tpl.dailyMorningTemplate(state.profile.name, snap.day) };
+  // The opt-in reminder is not counted by the daily cap, and it carries a promised event text still owed today. Outside the WhatsApp
+  // window, with an alert held, its template is the alert's own (the alert matters more than the morning figure); otherwise the morning one.
+  let told = false;
+  const reminder: Part = {
+    kind: 'reminder', lead: base,
+    template: held ? heldOverTemplate(c, held, snap) : tpl.dailyMorningTemplate(state.profile.name, snap.day),
+    afterSend: (m) => { told = !tpl.deliveryNotSent(m) && (m.delivery?.template !== undefined || textCarries); },
+  };
   await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub', 'relink'])]);
   flags.reminderSentDay = c.day;
-  if (flags.heldOverAlert) {
-    flags.heldOverAlert = false;
-    if (held) {
-      flags.overAlertDay = addDays(c.day, -1);
-      if (held.overWeek) flags.overWeekAlertWeek = held.weekStart;
-    }
-  }
+  if (!held) return;
+  if (told) heldOverTold(c, held);
+  // Not carried (an older alert in a free-text reminder, or the reminder did not go): told on its own, or kept for the next morning.
+  else if (!textCarries) await tellHeldOver(c, held, snap);
+  else c.deps.log?.(`${maskUserId(c.userId)}: held over-alert not carried: kept for the next morning`);
 }
 
 // ---------------------------------------------------------------------------

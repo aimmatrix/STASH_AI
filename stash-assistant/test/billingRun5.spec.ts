@@ -643,3 +643,87 @@ describe('7. outside the WhatsApp window, every billing send carries its templat
     expect(seen[0].template!.vars).toContain('£4.99 a month');
   });
 });
+
+// ---------------------------------------------------------------------------
+// 8. Rework 1: a founder whose end had already passed when Stash first sees them (or when LAUNCH_DATE is first set)
+// ---------------------------------------------------------------------------
+
+describe('8. a late founder gets the notice and the pay link before updates stop', () => {
+  const london = (d: string, hhmm: string) => localAt(d, hhmm, 'Europe/London').toISOString();
+  const days = (from: string, to: string) => {
+    const out: string[] = [];
+    for (let d = from; d <= to; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) out.push(d);
+    return out;
+  };
+  /** Ticks through the days at the usual slot times; returns the first day updates were stopped (12:00), and the outbox. */
+  async function through(w: Awaited<ReturnType<typeof person>>, from: string, to: string) {
+    let stoppedOn: string | null = null;
+    for (const d of days(from, to)) {
+      for (const hhmm of ['08:00', '13:00', '18:00', '20:30', '21:40']) {
+        const at = new Date(Date.parse(london(d, hhmm)) + 30_000).toISOString();
+        if (at > START) await w.tick(at);
+      }
+      if (!stoppedOn && updatesStopped(w.state().profile, new Date(london(d, '12:00')))) stoppedOn = d;
+    }
+    return stoppedOn;
+  }
+  const firstLinkDay = (w: Awaited<ReturnType<typeof person>>) => w.all().find((m) => m.text.includes('/pay/'))?.at.slice(0, 10) ?? null;
+  const asPaidAtOnly = (w: Awaited<ReturnType<typeof person>>) => { const s = w.state(); delete s.profile.trialEndsAt; s.profile.paidAt = '2026-07-01T10:00:00Z'; w.store.put(s); };
+
+  it('probe 1: a buyer who signs up 9 Nov with LAUNCH_DATE 2026-06-01 (last free day 1 Sep) is not ended: their own free week runs, the link goes, then the stop', async () => {
+    process.env.LAUNCH_DATE = '2026-06-01';
+    setFounderList(founderListFrom([{ phone: UK_PHONE }]));
+    const fresh = await person({});
+    expect(trialPhase(fresh.state().profile, new Date(START))).toBe('trial');
+    expect(updatesStopped(fresh.state().profile, new Date(START))).toBe(false);
+    const w = await person({ real: true });
+    const stoppedOn = await through(w, '2026-11-09', '2026-11-19');
+    expect(firstLinkDay(w)).toBe('2026-11-16'); // their own last free day
+    expect(w.all().some((m) => m.text.includes('end tomorrow') && m.at.startsWith('2026-11-15'))).toBe(true);
+    expect(stoppedOn).toBe('2026-11-18');
+    const r = await w.text('hello');
+    expect(r[0].text).toContain('/pay/');
+  });
+
+  it('probe 2: paidAt only with LAUNCH_DATE 2026-08-07 (last free day 7 Nov, already past): the end moves to tomorrow; notice today, link tomorrow, then the stop', async () => {
+    process.env.LAUNCH_DATE = '2026-08-07';
+    const fresh = await person({});
+    asPaidAtOnly(fresh);
+    expect(trialPhase(fresh.state().profile, new Date(START))).toBe('trial'); // never 'ended' before the end is set and the link has gone
+    const w = await person({ real: true });
+    asPaidAtOnly(w);
+    const stoppedOn = await through(w, '2026-11-09', '2026-11-14');
+    expect(w.all().filter((m) => m.text.includes('founder months end tomorrow')).map((m) => m.at.slice(0, 10))).toEqual(['2026-11-09']);
+    expect(firstLinkDay(w)).toBe('2026-11-10');
+    expect(stoppedOn).toBe('2026-11-12');
+  });
+
+  // The buyer's own free week (ending 16 Nov) is later than "tomorrow", so it is their end; the paidAt-only person has none, so tomorrow is.
+  it.each([
+    ['a buyer', false, { notice: '2026-11-15', link: '2026-11-16', stop: '2026-11-18' }],
+    ['a paidAt-only person', true, { notice: '2026-11-13', link: '2026-11-14', stop: '2026-11-16' }],
+  ] as const)('LAUNCH_DATE first set long after their end: %s gets the notice and the link before updates stop', async (_n, paidAtOnly, want) => {
+    setFounderList(founderListFrom(paidAtOnly ? [] : [{ phone: UK_PHONE }]));
+    const w = await person({ real: true });
+    if (paidAtOnly) asPaidAtOnly(w);
+    expect(await through(w, '2026-11-09', '2026-11-12')).toBeNull(); // the beta: free, nothing sent
+    expect(payLinks(w.all())).toBe(0);
+    process.env.LAUNCH_DATE = '2026-07-01'; // last free day 1 Oct: long past
+    expect(updatesStopped(w.state().profile, new Date(london('2026-11-13', '07:00')))).toBe(false);
+    const stoppedOn = await through(w, '2026-11-13', '2026-11-19');
+    expect(w.all().filter((m) => m.text.includes('founder months end tomorrow')).map((m) => m.at.slice(0, 10))).toEqual([want.notice]);
+    expect(firstLinkDay(w)).toBe(want.link);
+    expect(stoppedOn).toBe(want.stop);
+  });
+
+  it('set at 22:00 (quiet hours): the end moves to the day after tomorrow, so the notice still goes the next evening, before the link', async () => {
+    process.env.LAUNCH_DATE = '2026-08-07';
+    const w = await person({ real: true, trialEnds: '2026-11-01T12:00:00.000Z' });
+    asPaidAtOnly(w);
+    await w.tick(london('2026-11-09', '22:00'));
+    expect(w.state().profile.trialEndsAt).toBe(localAt('2026-11-11', '12:00', 'Europe/London').toISOString());
+    const stoppedOn = await through(w, '2026-11-10', '2026-11-14');
+    expect(firstLinkDay(w)).toBe('2026-11-11');
+    expect(stoppedOn).toBe('2026-11-13');
+  });
+});

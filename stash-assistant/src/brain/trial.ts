@@ -31,14 +31,31 @@ import { daysSince, track } from '../analytics';
 
 export type TrialPhase = 'none' | 'trial' | 'last_day' | 'grace' | 'ended' | 'paid';
 
-/**
- * The founder clock: undefined = not on it (not a founder, or a founder who has subscribed: billing notes apply to them); null = a
- * founder in the beta (no end yet); otherwise the end as a trial-end instant (12:00 local on their last free day).
- */
-export function founderClock(profile: Profile): string | null | undefined {
+/** The founder end from the launch date alone (12:00 local on the last free day); undefined / null as founderClock. */
+function founderRawEnd(profile: Profile): string | null | undefined {
   const sub = profile.subscription;
   if (sub && sub.status !== 'incomplete') return undefined;
   return founderTrialEnd(profile);
+}
+
+/**
+ * Has this founder's end been set on their record yet (settleTrialPrice)? Their trialEndsAt is then at or after the launch-date end:
+ * either that end, a later one it was moved to (it had passed before Stash saw them), or their own free week ending later still.
+ */
+function founderArmed(profile: Profile, raw: string): boolean {
+  const own = profile.trialEndsAt ? Date.parse(profile.trialEndsAt) : NaN;
+  return Number.isFinite(own) && own >= Date.parse(raw);
+}
+
+/**
+ * The founder clock: undefined = not on it (not a founder, or a founder who has subscribed: billing notes apply to them); null = a
+ * founder in the beta (no end yet); otherwise their end as a trial-end instant: their trialEndsAt once it is set (the LATER of the
+ * launch-date end, their own free week's end, and tomorrow when both had passed), else the launch-date end.
+ */
+export function founderClock(profile: Profile): string | null | undefined {
+  const raw = founderRawEnd(profile);
+  if (!raw) return raw;
+  return founderArmed(profile, raw) ? profile.trialEndsAt! : raw;
 }
 
 export function trialPhase(profile: Profile, now: Date): TrialPhase {
@@ -48,6 +65,9 @@ export function trialPhase(profile: Profile, now: Date): TrialPhase {
   const fc = founderClock(profile);
   if (a.access && !(a.state === 'founder' && fc)) return 'paid';
   if (a.state === 'ended') return priceForUser(profile) ? 'ended' : 'none'; // no price in their country: nothing to restart with, updates carry on
+  // A founder whose end is not on their record yet has had no notice or link: FAIL-SAFE, still in their free period (never 'ended'
+  // before a payable link). settleTrialPrice sets the end at the start of every scheduler pass.
+  if (typeof fc === 'string' && !founderArmed(profile, fc)) return 'trial';
   const trialEnd = fc ?? profile.trialEndsAt;
   if (!trialEnd) return 'none';
   // No price in their country: nothing to pay, so there is no trial end (updates carry on, no pay link).
@@ -77,11 +97,16 @@ const LATE_MINUTES = 21 * 60 + 30;
 export function settleTrialPrice(state: UserState, now: Date): boolean {
   const { profile, flags } = state;
   // A founder's end (task 8.3): once the launch date gives one, it becomes their trial end and the end-of-free steps are due afresh
-  // (whatever an earlier free week marked as sent). Idempotent: nothing changes while the end is the same. In the beta: nothing.
-  const fc = founderClock(profile);
-  if (fc !== undefined) {
-    if (fc === null || profile.trialEndsAt === fc) return false;
-    profile.trialEndsAt = fc;
+  // (whatever an earlier free week marked as sent). FAIL-SAFE (never end access before a payable link): the end used is the LATEST of
+  // the launch-date end, their own free week's end (then nothing changes here), and tomorrow (the day after tomorrow from 21:30) when
+  // the launch-date end is not still ahead, so today's notice and tomorrow's link both go first. Idempotent; in the beta: nothing.
+  const raw = founderRawEnd(profile);
+  if (raw !== undefined) {
+    if (raw === null || founderArmed(profile, raw)) return false;
+    const tz = timeZoneFor(profile);
+    const earliest = addDays(toLocalIsoDay(now, tz), localMinutes(now, tz) >= LATE_MINUTES ? 2 : 1);
+    const rawDay = toLocalIsoDay(new Date(raw), tz);
+    profile.trialEndsAt = rawDay >= earliest ? raw : localAt(earliest, '12:00', tz).toISOString();
     flags.trialNoticeSent = false;
     flags.trialLinkSent = false;
     flags.trialFollowUpSent = false;
@@ -153,6 +178,7 @@ export function trialStepToday(state: UserState, day: IsoDay, opts: { review?: b
   if (profile.paused) return null;
   const fc = founderClock(profile);
   if (fc === null) return null; // a founder in the beta: no end, nothing to say
+  if (typeof fc === 'string' && !founderArmed(profile, fc)) return null; // the end is set first (settleTrialPrice), then the steps
   const trialEnd = fc ?? profile.trialEndsAt;
   // Someone who ever paid gets the billing notes (billing/notes.ts), never the trial's; a founder with paidAt only is on the founder clock.
   if (!trialEnd || (fc === undefined && everPaid(profile))) return null;
