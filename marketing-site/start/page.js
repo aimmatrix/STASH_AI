@@ -79,18 +79,30 @@ form.addEventListener('submit', async (event) => {
       note.textContent = result.beta;
       $('done-notes').replaceChildren(note);
     }
-    const href = chatLink(result.chat?.href, app);
+    let waitlistHref = null;
+    if (result.holding === true && typeof result.waitlist === 'string') {
+      try {
+        const url = new URL(result.waitlist);
+        if (url.protocol === 'https:' && ['stashai.co.uk', 'www.stashai.co.uk'].includes(url.hostname) && !url.username && !url.password) waitlistHref = url.href;
+      } catch { /* no unsafe waiting-page link */ }
+    }
+    const href = result.holding === true ? waitlistHref : chatLink(result.chat?.href, app);
     if (href) {
       $('done-chat').href = href;
-      $('done-chat-label').textContent = app === 'whatsapp' ? 'Open WhatsApp' : 'Open Messages';
+      $('done-chat-label').textContent = result.holding === true ? 'Join the waitlist' : app === 'whatsapp' ? 'Open WhatsApp' : 'Open Messages';
       $('done-chat').hidden = false;
-      if (typeof result.chat.to === 'string') {
+      if (result.holding !== true && typeof result.chat.to === 'string') {
         $('done-to').textContent = `Stash: ${result.chat.to}`;
         $('done-to').hidden = false;
       }
     } else {
       $('done-title').textContent = 'Thanks for checking in.';
       $('done-line').textContent = result.beta || 'Messaging is not ready yet. Please check back shortly.';
+      $('done-notes').replaceChildren();
+    }
+    if (result.holding === true) {
+      $('done-title').textContent = 'Stash is opening soon.';
+      $('done-line').textContent = result.beta;
       $('done-notes').replaceChildren();
     }
     form.hidden = true;

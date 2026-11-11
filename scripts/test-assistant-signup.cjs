@@ -94,3 +94,13 @@ test('one request while pending; beta note is plain text and dangerous chat link
   assert.match(p.d.getElementById('done-line').textContent, /<img/);
   p.dom.window.close();
 });
+
+test('holding mode leads to the paid waitlist instead of inviting a chat', async () => {
+  const p = page(async () => response(result({ holding: true, waitlist: 'https://stashai.co.uk/early-access', beta: 'Stash is not open yet.' })));
+  await p.submit();
+  assert.equal(p.d.getElementById('done-title').textContent, 'Stash is opening soon.');
+  assert.equal(p.d.getElementById('done-chat-label').textContent, 'Join the waitlist');
+  assert.equal(p.d.getElementById('done-chat').href, 'https://stashai.co.uk/early-access');
+  assert.equal(p.d.getElementById('done-to').hidden, true);
+  p.dom.window.close();
+});
