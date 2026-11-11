@@ -1,3 +1,5 @@
+> Latest continuation (11 November 2026): owner decisions implemented, `/start` website and Railway waitlist service deployed. See [RUN6-STATE.md](RUN6-STATE.md) for live versions, checks and remaining provider/hosting-plan setup. All remaining owner questions: [OWNER-QUESTIONS.md](OWNER-QUESTIONS.md).
+
 # Build summary (10–11 Nov 2026, after run 5)
 
 Branch `feat/stash-assistant-product` (local only, not pushed, no pull request, nothing deployed). Last code commit 6d52b2e2 (task 8.6's reviewer-proven fix); docs and reports on top (8.8 at 82e6c80b, Phase 8 report a7772946).
