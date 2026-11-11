@@ -146,8 +146,8 @@ describe('the simulator and admin routes are not registered without SIMULATOR=1'
     const t = await boot(PROVIDERS);
     const health = await t.app.inject({ method: 'GET', url: '/api/health' });
     expect(health.statusCode).toBe(200);
-    // The four keys it always had, and the ones task 6.2 added (flags, a version, an uptime and ages: nothing about anyone).
-    expect(Object.keys(health.json()).sort()).toEqual(['bank', 'imessage', 'llm', 'ok', 'status', 'store', 'stripe', 'ticker', 'uptimeSeconds', 'version', 'whatsapp']);
+    // The four keys it always had, and the ones task 6.2 added (flags, a version, an uptime and ages: nothing about anyone), and the clock mode (task 8.7).
+    expect(Object.keys(health.json()).sort()).toEqual(['bank', 'clock', 'imessage', 'llm', 'ok', 'status', 'store', 'stripe', 'ticker', 'uptimeSeconds', 'version', 'whatsapp']);
     expect((await t.app.inject({ method: 'GET', url: '/waitlist' })).body).toContain('waitlist.html');
     expect((await t.app.inject({ method: 'GET', url: '/assets/waitlist.js' })).statusCode).toBe(200);
     expect((await t.app.inject({ method: 'GET', url: '/assets/styles.css' })).statusCode).toBe(200);

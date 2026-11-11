@@ -1,4 +1,4 @@
-// Formatting helpers and the message checker for chat copy (PLAN.md section 9).
+// Formatting helpers and the message checker for chat copy (PLAN.md sections 1.2 and 1.3).
 // Pure functions only: no I/O, no clock reads, no randomness.
 import type { Category, CurrencyCode, IsoDay, OutboundKind, Pence, Question } from '../types';
 import { diffDays, formatDayShort } from '../clock';

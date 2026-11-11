@@ -1,4 +1,4 @@
-// Cadence detection, confidence scoring and next-date projection (PLAN.md 8.1).
+// Cadence detection, confidence scoring and next-date projection (PLAN.md section 2).
 // Pure: no I/O, no clock reads (asOf is always passed in).
 import { OCCURRENCES_PER_YEAR } from '../types';
 import type { Cadence, IsoDay, Pence } from '../types';
@@ -326,7 +326,7 @@ function findMonthlyAnchor(days: IsoDay[]): { anchor: MonthlyAnchor; regularity:
 const STUDENT_LOAN_HINT = /SLC|STUDENT LOAN|STUDENT FINANCE/i;
 
 /**
- * Bands (PLAN.md 8.1), applied to the median interval between distinct dates:
+ * Bands (PLAN.md section 2), applied to the median interval between distinct dates:
  *   weekly 6-8 d, fortnightly 13-15 (both need 3+ sightings)
  *   four_weekly 27-29 d AND the day of month drifts (a monthly payer's day stays put)
  *   monthly: consecutive payments one calendar month apart, 28-31 d or the same
@@ -410,7 +410,7 @@ export function monthlyAnchorFor(dates: IsoDay[]): MonthlyAnchor | undefined {
 }
 
 /**
- * Confidence in 0..1 (PLAN.md 8.1):
+ * Confidence in 0..1 (PLAN.md section 2):
  *   0.35 * regularity
  * + 0.25 * amountStability     where amountStability = 1 - min(1, CV / 0.35)
  * + 0.20 * min(1, sightings / 4)

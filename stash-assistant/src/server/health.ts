@@ -20,6 +20,8 @@ export interface HealthInput {
   startedAt: number;
   version: string;
   storeOk: boolean;
+  /** Which clock the server runs on: wall time ('real') or the simulator's ('virtual'). A live server should be 'real'. */
+  clock: 'real' | 'virtual';
   /** null: the real-time ticker is not running (the virtual clock: nothing ticks by itself). */
   ticker: TickerStatus | null;
   whatsapp: boolean;
@@ -36,6 +38,7 @@ export interface Health {
   version: string;
   uptimeSeconds: number;
   store: { ok: boolean };
+  clock: 'real' | 'virtual';
   ticker: { on: boolean; lastRunAgeSeconds?: number | null };
   whatsapp: { configured: boolean };
   imessage: { configured: boolean };
@@ -55,6 +58,7 @@ export function buildHealth(i: HealthInput): Health {
     version: i.version,
     uptimeSeconds: Math.max(0, Math.floor((i.now - i.startedAt) / 1000)),
     store: { ok: i.storeOk },
+    clock: i.clock,
     ticker: i.ticker ? { on: true, lastRunAgeSeconds: last === null ? null : Math.max(0, Math.floor((i.now - last) / 1000)) } : { on: false },
     whatsapp: { configured: i.whatsapp },
     imessage: { configured: i.imessage },

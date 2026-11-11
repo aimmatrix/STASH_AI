@@ -70,7 +70,7 @@ describe('gemini client: request shape', () => {
     expect(system).toContain('CONTEXT:');
   });
 
-  it('the system prompt is the PLAN 7.4 text, in the user\'s currency (£ or ₦)', () => {
+  it('the system prompt is the PLAN.md section 1.3 text, in the user\'s currency (£ or ₦)', () => {
     expect(SYSTEM_PROMPT).toBe(
       'You are Stash, a friendly money assistant people text on WhatsApp or iMessage. British English, and the currency the CONTEXT figures use (£ or ₦). '
       + 'Use ONLY the figures in CONTEXT; never calculate new ones. Answer first in 1-2 short sentences, under 35 words, '

@@ -1,4 +1,4 @@
-// Turn an answer to a question into rules (PLAN.md section 4: "Answers are
+// Turn an answer to a question into rules (PLAN.md section 2, "Questions": "Answers are
 // stored as rules so the same thing is never asked twice"), and read free-text
 // answers ("it's my rent", "mate paying me back", "£150 a week").
 // Pure: no I/O, no clock reads (the answer time is passed in).

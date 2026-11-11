@@ -1,4 +1,4 @@
-// HTTP API + pages (PLAN.md 10.2 / 10.4). All JSON in/out; every error is
+// HTTP API + pages (PLAN.md sections 4, 9.2, 11 and 12.4). All JSON in/out; every error is
 // `{ error: '<one plain sentence>' }`. Business logic lives behind AppHandlers.
 //
 // ROUTE TABLE (Phase 3 task 3.1). Every route belongs to exactly one group; a new route must be added here.
@@ -93,6 +93,8 @@ export interface BuildServerOptions {
   health?: {
     /** The git commit or package version. Default 'unknown'. */
     version?: string;
+    /** Which clock the server runs on, shown as "real" or "virtual". Default: "real" when a ticker runs, else "virtual". */
+    clock?: 'real' | 'virtual';
     /** The real-time ticker, when one runs. Absent: the virtual clock, nothing ticks by itself. */
     ticker?: TickerStatus | null;
     /** Which bank providers are configured (booleans only). */
@@ -358,6 +360,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     try { storeOk = store.ping ? store.ping() === true : true; } catch { storeOk = false; }
     const h = buildHealth({
       now: now(), startedAt, version: o.health?.version ?? 'unknown', storeOk, ticker: o.health?.ticker ?? null,
+      clock: o.health?.clock ?? (o.health?.ticker ? 'real' : 'virtual'),
       whatsapp: twilioConfig(env) !== null, imessage: loopConfig(env) !== null, llm: o.llm === true,
       stripe: stripeConfig(env) !== null, truelayer: o.health?.bank?.truelayer === true, mono: o.health?.bank?.mono === true,
     });

@@ -1,4 +1,4 @@
-// Detect recurring obligations from debits (PLAN.md 8.1). Pure: asOf is passed in.
+// Detect recurring obligations from debits (PLAN.md section 2). Pure: asOf is passed in.
 //
 // Candidates: direct debits, standing orders, faster payments to a person, and
 // card payments at a merchant whose kind is subscription/bill/housing/debt/savings.

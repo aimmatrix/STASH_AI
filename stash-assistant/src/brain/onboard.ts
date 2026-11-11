@@ -1,5 +1,5 @@
 // Sign-up: validates the form, loads a persona's history, and sends the welcome
-// message followed by the first question (PLAN.md section 1, steps 2 to 4).
+// message followed by the first question (PLAN.md section 5.2, the demo-bank flow).
 import type { Channel, Deps, Profile, UserState } from '../types';
 import * as copy from '../copy/messages';
 import { alreadySetUp } from '../copy/linking';
@@ -109,7 +109,7 @@ export async function onboardUser(
     questionCount: snap.plan.shortfall ? Math.min(ONBOARDING_QUESTIONS, queued.length + 1) : total,
   }));
 
-  // PLAN.md 8.2: bills and goals come to more than the money Stash can see, so the week is nothing and the welcome has said so. The
+  // PLAN.md section 2 ("The week"): bills and goals come to more than the money Stash can see, so the week is nothing and the welcome has said so. The
   // one question that matters most is the first: "is there money I'm missing?". One question at a time: the others follow its answer.
   if (snap.plan.shortfall) {
     await deps.send(userId, 'question', copy.shortfallQuestion());

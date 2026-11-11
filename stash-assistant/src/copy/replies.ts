@@ -256,7 +256,7 @@ export function leftoverKept(i: { amount: Pence }): string {
 }
 
 /**
- * PLAN.md 8.2: when bills and goals come to more than the money Stash can see (the week is set at nothing), it asks this, once, straight
+ * PLAN.md section 2 ("The week"): when bills and goals come to more than the money Stash can see (the week is set at nothing), it asks this, once, straight
  * after the welcome (or, for a user who linked a bank in the chat, where the first question would go). Same wording as the plan.
  * OWNER QUESTION: the welcome / budget message has just said the first sentence too; drop it here if that reads as saying it twice.
  */

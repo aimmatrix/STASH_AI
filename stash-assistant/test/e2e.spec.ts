@@ -135,7 +135,7 @@ describe('the four weeks side by side', () => {
     const runs = await Promise.all(PERSONA_LIST.map((p) => plainWeek(p.id)));
     const welcomes = runs.map((r) => r.welcomeText);
     expect(new Set(welcomes).size).toBe(4);
-    expect(welcomes[0]).toContain('£230 to spend this week'); // Sam, PLAN.md section 6
+    expect(welcomes[0]).toContain('£230 to spend this week'); // Sam, PLAN.md section 5.2
     for (const w of welcomes) expect(w.length).toBeLessThanOrEqual(1000);
   });
 });

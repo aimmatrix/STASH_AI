@@ -1,4 +1,4 @@
-// Prompts, context and output parsing shared by every LLM provider (PLAN.md 7.4).
+// Prompts, context and output parsing shared by every LLM provider (PLAN.md section 1.3).
 // ONE copy of the text: the Gemini, OpenAI and Claude clients all build their system
 // prompts here, so a wording change reaches every provider at once. Never fork it.
 import type { CategoriseResult, ChatContext, IntentResult } from '../types';
@@ -9,7 +9,7 @@ import { maskAccountLike } from '../engine/categoryLibrary';
 import { IntentSchema } from './intents';
 import { z } from 'zod';
 
-/** PLAN.md 7.4, with "inside WhatsApp" widened now Stash is on iMessage too. */
+/** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
 export const SYSTEM_PROMPT =
   'You are Stash, a friendly money assistant people text on WhatsApp or iMessage. British English, and the currency the CONTEXT figures use (£ or ₦). '
   + 'Use ONLY the figures in CONTEXT; never calculate new ones. Answer first in 1-2 short sentences, under 35 words, '

@@ -1,4 +1,4 @@
-// Deterministic transaction generator for the synthetic personas (PLAN.md section 6).
+// Deterministic transaction generator for the synthetic personas (PLAN.md section 1.1).
 // Pure: no I/O, no Date.now(), no Math.random. Every day is built from a PRNG seeded by
 // (persona.seed, date, salt), so history(a) and history(b) agree on every day both cover.
 //

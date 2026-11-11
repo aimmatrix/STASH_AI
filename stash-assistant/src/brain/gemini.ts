@@ -1,4 +1,4 @@
-// Gemini REST client behind the LlmClient interface (PLAN.md 7.4). No SDK: one fetch.
+// Gemini REST client behind the LlmClient interface (PLAN.md section 1.3). No SDK: one fetch.
 // Both calls return null on timeout, network error, a non-2xx reply or unusable output,
 // and the router then uses a template. The API key is only ever sent as a header and
 // is never logged.

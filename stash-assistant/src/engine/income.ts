@@ -1,4 +1,4 @@
-// Detect income streams from credits (PLAN.md 8.1). Pure: asOf is passed in.
+// Detect income streams from credits (PLAN.md section 2). Pure: asOf is passed in.
 //
 // Kinds: salary, wages, allowance (family standing order, counted, not capped),
 // student_loan (termly), gig, benefit, person (other P2P, never counted until

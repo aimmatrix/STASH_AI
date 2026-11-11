@@ -1,4 +1,4 @@
-// Reactive rules (PLAN.md 8.4): what happens right after new transactions land.
+// Reactive rules (PLAN.md section 3.7): what happens right after new transactions land.
 // Bank feeds and the scenario buttons call afterNewTxns; so does logging cash by text.
 import type { Deps, OutboundKind, OutboundMessage, SendOptions, Txn } from '../types';
 import * as copy from '../copy/messages';

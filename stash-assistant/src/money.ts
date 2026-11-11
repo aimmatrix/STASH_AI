@@ -95,7 +95,7 @@ export function roundToPound(p: Pence): Pence {
 }
 
 /**
- * The house money format (PLAN.md section 9):
+ * The house money format (PLAN.md section 7):
  * whole pounds from £10 up ('£260', '£1,234'), pence under £10 ('£4.50', '£5').
  * Negative amounts get a leading minus ('-£4.50'); copy usually words these instead.
  */

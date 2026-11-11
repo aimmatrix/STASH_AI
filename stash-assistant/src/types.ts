@@ -1,4 +1,4 @@
-// THE contracts for the Stash Assistant prototype (PLAN.md section 5).
+// THE contracts for the Stash Assistant prototype (PLAN.md section 1.1 lists the folders that use them).
 // Only the orchestrator edits this file. Every other module imports from it.
 // All money is integer pence. Days are 'YYYY-MM-DD' in the user's own time zone (London for UK users).
 // Times (IsoTime) are UTC ISO strings, e.g. Date#toISOString().
@@ -404,7 +404,7 @@ export interface ChatContext {
 
 // ===========================================================================
 // Orchestrator additions: cross-module contracts so parallel work packages
-// agree. Not in PLAN.md section 5; same rule applies (orchestrator edits only).
+// agree. Not in the first set of contracts above; same rule applies (orchestrator edits only).
 // ===========================================================================
 
 /** Weekly review data (engine/week.ts -> copy weeklyReview). */
@@ -462,7 +462,7 @@ export interface PersonaExpected {
   obligations: { keyIncludes: string; cadence: Cadence; kind: Obligation['kind']; amount: Pence }[];
   questionKinds: QuestionKind[];          // the exact set of kinds analyse() must raise
   answers: { kind: QuestionKind; subjectIncludes: string; optionKey: string; note: string }[]; // "Answer questions for me"
-  welcome?: { incomeWeekly: Pence; obligationsWeekly: Pence; budget: Pence }; // when fixed by PLAN.md (Sam)
+  welcome?: { incomeWeekly: Pence; obligationsWeekly: Pence; budget: Pence }; // when fixed by the demo welcome (PLAN.md section 5.2, Sam)
 }
 
 export interface Persona {
@@ -491,7 +491,7 @@ export type FlowState =
   | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
-  /** "Your bills come to more than I can see coming in. Is there money I'm missing? 1 Yes 2 No" asked once at sign-up when bills and goals come to more than the money Stash can see (PLAN.md 8.2). */
+  /** "Your bills come to more than I can see coming in. Is there money I'm missing? 1 Yes 2 No" asked once at sign-up when bills and goals come to more than the money Stash can see (PLAN.md section 2, "The week"). */
   | { type: 'shortfall'; at: IsoTime }
   /**
    * After "that's wrong" took a change back and asked "What should it be?" (task 4.2): the next bare amount re-applies to the same item
@@ -726,7 +726,7 @@ export interface Snapshot {
   usualWeek: Pence;               // usual discretionary spend per week
 }
 
-/** Control-panel scenarios (PLAN.md 10.3). scheduler/scenarios.ts implements each id. */
+/** Control-panel scenarios (PLAN.md section 1.1, `src/scheduler/`). scheduler/scenarios.ts implements each id. */
 export const SCENARIOS = [
   { id: 'welcome', label: 'Welcome', hint: 'Fresh onboarding: analyse, welcome, first question' },
   { id: 'answer_for_me', label: 'Answer questions for me', hint: 'Sends the expected answer to the pending question' },

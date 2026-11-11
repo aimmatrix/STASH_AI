@@ -1,4 +1,4 @@
-// The number guard (PLAN.md 7.3, task 4.3). An LLM reply may only repeat what the engine gave it: every figure,
+// The number guard (PLAN.md section 8.5, task 4.3). An LLM reply may only repeat what the engine gave it: every figure,
 // count, date, day and time must be one the context supplied, a figure must keep the meaning the engine gave it
 // ("£14 left" is not "£14 over"), and a reply is at most three short sentences. Anything else is rejected and the
 // router falls back to the rules' plain reply.

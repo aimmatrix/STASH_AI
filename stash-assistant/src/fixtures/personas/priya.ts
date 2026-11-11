@@ -1,4 +1,4 @@
-// Priya, 20, student. PLAN.md section 6.
+// Priya, 20, student. PLAN.md section 1.1.
 import type { Persona } from '../../types';
 import {
   alnum, amazon, definePersona, eats, everyNDays, lit, mdIs, onDayOfMonth, onWeekday, randInt,

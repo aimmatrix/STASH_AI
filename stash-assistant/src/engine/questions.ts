@@ -1,4 +1,4 @@
-// Turn what detection is unsure about into questions (PLAN.md section 4,
+// Turn what detection is unsure about into questions (PLAN.md section 2, "Questions",
 // "What always raises a question"). Pure: asOf is passed in, no I/O.
 //
 // One question per (kind, subject). Subjects with an answer rule are never
@@ -34,7 +34,7 @@ export interface BuildQuestionsInput {
   mergeVariableIncome?: boolean;
 }
 
-// Thresholds from PLAN.md section 4.
+// Thresholds from PLAN.md section 2 ("Questions").
 const AMOUNT_CHANGE = 0.15;          // latest vs median of earlier payments
 const STABLE_BEFORE_CV = 0.2;        // earlier payments must have been fairly steady
 const REFUND_LOOKBACK_DAYS = 60;     // merchant paid within this long before the credit

@@ -1,4 +1,4 @@
-// Goals in chat (PLAN.md 8.6). Pure: today is always passed in.
+// Goals in chat (PLAN.md section 2, "Goals"). Pure: today is always passed in.
 import { addDays, diffDays } from '../clock';
 import { ceilToPound, threshold } from '../money';
 import type { Goal, GoalProposal, IncomeStream, IsoDay, IsoTime, Obligation, Pence } from '../types';

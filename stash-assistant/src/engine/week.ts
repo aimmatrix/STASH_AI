@@ -1,4 +1,4 @@
-// Occurrence projection and the weekly review (PLAN.md 8.5).
+// Occurrence projection and the weekly review (PLAN.md section 2, "The Sunday review").
 import { addDays, daysInMonth, diffDays } from '../clock';
 import { floorToPound, threshold } from '../money';
 import type { Cadence, Category, Goal, IsoDay, Pence, Txn, WeekPlan, WeekReview } from '../types';

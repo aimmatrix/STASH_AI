@@ -1,4 +1,4 @@
-// Chat copy for every outbound message (PLAN.md section 9). One pure function per
+// Chat copy for every outbound message (PLAN.md sections 1.2 and 1.3). One pure function per
 // message: input = engine output, output = WhatsApp text. No I/O, clock or randomness.
 import type { DayState, Goal, GoalProposal, IsoDay, Pence, Question, WeekPlan, WeekReview } from '../types';
 import { ceilToPound, floorToPound, threshold } from '../money';

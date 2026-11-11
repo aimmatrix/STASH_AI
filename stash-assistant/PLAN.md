@@ -138,7 +138,7 @@ A person who joins part-way through the week gets `budget × days left ÷ 7` (`p
 
 ### 3.1 Two clocks
 
-`CLOCK_MODE` unset or `virtual` (the default) is the simulator clock: it moves only when the control panel or a test moves it, and **a server on it sends nothing on its own**. Exactly `real` is wall time, and then the ticker runs. Any other value counts as virtual and logs one warning (`clockModeFrom` in `src/clock.ts`). On the real clock the panel's "set clock" and "advance" calls are refused with a 400 (`createRealClock`). A live server must set `CLOCK_MODE=real`.
+`CLOCK_MODE` unset or `virtual` (the default) is the simulator clock: it moves only when the control panel or a test moves it, and **a server on it sends nothing on its own**. Exactly `real` is wall time, and then the ticker runs. Any other value counts as virtual and logs one warning (`clockModeFrom` in `src/clock.ts`). On the real clock the panel's "set clock" and "advance" calls are refused with a 400 (`createRealClock`). A live server must set `CLOCK_MODE=real`; a live server (no `SIMULATOR=1`) on the virtual clock logs one warning at start (`liveClockWarning`), and `/api/health` shows the clock as `real` or `virtual`.
 
 ### 3.2 The ticker
 
@@ -506,7 +506,7 @@ The bank link is ended at the provider first (best effort; if it fails, the conf
 - `STORE_KEY` is missing (except with `SIMULATOR=1` or in tests) or is not 32 bytes;
 - the database cannot be opened, fails its integrity check, or holds a row it cannot read (wrong key, damaged) — it is never started empty;
 - another process already has the database open;
-- this Node has no `node:sqlite` (needs Node 22.5 or newer; `package.json` says only `>=22`).
+- this Node has no `node:sqlite` (needs Node 22.5 or newer; `package.json` `engines.node` says `>=22.5`).
 
 ### 12.2 The store
 
@@ -520,7 +520,7 @@ The JSON store (`state.json`) is for tests and the demo only. The old `data/stat
 
 ### 12.4 Health and logs
 
-`GET /api/health` is public and holds nothing about anyone: status `ok` or `degraded`, version (`GIT_SHA`, `SOURCE_VERSION` or `COMMIT_SHA` when a hex hash, else the package version), uptime, whether the store answers (`SELECT 1`), the ticker's last-run age, and yes/no for each provider being configured. It answers 503 when the store fails or the ticker has not finished a tick for `STALE_TICKS` (5) intervals. It never calls a provider.
+`GET /api/health` is public and holds nothing about anyone: status `ok` or `degraded`, version (`GIT_SHA`, `SOURCE_VERSION` or `COMMIT_SHA` when a hex hash, else the package version), uptime, the clock (`real` or `virtual`), whether the store answers (`SELECT 1`), the ticker's last-run age, and yes/no for each provider being configured. It answers 503 when the store fails or the ticker has not finished a tick for `STALE_TICKS` (5) intervals. It never calls a provider.
 
 ### 12.5 Settings
 
@@ -621,7 +621,7 @@ Every open question from the phase reports, once, numbered 1 to 68. The tag at t
 45. `DELETE_CONFIRM_WINDOW_MS` = 10 minutes (P5 2).
 46. Should "delete my data" also cancel the Stripe subscription (at period end)? Today billing continues, and the confirmation points to BILLING, which no longer works after delete (P5 3).
 47. Should delete also clear the paid-waitlist and early-access buyer files (P5 4)?
-48. The panel's "Pause" button now texts STOP (a full opt-out). Change it to "pause"? (P5 5)
+48. The panel's "Pause" button texted STOP (a full opt-out). Done in task 8.7: it now texts "pause" (the soft pause); say if STOP was wanted. (P5 5)
 49. `PRICE_NG_MONTHLY`: until a Nigerian price is set, Nigerian free weeks never end and get one "price coming soon" line. Keep access going? (P5 6)
 50. The pay link rides the first Sunday review inside the free week (a Saturday sign-up gets it 6 days before the end) (P5 7). Confirm?
 51. People who paid before subscriptions were tracked have no stored Stripe customer, so CANCEL tells them to email support. Backfill customer ids from Stripe once? (P5 8)

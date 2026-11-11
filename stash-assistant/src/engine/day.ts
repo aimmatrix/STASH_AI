@@ -1,4 +1,4 @@
-// Daily state (PLAN.md 8.3). Pure: today is always passed in.
+// Daily state (PLAN.md section 2, "The day"). Pure: today is always passed in.
 import { addDays, diffDays } from '../clock';
 import { floorToPound } from '../money';
 import type { DayState, IsoDay, Pence, Txn, WeekPlan } from '../types';

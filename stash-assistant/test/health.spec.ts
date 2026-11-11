@@ -37,7 +37,7 @@ describe('GET /api/health', () => {
     const r = await w.get();
     expect(r.statusCode).toBe(200);
     expect(r.json()).toEqual({
-      ok: true, status: 'ok', version: 'abc123def456', uptimeSeconds: 90, store: { ok: true }, ticker: { on: false },
+      ok: true, status: 'ok', version: 'abc123def456', uptimeSeconds: 90, store: { ok: true }, clock: 'virtual', ticker: { on: false },
       whatsapp: { configured: true }, imessage: { configured: true }, llm: true, stripe: { configured: true },
       bank: { truelayer: { configured: true }, mono: { configured: false } },
     });
@@ -70,7 +70,7 @@ describe('GET /api/health', () => {
     const walk = (v: unknown) => { if (v && typeof v === 'object') Object.values(v).forEach(walk); else leaves.push(v); };
     walk(JSON.parse(body));
     for (const leaf of leaves) expect(['boolean', 'number', 'string']).toContain(typeof leaf);
-    expect(leaves.filter((l) => typeof l === 'string').sort()).toEqual(['ok', 'unknown']);
+    expect(leaves.filter((l) => typeof l === 'string').sort()).toEqual(['ok', 'unknown', 'virtual']);
     await empty.app.close();
     await full.app.close();
   });
@@ -110,6 +110,29 @@ describe('GET /api/health', () => {
     expect(closed.statusCode).toBe(503);
     expect(closed.json().store).toEqual({ ok: false });
     await w.app.close();
+  });
+});
+
+describe('the clock mode in the health answer (task 8.7)', () => {
+  it('says "virtual" by default and "real" when the server is told it runs on the real clock; never a secret', async () => {
+    const virtual = await boot({ env: SECRETS, now: () => T });
+    expect((await virtual.get()).json().clock).toBe('virtual');
+    await virtual.app.close();
+    const real = await boot({ env: SECRETS, now: () => T, health: { clock: 'real', ticker: { lastRunAt: () => T - 1_000, intervalMs: 60_000 } } });
+    const r = await real.get();
+    expect(r.json().clock).toBe('real');
+    for (const secret of Object.values(SECRETS)) expect(r.body).not.toContain(secret);
+    await real.app.close();
+  });
+
+  it('a live server (no SIMULATOR) that is not on the real clock gets one clear warning; the simulator and a real clock get none', async () => {
+    const { liveClockWarning } = await import('../src/clock');
+    const warning = liveClockWarning('virtual', false);
+    expect(warning).toContain('CLOCK_MODE=real');
+    expect(warning).toContain('virtual clock');
+    expect(liveClockWarning('real', false)).toBeNull();
+    expect(liveClockWarning('virtual', true)).toBeNull();
+    expect(liveClockWarning('real', true)).toBeNull();
   });
 });
 
@@ -161,7 +184,7 @@ describe('the ticker in the health answer', () => {
     const { buildHealth, STALE_TICKS: limit } = await health();
     expect(limit).toBe(STALE_TICKS);
     const i = {
-      now: T, startedAt: T - 5_000, version: 'v', storeOk: true, ticker: null, whatsapp: false, imessage: false, llm: false, stripe: false, truelayer: false, mono: false,
+      now: T, startedAt: T - 5_000, version: 'v', storeOk: true, clock: 'virtual' as const, ticker: null, whatsapp: false, imessage: false, llm: false, stripe: false, truelayer: false, mono: false,
     };
     expect(buildHealth(i)).toEqual(buildHealth(i));
     expect(buildHealth({ ...i, startedAt: T + 10_000 }).uptimeSeconds).toBe(0); // a clock that went back is never a negative uptime

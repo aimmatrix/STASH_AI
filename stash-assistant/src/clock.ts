@@ -168,6 +168,16 @@ export function clockModeFrom(env: Record<string, string | undefined>): { mode: 
   return { mode: 'virtual', unknown: raw };
 }
 
+/**
+ * The one line a live server (no SIMULATOR=1) logs at start when it is not on the real clock, or null when nothing is wrong.
+ * A live server on the virtual clock never sends a reminder by itself: nothing ticks, so the scheduler never runs. The simulator
+ * (SIMULATOR=1) is meant to run on the virtual clock, so it gets no warning. The line names the setting, never a value or a secret.
+ */
+export function liveClockWarning(mode: ClockMode, simulator: boolean): string | null {
+  if (simulator || mode === 'real') return null;
+  return 'This is a live server (SIMULATOR is not 1) but CLOCK_MODE is not "real", so the virtual clock is used: nothing ticks, and no reminder or scheduled message is ever sent. Set CLOCK_MODE=real for live.';
+}
+
 /** The real clock: wall time (or `source`, for tests). It cannot be set or advanced; the panel's controls fail. */
 export function createRealClock(source: () => Date = () => new Date()): Clock {
   const refuse = (): never => { throw new Error('Stash is running on the real clock, so time cannot be moved. Start it with CLOCK_MODE=virtual to use the simulator clock.'); };

@@ -59,6 +59,9 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - Bank and card-brand employers with no SALARY wording wait for an answer. Scotland and Northern Ireland bank holidays are not in the calendar. A yearly bill seen once stays ignored.
 - The `own_or_spend` question can never appear in a demo (it applies only to live-bank ids).
 - A person-shaped card payment ("JOHN SMITH", "POS ADA OBI") can be shared in the category library if the model calls it a merchant (`AI_PERSON_SHAPED_CARD_EXEMPTION`). One-word, four-word and prefixed names ("TOLU", "USSD ADA OBI") are not caught by the name check. *(Unsafe direction, rare.)*
+- The own-account question shows a figure in whole pounds from £10 up, so £150.50 reads "£151"; the answer is kept for £150.50 (Phase 2, task 2.2).
+- Answers saved under the older bank-wording keys (before task 2.2 changed them) are asked once more; the payment counts as spending meanwhile (Phase 2, task 2.2).
+- A shared category-library file written by the first version of task 2.5 (`cc2c1d35`) could hold a person-shaped entry. That version was never run in production and no such file exists (Phase 2, task 2.5).
 - A subscription the person confirmed stays set aside even if it later stops. A single payment from a person answered "income" is spread as weekly income. Over alerts can fire for tiny amounts, like £1.11: there is no minimum.
 
 **Messages and time** (Phase 1)
@@ -94,7 +97,6 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - A crash inside the plain-to-keyed database upgrade leaves plaintext in the main file until the next keyed start finishes the clean-up. Changes nobody called save for are written by the 60-second flush or at close and are lost on a kill (they were never acknowledged). Older sealed copies of a deleted record stay in the write-ahead log until a checkpoint. `remove` then saving a stale object restores a person (the guards are at the call sites). `review_sent` counts a review that later fails at Twilio.
 - No key rotation for `STORE_KEY` or `ANALYTICS_KEY`. The shared category library and `waitlist.json` are separate unencrypted files, outside the backup. No power-cut test. Not run on a production-sized database.
 - Skipping the merged "your pay changes a lot" question skips every pay in it (they stay counted at their quieter-week estimates).
-- `package.json` says `node >=22`, but the store needs Node 22.5 or newer (`node:sqlite`).
 - `npm audit` reported 3 moderate advisories in `glob` and `minimatch` through `@fastify/static` on 8 Nov (local only; the fix is a newer release once it is two weeks old). Not re-checked in this phase.
 
 ## Open decisions and what's next
@@ -120,7 +122,7 @@ sent to a model (68).
 1. `cd stash-assistant`. Create `.env` with `SIMULATOR=1` and `ADMIN_SECRET=` a value of at least 16 characters (for example `openssl rand -hex 24`); nothing else is needed. Then `npm ci && npm run dev`. The start-up lines are JSON; one says `Stash Assistant on http://localhost:4400 (WhatsApp: off, iMessage: off, LLM: off)`.
 2. Open http://localhost:4400 and enter the admin secret once. Enter any name and a test number like `07700 900001`, tick the box, tap **Link your bank**, pick **Sam**, tap **Start**.
 3. The chat shows the welcome and the first question. Tap a quick reply or **Answer questions for me**.
-4. Click **Go over today**, then **End of day**, **Daily reminders on**, **Morning**, **Set a goal** (then tap "1 Yes, start it") and **End of week**. Under the hood shows why each number is what it is. Note that **Pause** now texts STOP, a full opt-out; **Resume** texts RESUME to turn it back on.
+4. Click **Go over today**, then **End of day**, **Daily reminders on**, **Morning**, **Set a goal** (then tap "1 Yes, start it") and **End of week**. Under the hood shows why each number is what it is. **Pause** texts "pause" (a quiet pause, not STOP); **Resume** texts RESUME to turn it back on.
 5. Try typing: "what can I spend today?", "spent £12 on lunch", "undo", "why".
 
 To use real WhatsApp: a paid (upgraded) Twilio account, your number in `ALLOWED_WHATSAPP_NUMBERS`, then `npm run tunnel` and the printed URL + `/webhooks/twilio` in the sandbox's "When a message comes in" field. Set `PUBLIC_BASE_URL` to that URL (every Twilio webhook is refused without it), restart, sign up with your own number, and text "Hi Stash" first: Stash sends nothing to a number until it has texted. Details: `README.md` and `PLAN.md` sections 4 and 12.

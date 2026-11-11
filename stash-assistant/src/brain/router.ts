@@ -1,4 +1,4 @@
-// Routes one inbound text (PLAN.md 7.1 and 7.2). Order: paused, active flow,
+// Routes one inbound text (PLAN.md sections 8.1 and 8.7). Order: paused, active flow,
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import type {
@@ -69,7 +69,7 @@ export const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** How many changes are kept to undo: the newest, and "the one before" a few times over. */
 const UNDO_KEEP = 6;
 
-/** The best-guess threshold below which Stash asks instead of acting (PLAN.md 7.1). */
+/** The best-guess threshold below which Stash asks instead of acting (PLAN.md section 8.1). */
 const ACT_ABOVE = 0.6;
 const RULES_SURE = 0.7;
 /** Intents that mean "something else" even in the middle of a flow. */
@@ -724,7 +724,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
 }
 
 // ---------------------------------------------------------------------------
-// Goals (PLAN.md 7.2)
+// Goals (PLAN.md section 8.7)
 // ---------------------------------------------------------------------------
 
 type GoalFlow = Extract<FlowState, { type: 'goal' }>;

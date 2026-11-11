@@ -1,4 +1,4 @@
-// Alex, 34, mixed: four-weekly salary, mortgage, a few oddities. PLAN.md section 6.
+// Alex, 34, mixed: four-weekly salary, mortgage, a few oddities. PLAN.md section 1.1.
 import type { Persona } from '../../types';
 import { addDays, diffDays } from '../../clock';
 import {

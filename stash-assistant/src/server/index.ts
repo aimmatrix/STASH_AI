@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { buildView } from '../brain/context';
 import { configuredProviders, createLlm } from '../brain/llm';
 import { onboardUser } from '../brain/onboard';
-import { clockModeFrom, createClock, createRealClock } from '../clock';
+import { clockModeFrom, createClock, createRealClock, liveClockWarning } from '../clock';
 import { runScenario } from '../scheduler/scenarios';
 import { advance, setTime } from '../scheduler/scheduler';
 import { createTicker } from '../scheduler/ticker';
@@ -71,6 +71,8 @@ flushTimer.unref();
 const clockMode = clockModeFrom(env);
 if (clockMode.unknown) say('warn', 'startup', `CLOCK_MODE "${safeEcho(clockMode.unknown)}" is not "real" or "virtual", so the virtual clock is used.`);
 const realClock = clockMode.mode === 'real';
+const clockWarning = liveClockWarning(clockMode.mode, simulatorOn(env));
+if (clockWarning) say('warn', 'startup', clockWarning);
 const clock = realClock ? createRealClock() : createClock(store.getMeta().clockIso || env.START_AT || undefined);
 const llm = createLlm(env);
 say('info', 'startup', `LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
@@ -144,7 +146,7 @@ const packageVersion = (() => { try { return String((JSON.parse(readFileSync(joi
 
 const app = await buildServer({
   store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
-  health: { version: versionFrom(env, packageVersion), ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured } },
+  health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured } },
   register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log }),
   // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).
   onStripeEvent: (event) => handleStripeEvent(deps, env, event),

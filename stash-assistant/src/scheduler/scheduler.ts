@@ -1,4 +1,4 @@
-// The scheduler (PLAN.md 8.4): walks the virtual clock forward and fires whatever
+// The scheduler (PLAN.md sections 3.2 to 3.5): walks the virtual clock forward and fires whatever
 // would have fired in that window. Everything that is "due" is decided here from
 // engine and copy outputs; no wording or number is made up in this file.
 //

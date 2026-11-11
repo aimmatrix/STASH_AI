@@ -327,7 +327,7 @@ async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<
   state.onboarding!.step = 'done';
   const queued = state.questions.filter((q) => q.status === 'queued');
   const total = Math.min(FIRST_QUESTIONS, queued.length);
-  // PLAN.md 8.2: the budget message has just said the week is nothing because bills and goals come to more than Stash can see:
+  // PLAN.md section 2 ("The week"): the budget message has just said the week is nothing because bills and goals come to more than Stash can see:
   // "is there money I'm missing?" is the first question (one at a time; the others follow its answer).
   if (refresh(state, now).plan.shortfall) {
     await say('question', copy.shortfallQuestion());

@@ -1,4 +1,4 @@
-// The control panel's scenario buttons (PLAN.md 10.3). Each one CHANGES THE WORLD:
+// The control panel's scenario buttons (PLAN.md section 1.1, `src/scheduler/`). Each one CHANGES THE WORLD:
 // it injects transactions, moves the clock or sends a text as the user, and the normal
 // engine, brain and scheduler produce whatever follows. Nothing here writes Stash's
 // words. When a scenario does not apply it throws one plain sentence for the panel.
@@ -158,7 +158,9 @@ async function runScenarioInner(deps: Deps, userId: string, id: ScenarioId): Pro
     case 'set_goal': return say(deps, userId, withCurrency(load(deps, userId).state.profile.currency, () => `I want to save ${exampleMoney('goal')} for a holiday by March`));
     case 'log_cash': return say(deps, userId, withCurrency(load(deps, userId).state.profile.currency, () => `spent ${exampleMoney('haircut')} cash on a haircut`));
     case 'ask_question': return say(deps, userId, withCurrency(load(deps, userId).state.profile.currency, () => `can I afford a ${exampleMoney('jacket')} jacket this week?`));
-    case 'pause': load(deps, userId); return say(deps, userId, 'STOP');
+    // 'pause' is the soft pause (brain/router.ts: the pause intent; the reply says "Text RESUME to start again"). It is not STOP:
+    // STOP is the full opt-out (brain/stop.ts), which the panel must not send from a button labelled Pause.
+    case 'pause': load(deps, userId); return say(deps, userId, 'pause');
     case 'resume': load(deps, userId); return say(deps, userId, 'RESUME');
     case 'plus_day': load(deps, userId); await advance(deps, 1440); return;
     case 'plus_week': load(deps, userId); await advance(deps, 10080); return;

@@ -98,7 +98,7 @@ const SAM_WELCOME_INPUT = {
   questionCount: 2,
 };
 
-// Task 6.3 rework: the welcome is two sentences (it was the PLAN.md section 9 card).
+// Task 6.3 rework: the welcome is two sentences (it was a longer welcome card; PLAN.md section 5.2 has today's).
 const SAM_WELCOME = [
   "Hey Sam 👋 I'm Stash: you've got *£230 to spend this week*, about £32 a day.",
   'Text me anytime, like "what can I spend today?", and I\'ll send a recap each Sunday.',

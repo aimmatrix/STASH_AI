@@ -91,7 +91,7 @@ describe('detectCadence bands', () => {
   });
 });
 
-describe('confidenceScore (PLAN.md 8.1 worked examples)', () => {
+describe('confidenceScore (PLAN.md section 2, the confidence formula)', () => {
   const base = {
     regularity: 1, amounts: Array(12).fill(1000), sightings: 12, lastSeen: '2026-11-01', asOf: '2026-11-09',
     intervalDays: 30, knownMerchant: false, p2p: false,

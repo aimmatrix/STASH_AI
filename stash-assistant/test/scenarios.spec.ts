@@ -532,16 +532,17 @@ describe('things the user texts', () => {
 
   it('pause and resume', async () => {
     const w = await world();
-    // The 'pause' scenario texts STOP, which since task 5.1 is the full opt-out (brain/stop.ts); RESUME is read as START.
+    // Task 8.7: the panel's Pause button texts "pause" (the soft pause), not STOP (the full opt-out, brain/stop.ts); RESUME undoes it.
     const paused = await w.run('pause');
     expect(w.state().profile.paused).toBe(true);
-    expect(w.state().profile.stopped).toBe(true);
-    expect(paused[0].kind).toBe('optout');
+    expect(w.state().profile.stopped).toBeFalsy();
+    expect(paused[0].kind).toBe('system');
+    expect(paused[0].text).toContain('Text RESUME');
     const resumed = await w.run('resume');
     expect(w.state().profile.paused).toBe(false);
-    expect(w.state().profile.stopped).toBe(false);
-    expect(resumed[0].text).toContain("You're back on");
-    expect(w.state().inbox.map((m) => m.text)).toEqual(['STOP', 'RESUME']);
+    expect(w.state().profile.stopped).toBeFalsy();
+    expect(resumed[0].kind).toBe('reply');
+    expect(w.state().inbox.map((m) => m.text)).toEqual(['pause', 'RESUME']);
   });
 
   it('while paused, the clock still runs but nothing is sent', async () => {
