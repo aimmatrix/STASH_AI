@@ -50,6 +50,16 @@ describe('buildAtlasErrorReply — persona-aware copy', () => {
         expect(buildAtlasErrorReply('fetch failed').text).toContain('Atlas');
     });
 
+    it('treats an unmapped 5xx as SERVICE_UNAVAILABLE, not UNKNOWN', () => {
+        const reply = buildAtlasErrorReply('Internal server error', 'atlas', 500);
+        expect(reply.code).toBe('SERVICE_UNAVAILABLE');
+        expect(reply.text).toBe("I'm temporarily unavailable. Please try again in a moment.");
+    });
+
+    it('still falls back to UNKNOWN when no status is given', () => {
+        expect(buildAtlasErrorReply('Internal server error', 'atlas').code).toBe('UNKNOWN');
+    });
+
     it.each<[string, AtlasErrorCode]>([
         ['RATE_LIMIT', 'RATE_LIMIT'],
         ['HTTP 429 Too Many Requests', 'RATE_LIMIT'],

@@ -1037,7 +1037,7 @@ export function isAtlasErrorReply(reply: AtlasReply): reply is AtlasErrorReply {
  * be tested, and because lib/voiceTurnLogic.ts mirrors these sentences for its
  * legacy exact-match sentinel — keep BRAIN_FALLBACKS there in sync.
  */
-export function buildAtlasErrorReply(msg: string, persona: AssistantPersona = 'atlas'): AtlasErrorReply {
+export function buildAtlasErrorReply(msg: string, persona: AssistantPersona = 'atlas', status?: number): AtlasErrorReply {
     const who = persona === 'solon' ? 'Solon' : 'Atlas';
     if (msg === 'RATE_LIMIT' || msg.includes('429')) {
         return { kind: 'error', code: 'RATE_LIMIT', text: "I've hit a temporary limit. Give me a minute, then try again." };
@@ -1062,6 +1062,13 @@ export function buildAtlasErrorReply(msg: string, persona: AssistantPersona = 'a
     }
     if (/network|fetch|Network/.test(msg)) {
         return { kind: 'error', code: 'NETWORK', text: `Can't reach ${who} right now \u2014 check your connection and try again.` };
+    }
+    // A 5xx that matched no contract (e.g. the proxy's generic "Internal server
+    // error") is the service failing, not a client defect \u2014 mirrors
+    // mapGeminiClientError's fallback so atlas_chat gives the same reassurance
+    // as the plain chat path instead of the generic UNKNOWN sentence.
+    if (typeof status === 'number' && status >= 500) {
+        return { kind: 'error', code: 'SERVICE_UNAVAILABLE', text: "I'm temporarily unavailable. Please try again in a moment." };
     }
     return { kind: 'error', code: 'UNKNOWN', text: 'Something went wrong on my end. Try asking again!' };
 }
@@ -2397,7 +2404,7 @@ export const getAtlasResponse = async (
         // Quota is a control-flow signal the caller unwinds on, not a failure.
         if (msg === 'ATLAS_QUOTA') throw error;
 
-        const errorReply = buildAtlasErrorReply(msg, persona);
+        const errorReply = buildAtlasErrorReply(msg, persona, error?.status);
 
         // Report the UNDERLYING error before it is swapped for friendly copy —
         // expected states (rate limit / Pro gate / offline) are filtered inside.
