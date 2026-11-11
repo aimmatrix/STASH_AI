@@ -1,23 +1,23 @@
 # Stash Assistant: report
 
-This file has three parts. **Where it stands now** and **Known limits now** are current at commit `c86eba36`
-(11 Nov 2026, after Phase 8). **Open decisions and what's next** points to the current list. Everything under **History** is the
+This file has three parts. **Where it stands now** and **Known limits now** are current at the commit that adds this text
+(11 Nov 2026, after Phase 8; the code was last changed by task 8.6's final patch, on top of `245ca465`). **Open decisions and what's next** points to the current list. Everything under **History** is the
 report of the first prototype build on 8 Nov 2026, kept as it was written; a note says where later work changed it.
 How the product works now is in `PLAN.md`. The phase-by-phase record is in `reports/PHASE-0.md` to `PHASE-8.md` and
 `reports/BUILD-SUMMARY.md`.
 
 ## Where it stands now
 
-Branch `feat/stash-assistant-product` (local only, not pushed), commit `c86eba36`. Gates, run from `stash-assistant/` with
-the model keys unset, each on its own. Last full run recorded in `reports/RUN5-STATE.md` (after the 8.6 fixer and the 8.7 build):
+Branch `feat/stash-assistant-product` (local only, not pushed), at the commit that adds this text (the code was last changed by task 8.6's final patch, on top of `245ca465`). Gates, run from `stash-assistant/` with
+the model keys unset, each on its own: see `reports/PHASE-8.md` for the latest full run.
 
 | Gate | Result |
 |---|---|
-| `npm run typecheck` | exit 0 |
-| `npx vitest run` | exit 0; 81 files, 4,457 passed, 1 skipped (4,458) |
-| `npm run e2e` | exit 0; Sam, Priya, Jay and Alex each "0 problems" |
+| `npm run typecheck` | see `reports/PHASE-8.md` |
+| `npx vitest run` | see `reports/PHASE-8.md` |
+| `npm run e2e` | see `reports/PHASE-8.md` |
 
-The gates for the final commit of Phase 8 are in `reports/PHASE-8.md`. The one skipped test is date-gated to the demo day
+The one skipped test is date-gated to the demo day
 (`test/fixtures.spec.ts`, Sam's 8-week spending mix).
 
 What the prototype became (one line per phase; details in the phase reports):
@@ -112,7 +112,7 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 **Fixed in Phase 8** (no longer limits; listed so nobody looks for them)
 - WhatsApp's 24-hour window: outside it only an approved template goes, one a day, and a refused send leaves the day free (`PLAN.md` 3.7, 4.1).
 - "Delete my data" and a full refund cancel the Stripe subscription at once; the delete confirmation no longer points to BILLING; every Stripe call has an 8-second timeout (`STRIPE_TIMEOUT_MS`).
-- Spend sentences: "£1 500", "£5 000", "₦5 thousand", "₦2 billion" and "£1.5 m" are the full amount or ask; ranges ask; two amounts, unit prices and counts offer a total or ask; "I saved £50", "put £20 aside", "returned the jacket, £50 back", "took out £50 cash", "my balance is £340", "tickets are £40 each", "sold my bike for £100", "won £50" and "found £10" are not spends; "yesterday" and "last night" are dated yesterday when the week allows it, otherwise nothing is logged (`PLAN.md` 8.2).
+- Spend sentences (`PLAN.md` 8.2): two spent amounts offer the sum first and the amount the spending verb owns second ("£50 jacket, paid £30 in the sale" offers £80 or £30); a not-spend reason never drops a text that also has a spend signal ("won £5 but spent £10 on tickets" logs £10, "got £20 from mum, lunch £8" logs £8: it logs or asks, never "haven't counted"); money coming in or held is never added into a spend; a word beside an amount is not a spend signal when money in follows within two words ("£12 uber refund", "£500 christmas bonus" and "there's £80 in my account" keep their money-in or balance reading and are not logged; "£30 lunch money" on its own still logs); "same as", "like" or "cheaper than yesterday" stays on today while "since", "from" or "more than yesterday" asks. Also: "£1 500", "£5 000", "₦5 thousand", "₦2 billion" and "£1.5 m" are the full amount or ask; ranges ask; two amounts, unit prices and counts offer a total or ask; "I saved £50", "put £20 aside", "returned the jacket, £50 back", "took out £50 cash", "my balance is £340", "tickets are £40 each", "sold my bike for £100", "won £50" and "found £10" are not spends; "yesterday" and "last night" are dated yesterday when the week allows it, otherwise nothing is logged (`PLAN.md` 8.2).
 - No public sign-up and no way to open the allow-list (now `POST /api/signup` and `*`, `PLAN.md` 4.6 and 5.1).
 
 **Storage** (Phase 6)
