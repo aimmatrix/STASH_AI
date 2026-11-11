@@ -22,7 +22,7 @@ import { settleTrialPrice, trialDue, trialPhase, updatesStopped } from '../src/b
 import { priceFor } from '../src/billing/price';
 import { accessOf, billingRuns } from '../src/billing/subscription';
 import {
-  addCalendarMonths, betaOpen, founderEndDay, founderList, founderListFrom, isFounder, launchDate, parseBuyersCsv, setFounderList,
+  FOUNDER_MATCH_BY_EMAIL, addCalendarMonths, betaOpen, founderEndDay, founderList, founderListFrom, isFounder, launchDate, parseBuyersCsv, setFounderList,
 } from '../src/billing/founders';
 import { createBilling } from '../src/billing/portal';
 import { paymentProvider } from '../src/billing/provider';
@@ -205,18 +205,21 @@ describe('2a. who is a founder', () => {
   const list = parseBuyersCsv(toCsv(buyers));
   const p = (o: { phone?: string; email?: string; paidAt?: string; subscription?: SubscriptionRecord }) => ({ phone: o.phone ?? '+447700900555', ...o });
 
-  it('a paid-waitlist buyer by exact phone (E.164 after normalising) or by email (trimmed, any case)', () => {
+  it('a paid-waitlist buyer by exact phone (E.164 after normalising); by email (trimmed, any case) only with FOUNDER_MATCH_BY_EMAIL', () => {
     expect(isFounder(p({ phone: '+447700900123' }), list)).toBe(true);
     expect(isFounder(p({ phone: '+2348012345678' }), list)).toBe(true);
-    expect(isFounder(p({ email: ' ada@example.COM ' }), list)).toBe(true);
+    // Task 8.2 rework: an email is never verified, so by default it matches nobody (owner question).
+    expect(FOUNDER_MATCH_BY_EMAIL).toBe(false);
+    expect(isFounder(p({ email: ' ada@example.COM ' }), list)).toBe(false);
+    expect(isFounder(p({ email: ' ada@example.COM ' }), list, true)).toBe(true);
   });
 
   it('never a partial match, and a refunded buyer is not one', () => {
     expect(isFounder(p({ phone: '+44770090012' }), list)).toBe(false);
     expect(isFounder(p({ phone: '+4477009001234' }), list)).toBe(false);
-    expect(isFounder(p({ email: 'ada@example.co' }), list)).toBe(false);
-    expect(isFounder(p({ email: 'xada@example.com' }), list)).toBe(false);
-    expect(isFounder(p({ phone: '+447700900999', email: 'gone@example.com' }), list)).toBe(false);
+    expect(isFounder(p({ email: 'ada@example.co' }), list, true)).toBe(false);
+    expect(isFounder(p({ email: 'xada@example.com' }), list, true)).toBe(false);
+    expect(isFounder(p({ phone: '+447700900999', email: 'gone@example.com' }), list, true)).toBe(false);
   });
 
   it('someone with paidAt only (paid before subscriptions were tracked) is a founder; a subscriber is not', () => {
@@ -268,7 +271,8 @@ describe('2c. founder access in the four launch cases (a paidAt-only founder and
   const NOW = new Date(START); // Mon 9 Nov 2026
   const paidAtOnly = { phone: UK_PHONE, paidAt: '2026-08-01T10:00:00Z' };
   const waitlist = { phone: LAGOS_PHONE, email: 'ada@example.com' };
-  beforeEach(() => { setFounderList(founderListFrom([{ email: 'ada@example.com' }])); });
+  // Matched by phone (FOUNDER_MATCH_BY_EMAIL is false: the email alone would not count; see 2a).
+  beforeEach(() => { setFounderList(founderListFrom([{ phone: LAGOS_PHONE, email: 'ada@example.com' }])); });
 
   it('launch date unset (the beta): free, even years on', () => {
     expect(accessOf(paidAtOnly, NOW, {})).toEqual({ access: true, state: 'founder' });

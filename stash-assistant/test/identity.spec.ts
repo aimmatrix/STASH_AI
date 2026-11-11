@@ -633,6 +633,31 @@ describe('5. signing up again with a known number never deletes, resets or re-we
     expect(after.profile.email).toBe('sam@example.com');
   });
 
+  // Task 8.2 rework: the name and email above are kept because this account has something at stake (paidAt, a pay token, a bank).
+  // The same pending number with NOTHING at stake has a disputed name and email cleared (onboard.ts CLEAR_DISPUTED_SIGN_UP), never replaced.
+  it('a pending number with no payment, subscription or bank: a different name or email clears both; consent and app as above; nothing sent', async () => {
+    const w = await rich({ texted: false });
+    const s = w.store.require(w.userId);
+    delete s.profile.paidAt;
+    delete s.profile.subscription;
+    delete s.bank;
+    w.store.put(s);
+    const before = structuredClone(s);
+    w.setNow(plus(MON, HOUR));
+    await onboardUser(w.deps, stranger);
+    const after = w.store.require(w.userId);
+    const expected = structuredClone(before);
+    expected.profile.consentAt = plus(MON, HOUR);
+    expected.profile.name = '';
+    delete expected.profile.email;
+    expected.flags.channel = 'imessage';
+    expected.flags.sendToIMessage = true;
+    expected.flags.sendToWhatsApp = false;
+    expect(strip(after)).toEqual(strip(expected));
+    expect(after.outbox).toHaveLength(before.outbox.length);
+    expect(after.profile.name).not.toBe(stranger.name);
+  });
+
   it('a sign-up that is not valid still fails for a known number, and nothing changes', async () => {
     const w = await rich();
     await expect(onboardUser(w.deps, { ...stranger, consent: false })).rejects.toThrow('Tick the box');

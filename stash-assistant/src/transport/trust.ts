@@ -5,6 +5,7 @@
 // lastInboundAt (WhatsApp) or lastIMessageAt (iMessage) for exactly those, and nothing else sets them. So "has texted first"
 // is "that stamp exists". Accounts saved before this rule keep working the same way: whoever has texted has a stamp.
 import type { Channel, OutboundKind, UserState } from '../types';
+import { betaOpen, founderList, isFounder, type FounderEnv, type FounderProfile } from '../billing/founders';
 
 export function hasTextedFirst(state: UserState, channel: Channel): boolean {
   return Boolean(channel === 'imessage' ? state.flags.lastIMessageAt : state.flags.lastInboundAt);
@@ -54,4 +55,19 @@ export function parseAllowList(raw: string | undefined, normalise: (s: string) =
     if (p.length > 0) list.push(p);
   }
   return list;
+}
+
+/**
+ * THE admission rule (task 8.2), one function for both directions: a text coming in (server/inbound.ts admitInbound, the sign-up route)
+ * and every message going out (transport/index.ts, the last gate). A number written in the list by hand: yes (the owner's pick). `*`:
+ * from LAUNCH_DATE anyone; while the beta is on (betaOpen) only a founder (isFounder: by phone, and by email only if
+ * FOUNDER_MATCH_BY_EMAIL). Otherwise no.
+ * FAIL-SAFE: unsure (no buyers list, an odd LAUNCH_DATE keeps the beta on) means not let in; a number inbound would not let in is never
+ * texted proactively either.
+ */
+export function allowListAdmits(env: FounderEnv, list: AllowList, phone: string, who: FounderProfile, now: Date): boolean {
+  if (list.indexOf(phone) >= 0) return true;
+  if (!list.all || !E164.test(phone)) return false;
+  if (!betaOpen(now, env)) return true;
+  return isFounder(who, founderList(env, now.getTime()));
 }

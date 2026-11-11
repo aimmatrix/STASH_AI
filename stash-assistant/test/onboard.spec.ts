@@ -146,7 +146,10 @@ describe('onboardUser: validation and replacing', () => {
     expect(second.userId).toBe(first.userId);
     expect(store.list()).toHaveLength(1);
     const state = store.require(second.userId);
-    expect(state.profile.name).toBe('Sam');
+    // Task 8.2 rework: this number has not texted yet and the two sign-ups disagree on the name, so neither is believed (CLEAR_DISPUTED_SIGN_UP):
+    // the name is cleared, never replaced by the second one. Nothing else changes.
+    expect(state.profile.name).toBe('');
+    expect(state.profile.name).not.toBe('Samantha');
     expect(state.profile.personaId).toBe('sam');
     expect(state.flags.streak).toBe(4);
     expect(state.outbox.map((m) => m.kind)).toEqual(['welcome', 'question']);

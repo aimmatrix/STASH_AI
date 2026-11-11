@@ -44,7 +44,7 @@ export function welcome(i: {
   name: string; plan: WeekPlan; allowanceToday: Pence; usualWeek: Pence; questionCount: number;
 }): string {
   const { plan } = i;
-  const me = `Hey ${displayName(i.name)} 👋 I'm Stash:`;
+  const me = `Hey ${displayName(i.name) || 'there'} 👋 I'm Stash:`;
   const from = plan.prorated ? plan.countFrom : plan.weekStart;
   let first: string;
   if (plan.shortfall) {
@@ -104,7 +104,7 @@ export function dailyReminder(i: {
   name: string; day: DayState; billsSoon: { label: string; amount: Pence; due: IsoDay }[]; today: IsoDay;
   heldOver?: { spent: Pence; allowance: Pence };
 }): string {
-  const lines: string[] = [`Morning ${displayName(i.name)} ☀️ ${todayLine(i.day)}`];
+  const lines: string[] = [`Morning ${displayName(i.name) || 'there'} ☀️ ${todayLine(i.day)}`];
   if (i.heldOver && i.heldOver.spent > i.heldOver.allowance) {
     lines.push(
       `Yesterday you spent ${money(i.heldOver.spent)}, ${money(i.heldOver.spent - i.heldOver.allowance)} over your ${money(i.heldOver.allowance)}. `

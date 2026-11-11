@@ -29,7 +29,7 @@ export function alreadySetUp(): string {
  */
 export function intro(name: string): string {
   return [
-    `Hey ${displayName(name)} 👋 I'm Stash: I'll tell you what you can spend each week, send a recap every Sunday, and answer when you text me.`,
+    `Hey ${displayName(name) || 'there'} 👋 I'm Stash: I'll tell you what you can spend each week, send a recap every Sunday, and answer when you text me.`,
     `You get ${TRIAL_DAYS} days free, no card needed.`,
   ].join('\n');
 }

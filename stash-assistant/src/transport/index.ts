@@ -24,7 +24,7 @@ import { allowList, sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendR
 import { templateLanguage, templateSid, validCall, windowOpen } from './templates';
 import { timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
-import { SIGN_UP_KINDS, hasTextedFirst } from './trust';
+import { SIGN_UP_KINDS, allowListAdmits, hasTextedFirst, type AllowList } from './trust';
 import { LINK_TTL_MS, newToken, tokenLive } from '../brain/identity';
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -202,9 +202,12 @@ export function createSender(o: {
     const channel = channelOf(state);
 
     let delivery: Delivery = { channel: 'simulator', ok: true };
+    // The allow-list, with the same admission rule inbound uses (task 8.2, transport/trust.ts allowListAdmits): a number the open list
+    // (`*`) does not let in (in the beta, anyone but a founder) is never sent anything but the answer to STOP, START or DELETE ('optout').
+    const admits = (list: AllowList) => list.includes(phone) && (kind === 'optout' || allowListAdmits(env, list, phone, state.profile, clock.now()));
     if (channel === 'imessage') {
       const cfg = loopConfig(env);
-      const allowed = imessageAllowList(env).includes(phone);
+      const allowed = admits(imessageAllowList(env));
       if (state.flags.sendToIMessage && cfg && allowed) {
         delivery = await viaIMessage(state, message, phone);
       } else if (state.flags.sendToIMessage) {
@@ -212,7 +215,7 @@ export function createSender(o: {
       }
     } else {
       const cfg = twilioConfig(env);
-      const allowed = allowList(env).includes(phone);
+      const allowed = admits(allowList(env));
       if (state.flags.sendToWhatsApp && cfg && allowed) {
         delivery = hasTextedFirst(state, 'whatsapp') ? await viaWhatsApp(state, kind, message, phone, opts) : untrusted(userId, 'whatsapp', kind);
       } else if (state.flags.sendToWhatsApp) {
@@ -234,7 +237,9 @@ export function createSender(o: {
     const state = store.get(userId);
     if (!state || channelOf(state) !== 'whatsapp') return { via: 'free' };
     const phone = normalisePhone(state.profile.phone);
-    if (!state.flags.sendToWhatsApp || !twilioConfig(env) || !allowList(env).includes(phone) || !hasTextedFirst(state, 'whatsapp')) return { via: 'free' };
+    const list = allowList(env);
+    if (!state.flags.sendToWhatsApp || !twilioConfig(env) || !list.includes(phone) || !allowListAdmits(env, list, phone, state.profile, clock.now())
+      || !hasTextedFirst(state, 'whatsapp')) return { via: 'free' };
     if (windowOpen(state.flags.lastInboundAt, clock.now())) return { via: 'free' };
     const lang = templateLanguage(phone);
     return { via: 'template', lang, usedToday: state.flags.lastTemplateDay === localDay(state), ready: (name) => templateSid(env, name, lang) !== null };
@@ -249,9 +254,11 @@ export function createSender(o: {
     // They go on the app the person is on NOW (the last one they texted on), and only once they have texted on it.
     const channel = channelOf(state);
     if (!hasTextedFirst(state, channel)) return 0;
+    const list = channel === 'imessage' ? imessageAllowList(env) : allowList(env);
+    if (!list.includes(phone) || !allowListAdmits(env, list, phone, state.profile, clock.now())) return 0; // task 8.2: not let in
     if (channel === 'imessage') {
-      if (!loopConfig(env) || !state.flags.sendToIMessage || !imessageAllowList(env).includes(phone)) return 0;
-    } else if (!twilioConfig(env) || !state.flags.sendToWhatsApp || !allowList(env).includes(phone)) {
+      if (!loopConfig(env) || !state.flags.sendToIMessage) return 0;
+    } else if (!twilioConfig(env) || !state.flags.sendToWhatsApp) {
       return 0;
     }
     // CLAIM them before the first await: from here no other caller (a second text arriving at once, a second flush) sees them as

@@ -140,7 +140,7 @@ export function createMono(
         body: JSON.stringify({
           // Mono requires an email per customer. Sign-up asks for one; the placeholder only covers
           // accounts made before it did (demo or test users).
-          customer: { name: i.name, email: i.email ?? `${i.userId}@users.stashai.co.uk` },
+          customer: { name: i.name || 'Stash user', email: i.email ?? `${i.userId}@users.stashai.co.uk` },
           meta: { ref: i.token },
           scope: 'auth',
           redirect_url: i.callbackUrl,

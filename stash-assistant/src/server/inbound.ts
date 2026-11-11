@@ -7,7 +7,7 @@ import { betaOpen, founderList, isFounder, type FounderEnv, type FounderProfile 
 import { signUpFirst, waitlistFirst } from '../copy/replies';
 import { imessageAllowList } from '../transport/loopmessage';
 import { allowList } from '../transport/twilio';
-import type { AllowList } from '../transport/trust';
+import { allowListAdmits, type AllowList } from '../transport/trust';
 import type { Deps, InboundMessage, Store } from '../types';
 
 /**
@@ -82,7 +82,8 @@ export function listedByHand(list: AllowList, phone: string): boolean {
 
 /**
  * May this person in through the OPEN allow-list (`*`) right now? From LAUNCH_DATE on, anyone. While the beta is on (billing/founders.ts
- * betaOpen), only a founder: a paid-waitlist buyer matched EXACTLY by phone or email, or someone with `paidAt` only (isFounder).
+ * betaOpen), only a founder: a paid-waitlist buyer matched EXACTLY by phone (by email only if FOUNDER_MATCH_BY_EMAIL), or someone with
+ * `paidAt` only (isFounder).
  * Assumption F: a buyer is let in the moment they sign up or text in; Stash never messages them first.
  * FAIL-SAFE: unsure (no list, a read error keeps the last list, an odd LAUNCH_DATE keeps the beta on) means not a founder unless matched.
  */
@@ -97,14 +98,17 @@ export function openDoorLetsIn(env: FounderEnv, now: Date, who: FounderProfile):
  * A person who has texted STOP is never sent a line (their texts go to the brain only when they are let in, which handles START).
  * FAIL-SAFE: a number that is not a whole E.164 number is ignored; when unsure, nothing is created and nothing is sent.
  */
-export function admitInbound(o: { env: FounderEnv; store: Store; now: Date; app: 'whatsapp' | 'imessage'; phone: string }): InboundDoor {
+export function admitInbound(o: { env: FounderEnv; store: Store; now: Date; app: 'whatsapp' | 'imessage'; phone: string; text?: string }): InboundDoor {
   if (!E164.test(o.phone)) return 'ignore';
   const list = appAllowList(o.env, o.app);
   if (listedByHand(list, o.phone)) return 'brain';
   if (!list.all) return 'ignore';
   const account = o.store.findByPhone(o.phone);
   if (account) {
-    if (openDoorLetsIn(o.env, o.now, account.profile)) return 'brain';
+    if (allowListAdmits(o.env, list, o.phone, account.profile, o.now)) return 'brain';
+    // STOP, START after a STOP, "delete my data" and its confirmation ALWAYS reach the brain from an existing account, let in or not:
+    // opting out must never be swallowed (the brain records it; the sender lets only its 'optout' answer through to a number not let in).
+    if (o.text !== undefined && isOptOutInput(account, o.text)) return 'brain';
     return account.profile.stopped ? 'ignore' : 'waitlist_line';
   }
   return openDoorLetsIn(o.env, o.now, { phone: o.phone }) ? 'signup_line' : 'waitlist_line';

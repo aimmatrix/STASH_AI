@@ -221,7 +221,7 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
 }
 
 export function smalltalk(i: { name: string }): string {
-  return `Hi ${displayName(i.name)} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
+  return `Hi ${displayName(i.name) || 'there'} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
 }
 
 /** Exactly one '?'. */

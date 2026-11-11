@@ -16,7 +16,7 @@
 //  - a day the target month does not have (31 Jan + 3 months) moves LATER, to the first day of the next month, never earlier;
 //  - a buyers file that cannot be read keeps the last list that could (founders are never dropped by a read error);
 //  - matching is exact after normalisation (E.164 phone, lower-cased trimmed email): never a partial match, so a stranger is never
-//    taken for a founder, and a founder is matched by either of the two they gave.
+//    taken for a founder. By phone only while FOUNDER_MATCH_BY_EMAIL is false (an email is never verified; owner question).
 import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { IsoDay, Profile } from '../types';
@@ -26,6 +26,14 @@ import { normaliseEmail, normalisePhone } from '../store/store';
 
 export type FounderEnv = Record<string, string | undefined>;
 export type FounderProfile = Pick<Profile, 'paidAt' | 'subscription'> & Partial<Pick<Profile, 'phone' | 'email' | 'country' | 'currency' | 'tz'>>;
+
+/**
+ * OWNER QUESTION (task 8.2 rework): may a founder be matched by EMAIL? Assumption F said "by phone or email", but Stash never verifies an
+ * email: anyone who knows a founder's address could sign up their own phone with it and get founder access (and learn the address is on
+ * the waitlist). A phone is proven the moment its owner texts Stash from it. SAFE DEFAULT: phone only, until emails are verified. This one
+ * constant governs everything (admission at sign-up and inbound, isFounder, accessOf, the free-period end).
+ */
+export const FOUNDER_MATCH_BY_EMAIL = false;
 
 /** OWNER ASSUMPTION B: how many calendar months after LAUNCH_DATE a founder stays free. */
 export const FOUNDER_FREE_MONTHS = 3;
@@ -169,11 +177,15 @@ export function paidAtOnly(profile: Pick<Profile, 'paidAt' | 'subscription'>): b
   return Boolean(profile.paidAt) && (!sub || sub.status === 'incomplete');
 }
 
-/** Is this person a founder? A paid-waitlist buyer by exact phone or email, or someone with `paidAt` only. For task 8.2 as well. */
-export function isFounder(profile: FounderProfile, list: FounderList = founderList()): boolean {
+/**
+ * Is this person a founder? A paid-waitlist buyer by exact phone (or email, only when FOUNDER_MATCH_BY_EMAIL), or someone with `paidAt`
+ * only. For task 8.2 as well. `byEmail` exists for tests of the switch; nothing else passes it.
+ */
+export function isFounder(profile: FounderProfile, list: FounderList = founderList(), byEmail: boolean = FOUNDER_MATCH_BY_EMAIL): boolean {
   if (paidAtOnly(profile)) return true;
   const phone = founderPhone(profile.phone);
   if (phone && list.phones.has(phone)) return true;
+  if (!byEmail) return false;
   const email = normaliseEmail(profile.email);
   return email !== null && list.emails.has(email);
 }

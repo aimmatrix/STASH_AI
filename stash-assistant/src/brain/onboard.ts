@@ -14,7 +14,7 @@ import { startBankOnboarding } from './linking';
 import { newUserId } from './identity';
 import { track } from '../analytics';
 import { channelOf } from '../transport';
-import { hasTextedFirst } from '../transport/trust';
+import { hasTextedFirst, SIGN_UP_KINDS } from '../transport/trust';
 
 /** personaId for the launch flow: no demo bank, they link a real one in the chat. */
 export const BANK_IN_CHAT = 'bank';
@@ -130,6 +130,42 @@ export async function onboardUser(
 }
 
 /**
+ * OWNER QUESTION (task 8.2 rework): two sign-ups for the same never-texted number that give a different name or email. Either could be the
+ * number's owner, so neither is believed: BOTH are cleared, but only on an account with nothing at stake (nothingAtStake below). SAFE DEFAULT: the welcome then greets "Hey there" (no name), and no email is
+ * passed to Stripe Checkout (which asks for its own) or to the bank provider. A number that has texted Stash is never touched here.
+ */
+export const CLEAR_DISPUTED_SIGN_UP = true;
+
+/**
+ * Only an account with nothing at stake is cleared: no payment, no subscription, no linked bank. Anyone else keeps the stored name and
+ * email exactly as they are (the old rule), because receipts, the CANCEL portal and the bank link rely on them, and a stranger typing the
+ * number must not be able to break that. (Their held messages still go only to the number's owner, once it texts.)
+ */
+function nothingAtStake(state: UserState): boolean {
+  return !state.profile.paidAt && !state.profile.subscription && !state.bank;
+}
+
+function signUpsDisagree(state: UserState, i: { name?: string; email?: string }): boolean {
+  if (!CLEAR_DISPUTED_SIGN_UP || !nothingAtStake(state)) return false;
+  const name = displayName(i.name ?? '');
+  const email = normaliseEmail(i.email);
+  // FAIL-SAFE: a name or email given on one side and not the other, or already cleared, counts as different (unsure = clear).
+  return name !== (state.profile.name ?? '') || email !== normaliseEmail(state.profile.email);
+}
+
+/** Clears the name and email, and takes the old name out of the sign-up messages still held for the number's first text. */
+function forgetNameAndEmail(state: UserState): void {
+  const old = state.profile.name ?? '';
+  state.profile.name = '';
+  delete state.profile.email;
+  if (!old) return;
+  const greeting = `Hey ${displayName(old)} 👋`;
+  for (const m of state.outbox) {
+    if (m.delivery?.status === 'held' && SIGN_UP_KINDS.has(m.kind) && m.text.startsWith(greeting)) m.text = `Hey there 👋${m.text.slice(greeting.length)}`;
+  }
+}
+
+/**
  * A sign-up for a number that already has a Stash. FAIL-SAFE: it cannot be known who typed the number, so
  *  - a person who has texted Stash (a trusted number) keeps everything exactly as it is. Nothing is updated, not even the
  *    consent time or the app. They get ONE short "You're already set up" line, never in their quiet hours, never while
@@ -141,12 +177,13 @@ export async function onboardUser(
  */
 async function signUpAgain(
   deps: Deps, state: UserState,
-  i: { channel?: Channel; sendToWhatsApp?: boolean; sendToIMessage?: boolean },
+  i: { name?: string; email?: string; channel?: Channel; sendToWhatsApp?: boolean; sendToIMessage?: boolean },
 ): Promise<{ userId: string; existing: true }> {
   const { store, clock } = deps;
   const now = clock.now();
   const userId = state.profile.userId;
   if (!hasTextedFirst(state, channelOf(state))) {
+    if (signUpsDisagree(state, i)) forgetNameAndEmail(state);
     state.profile.consentAt = now.toISOString();
     if (i.channel) state.flags.channel = i.channel;
     state.flags.sendToWhatsApp = i.sendToWhatsApp ?? false;

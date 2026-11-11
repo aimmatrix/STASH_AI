@@ -14,15 +14,23 @@ import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { createClock } from '../src/clock';
 import { onboardUser, BANK_IN_CHAT } from '../src/brain/onboard';
 import { setFounderList } from '../src/billing/founders';
+import { accessOf } from '../src/billing/subscription';
 import { admitInbound, doorLine, receiveInbound } from '../src/server/inbound';
 import { DOOR_LINE_PER_PHONE, SIGNUP_BODY_LIMIT, SIGNUP_PER_IP, SIGNUP_PER_PHONE } from '../src/server/rateLimit';
 import { buildServer, signupPhone, type AppHandlers } from '../src/server/routes';
 import { createWaitlist } from '../src/server/waitlist';
+import { registerLinkRoutes } from '../src/server/linkRoutes';
+import { createProviders } from '../src/bank';
+import { getPersona } from '../src/fixtures/personas';
+import { advanceTo } from '../src/scheduler/scheduler';
 import { createStore, newUserState, normalisePhone } from '../src/store/store';
 import { createSender } from '../src/transport';
 import { imessageAllowList, loopConfig } from '../src/transport/loopmessage';
 import { allowList, computeSignature, twilioConfig } from '../src/transport/twilio';
-import type { Deps, Store, UserView } from '../src/types';
+import type { DayState, Deps, Store, UserView } from '../src/types';
+import { smalltalk } from '../src/copy/replies';
+import { intro } from '../src/copy/linking';
+import { dailyMorningTemplate, TEMPLATE_LANGUAGES, TEMPLATE_NAMES, templateEnvName } from '../src/transport/templates';
 import { ADMIN_SECRET } from './support/admin';
 
 const BASE = 'https://stash.example.test';
@@ -94,10 +102,18 @@ async function boot(env: Env, o: { at?: string; store?: Store; w?: ReturnType<ty
     setWhatsApp: () => no(), setIMessage: () => no(),
   };
   const w = o.w ?? wall();
+  const stripeCalls: string[] = [];
+  const stripeFetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    stripeCalls.push(String(init?.body ?? ''));
+    return new Response(JSON.stringify({ id: 'cs_test_abcdefghijkl', url: 'https://checkout.stripe.com/x' }), { status: 200 });
+  }) as typeof fetch;
   const app = await buildServer({
     store, clock, handlers, env, webDir, waitlist: createWaitlist(), now: w.now, providerFetch: fetchImpl, log: (l) => o.logs?.push(l),
+    register: (a) => registerLinkRoutes(a, {
+      deps, providers: createProviders(env, (async () => { throw new Error('no network'); }) as typeof fetch, () => clock.now()), env, baseUrl: BASE, stripeFetch,
+    }),
   });
-  return { app, store, clock, calls, counts, w };
+  return { app, store, clock, calls, counts, w, deps, stripeCalls };
 }
 
 const form = (over: Record<string, unknown> = {}) => ({
@@ -123,11 +139,11 @@ const loop = (app: App, from: string, text: string, id: string) => app.inject({
   payload: { event: 'message_inbound', webhook_id: `wh_${id}`, message_id: `m_${id}`, contact: from, text },
 });
 
-function trustedAccount(store: Store, phone: string, extra: Partial<{ email: string; paidAt: string; stopped: boolean }> = {}) {
+function trustedAccount(store: Store, phone: string, extra: Partial<{ email: string; paidAt: string; stopped: boolean }> = {}, history = false) {
   const s = newUserState({
     userId: `u_${phone.slice(-3)}`, name: 'Pat', phone, personaId: 'sam', tz: 'Europe/London', dailyReminders: false, paused: false,
     consentAt: '2026-11-01T09:00:00.000Z', joinedAt: '2026-11-01T09:00:00.000Z', ...extra,
-  }, []);
+  }, history ? getPersona('sam')!.history('2026-11-11') : []);
   s.flags.sendToWhatsApp = true;
   s.flags.channel = 'whatsapp';
   s.flags.lastInboundAt = '2026-11-11T11:00:00.000Z';
@@ -260,8 +276,7 @@ describe('POST /api/signup is public', () => {
 
 describe('the sign-up limits', () => {
   it('per IP: the sign-up limit per address, then 429 and nothing made', async () => {
-    setFounderList({ phones: new Set(), emails: new Set(['f@example.com']) });
-    const t = await boot(OPEN);
+    const t = await boot(OPEN, { at: AFTER_LAUNCH });
     for (let i = 0; i < SIGNUP_PER_IP.limit; i++) {
       expect((await signup(t.app, form({ phone: `+4477009010${String(i).padStart(2, '0')}`, email: 'f@example.com' }))).statusCode).toBe(200);
     }
@@ -434,12 +449,22 @@ describe('the beta gate', () => {
     await t.app.close();
   });
 
-  it('before launch: a founder matched by email only signs up (Assumption F)', async () => {
+  it('before launch: a founder\'s EMAIL with another phone is not a founder (FOUNDER_MATCH_BY_EMAIL is false: emails are not verified)', async () => {
     founders();
     const t = await boot(OPEN);
-    await signup(t.app, form({ phone: STRANGER, email: ' Founder@Example.com ' }));
+    const res = await signup(t.app, form({ phone: STRANGER, email: ' Founder@Example.com ' }));
+    expect(res.statusCode).toBe(200);
     await settled();
-    expect(t.store.findByPhone(STRANGER)?.profile.email).toBe(FOUNDER_EMAIL);
+    expect(t.counts.onboard).toBe(0);
+    expect(t.store.findByPhone(STRANGER)).toBeUndefined();
+    // The reviewer's probe: then text "Hi Stash" from that phone. The waitlist line, no account, no bank link.
+    await twilio(t.app, STRANGER, 'Hi Stash', 'SMx');
+    expect(t.calls).toHaveLength(1);
+    expect(new URLSearchParams(t.calls[0].body).get('Body')).toContain(`${BASE}/waitlist`);
+    expect(t.store.list()).toHaveLength(0);
+    // And billing never treats that profile as a founder.
+    expect(accessOf({ phone: STRANGER, email: FOUNDER_EMAIL }, new Date(NOW), { LAUNCH_DATE: LAUNCH }).state).not.toBe('founder');
+    expect(accessOf({ phone: FOUNDER }, new Date(NOW), { LAUNCH_DATE: LAUNCH }).state).toBe('founder');
     await t.app.close();
   });
 
@@ -507,10 +532,14 @@ describe('the beta gate', () => {
     await t.app.close();
 
     const store = createStore();
-    trustedAccount(store, '+447700900888', { email: FOUNDER_EMAIL }); // a founder by email, texting from another phone
+    trustedAccount(store, FOUNDER, { email: 'pat@example.com' });
+    trustedAccount(store, '+447700900888', { email: FOUNDER_EMAIL }); // the founder's email on another phone: not a founder (phone only)
     const u = await boot(OPEN, { store });
-    await twilio(u.app, '+447700900888', 'how am I doing', 'SM1');
+    await twilio(u.app, FOUNDER, 'how am I doing', 'SM1');
     expect(u.counts.inbound).toBe(1);
+    await twilio(u.app, '+447700900888', 'how am I doing', 'SM2');
+    expect(u.counts.inbound).toBe(1);
+    expect(new URLSearchParams(u.calls.at(-1)!.body).get('Body')).toContain(`${BASE}/waitlist`);
     await u.app.close();
   });
 
@@ -544,5 +573,115 @@ describe('the admin sign-up is unchanged', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toEqual({ userId: expect.stringMatching(/^u_/), textFirst: expect.any(String) });
     await u.app.close();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Rework round 1
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** A made-up Content SID for every template and language. */
+function templateSids(): Record<string, string> {
+  const out: Record<string, string> = {};
+  let i = 0;
+  for (const n of TEMPLATE_NAMES) for (const l of TEMPLATE_LANGUAGES) out[templateEnvName(n, l)] = `HX${(i++).toString(16).padStart(32, '0')}`;
+  return out;
+}
+const NOBODY = () => setFounderList({ phones: new Set(), emails: new Set() });
+const THREE_DAYS = 3 * 24 * 3_600_000;
+const bodies = (calls: Call[]) => calls.map((c) => new URLSearchParams(c.body).get('Body') ?? '');
+
+describe('rework 1: an existing account that * does not let in', () => {
+  it('its STOP reaches the brain (stopped), it gets only the STOP answer, and the scheduler sends nothing after', async () => {
+    NOBODY();
+    const store = createStore();
+    trustedAccount(store, STRANGER, {}, true);
+    const t = await boot(OPEN, { store });
+    await twilio(t.app, STRANGER, 'STOP', 'SM1');
+    expect(t.store.findByPhone(STRANGER)!.profile.stopped).toBe(true);
+    expect(t.calls).toHaveLength(1); // the STOP answer ('optout'), nothing else
+    expect(bodies(t.calls)[0]).not.toContain('waitlist');
+    await advanceTo(t.deps, new Date(t.clock.now().getTime() + THREE_DAYS));
+    expect(t.calls).toHaveLength(1); // 0 provider calls after the STOP answer
+    await t.app.close();
+  });
+
+  it('"delete my data" reaches the brain too (it asks to confirm, and the confirmation deletes)', async () => {
+    NOBODY();
+    const store = createStore();
+    trustedAccount(store, STRANGER, {}, true);
+    const t = await boot(OPEN, { store });
+    await twilio(t.app, STRANGER, 'delete my data', 'SM1');
+    expect(t.store.findByPhone(STRANGER)!.flags.deleteAskedAt).toBeDefined();
+    expect(t.counts.inbound).toBe(1);
+    await twilio(t.app, STRANGER, 'DELETE', 'SM2');
+    expect(t.counts.inbound).toBe(2);
+    expect(t.store.findByPhone(STRANGER)).toBeUndefined();
+    await t.app.close();
+  });
+
+  it('it is never sent anything proactive (a founder in the same place is)', async () => {
+    for (const founder of [false, true]) {
+      if (founder) setFounderList({ phones: new Set([STRANGER]), emails: new Set() }); else NOBODY();
+      const store = createStore();
+      trustedAccount(store, STRANGER, {}, true);
+      const t = await boot({ ...OPEN, ...templateSids() }, { store }); // every template ready, so only the gate can stop a send
+      const out = await advanceTo(t.deps, new Date(t.clock.now().getTime() + THREE_DAYS));
+      if (founder) {
+        expect(t.calls.length, 'the control: a founder does get messages').toBeGreaterThan(0);
+      } else {
+        expect(out.length, 'the scheduler did try').toBeGreaterThan(0);
+        expect(t.calls).toHaveLength(0);
+      }
+      await t.app.close();
+    }
+  });
+});
+
+describe('rework 3: two different sign-ups for a never-texted number', () => {
+  it('leave it with no name and no email: greeted "Hey there", and the checkout carries no customer_email', async () => {
+    const t = await boot({ ...OPEN, STRIPE_SECRET_KEY: 'sk_test_x' }, { at: AFTER_LAUNCH });
+    await signup(t.app, form({ name: 'Mallory', email: 'mallory@example.com' }), {}, '198.51.100.1');
+    await settled();
+    expect(t.store.findByPhone(FOUNDER)!.profile.name).toBe('Mallory');
+    await signup(t.app, form({ name: 'Sam', email: 'sam@example.com' }), {}, '198.51.100.2');
+    await settled();
+    const s = t.store.findByPhone(FOUNDER)!;
+    expect(s.profile.name).toBe('');
+    expect(s.profile.email).toBeUndefined();
+    // A third sign-up with the first details does not bring them back.
+    await signup(t.app, form({ name: 'Mallory', email: 'mallory@example.com' }), {}, '198.51.100.3');
+    await settled();
+    expect(t.store.findByPhone(FOUNDER)!.profile.name).toBe('');
+
+    await twilio(t.app, FOUNDER, 'Hi Stash', 'SM1');
+    const sent = bodies(t.calls);
+    expect(sent[0]).toMatch(/^Hey there 👋 I'm Stash:/);
+    expect(sent.join('\n')).not.toContain('Mallory');
+
+    const pay = await t.app.inject({ method: 'GET', url: `/pay/${t.store.findByPhone(FOUNDER)!.profile.payToken}` });
+    expect(pay.statusCode).toBe(303);
+    expect(t.stripeCalls).toHaveLength(1);
+    expect(new URLSearchParams(t.stripeCalls[0]).has('customer_email')).toBe(false);
+    await t.app.close();
+  });
+
+  it('the same details twice keep the name and email (only a disagreement clears them)', async () => {
+    founders();
+    const t = await boot(OPEN);
+    await signup(t.app, form({ name: 'sam', email: 'Sam@Example.com' }), {}, '198.51.100.1');
+    await settled();
+    await signup(t.app, form({ name: 'Sam', email: 'sam@example.com ' }), {}, '198.51.100.2');
+    await settled();
+    const s = t.store.findByPhone(FOUNDER)!;
+    expect(s.profile.name).toBe('Sam');
+    expect(s.profile.email).toBe('sam@example.com');
+    await t.app.close();
+  });
+
+  it('a nameless person still reads well everywhere their name is used', () => {
+    expect(smalltalk({ name: '' })).toMatch(/^Hi there 😊/);
+    expect(intro('')).toMatch(/^Hey there 👋/);
+    expect(dailyMorningTemplate('', { overWeek: false, remainingWeek: 5000, allowanceToday: 1000, spentToday: 0 } as DayState)?.vars[0]).toBe('there');
   });
 });

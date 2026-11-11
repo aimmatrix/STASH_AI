@@ -683,7 +683,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const from = typeof params.From === 'string' ? normalisePhone(params.From) : '';
     const body = typeof params.Body === 'string' ? params.Body : '';
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
-    const door = from ? admitInbound({ env, store, now: clock.now(), app: 'whatsapp', phone: from }) : 'ignore';
+    const door = from ? admitInbound({ env, store, now: clock.now(), app: 'whatsapp', phone: from, text: body }) : 'ignore';
     if (door === 'ignore') return xml(reply);
     if (body.trim() === '') return xml(reply); // media-only message: nothing to read
     // A message Twilio sent before (its retry, or a captured request replayed): 200 and nothing else. Twilio always
@@ -725,7 +725,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     }
     if (ev.type === 'ignore') return { ok: true };
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
-    const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone });
+    const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone, text: ev.text });
     if (door === 'ignore') return { ok: true };
     if (ev.messageId && !replay.firstTime('loopmessage', `msg:${ev.messageId}`)) return { ok: true }; // same text, new webhook id
     if (!inboundBySender.take(ev.phone).ok) { log('inbound rate limit: dropped an imessage text'); return { ok: true }; }

@@ -363,7 +363,7 @@ export function weeklyRecapTemplate(r: WeekReview, late = false): TemplateCall |
 /** 08:30: today's amount and the week (the over-week form when the week is already over). */
 export function dailyMorningTemplate(name: string, d: DayState): TemplateCall | null {
   if (d.overWeek || d.remainingWeek < 0) return overWeekTemplate(d);
-  return call('stash_daily_morning', [displayName(name), money(Math.max(0, d.allowanceToday - d.spentToday)), money(Math.max(0, d.remainingWeek))]);
+  return call('stash_daily_morning', [displayName(name) || 'there', money(Math.max(0, d.allowanceToday - d.spentToday)), money(Math.max(0, d.remainingWeek))]);
 }
 
 function overWeekTemplate(d: DayState): TemplateCall | null {
@@ -381,7 +381,7 @@ export function overAlertTemplate(d: DayState): TemplateCall | null {
 /** The over-alert held back overnight (quiet hours), told at 08:00. */
 export function overYesterdayTemplate(name: string, spent: Pence, allowance: Pence): TemplateCall | null {
   if (spent <= allowance) return null;
-  return call('stash_over_yesterday', [displayName(name), money(spent), money(spent - allowance), money(allowance)]);
+  return call('stash_over_yesterday', [displayName(name) || 'there', money(spent), money(spent - allowance), money(allowance)]);
 }
 
 /** A held over-alert told two or more days after it happened (it could not go before): the day is named. */
