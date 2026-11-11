@@ -164,6 +164,53 @@ const SHOULD_LOG: LogRow[] = [
   ['took out £50 and spent £30 on drinks', 3000, 'took out drinks'],
   ['got £20 cash out and bought lunch £8', 800, 'out lunch'],
   ['cash withdrawal fee £2', 200, 'withdrawal fee'],
+  // 8.6 fixer follow-up, THE SPEND SIGNAL: a not-spend word (back, sent, sold, won, balance, got) beside money the person spent never says
+  // "haven't counted"; the amount spent is logged. Findings 1-5 from the review:
+  ['taxi £12 back home', 1200, 'taxi back home'],
+  ['train £30 back to leeds', 3000, 'train back leeds'],
+  ['bolt ₦3,500 back home', 350000, 'bolt back home', 'NGN'],
+  ['got sent a £60 parking fine', 6000, 'sent parking fine'],
+  ['was sent a £40 bill for the repair', 4000, 'sent bill repair'],
+  ['got sent a ₦20,000 bill', 2000000, 'sent bill', 'NGN'],
+  ['the shop sold me a charger for £15', 1500, 'shop sold charger'],
+  ['they sold me a £30 ticket', 3000, 'they sold ticket'],
+  ['topped up my oyster balance £20', 2000, 'topped oyster balance'],
+  ['topped up my phone balance ₦2,000', 200000, 'topped phone balance', 'NGN'],
+  ['balance bike £40', 4000, 'balance bike'],
+  ['only got £10 of petrol', 1000, 'petrol'],
+  ["I've got £40 of shopping", 4000, 'shopping'],
+  ['lunch £15 on me', 1500, 'lunch'],
+  ['window cleaner £15 cash in hand', 1500, 'window cleaner hand'],
+  ['won £5 but spent £10 on tickets', 1000, 'won but tickets'],
+  // ...and the fixer's own: money in beside a spend logs only the spend; a balance beside a spend logs only the spend
+  ['got £20 from mum and spent £8 on lunch', 800, 'from mum lunch'],
+  ['got £20 from mum, lunch £8', 800, 'from mum lunch'],
+  ['got ₦10,000 from my aunt and spent ₦3,000 on suya', 300000, 'from aunt suya', 'NGN'],
+  ['won £50 at bingo then spent £20 on drinks', 2000, 'won bingo then drinks'],
+  ['sold my bike for £100 and bought a £30 helmet', 3000, 'sold bike helmet'],
+  ['sold my old phone for ₦50,000, spent ₦5,000 on data', 500000, 'sold old phone data', 'NGN'],
+  ['got paid £1200 and spent £40 on a takeaway', 4000, 'takeaway'],
+  ['my bonus came in so bought £60 trainers', 6000, 'bonus came so trainers'],
+  ['cab £25 back to the hotel', 2500, 'cab back hotel'],
+  ['mum sent me £50, petrol £30', 3000, 'mum sent petrol'],
+  ['found £10 and bought a £4 coffee', 400, 'found coffee'],
+  ['made £40 in tips, spent £15 on food', 1500, 'made tips food'],
+  ['my salary landed, paid ₦15,000 for transport', 1500000, 'salary landed transport', 'NGN'],
+  ['balance top up £10', 1000, 'balance top'],
+  ["I've got £20 left after spending £15 on lunch", 1500, 'left after lunch'],
+  ['only got ₦2,000 of airtime', 200000, 'airtime', 'NGN'],
+  ['I have £30 on me, spent £12 on lunch', 1200, 'have lunch'],
+  ['saved £20 and spent £15 on a top', 1500, 'saved top'],
+  ['drinks were £24, won £10 on the quiz', 2400, 'drinks won quiz'],
+  ['drinks were ₦8,000, won ₦2,000 on the quiz', 800000, 'drinks won quiz', 'NGN'],
+  ['chops ₦4,000 on me', 400000, 'chops', 'NGN'],
+  ['the cashier sold me a £3 bag', 300, 'cashier sold bag'],
+  ['they sold me a ₦6,000 ticket', 600000, 'they sold ticket', 'NGN'],
+  ['pocket money £10, spent £6 on sweets', 600, 'pocket money sweets'],
+  ['£500 bonus and bought a £200 tv', 20000, 'bonus tv'],
+  ['my salary of ₦150,000 came in, paid ₦20,000 for rent', 2000000, 'salary came rent', 'NGN'],
+  ['got sent ₦5,000 by my brother, bolt ₦2,500', 250000, 'sent by brother bolt', 'NGN'],
+  ['won the raffle, keke ₦500', 50000, 'won raffle keke', 'NGN'],
 ];
 
 type NoLogRow = [text: string, reply: keyof typeof REPLY, shows?: string, currency?: CurrencyCode];
@@ -300,6 +347,26 @@ const SHOULD_NOT_LOG: NoLogRow[] = [
   ['got ₦8,000 for my phone screen', 'not_sure_ngn', undefined, 'NGN'],
   ['got ₦25,000 for my anniversary dinner', 'not_sure_ngn', undefined, 'NGN'],
   ['got ₦4,000 for my laptop bag', 'not_sure_ngn', undefined, 'NGN'],
+  // 8.6 fixer follow-up, THE SPEND SIGNAL: a not-spend word beside a spend, where the amount spent is not clear: ask, never "haven't counted"
+  ['took £5 out of my wallet for a coffee', 'not_sure'],
+  ['took out £40 cash for the taxi', 'not_sure'],
+  ['took out ₦10,000 for fuel', 'not_sure_ngn', undefined, 'NGN'],
+  ['spent £10 on lunch and got £5 back', 'not_sure'],
+  ['spent £20, got £5 back', 'not_sure'],
+  ['got £15 back from Amazon and spent £20 on lunch', 'not_sure'],
+  ['spent ₦2,000 on food and got ₦500 back', 'not_sure_ngn', undefined, 'NGN'],
+  ['got £30 for my birthday and spent £10 on lunch', 'not_sure'],
+  ['£5 on me for the bus', 'not_sure'],
+  ['₦1,000 on me for keke', 'not_sure_ngn', undefined, 'NGN'],
+  ['£50 on me', 'not_sure'],
+  ['£15 cash in hand', 'not_sure'],
+  // ...a "yesterday" that is not the time of the spend, or not clear: ask (finding 6)
+  ['spent £30 since yesterday', 'not_sure'],
+  ['spent £10 more than yesterday', 'not_sure'],
+  ['spent ₦3,000 since yesterday', 'not_sure_ngn', undefined, 'NGN'],
+  // ...and with no spend signal at all, the reason's own line stays
+  ["I've got £50 on me", 'answer', '£50'],
+  ['got paid £100 cash in hand', 'money_in', '£100'],
   // ...someone else's occasion, "our" occasion, a person, or a thing not on the list: ask
   ['got £50 for his birthday', 'not_sure'],
   ['got £30 for our anniversary', 'not_sure'],
@@ -393,6 +460,10 @@ const SHOULD_ASK: AskRow[] = [
   ['spent 12 on lunch, 5 on coffee', '£17', '£12'],
   ['lunch 8.99 and coffee 3.50', '£12.49', '£8.99'],
   ['paid 1500 for transport and 700 for data', '₦2,200', '₦1,500', 'NGN'],
+  // 8.6 fixer follow-up: "back" beside a trip is not money in; the second figure is the one the doing word owns, never a price alone (finding 5)
+  ['£6 bus there and £6 back', '£12', '£6'],
+  ['bus ₦500 there and ₦500 back', '₦1,000', '₦500', 'NGN'],
+  ['£50 jacket, paid £30 in the sale', '£80', '£30'],
 ];
 
 describe('the sentence table', () => {
@@ -437,6 +508,63 @@ describe('the sentence table', () => {
     if (shows) expect(out[0].text).toContain(shows);
     expect(w.store.require(w.userId).txns).toHaveLength(before);
     expect(out[0].text).not.toMatch(/^Got it/);
+  });
+});
+
+describe('8.6 fixer follow-up, THE SPEND SIGNAL: a not-spend word beside a spend never says "haven\'t counted"', () => {
+  // A spend the rules cannot log at full confidence is offered (one "Log £X you spent" option), never dropped with the not-spend line.
+  it.each([
+    ['we won the pub quiz, drinks were £30', '£30', 'GBP'],
+    ['won the raffle and the taxi home was £12', '£12', 'GBP'],
+    ['refund came through, uber £14', '£14', 'GBP'],
+    ['uber £18 back from the airport', '£18', 'GBP'],
+    ['uber back from town £22', '£22', 'GBP'],
+    ['won the lottery lol, kebab £8', '£8', 'GBP'],
+    ['my balance is £300 after paying £50 for gas', '£50', 'GBP'],
+    ['my balance is ₦45,000 after paying ₦5,000 for data', '₦5,000', 'NGN'],
+  ] as [string, string, CurrencyCode][])('"%s" offers %s, logs nothing until picked, never the not-spend line', async (text, figure, currency) => {
+    const w = await world(currency);
+    const before = w.state.txns.length;
+    const out = await w.say(text);
+    expect(out).toHaveLength(1);
+    expect(out[0].text).not.toMatch(/haven't counted/);
+    expect(out[0].text).toContain(`1 Log ${figure} you spent`);
+    expect((out[0].text.match(/Log [£₦]/g) ?? []).length, 'the only figure offered').toBe(1);
+    expect(w.store.require(w.userId).txns).toHaveLength(before);
+  });
+
+  // Finding 6: "yesterday" dates a spend only when it is the time of the spending. Signed up Monday 9 Nov; the clock moves to Wednesday.
+  const WED = '2026-11-11T10:00:00Z';
+  const cash = (w: Awaited<ReturnType<typeof world>>) => w.store.require(w.userId).txns.filter((t) => t.type === 'cash_manual');
+  it.each([
+    ['spent £20 on lunch, same as yesterday', 2000, '2026-11-11', 'LUNCH', 'GBP'],
+    ['spent £15 on lunch like yesterday', 1500, '2026-11-11', 'LUNCH', 'GBP'],
+    ['spent £9 on lunch, cheaper than yesterday', 900, '2026-11-11', 'LUNCH CHEAPER', 'GBP'],
+    ['spent ₦30 on suya, same as yesterday', 3000, '2026-11-11', 'SUYA', 'NGN'], // (a small figure: the demo week is in pounds' size)
+    ['yesterday spent £12 on a taxi', 1200, '2026-11-10', 'TAXI', 'GBP'],
+  ] as [string, number, string, string, CurrencyCode][])('Wednesday: "%s" goes on the day of the spending', async (text, amount, date, desc, currency) => {
+    const w = await world(currency);
+    w.clock.set(WED);
+    const out = await w.say(text);
+    expect(out[0].text).toMatch(/^Got it, /);
+    expect(cash(w)).toEqual([expect.objectContaining({ amount: -amount, date, description: desc })]);
+    const snap = refresh(w.state, w.clock.now());
+    expect(snap.day.spentToday).toBe(date === '2026-11-11' ? amount : 0);
+    expect(out[0].text).toContain(`${formatMoney(Math.max(0, snap.day.allowanceToday - snap.day.spentToday)).slice(1)} left for today`);
+  });
+
+  it.each([['spent £30 since yesterday'], ['spent £10 more than yesterday'], ['spent £20 from yesterday']])('Wednesday: "%s" asks, nothing logged', async (text) => {
+    const w = await world();
+    w.clock.set(WED);
+    expect((await w.say(text))[0].text).toMatch(REPLY.not_sure);
+    expect(cash(w)).toHaveLength(0);
+  });
+
+  it('Monday: "spent £20 on lunch, same as yesterday" is today\'s spend (yesterday is last week, but the spend is not)', async () => {
+    const w = await world();
+    const out = await w.say('spent £20 on lunch, same as yesterday');
+    expect(out[0].text).toMatch(/^Got it, £20 on lunch\. /);
+    expect(cash(w)).toEqual([expect.objectContaining({ amount: -2000, date: '2026-11-09', description: 'LUNCH' })]);
   });
 });
 
