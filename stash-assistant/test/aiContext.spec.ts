@@ -426,6 +426,28 @@ describe('rework round 1 (task 8.4)', () => {
   });
 });
 
+describe('rework round 2 (task 8.4): a dot or comma after a word does not protect a number', () => {
+  it('numbers after a word with a dot or comma, a second number after a comma, and a dollar sign are masked; £ and ₦ money is not', async () => {
+    const LEAKS: [string, string][] = [
+      ['call me,07700900123', 'call me,[phone]'],
+      ['nos 07700900111,07700900222', 'nos [phone],[phone]'],
+      ['acc no.31204455', 'acc no.[number]'],
+      ['$31204455', '$[number]'],
+    ];
+    for (const [raw, masked] of LEAKS) {
+      expect(hasAccountLikeText(raw), raw).toBe(true);
+      expect(maskForModel(raw), raw).toBe(masked);
+    }
+    for (const k of ['£1,234.56', '₦1,250,000.50', '₦250,000']) {
+      expect(hasAccountLikeText(`spent ${k} today`), k).toBe(false);
+      expect(maskForModel(`spent ${k} today`), k).toBe(`spent ${k} today`);
+    }
+    const t = transport();
+    await categoriseWithLibrary([d('r1', 'ACME LTD REF.31204455', 'faster_payment')], { library: createCategoryLibrary(), llm: client('openai', t.fn), country: 'GB', now: new Date('2026-11-09T09:00:00Z') });
+    expect(t.sent).toHaveLength(0);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 6. Acceptance: a simulated week, every outgoing body checked
 // ---------------------------------------------------------------------------

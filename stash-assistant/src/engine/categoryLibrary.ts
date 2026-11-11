@@ -172,10 +172,12 @@ export function shareableAiLabel(key: string, o: { kind: DescriptionKind; confid
 /** An email address: any word with an @ in it. */
 const EMAIL_TEXT = /[^\s@<>()"']+@[^\s@<>()"']+/g;
 /**
- * No digit run starts right after a currency sign, a digit, a decimal point or a thousands comma, so money ('£1,234.56', '₦250,000',
- * '£20 30') is never read as an account or a phone.
+ * No digit run starts right after a digit or a pound or naira sign, nor at a thousands group or decimals ('£1,234.56',
+ * '₦1,250,000.50': a dot or comma after a digit followed by one to three digits), so money is never read as an account or a phone.
+ * A longer number after a comma is not money ('07700900111,07700900222'), a dot or comma after a WORD protects nothing
+ * ('acc no.31204455', 'call me,07700900123'), and '$' or '€' protects nothing (Stash only uses £ and ₦).
  */
-const NOT_AFTER = String.raw`(?<![\d£₦$€.,])`;
+const NOT_AFTER = String.raw`(?<!\d|[£₦])(?!(?<=\d[.,])\d{1,3}(?!\d))`;
 /**
  * DIGIT_RUN: eight or more digits in one run, the groups joined by up to three spaces, dots, dashes or brackets, with an optional
  * '+' in front: a phone ('(020) 7946 0018', '07700  900123', '07700.900.123', '+234 803 123 4567'), a UK account number
