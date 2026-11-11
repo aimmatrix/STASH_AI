@@ -11,8 +11,8 @@ Live server 4400 (PID 79226) and 4401 (PID 79149) up, untouched. Stray 4410 (PID
 | 8.2 public sign-up | PASS (round 1) | d4b34454 + 3dffbc20 | 1 | done |
 | 8.4 AI context | PASS (round 2) | 0ae2cbde + 50b445ea + f6ef9fa0 | 2 | done |
 | 8.5 reminder | PASS (round 1) | afd97136 + ab8d5b75 | 1 | done |
-| 8.6 sentences | 2 rework rounds used; Opus fixer on GOT_FOR_MINE prefix phrases | 9fb541bc + 6b7f30b8 + 7d147f68 + bb460e9b | 2 | fixer, fresh reviewer |
-| 8.7 small fixes | building (Sonnet) | | 0 | |
+| 8.6 sentences | fixer 9fdeff9a, fresh reviewer CHANGES (7), fixer follow-up running | 9fb541bc..9fdeff9a | 2+fixer | confirmation by fresh reviewer |
+| 8.7 small fixes | PASS (round 1) | eeee09f5 + c86eba36 | 1 | done |
 | 8.9 waitlist holding mode (added by owner mid-run, via peer session) | PASS (round 0) | a7d22722 | 0 | done |
 | 8.8 documents | todo | | | |
 | Final review (Fable) | todo | | | |
@@ -30,3 +30,4 @@ Rework 1 wave 2 (8.2 STOP/admission, phone-only founders, disputed sign-up; 8.4 
 Rework 1 wave 3 (8.6 eight findings; 8.5 pay-landed held, promised parts not blocked): typecheck 0; vitest 0, 80 files, 4,377 passed, 1 skipped; e2e 0.
 8.6 rework 2 + 8.9 build: typecheck 0; vitest 0, 81 files, 4,417 passed, 1 skipped; e2e 0.
 8.6 fixer + 8.7 build: typecheck 0; vitest 0, 81 files, 4,457 passed, 1 skipped; e2e 0.
+8.6 fixer follow-up + 8.8 docs: typecheck 0; vitest 0, 81 files, 4,538 passed, 1 skipped; e2e 0.

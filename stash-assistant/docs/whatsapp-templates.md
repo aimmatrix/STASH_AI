@@ -1,9 +1,12 @@
-# WhatsApp message templates for Stash (task 6.3, wired in task 8.1)
+# WhatsApp message templates for Stash (task 6.3, wired in task 8.1, final in task 8.8)
 
-**Status: nothing here has been submitted to Meta or Twilio. The sender now uses these templates outside the 24-hour window
+**Status: nothing here has been submitted to Meta or Twilio. The sender uses these templates outside the 24-hour window
 (`src/transport/templates.ts`), but only once each one's approved Content SID is set (section 5); with no SID nothing is sent.**
+There are **34 templates** (33 the sender uses, plus `waitlist_welcome` for the paid-waitlist welcome), each submitted in two languages
+(`en_GB` and `en`): **68 submissions and 68 SIDs** (`.env.example` lists every one). 7 are MARKETING (their button opens the pay page) and
+27 are UTILITY.
 Written 10 Nov 2026 from what Stash sends (`src/types.ts` `OutboundKind`, `src/scheduler`, `src/brain`, `src/copy`); updated 11 Nov 2026
-for task 8.1. **This document and `src/transport/templates.ts` must agree**: `test/whatsappWindow.spec.ts` compares every kind's
+for tasks 8.1 (the window and the sender), 8.3 (founders), 8.5 (the important reminder) and 8.9 (the waitlist welcome), and made final in task 8.8. **This document and `src/transport/templates.ts` must agree**: `test/whatsappWindow.spec.ts` compares every kind's
 template names, every body word for word, every category, every variable count and every env name.
 Rules about WhatsApp itself come from memory of Meta's policy, not from a live check. Every rule marked
 **[check]** must be checked against Meta's current policy before anything is submitted.
@@ -16,7 +19,9 @@ sends Stash a message and closes 24 hours after their latest one. Outside the wi
 
 Stash sends nothing to a number until that number has texted first (`transport/trust.ts`), so the sign-up messages
 (`intro`, `link`, `welcome`, the first `question`) are always sent inside a fresh window. Everything below is about what Stash
-starts by itself later: the daily and weekly texts, trial and billing notes, the bank re-link text.
+starts by itself later: the daily and weekly texts, trial and billing notes, the bank re-link text. The one exception is the
+waitlist welcome (`waitlist_welcome`, last template below): before the beta opens Stash texts each paid-waitlist buyer once, first,
+so on WhatsApp it can only go as a template (`npm run waitlist:welcome`, no account involved).
 
 ## 2. Rules this document follows
 
@@ -71,7 +76,7 @@ waits until the person next texts.
 | `budget` | none | Only inside the 24-hour window (same: part of the linking chat) |
 | `subscriptions` | none | Only inside the 24-hour window (same) |
 | `sub_reminder` | `stash_subscription_reminder` | Template (one day's subscriptions; reminders for today and tomorrow together wait for the window) |
-| `trial` | `stash_trial_ends_tomorrow`, `stash_trial_ends_tomorrow_link_sent`, `stash_trial_pay_link`, `stash_trial_ended_link`, `stash_payment_check`, `stash_trial_price_pending`, `stash_paid_thanks`, `stash_founder_ends_tomorrow`, `stash_founder_pay_link`, `stash_founder_ended_link` | Template for every free-week and founder free-period note the scheduler sends; the thanks after a payment (`brain/trial.ts markPaid`) once its caller passes `paidThanksTemplate` |
+| `trial` | `stash_trial_ends_tomorrow`, `stash_trial_ends_tomorrow_link_sent`, `stash_trial_pay_link`, `stash_trial_ended_link`, `stash_payment_check`, `stash_trial_price_pending`, `stash_paid_thanks`, `stash_founder_ends_tomorrow`, `stash_founder_pay_link`, `stash_founder_ended_link` | Template for every free-week and founder free-period note the scheduler sends, and for the thanks after a payment on the web page (`brain/trial.ts markPaid`, `paidThanksTemplate`) |
 | `billing` | `stash_payment_failed`, `stash_subscription_ended`, `stash_refund_ended`, `stash_refund_ended_no_restart` | Template for the notes Stash sends by itself (a refund with no restart allowed has no pay button); the answers to CANCEL and BILLING are only inside the window |
 | `event_eve` | `stash_plan_tomorrow`, `stash_plan_today` | Template with the figures only (a plan's name can come from a model, so it is never a variable); no figures, no template |
 | `optout` | none | Only inside the 24-hour window (every one answers a STOP, START, HELP or DELETE text) |
@@ -274,7 +279,7 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 - **Body:** `Thanks, you're all set. Stash is {{1}} and you can cancel anytime.`
 - **Variables:** 1 the price line, e.g. `£4.99 a month`
 - **Env:** `WA_TEMPLATE_PAID_THANKS_EN_GB`, `WA_TEMPLATE_PAID_THANKS_EN`
-- **Sent by:** `brain/trial.ts markPaid`; builder `paidThanksTemplate(price)`. Until `markPaid` passes it, outside the window the thanks is not sent.
+- **Sent by:** `brain/trial.ts markPaid`; builder `paidThanksTemplate(price)`. It goes after a payment on the web page, which can be days after their last text.
 
 #### stash_payment_failed
 - **Category:** UTILITY (its button opens the billing portal, not the pay page).
@@ -362,19 +367,27 @@ section against both. **Submit it before running `npm run waitlist:welcome -- --
    stays owed (the promised ones) or waits as it would for a full day. No part with a template, today's template already gone, or no SID
    for the lead's template: nothing goes, every part stays owed, and the day is not used up (a missing SID is recorded as `no_template`).
 4. **Refused sends** (stopped, untrusted, `no_window`, `no_template`, `template_cap`, a provider's no) never use up the day
-   (`flags.lastProactiveDay`); a timeout or no answer does (it may have gone).
+   (`flags.lastProactiveDay`); a timeout or no answer does (it may have gone), and it also keeps the day's template
+   (`flags.lastTemplateDay`; a provider's no, a 4xx, gives it back). A message that cannot go because it has no SID is recorded as
+   `no_template` at each slot that tries it, and stays owed.
 5. **Twilio set-up.** Create each template as a Content Template (`twilio/text`, or `twilio/call-to-action` for the URL buttons), once per
-   language, request WhatsApp approval with the category above, and put each approved SID in its env var.
+   language, request WhatsApp approval with the category above, and put each approved SID in its env var (`WA_TEMPLATE_<NAME without
+   stash_>_<EN_GB or EN>`, for example `WA_TEMPLATE_WEEKLY_RECAP_EN_GB`; `waitlist_welcome` is `WA_TEMPLATE_WAITLIST_WELCOME_EN_GB` / `_EN`).
+   Submit `stash_daily_morning_why` and `waitlist_welcome` first if the important reminder and the welcome are wanted at launch.
 
 ## 6. Questions for the owner (the defaults are built; each is one named constant in `src/transport/templates.ts`)
 
+These are also questions 75 to 79 and 97 in `PLAN.md` section 14.1.
+
 1. `MAX_TEMPLATES_A_DAY` = 1 and `OUTSIDE_WINDOW_CARRIES` = the lead part only. A promised event or subscription text can then wait a day.
 2. `PAY_LINK_CATEGORY` = MARKETING for every template whose button opens the pay page (`stash_trial_pay_link`, `stash_trial_ended_link`,
-   `stash_founder_pay_link`, `stash_founder_ended_link`, `stash_payment_check`, `stash_subscription_ended`, `stash_refund_ended`); everything else UTILITY. Submit the pay-link ones as UTILITY
-   and accept re-categorisation instead?
+   `stash_founder_pay_link`, `stash_founder_ended_link`, `stash_payment_check`, `stash_subscription_ended`, `stash_refund_ended`: seven);
+   everything else UTILITY. Submit the pay-link ones as UTILITY and accept re-categorisation instead?
 3. The weekly recap template carries the headline and next week only; the full review goes after the person replies (at the next allowed
    time inside the window, within two days). Is that right, and is "Reply to this message for the full recap." the right line?
 4. `TEMPLATE_LANGUAGES` = an `en_GB` set and an `en` set (Nigerian numbers, `EN_PREFIXES`). One set for everyone instead?
 5. Task 8.5: an important morning reminder outside the window goes as `stash_daily_morning_why`, whose second variable is the why sentence.
    Until that template has an approved SID an important reminder outside the window is not sent (no_template). Submit it as it is, or one
    template per reason instead?
+6. A template send that times out uses the day's template and the day's message (it may have gone); only a provider's no gives them back.
+   Keep?

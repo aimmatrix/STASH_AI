@@ -1,23 +1,24 @@
 # Stash Assistant: report
 
-This file has three parts. **Where it stands now** and **Known limits now** are current at commit `434ea672`
-(10 Nov 2026). **Open decisions and what's next** points to the current list. Everything under **History** is the
+This file has three parts. **Where it stands now** and **Known limits now** are current at commit `c86eba36`
+(11 Nov 2026, after Phase 8). **Open decisions and what's next** points to the current list. Everything under **History** is the
 report of the first prototype build on 8 Nov 2026, kept as it was written; a note says where later work changed it.
-How the product works now is in `PLAN.md`. The phase-by-phase record is in `reports/PHASE-0.md` to `PHASE-6.md` and
+How the product works now is in `PLAN.md`. The phase-by-phase record is in `reports/PHASE-0.md` to `PHASE-8.md` and
 `reports/BUILD-SUMMARY.md`.
 
 ## Where it stands now
 
-Branch `feat/stash-assistant-product` (local only, not pushed), commit `434ea672`. Gates, run from `stash-assistant/` with
-the model keys unset, each on its own:
+Branch `feat/stash-assistant-product` (local only, not pushed), commit `c86eba36`. Gates, run from `stash-assistant/` with
+the model keys unset, each on its own. Last full run recorded in `reports/RUN5-STATE.md` (after the 8.6 fixer and the 8.7 build):
 
 | Gate | Result |
 |---|---|
 | `npm run typecheck` | exit 0 |
-| `npx vitest run` | exit 0; 75 files, 3,914 passed, 1 skipped (3,915) |
-| `npm run e2e` | exit 0; Sam, Priya, Jay and Alex each "0 problems"; `guard.log`: 4 rejected replies |
+| `npx vitest run` | exit 0; 81 files, 4,457 passed, 1 skipped (4,458) |
+| `npm run e2e` | exit 0; Sam, Priya, Jay and Alex each "0 problems" |
 
-The one skipped test is date-gated to the demo day (`test/fixtures.spec.ts`, Sam's 8-week spending mix).
+The gates for the final commit of Phase 8 are in `reports/PHASE-8.md`. The one skipped test is date-gated to the demo day
+(`test/fixtures.spec.ts`, Sam's 8-week spending mix).
 
 What the prototype became (one line per phase; details in the phase reports):
 - **Phase 0, one codebase:** four separate branches (WhatsApp prototype, iMessage, bank linking, memory) merged into one, with one shared model prompt.
@@ -27,24 +28,28 @@ What the prototype became (one line per phase; details in the phase reports):
 - **Phase 4, understanding people:** what counts as a spend, undo and corrections, the number guard rewritten, memory that saves only real plans.
 - **Phase 5, billing and stopping:** STOP, START and "delete my data"; Stripe subscriptions, access rules, CANCEL and BILLING; the price per country.
 - **Phase 6, ready to run:** an encrypted SQLite store with backup and migration, analytics events and two metrics, structured logs, a health route, WhatsApp template texts (not submitted), a shorter first chat.
+- **Phase 7, the plan:** `PLAN.md` rewritten as the description of the code as it is.
+- **Phase 8, the owner's gaps (run 5):** the WhatsApp 24-hour window and templates (34 texts, none submitted); a public sign-up (`POST /api/signup`), an open allow-list (`*`) and a beta gate for founders; founders, `LAUNCH_DATE`, the ₦6,000 Nigerian price, cancel on delete and on refund, a Stripe timeout and one payment-provider interface; a smaller, masked context for the AI service; an important-only morning reminder; spend sentences read by meaning; small fixes (Node 22.5, the clock mode in `/api/health`, the panel's Pause); waitlist holding mode (one welcome, one holding reply, then silence).
 
 **Not verified:** nothing has ever talked to a real Twilio, LoopMessage, TrueLayer, Mono, Stripe or model account. The
-list of provider behaviours written from documents is `PLAN.md` section 14.2. **Not built:** sending WhatsApp
-templates (the document exists, the sender code does not), and a public sign-up route (sign-up is an admin route that
-exists only with `SIMULATOR=1`). Both are in `PLAN.md` section 14.3.
+list of provider behaviours written from documents is `PLAN.md` section 14.2; Phase 8 adds three: Twilio's Content API
+as built, Stripe's subscription cancel (and NGN checkout), and LoopMessage's "init conversations". **Not done:** no template
+has been submitted (a WhatsApp message outside the 24-hour window is recorded `no_template` and stays owed until its SID is set),
+and nothing posts to `POST /api/signup` yet (the marketing form is not in this folder). Both are in `PLAN.md` section 14.3.
 
 ## Known limits now
 
 These are the limits the reviewers accepted, plus the ones found while writing `PLAN.md`. Each names the report it came
-from. Where a limit from an earlier report was fixed by later work it is not repeated; the spend-sentence ones below
-were run again on this commit. "Unsafe direction" means the limit can leave money wrongly counted or a wrong answer
+from. Where a limit from an earlier report was fixed by later work it is not repeated; Phase 8 fixed the WhatsApp 24-hour
+window, cancel on delete and refund, the missing Stripe timeouts and most spend-sentence limits (listed under "Fixed in Phase 8"
+below), and the ones left were run again on this commit. "Unsafe direction" means the limit can leave money wrongly counted or a wrong answer
 applied, not only cost an extra question; they are rare, and the reviewers judged them acceptable for this build.
 
-**Reading what people type** (Phase 2 run 4, Phase 4)
-- A pound sign never takes a number with a space in it: "spent £1 500 on rent" logs £1 and "£5 000" logs £5. "₦5 thousand" logs ₦5 and "₦2 billion" logs ₦2. A detached "m" ("£1.5 m") logs £1.50. A range ("£10-15") logs the lower figure. Checked again at this commit.
-- A sentence with two amounts logs only the first ("a £2 coffee and a £3 cake" logs £2). The amount is the unit price in "3 coffees at £2.50 each" (logs £2.50) and the note in "paid with a £20 note, got £4 change" (logs £20). Checked again.
-- Savings, refunds, money received, balances and quoted prices still log as spends: "I saved £50", "put £20 aside", "returned the jacket, £50 back", "took out £50 cash", "my balance is £340", "tickets are £40 each". Checked again. *(Unsafe direction.)*
-- "yesterday" and "last night" spends are logged under today (checked again).
+**Reading what people type** (Phase 2 run 4, Phase 4, Phase 8 task 8.6)
+- A bare figure with no sign still logs whole: "spent 250000" logs 250,000 in the person's currency, and "£5 thou" logs £5 (`thou` is not a scale word). "yday" and "last nite" are not read as yesterday, so those spends log under today. *(Unsafe direction.)*
+- Deposits, "into savings" and invoices still log as spends: "deposited £50", "paid £50 into savings", "invoice £200". *(Unsafe direction.)*
+- An amount glued to an ampersand logs the first one: "spent £20&£10 on lunch" logs £20 (`GLUED_AMPERSAND_RULE`, `PLAN.md` question 99).
+- A sort code written with dots is not masked before a model sees the message.
 - "₦150 000 a week" is read as ₦150 a week as an answer to a pay question (`weeklyAmountFrom`, `src/engine/answers.ts:44`). "N500" is not read as naira.
 - NIP rows with a generic name ("NIP/GTB/TRANSFER/ADA OBI") share one remembered answer, for equal amounts only. "O-PAY" and "OPAY TECHNOLOGY LTD" credits still count as pay. *(Unsafe direction, rare.)*
 - The demo control panel's scenario buttons send £ over-budget alerts to a naira person. The real scheduler and router use the person's own currency.
@@ -78,20 +83,37 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - `delivery.error` (store, admin panel) can hold provider error text; `state.guardLog` keeps rejected model replies (in the store, not in logs).
 - An old Twilio delivery can be replayed after the replay memory forgets it (7 days, or 5,000 newer ids): Twilio signatures carry no timestamp. Rate limits and the replay memory are per process and reset on restart.
 - The admin cookie is fixed by the secret: a stolen cookie works until the secret is changed. The panel's "Welcome" replay deletes before it validates (admin only).
-- Raw bank text of a new payee, and the last 8 messages, go to the model provider (`PLAN.md` 1.3, question 68).
+- A new payee's raw bank text can still go to the labelling call when it is a company, a direct debit or a proven card payment (a person-shaped card payment goes as its cleaned name); payments to or from a person and anything with an account number never go. The last 8 messages go with an open question (4 or 2 for others), with emails, phones and account-like numbers masked (`PLAN.md` 1.3, question 68).
 
 **Understanding people** (Phase 4)
 - Undo does not take back a vote in the shared category library. A pending bank row that settles drops a "not spending" correction (it counts as spending again). A bank row that arrives with no Stash message does not count as "something happened", so "undo" still acts on the earlier cash log (and names it).
 - The number guard lets through a right value attached to the wrong thing when both come from the engine ("Payday is 2026-11-13" when 13 Nov is the night out); scope swaps ("£32 left this week" when £32 is today's); "today" and "tonight" always; day phrases without a date ("this weekend"); and rare foreign currency words ("230 livres").
 - Memory: a lower-case name ("jo is going out saturday") is still saved as the person's own plan, and "Jo cancelled drinks friday" cancels the person's own plan.
 
-**Billing, stopping, data** (Phase 5, `PLAN.md` section 10)
-- After "delete my data" the confirmation can say "text BILLING", which no longer works, because the person no longer exists and the Stripe subscription is untouched (question 46).
+**Billing, stopping, data** (Phase 5, Phase 8 tasks 8.3 and 8.9, `PLAN.md` sections 9 and 10)
 - Stopped people's bank feeds still sync (data kept, nothing sent). STOP clears an owed re-link text, so after START a person whose bank needs re-linking is not told.
 - A "past due" update in the same second as a later paid invoice can send one wrong "didn't go through" note (access is kept). An `active` subscription whose cancel or delete event is lost keeps access (an event that cannot be placed never cuts a payer).
 - A person never seen by a tick while their country had no price (a sign-up, then an outage of 7 or more days starting within a minute) is not restarted when a price is set; they get the link on their next text. If a Nigerian price is removed and restored after a priced trial ended unpaid, the person gets a fresh end and a second first link.
-- Stripe calls have no timeout of their own (`call()` in `src/server/stripe.ts`, `stripeForm()` in `src/server/linkRoutes.ts`): a hung call leaves a refund unplaced (safe) or a pay page waiting.
+- A Stripe 404 on a cancel counts as already cancelled, and a cancel that fails (no payments set up, an error, a time-out) leaves the subscription live until the owner cancels it by hand from the one operator log line, which carries the Stripe subscription id (`PLAN.md` 9.6, 10.3; questions 81 and 84). A founder who has a live subscription is still charged through the founder months (question 82).
+- A founder who joins so late that their own free week ends after the founder end is told "free founder months end tomorrow" about their own free week (question 83). The first chat's intro still says "7 days free" to a founder (question 85).
 - A sub-second race can remain where the reviewer judged it unrealistic; every webhook, link, re-link, slot, return page and refund path checks that the record is still there before saving.
+
+**Messages, sending and sign-up** (Phase 8 tasks 8.1, 8.2, 8.5, 8.9)
+- With no SID for a template, a `no_template` copy of the message is recorded at each slot that tries it, and what it carried stays owed (a held over-alert or pay-landed text is dropped after two days).
+- Inside the WhatsApp window, a held over-alert two or more days old goes on its own as an extra message, outside the one-a-day rule (over alerts are not counted by it).
+- Two held pay-landed texts in one message can contradict each other.
+- A plain morning reminder plus a promised message can make two messages on predictable days (Sundays, free-period steps): looser than the owner's assumption E (question 95). A pay-landed text that cannot go waits for the next morning's reminder (question 96).
+- An important morning reminder outside the window goes only as `stash_daily_morning_why`, a whole-sentence variable that Meta may refuse; until it is approved nothing goes (question 97).
+- A template send that times out uses the day's template and the day's message, though it may not have gone (question 79).
+- With `*` in the allow-list, the "one sign-up line a day per number" and "500 lines a day" counters are in memory and reset on restart (`DOOR_LINE_PER_PHONE`, `DOOR_LINES_PER_DAY`).
+- A squatter's name stays on a never-texted number if the number's real owner never signs up themselves; a second, different sign-up clears it only on an account with nothing at stake (`CLEAR_DISPUTED_SIGN_UP`, question 87).
+- Waitlist holding mode: `npm run waitlist:welcome` needs the server stopped (one database lock); "delete my data" in that mode only opts the number out and deletes nothing, so a data-deletion request is not actioned; START gets no reply; the ledger key is an unsalted SHA-256 of the number; `POST /api/signup` still creates accounts (questions 101, 103, 105, 106, 107).
+
+**Fixed in Phase 8** (no longer limits; listed so nobody looks for them)
+- WhatsApp's 24-hour window: outside it only an approved template goes, one a day, and a refused send leaves the day free (`PLAN.md` 3.7, 4.1).
+- "Delete my data" and a full refund cancel the Stripe subscription at once; the delete confirmation no longer points to BILLING; every Stripe call has an 8-second timeout (`STRIPE_TIMEOUT_MS`).
+- Spend sentences: "£1 500", "£5 000", "₦5 thousand", "₦2 billion" and "£1.5 m" are the full amount or ask; ranges ask; two amounts, unit prices and counts offer a total or ask; "I saved £50", "put £20 aside", "returned the jacket, £50 back", "took out £50 cash", "my balance is £340", "tickets are £40 each", "sold my bike for £100", "won £50" and "found £10" are not spends; "yesterday" and "last night" are dated yesterday when the week allows it, otherwise nothing is logged (`PLAN.md` 8.2).
+- No public sign-up and no way to open the allow-list (now `POST /api/signup` and `*`, `PLAN.md` 4.6 and 5.1).
 
 **Storage** (Phase 6)
 - A crash inside the plain-to-keyed database upgrade leaves plaintext in the main file until the next keyed start finishes the clean-up. Changes nobody called save for are written by the 60-second flush or at close and are lost on a kill (they were never acknowledged). Older sealed copies of a deleted record stay in the write-ahead log until a checkpoint. `remove` then saving a stale object restores a person (the guards are at the call sites). `review_sent` counts a review that later fails at Twilio.
@@ -101,17 +123,17 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 
 ## Open decisions and what's next
 
-**Open decisions.** 68 questions for the owner are listed once, de-duplicated, in `PLAN.md` section 14.1 (66 from
-the phase reports, 1 from a code comment, 1 found while writing the plan). Each has a built default, so nothing is
-blocked on them. The ones that change what people see first: the daily-cap defaults (1), reply length (7), the
-Nigerian price and what happens until it is set (49), what "delete my data" does to billing (46), and what is
+**Open decisions.** 98 questions for the owner are listed once, de-duplicated, in `PLAN.md` section 14.1 (numbers 1 to 107, with nine settled by the owner's answers of 11 Nov 2026 left unused; 39 of them are new in Phase 8). Each has a built default, so nothing is
+blocked on them. The ones that change what people see first: the daily-cap defaults (1), reply length (7), the Nigerian price
+₦6,000 and whether the Stripe account can charge it (69), the launch date and the founders' three months (70), the beta gate (71),
+the WhatsApp template choices (75 to 79, 97), whether to email waitlist buyers an invite (74), founders matched by phone only (86), and what is
 sent to a model (68).
 
 **Before real users** (`PLAN.md` section 14.3 has the full list):
-1. Accounts and keys: a paid Twilio account and WhatsApp sender, a paid LoopMessage sender, live TrueLayer and Mono, Stripe (live key, the webhook with every event, the customer portal), a Nigerian price, and `STORE_KEY`, `BANK_TOKEN_KEY` and `ANALYTICS_KEY` generated and backed up.
+1. Accounts and keys: a paid Twilio account and WhatsApp sender, a paid LoopMessage sender (with "init conversations" if the iMessage welcome is wanted), live TrueLayer and Mono, Stripe (a live key that may cancel subscriptions, the webhook with every event, the customer portal, NGN charging), and `STORE_KEY`, `BANK_TOKEN_KEY` and `ANALYTICS_KEY` generated and backed up.
 2. Hosting with `CLOCK_MODE=real`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, Node 22.5 or newer, a persistent disk, one process.
-3. WhatsApp: submit the templates in `docs/whatsapp-templates.md` (26 texts) and build the sender that uses them. Today every WhatsApp proactive message outside the 24-hour window is refused by Twilio and lost.
-4. A public sign-up route (today only the simulator's admin route creates a person) and a decision on the allow-lists (a number outside them is ignored and never texted).
+3. WhatsApp: submit the 34 templates in `docs/whatsapp-templates.md` (68 submissions, including `waitlist_welcome`, `stash_daily_morning_why` and the founder templates) and set each SID. Until then a WhatsApp message outside the 24-hour window is not sent (recorded `no_template`, kept owed).
+4. The marketing site's sign-up form posting to `POST /api/signup`, the allow-lists set to `*`, `SIGNUP_ALLOWED_ORIGINS`, `SIGNUP_PAGE_URL` and `WAITLIST_PAGE_URL`, the founders' buyers CSV on the host (`scripts/early-access-buyers.ts`), and `LAUNCH_DATE` set on the day.
 5. A sandbox check of every provider behaviour in `PLAN.md` section 14.2 before real banks and real billing are switched on.
 6. Moving the live server on port 4400 (old code) to this code. Nothing in the build touches it.
 

@@ -1,9 +1,9 @@
 # Stash Assistant: how it works now
 
-This file describes the code at commit `434ea672` (branch `feat/stash-assistant-product`, folder `stash-assistant/`).
+This file describes the code at commit `c86eba36` plus the Phase 8 document changes (branch `feat/stash-assistant-product`, folder `stash-assistant/`).
 It is the product description, not a build plan. Where a phase report and the code disagree, the code is right and
 this file says what the code does. The history (what was built, in what order, what was reviewed) stays in
-`reports/PHASE-0.md` to `PHASE-6.md`, `reports/BUILD-SUMMARY.md` and `REPORT.md`.
+`reports/PHASE-0.md` to `PHASE-8.md`, `reports/BUILD-SUMMARY.md` and `REPORT.md`.
 
 How to read it. Names in `code font` are files, functions or settings; the value at this commit is in brackets,
 for example `OPEN_QUESTION_MS` (30 minutes). "Owner question" means a decision only the owner can make; every one
@@ -15,7 +15,7 @@ Sections:
 2. How the figures are made
 3. Running in real time
 4. The two channels
-5. Sign-up, the free week, and the first chat
+5. Sign-up, the free week, the first chat, and waitlist holding mode
 6. Bank linking and sync
 7. Per-country behaviour
 8. Understanding people
@@ -32,8 +32,8 @@ Sections:
 
 ### 1.1 What it is
 
-Stash is an assistant you text instead of an app you open. A person signs up on a web page, links their bank
-(read-only), and then talks to Stash on WhatsApp or iMessage. Stash works out what they can spend this week and
+Stash is an assistant you text instead of an app you open. A person signs up on a web form (the marketing site posts it to
+`POST /api/signup`), links their bank (read-only), and then talks to Stash on WhatsApp or iMessage. Stash works out what they can spend this week and
 about how much a day, sends a recap every Sunday, warns when a day goes over, and answers short questions
 ("what can I spend today?", "spent 12 on lunch", "undo"). When it is not sure what a payment is, it asks. It
 never moves money.
@@ -48,13 +48,14 @@ key the rules and the written templates answer everything.
 | `src/brain/` | Understands a text: rules first, a model only when unsure, the number guard, memory, undo, STOP, the free week. |
 | `src/scheduler/` | The five daily moments, the one-message-a-day rule, the 60-second ticker, the demo buttons. |
 | `src/bank/` | TrueLayer (UK) and Mono (Nigeria), sealed credentials, the daily sync, the demo bank. |
-| `src/billing/` | The price per country, Stripe events, who has access. |
-| `src/transport/` | Twilio (WhatsApp) and LoopMessage (iMessage) sending, the "texted first" rule. |
-| `src/server/` | Web routes, webhooks, link and pay pages, locks, health. |
+| `src/billing/` | The price per country, Stripe events, who has access, founders and the launch date, the one payment-provider interface. |
+| `src/transport/` | Twilio (WhatsApp) and LoopMessage (iMessage) sending, the "texted first" rule, the allow-lists, the 24-hour window and the WhatsApp templates. |
+| `src/server/` | Web routes (including the public sign-up), webhooks, who may come in, link and pay pages, locks, health. |
 | `src/store/` | SQLite store (the server), JSON store (tests and demo only), backup and migration. |
 | `src/copy/` | Every word Stash sends. Figures are passed in, never made here. |
+| `src/waitlist/` | Waitlist holding mode: one holding reply per number, one welcome per paid-waitlist buyer (section 5.6). |
 | `src/fixtures/`, `web/`, `scripts/` | Four demo people (Sam, Priya, Jay, Alex), the pages, the command-line tools. |
-| `docs/whatsapp-templates.md` | The WhatsApp template texts the sender uses outside the 24-hour window (not yet submitted; must match `src/transport/templates.ts`). |
+| `docs/whatsapp-templates.md` | The 34 WhatsApp template texts (33 the sender uses outside the 24-hour window, plus the waitlist welcome), none submitted yet; must match `src/transport/templates.ts` (a test compares them). |
 
 ### 1.2 The rules
 
@@ -74,7 +75,7 @@ These are the rules the code holds. Each says where.
 3. **One question per message, one open at a time.** A message may hold at most one `?` (`checkMessage` in `src/copy/format.ts`; the guard and `composeProactive` enforce it too). A new question is only sent when none is already waiting. At most one *queued* question a day is added to a message that was going out anyway (`flags.lastQueuedQuestionDay`; `withQuestion` in `scheduler.ts`).
 4. **One proactive message a day.** A proactive message is one Stash starts itself. The rule lives in one place (`src/scheduler/proactive.ts`, section 3.7). The exceptions, and only these:
    - the over-budget alert (it does not use up the day; it never goes in quiet hours, it waits until 08:00);
-   - the opt-in morning reminder (`CAP_EXEMPT` = only `reminder`);
+   - the opt-in morning reminder, but only when it carries something important (`CAP_EXEMPT` = only `reminder`, and the part must also be marked important by `reminderImportance`, section 3.7). A reminder with nothing important in it is that day's one message;
    - replies to something the person just texted, the sign-up chat, and the answers to STOP, START, HELP and DELETE (they are conversation, not proactive).
 5. **Quiet hours are 21:30 to 08:00 local.** Nothing proactive goes in them (`isQuietHours` in `src/clock.ts`: 21:30 or later, or before 08:00; 08:00 itself is allowed). "Local" is the person's own zone (section 3.6). A reply to a text the person has just sent is not held back, and sign-up messages that were held are released at the moment of the person's first text, even in quiet hours.
 6. **Short.** This is held partly by rule and partly by intention:
@@ -92,7 +93,37 @@ exactly one, the first of OpenAI (`gpt-4o-mini`), Claude (`claude-opus-5-5`, eff
 (`gemini-2.5-flash`, 8 s limit) that has a key, with no fallback. With `LLM_PROVIDERS` set (for example `openai,gemini`),
 every listed provider with a key is tried in that order (`src/brain/llm.ts`).
 
-What leaves for a model provider (`contextForPrompt`, `src/brain/prompt.ts`): the name they signed up with, this week's and today's figures as words, this week's bill labels, their goals, the question waiting, the last 8 messages of the conversation as written, and the plans and facts Stash remembers (section 8.4). Never their phone number or email. For labelling shops (`categoriseWithLibrary`), the raw bank text of the first payment under each new wording is sent too, which can include a person's name if the payment was a transfer to one (question 68).
+What leaves for a model provider (task 8.4; `src/brain/prompt.ts`, `src/brain/context.ts`, `src/engine/categoryLibrary.ts`). Goal: less cost and
+less personal data, with replies at least as good.
+- **Order and size.** The stable text (the rules, or the classify or categorise instructions) goes first and the CONTEXT block last, and inside CONTEXT what
+  changes least comes first (name, what Stash remembers, goals, the week) and what changes every message last (today, the figures, the thread), so a
+  provider's prompt cache can reuse the longest start (no cache markers are set for Claude). Each call gets only the fields its topic needs (`PromptTopic`,
+  `contextForPrompt`, `classifyContextForPrompt`, `THREAD_TURNS`):
+  - **open question** (any other question the rules do not answer): the first name only; what Stash remembers (`knownAboutUser`, section 8.4); goal names
+    and amounts; this week's figures and bill labels; money in per week; the question waiting (its words and options, never its id); today's figures;
+    every figure with its meaning; the allowed days; the last 8 messages (`THREAD_TURNS.open`, the ceiling).
+  - **can I afford it** (only when the item fits; one that does not fit never reaches a model): the same without money in, the waiting question and the
+    history figures (category averages, usual week, income and bill amounts), and the last 4 messages. "Afford" replies therefore no longer see money in
+    or the waiting question.
+  - **classify** (the rules were unsure what a text meant): no figures at all: today's date, the waiting question, goal names, what Stash remembers, the
+    last 4 messages (2 when the text has an amount in it, which is most likely a spend log).
+  - **no call** (`rulesHaveTheAnswer`): the text holds two amounts that disagree and no doing word says which, so the rules already offer both and a model
+    could only pick one.
+- **Privacy.** Never their phone number, email or full name. In every piece of free text (the thread, the waiting question, bill and goal names, the
+  person's own message) emails, phones, account numbers, NUBANs, card numbers and sort codes are masked (`maskAccountLike`: `[email]`, `[phone]`,
+  `[number]`; money and dates are kept), and the bank names of people they pay or are paid by are replaced by "someone" (`namesToRedact`; a shop that only
+  looks like a name is replaced too, so a reply is then a little less specific). The number guard (section 8.5) still reads the full context, not this
+  smaller one.
+- **Labelling shops** (`categoriseWithLibrary`): one batched call (up to 40 descriptions), never repeated for wording the person's own rules or the library
+  already answer. `mayLabelWithAi` decides what may be sent, and when unsure it is not: nothing with an email, phone, account number, NUBAN, card number or
+  sort code; nothing to or from a person, own-account or transfer wording, family words or digits; a person-shaped key only for a provider-proven card
+  payment (`AI_PERSON_SHAPED_CARD_EXEMPTION`, on, owner decision 6, question 93), and then as the cleaned key, never the raw bank text;
+  a transfer, standing order, bacs or an unproven card payment (Mono's plain debit) only under a company word or a known merchant; a direct debit or a proven
+  card payment under a name that is not person-shaped goes. What is not sent stays with the question system and counts as spending (an "unknown shop"
+  question), exactly as with no model.
+- **Measuring.** `npm run eval:replies` (`scripts/eval-replies.ts`) builds 12 fixed contexts (the four demo people x classify, afford, open), prints the
+  CONTEXT size before task 8.4 and now, and with a model key set asks one model once per context (12 calls) and prints each reply and whether the guard passes
+  it. No key: no call, exit 0. Tests run the same fixture offline with mocked replies (`test/aiContext.spec.ts`).
 
 ---
 
@@ -150,8 +181,8 @@ A person who joins part-way through the week gets `budget × days left ÷ 7` (`p
 
 | Time | What happens |
 |---|---|
-| 08:00 | An over-budget alert held overnight goes out (unless daily reminders are on, then 08:30 carries it). Anything still owed from yesterday goes now, unless it will ride on a promised message later today. |
-| 08:30 | The opt-in daily reminder (`daily on` / `daily off`), with bills due today or tomorrow. |
+| 08:00 | An over-budget alert held overnight goes out (unless daily reminders are on, then 08:30 carries it). Anything still owed from yesterday goes now, unless it will ride on a promised message later today. A held alert is kept with its own figures until a send really goes, tried each morning for `HELD_OVER_DAYS` (2) days after the day it was about, then dropped with a log line. |
+| 08:30 | The opt-in daily reminder (`daily on` / `daily off`), with bills due today or tomorrow. It is that day's one message unless it carries something important, and then its first sentence says why (section 3.7). |
 | 13:00 | The bank feed: a linked bank is read (`syncBank`); a demo person's day of made-up transactions lands. |
 | 18:00 | The evening message (`EVENING`): whatever is due, as one message. Sunday: the weekly review. Also the free-week messages, a plan promised for tomorrow, a subscription reminder, bill heads-ups. |
 | 20:30 | The end-of-day rebalance (not on Sunday), sent only if the person went over today or has daily reminders on, plus anything still owed. |
@@ -182,11 +213,19 @@ Everything due on a day is handed to `composeProactive`, which makes the day's o
 - The others ride as extra lines, in that order, unless they would push past the length limit of the leading kind, add a second question, or trip the banned-word check.
 - **Promised parts are never dropped for room**: `PROMISED` = review, trial (free-week notice or pay link), event (a plan the person told Stash about), `sub_reminder`. The lead is shortened to make room if it can be. A promised part that still does not fit stays owed and goes at the next allowed time. A late Sunday review is worded "Last week / This week" and is kept for two days; a held pay-landed text for two days.
 - A text that is not promised (a pay-landed note at 13:00, a morning text for an owed event) waits when a promised message is due later that day, so it cannot use up the day first (`promisedLater` in `src/brain/promised.ts`).
-- `proactiveAllowed`: not in quiet hours, and no proactive message already sent that local day. Sending sets `flags.lastProactiveDay`. Only the opt-in reminder skips the day check.
-- The over-budget alert is sent straight away by `afterNewTxns` (`src/brain/events.ts`): once a day, and again only if the whole week flips to over; after "you've gone past this week" there is no more until Sunday. In quiet hours it is held to 08:00 (`flags.heldOverAlert`). A cash log gets no separate alert; its own reply says it.
-- A pay-landed note ("your Deliveroo pay came in £X lower than I planned on") goes only for pay that is not fixed and differs by more than 20% from what Stash planned on (`INCOME_DIFFERENCE`). A bill heads-up goes two days ahead for a counted bill that is at least 25% of the week's budget (`HEADS_UP_SHARE`), at most 3 in a message (`MAX_HEADS_UPS`).
+- `proactiveAllowed`: not in quiet hours, and no proactive message already sent that local day. Sending sets `flags.lastProactiveDay`. Only an important opt-in reminder skips the day check (`capExempt`), and a plain reminder never gets a second message of its own.
+- The over-budget alert is sent straight away by `afterNewTxns` (`src/brain/events.ts`): once a day, and again only if the whole week flips to over; after "you've gone past this week" there is no more until Sunday. In quiet hours it is held to 08:00 (`flags.heldOverAlert`). A cash log gets no separate alert; its own reply says it. Outside the WhatsApp window it goes as a `stash_over_*` template, but not when a promised message is due later that day (the alert would take the day's one template: it waits for 08:00). An alert that certainly did not go (no window and no template, no SID, today's template used, a provider's no) is NOT marked told: it stays held with its own figures (`flags.heldOverInfo`) and is tried each morning for two days (`HELD_OVER_DAYS`), naming the day once it is 2 or more days old (`stash_over_on_day`; inside the window the same words go as free text); a timeout counts as told, so it never goes twice.
+- A pay-landed note ("your Deliveroo pay came in £X lower than I planned on") goes only for pay that is not fixed and differs by more than 20% from what Stash planned on (`INCOME_DIFFERENCE`). When the day's one message has already gone (a plain morning reminder uses it at 08:30), a promised message is due later, or the send certainly did not go, the note is held, never dropped (`flags.heldPay`, up to 3): it rides on the next allowed message or on the next morning's reminder, for two days at most, and is removed only when it is really sent. Outside the window it goes as `stash_pay_landed`. A bill heads-up goes two days ahead for a counted bill that is at least 25% of the week's budget (`HEADS_UP_SHARE`), at most 3 in a message (`MAX_HEADS_UPS`).
 - A message that certainly did not go does NOT use up the day (task 8.1): the sender refused it (a number that has not texted first, one that has stopped), did not try (WhatsApp outside the 24-hour window with no template, no approved template id, today's template already gone), or the provider answered no (a 4xx). The day is claimed before the send and given back (`claimDayAndSend`), so the next allowed message that day can still go. The parts it carried stay marked as told (their `done` runs before the send): a refused part is dropped, never sent later, so it cannot go twice. A timeout or no answer still uses the day (it may have gone), and a send the provider accepts and then fails is not retried (section 4.5). The `review_sent` count ignores all of these.
-- WhatsApp outside the 24-hour window (section 4.1): the day's message is one approved template, the lead part's only (`templateLead`: the first part in `PART_ORDER` that has one); the other parts stay owed or wait. With no part that has a template, today's template already gone, or no SID for the lead's, nothing goes, every part stays owed and the day is not used. The opt-in morning text does not take the template when a promised message is due later that day.
+- WhatsApp outside the 24-hour window (section 4.1): the day's message is one approved template, the lead part's only (`templateLead`: the first part in `PART_ORDER` that has one); the other parts stay owed or wait. With no part that has a template, today's template already gone, or no SID for the lead's, nothing goes, every part stays owed and the day is not used. The opt-in morning text does not take the template when a promised message is due later that day. The weekly review goes as `stash_weekly_recap` (the headline and next week's amount); its full text (the category, bills, goals and the leftover offer) is kept (`flags.heldReview`) and goes as free text at the next allowed time inside the window, after the person replies, never as a second template. The template day (`flags.lastTemplateDay`) is claimed before Twilio is asked and given back only on a provider's no (a 4xx); a timeout or no answer keeps it, so a timed-out template send uses the day.
+- **The morning reminder** (task 8.5, owner decision 9, assumption E). `reminderImportance` (`proactive.ts`) is the one function that says whether today's reminder is important, and why. Checked in this order, the first that applies is the reason:
+  1. a counted bill goes out today or tomorrow (the soonest, then the biggest);
+  2. the week is already over (nothing or less is left of it);
+  3. the week is about to be over: what is left is more than nothing and at most `WEEK_NEARLY_GONE_SHARE` (0.1, a share so it reads the same in £ and ₦) of the week's amount;
+  4. pay landed yesterday or today from a payer Stash has not counted;
+  5. the free period (a free week, or a founder's months) ends today or tomorrow, unpaid and with a price;
+  6. a plan they told Stash about is today and its promised text is still owed.
+  Anything else, or a missing or odd fact, is not important (a week whose amount is nothing is never "over"). An important reminder skips the day's cap, so it can be a second message, and says why in its first sentence (`reminderWhy`, `copy/messages.ts`). A reminder that is not important is that day's one message: it uses up the day, and when the day is already used it does not go; what it would have carried (an owed plan or subscription line, a held pay-landed text, the re-link text) then goes as it would for someone without reminders, and a held over-alert goes on its own. A promised part (the review, a free-period notice or link, a plan text, a subscription reminder) is never blocked by a plain reminder: it may still go later that day as the day's second message, once (`promisedAfterPlainReminder`, `flags.plainReminderDay`), never in quiet hours. So on predictable days (Sundays, free-period steps) a plain reminder and a promised message can be two messages; that is looser than assumption E (question 95). Outside the window an important reminder is `stash_daily_morning_why`; with no approved SID for it nothing goes (question 97).
 
 ---
 
@@ -194,9 +233,12 @@ Everything due on a day is handed to `composeProactive`, which makes the day's o
 
 ### 4.1 WhatsApp (Twilio)
 
-- Plain REST, no SDK (`src/transport/twilio.ts`). Needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`. A number is only ever texted if it is in `ALLOWED_WHATSAPP_NUMBERS`; there is no "everyone" setting (section 14.3).
-- Inbound: `POST /webhooks/twilio`. Each step refuses by changing nothing, in this order (`src/server/routes.ts`): the signature (`X-Twilio-Signature`, HMAC-SHA1 over `PUBLIC_BASE_URL` + path + the sorted form fields, constant-time; a bad or missing one, or no `PUBLIC_BASE_URL` on a live server, is a 403); the allow-list (not listed: ignored, empty 200); an empty body; the replay check (`MessageSid`); the per-sender limit (`INBOUND_PER_SENDER` = 30 a minute, extra texts dropped with no reply); then the brain. The webhook waits at most 10 seconds (`webhookWaitMs`) for the brain, then answers an empty reply; Stash's own replies go out through the REST API, not the webhook answer.
+- Plain REST, no SDK (`src/transport/twilio.ts`). Needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`. A number is only ever texted if `ALLOWED_WHATSAPP_NUMBERS` admits it: a list of numbers, or the single entry `*` for everyone who has signed up (section 4.6).
+- Inbound: `POST /webhooks/twilio`. Each step refuses by changing nothing, in this order (`src/server/routes.ts`): the signature (`X-Twilio-Signature`, HMAC-SHA1 over `PUBLIC_BASE_URL` + path + the sorted form fields, constant-time; a bad or missing one, or no `PUBLIC_BASE_URL` on a live server, is a 403); the door (`admitInbound`, section 4.6: a number not let in is ignored with an empty 200, or gets at most one short line a day; with `WAITLIST_MODE=1` every number goes to the holding path, section 5.6); an empty body; the replay check (`MessageSid`); the per-sender limit (`INBOUND_PER_SENDER` = 30 a minute, extra texts dropped with no reply); then the brain (or the holding path). The webhook waits at most 10 seconds (`webhookWaitMs`) for the brain, then answers an empty reply; Stash's own replies go out through the REST API, not the webhook answer.
 - WhatsApp only lets a business send free text within 24 hours of the person's last message (`flags.lastInboundAt`; `windowOpen` in `src/transport/templates.ts`: no time, an odd time, or exactly 24 hours counts as closed). Inside it Stash sends free text. Outside it only an approved template goes (Twilio Content API, `ContentSid` + `ContentVariables`, the SID from `WA_TEMPLATE_<NAME>_<LANG>`; `en_GB`, or `en` for `+234` numbers), at most `MAX_TEMPLATES_A_DAY` (1) a day, and only for the kinds `KIND_RULES` allows; variables are engine figures only. Otherwise nothing is sent and the message is recorded as `no_window`, `no_template` or `template_cap`. `docs/whatsapp-templates.md` holds the texts and must match the code (a test compares them). None is submitted yet, so until the SIDs are set nothing goes outside the window.
+- What goes outside the window is one table, `KIND_RULES` (`src/transport/templates.ts`): every `OutboundKind` is either a template (the kinds the scheduler or a webhook starts: the weekly recap, the morning figure, the over alerts, the evening rebalance, bill heads-ups, pay landed, subscription and plan texts, the free-week, founder and billing notes, the re-link texts, the "linked again" text) or "only inside the window" (everything that answers a text or is part of the linking chat: welcome, questions, answers, goals, the sign-up link, digest, budget, STOP/START/HELP/DELETE answers, paused notices). A test fails when a kind has no entry. Each template is built from engine figures only (amounts, days, counts, their name as stored, a label the engine read from the bank, a token); a plan's own label never goes in because it can come from a model. A variable that is empty, has a new line, a tab or four spaces, or is over `MAX_VAR_CHARS` (120) makes the whole template null, and the message then waits for the window. Twilio gets `ContentSid` and `ContentVariables` and no `Body` (`sendWhatsAppTemplate`); a URL button's token is the variable after the body's.
+- Defaults the owner has not confirmed, each one named constant in `templates.ts` (questions 75 to 79): at most one template a day carrying the lead part only (`MAX_TEMPLATES_A_DAY`, `OUTSIDE_WINDOW_CARRIES`); a template whose button opens the pay page is submitted as MARKETING and the rest as UTILITY (`PAY_LINK_CATEGORY`; seven templates at this commit); an `en_GB` set and an `en` set for Nigerian numbers (`TEMPLATE_LANGUAGES`, `EN_PREFIXES`).
+- With no SID for the lead's template, the message is recorded as `no_template` at each slot that tries it (an accepted limit) and everything it carried stays owed.
 
 ### 4.2 iMessage (LoopMessage)
 
@@ -221,25 +263,44 @@ Anyone can type anyone's number into a form, so a sign-up never lets Stash text 
 ### 4.5 Sending safely
 
 - Every send passes one last gate right before the provider is asked (`blocked` in `src/transport/index.ts`): a person who has since texted STOP, or was deleted, gets nothing; only the `optout` kind passes a stopped number.
-- Each Twilio or LoopMessage call is given up after `SEND_TIMEOUT_MS` (10 seconds); a timed-out send is recorded as failed and never re-sent by any path.
+- Each Twilio or LoopMessage call is given up after `SEND_TIMEOUT_MS` (10 seconds); a timed-out send is recorded as failed and never re-sent by any path. A provider's answer of no (an HTTP 4xx, or LoopMessage's `success: false`) is marked `refused` (`SendResult.refused`): the message certainly did not go, so the scheduler leaves the day free. A 5xx, a timeout or no answer is not `refused` (it may have gone), so the day stays used.
 - Duplicate inbound texts are dropped by the provider's message id. Ids are kept in the store for `SEEN_ID_TTL_MS` (7 days) and `MAX_SEEN_IDS` (5,000), recorded before the work is done, only after the signature has passed. A restart does not forget them.
+
+### 4.6 Who may come in: the allow-lists and the admission rule
+
+`ALLOWED_WHATSAPP_NUMBERS` and `ALLOWED_IMESSAGE_NUMBERS` are comma lists of E.164 numbers, or the single entry `*` (alone or among numbers; `**`, `all` or an empty value is not `*`, and unset means nobody, as before). Task 8.2 chose the `*` entry rather than a separate `ALLOW_ALL_NUMBERS` setting. A number written in the list by hand is always admitted and skips the beta gate (the owner's own pick). With `*`, anyone who has an account may text and be texted: from `LAUNCH_DATE` on, anyone; while the beta is on (`betaOpen`), only a founder (section 9.8, matched by phone). Nothing else about sending changes: an account must exist, the number must have texted first, and STOP, quiet hours and the daily rule all apply.
+
+One function, `allowListAdmits` (`src/transport/trust.ts`), decides both directions, so a number inbound would not let in is never texted proactively either (only the `optout` kind goes to such a number). The door for a text from a whole E.164 number (`admitInbound`, `src/server/inbound.ts`):
+- `WAITLIST_MODE=1`: the holding path for everyone (section 5.6).
+- Listed by hand: the brain. List without `*`: ignored (empty 200), exactly as before.
+- With `*` and an account that is admitted: the brain. An account that is not admitted (in the beta, a non-founder) is ignored if it has stopped, else gets the waitlist line; STOP, START after a STOP and "delete my data" with its DELETE still reach the brain, so opting out is never swallowed.
+- With `*` and no account: a founder (or anyone after launch) gets the sign-up line, anyone else the waitlist line. No account is created either way.
+
+The two lines (`signUpFirst`, `waitlistFirst`, `src/copy/replies.ts`) go straight to the provider, because there is no account to send through, and nothing is recorded about the number. At most one a day per number (`DOOR_LINE_PER_PHONE`) and 500 a day in all (`DOOR_LINES_PER_DAY`), counted in memory (reset on restart; an accepted limit). None goes when the text is STOP or "delete my data", when the app is not set up, or when the address is missing: the sign-up line needs `SIGNUP_PAGE_URL`; the waitlist line needs `WAITLIST_PAGE_URL`, else `PUBLIC_BASE_URL` + `/waitlist`. A beta text from a founder who has not signed up gets the sign-up line, not an account.
 
 ---
 
-## 5. Sign-up, the free week, and the first chat
+## 5. Sign-up, the free week, the first chat, and waitlist holding mode
 
 ### 5.1 Where sign-up comes in
 
-The sign-up form is `POST /api/onboard` (page `/`, `web/onboard.js`). **It is an admin route: it exists only with `SIMULATOR=1`, behind `ADMIN_SECRET`.** A server without `SIMULATOR=1` has no way to create a person (section 14.3). It needs: a name (up to 40 characters), a phone number with country code (`+` then 8 to 15 digits), an email (required for the real-bank flow, optional for demo banks), a ticked consent box, the app (WhatsApp or iMessage), and a bank: `bank` (`BANK_IN_CHAT`) for the real flow, or the id of one of the four demo people. Sign-ups are limited to 10 an hour per address and 3 an hour per phone number (`SIGNUP_PER_IP`, `SIGNUP_PER_PHONE`).
+There are two ways to create a person.
 
-A number that already has an account is never replaced, reset or re-welcomed, and no second free week starts (anyone can type anyone's number). If that number has texted Stash, they get one line, "You're already set up. Just text me anytime." (`alreadySetUp`), not in their quiet hours, not while paused, not twice in 24 hours; nothing else changes. If it has never texted, only the consent time and the chosen app are updated, and nothing is sent.
+**The public sign-up, `POST /api/signup`** (task 8.2). It is registered on every server, with or without `SIMULATOR=1`, and needs no admin secret; the marketing site's form posts to it (this folder has no page for it). Body: `name`, `phone`, `email` (required here), `app` (`whatsapp` or `imessage`), `country` (`GB` or `NG`) and `consent` (must be `true`); any other key (a user id, a persona) is dropped. A name is tidied and at most 40 letters. A phone written nationally ("07700 900123", "0803 123 4567") takes the chosen country's code; one written with `+` or `00` is kept; anything that is not then a whole international number is refused. The form's country only normalises the number (question 89). Limits: the body is capped at `SIGNUP_BODY_LIMIT` (4 KB), 10 an hour per address and 3 an hour per phone number (`SIGNUP_PER_IP`, `SIGNUP_PER_PHONE`), and an origin check for browsers: a request with no `Origin` header passes, a browser page must come from `SIGNUP_ALLOWED_ORIGINS` (a comma list, e.g. `https://stashai.co.uk`) or `PUBLIC_BASE_URL`'s own origin, else 403; `*` is not accepted as an origin.
+- It creates a **pending** account, through the bank-in-chat flow (5.2), only when the app's allow-list lets the number in: written in the list by hand, or `*` and either launch has begun or the number is a founder (section 4.6; in the beta a founder is matched by this phone, not by email, 9.8). Nobody else gets an account, and nothing is sent: the text-first rule stays.
+- The answer is the same for everyone who gets past the checks that read only the request: `{ ok: true, textFirst: <TEXT_FIRST_LINE>, chat: <a link that opens a chat with Stash's number on that app, or null if the app is not set up> }`, plus, while the beta is on, one fixed note (`betaSignupNote`: Stash is open to early-access members until launch; text from the number you joined with; the waitlist address). It never returns a user id or a token, and never says whether the number has an account or whether the number or email is on the waitlist. The account is made after the answer has gone, so how long the answer takes says nothing either. A founder simply finds that Stash answers when they text from their own phone.
+- Safe direction: when unsure, create nothing and send nothing. With the allow-list unset the form still answers the same and makes nothing.
+
+**The admin sign-up, `POST /api/onboard`** (page `/`, `web/onboard.js`), unchanged: it exists only with `SIMULATOR=1`, behind `ADMIN_SECRET`. It needs a name (up to 40 characters), a phone number with country code (`+` then 8 to 15 digits), an email (required for the real-bank flow, optional for demo banks), a ticked consent box, the app, and a bank: `bank` (`BANK_IN_CHAT`) for the real flow, or the id of one of the four demo people. Same per-address and per-phone limits.
+
+A number that already has an account is never replaced, reset or re-welcomed, and no second free week starts (anyone can type anyone's number). If that number has texted Stash, they get one line, "You're already set up. Just text me anytime." (`alreadySetUp`), not in their quiet hours, not while paused, not twice in 24 hours; nothing else changes. If it has never texted, the consent time and the chosen app are updated and nothing is sent; and if the new sign-up gives a different name or email, both are cleared (`CLEAR_DISPUTED_SIGN_UP`, on; question 87): either person could be the number's owner, so neither is believed. That is done only on an account with nothing at stake (no payment, no subscription, no linked bank); anyone else keeps the stored name and email, because receipts, the CANCEL portal and the bank link rely on them. A cleared account's held welcome greets "Hey there" and no email goes to Stripe or the bank provider. A squatter's name stays if the real owner never signs up themselves (an accepted limit).
 
 User ids are `u_` plus 128 random bits (`newUserId`); phone lookups go through `store.findByPhone`. Accounts from before that keep their old phone-built ids (credentials are sealed to the id).
 
 ### 5.2 The real-bank flow, in order
 
 At most two messages from Stash in a row; each at most two short sentences (lists and links are not counted).
-1. `intro`: "Hey Sam 👋 I'm Stash: I'll tell you what you can spend each week, send a recap every Sunday, and answer when you text me. You get 7 days free, no card needed." Then `link`: the bank link and, if the phone number guessed the country, a one-tap way to switch. With an unknown prefix Stash asks "Which country do you bank in? 1 The UK 2 Nigeria".
+1. `intro`: "Hey Sam 👋 I'm Stash: I'll tell you what you can spend each week, send a recap every Sunday, and answer when you text me. You get 7 days free, no card needed." (it says this to a founder too: question 85). Then `link`: the bank link and, if the phone number guessed the country, a one-tap way to switch. With an unknown prefix Stash asks "Which country do you bank in? 1 The UK 2 Nigeria".
 2. The person taps the link, logs in at their bank (the link page is `/link/<token>`; the token lives `LINK_TTL_MS` = 24 hours, and any text after that gets a fresh link).
 3. `bank_linked` ("✅ Monzo approved the link, and I can see 2 accounts. Reading your last few months now…"), then `digest` (the last 30 days: what went out and the top categories, what came in, subscriptions) ending "Is there something you're saving for?".
 4. A goal starts the goal flow; "skip" goes straight on. Then `budget`: "you can spend about £230 this week, roughly £32 a day", what is already set aside, and any goal. If a goal was started and then called off, the same message says "No goal for now".
@@ -262,7 +323,9 @@ The demo-bank flow (simulator only) sends `welcome` instead of steps 1 to 5: two
 
 Only the 18:00 messages above are the free week's own; they go through the daily rule like everything else. A person who has ever paid never gets them (`everPaid`). The day-6 notice is not re-sent if it cannot go at all that day; the last-day link still goes.
 
-If their country has no price (Nigeria until `PRICE_NG_MONTHLY` is set), the free week never ends: they get one "price coming soon" line on day 6, no link, and updates carry on. When a price is later set for someone whose trial end has passed, the end restarts (today, or tomorrow after 21:30) so a pay link always goes before access ends (`settleTrialPrice`).
+No country is unpriced by default any more (Nigeria is ₦6,000, section 7). A country with no price at all (none exists; the path is kept for one added before its price is decided) has a free week that never ends: one "price coming soon" line on day 6, no link, updates carry on. When a price is later set for someone whose trial end has passed, or for someone the old rules had marked unpriced (a Nigerian before ₦6,000), the end restarts (today, or tomorrow after 21:30) so a pay link always goes before access ends (`settleTrialPrice`).
+
+**Founders have no free week.** A paid-waitlist buyer, or anyone who paid before subscriptions were tracked, is on the founder clock instead (section 9.8): free through the beta and for three calendar months after `LAUNCH_DATE`, then the same steps in founder words (never "free week"), never earlier than their last free day.
 
 ### 5.4 The merged pay question
 
@@ -271,6 +334,24 @@ Two or more pay streams that change a lot used to be one question each. In the c
 ### 5.5 Names
 
 A name is kept as typed with spaces tidied. Only a name typed all in lower case gets capitals: "mary-jane smith" becomes "Mary-Jane Smith"; "McDonald", "DJ" and "AMMAD" are left alone (`displayName` in `src/copy/format.ts`, applied once at sign-up).
+
+### 5.6 Waitlist holding mode (task 8.9)
+
+For the time the system is live but the beta is not open. Owner decision, which supersedes the text-first rule for one message only: every paid-waitlist buyer gets ONE welcome from Stash, and anyone who texts Stash gets ONE holding reply, ever, then nothing. It keeps people informed at almost no cost: no model, no account, no further replies. The words are in `src/copy/waitlist.ts` (`WAITLIST_WELCOME`, `WAITLIST_HOLDING`; the owner may edit them; the WhatsApp template body is the welcome word for word, so changing one means changing the other and submitting the template again).
+
+**The switch.** `WAITLIST_MODE=1` (anything else, unset included, is off and nothing changes). On, `admitInbound` gives every whole E.164 number the door `holding`, whatever the allow-lists or the beta gate say, and the webhook hands the text to `src/waitlist/holding.ts` and answers 200 at once. Never the brain: no model call, no onboarding, no account, no category labelling, no flush of held sign-up messages. `POST /api/signup` is not switched off: it still creates accounts (question 105).
+
+**The holding reply.** The first text from a number gets `WAITLIST_HOLDING` as free text on the same app (it answers a text that has just arrived, so the WhatsApp window is open and the iMessage number has just texted). The same line goes to everyone, buyer or not, so it never shows whether a number is on the waitlist. Every later text from that number is dropped silently, with no send and no model. The reply is claimed in the ledger (`holdingRepliedAt`) before the provider is asked, with no await in between, so two texts at once get one reply. A provider's no (4xx) gives the claim back (their next text may get the line); a timeout, a 5xx or no answer keeps it (`unsure`: a second message is worse than a lost one). STOP (or "delete my data") gets nothing back and marks the number opted out (`optedOutAt`); a later text, START included, gets nothing too (question 103). In holding mode "delete my data" only opts out and deletes nothing, so a data-deletion request is not actioned (question 106). An account made before holding mode that texts STOP is also stopped, without the confirmation.
+
+**The ledger.** One entry per number in the store's meta (`StoreMeta.waitlist`, sealed with the rest of the meta in the SQLite store, so it is in the backup), keyed by an unsalted SHA-256 of the E.164 number (`numberKey`; question 107), never the number itself. It holds `holdingRepliedAt`, `welcomedAt`, the last result of each and `optedOutAt`.
+
+**The welcome broadcast.** `npm run waitlist:welcome` is a dry run: it prints who would get what (numbers masked), sends nothing and saves nothing. `npm run waitlist:welcome -- --send` sends. Buyers come straight from Stripe (`src/server/earlyAccessBuyers.ts`, read-only `STRIPE_SECRET_KEY`); the buyer list is the allow-list for this script, so `ALLOWED_*` is not read. Skipped: refunded buyers, buyers with no phone and opted-out numbers (and a number listed twice gets one welcome). The app is the buyer's `app`, else WhatsApp. Once ever per number: `welcomedAt` is claimed before the provider is asked; a provider's no records `failed` and leaves the number retryable; a timeout or no answer records `unsure` and is never retried (it may have arrived); a re-run sends only to buyers not yet welcomed. Nothing goes in the number's quiet hours (21:30 to 08:00; recorded `quiet_hours`, a re-run later sends it).
+- WhatsApp: Stash texts first, so the welcome can only be the approved template `waitlist_welcome` (UTILITY, no variables, `en_GB` and `en` sets, SIDs `WA_TEMPLATE_WAITLIST_WELCOME_EN_GB` / `_EN`). No SID: nothing is sent and `no_template` is recorded.
+- iMessage: LoopMessage cannot start a conversation without its paid "init conversations" option. The welcome goes only when `LOOPMESSAGE_CAN_INITIATE=1`, through the existing 2-minute pacer (`IMESSAGE_COLD_GAP_MS`); otherwise `cannot_initiate` is recorded.
+- The run ends with a count per result (`sent`, `already`, `no_template`, `cannot_initiate`, `failed`, `unsure`, `quiet_hours`, `skipped`; the last three are additions to the owner's list, question 102) and writes `data/waitlist-unreached.csv` (gitignored; email and reason, never a number) for the buyers who were not reached (`no_template`, `cannot_initiate`, `failed`, or no phone), so the owner can email them. Opted-out buyers are left out of it (question 104).
+- The ledger lives in the server's database, which only one process may open, so the server must be stopped while the script runs (question 101).
+
+Safe direction: when unsure, send nothing. Never two welcomes, never two holding replies, never a model call in this mode.
 
 ---
 
@@ -327,13 +408,13 @@ Two countries, UK (`GB`) and Nigeria (`NG`), in `COUNTRIES` (`src/bank/countries
 | Zone | `Europe/London` | `Africa/Lagos` |
 | Bank provider | TrueLayer | Mono |
 | Phone prefix | +44 | +234 |
-| Price per month | £4.99 (`GB_MONTHLY_PENCE` = 499) | `PRICE_NG_MONTHLY` (in kobo; none until set) |
+| Price per month | £4.99 (`GB_MONTHLY_PENCE` = 499) | ₦6,000 (`NG_MONTHLY_DEFAULT_KOBO` = 600,000 kobo; `PRICE_NG_MONTHLY` in kobo overrides it) |
 
 The country is the phone prefix by default and is changed in the chat ("reply 2"). The currency follows the bank account. Money is whole minor units everywhere (pence, kobo).
 
 **Currency follows the account.** A ₦ amount typed on a £ Stash (or £ on a ₦ one) is never logged, saved as a goal or shown back with the wrong sign. Stash says "Your Stash is in pounds, so I can't add ₦500,000. Send it in £?" (`currencyMismatch`) and logs nothing (question 34). A bare number uses the account's currency. A single amount above `amount_cap` (£1,000,000; ₦2,000,000,000; see the table) is refused with one line, for a spend, a goal or a goal top-up.
 
-**Reading naira** (`src/money.ts`, `MONEY_SOURCE`, one reader for everything). `₦1.5m`, `₦1.5 million`, `1.5m naira`, `NGN 500000`, `NGN500,000`, `₦ 500 000` and `500 000 naira` are read. A space may group thousands only for naira, only straight after the ₦ sign or before a naira word, in groups of exactly three digits, and only when a currency word, a joining word ("on", "for") or the end follows. `m` alone is never money. Anything unclear reads as no amount ("₦1500 000", "£12.505", "£5,10"): a sentence we cannot place logs nothing. Not read: "N500" (question 38).
+**Reading amounts** (`src/money.ts`, `MONEY_SOURCE`, one reader for everything; task 8.6). `₦1.5m`, `₦1.5 million`, `₦5 thousand`, `₦2 billion`, `£3 grand`, `£1.5m`, `1.5m naira`, `NGN 500000`, `NGN500,000`, `₦ 500 000`, `500 000 naira`, `£1 500` and `1 500 quid` are read whole. A scale word is k, thousand or grand (x1,000), m, mn or million (x1,000,000), bn or billion (x1,000,000,000); `m` and `bn` need a sign or a currency word (`m` alone could be minutes). A space may group thousands only in groups of exactly three digits and only when a currency word, a joining word ("on", "for") or the end follows: for naira straight after the sign or before a naira word; for pounds only when the digits touch the sign (`£1 500`) or come before a pound word (`1 500 quid`). **A figure is read whole or not at all** (fail-safe: a user's sentence we are unsure of logs nothing, the router then gives the not-sure line, and no model is asked to guess a figure): anything that cannot be read whole ("₦1500 000", "£ 1 500 on rent", "£1.5 m", "₦5 thousands", "£1'500", "£12M&S", "£12.505", "£5,10"), a range or a choice ("£10-15", "£10 to £15", "between £10 and £15") is `hasUnclearMoney`, never a smaller figure. A shop's "M&S" or "£5 m and s" is not a scale. Not read: "N500" (question 38).
 
 **Thresholds.** Every money cut-off is written once per currency in `THRESHOLDS` (`src/money.ts`), in minor units; the naira value is about 2,000 times the pound one rounded to a clean figure. A new cut-off is added there, never as a bare number elsewhere.
 
@@ -356,7 +437,7 @@ The country is the phone prefix by default and is changed in the chat ("reply 2"
 
 **Transfer keys.** What a person's answer to "your own account, or spending?" is remembered against (`transferKey`): the payee, never the month or a changing reference; a sort code or account number is kept; a 10-digit Nigerian account number (NUBAN) is kept, so two accounts at one bank are two payees; Mono's instant-transfer narration `NIP/GTB/JOHN DOE/TRF FOR RENT` is keyed on the counterparty (that narration shape is not verified). Plain bank wording with nothing else ("FASTER PAYMENT 2045 100") carries the amount in the key, so the answer covers that amount only.
 
-**Price and the "price coming soon" path.** `priceFor` (`src/billing/price.ts`): UK is £4.99 fixed. Nigeria is `PRICE_NG_MONTHLY` in kobo, a plain whole number from 1 up to 100,000,000 (₦1,000,000); anything else counts as not set. With no Nigerian price, nothing shows a price, no pay link is sent, the pay page says the price is coming soon, a Nigerian free week never ends, and Stash sends one "price coming soon" line the day before it would. The same one function gives the price shown in texts, on the pay page, and charged by Stripe.
+**Price.** `priceFor` (`src/billing/price.ts`): UK is £4.99 fixed. Nigeria is ₦6,000 a month by default (owner decision 3 and assumption A; question 69), charged through Stripe in NGN (Paystack comes later, section 9.1). `PRICE_NG_MONTHLY` (in kobo, a plain whole number from 1 up to 100,000,000 = ₦1,000,000) overrides it; anything else (a typo, "3000.50", "free", 0, a negative, a number so large it must be a slip) is ignored and the default is used: a malformed override falls back to the default, never to "no price", so every Nigerian has a payable price. Every text, the pay page and the Stripe Checkout show ₦6,000, from the one function that gives the price shown in texts, on the pay page, and charged by Stripe. "No price at all" (`DEFAULT_MONTHLY_MINOR[country]` null) is kept for a country added before its price is decided: such a country gets no price shown, no pay link, a pay page that says the price is coming soon, a free week that never ends, and one "price coming soon" line the day before it would. No country is in that state now.
 
 ---
 
@@ -376,14 +457,15 @@ Rules decide first. A rules reading of `RULES_SURE` (0.7) or more is acted on. B
 
 ### 8.2 What counts as a spend
 
-`readAmount` and `notSpendKind` in `src/brain/rules.ts` (the rule table is a comment above `readAmount`). In short:
+`readAmount` and `notSpendKind` in `src/brain/rules.ts` (the one decision table is a comment above `readAmount`; `src/money.ts` reads the figure). Task 8.6 reads each sentence by meaning, and every rule fails safe: when unsure, log nothing and ask (one short line or one "did you mean").
 - A spend needs a doing word ("spent", "paid", "bought", "cost me"…) or a signed amount; a bare "8.30" says nothing.
-- Planned amounts never log ("might buy a £50 jacket", "I'll pay £30 tomorrow", "dinner tomorrow £30"), nor counts ("bought 4 for £12" asks), nor clock times ("caught the 7.45 train").
-- Two amounts that disagree and no doing word says which: log nothing and offer both.
-- Not spends: money in ("got paid £500"), money owed ("she owes me £30"), regular costs ("£650 is my rent", "my rent went up to £700"), plans, things from another day ("last Friday"). Each gets one line saying why and logs nothing (question 11).
+- **The figure is whole or not read** (section 7): "£1 500", "£5 000", "₦5 thousand", "£3 grand", "₦2 billion" are the full amount; anything that cannot be read whole ("£ 1 500", "£1.5 m") and any range or choice ("£10-15", "£10 or £15") logs nothing and gets the not-sure line, never a model's guess at the figure.
+- **One amount spent.** Planned amounts never log ("might buy a £50 jacket", "I'll pay £30 tomorrow", "dinner tomorrow £30"), nor clock times ("caught the 7.45 train"). A unit price is never the amount: "3 coffees at £2.50 each" or "£3 coffee x2" offers the total first and the price second; "tickets £40 each", or a count that is not clear, asks; "bought 4 for £12" asks. Two amounts that are both spent ("a £2 coffee and a £3 cake", "£20 on lunch and £5 on parking") offer the sum first and the first amount second and log nothing until one is chosen; with "change" or "off" after one ("paid £20, £5 change") it asks. Two amounts that disagree and no doing word says which: log nothing and offer both. An amount glued to an ampersand ("spent £20&£10 on lunch") still logs the first amount, as before (`GLUED_AMPERSAND_RULE`; question 99).
+- **Not spends**, each read by meaning at the amount itself so "spent £12, saved £5" still logs the £12, and each gets one line saying why and logs nothing (question 11): money in ("got paid £500", "got £20 from mum", "Sam sent £15 for the pizza", a refund, "sold my bike for £100", "won £50", "found £10", tips; "got £20 for my phone" counts as money in only when an occasion or a thing sold ends the phrase ("for my birthday", "for my old phone"), anything longer such as "got £8 for my lunch" asks: question 100); money owed ("she owes me £30"); regular costs ("£650 is my rent", "my rent went up to £700"); savings ("I saved £50", "put £20 aside"); money they have ("my balance is £340", "I've got £50 in cash", "£20 left"); cash taken out ("took out £50 cash", "withdrew £100"; a withdrawal fee is a spend); a price quoted ("the tickets are £40 each", "a pint is £6 here"); plans; and things from another day.
+- **Yesterday.** "spent £20 on lunch yesterday" or "last night" is dated yesterday when yesterday is a counted day of this budget week (not before the week's first counted day or the join day, not on or before the last Sunday review) and says so ("Got it, £20 on lunch yesterday."); otherwise nothing is logged and one line says Stash only adds what is spent today. The same line answers "the day before yesterday", "the night before" (before what? question 98) and any other day; a sentence naming yesterday and today together gets the not-sure line. Nothing is ever filed under today. A model's log is held to the same rule: its day always comes from the rules.
 - A question Stash just asked is answered by "£650" or "650 rent"; it is never a spend.
 - **Answer window.** A bare "1", "2", "yes" or "no" answers only the latest question Stash asked within `OPEN_QUESTION_MS` (30 minutes); an older menu or goal question is dropped and the reply is just noted. A sentence in the person's own words ("it's my mum paying me back") answers the latest question for as long as it stays asked (up to the 24-hour skip). A question asked after a flow's own question closes that flow. Only the newest question is ever open.
-- Unit prices, quoted prices, savings and balances still log as spends ("I saved £50", "3 coffees at £2.50 each" logs £2.50, "yesterday" logs today); see the known limits in `REPORT.md`.
+- Still logged wrongly or not at all (accepted limits, `REPORT.md`): a bare "spent 250000" with no sign, "£5 thou", "yday" and "last nite" (log today), deposits, "into savings" and invoices (log as spends).
 
 ### 8.3 Undo and corrections
 
@@ -409,7 +491,7 @@ A rejected reply is kept in `state.guardLog`; the live server logs only a safe l
 - A person's own answer applies to them at once (their own rules) and is never read by anyone else.
 - **Promotion rule.** An answer reaches other people only when `PROMOTION_MIN_USERS` (3) distinct people in the same country gave the same category for the same key, and the latest vote on that key agrees. A later disagreement withdraws it. Votes are kept with the person's id so `forgetUser` can take them back on delete.
 - A model's label is shared per country, only at or above `MIN_AI_CONFIDENCE` (0.6), only for a merchant or bank fee, only from a card payment or direct debit, and never over a promoted answer.
-- Never shared, whatever the source: person names, family words, account numbers, sort codes, NUBANs, phones, emails, transfer wording, `own` answers, keys longer than 60 characters. A two-word person-shaped name is shared from a model label only on a provider-proven card payment (`AI_PERSON_SHAPED_CARD_EXEMPTION` = on; question 43). One-word, four-word or prefixed names ("TOLU", "USSD ADA OBI") are not caught by the name check.
+- Never shared, whatever the source: person names, family words, account numbers, sort codes, NUBANs, phones, emails, transfer wording, `own` answers, keys longer than 60 characters. A two-word person-shaped name is shared from a model label only on a provider-proven card payment (`AI_PERSON_SHAPED_CARD_EXEMPTION` = on; question 93). One-word, four-word or prefixed names ("TOLU", "USSD ADA OBI") are not caught by the name check.
 - The library is the file `data/category-library.json` (version 2): not encrypted, and not part of the database or its backups.
 
 ### 8.7 Other things a text can do
@@ -424,40 +506,52 @@ A rejected reply is kept in `state.guardLog`; the live server logs only a safe l
 
 ### 9.1 What people pay and how
 
-Stripe Checkout, mode `subscription`, monthly, in the price from `priceFor` (section 7), built in code: no `STRIPE_PRICE_*` setting exists, so the amount Stripe charges is always the amount Stash shows (`stripeSubscription` in `src/server/linkRoutes.ts`). The pay page is `/pay/<token>`; the token lives `PAY_TOKEN_TTL_MS` (14 days) and a text always carries one with at least `PAY_TOKEN_MIN_LIFE_MS` (7 days) left. The Stripe return page asks Stripe directly, so a missed webhook never loses a payment. There is no trial period in Stripe: the free week is Stash's own.
+Stripe Checkout, mode `subscription`, monthly, in the price from `priceFor` (section 7), built in code: no `STRIPE_PRICE_*` setting exists, so the amount Stripe charges is always the amount Stash shows (`createSubscriptionCheckout` in `src/server/stripe.ts`). The pay page is `/pay/<token>`; the token lives `PAY_TOKEN_TTL_MS` (14 days) and a text always carries one with at least `PAY_TOKEN_MIN_LIFE_MS` (7 days) left. The Stripe return page asks Stripe directly, so a missed webhook never loses a payment. There is no trial period in Stripe: the free week is Stash's own.
+- **One payment provider seam** (task 8.3). Checkout, the return check, the customer portal, cancelling a subscription and the refund lookup all go through one small interface, `PaymentProvider` (`src/billing/provider.ts`: `createCheckout`, `checkoutSession`, `portalUrl`, `cancelSubscription`, `invoiceOfPayment`). Stripe is the only implementation (`createBilling`, `src/billing/portal.ts`; none without `STRIPE_SECRET_KEY`), so Paystack can be added later without touching the callers. No Paystack code exists.
+- **Every Stripe call has a timeout**: `STRIPE_TIMEOUT_MS` (8 seconds, `AbortSignal.timeout` through `stripeSignal()`), including the early-access buyers reads. A hung Stripe never holds a pay page, a CANCEL reply, a delete or a webhook open; a timeout fails like any other Stripe failure (no grant, access kept, the operator line on a cancel).
 
 ### 9.2 Events handled
 
 The webhook is `POST /webhooks/stripe` (`Stripe-Signature`, HMAC-SHA256 over `t.rawBody`, 5-minute tolerance; no signing secret = 503; a bad signature = 400; a repeated event id = 200 and nothing). Handled (`src/billing/stripeEvents.ts`): `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`, `.updated`, `.deleted`, `invoice.payment_failed`, `invoice.paid`, `invoice.payment_succeeded`, `charge.refunded`. Anything else is not ours.
-- Access is only granted when the session is complete, paid (or no payment required), equal to `priceFor(person)` in amount and currency, and names exactly one person we know. Otherwise nothing changes.
+- Access is only granted when the session is complete, paid (or no payment required), equal to `priceFor(person)` in amount and currency, and names exactly one person we know. Otherwise nothing changes. A founder's free months are not "another live subscription": a founder who pays is granted and thanked like anyone.
 - A payer is never cut off by an event that cannot be placed (unknown customer, unreadable status, a stale event, a refund of an older invoice). A subscription deleted before it was seen is never granted later.
 - A person deleted while an event is being handled is not brought back.
 
 ### 9.3 Access rules
 
-One function: `accessOf` (`src/billing/subscription.ts`).
-- No subscription record, but `paidAt` set (paid before subscriptions were tracked): access ("legacy").
+One function: `accessOf` (`src/billing/subscription.ts`): the subscription first (`subscriptionAccess`), then a founder's free period.
 - `active` or `trialing`: access; with cancel-at-period-end, access until the paid period ends.
 - `past_due`: access continues; one note asks them to update their card (one per invoice, the day's message, never in quiet hours).
 - `unpaid`, `canceled`, `incomplete_expired` (and a deleted subscription): access until the paid period ends, then one "your subscription has ended" line.
-- A full refund of the current payment ends access at once, with one line; a partial refund or a refund of an older invoice changes nothing. The current payment is placed by stored ids, the charge's invoice, or by asking Stripe which invoice the payment belongs to (not verified: the `invoice_payments` lookup).
+- A full refund of the current payment ends access at once, with one line, and cancels the subscription (9.6); a partial refund or a refund of an older invoice changes nothing. The current payment is placed by stored ids, the charge's invoice, or by asking Stripe which invoice the payment belongs to (not verified: the `invoice_payments` lookup).
+- When the subscription gives no access, a **founder** has access while their free period runs (state `founder`, 9.8). This replaces the old rule that a person with only `paidAt` kept access for ever ("legacy"): such a person is now a founder, free until three months after `LAUNCH_DATE`, then on the normal end-of-free flow.
 - An ended subscriber who texts gets the way to restart; the free-week messages never apply to someone who has paid.
 
 ### 9.4 CANCEL and BILLING
 
-`src/brain/billingText.ts`. The whole message only: "cancel", "billing", "cancel my subscription", "manage my subscription", "how do I cancel" (a bare "cancel" yields to an open goal flow). Stash replies with one line and a fresh Stripe customer-portal link (`createPortalSession`; the portal must be switched on once in the Stripe dashboard). The link in the text is `/billing/<token>`, which opens a fresh portal session when tapped. People who have paid but have no stored Stripe customer (paid before this) are told to email support; people who never paid are told there is nothing to cancel (plus the pay link after the free week). CANCEL never deletes data and never opts anyone out; STOP and "delete my data" are separate (question 44). In the simulator, with no Stripe key, a "Pretend I paid" button exists, behind the admin secret.
+`src/brain/billingText.ts`. The whole message only: "cancel", "billing", "cancel my subscription", "manage my subscription", "how do I cancel" (a bare "cancel" yields to an open goal flow). Stash replies with one line and a fresh Stripe customer-portal link (`createPortalSession`; the portal must be switched on once in the Stripe dashboard). The link in the text is `/billing/<token>`, which opens a fresh portal session when tapped. A founder with no subscription, inside their free period, is told there is nothing to cancel, that they are on founder access, and when it ends ("free until 15 April 2027", or "until three months after Stash launches" in the beta); once it is over they are answered like anyone who never subscribed. Other people who have paid but have no stored Stripe customer (the simulator, or a record from before customers were kept) are told to email support; people who never paid are told there is nothing to cancel (plus the pay link after the free week). CANCEL never deletes data and never opts anyone out; STOP and "delete my data" are separate (question 44). In the simulator, with no Stripe key, a "Pretend I paid" button exists, behind the admin secret.
 
 ### 9.5 When the pay link goes
 
-Section 5.3: with the first Sunday review inside the free week, otherwise on the last day. Never to a number that has not texted first.
+Section 5.3: with the first Sunday review inside the free week, otherwise on the last day. A founder's link goes on their last free day only, never earlier (9.8). Never to a number that has not texted first.
 
-### 9.6 Refunds
+### 9.6 Refunds and cancelling at once
 
-See 9.3. The refund line carries a restart link. A full refund does not cancel the Stripe subscription, so a person the owner refunds without cancelling could end up with two live subscriptions (question 53).
+Owner decision 4 and assumption D: a full refund of the current payment cancels the Stripe subscription at once, so it cannot charge again (`cancelNow(…, 'refund')`, `src/billing/provider.ts`, called from `onRefund`). It calls `DELETE /v1/subscriptions/{id}` (`cancelSubscriptionNow`): no proration and no extra refund is asked for, and a subscription Stripe says it does not have (404) counts as already cancelled (not verified: question 84 and section 14.2). A simulator's made-up subscription (`sub_sim_…`) and one already over (`canceled`, `incomplete_expired`) have nothing to cancel.
+- **Cancel worked:** the record becomes `canceled` (an older "still active" event cannot revive it) and the refund line carries the restart link.
+- **Cancel failed** (no payments set up, a Stripe error, a time-out): the refund is still recorded and access still ends, but ONE operator line says billing needs a manual cancel, naming the Stripe subscription id (the only handle left once a record is gone; never a secret, a phone, an email or Stripe's own words), the refund line carries no restart link ("email support@stashai.co.uk", `stash_refund_ended_no_restart`), and the pay page answers 409 with the same advice, until the cancel went through (`restartAllowed`). Never invite a second live subscription.
+- A founder with a live subscription keeps being charged through the founder months unless they cancel (question 82).
 
 ### 9.7 The early-access page (separate)
 
-`/waitlist` sells paid early access (£4.99 one-off, `EARLY_ACCESS_PENCE`) through Stripe Checkout in payment mode. It is public, rate limited (10 an hour per address, 5 an hour per phone), and keeps a file `data/waitlist.json`. `scripts/early-access-buyers.ts` reads buyers from Stripe. It shares the Stripe webhook route with the subscription events and the delete flow does not touch it (question 47).
+`/waitlist` sells paid early access (£4.99 one-off, `EARLY_ACCESS_PENCE`) through Stripe Checkout in payment mode. It is public, rate limited (10 an hour per address, 5 an hour per phone), and keeps a file `data/waitlist.json`. `scripts/early-access-buyers.ts` reads the paid buyers of the early-access Payment Link from Stripe (`src/server/earlyAccessBuyers.ts`; read-only) and writes `data/early-access-buyers.csv`, refunded buyers left out. That CSV, not `data/waitlist.json`, is what founders are matched against (9.8; question 80). The page shares the Stripe webhook route with the subscription events, and the delete flow does not touch it (question 47).
+
+### 9.8 Founders, the beta and the launch date (task 8.3)
+
+A **founder** is (`isFounder`, `src/billing/founders.ts`): a paid-waitlist buyer matched EXACTLY by phone (normalised to E.164) against the buyers CSV (`data/early-access-buyers.csv`, or `EARLY_ACCESS_BUYERS_FILE`; re-read when its modification time changes, looked at once a minute, and a file that cannot be read keeps the last list that could, so a founder is never dropped by an error); or someone with `paidAt` and no subscription record, i.e. who paid before subscriptions were tracked (an `incomplete` record counts as none). Matching by **email** exists but is switched off: `FOUNDER_MATCH_BY_EMAIL` is `false`, because Stash never verifies an email (anyone who knew a founder's address could sign up their own phone with it and get founder access), while a phone is proven when its owner texts (question 86). The one constant governs admission at sign-up and inbound, `isFounder`, `accessOf` and the free period's end.
+- **The beta** is on while `betaOpen(now)` is true: `LAUNCH_DATE` (an ISO day such as `2027-01-15`, read as London midnight) is unset, is not a real day (a typo counts as unset: nobody's clock starts on a typo), or has not begun. In the beta founders are free and no end date is ever named to them: no notice, no link, no follow-up; the pay page says "Nothing to pay yet".
+- **After launch**, a founder is free until the local day `FOUNDER_FREE_MONTHS` (3) calendar months after `LAUNCH_DATE` (`founderEndDay`; assumption B, question 70; a day the target month lacks rolls LATER to the first of the next month, never earlier). That is their last free day. The end-of-free flow then runs like the free week's, in founder words (never "free week"): the notice the day before, the pay link that day (never earlier: no Sunday link, and the pay page takes no payment before it), the follow-up the day after, updates stop the day after that; all through the daily rule, and outside the window as the `stash_founder_*` templates. Then they pay the normal price for their country (₦6,000 in Nigeria). `settleTrialPrice` puts the end on their record the first time the scheduler sees them after the date is set; the end used is the LATEST of the launch-date end, their own free week's end, and tomorrow (the day after tomorrow from 21:30), so a notice and a payable link always go before access ends. A founder who signs up so late that their own free week ends after the founder end therefore gets founder words for their own week's end (question 83).
+- **Safe direction:** never charge or cut off a founder early, never end access without a payable link first, and never leave a deleted person's subscription live without the operator line (10.3).
 
 ---
 
@@ -469,15 +563,16 @@ See 9.3. The refund line carries a restart link. A full refund does not cancel t
 
 ### 10.2 "Delete my data"
 
-"delete my data" (also account, everything, info; "erase my data"; "wipe everything"), whole message only, asks once: "This deletes everything Stash knows about you and can't be undone. [Billing continues until you cancel it: text BILLING.] Reply DELETE to confirm." Only DELETE within `DELETE_CONFIRM_WINDOW_MS` (10 minutes) deletes; a plain no says "Okay, nothing was deleted"; anything else cancels the request and is read as normal. Works from every state, a stopped one included.
+"delete my data" (also account, everything, info; "erase my data"; "wipe everything"), whole message only, asks once: "This deletes everything Stash knows about you and can't be undone. Reply DELETE to confirm." For someone with a live subscription the ask says it is cancelled too: "This deletes everything Stash knows about you, cancels your subscription, and can't be undone. Reply DELETE to confirm." (`deleteAskSubscribed`). It never points to BILLING, which stops working once the person is gone. Only DELETE within `DELETE_CONFIRM_WINDOW_MS` (10 minutes) deletes; a plain no says "Okay, nothing was deleted"; anything else cancels the request and is read as normal. Works from every state, a stopped one included.
 
 ### 10.3 What delete removes
 
-The bank link is ended at the provider first (best effort; if it fails, the confirmation says "please remove Stash in your banking app too"), the one confirmation is sent while the number is still known, then `removeUser` removes: the whole record (name, phone, email, every message, transactions, cash logs, goals, memories, rules, undo records, tokens, the sealed bank credential, the rejected-reply log) and the person's votes in the shared category library. The record goes in one database transaction (the library votes are taken back from their file straight after), and a bank link, re-link, scheduler slot or webhook that finishes after it saves nothing and sends nothing (it checks the stored record is still the same one).
+The bank link is ended at the provider first (best effort; if it fails, the confirmation says "please remove Stash in your banking app too"). **Then the Stripe subscription is cancelled at once** (task 8.3, owner decision 4, assumption D: `DELETE /v1/subscriptions/{id}`, no proration or refund; section 9.6). If that cannot be done (no payments set up, a Stripe error, a time-out) the delete still completes and ONE operator line says billing needs a manual cancel, naming the Stripe subscription id, the only handle left once the record is gone. A subscription Stripe does not have (404) counts as cancelled. The one confirmation is sent while the number is still known, with a line about the subscription ("Your subscription is cancelled, so you won't be charged again.", or "We'll cancel your subscription for you; if you're charged again, email support@stashai.co.uk."; nothing when there was none), then `removeUser` removes: the whole record (name, phone, email, every message, transactions, cash logs, goals, memories, rules, undo records, tokens, the sealed bank credential, the rejected-reply log) and the person's votes in the shared category library. The record goes in one database transaction (the library votes are taken back from their file straight after), and a bank link, re-link, scheduler slot or webhook that finishes after it saves nothing and sends nothing (it checks the stored record is still the same one).
 
 ### 10.4 What delete does not remove
 
-- **Billing.** The Stripe subscription and customer stay. The confirmation says "text BILLING", but after delete that text gets no reply because the person no longer exists, so the line points to a command that no longer works (question 46).
+- **Stripe's own records.** The Stripe customer and its payment history stay (receipts and tax records); the subscription is cancelled (10.3). When the cancel failed, a manual one is still owed from the operator line.
+- **The waitlist holding ledger** (section 5.6): one entry per number, keyed by a hash of it (what was sent to it and whether it opted out). In holding mode "delete my data" only opts the number out and deletes nothing, so a data-deletion request there is not actioned (question 106).
 - **Analytics events.** Earlier events stay under a keyed hash that nothing maps back to the person (question 64). A `deleted` event is added.
 - **The early-access and waitlist files** (`data/waitlist.json`, and the buyer list that is pulled from Stripe).
 - **The shared category library's other entries.** The person's own votes are withdrawn, and a promoted answer is recomputed from the votes that are left, so it disappears if it falls below 3 people. A model's label for a shop wording stays; it holds a cleaned merchant wording and no user id.
@@ -488,10 +583,11 @@ The bank link is ended at the provider first (best effort; if it fails, the conf
 
 ## 11. Lock-down
 
-- **Admin routes.** The control panel (`/chat`), the sign-up page (`/`) and every admin `/api/*` route (`/api/onboard`, `/api/sim/inbound`, `/api/scenario`, `/api/reset`, `/api/users…`, `/api/clock`, `/api/stream`, `/api/start-links`, `/api/personas`, `/api/scenarios`) are not registered unless `SIMULATOR` is exactly `1` (404 for every method). With it, every one needs `ADMIN_SECRET` (at least `ADMIN_SECRET_MIN_LENGTH` = 16 characters) as `x-admin-secret` or `Authorization: Bearer`, or the panel cookie `stash_admin` (HttpOnly, SameSite=Strict, an HMAC of the secret, `ADMIN_COOKIE_MAX_AGE_S` = 8 hours, Secure when `PUBLIC_BASE_URL` is https). The secret is never accepted in a URL. Compared in constant time. 10 wrong tries a minute from one address gives a 429 (`ADMIN_FAILURES_PER_IP`). `SIMULATOR=1` without a long enough `ADMIN_SECRET` makes the server refuse to start. The panel's own scripts are admin-only too. "Pretend I paid" exists only with `SIMULATOR=1` (and `ALLOW_TEST_PAY` not 0) and only when there is no Stripe key.
+- **Public routes.** `POST /api/signup` (and its `OPTIONS`) is public on every server: no admin secret, a 4 KB body cap, per-address and per-phone limits, an allowed-origin list for browsers, the same answer for everyone, never a user id (section 5.1). `/api/health`, the webhooks (signature first), the link and pay pages (the token is the key) and the waitlist page are the others.
+- **Admin routes.** The control panel (`/chat`), the admin sign-up page (`/`) and every admin `/api/*` route (`/api/onboard`, `/api/sim/inbound`, `/api/scenario`, `/api/reset`, `/api/users…`, `/api/clock`, `/api/stream`, `/api/start-links`, `/api/personas`, `/api/scenarios`) are not registered unless `SIMULATOR` is exactly `1` (404 for every method). With it, every one needs `ADMIN_SECRET` (at least `ADMIN_SECRET_MIN_LENGTH` = 16 characters) as `x-admin-secret` or `Authorization: Bearer`, or the panel cookie `stash_admin` (HttpOnly, SameSite=Strict, an HMAC of the secret, `ADMIN_COOKIE_MAX_AGE_S` = 8 hours, Secure when `PUBLIC_BASE_URL` is https). The secret is never accepted in a URL. Compared in constant time. 10 wrong tries a minute from one address gives a 429 (`ADMIN_FAILURES_PER_IP`). `SIMULATOR=1` without a long enough `ADMIN_SECRET` makes the server refuse to start. The panel's own scripts are admin-only too. "Pretend I paid" exists only with `SIMULATOR=1` (and `ALLOW_TEST_PAY` not 0) and only when there is no Stripe key.
 - **Webhooks.** Section 4 and 9.2: provider signature first; a bad one changes nothing.
 - **Tokens.** User ids, link tokens, re-link tokens and pay tokens are 128 random bits (`src/brain/identity.ts`); nothing is built from a phone number. Lifetimes: link `LINK_TTL_MS` 24 hours, re-link `RELINK_TTL_MS` 7 days, pay `PAY_TOKEN_TTL_MS` 14 days. A token with no issue time or an unreadable one counts as expired. Tokens are claimed before the bank is asked, so a reused or raced link attaches nothing. A text that carries a link replaces a token that is nearly out (`PAY_TOKEN_MIN_LIFE_MS` 7 days, `RELINK_MIN_LIFE_MS` 1 day).
-- **Rate limits** (`src/server/rateLimit.ts`; per process, reset on restart): sign-up 10 an hour per address and 3 an hour per phone; waitlist 10 an hour per address and 5 an hour per phone; inbound 30 a minute per sender (dropped with no reply); admin wrong secrets 10 a minute per address. Behind a proxy, `TRUST_PROXY` is a hop count (1 to 5; `true` = 1; anything else = none) so the limits see the caller's real address and a forged `X-Forwarded-For` cannot dodge them.
+- **Rate limits** (`src/server/rateLimit.ts`; per process, reset on restart): sign-up (public and admin) 10 an hour per address and 3 an hour per phone; waitlist 10 an hour per address and 5 an hour per phone; inbound 30 a minute per sender (dropped with no reply); the one-line answer to a number that is not let in 1 a day per number and 500 a day in all (`DOOR_LINE_PER_PHONE`, `DOOR_LINES_PER_DAY`; with `*` this is in memory); admin wrong secrets 10 a minute per address. Behind a proxy, `TRUST_PROXY` is a hop count (1 to 5; `true` = 1; anything else = none) so the limits see the caller's real address and a forged `X-Forwarded-For` cannot dodge them.
 - **Logs** (`src/log.ts`). Every line is one JSON object `{time, level, area, user?, msg}` on stdout. Phone numbers, emails, link and pay tokens, keys and `Bearer` headers are masked; phone-built user ids are masked (`u_•••123`) and random ids are shown as they are (they mean nothing without the database); error lines carry the error name, code or HTTP status only, never Stripe's own text, session ids, amounts, message bodies, model replies, bank descriptions or tokens. A line is capped at `LINE_MAX` (300). The `LLM_PROVIDERS` warning echoes only plain names of up to 20 characters. A live server never writes `out/guard.log`.
 - **Other.** Mono never falls back to "the newest account of any customer" when the customer id is missing. The request body limit is 256 KB.
 
@@ -516,7 +612,7 @@ The JSON store (`state.json`) is for tests and the demo only. The old `data/stat
 
 ### 12.3 Backup
 
-`npm run backup -- <dest>` writes a consistent copy with SQLite's `VACUUM INTO`, while the server runs, checks the copy's integrity, refuses to overwrite a file, and sets mode 600. The copy is still encrypted: restoring it needs the same `STORE_KEY`. `data/category-library.json` and `data/waitlist.json` are not in it.
+`npm run backup -- <dest>` writes a consistent copy with SQLite's `VACUUM INTO`, while the server runs, checks the copy's integrity, refuses to overwrite a file, and sets mode 600. The copy is still encrypted: restoring it needs the same `STORE_KEY`. `data/category-library.json`, `data/waitlist.json`, `data/early-access-buyers.csv` and `data/waitlist-unreached.csv` are not in it (the waitlist holding ledger is in the database, so it is).
 
 ### 12.4 Health and logs
 
@@ -529,19 +625,22 @@ Everything is in `.env.example`; with nothing set the server runs on the local s
 | Need | Settings |
 |---|---|
 | Always on a live server | `CLOCK_MODE=real`, `STORE_KEY`, `PUBLIC_BASE_URL` (Twilio signatures and every link), `TRUST_PROXY` (the real proxy count), `HOST` (default `127.0.0.1`; put a proxy in front), `PORT` (default 4400), `DATA_DB` |
-| WhatsApp | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `ALLOWED_WHATSAPP_NUMBERS`, optional `TWILIO_WHATSAPP_JOIN_TEXT` |
-| iMessage | `LOOPMESSAGE_API_KEY`, `LOOPMESSAGE_WEBHOOK_SECRET`, `LOOPMESSAGE_HANDLE`, `ALLOWED_IMESSAGE_NUMBERS`, optional `LOOPMESSAGE_SENDER` |
+| WhatsApp | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `ALLOWED_WHATSAPP_NUMBERS` (numbers, or `*` for everyone signed up), optional `TWILIO_WHATSAPP_JOIN_TEXT` |
+| WhatsApp templates | `WA_TEMPLATE_<NAME>_<EN_GB or EN>`: one Content SID per template and language (33 templates x 2, plus `WA_TEMPLATE_WAITLIST_WELCOME_EN_GB` and `_EN`: 68 settings). Names are in `docs/whatsapp-templates.md` and `.env.example`. |
+| iMessage | `LOOPMESSAGE_API_KEY`, `LOOPMESSAGE_WEBHOOK_SECRET`, `LOOPMESSAGE_HANDLE`, `ALLOWED_IMESSAGE_NUMBERS` (numbers, or `*`), optional `LOOPMESSAGE_SENDER`, `LOOPMESSAGE_CAN_INITIATE` (1 = the sender has the paid "init conversations" option) |
+| Public sign-up | `SIGNUP_ALLOWED_ORIGINS` (the marketing site's origin), `SIGNUP_PAGE_URL`, `WAITLIST_PAGE_URL` (else `PUBLIC_BASE_URL` + `/waitlist`) |
 | Banks | `BANK_TOKEN_KEY`, `TRUELAYER_CLIENT_ID`, `TRUELAYER_CLIENT_SECRET`, `TRUELAYER_REDIRECT_URI`, `TRUELAYER_ENV` (`live` for real banks), `MONO_SECRET_KEY`, optional `BANK_PROVIDER_<GB|NG>` |
-| Billing | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PORTAL_RETURN_URL` (optional), `PRICE_NG_MONTHLY` |
+| Billing | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PORTAL_RETURN_URL` (optional), `PRICE_NG_MONTHLY` (optional now: the default is ₦6,000), `LAUNCH_DATE` (an ISO day; unset = the beta), `EARLY_ACCESS_BUYERS_FILE` (optional) |
+| Before the beta opens | `WAITLIST_MODE=1` (holding mode, section 5.6) |
 | A model | `OPENAI_API_KEY` (`OPENAI_MODEL`, `OPENAI_REASONING_EFFORT`), `ANTHROPIC_API_KEY` (`ANTHROPIC_MODEL`, `ANTHROPIC_EFFORT`), `GEMINI_API_KEY` (`GEMINI_MODEL`), `LLM_PROVIDERS` |
-| Analytics and health | `ANALYTICS_KEY` (16 or more characters; else derived from `STORE_KEY`), `GIT_SHA` |
+| Analytics and health | `ANALYTICS_KEY` (16 or more characters; else derived from `STORE_KEY`), `GIT_SHA` (or `SOURCE_VERSION` or `COMMIT_SHA`) |
 | Demo and panel only | `SIMULATOR=1`, `ADMIN_SECRET`, `ALLOW_TEST_PAY`, `START_AT` (virtual clock start) |
 
 `.env` is git-ignored. Never print or commit it.
 
 ### 12.6 Commands
 
-`npm run typecheck`, `npm test` (vitest), `npm run e2e` (the scripted-week demo; rewrites `out/demo-*.md` and `out/guard.log`), `npm run migrate:json`, `npm run backup`, `npm run metrics`, `npm run tunnel` (cloudflared). `scripts/run-sandbox.sh` runs the server on port 3000 with the TrueLayer and Mono sandbox keys and refuses to run with anything that is not a sandbox key.
+`npm run typecheck`, `npm test` (vitest), `npm run e2e` (the scripted-week demo; rewrites `out/demo-*.md` and `out/guard.log`), `npm run migrate:json`, `npm run backup`, `npm run metrics`, `npm run eval:replies` (the reply-quality check, section 1.3; with a model key it makes 12 model calls), `npm run waitlist:welcome` (section 5.6; a dry run unless `-- --send`; stop the server first), `npx tsx scripts/early-access-buyers.ts` (writes the founders' buyers CSV from Stripe, section 9.7), `npm run tunnel` (cloudflared). `scripts/run-sandbox.sh` runs the server on port 3000 with the TrueLayer and Mono sandbox keys and refuses to run with anything that is not a sandbox key.
 
 ---
 
@@ -565,11 +664,10 @@ Counted where recorded: `review_sent` also counts a review that later fails at T
 
 ### 14.1 Owner questions
 
-Every open question from the phase reports, once, numbered 1 to 68. The tag at the end says where it came from: P0, P1, P3, P4, P5, P6 are the question number in that phase's report; Phase 2 has three lists, P2a (run 1), P2b (run 2) and P2c (run 4, "new in run 4"). Defaults are what the code does today; each is one named constant or function, so a change is small.
+Every open question, once. The numbers are stable because other files cite them: a question dropped as settled leaves its number unused (section 14.5), and the questions found in Phase 8 are 69 to 107. The tag at the end says where it came from: P0, P1, P3, P4, P5, P6 are the question number in that phase's report; Phase 2 has three lists, P2a (run 1), P2b (run 2) and P2c (run 4, "new in run 4"); P8 is Phase 8 (run 5), with the task that raised it (8.1 to 8.9) or A to F for the assumptions built from the owner's nine answers (`docs/stash-assistant/BUILD-LOOP-RESUME-3.md`). Defaults are what the code does today; each is one named constant or function, so a change is small.
 
 **Messages and the daily rule**
 1. Daily-cap defaults (P0 4 to 7, P1 3): the free-week notice, the Sunday review, a promised event text and the subscription reminder share the day's one message as in 3.7 (the review carries the free-week line on Sundays; a promised event line rides on that evening's message, or goes first thing next morning). Confirm?
-2. The opt-in morning reminder is exempt from the cap, so a person can get two messages a day (`CAP_EXEMPT`, `src/scheduler/proactive.ts`; P1 1). Keep?
 3. Time zone: the banking country beats the phone prefix, and the zone is re-derived on every load, so a zone chosen by hand would be overwritten (`timeZoneFor`; P1 2). Fine while there is no zone setting?
 4. An event saved quietly after 18:00 for tomorrow now gets a 20:30 line that nothing used to send (P1 5). Keep?
 5. Grace window 45 minutes (`SLOT_GRACE_MINUTES`; P1 6). Longer for free-week messages?
@@ -584,7 +682,7 @@ Every open question from the phase reports, once, numbered 1 to 68. The tag at t
 14. Memory: "hosting a party" and "probably going out friday" save nothing (P4 6); "no drinks for me saturday" after a plain "going out saturday" keeps the plan (P4 7). Right?
 15. The welcome no longer lists which pay is counted or each bill (still in "how did you work that out"); the goal's "Done, it's on" and "you can set one anytime" are no longer sent while linking (P6 8, P6 10). OK?
 16. Two or more variable pay streams: "yes, or one by one" rather than splitting a typed total (P6 9). Right?
-17. Wording to confirm: "You're already set up. Just text me anytime." and whether to send it at all (`alreadySetUp`; P3 6, P5 11), the text-first line (`TEXT_FIRST_LINE`; P3 5), the opt-out and back-on lines, the delete ask, "price coming soon" (P5 11), and the one-time "link your bank once more" text (P2a 7).
+17. Wording to confirm: "You're already set up. Just text me anytime." and whether to send it at all (`alreadySetUp`; P3 6, P5 11), the text-first line (`TEXT_FIRST_LINE`; P3 5), the opt-out and back-on lines, the delete ask, "price coming soon" (P5 11; now only for a country with no price at all, and none is in that state), and the one-time "link your bank once more" text (P2a 7).
 
 **Models**
 18. Should a failed OpenAI reply fall back to another model? Today no: one provider unless `LLM_PROVIDERS` is set (P0 1).
@@ -614,23 +712,17 @@ Every open question from the phase reports, once, numbered 1 to 68. The tag at t
 40. Fidelity, Keystone and Polaris matched only with "BANK" after them (P2c 7). OK?
 41. `amount_cap` refuses spends and goals above £1,000,000, which were accepted before (P2c 9). OK?
 42. `PROMOTION_MIN_USERS` = 3; should a bank-verified person count for more? (P2c 10)
-43. `AI_PERSON_SHAPED_CARD_EXEMPTION` = on: a two-word name on a proven card payment can be shared from a model label (keeps "SHOPRITE LEKKI" shared; risks "JOHN SMITH" at a market stall) (P2c 11). Keep?
 
 **Billing, stopping, data**
 44. CANCEL is the billing word, not an opt-out; the STOP list is stop, stopall, unsubscribe, quit, end, "opt out", "stop texting me", "leave me alone" (P5 1). OK?
 45. `DELETE_CONFIRM_WINDOW_MS` = 10 minutes (P5 2).
-46. Should "delete my data" also cancel the Stripe subscription (at period end)? Today billing continues, and the confirmation points to BILLING, which no longer works after delete (P5 3).
 47. Should delete also clear the paid-waitlist and early-access buyer files (P5 4)?
-48. The panel's "Pause" button texted STOP (a full opt-out). Done in task 8.7: it now texts "pause" (the soft pause); say if STOP was wanted. (P5 5)
-49. `PRICE_NG_MONTHLY`: until a Nigerian price is set, Nigerian free weeks never end and get one "price coming soon" line. Keep access going? (P5 6)
 50. The pay link rides the first Sunday review inside the free week (a Saturday sign-up gets it 6 days before the end) (P5 7). Confirm?
-51. People who paid before subscriptions were tracked have no stored Stripe customer, so CANCEL tells them to email support. Backfill customer ids from Stripe once? (P5 8)
 52. A subscription cancelled at once in Stripe keeps access until the period end it carries. Cut off at once? (P5 9)
-53. A full refund does not cancel the subscription, and the refund line carries a restart link (two live subscriptions possible). Always cancel on refund? Keep the restart link? (P5 10)
 54. Rate limits (sign-up 3 an hour per phone, waitlist 5, inbound 30 a minute) (P3 3); token lifetimes (link 24 h, re-link 7 days, pay 14 days) (P3 7); send timeout 10 s, not 15 (P3 10).
 55. A bad Stripe signature returns 400 (Stripe's convention), not 401 or 403 (P3 4). Keep?
 56. Local dev now needs `SIMULATOR=1` and `ADMIN_SECRET` to see the panel (P3 2). OK?
-57. Should a re-sign-up be allowed to fix a mistyped name or email on a pending (never-texted) account? Today it cannot, and that email goes to Stripe and Mono (P3 8).
+57. Should a re-sign-up be allowed to fix a mistyped name or email on a pending (never-texted) account? Today it cannot (since task 8.2 a re-sign-up with a different name or email clears both on an account with nothing at stake, question 87), and a typed email goes to Stripe and Mono (P3 8).
 58. WhatsApp users from before the trust rule who never texted Stash get nothing until they text (P3 9). OK?
 59. Live logs now go to stdout. Right for the host? (P3 11)
 
@@ -641,13 +733,65 @@ Every open question from the phase reports, once, numbered 1 to 68. The tag at t
 63. `ACTIVATION_DAYS` = 7, and "active in week 1" read as "sent at least one text" (P6 4).
 64. After a delete, the person's earlier analytics events stay under a key nothing maps back to. Wipe them instead? (P6 5)
 65. Should a full refund count as `cancelled`? Today it does not (P6 6).
-66. WhatsApp templates (P6 7 and `docs/whatsapp-templates.md` section 6; the defaults are built, each a named constant in `src/transport/templates.ts`): outside the 24-hour window, one template a day carrying the lead part only (`MAX_TEMPLATES_A_DAY`, `OUTSIDE_WINDOW_CARRIES`; a promised event or subscription text can then wait a day)? Every template whose button opens the pay page as MARKETING (`PAY_LINK_CATEGORY`), or UTILITY and accept re-categorisation? The weekly recap template carries the headline and next week only, and the full review goes inside the window after the person replies: right? An `en_GB` set plus an `en` set for Nigerian numbers (`TEMPLATE_LANGUAGES`), or one set for everyone?
 
-67. Payers with no stored subscription but a `paidAt` date (paid before subscriptions were tracked) keep access for ever ("legacy", `accessOf` in `src/billing/subscription.ts`). The default is yes. Keep? (Only in a code comment, not in any report.)
+68. What still leaves for a model provider (section 1.3, after task 8.4): the first name; the plans and facts Stash remembers (listed in 8.4; sent with every reply and classify call); goal and bill names; the last 8 messages (4 for afford and classify, 2 for a likely spend log) with emails, phones and account-like numbers masked and the bank names of people replaced; and, for a new shop that may go to the labelling call (a company, a direct debit or a proven card payment), its raw bank text, or for a person-shaped card payment its cleaned name. Payments to or from a person and anything with an account number never go. Is that acceptable under the privacy policy? (Found while writing this file; partly settled by owner decision 5 and task 8.4.)
 
-68. What is sent to a model (section 1.3): the name, the last 8 messages as typed, the plans and facts Stash remembers (the possible facts are listed in 8.4), and the raw bank text of a new payee, which can be a person's name. Is that acceptable under the privacy policy, and should a transfer to a person be left out of the labelling call? (Found while writing this file; not in any report.)
+**Phase 8: the assumptions built from the owner's answers** (each is one named constant or function; the decisions are in `BUILD-LOOP-RESUME-3.md`)
+69. A (P8): the Nigerian price is ₦6,000 a month (`NG_MONTHLY_DEFAULT_KOBO` = 600,000 kobo; `PRICE_NG_MONTHLY` overrides it), charged through Stripe in NGN. Confirm the figure, and that the Stripe account can charge NGN; Paystack later (`PaymentProvider`).
+70. B (P8): "3 months" is three calendar months from `LAUNCH_DATE` (`FOUNDER_FREE_MONTHS` = 3, `founderEndDay`; a day the month lacks rolls later), and with `LAUNCH_DATE` unset the product is in beta and no clock has started. Right?
+71. C (P8): before `LAUNCH_DATE` only founders (paid-waitlist buyers, and anyone who paid before subscriptions were tracked) can sign up or be let in by `*`; anyone else gets nothing created and a line pointing to the waitlist (`betaOpen`, `allowListAdmits`, `waitlistFirst`). Right?
+72. D (P8): "delete my data" and a full refund cancel the Stripe subscription at once, not at period end (`cancelNow`, `cancelSubscriptionNow`). Right?
+73. E (P8): the morning reminder is a second message that day only when it carries something important, otherwise it is that day's one message (`reminderImportance`, `CAP_EXEMPT`, `capExempt`, section 3.7). Right?
+74. F (P8): "automatic access" means a founder is let in the moment they sign up or text from their phone; Stash never messages them first, except the one welcome of `npm run waitlist:welcome`. Should Stash also email buyers an invite when the beta opens?
 
-That is 68 questions: 66 from the reports, 1 from a code comment (67) and 1 found while writing this file (68). Eleven earlier questions were dropped because the code now settles them or they are not questions (section 14.5).
+**Phase 8, task 8.1: WhatsApp window and templates** (each default is a named constant in `src/transport/templates.ts`)
+75. P8 8.1: outside the window at most one template a day, carrying the lead part only (`MAX_TEMPLATES_A_DAY` = 1, `OUTSIDE_WINDOW_CARRIES`); a promised event or subscription text can then wait a day. Keep?
+76. P8 8.1: every template whose button opens the pay page is submitted as MARKETING (`PAY_LINK_CATEGORY`; seven at this commit: `stash_trial_pay_link`, `stash_trial_ended_link`, `stash_founder_pay_link`, `stash_founder_ended_link`, `stash_payment_check`, `stash_subscription_ended`, `stash_refund_ended`), everything else UTILITY. Or submit them as UTILITY and accept Meta's re-categorisation?
+77. P8 8.1: the weekly recap template carries the headline and next week's amount, ending "Reply to this message for the full recap."; the full review follows once they reply. Right wording?
+78. P8 8.1: an `en_GB` set and an `en` set for `+234` numbers (`TEMPLATE_LANGUAGES`, `EN_PREFIXES`), or one set for everyone?
+79. P8 8.1: a template send that times out uses the day's template and the day's message (it may have gone; only a provider's no gives them back). Keep?
+
+**Phase 8, task 8.3: billing, founders, launch**
+80. P8 8.3: founders are read only from the buyers CSV of the early-access Payment Link (`data/early-access-buyers.csv`, from `scripts/early-access-buyers.ts`) and `paidAt`-only records. Should paid entries in `data/waitlist.json` (the `/waitlist` page's own file) count as founders too?
+81. P8 8.3: the manual-cancel operator line carries the Stripe subscription id (the only handle left after a delete). Fine in the logs?
+82. P8 8.3: a founder with a live subscription (who paid early) keeps being charged through the founder months; nothing pauses it. Pause or credit it?
+83. P8 8.3: a founder who joins so late that their own free week ends after the founder end is told "free founder months end tomorrow" about what is really their own free week (`founderClock`, `lc.founderEndsTomorrow`). Reword for them?
+84. P8 8.3: a Stripe 404 on cancel counts as already cancelled (`cancelSubscriptionNow`). Right?
+85. P8 8.3 (found while writing this file): the first chat's `intro` still says "You get 7 days free, no card needed" to a founder, who is free for months. Reword for founders (`lc.intro`)?
+
+**Phase 8, task 8.2: public sign-up and the open allow-list**
+86. P8 8.2: `FOUNDER_MATCH_BY_EMAIL` = false overrides assumption F's "by phone or email" until emails are verified (an unverified email would let anyone claim a founder's place). Keep it off, or verify emails?
+87. P8 8.2: `CLEAR_DISPUTED_SIGN_UP` = true clears the name and email when a second sign-up for a never-texted number disagrees, only when nothing is at stake (no payment, subscription or linked bank). Keep?
+88. P8 8.2: the wording of the new lines: `signUpFirst`, `waitlistFirst` (`src/copy/replies.ts`) and `betaSignupNote`, and the waitlist and holding lines in 5.6.
+89. P8 8.2: the form's `country` only normalises the phone number (`signupPhone`); it does not set the bank country. Fine?
+90. P8 8.2: `SIGNUP_PAGE_URL` unset means a number with no account gets no line at all (and `WAITLIST_PAGE_URL` unset, with no `PUBLIC_BASE_URL`, the same for the waitlist line). Right?
+
+**Phase 8, task 8.4: what goes to the AI service**
+91. P8 8.4: "can I afford it" replies no longer get money in or the waiting question, and only the last 4 messages (`contextForPrompt`, `THREAD_TURNS` in `src/brain/prompt.ts`). Is the quality still right?
+92. P8 8.4: no Claude prompt-cache markers are set (the order of the prompt allows caching; nothing asks for it). Add them if Claude is the main model?
+93. P8 8.4: owner decision 6 is kept (`AI_PERSON_SHAPED_CARD_EXEMPTION` = on): a two-word name on a proven card payment is shared in the library and may be sent, as its cleaned name, to the labelling call (replaces question 43).
+
+**Phase 8, task 8.5: the morning reminder**
+94. P8 8.5: `WEEK_NEARLY_GONE_SHARE` = 0.1: "about to be over" means at most a tenth of the week's amount is left. Right share?
+95. P8 8.5: a plain reminder plus a promised part can make two messages on predictable days (Sundays, free-period steps: `promisedAfterPlainReminder`), which is looser than assumption E. Keep, or make the promised message wait a day?
+96. P8 8.5: a pay-landed text that cannot go that day waits for the next morning's reminder (`heldPayParts`, two days at most). Fine?
+97. P8 8.5: `stash_daily_morning_why` takes a whole sentence as one variable (`reminderWhy`), which Meta may refuse; until it is approved an important reminder outside the window does not go. Submit it, or one template per reason?
+
+**Phase 8, task 8.6: spend sentences**
+98. P8 8.6: "the night before" (and other days) are another day: nothing is logged and one line says so, rather than asking which day.
+99. P8 8.6: `GLUED_AMPERSAND_RULE`: "£20&£10" still logs £20, not asks like "£20 and £10". Keep?
+100. P8 8.6: "got £20 for my phone" counts as money in (an occasion or a thing sold ending the phrase); longer phrases ask. Keep?
+
+**Phase 8, task 8.9: waitlist holding mode**
+101. P8 8.9: `npm run waitlist:welcome` needs the server stopped (the database allows one process). Acceptable, or a route on the running server?
+102. P8 8.9: the welcome run has two outcomes beyond the owner's list, `unsure` (no answer: never retried) and `quiet_hours` (a re-run later sends it).
+103. P8 8.9: START stays silent in holding mode (any text after STOP gets nothing).
+104. P8 8.9: buyers who opted out are left out of `data/waitlist-unreached.csv` (so the owner does not email them).
+105. P8 8.9: `POST /api/signup` still creates accounts in holding mode. Switch it off with `WAITLIST_MODE`?
+106. P8 8.9: "delete my data" in holding mode only opts the number out and deletes nothing: a data-deletion request is not actioned. Handle by hand, or delete the ledger entry?
+107. P8 8.9: the ledger key is an unsalted SHA-256 of the number (`numberKey`), so a leaked ledger could be checked against a list of numbers. Add a secret salt?
+
+That is 98 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68) and 39 from Phase 8 (69 to 107). Nine questions from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's answers, and eleven earlier ones before that (section 14.5).
 
 ### 14.2 Not verified against the real providers
 
@@ -663,6 +807,9 @@ No live call to Twilio, LoopMessage, TrueLayer, Mono, Stripe or any model was ev
 9. Stripe's `invoice_payments` lookup used to place a refund (`invoiceOfPayment` in `src/server/stripe.ts`).
 10. Meta's WhatsApp rules as written in `docs/whatsapp-templates.md` (every line marked `[check]`), and the Claude (`claude-opus-5-5`, a beta header) and OpenAI reasoning-model paths, proven only against mocked transports.
 11. A power cut mid-write (a kill is tested; `synchronous=FULL` is set), a production-sized database, and a long real run of the ticker (proved with fake timers and process probes, not real days).
+12. Twilio's Content API as built (task 8.1, `sendWhatsAppTemplate`, `templateSid`): `ContentSid` and `ContentVariables` with no `Body`, a URL button's token as the variable after the body's, the SID shape `HX` + 32 hex characters, and an HTTP 4xx meaning the message certainly was not sent (so the day is left free).
+13. Stripe's subscription cancel (task 8.3, `cancelSubscriptionNow`): `DELETE /v1/subscriptions/{id}` ends billing at once with no proration, a 404 means it is already gone, and the key in use may delete subscriptions (a restricted key needs that right); and that this Stripe account can charge a Checkout subscription in NGN.
+14. LoopMessage's "init conversations" option (task 8.9, `LOOPMESSAGE_CAN_INITIATE`): that a sender with it can text a number that has never texted first through the ordinary send call, and that its 4xx or `success: false` answer means not sent.
 
 ### 14.3 Needed before real users
 
@@ -670,31 +817,34 @@ Nothing here is a code change in this phase. Each is either something only the o
 
 **Accounts and keys (owner)**
 - Twilio: a paid, upgraded account (a trial account refuses free-form WhatsApp with error 21654) and a WhatsApp sender with approved templates.
-- LoopMessage: a paid sender and the webhook set to `/webhooks/loopmessage`.
+- LoopMessage: a paid sender and the webhook set to `/webhooks/loopmessage`; the paid "init conversations" option too if the iMessage welcome of `npm run waitlist:welcome` is wanted (`LOOPMESSAGE_CAN_INITIATE=1`).
 - TrueLayer live credentials and the redirect URI; Mono live key.
-- Stripe live key and webhook (every event in 9.2), the customer portal switched on once, and a decision on the Nigerian price (`PRICE_NG_MONTHLY`).
+- Stripe live key (one that may cancel subscriptions) and webhook (every event in 9.2), the customer portal switched on once, an account that can charge in NGN, and confirmation of the Nigerian price (₦6,000 by default; `PRICE_NG_MONTHLY` overrides it).
 - A model key if wanted; without one the rules and templates answer.
 - `STORE_KEY`, `BANK_TOKEN_KEY` and `ANALYTICS_KEY` generated, kept out of git, and **backed up** (lose `STORE_KEY` and the data is gone; lose `BANK_TOKEN_KEY` and every person must link again).
 - Run `npm run migrate:json -- <state.json> <db>` once against the live server's `state.json` (it also happens by itself on the first start with an empty database).
 
 **Hosting**
 - A host that keeps one process running, with `CLOCK_MODE=real`, `PUBLIC_BASE_URL` (the public address; Twilio signatures and every link use it), `TRUST_PROXY` set to the real proxy count (1 for cloudflared), `HOST` behind a proxy, a persistent disk for `data/`, and Node 22.5 or newer. One process only (the database takes a lock; rate limits and replay memory are per process).
-- `data/category-library.json` and `data/waitlist.json` are separate unencrypted files and are not in the database backup.
+- `data/category-library.json`, `data/waitlist.json`, `data/early-access-buyers.csv` and `data/waitlist-unreached.csv` are separate unencrypted files and are not in the database backup. The founders' list is the CSV: run `npx tsx scripts/early-access-buyers.ts` on the host (read-only Stripe key) before launch and again whenever buyers should be added; with no file nobody is a founder from the waitlist.
+- The public sign-up: `ALLOWED_WHATSAPP_NUMBERS` and `ALLOWED_IMESSAGE_NUMBERS` set to `*`, `SIGNUP_ALLOWED_ORIGINS` set to the marketing site, `SIGNUP_PAGE_URL` and `WAITLIST_PAGE_URL` set, and the marketing form posting to `POST /api/signup` (this folder has no page for it).
+- `LAUNCH_DATE` set to the official launch day (an ISO day) when it comes: it opens sign-up to everyone and starts the founders' three months. `WAITLIST_MODE=1` for the time the system is live and the beta is not.
 
-**WhatsApp template approval, and the code that uses it**
-- `docs/whatsapp-templates.md` holds 31 template texts for Meta, and the sender uses them outside the 24-hour window (task 8.1). None has been submitted: each needs approval in both languages and its SID set in `WA_TEMPLATE_*`, and until then nothing proactive reaches a WhatsApp person whose window has closed (it is recorded as `no_template` and stays owed). A text that cannot go after a bank feed (`brain/events.ts`) is not marked told: the alert is held for 08:00, the pay-landed text for the next message, the question stays queued. The thanks after paying on the web (`brain/trial.ts markPaid`) passes no template until the billing code uses `paidThanksTemplate`.
+**WhatsApp template approval**
+- `docs/whatsapp-templates.md` holds 34 template texts for Meta (33 the sender uses outside the 24-hour window, plus `waitlist_welcome`), and the sender uses them (task 8.1). None has been submitted: each needs approval in both languages (68 submissions) and its SID set in `WA_TEMPLATE_*`. That includes `waitlist_welcome` (`npm run waitlist:welcome -- --send` sends nothing on WhatsApp without it), `stash_daily_morning_why` (a whole-sentence variable Meta may refuse, question 97), the three `stash_founder_*` templates and `stash_refund_ended_no_restart`. Until a template has an approved SID, what would have gone as that template is not sent outside the window: it is recorded as `no_template` at each slot that tries it and stays owed (a held over-alert or pay-landed text is kept for two days, then dropped). A text that cannot go after a bank feed (`brain/events.ts`) is not marked told: the alert is held for 08:00, the pay-landed text for the next message, the question stays queued. The thanks after paying on the web (`brain/trial.ts markPaid`) goes as `stash_paid_thanks`.
 
 **Gaps found while writing this file**
-- **No public sign-up.** The only route that creates a person is `POST /api/onboard`, which exists only with `SIMULATOR=1` behind the admin secret (section 5.1). The marketing site needs a public, rate-limited sign-up path, or a different way to feed this one.
-- **The allow-lists.** A number outside `ALLOWED_WHATSAPP_NUMBERS` / `ALLOWED_IMESSAGE_NUMBERS` is ignored on the way in and never texted on the way out. There is no "allow everyone" setting; real users need either every number listed or a code change.
-- **The live server on 4400.** Checked with `lsof` on 10 Nov 2026 while writing this: port 4400 is PID 79226, started 9 Nov 20:42 from the `stash-imessage` worktree (code from before this branch); port 4401 is PID 79149, a helper started the same minute. This code's default `PORT` is also 4400. Moving to this code means stopping that process and taking the port, or choosing another; nothing here touches it. The move changes behaviour: memory, bank linking, multi-model, the daily cap, STOP, billing and the rest.
+- **The marketing site.** `POST /api/signup` exists (task 8.2) but nothing in this folder posts to it: the site's form, and `SIGNUP_ALLOWED_ORIGINS` set to the site's address, are still to do. Until then only the admin form (simulator) creates people.
+- **The live server on 4400.** Checked with `lsof` on 10 Nov 2026 while writing this, and again on 11 Nov 2026 (the same PIDs were still listening): port 4400 is PID 79226, started 9 Nov 20:42 from the `stash-imessage` worktree (code from before this branch); port 4401 is PID 79149, a helper started the same minute. This code's default `PORT` is also 4400. Moving to this code means stopping that process and taking the port, or choosing another; nothing here touches it. The move changes behaviour: memory, bank linking, multi-model, the daily cap, STOP, billing and the rest.
 - **Sandbox checks** of the items in 14.2 before real banks and real billing are switched on.
-- **A server on port 4410** (PID 20267, started 10 Nov 15:02 from this folder, still listening when checked) was left by an earlier task; it is not the live server and nothing in the build claims it.
+- **A server on port 4410** (PID 20267, started 10 Nov 15:02 from this folder, still listening on 11 Nov) was left by an earlier task; it is not the live server and nothing in the build claims it.
 
 ### 14.4 Known limits
 
-The accepted limits from the reviewed tasks are in `REPORT.md` ("Known limits now"), with the report each came from.
+The accepted limits from the reviewed tasks are in `REPORT.md` ("Known limits now"), with the report each came from. The Phase 8 ones, in short: with no SID a `no_template` copy is recorded at each slot; inside the window an over-alert 2 or more days old goes as a second message; two held pay texts in one message can contradict each other; a squatter's name stays if the real owner never signs up; with `*`, the one-line-a-day counters are in memory; and some spend sentences still log wrongly (a bare "spent 250000", "£5 thou", "yday" and "last nite" log today, deposits, "into savings" and invoices log as spends), and a sort code written with dots is not masked before a model sees it.
 
 ### 14.5 Questions dropped as settled by the code
 
 For the record, so nobody asks them again: P0 3 (a mistyped `LLM_PROVIDERS` now warns, also when the listed providers have no key), P0 8 (a bare "forget it" deletes nothing), P0 9 (memory lines to a model use words, not ISO dates), P0 10 (the guard now counts sentences), P0 11 (the line now reads "To remove one, say forget and what it is."), P2b 6 (the Nigerian wallets are money firms), P2c 8 (the price is per country), P3 1 (a to-do, now in 14.3), P2a 8 (a sandbox check, now items 2, 3 and 5 of 14.2), and the two pointer lines (P2a 12 and P2c 12). P0 4 to 7 and P1 3 were merged into question 1.
+
+Settled by the owner's answers of 11 Nov 2026 (Phase 8; the numbers stay unused): 2 (the opt-in morning reminder is exempt from the cap only when it is important: decision 9, now question 73), 43 (`AI_PERSON_SHAPED_CARD_EXEMPTION` stays on: decision 6, now question 93), 46 ("delete my data" cancels the Stripe subscription at once: decision 4), 48 (the panel's Pause texts "pause", task 8.7), 49 (a Nigerian price exists: ₦6,000, decision 3, now question 69), 51 (a person who paid before subscriptions were tracked is a founder, free until three months after launch, and CANCEL says there is nothing to cancel: decision 7; no backfill of Stripe customers is needed for that), 53 (a full refund cancels the subscription and carries a restart link only once that worked: decision 4), 66 (the window and the templates are built; its five choices are questions 75 to 79) and 67 (such payers are founders, not free for ever: decision 7; see questions 70 and 80). Question 68 was narrowed by decision 5 and task 8.4 and is kept.
