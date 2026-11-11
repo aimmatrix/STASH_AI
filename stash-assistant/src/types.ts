@@ -347,8 +347,14 @@ export interface OutboundMessage {
      * unverified: not sent, because the number has never texted Stash on this app (proactive texts, replies and links never go to it);
      * dropped: a held sign-up message thrown away because the person texted STOP (or DELETE) before it went;
      * stopped: not sent, because the person has texted STOP (transport/index.ts).
+     * no_window: not sent, WhatsApp only: their last message was 24 hours ago or more (or never) and this message has no template form (transport/templates.ts);
+     * no_template: not sent, WhatsApp only: outside the window, and no approved template id (SID) is set for the template it needed;
+     * template_cap: not sent, WhatsApp only: outside the window, and today's one template has already gone (MAX_TEMPLATES_A_DAY);
+     * refused: the provider answered and said no (an HTTP 4xx, or LoopMessage's success: false). Not sent. A timeout or no answer is NOT this.
      */
-    status?: 'held' | 'sending' | 'queued' | 'unverified' | 'dropped' | 'stopped';
+    status?: 'held' | 'sending' | 'queued' | 'unverified' | 'dropped' | 'stopped' | 'no_window' | 'no_template' | 'template_cap' | 'refused';
+    /** WhatsApp outside the 24-hour window: the approved template this went (or would have gone) as, and its language. */
+    template?: { name: string; lang: TemplateLang };
   };
 }
 
@@ -529,7 +535,8 @@ export interface UserFlags {
   overAlertDay?: IsoDay;          // day an over_alert was sent (once per day)
   overWeekAlertWeek?: IsoDay;     // weekStart for which the over-the-week alert was sent
   heldOverAlert?: boolean;        // over_alert raised in quiet hours, merged into the 08:00 message
-  lastProactiveDay?: IsoDay;      // day a proactive message (not over_alert) was sent
+  lastProactiveDay?: IsoDay;      // day a proactive message (not over_alert) was sent (a send refused or not attempted does not set it)
+  lastTemplateDay?: IsoDay;       // local day a WhatsApp template went outside the 24-hour window (at most one a day: transport/templates.ts)
   lastQueuedQuestionDay?: IsoDay; // day a queued question piggybacked
   eodSentDay?: IsoDay;
   reminderSentDay?: IsoDay;
@@ -556,7 +563,11 @@ export interface UserFlags {
   /** Subscription reminders that could not go the day before (the day was used, or no room): they go at the next allowed time, worded for the day they come out. */
   subRemindersOwed?: { key: string; label: string; amount: Pence; day: IsoDay }[];
   /** A Sunday review that could not go that day (the day's one message had gone): the text is kept and goes at the next allowed time. */
-  heldReview?: { day: IsoDay; review: WeekReview; flow?: { amount: Pence; goalId: string } };
+  heldReview?: {
+    day: IsoDay; review: WeekReview; flow?: { amount: Pence; goalId: string };
+    /** Its headline already went as the WhatsApp weekly template: the full text waits for the 24-hour window (it is never a second template). */
+    templated?: true;
+  };
 }
 
 /** Everything the store keeps for one user. */
@@ -645,8 +656,30 @@ export interface Store {
   ping?(): boolean;
 }
 
+/** A WhatsApp template language. One set of templates in each (transport/templates.ts templateLanguage). */
+export type TemplateLang = 'en_GB' | 'en';
+
+/** An approved WhatsApp template to send instead of free text outside the 24-hour window: its name and its variables, in order. */
+export interface TemplateCall { name: string; vars: string[] }
+
+export interface SendOptions {
+  /** What goes when the person is on WhatsApp and their 24-hour window has closed. Built from engine figures only (transport/templates.ts). */
+  template?: TemplateCall;
+}
+
+/**
+ * How a message to this person would go right now, asked before anything is sent (transport/templates.ts whatsappRoute):
+ * free text (the simulator only, iMessage, or WhatsApp inside the 24-hour window), or only an approved template.
+ */
+export type SendRoute =
+  | { via: 'free' }
+  | { via: 'template'; lang: TemplateLang; usedToday: boolean; ready(name: string): boolean };
+
 /** Sends one message: stamps it with the virtual time, appends to the outbox, mirrors to the simulator, and to WhatsApp when allowed. */
-export type SendFn = (userId: string, kind: OutboundKind, text: string) => Promise<OutboundMessage>;
+export type SendFn = ((userId: string, kind: OutboundKind, text: string, opts?: SendOptions) => Promise<OutboundMessage>) & {
+  /** The pre-flight above. Absent (the recording sender, tests): always free text. */
+  route?: (userId: string) => SendRoute;
+};
 
 /** Everything brain/scheduler/server code needs, injected (tests use fakes). */
 export interface Deps {

@@ -239,8 +239,8 @@ export function subReminder(items: { label: string; amount: Pence }[], when: 'to
 
 /**
  * `price` is the text from billing/price.ts ('£4.99 a month'): every trial text takes it from the caller and none has a
- * default, so a text can never show another country's price. A country with no price yet (Nigeria before PRICE_NG_MONTHLY
- * is set) uses trialPricePending and never gets a pay link.
+ * default, so a text can never show another country's price. A country with no price at all (none by default since task 8.3;
+ * billing/price.ts) uses trialPricePending and never gets a pay link.
  */
 export function trialEndsTomorrow(price: string): string {
   return `Your free week ends tomorrow. If Stash is helping, it's ${price} after that and you can cancel anytime. I'll send the link tomorrow.`;
@@ -251,7 +251,7 @@ export function trialEndsTomorrowLinkSent(price: string): string {
   return `Your free week ends tomorrow. If Stash is helping, it's ${price} after that and you can cancel anytime. Use the link I sent on Sunday to keep it.`;
 }
 
-/** The one line for a country with no price yet: no figure, no link, and Stash keeps working. */
+/** The one line for a country with no price at all: no figure, no link, and Stash keeps working. */
 export function trialPricePending(): string {
   return 'Your free week is nearly over, and the price for Nigeria is coming soon. You can keep using Stash for now.';
 }
@@ -294,4 +294,27 @@ export function trialHelp(url: string): string {
 /** `price` null (a country with no price set): no figure is mentioned. */
 export function paid(price: string | null): string {
   return price ? `Thanks, you're all set. Stash is ${price} and you can cancel anytime.` : "Thanks, you're all set.";
+}
+
+// ---------------------------------------------------------------------------
+// Founders: the end of the free months (task 8.3; billing/founders.ts)
+// ---------------------------------------------------------------------------
+// The same steps as the free week (the notice the day before, the link on the last day, the follow-up the day after: trialFollowUp),
+// in founder words. `price` is always the caller's (billing/price.ts), the normal price for their country.
+
+export function founderEndsTomorrow(price: string): string {
+  return `Your free founder months end tomorrow. If Stash is helping, it's ${price} after that and you can cancel anytime. I'll send the link tomorrow.`;
+}
+
+export function founderEndsToday(url: string, price: string): string {
+  return `Your free founder months end today. Keep Stash for ${price}:\n${url}\nCancel anytime.`;
+}
+
+/** The day-after message when the last day's link never went out (so it cannot say "again"). */
+export function founderLinkLate(url: string, price: string): string {
+  return `Your free founder months have ended. Keep Stash for ${price}:\n${url}\nCancel anytime. Reply HELP if it isn't working.`;
+}
+
+export function founderEnded(url: string, price: string): string {
+  return `Your free founder months have ended, so I've stopped your updates. Keep Stash for ${price}:\n${url}`;
 }

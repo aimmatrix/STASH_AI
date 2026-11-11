@@ -1,0 +1,24 @@
+# Run 5 state (Phase 8), orchestrator's log
+
+Brief: /Users/ammad/Downloads/Projects/STASH_AI-main/docs/stash-assistant/BUILD-LOOP-RESUME-3.md
+Start: f0efcbf2, 11 Nov 2026 00:43. Start gates: typecheck 0; vitest 0, 75 files, 3,914 passed, 1 skipped; e2e 0 (0 problems each persona).
+Live server 4400 (PID 79226) and 4401 (PID 79149) up, untouched. Stray 4410 (PID 20267) left alone.
+
+| Task | State | Commit | Round | Next |
+|---|---|---|---|---|
+| 8.1 WhatsApp window/templates | wip committed with 8.3 (wave-1 commit) | see git log | 0 | review |
+| 8.3 billing | wip committed with 8.1 (wave-1 commit) | see git log | 0 | review |
+| 8.2 public sign-up | todo | | | |
+| 8.4 AI context | todo | | | |
+| 8.5 reminder | todo | | | |
+| 8.6 sentences | todo | | | |
+| 8.7 small fixes | todo | | | |
+| 8.9 waitlist holding mode (added by owner mid-run, via peer session) | todo, after 8.2, before 8.8 | | | |
+| 8.8 documents | todo | | | |
+| Final review (Fable) | todo | | | |
+
+Parked: none.
+Wave-1 file split: `.env.example` and `src/types.ts` belong to 8.1; 8.3 lists its env lines and adds them after 8.1 lands.
+
+Wave 1 wip gates: typecheck 0; vitest 0, 77 files, 4,111 passed, 1 skipped; e2e 0 (out/ unchanged). package files unchanged.
+8.1 and 8.3 share one wip commit (8.1's scheduler uses 8.3's founder clock; neither typechecks alone).

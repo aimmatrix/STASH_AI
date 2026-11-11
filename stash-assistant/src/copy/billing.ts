@@ -37,3 +37,38 @@ export function nothingToCancel(restart: { url: string; price: string } | null):
     ? `There's nothing to cancel, you haven't subscribed. Keep Stash for ${restart.price}:\n${restart.url}`
     : "There's nothing to cancel, you haven't subscribed to Stash.";
 }
+
+/** A full refund whose subscription could not be cancelled at Stripe yet: no restart link (a second subscription could start). */
+export function refundedEndedNoLink(): string {
+  return "Your payment was refunded, so I've stopped your updates. To restart Stash, email support@stashai.co.uk.";
+}
+
+/** "Delete my data" asked by someone with a live subscription: deleting cancels it too (task 8.3). */
+export function deleteAskSubscribed(): string {
+  return "This deletes everything Stash knows about you, cancels your subscription, and can't be undone. Reply DELETE to confirm.";
+}
+
+/** What happened to their subscription, added to the delete confirmation. 'none': nothing is added. Never points to a command. */
+export function deleteBillingLine(result: 'none' | 'done' | 'failed'): string | null {
+  if (result === 'done') return "Your subscription is cancelled, so you won't be charged again.";
+  if (result === 'failed') return "We'll cancel your subscription for you; if you're charged again, email support@stashai.co.uk.";
+  return null;
+}
+
+/**
+ * CANCEL / BILLING from a founder (a paid-waitlist buyer, or someone who paid before subscriptions were tracked) with no subscription:
+ * nothing to cancel, and when the free period ends. `ends` null: the launch date is not set yet (the beta), so no date is named.
+ */
+export function founderNothingToCancel(ends: string | null): string {
+  return ends
+    ? `There's nothing to cancel: you're on founder access, free until ${ends}.`
+    : "There's nothing to cancel: you're on founder access, free until three months after Stash launches.";
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** '2027-04-15' -> '15 April 2027' (a date months away, so the month is in full and the year is named). */
+export function longDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+}

@@ -4,7 +4,8 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
+import { DEFAULT_MONTHLY_MINOR, NG_MONTHLY_DEFAULT_KOBO } from '../src/billing/price';
 import { cleanProps, EVENT_NAMES, EVENT_PROPS, pseudonym, track } from '../src/analytics';
 import { createDemoBank } from '../src/bank';
 import { handleStripeEvent } from '../src/billing/stripeEvents';
@@ -574,6 +575,9 @@ describe('6. the edges: what is NOT counted', () => {
   });
 
   it('a trial that never ends (no price in their country yet) has no end to count', async () => {
+    // Task 8.3: Nigeria has a price by default now (₦6,000); it stands in here for a country with no price at all.
+    DEFAULT_MONTHLY_MINOR.NG = null;
+    onTestFinished(() => { DEFAULT_MONTHLY_MINOR.NG = NG_MONTHLY_DEFAULT_KOBO; });
     const store = createStore();
     const t = clockAt(day(9, '09:00'));
     const deps: Deps = { store, clock: t.clock, llm: null, send: createRecordingSender(store, t.clock) };

@@ -1,6 +1,10 @@
-// The Stripe customer portal for the CANCEL / BILLING texts (task 5.2). Built from the environment; nothing here reads a person's data.
-import type { Deps } from '../types';
-import { createPortalSession, invoiceOfPayment, stripeConfig, type Fetch } from '../server/stripe';
+// The Stripe PaymentProvider (billing/provider.ts): checkout, the customer portal for the CANCEL / BILLING texts, cancelling a
+// subscription now, and the refund lookup (tasks 5.2, 8.3). Built from the environment; nothing here reads a person's data.
+// Every call has the STRIPE_TIMEOUT_MS limit (server/stripe.ts).
+import type { PaymentProvider } from './provider';
+import {
+  cancelSubscriptionNow, createPortalSession, createSubscriptionCheckout, invoiceOfPayment, retrieveSubscriptionCheckout, stripeConfig, type Fetch,
+} from '../server/stripe';
 
 /**
  * Where the portal sends them back to: STRIPE_PORTAL_RETURN_URL when it is a plain http(s) address, otherwise Stash's own
@@ -12,13 +16,19 @@ export function portalReturnUrl(env: Record<string, string | undefined>, baseUrl
   return `${baseUrl.replace(/\/+$/, '')}/billing/back`;
 }
 
-/** The billing port for Deps: undefined without STRIPE_SECRET_KEY (the CANCEL / BILLING texts then say it can't be opened). */
-export function createBilling(o: { env: Record<string, string | undefined>; baseUrl: string; fetch?: Fetch }): Deps['billing'] {
+/** The payment provider for Deps: undefined without STRIPE_SECRET_KEY (the CANCEL / BILLING texts then say it can't be opened). */
+export function createBilling(o: { env: Record<string, string | undefined>; baseUrl: string; fetch?: Fetch }): PaymentProvider | undefined {
   const cfg = stripeConfig(o.env);
   if (!cfg) return undefined;
   const returnUrl = portalReturnUrl(o.env, o.baseUrl);
+  // The fetch is read at call time (o.fetch ?? the global), so a test or a later polyfill of the global is honoured.
+  const f = (): Fetch => o.fetch ?? fetch;
   return {
-    portalUrl: (customerId) => createPortalSession(cfg, { customerId, returnUrl }, o.fetch),
-    invoiceOfPayment: (paymentIntentId) => invoiceOfPayment(cfg, paymentIntentId, o.fetch),
+    id: 'stripe',
+    createCheckout: (i) => createSubscriptionCheckout(cfg, i, f()),
+    checkoutSession: (sessionId) => retrieveSubscriptionCheckout(cfg, sessionId, f()),
+    portalUrl: (customerId) => createPortalSession(cfg, { customerId, returnUrl }, f()),
+    cancelSubscription: (subscriptionId) => cancelSubscriptionNow(cfg, subscriptionId, f()),
+    invoiceOfPayment: (paymentIntentId) => invoiceOfPayment(cfg, paymentIntentId, f()),
   };
 }

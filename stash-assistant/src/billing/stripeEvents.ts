@@ -9,7 +9,8 @@
 //   customer.subscription.deleted     status 'canceled'; access runs to the paid period's end
 //   invoice.payment_failed            past_due, with the ONE "update your card" note owed for that invoice
 //   invoice.paid / payment_succeeded  past_due or unpaid goes back to active; the period end moves on
-//   charge.refunded                   a full refund of the current payment ends access now; a partial one changes nothing
+//   charge.refunded                   a full refund of the current payment ends access now AND cancels the subscription at Stripe at
+//                                     once (task 8.3; a failed cancel logs one operator line); a partial one changes nothing
 //
 // SAFE DIRECTIONS (give these weight):
 //  - Access is never granted on an unverified or mismatched payment: the session must be complete, paid (or no payment required), in OUR
@@ -28,7 +29,8 @@ import { findByPayToken } from '../brain/linking';
 import { markPaid } from '../brain/trial';
 import { stillThere } from '../brain/stop';
 import { priceForUser, type Price, type PriceEnv } from './price';
-import { accessOf } from './subscription';
+import { subscriptionAccess } from './subscription';
+import { cancelNow } from './provider';
 import { track } from '../analytics';
 
 export interface StripeEvent { id?: string; type?: string; created?: number; data?: { object?: Record<string, unknown> } }
@@ -134,7 +136,8 @@ export async function applyCheckoutSession(deps: Deps, env: PriceEnv, session: O
     if (!have.customerId) { have.customerId = customerId; save(deps, state); }
     return { outcome: 'applied', state };
   }
-  if (have && accessOf(state.profile, deps.clock.now()).access) return { outcome: 'another subscription is live', state };
+  // Another LIVE subscription (a founder's free months are not one: a founder who pays is granted like anyone else).
+  if (have && subscriptionAccess(state.profile, deps.clock.now()).access) return { outcome: 'another subscription is live', state };
   const next: SubscriptionRecord = {
     customerId, subscriptionId, status: session.payment_status === 'paid' ? 'active' : 'trialing', cancelAtPeriodEnd: false, eventAt: created,
     ...(idOf(session.invoice) ? { lastInvoiceId: idOf(session.invoice) } : {}),
@@ -201,7 +204,8 @@ async function onSubscription(deps: Deps, env: PriceEnv, type: string, sub: Obj,
   if (state.profile.endedSubscriptionIds?.includes(id)) return { outcome: 'ended before seen', state };
   const have = state.profile.subscription;
   if (have?.customerId && customerId && have.customerId !== customerId) return { outcome: 'two people named', state };
-  if (have && accessOf(state.profile, deps.clock.now()).access) return { outcome: 'another subscription is live', state };
+  // Another LIVE subscription (a founder's free months are not one: a founder who pays is granted like anyone else).
+  if (have && subscriptionAccess(state.profile, deps.clock.now()).access) return { outcome: 'another subscription is live', state };
   if (status !== 'active' && status !== 'trialing') return { outcome: 'not paid', state };
   const price = priceForUser(state.profile, env);
   if (!price) return { outcome: 'no price here', state };
@@ -308,6 +312,13 @@ async function onRefund(deps: Deps, charge: Obj): Promise<{ outcome: Outcome; st
   r.refundedAt = deps.clock.now().toISOString();
   r.refundedInvoice = invoice ?? r.lastInvoiceId;
   save(deps, state);
+  // OWNER ASSUMPTION D: a full refund cancels the subscription at once, so it cannot charge again. Only once that is done does the refund
+  // line carry a restart link (billing/subscription.ts restartAllowed); a failure logs one operator line (billing/provider.ts cancelNow).
+  if (await cancelNow(deps, state, 'refund') === 'done' && stillThere(deps, state) && state.profile.subscription === r) {
+    r.status = 'canceled';
+    r.eventAt = Math.max(r.eventAt, Math.floor(deps.clock.now().getTime() / 1000)); // an older "still active" event cannot revive it
+    save(deps, state);
+  }
   return { outcome: 'applied', state };
 }
 

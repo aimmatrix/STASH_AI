@@ -16,6 +16,8 @@ import { removeUser } from './identity';
 import { maskUserId } from '../log';
 import { track } from '../analytics';
 import { billingRuns, settleBillingNotes } from '../billing/subscription';
+import { cancellable, cancelNow } from '../billing/provider';
+import * as bc from '../copy/billing';
 import { deleteAsk, deleteCancelled, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
@@ -126,7 +128,8 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
   }
   if (DELETE_ASK_RE.test(t)) {
     state.flags.deleteAskedAt = now.toISOString();
-    await say(deleteAsk({ paid: billingRuns(state.profile, now) }));
+    // Deleting cancels a live subscription too (task 8.3), so the ask says so; it never points to BILLING (gone after the delete).
+    await say(billingRuns(state.profile, now) || cancellable(state) ? bc.deleteAskSubscribed() : deleteAsk({ paid: false }));
     return done();
   }
 
@@ -139,17 +142,19 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
 }
 
 /**
- * Removes the person: the bank link is revoked first (a failure is told to them, never kept as a reason to keep their data), the one
- * confirmation is sent while their number is still known, then everything goes through removeUser (their record, with its transactions,
- * cash logs, memories, goals, rules, undo records, tokens and sealed bank credential, and their votes in the shared category library).
- * Nothing is kept "just in case".
+ * Removes the person: the bank link is revoked first (a failure is told to them, never kept as a reason to keep their data), their
+ * subscription is cancelled at Stripe at once (task 8.3; a failure never stops the delete: one operator line asks for a manual cancel),
+ * the one confirmation is sent while their number is still known, then everything goes through removeUser (their record, with its
+ * transactions, cash logs, memories, goals, rules, undo records, tokens and sealed bank credential, and their votes in the shared
+ * category library). Nothing is kept "just in case".
  */
 async function erase(deps: Deps, state: UserState, sent: OutboundMessage[]): Promise<OptOutResult> {
   const userId = state.profile.userId;
-  const paid = billingRuns(state.profile, deps.clock.now()); // "billing continues until you cancel it" only while it does (task 5.2)
   const bank = await revokeBank(deps, state);
+  const billing = await cancelNow(deps, state, 'delete');
+  const billingLine = bc.deleteBillingLine(billing);
   try {
-    sent.push(await deps.send(userId, 'optout', deleteDone({ paid, bank })));
+    sent.push(await deps.send(userId, 'optout', `${deleteDone({ paid: false, bank })}${billingLine ? ` ${billingLine}` : ''}`));
   } catch {
     deps.log?.(`delete confirmation to ${maskUserId(userId)} was not sent`);
   } finally {

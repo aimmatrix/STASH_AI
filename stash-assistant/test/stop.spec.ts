@@ -383,10 +383,14 @@ describe('4. START', () => {
       }, id);
       w.sent.length = 0;
       if (stop) await w.text('STOP');
+      // Task 8.1: WhatsApp free text needs the person's 24-hour window open. It is kept open for BOTH runs (the stopped one too), so the
+      // stopped person's silence below comes from STOP alone, never from a closed window.
+      const openWindow = () => w.move((s) => { s.flags.lastInboundAt = w.clock.now().toISOString(); }, id);
       // Mon 9 Nov to Mon 16 Nov 10:00: the whole of a week, with Sunday's review and the daily reminders due.
-      for (let d = 1; d <= 7; d++) await advanceTo(w.deps, new Date(new Date(MON).getTime() + d * DAY), { everyday: false });
+      for (let d = 1; d <= 7; d++) { openWindow(); await advanceTo(w.deps, new Date(new Date(MON).getTime() + d * DAY), { everyday: false }); }
       const during = w.sent.length;
       if (stop) await w.text('START');
+      openWindow(); // START is a text, so it opened the window; the control person's is opened at the same moment
       w.sent.length = 0;
       // Mon 16 Nov, just after START: only today's own messages, none of the week's.
       await advanceTo(w.deps, at('2026-11-16', '23:30'), { everyday: false });
@@ -521,7 +525,7 @@ describe('5. "delete my data"', () => {
     expect(w.store.get(id)).toBeUndefined();
   });
 
-  it('a paid person is told billing continues until they cancel it, and pointed to BILLING; an unpaid one is not', async () => {
+  it('the delete never points to BILLING (gone once deleted; task 8.3): someone who paid before subscriptions (a founder, nothing to cancel) hears nothing of billing; nor does an unpaid one', async () => {
     const paid = world();
     const a = await paid.signUp('sam');
     await paid.text('Hi Stash');
@@ -529,9 +533,9 @@ describe('5. "delete my data"', () => {
     paid.sent.length = 0;
     await paid.text('delete my data');
     await paid.text('DELETE');
-    expect(paid.sent[0].text).toContain('BILLING');
-    expect(paid.sent[1].text).toMatch(/billing continues until you cancel/i);
-    expect(paid.sent[1].text).toContain('BILLING');
+    expect(paid.sent).toHaveLength(2);
+    expect(paid.sent.map((m) => m.text).join(' ')).not.toMatch(/billing/i);
+    expect(paid.store.get(a)).toBeUndefined();
     const free = world();
     await free.signUp('sam');
     await free.text('Hi Stash');

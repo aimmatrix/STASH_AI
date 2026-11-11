@@ -11,10 +11,11 @@ import * as bc from '../copy/billing';
 import { errorName } from '../log';
 import { stripeWhy } from '../server/stripe';
 import { priceForUser } from '../billing/price';
-import { everPaid } from '../billing/subscription';
+import { accessOf, everPaid } from '../billing/subscription';
+import { founderEndDay } from '../billing/founders';
 import { payUrl, type Say } from './linking';
 import { stillThere, plain } from './stop';
-import { trialPhase } from './trial';
+import { founderClock, trialPhase } from './trial';
 
 const THING = "(?:(?:my|the|your) )?(?:stash )?(?:subscription|sub|plan|membership|payments?|stash|direct debit)";
 const MANAGE_THING = "(?:(?:my|the|your) )?(?:stash )?(?:subscription|plan|billing|membership|payments?|payment (?:method|details)|card(?: details)?)";
@@ -54,8 +55,16 @@ export async function billingReply(deps: Deps, state: UserState, raw: string, no
     await say('billing', url ? bc.manage(url) : bc.manageUnavailable());
     return true;
   }
-  // Someone who paid before subscriptions were tracked here (or the simulator): there is no customer to open a page for.
-  if (everPaid(p)) { await say('billing', bc.manageByEmail()); return true; }
+  // A founder with no subscription (task 8.3), inside their free months: nothing to cancel, and when the free months end (no date in the
+  // beta). Once they are over, a founder is answered like anyone who never subscribed (below), with the pay link from their last free day.
+  const founder = founderClock(p) !== undefined;
+  if (founder && accessOf(p, now).state === 'founder') {
+    const end = founderEndDay();
+    await say('billing', bc.founderNothingToCancel(end ? bc.longDay(end) : null));
+    return true;
+  }
+  // Someone who paid but has no stored customer (the simulator, or a record from before customers were kept): no page to open.
+  if (!founder && everPaid(p)) { await say('billing', bc.manageByEmail()); return true; }
   // Never paid: nothing to cancel. With the trial over, the way to start is added.
   const phase = trialPhase(p, now);
   const price = priceForUser(p);

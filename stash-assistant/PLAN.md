@@ -54,7 +54,7 @@ key the rules and the written templates answer everything.
 | `src/store/` | SQLite store (the server), JSON store (tests and demo only), backup and migration. |
 | `src/copy/` | Every word Stash sends. Figures are passed in, never made here. |
 | `src/fixtures/`, `web/`, `scripts/` | Four demo people (Sam, Priya, Jay, Alex), the pages, the command-line tools. |
-| `docs/whatsapp-templates.md` | The WhatsApp template texts, written for submission, not submitted. |
+| `docs/whatsapp-templates.md` | The WhatsApp template texts the sender uses outside the 24-hour window (not yet submitted; must match `src/transport/templates.ts`). |
 
 ### 1.2 The rules
 
@@ -185,7 +185,8 @@ Everything due on a day is handed to `composeProactive`, which makes the day's o
 - `proactiveAllowed`: not in quiet hours, and no proactive message already sent that local day. Sending sets `flags.lastProactiveDay`. Only the opt-in reminder skips the day check.
 - The over-budget alert is sent straight away by `afterNewTxns` (`src/brain/events.ts`): once a day, and again only if the whole week flips to over; after "you've gone past this week" there is no more until Sunday. In quiet hours it is held to 08:00 (`flags.heldOverAlert`). A cash log gets no separate alert; its own reply says it.
 - A pay-landed note ("your Deliveroo pay came in £X lower than I planned on") goes only for pay that is not fixed and differs by more than 20% from what Stash planned on (`INCOME_DIFFERENCE`). A bill heads-up goes two days ahead for a counted bill that is at least 25% of the week's budget (`HEADS_UP_SHARE`), at most 3 in a message (`MAX_HEADS_UPS`).
-- A message the sender refuses outright (a number that has not texted first, or one that has stopped) still uses up the day and marks the parts it carried as sent; only the `review_sent` count ignores it. A send the provider accepts and then fails is not retried (section 4.5). Both lean towards silence.
+- A message that certainly did not go does NOT use up the day (task 8.1): the sender refused it (a number that has not texted first, one that has stopped), did not try (WhatsApp outside the 24-hour window with no template, no approved template id, today's template already gone), or the provider answered no (a 4xx). The day is claimed before the send and given back (`claimDayAndSend`), so the next allowed message that day can still go. The parts it carried stay marked as told (their `done` runs before the send): a refused part is dropped, never sent later, so it cannot go twice. A timeout or no answer still uses the day (it may have gone), and a send the provider accepts and then fails is not retried (section 4.5). The `review_sent` count ignores all of these.
+- WhatsApp outside the 24-hour window (section 4.1): the day's message is one approved template, the lead part's only (`templateLead`: the first part in `PART_ORDER` that has one); the other parts stay owed or wait. With no part that has a template, today's template already gone, or no SID for the lead's, nothing goes, every part stays owed and the day is not used. The opt-in morning text does not take the template when a promised message is due later that day.
 
 ---
 
@@ -195,7 +196,7 @@ Everything due on a day is handed to `composeProactive`, which makes the day's o
 
 - Plain REST, no SDK (`src/transport/twilio.ts`). Needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`. A number is only ever texted if it is in `ALLOWED_WHATSAPP_NUMBERS`; there is no "everyone" setting (section 14.3).
 - Inbound: `POST /webhooks/twilio`. Each step refuses by changing nothing, in this order (`src/server/routes.ts`): the signature (`X-Twilio-Signature`, HMAC-SHA1 over `PUBLIC_BASE_URL` + path + the sorted form fields, constant-time; a bad or missing one, or no `PUBLIC_BASE_URL` on a live server, is a 403); the allow-list (not listed: ignored, empty 200); an empty body; the replay check (`MessageSid`); the per-sender limit (`INBOUND_PER_SENDER` = 30 a minute, extra texts dropped with no reply); then the brain. The webhook waits at most 10 seconds (`webhookWaitMs`) for the brain, then answers an empty reply; Stash's own replies go out through the REST API, not the webhook answer.
-- WhatsApp only lets a business send free text within 24 hours of the person's last message. **The code does not check this.** It always sends free text; Twilio refuses an out-of-window send and the failure is recorded on the message (`delivery.ok = false`), not retried. This is section 14.3, and why `docs/whatsapp-templates.md` exists.
+- WhatsApp only lets a business send free text within 24 hours of the person's last message (`flags.lastInboundAt`; `windowOpen` in `src/transport/templates.ts`: no time, an odd time, or exactly 24 hours counts as closed). Inside it Stash sends free text. Outside it only an approved template goes (Twilio Content API, `ContentSid` + `ContentVariables`, the SID from `WA_TEMPLATE_<NAME>_<LANG>`; `en_GB`, or `en` for `+234` numbers), at most `MAX_TEMPLATES_A_DAY` (1) a day, and only for the kinds `KIND_RULES` allows; variables are engine figures only. Otherwise nothing is sent and the message is recorded as `no_window`, `no_template` or `template_cap`. `docs/whatsapp-templates.md` holds the texts and must match the code (a test compares them). None is submitted yet, so until the SIDs are set nothing goes outside the window.
 
 ### 4.2 iMessage (LoopMessage)
 
@@ -640,7 +641,7 @@ Every open question from the phase reports, once, numbered 1 to 68. The tag at t
 63. `ACTIVATION_DAYS` = 7, and "active in week 1" read as "sent at least one text" (P6 4).
 64. After a delete, the person's earlier analytics events stay under a key nothing maps back to. Wipe them instead? (P6 5)
 65. Should a full refund count as `cancelled`? Today it does not (P6 6).
-66. WhatsApp templates (P6 7 and `docs/whatsapp-templates.md` section 6): outside the 24-hour window, is "one template a day, the lead part only" right (a promised event or subscription text can then wait a day)? Pay-link templates as UTILITY (accept re-categorisation) or MARKETING (higher price)? The weekly recap template carries the headline and next week only, with the full review after a reply of WEEK. A neutral `en` copy of every template for Nigerian numbers, or one `en_GB` set for everyone?
+66. WhatsApp templates (P6 7 and `docs/whatsapp-templates.md` section 6; the defaults are built, each a named constant in `src/transport/templates.ts`): outside the 24-hour window, one template a day carrying the lead part only (`MAX_TEMPLATES_A_DAY`, `OUTSIDE_WINDOW_CARRIES`; a promised event or subscription text can then wait a day)? Every template whose button opens the pay page as MARKETING (`PAY_LINK_CATEGORY`), or UTILITY and accept re-categorisation? The weekly recap template carries the headline and next week only, and the full review goes inside the window after the person replies: right? An `en_GB` set plus an `en` set for Nigerian numbers (`TEMPLATE_LANGUAGES`), or one set for everyone?
 
 67. Payers with no stored subscription but a `paidAt` date (paid before subscriptions were tracked) keep access for ever ("legacy", `accessOf` in `src/billing/subscription.ts`). The default is yes. Keep? (Only in a code comment, not in any report.)
 
@@ -681,7 +682,7 @@ Nothing here is a code change in this phase. Each is either something only the o
 - `data/category-library.json` and `data/waitlist.json` are separate unencrypted files and are not in the database backup.
 
 **WhatsApp template approval, and the code that uses it**
-- `docs/whatsapp-templates.md` holds 26 template texts (`####` headings; the Phase 6 report says 22) for Meta. None has been submitted and **no sender code uses a template**: outside the 24-hour window every WhatsApp proactive message (morning text, Sunday review, free-week messages, billing notes, re-link text) is sent as free text, refused by Twilio, and lost (it still uses up that day's one message). Before real WhatsApp users, the sender needs the window check, `ContentSid` sending, and a one-template-a-day rule (that document's section 5).
+- `docs/whatsapp-templates.md` holds 31 template texts for Meta, and the sender uses them outside the 24-hour window (task 8.1). None has been submitted: each needs approval in both languages and its SID set in `WA_TEMPLATE_*`, and until then nothing proactive reaches a WhatsApp person whose window has closed (it is recorded as `no_template` and stays owed). A text that cannot go after a bank feed (`brain/events.ts`) is not marked told: the alert is held for 08:00, the pay-landed text for the next message, the question stays queued. The thanks after paying on the web (`brain/trial.ts markPaid`) passes no template until the billing code uses `paidThanksTemplate`.
 
 **Gaps found while writing this file**
 - **No public sign-up.** The only route that creates a person is `POST /api/onboard`, which exists only with `SIMULATOR=1` behind the admin secret (section 5.1). The marketing site needs a public, rate-limited sign-up path, or a different way to feed this one.

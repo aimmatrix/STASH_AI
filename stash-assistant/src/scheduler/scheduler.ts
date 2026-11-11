@@ -17,7 +17,7 @@
 // that is due is handed to composeProactive, which makes the day's single message out of them, and
 // sendProactive (below) is the only place a proactive message is sent. A promised event text that
 // the day's message could not carry stays owed (brain/memory.ts eventsOwed) and goes first thing.
-import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Snapshot, Txn, UserState } from '../types';
+import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, SendOptions, SendRoute, Snapshot, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import { billAmount, checkMessage, dueWhen } from '../copy/format';
 import { refresh, releaseStaleQuestion } from '../brain/context';
@@ -35,7 +35,7 @@ import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
 import { dueTomorrow, isLinking, relinkMessage } from '../brain/linking';
 import { promisedLater } from '../brain/promised';
-import { settleTrialPrice, trialDue, trialPhase, updatesStopped } from '../brain/trial';
+import { founderClock, settleTrialPrice, trialDue, trialPhase, updatesStopped } from '../brain/trial';
 import { billingDue } from '../billing/notes';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
@@ -47,7 +47,10 @@ import { track } from '../analytics';
 import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
-import { CAP_EXEMPT, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, proactiveAllowed, type Part } from './proactive';
+import { CAP_EXEMPT, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, proactiveAllowed, templateLead, type Part } from './proactive';
+import * as tpl from '../transport/templates';
+import { priceForUser } from '../billing/price';
+import { accessOf, restartAllowed } from '../billing/subscription';
 
 export interface TickOptions extends AdvanceOptions {
   /** Real clock only: how late a message slot may still go (default SLOT_GRACE_MINUTES). Tests only. */
@@ -275,18 +278,26 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
 
 const isPart = (p: Part | null): p is Part => p !== null;
 
+/** Send options carrying a template, when there is one (none: the message only goes inside the WhatsApp window). */
+const withTemplate = tpl.templateOpts;
+
 // ---------------------------------------------------------------------------
 // THE daily rule: every proactive message goes through sendProactive (proactive.ts has the rule itself)
 // ---------------------------------------------------------------------------
 
-async function send(c: Ctx, kind: OutboundKind, text: string): Promise<OutboundMessage> {
-  const message = await c.deps.send(c.userId, kind, text);
+async function send(c: Ctx, kind: OutboundKind, text: string, opts?: SendOptions): Promise<OutboundMessage> {
+  const message = opts ? await c.deps.send(c.userId, kind, text, opts) : await c.deps.send(c.userId, kind, text);
   c.sent.push(message);
   return message;
 }
 
-/** A message the sender refused outright (they opted out, or a number that has not texted Stash first): it did not go, so it is not counted as sent. */
-const wasRefused = (m: OutboundMessage): boolean => m.delivery?.status === 'stopped' || m.delivery?.status === 'unverified';
+/**
+ * A message that certainly did not go: the sender refused it (they opted out, a number that has not texted Stash first), did not try
+ * (WhatsApp outside the 24-hour window with no template, no approved template id, or today's template already gone), or the provider
+ * answered no. It is not counted as sent, and it does not use up the day (task 8.1). A timeout or no answer is NOT this: the message may
+ * have gone, so the day stays used (FAIL-SAFE: never a second proactive message in a day).
+ */
+const wasRefused = (m: OutboundMessage): boolean => tpl.deliveryNotSent(m);
 
 /**
  * The trial's last day has passed without a payment: said once, at the first scheduler pass after it (the pass is where the end is
@@ -310,6 +321,8 @@ function noteTrialEnd(c: Ctx): void {
 async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   const composed = composeProactive(parts);
   if (!composed) return false;
+  const route: SendRoute = c.deps.send.route?.(c.userId) ?? { via: 'free' };
+  if (route.via === 'template') return sendTemplate(c, parts, route);
   const { state } = c;
   const exempt = CAP_EXEMPT.has(composed.lead.kind);
   const allowed = proactiveAllowed({
@@ -323,11 +336,70 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   if (MAY_CARRY_QUESTION.has(composed.lead.kind) && !composed.lead.noQueuedQuestion) text = withQuestion(c, composed.kind, text);
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
-  if (!exempt) state.flags.lastProactiveDay = c.day;
-  const message = await send(c, composed.kind, text);
+  const message = await claimDayAndSend(c, exempt, () => send(c, composed.kind, text));
   // The weekly review, whether it led the message or rode on one (the pay link's, say). Once per review: the day is the key, and a review
   // is kept for the next allowed time only until it is sent (flags.reviewSentWeek / heldReview), so it cannot be sent twice.
-  if (composed.carried.some((p) => p.kind === 'review') && !wasRefused(message)) track(c.deps, state, 'review_sent', {}, `review_sent:${c.day}`);
+  if (composed.carried.some((p) => p.kind === 'review' && !p.followsTemplate) && !wasRefused(message)) track(c.deps, state, 'review_sent', {}, `review_sent:${c.day}`);
+  return true;
+}
+
+/**
+ * The day is claimed BEFORE the send (a crash mid-send can never let a second proactive message go that day), and given back when the
+ * message certainly did not go (wasRefused, task 8.1): a refused or not-attempted send leaves the day free for the next allowed message.
+ * The parts it carried stay told (their `done` ran before the send): a refused part is DROPPED, never sent later, so it can never go twice.
+ */
+async function claimDayAndSend(c: Ctx, exempt: boolean, go: () => Promise<OutboundMessage>): Promise<OutboundMessage> {
+  const flags = c.state.flags;
+  const before = flags.lastProactiveDay;
+  if (!exempt) flags.lastProactiveDay = c.day;
+  const message = await go();
+  if (!exempt && wasRefused(message) && flags.lastProactiveDay === c.day) {
+    if (before === undefined) delete flags.lastProactiveDay;
+    else flags.lastProactiveDay = before;
+  }
+  return message;
+}
+
+/**
+ * WhatsApp with the 24-hour window closed (task 8.1): the day's message is ONE approved template, carrying the lead part only
+ * (proactive.ts templateLead: the first part in priority order that has a template). Every other part is told it did not go (unsent):
+ * a promised one stays owed, the rest wait as they would for a full day. FAIL-SAFE, before anything is marked told:
+ *   - no part has a template: nothing goes, everything waits for the window;
+ *   - today's template has already gone (MAX_TEMPLATES_A_DAY): nothing goes;
+ *   - no approved id (SID) for the lead's template: nothing goes, it is recorded as no_template, and every part stays owed;
+ * and none of those uses up the day.
+ */
+async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { via: 'template' }>): Promise<boolean> {
+  const { state, deps } = c;
+  const lead = templateLead(parts);
+  const exempt = lead !== null && CAP_EXEMPT.has(lead.kind);
+  const allowed = proactiveAllowed({
+    lastProactiveDay: state.flags.lastProactiveDay, day: c.day, now: c.at, tz: timeZoneFor(state.profile), exempt,
+  });
+  const keep = (why: string): false => {
+    for (const p of parts) p.unsent?.();
+    deps.log?.(`whatsapp ${maskUserId(c.userId)}: ${parts.length} part(s) kept for later, ${why}`);
+    return false;
+  };
+  if (!allowed) { for (const p of parts) p.unsent?.(); return false; }
+  if (!lead || !lead.template) return keep('outside the 24-hour window and none has a template');
+  if (route.usedToday) return keep("outside the 24-hour window and today's template has already gone");
+  // The opt-in reminder never takes the day's one template from a promised message still due today (the review, the trial, a plan).
+  if (exempt && promisedLater(state, c.at, refresh(state, c.at))) return keep("a promised message is due later today and gets the day's template");
+  const kind = MESSAGE_KIND[lead.kind];
+  const template = lead.template;
+  const text = tpl.renderTemplate(template);
+  if (!route.ready(template.name)) {
+    keep(`no approved template id for ${template.name} (${route.lang})`);
+    await send(c, kind, text, { template }); // recorded as no_template; nothing leaves the process
+    return false;
+  }
+  (lead.templateDone ?? lead.done)?.();
+  const others = parts.filter((p) => p !== lead);
+  for (const p of others) p.unsent?.();
+  if (others.length > 0) deps.log?.(`whatsapp ${maskUserId(c.userId)}: template ${template.name} carries its lead only; ${others.length} other part(s) wait or stay owed`);
+  const message = await claimDayAndSend(c, exempt, () => send(c, kind, text, { template }));
+  if (lead.kind === 'review' && !wasRefused(message)) track(deps, state, 'review_sent', {}, `review_sent:${c.day}`);
   return true;
 }
 
@@ -391,8 +463,10 @@ async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<Outbou
 function relinkPart(c: Ctx): Part | null {
   const bank = c.state.bank;
   if (!bank || bank.status !== 'needs_relink' || !bank.relinkOwed || !bank.relinkToken) return null;
+  const lead = relinkMessage(c.deps, c.state); // may renew the token: the template carries the one in the text
   return {
-    kind: 'relink', lead: relinkMessage(c.deps, c.state),
+    kind: 'relink', lead,
+    template: tpl.relinkTemplate(bank.relinkReason, bank.relinkToken),
     done: () => { bank.relinkOwed = false; bank.relinkSentAt = c.at.toISOString(); },
   };
 }
@@ -405,14 +479,29 @@ function liveFor(c: Ctx): boolean {
 /** The billing note due now (a payment that did not go through, a subscription that ended), as a part: at most one per invoice / ending. */
 function billingPart(c: Ctx): Part | null {
   const b = billingDue(c.deps, c.state, c.at);
-  return b ? { kind: 'billing', lead: b.text, done: b.done } : null;
+  if (!b) return null;
+  const { profile } = c.state;
+  const template = tpl.billingTemplate({
+    kind: b.kind, refunded: accessOf(profile, c.at).how === 'refunded', restartAllowed: restartAllowed(profile.subscription),
+    price: priceForUser(profile)?.line ?? null, payToken: profile.payToken,
+  });
+  return { kind: 'billing', lead: b.text, template, done: b.done };
 }
 
 /** The trial message due now (day-before notice, pay link, day-after follow-up), as a part. */
 function trialPart(c: Ctx): Part | null {
+  const linkSent = c.state.flags.trialLinkSent === true; // read before trialDue's done can change it, as trialDue itself does
   const t = trialDue(c.deps, c.state, c.at, { review: c.reviewToday === true });
   if (!t) return null;
-  return { kind: 'trial', lead: t.text, ...(t.plain ? { plain: t.plain } : {}), done: t.done };
+  const { profile } = c.state;
+  const tz = timeZoneFor(profile);
+  const fc = founderClock(profile); // a founder's free period: founder words (never "free week")
+  const end = typeof fc === 'string' ? fc : profile.trialEndsAt;
+  const template = tpl.trialTemplate({
+    step: t.step, price: priceForUser(profile)?.line ?? null, linkSent, founder: typeof fc === 'string',
+    endDay: end ? toLocalIsoDay(new Date(end), tz) : null, today: c.day, payToken: profile.payToken,
+  });
+  return { kind: 'trial', lead: t.text, ...(t.plain ? { plain: t.plain } : {}), template, done: t.done };
 }
 
 /**
@@ -437,7 +526,9 @@ function eventParts(c: Ctx, snap?: Snapshot): Part[] {
       : room === 'outside'
         ? memoryCopy.eventReviewLine({ label: events[0].label, room: null })
         : memoryCopy.eventNow({ label: events[0].label, room, lead: 'today' });
-    return { kind: 'event', lead: text, done: () => { for (const e of events) e.nudgedAt = c.at.toISOString(); } };
+    // The template carries the figures only (a plan's label can come from a model): none when there are no figures to give.
+    const template = room === 'outside' ? null : tpl.planTemplate(room, lead);
+    return { kind: 'event', lead: text, template, done: () => { for (const e of events) e.nudgedAt = c.at.toISOString(); } };
   });
 }
 
@@ -479,8 +570,11 @@ function subReminderPart(c: Ctx, snap?: Snapshot): Part | null {
   ];
   const items = [...today, ...tomorrow];
   const tomorrowDay = addDays(c.day, 1);
+  // One template names one day: with reminders for today AND tomorrow there is none, and they wait for the window (they stay owed).
+  const template = today.length > 0 && tomorrow.length > 0 ? null
+    : today.length > 0 ? tpl.subReminderTemplate(today, 'today') : tpl.subReminderTemplate(tomorrow, 'tomorrow');
   return {
-    kind: 'sub_reminder', lead: lines.join('\n'),
+    kind: 'sub_reminder', lead: lines.join('\n'), template,
     covered: items.map((i) => `${i.label} ${billAmount(i.amount)}`),
     done: () => {
       flags.subRemindersSent = [...(flags.subRemindersSent ?? []), ...items.map((d) => d.key)].slice(-200);
@@ -507,6 +601,11 @@ function heldReviewPart(c: Ctx): Part | null {
   return {
     kind: 'review', lead: copy.weeklyReview(held.review, undefined, { late: true }), noQueuedQuestion: true,
     fit: (max) => copy.weeklyReview(held.review, max, { late: true }),
+    // Its headline already went as a template: the full text waits for the 24-hour window, never a second template.
+    template: held.templated ? null : tpl.weeklyRecapTemplate(held.review, true),
+    ...(held.templated ? { followsTemplate: true as const } : {}),
+    // The headline went as a template: the full review (and its leftover offer) is kept for after their reply, inside the window.
+    templateDone: () => { held.templated = true; },
     done: () => {
       if (held.flow) c.state.flow = { type: 'leftover', ...held.flow, at: c.at.toISOString() };
       delete flags.heldReview;
@@ -533,6 +632,7 @@ function heldPayParts(c: Ctx, snap?: Snapshot): Part[] {
     kind: 'income',
     // This week's amount as the engine has it now; across a week change the old "before" means nothing, so the week just "stays".
     lead: copy.incomeLanded({ label: h.label, amount: h.amount, estimate: h.estimate, before: h.weekStart === now.weekStart ? h.before : now.available, after: now.available }),
+    template: tpl.payLandedTemplate({ label: h.label, amount: h.amount, after: now.available }),
     done: () => { flags.heldPay = (flags.heldPay ?? []).filter((x) => x !== h); },
   }));
 }
@@ -652,6 +752,7 @@ function headsUpParts(c: Ctx, list: HeadsUp[]): Part[] {
   return list.map((h) => ({
     kind: 'heads_up' as const,
     lead: copy.billHeadsUp({ label: h.label, amount: h.amount, due: h.due, today: c.day }),
+    template: tpl.billHeadsUpTemplate({ label: h.label, amount: h.amount, due: h.due, today: c.day }),
     and: `And ${h.label} ${billAmount(h.amount)} goes out ${dueWhen(h.due, c.day)}.`,
     covered: `${h.label} ${billAmount(h.amount)}`,
     done: () => { c.state.flags.headsUpSent.push(h.key); },
@@ -692,15 +793,18 @@ async function heldOver(c: Ctx): Promise<void> {
   const snap = refresh(state, c.at);
   const held = yesterdayOver(snap, priorPlan, c.day);
   flags.heldOverAlert = false;
+  // Outside the WhatsApp window the alert may take the day's one template only when no promised message is still due today.
+  const mayTemplate = c.deps.send.route?.(c.userId).via === 'template' ? !promisedLater(state, c.at, snap) : true;
+  const alertTemplate = (t: ReturnType<typeof tpl.overAlertTemplate>) => withTemplate(mayTemplate ? t : null);
   if (held) {
     await send(c, 'over_alert', copy.dailyReminder({
       name: state.profile.name, day: snap.day, billsSoon: [], today: c.day, heldOver: { spent: held.spent, allowance: held.allowance },
-    }));
+    }), alertTemplate(tpl.overYesterdayTemplate(state.profile.name, held.spent, held.allowance)));
     flags.overAlertDay = addDays(c.day, -1);
     if (held.overWeek) flags.overWeekAlertWeek = held.weekStart;
   } else if (snap.day.overToday) {
     // It happened after midnight: today's own figures tell it.
-    await send(c, 'over_alert', copy.overAlert({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) }));
+    await send(c, 'over_alert', copy.overAlert({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) }), alertTemplate(tpl.overAlertTemplate(snap.day)));
     flags.overAlertDay = c.day;
     if (snap.day.overWeek) flags.overWeekAlertWeek = snap.plan.weekStart;
   }
@@ -723,7 +827,7 @@ async function dailyReminder(c: Ctx): Promise<void> {
     ...(held ? { heldOver: { spent: held.spent, allowance: held.allowance } } : {}),
   });
   // The opt-in reminder is not counted by the daily cap, and it carries a promised event text still owed today.
-  const reminder: Part = { kind: 'reminder', lead: base };
+  const reminder: Part = { kind: 'reminder', lead: base, template: tpl.dailyMorningTemplate(state.profile.name, snap.day) };
   await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub', 'relink'])]);
   flags.reminderSentDay = c.day;
   if (flags.heldOverAlert) {
@@ -800,6 +904,16 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
     lead: copy.weeklyReview(review),
     fit: (max) => copy.weeklyReview(review, max),
     noQueuedQuestion: !!review.leftoverOffer,
+    // Outside the WhatsApp window: the headline and next week's amount go as the template; the full review (category, bills, goals and
+    // the leftover offer, which is a question) is kept and goes inside the window after their reply (heldReviewPart, `templated`).
+    template: tpl.weeklyRecapTemplate(review),
+    templateDone: () => {
+      settle();
+      flags.heldReview = {
+        day: c.day, review, templated: true,
+        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId } } : {}),
+      };
+    },
     done: () => {
       settle();
       if (review.leftoverOffer) state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, at: c.at.toISOString() };
@@ -841,6 +955,7 @@ async function endOfDay(c: Ctx): Promise<void> {
     parts.push({
       kind: 'eod',
       lead: copy.eodRebalance({ spentToday: day.spentToday, tomorrow: tomorrowDaily(plan, day), remainingWeek: day.remainingWeek, overWeek: day.overWeek }),
+      template: tpl.eveningTemplate({ spentToday: day.spentToday, tomorrow: tomorrowDaily(plan, day), remainingWeek: day.remainingWeek, overWeek: day.overWeek }),
       done: () => { flags.eodSentDay = c.day; },
     });
   }

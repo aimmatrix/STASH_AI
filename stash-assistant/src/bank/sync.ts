@@ -37,6 +37,7 @@ import { maskUserId, safeText } from '../log';
 import { timeZoneFor } from './countries';
 import * as lc from '../copy/linking';
 import { bankStateFrom } from './state';
+import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
 import { KEY_ENV, VaultError, type Vault } from './vault';
 
@@ -509,7 +510,10 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
   deps.store.put(state);
   if (fresh.length > 0) await afterNewTxns(deps, userId, fresh, { source: 'bank', silent: true });
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
-  await deps.send(userId, 'reply', lc.relinkDone());
+  // Possibly sent without a recent text from them (they finished the bank page from the re-link button): outside the WhatsApp window it
+  // goes as its template (task 8.1). If it cannot go it is only logged: the syncing itself is what matters, and nothing else is owed.
+  const done = await deps.send(userId, 'reply', lc.relinkDone(), { template: bankRelinkedTemplate() ?? undefined });
+  if (deliveryNotSent(done)) deps.log?.(`relinked ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);
   if (stillThere(deps, state)) deps.store.put(state);
   return { added: fresh.length, merged: m.merged };
 }

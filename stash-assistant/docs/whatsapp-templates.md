@@ -1,7 +1,10 @@
-# WhatsApp message templates for Stash (task 6.3)
+# WhatsApp message templates for Stash (task 6.3, wired in task 8.1)
 
-**Status: a document for submission. Nothing here has been submitted to Meta or Twilio, and no sender code uses a template yet.**
-Written 10 Nov 2026 from what Stash sends today (`src/types.ts` `OutboundKind`, `src/scheduler`, `src/brain`, `src/copy`).
+**Status: nothing here has been submitted to Meta or Twilio. The sender now uses these templates outside the 24-hour window
+(`src/transport/templates.ts`), but only once each one's approved Content SID is set (section 5); with no SID nothing is sent.**
+Written 10 Nov 2026 from what Stash sends (`src/types.ts` `OutboundKind`, `src/scheduler`, `src/brain`, `src/copy`); updated 11 Nov 2026
+for task 8.1. **This document and `src/transport/templates.ts` must agree**: `test/whatsappWindow.spec.ts` compares every kind's
+template names, every body word for word, every category, every variable count and every env name.
 Rules about WhatsApp itself come from memory of Meta's policy, not from a live check. Every rule marked
 **[check]** must be checked against Meta's current policy before anything is submitted.
 
@@ -23,14 +26,13 @@ All **[check]**: confirm each against Meta's current policy and the current Twil
   promotional. `MARKETING` = anything that promotes or encourages buying or using more. `AUTHENTICATION` is not needed.
   Meta may change a template's category after submission, and a template that mixes in promotion is treated as marketing.
 - **Names.** Lower case letters, numbers and underscores only. Every name here starts `stash_`.
-- **Language.** `en_GB`. A template's language is the language of its words, not the country of the person it is sent to, so the
-  same `en_GB` template is sent to Nigerian numbers too (amounts arrive already written as ₦ in the variables). If the owner would
-  rather have a neutral English, submit a second copy of each in `en`; the text does not change.
-- **Variables.** `{{1}}`, `{{2}}` in order. A body may not start or end with a variable. Each variable needs an example. A value
+- **Language.** Two sets with the same words: `en_GB`, and `en` for Nigerian numbers (`+234`, `EN_PREFIXES`). Amounts arrive already
+  written as £ or ₦ in the variables. Each template is submitted twice, once per language, and each copy gets its own SID (section 5).
+- **Variables.** `{{1}}`, `{{2}}` in order; a URL button's variable takes the next number after the body's. A body may not start or end with a variable. Each variable needs an example. A value
   may not contain a new line, a tab or four spaces in a row, so lists are written on one line. Keep plenty of fixed words around
   the variables (a template that is mostly variables is rejected).
 - **Size.** Body up to 1,024 characters, footer up to 60 and with no variable, button text up to 25.
-- **Buttons.** A URL button may carry one variable, at the end of the address (`https://<stash domain>/pay/{{1}}`), so a private
+- **Buttons.** A URL button may carry one variable, at the end of the address (`https://<stash domain>/pay/{{3}}`), so a private
   token never sits in the body. No URL shorteners. Up to two call-to-action buttons, or up to three quick replies.
 - **Consent and opt-out.** Stash has the person's opt-in (the box ticked at sign-up and their own first text). STOP already ends
   everything (`brain/stop.ts`), so every template ends with the footer **`Text STOP to stop these messages`**. Meta may not
@@ -40,26 +42,27 @@ All **[check]**: confirm each against Meta's current policy and the current Twil
   inside an open window is free. Marketing costs the most. Check the current UK and Nigeria rates.
 - **Quality.** Many blocks or reports pause a template. Marketing templates may also be limited per person.
 
-## 3. Which kinds go outside the window (the table the test reads)
+## 3. Which kinds go outside the window (the table the tests read)
 
-One row per `OutboundKind`. `test/onboardingTrim.spec.ts` fails when a kind in `src/types.ts` has no row here, so a new kind cannot ship
-without a template decision. "Only inside the 24-hour window" means: when the window is closed the message is **not sent**; whatever
-it carried stays owed or queued until the person next texts.
+One row per `OutboundKind`, the same as `KIND_RULES` in `src/transport/templates.ts`. `test/onboardingTrim.spec.ts` fails when a kind in
+`src/types.ts` has no row here, and `test/whatsappWindow.spec.ts` fails when a row's templates differ from the code's. "Only inside the
+24-hour window" means: when the window is closed the message is **not sent** (recorded as `no_window`); whatever it carried stays owed or
+waits until the person next texts.
 
 | Kind | Template(s) | Outside the window |
 |---|---|---|
 | `welcome` | none | Only inside the 24-hour window (held until the person's first text, which opens it) |
 | `question` | none | Only inside the 24-hour window. A queued question waits for the next time they text; it is never sent as a template |
 | `answer_ack` | none | Only inside the 24-hour window (a reply to their answer) |
-| `daily_reminder` | `stash_daily_morning` | Template (they asked for it with "daily on") |
-| `over_alert` | `stash_over_today`, `stash_over_week`, `stash_over_yesterday` | Template (the one alert allowed beyond the day's one message) |
+| `daily_reminder` | `stash_daily_morning`, `stash_over_week` | Template (they asked for it with "daily on"); it never takes the day's template from a promised message due later that day |
+| `over_alert` | `stash_over_today`, `stash_over_week`, `stash_over_yesterday` | Template (after a bank feed, `brain/events.ts`, or the 08:00 held alert). Not when a promised message is due later that day: then it is held for 08:00. One that cannot go is not marked told and is held for 08:00 |
 | `eod_rebalance` | `stash_evening_new_daily`, `stash_evening_week_left`, `stash_evening_week_over` | Template |
-| `weekly_review` | `stash_weekly_recap` | Template; the optional lines of the full review go in the reply to "WEEK" |
+| `weekly_review` | `stash_weekly_recap`, `stash_weekly_recap_late` | Template with the headline and next week; the full review (category, bills, goals, leftover offer) waits and goes inside the window after their reply |
 | `goal_confirm` | none | Only inside the 24-hour window (answers their own goal text) |
 | `goal_update` | none | Only inside the 24-hour window |
-| `bill_heads_up` | `stash_bill_heads_up` | Template |
-| `income_landed` | `stash_pay_landed` | Template |
-| `reply` | `stash_bank_relinked` for the one text sent after the bank page; every other `reply` is an answer | Template for the re-link confirmation only; all other replies only inside the window |
+| `bill_heads_up` | `stash_bill_heads_up` | Template (one bill: the lead) |
+| `income_landed` | `stash_pay_landed` | Template (after a bank feed, or held for the evening message). One that cannot go does not use the day and is held for the next message (two days at most) |
+| `reply` | `stash_bank_relinked` for the one text sent after the bank page; every other `reply` is an answer | Template for the re-link confirmation only (`bank/sync.ts`); all other replies only inside the window |
 | `system` | none | Only inside the 24-hour window (paused notices answer a text) |
 | `intro` | none | Only inside the 24-hour window (held until their first text) |
 | `link` | `stash_bank_link_ended`, `stash_bank_link_upgrade` for the re-link text | Template for the re-link text; the sign-up link and "fresh link" texts are only inside the window |
@@ -67,210 +70,277 @@ it carried stays owed or queued until the person next texts.
 | `digest` | none | Only inside the 24-hour window (same) |
 | `budget` | none | Only inside the 24-hour window (same: part of the linking chat) |
 | `subscriptions` | none | Only inside the 24-hour window (same) |
-| `sub_reminder` | `stash_subscription_reminder` | Template |
-| `trial` | `stash_trial_ends_tomorrow`, `stash_trial_ends_tomorrow_link_sent`, `stash_trial_pay_link`, `stash_trial_ended_link`, `stash_payment_check`, `stash_trial_price_pending`, `stash_paid_thanks` | Template (every trial note, and the thanks after a payment made on the web page) |
-| `billing` | `stash_payment_failed`, `stash_subscription_ended`, `stash_refund_ended` | Template for the notes Stash sends by itself; the answers to CANCEL and BILLING are only inside the window |
-| `event_eve` | `stash_plan_tomorrow`, `stash_plan_today` | Template |
+| `sub_reminder` | `stash_subscription_reminder` | Template (one day's subscriptions; reminders for today and tomorrow together wait for the window) |
+| `trial` | `stash_trial_ends_tomorrow`, `stash_trial_ends_tomorrow_link_sent`, `stash_trial_pay_link`, `stash_trial_ended_link`, `stash_payment_check`, `stash_trial_price_pending`, `stash_paid_thanks`, `stash_founder_ends_tomorrow`, `stash_founder_pay_link`, `stash_founder_ended_link` | Template for every free-week and founder free-period note the scheduler sends; the thanks after a payment (`brain/trial.ts markPaid`) once its caller passes `paidThanksTemplate` |
+| `billing` | `stash_payment_failed`, `stash_subscription_ended`, `stash_refund_ended`, `stash_refund_ended_no_restart` | Template for the notes Stash sends by itself (a refund with no restart allowed has no pay button); the answers to CANCEL and BILLING are only inside the window |
+| `event_eve` | `stash_plan_tomorrow`, `stash_plan_today` | Template with the figures only (a plan's name can come from a model, so it is never a variable); no figures, no template |
 | `optout` | none | Only inside the 24-hour window (every one answers a STOP, START, HELP or DELETE text) |
 
 ## 4. The templates
 
-Each one is built from an engine figure the existing copy functions already produce. A variable holds a ready-written figure or
-word ("£198", "tomorrow"); no model writes any of it. Language `en_GB`, footer `Text STOP to stop these messages` on all of them.
+Each one is filled by a builder in `src/transport/templates.ts` from engine figures (amounts in minor units written with the same
+`money` / `billAmount` / `dueWhen` functions as the free text, the person's own name as stored, a label the engine read from the bank, or
+a token). No model writes any of it. Two languages, `en_GB` and `en`, the same words; footer `Text STOP to stop these messages` on all of them.
+**Variables** lists the body's; a URL button's variable is the next number and is the person's token.
 
 ### Daily and weekly
 
 #### stash_weekly_recap
 - **Category:** UTILITY. A summary of the person's own week of spending, which they signed up for. No offer in it.
-- **Body:** `Your week with Stash: {{1}} spent of {{2}}. Next week you can spend {{3}}, about {{4}} a day. Reply WEEK for the full recap.`
-- **Variables:** 1 spent, e.g. `£198`; 2 this week's amount, e.g. `£230`; 3 next week's amount, e.g. `£230`; 4 about a day, e.g. `£32`.
-- **Buttons:** none (the reply "WEEK" is read by `brain/router.ts` as "how am I doing", inside the window it opens).
-- **Sent by:** `scheduler/scheduler.ts weeklyReviewParts` (Sunday 18:00) and `heldReviewPart` (late), text from `copy.weeklyReview`.
-- **Not carried:** the category line, the bills and goal lines and the leftover offer ("Move the £32 into Holiday? 1 Yes 2 Keep it") need free text, so they wait for the reply.
+- **Body:** `Your week with Stash: {{1}} spent of {{2}}. Next week you can spend {{3}}, about {{4}} a day. Reply to this message for the full recap.`
+- **Variables:** 1 spent this week, e.g. `£198`; 2 this week's amount, e.g. `£230`; 3 next week's amount, e.g. `£230`; 4 about a day next week, e.g. `£32`
+- **Env:** `WA_TEMPLATE_WEEKLY_RECAP_EN_GB`, `WA_TEMPLATE_WEEKLY_RECAP_EN`
+- **Sent by:** `scheduler/scheduler.ts weeklyReviewParts` (Sunday 18:00), built by `weeklyRecapTemplate(review)` with the same rounding as `copy.weeklyReview`. The full review (category line, bills, goals, the leftover offer "Move the £32 into Holiday? 1 Yes 2 Keep it") is kept (`flags.heldReview`, `templated`) and goes as free text at the next allowed time inside the window, after their reply. It is never sent as a second template. No template when the week's amount or next week's is £0.
+
+#### stash_weekly_recap_late
+- **Category:** UTILITY, same as above, for a review that could not go on Sunday (kept for two days).
+- **Body:** `Last week with Stash: {{1}} spent of {{2}}. This week you can spend {{3}}, about {{4}} a day. Reply to this message for the full recap.`
+- **Variables:** 1 spent last week, e.g. `£198`; 2 last week's amount, e.g. `£230`; 3 this week's amount, e.g. `£230`; 4 about a day this week, e.g. `£32`
+- **Env:** `WA_TEMPLATE_WEEKLY_RECAP_LATE_EN_GB`, `WA_TEMPLATE_WEEKLY_RECAP_LATE_EN`
+- **Sent by:** `heldReviewPart`, `weeklyRecapTemplate(review, true)`.
 
 #### stash_daily_morning
 - **Category:** UTILITY. The morning figure they switched on with "daily on".
 - **Body:** `Morning {{1}} ☀️ You've got {{2}} to spend today, and {{3}} left this week.`
-- **Variables:** 1 their name as stored (`Sam`); 2 e.g. `£33`; 3 e.g. `£168`.
-- **Sent by:** `scheduler/scheduler.ts dailyReminder` (08:30), text from `copy.dailyReminder` / `todayLine`. When the week is already over (`overWeek`) the morning text is `stash_over_week` instead; "£0 to spend today" and the last day of the week fit this body as they are.
+- **Variables:** 1 their name as stored, e.g. `Sam`; 2 left to spend today, e.g. `£33`; 3 left this week, e.g. `£168`
+- **Env:** `WA_TEMPLATE_DAILY_MORNING_EN_GB`, `WA_TEMPLATE_DAILY_MORNING_EN`
+- **Sent by:** `dailyReminder` (08:30), `dailyMorningTemplate(name, day)`. When the week is already over the template is `stash_over_week` instead. Outside the window it does not go when a promised message (the review, a free-week note, a plan) is due later that day: that one gets the day's template.
 
 #### stash_over_today
 - **Category:** UTILITY. An alert about the person's own spending that they asked Stash to watch.
 - **Body:** `Heads up: today's {{1}} is {{2}} over your {{3}} for today. You've got {{4}} left for the week. No stress.`
-- **Variables:** 1 spent today `£53`; 2 over `£15`; 3 today's amount `£38`; 4 left for the week `£179`.
-- **Sent by:** `scheduler/scheduler.ts` and `brain/events.ts` (`over_alert`), text from `copy.overAlert`.
+- **Variables:** 1 spent today, e.g. `£53`; 2 over, e.g. `£15`; 3 today's amount, e.g. `£38`; 4 left for the week, e.g. `£179`
+- **Env:** `WA_TEMPLATE_OVER_TODAY_EN_GB`, `WA_TEMPLATE_OVER_TODAY_EN`
+- **Sent by:** `brain/events.ts afterNewTxns` and `heldOver` (08:00), via `overAlertTemplate(day)`.
 
 #### stash_over_week
 - **Category:** UTILITY.
 - **Body:** `You've gone {{1}} past this week's {{2}}. No stress, it happens. Next week starts fresh on Monday.`
-- **Variables:** 1 `£12`; 2 `£230`.
-- **Sent by:** `copy.overAlert` (week form) and the over-week form of `todayLine`.
+- **Variables:** 1 past the week, e.g. `£12`; 2 this week's amount, e.g. `£230`
+- **Env:** `WA_TEMPLATE_OVER_WEEK_EN_GB`, `WA_TEMPLATE_OVER_WEEK_EN`
+- **Sent by:** `overAlertTemplate` / `dailyMorningTemplate` when the week is over.
 
 #### stash_over_yesterday
-- **Category:** UTILITY. The over-alert that was held back overnight (quiet hours 21:30 to 08:00).
+- **Category:** UTILITY. The over-alert held back overnight (quiet hours 21:30 to 08:00).
 - **Body:** `Morning {{1}} ☀️ Yesterday you spent {{2}}, {{3}} over your {{4}}. No stress, today's amount already takes it into account.`
-- **Variables:** 1 their name, `Sam`; 2 `£53`; 3 `£15`; 4 `£38`.
-- **Sent by:** `scheduler/scheduler.ts heldOver` (08:00), text from `copy.dailyReminder` with `heldOver`.
+- **Variables:** 1 their name as stored, e.g. `Sam`; 2 spent yesterday, e.g. `£53`; 3 over, e.g. `£15`; 4 yesterday's amount, e.g. `£38`
+- **Env:** `WA_TEMPLATE_OVER_YESTERDAY_EN_GB`, `WA_TEMPLATE_OVER_YESTERDAY_EN`
+- **Sent by:** `heldOver` (08:00), `overYesterdayTemplate(name, spent, allowance)`.
 
 #### stash_evening_new_daily
 - **Category:** UTILITY.
 - **Body:** `Today: {{1}} spent. Your new daily amount is {{2}} {{3}}.`
-- **Variables:** 1 `£47`; 2 `£30`; 3 `for the next 6 days` (or `for tomorrow`).
-- **Sent by:** `scheduler/scheduler.ts endOfDay` (20:30), text from `copy.eodRebalance`.
+- **Variables:** 1 spent today, e.g. `£47`; 2 the new daily amount, e.g. `£30`; 3 for tomorrow / for the next N days, e.g. `for the next 6 days`
+- **Env:** `WA_TEMPLATE_EVENING_NEW_DAILY_EN_GB`, `WA_TEMPLATE_EVENING_NEW_DAILY_EN`
+- **Sent by:** `endOfDay` (20:30), `eveningTemplate`, the same branches as `copy.eodRebalance`.
 
 #### stash_evening_week_left
 - **Category:** UTILITY.
 - **Body:** `Today: {{1}} spent. You've got {{2}} left of this week's amount. Next week starts fresh on Monday.`
-- **Variables:** 1 `£47`; 2 `£0` when it is all used.
-- **Sent by:** `copy.eodRebalance` ("That's all of this week's amount" and "That's your week done" forms).
+- **Variables:** 1 spent today, e.g. `£47`; 2 left this week, e.g. `£0`
+- **Env:** `WA_TEMPLATE_EVENING_WEEK_LEFT_EN_GB`, `WA_TEMPLATE_EVENING_WEEK_LEFT_EN`
+- **Sent by:** `eveningTemplate` ("That's all of this week's amount" and "That's your week done" forms).
 
 #### stash_evening_week_over
 - **Category:** UTILITY.
 - **Body:** `Today: {{1}} spent. You're {{2}} past this week's amount. Next week starts fresh on Monday.`
-- **Variables:** 1 `£47`; 2 `£12`.
-- **Sent by:** `copy.eodRebalance` (over-week form).
+- **Variables:** 1 spent today, e.g. `£47`; 2 past the week, e.g. `£12`
+- **Env:** `WA_TEMPLATE_EVENING_WEEK_OVER_EN_GB`, `WA_TEMPLATE_EVENING_WEEK_OVER_EN`
+- **Sent by:** `eveningTemplate` (over-week form).
 
 #### stash_bill_heads_up
 - **Category:** UTILITY. About the person's own bill.
 - **Body:** `Heads up: {{1}} {{2}} goes out {{3}}. It's already set aside, nothing to do.`
-- **Variables:** 1 `Rent`; 2 `£850`; 3 `tomorrow`, `today` or `on Mon 1 Dec`.
-- **Sent by:** `scheduler/scheduler.ts headsUpParts`, text from `copy.billHeadsUp`.
+- **Variables:** 1 the bill as the bank shows it, e.g. `Rent`; 2 amount, e.g. `£850`; 3 today / tomorrow / on Mon 1 Dec, e.g. `tomorrow`
+- **Env:** `WA_TEMPLATE_BILL_HEADS_UP_EN_GB`, `WA_TEMPLATE_BILL_HEADS_UP_EN`
+- **Sent by:** `headsUpParts`, `billHeadsUpTemplate`. One bill per template (the lead); the others wait or drop as they would for room.
 
 #### stash_pay_landed
 - **Category:** UTILITY. A payment landing in their own account.
 - **Body:** `Your {{1}} landed: {{2}}. Your week is now {{3}}.`
-- **Variables:** 1 `Deliveroo pay`; 2 `£240`; 3 `£247`.
-- **Sent by:** `brain/events.ts afterNewTxns` (`income_landed`), text from `copy.incomeLanded`. The "less or more than usual" wording is dropped from the template; it can follow in the reply.
+- **Variables:** 1 the pay as the bank shows it, e.g. `Deliveroo pay`; 2 amount, e.g. `£240`; 3 this week's amount now, e.g. `£247`
+- **Env:** `WA_TEMPLATE_PAY_LANDED_EN_GB`, `WA_TEMPLATE_PAY_LANDED_EN`
+- **Sent by:** `brain/events.ts afterNewTxns` and `heldPayParts` (held for the evening message), `payLandedTemplate`. The "less or more than usual" wording is left out; it can follow in the reply.
 
 #### stash_subscription_reminder
 - **Category:** UTILITY. A reminder the person said yes to ("Want a reminder the day before each one?").
 - **Body:** `Heads up, coming out {{1}}: {{2}}.`
-- **Variables:** 1 `tomorrow` or `today`; 2 a one-line list, `Netflix £12.99, Spotify £10.99`.
-- **Sent by:** `scheduler/scheduler.ts subReminderPart`, text from `copy.subReminder` (the bullets become one line).
+- **Variables:** 1 today / tomorrow, e.g. `tomorrow`; 2 one line: each subscription and its amount, e.g. `Netflix £12.99, Spotify £10.99`
+- **Env:** `WA_TEMPLATE_SUBSCRIPTION_REMINDER_EN_GB`, `WA_TEMPLATE_SUBSCRIPTION_REMINDER_EN`
+- **Sent by:** `subReminderPart`, `subReminderTemplate(items, when)` (the bullets become one line). Reminders for today and tomorrow at once have no template and wait (they stay owed).
 
 #### stash_plan_tomorrow
-- **Category:** UTILITY. A text the person was promised when they told Stash about a plan ("I'll text you tonight with what you can spend on it").
-- **Body:** `Coming up tomorrow: {{1}} 🎉 {{2}} Enjoy it.`
-- **Variables:** 1 `Night out`; 2 `Your usual day is £32. As a one-off you could go up to £60.`
-- **Sent by:** `scheduler/scheduler.ts eventParts`, text from `copy/memory.ts eventEve`.
+- **Category:** UTILITY. A text the person was promised when they told Stash about a plan ("I'll text you tonight with what you can spend on it"). The plan's name is NOT a variable: it can come from a model.
+- **Body:** `Your plan for tomorrow 🎉 Your usual day is {{1}}, and as a one-off you could go up to {{2}}. Enjoy it.`
+- **Variables:** 1 a usual day, e.g. `£32`; 2 the most the day can take, e.g. `£60`
+- **Env:** `WA_TEMPLATE_PLAN_TOMORROW_EN_GB`, `WA_TEMPLATE_PLAN_TOMORROW_EN`
+- **Sent by:** `eventParts`, `planTemplate(room, 'tomorrow')`. No figures (the week's money is used up), no template: the text waits for the window.
 
 #### stash_plan_today
 - **Category:** UTILITY.
-- **Body:** `Have a good one 🎉 {{1}} Enjoy it.`
-- **Variables:** 1 `You've got £32 for today.`
-- **Sent by:** `copy/memory.ts eventNow` (lead `today`).
+- **Body:** `Have a good one today 🎉 You've got {{1}} for today, and as a one-off up to {{2}}. Enjoy it.`
+- **Variables:** 1 a usual day, e.g. `£32`; 2 the most the day can take, e.g. `£60`
+- **Env:** `WA_TEMPLATE_PLAN_TODAY_EN_GB`, `WA_TEMPLATE_PLAN_TODAY_EN`
+- **Sent by:** `eventParts`, `planTemplate(room, 'today')`.
 
 ### Trial and payment
 
 #### stash_trial_ends_tomorrow
 - **Category:** UTILITY. A subscription-status notice with the price and how to cancel; no offer or discount.
 - **Body:** `Your free week ends tomorrow. If Stash is helping, it's {{1}} after that and you can cancel anytime. I'll send the link tomorrow.`
-- **Variables:** 1 the price line, `£4.99 a month` (or the ₦ line for Nigeria).
-- **Sent by:** `brain/trial.ts trialDue` step `notice`, text from `copy/linking.ts trialEndsTomorrow`.
+- **Variables:** 1 the price line, e.g. `£4.99 a month`
+- **Env:** `WA_TEMPLATE_TRIAL_ENDS_TOMORROW_EN_GB`, `WA_TEMPLATE_TRIAL_ENDS_TOMORROW_EN`
+- **Sent by:** `trialPart` for `brain/trial.ts trialDue` step `notice`, `trialTemplate`.
 
 #### stash_trial_ends_tomorrow_link_sent
 - **Category:** UTILITY.
 - **Body:** `Your free week ends tomorrow. If Stash is helping, it's {{1}} after that and you can cancel anytime. Use the link I sent on Sunday to keep it.`
-- **Variables:** 1 `£4.99 a month`.
-- **Sent by:** `copy/linking.ts trialEndsTomorrowLinkSent`.
+- **Variables:** 1 the price line, e.g. `£4.99 a month`
+- **Env:** `WA_TEMPLATE_TRIAL_ENDS_TOMORROW_LINK_SENT_EN_GB`, `WA_TEMPLATE_TRIAL_ENDS_TOMORROW_LINK_SENT_EN`
+- **Sent by:** `trialTemplate`, step `notice` after the pay link went.
 
 #### stash_trial_pay_link
-- **Category:** MARKETING (conservative). It asks the person to start paying, and Meta may read "Keep Stash for ..." as a sales message even though the person agreed to a free trial. **Owner question 2** is whether to submit it as UTILITY and accept being re-categorised.
+- **Category:** MARKETING. It asks the person to start paying (a pay-link template: `PAY_LINK_CATEGORY`). **Owner question 2.**
 - **Body:** `Your free week ends {{1}}. Keep Stash for {{2}}. Cancel anytime.`
-- **Variables:** 1 `today`, `tomorrow` or `on Sat 14 Nov`; 2 `£4.99 a month`.
-- **Buttons:** URL `Keep Stash` -> `https://<stash domain>/pay/{{1}}`, variable 1 = the person's pay token (`brain/linking.ts payUrl`).
-- **Sent by:** `brain/trial.ts trialDue` step `link` (the first Sunday inside the trial, or the last day), text from `copy/linking.ts trialEndsToday` / `trialPayLinkEarly`.
-- **Footer:** `Text STOP to stop these messages` (required here **[check]**).
+- **Variables:** 1 today / tomorrow / on Sat 14 Nov, e.g. `tomorrow`; 2 the price line, e.g. `£4.99 a month`
+- **Buttons:** URL `Keep Stash` -> `https://<stash domain>/pay/{{3}}`, {{3}} = the person's token.
+- **Env:** `WA_TEMPLATE_TRIAL_PAY_LINK_EN_GB`, `WA_TEMPLATE_TRIAL_PAY_LINK_EN`
+- **Sent by:** `trialTemplate`, step `link` (the first Sunday inside the trial, or the last day).
 
 #### stash_trial_ended_link
-- **Category:** MARKETING (conservative, same reason).
+- **Category:** MARKETING. Pay link (`PAY_LINK_CATEGORY`).
 - **Body:** `Your free week has ended. Keep Stash for {{1}}. Cancel anytime. Reply HELP if it isn't working.`
-- **Variables:** 1 `£4.99 a month`.
-- **Buttons:** URL `Keep Stash` -> `https://<stash domain>/pay/{{1}}`.
-- **Sent by:** `brain/trial.ts trialDue` step `link_late`, text from `copy/linking.ts trialLinkLate`. After a trial has ended, texts from the person are answered by `trialReply` inside the window; only the nudge needs a template.
+- **Variables:** 1 the price line, e.g. `£4.99 a month`
+- **Buttons:** URL `Keep Stash` -> `https://<stash domain>/pay/{{2}}`, {{2}} = the person's token.
+- **Env:** `WA_TEMPLATE_TRIAL_ENDED_LINK_EN_GB`, `WA_TEMPLATE_TRIAL_ENDED_LINK_EN`
+- **Sent by:** `trialTemplate`, step `link_late`. After a trial has ended, texts from the person are answered by `trialReply` inside the window; only the nudge needs a template.
+
+#### stash_founder_ends_tomorrow
+- **Category:** UTILITY. A founder's free period is about to end; the price and how to cancel, no offer. Never says "free week".
+- **Body:** `Your free period as a Stash founder ends tomorrow, {{1}}. If Stash is helping, it's {{2}} after that and you can cancel anytime. I'll send the link tomorrow.`
+- **Variables:** 1 their last free day, e.g. `Thu 15 Apr`; 2 the price line, e.g. `£4.99 a month`
+- **Env:** `WA_TEMPLATE_FOUNDER_ENDS_TOMORROW_EN_GB`, `WA_TEMPLATE_FOUNDER_ENDS_TOMORROW_EN`
+- **Sent by:** `trialPart` for a founder (`brain/trial.ts founderClock`), step `notice`; builder `founderEndsTomorrowTemplate({ endDay, price })`.
+
+#### stash_founder_pay_link
+- **Category:** MARKETING. Its button opens the pay page (`PAY_LINK_CATEGORY`).
+- **Body:** `Your free period as a Stash founder ends today, {{1}}. Keep Stash for {{2}}. Cancel anytime.`
+- **Variables:** 1 their last free day, e.g. `Thu 15 Apr`; 2 the price line, e.g. `£4.99 a month`
+- **Buttons:** URL `Keep Stash` -> `https://<stash domain>/pay/{{3}}`, {{3}} = the person's token.
+- **Env:** `WA_TEMPLATE_FOUNDER_PAY_LINK_EN_GB`, `WA_TEMPLATE_FOUNDER_PAY_LINK_EN`
+- **Sent by:** founder step `link` (their last free day only, never earlier); builder `founderPayLinkTemplate({ endDay, price, payToken })`.
+
+#### stash_founder_ended_link
+- **Category:** MARKETING. Its button opens the pay page (`PAY_LINK_CATEGORY`).
+- **Body:** `Your free period as a Stash founder has ended. Keep Stash for {{1}}. Cancel anytime. Reply HELP if it isn't working.`
+- **Variables:** 1 the price line, e.g. `£4.99 a month`
+- **Buttons:** URL `Keep Stash` -> `https://<stash domain>/pay/{{2}}`, {{2}} = the person's token.
+- **Env:** `WA_TEMPLATE_FOUNDER_ENDED_LINK_EN_GB`, `WA_TEMPLATE_FOUNDER_ENDED_LINK_EN`
+- **Sent by:** founder step `link_late` (the follow-up when the last day's link never went); builder `founderEndedLinkTemplate({ price, payToken })`. The founder follow-up after a link (step `follow_up`) is `stash_payment_check`, which names no free period.
 
 #### stash_payment_check
-- **Category:** UTILITY. Asks whether a payment the person started worked.
+- **Category:** MARKETING. Its button opens the pay page (`PAY_LINK_CATEGORY`), although it only asks whether a payment worked.
 - **Body:** `Just checking: did the payment go through OK? If something went wrong, tap the button to try again. Reply HELP if it isn't working.`
-- **Variables:** none.
-- **Buttons:** URL `Try again` -> `https://<stash domain>/pay/{{1}}`.
-- **Sent by:** `brain/trial.ts trialDue` step `follow_up`, text from `copy/linking.ts trialFollowUp` (the "plain" form is not needed: a template is never glued to a question).
+- **Variables:** none in the body.
+- **Buttons:** URL `Try again` -> `https://<stash domain>/pay/{{1}}`, {{1}} = the person's token.
+- **Env:** `WA_TEMPLATE_PAYMENT_CHECK_EN_GB`, `WA_TEMPLATE_PAYMENT_CHECK_EN`
+- **Sent by:** `trialTemplate`, step `follow_up` (a template is never glued to a question, so the "plain" form is not needed).
 
 #### stash_trial_price_pending
 - **Category:** UTILITY. Only for a country with no price yet (Nigeria until `PRICE_NG_MONTHLY` is set); there is no link.
 - **Body:** `Your free week is nearly over, and the price for Nigeria is coming soon. You can keep using Stash for now.`
-- **Variables:** none.
-- **Sent by:** `brain/trial.ts trialDue` with no price, text from `copy/linking.ts trialPricePending`.
+- **Variables:** none in the body.
+- **Env:** `WA_TEMPLATE_TRIAL_PRICE_PENDING_EN_GB`, `WA_TEMPLATE_TRIAL_PRICE_PENDING_EN`
+- **Sent by:** `trialTemplate` with no price.
 
 #### stash_paid_thanks
 - **Category:** UTILITY. A payment confirmation. It is sent after the person pays on the web page, which can be days after their last text.
 - **Body:** `Thanks, you're all set. Stash is {{1}} and you can cancel anytime.`
-- **Variables:** 1 `£4.99 a month`.
-- **Sent by:** `brain/trial.ts markPaid`, text from `copy/linking.ts paid`.
+- **Variables:** 1 the price line, e.g. `£4.99 a month`
+- **Env:** `WA_TEMPLATE_PAID_THANKS_EN_GB`, `WA_TEMPLATE_PAID_THANKS_EN`
+- **Sent by:** `brain/trial.ts markPaid`; builder `paidThanksTemplate(price)`. Until `markPaid` passes it, outside the window the thanks is not sent.
 
 #### stash_payment_failed
-- **Category:** UTILITY.
+- **Category:** UTILITY (its button opens the billing portal, not the pay page).
 - **Body:** `Your Stash payment didn't go through. Update it with the button below and you'll keep your updates.`
-- **Variables:** none.
-- **Buttons:** URL `Update payment` -> `https://<stash domain>/billing/{{1}}` (`brain/linking.ts billingUrl`).
-- **Sent by:** `billing/notes.ts billingDue` (`past_due`, one per invoice), text from `copy/billing.ts paymentFailed`.
+- **Variables:** none in the body.
+- **Buttons:** URL `Update payment` -> `https://<stash domain>/billing/{{1}}`, {{1}} = the person's token.
+- **Env:** `WA_TEMPLATE_PAYMENT_FAILED_EN_GB`, `WA_TEMPLATE_PAYMENT_FAILED_EN`
+- **Sent by:** `billingPart` (`billing/notes.ts billingDue`, `past_due`), `billingTemplate`.
 
 #### stash_subscription_ended
-- **Category:** UTILITY.
+- **Category:** MARKETING. Its button opens the pay page (`PAY_LINK_CATEGORY`).
 - **Body:** `Your Stash subscription has ended, so I've stopped your updates. To restart it ({{1}}), use the button below.`
-- **Variables:** 1 `£4.99 a month`.
-- **Buttons:** URL `Restart Stash` -> `https://<stash domain>/pay/{{1}}`.
-- **Sent by:** `billing/notes.ts billingDue` (`ended`), text from `copy/billing.ts subscriptionEnded`.
+- **Variables:** 1 the price line, e.g. `£4.99 a month`
+- **Buttons:** URL `Restart Stash` -> `https://<stash domain>/pay/{{2}}`, {{2}} = the person's token.
+- **Env:** `WA_TEMPLATE_SUBSCRIPTION_ENDED_EN_GB`, `WA_TEMPLATE_SUBSCRIPTION_ENDED_EN`
+- **Sent by:** `billingPart` (`ended`), `billingTemplate`.
 
 #### stash_refund_ended
-- **Category:** UTILITY.
+- **Category:** MARKETING. Its button opens the pay page (`PAY_LINK_CATEGORY`).
 - **Body:** `Your payment was refunded, so I've stopped your updates. To restart Stash, use the button below.`
-- **Variables:** none.
-- **Buttons:** URL `Restart Stash` -> `https://<stash domain>/pay/{{1}}`.
-- **Sent by:** `billing/notes.ts billingDue` (`ended`, refunded), text from `copy/billing.ts refundedEnded`.
+- **Variables:** none in the body.
+- **Buttons:** URL `Restart Stash` -> `https://<stash domain>/pay/{{1}}`, {{1}} = the person's token.
+- **Env:** `WA_TEMPLATE_REFUND_ENDED_EN_GB`, `WA_TEMPLATE_REFUND_ENDED_EN`
+- **Sent by:** `billingPart` (`ended`, refunded, `restartAllowed(sub)` true), `refundEndedTemplate({ restartAllowed: true, payToken })`.
+
+#### stash_refund_ended_no_restart
+- **Category:** UTILITY. No button: the refunded subscription is not yet cancelled at Stripe, so no restart link may go (a second live subscription must never start).
+- **Body:** `Your payment was refunded, so I've stopped your updates. To restart Stash, email support@stashai.co.uk.`
+- **Variables:** none in the body.
+- **Env:** `WA_TEMPLATE_REFUND_ENDED_NO_RESTART_EN_GB`, `WA_TEMPLATE_REFUND_ENDED_NO_RESTART_EN`
+- **Sent by:** `billingPart` (`billing/notes.ts billingDue`, refunded, `restartAllowed(sub)` false); builder `refundEndedTemplate({ restartAllowed: false, payToken })`.
 
 ### Bank link
 
 #### stash_bank_link_ended
 - **Category:** UTILITY. About the person's own bank connection.
 - **Body:** `Your bank link has ended, so I can't see your new spending. Linking it again takes a minute. Use the button below.`
-- **Variables:** none.
-- **Buttons:** URL `Link my bank` -> `https://<stash domain>/link/{{1}}` (`brain/linking.ts relinkUrl`, lives 7 days).
-- **Sent by:** `scheduler/scheduler.ts relinkPart` (kind `link`), text from `copy/linking.ts relinkAsk`.
+- **Variables:** none in the body.
+- **Buttons:** URL `Link my bank` -> `https://<stash domain>/link/{{1}}`, {{1}} = the person's token.
+- **Env:** `WA_TEMPLATE_BANK_LINK_ENDED_EN_GB`, `WA_TEMPLATE_BANK_LINK_ENDED_EN`
+- **Sent by:** `relinkPart`, `relinkTemplate` (the relink token, lives 7 days).
 
 #### stash_bank_link_upgrade
 - **Category:** UTILITY.
 - **Body:** `To keep your spending up to date every day, I need you to link your bank once more. It takes a minute. Use the button below.`
-- **Variables:** none.
-- **Buttons:** URL `Link my bank` -> `https://<stash domain>/link/{{1}}`.
-- **Sent by:** `relinkPart`, text from `copy/linking.ts relinkUpgrade`.
+- **Variables:** none in the body.
+- **Buttons:** URL `Link my bank` -> `https://<stash domain>/link/{{1}}`, {{1}} = the person's token.
+- **Env:** `WA_TEMPLATE_BANK_LINK_UPGRADE_EN_GB`, `WA_TEMPLATE_BANK_LINK_UPGRADE_EN`
+- **Sent by:** `relinkPart`, `relinkTemplate` with reason `upgrade`.
 
 #### stash_bank_relinked
 - **Category:** UTILITY. Sent when the person finishes the bank page, which they do after tapping the button, so possibly without having texted.
 - **Body:** `You're linked again. I'm reading your latest spending now.`
-- **Variables:** none.
-- **Sent by:** `bank/sync.ts` (kind `reply`, `copy/linking.ts relinkDone`).
+- **Variables:** none in the body.
+- **Env:** `WA_TEMPLATE_BANK_RELINKED_EN_GB`, `WA_TEMPLATE_BANK_RELINKED_EN`
+- **Sent by:** `bank/sync.ts completeRelink` (kind `reply`), `bankRelinkedTemplate()`.
 
-## 5. What has to change in the code before these can be used (not done in this task)
+## 5. How the code uses them (task 8.1)
 
-1. **The window check.** The sender (`transport/index.ts`, `transport/twilio.ts`) must know `flags.lastInboundAt` and choose: free text inside
-   24 hours, the template outside, or nothing for the kinds in section 3 marked "only inside the window".
-2. **Templates cannot be glued together.** `scheduler/proactive.ts composeProactive` builds one message out of a lead part and riders. A template
-   has a fixed shape. Proposed default: outside the window the day's one message is the lead part's template, riders stay owed (the
-   promised ones already do, `Part.unsent`), and the trial pay link leads when the trial ends within two days. **Owner question 1.**
-3. **Twilio.** Create each as a Content Template (`twilio/text`, or `twilio/call-to-action` for the URL buttons), request WhatsApp approval
-   with the category above, then send with `ContentSid` and `ContentVariables` as `{"1":"£198"}`. The variable text comes from the existing copy
-   functions, written for one line.
-4. **One copy function per template**, next to its message, returning `{ name, variables }`, so the free text and the template can never
-   disagree on a figure.
-5. **A reply to a template** opens a window and goes to `receiveInbound` as any text does; a flow that was waiting (for example the
-   leftover offer) is unchanged.
+1. **The window.** `windowOpen(flags.lastInboundAt, now)`: open only when their last WhatsApp message is less than 24 hours old. No time,
+   a time that cannot be read, a time in the future, or exactly 24 hours: closed (the safe direction). iMessage has no window.
+2. **The sender** (`transport/index.ts`). Inside the window: free text, as before. Outside it, for a trusted, allowed number: the template
+   the caller built, if the table allows it for that kind and its variables are valid; else nothing is sent (`no_window`). Then the SID
+   for the person's language must be set (`WA_TEMPLATE_<NAME>_<LANG>`, a Twilio Content SID `HX` + 32 hex), else nothing is sent
+   (`no_template`); then at most `MAX_TEMPLATES_A_DAY` (one) a local day, else nothing is sent (`template_cap`). The day is claimed before
+   Twilio is asked and given back if Twilio refuses (a 4xx). The send is `ContentSid` + `ContentVariables` (`{"1":"£198"}`), no `Body`.
+   The thread records the template as the person reads it.
+3. **The daily message** (`scheduler.ts sendTemplate`, `proactive.ts templateLead`). Outside the window the day's one message is the
+   template of the first part, in priority order, that has one, and it carries that part only (`OUTSIDE_WINDOW_CARRIES`). Every other part
+   stays owed (the promised ones) or waits as it would for a full day. No part with a template, today's template already gone, or no SID
+   for the lead's template: nothing goes, every part stays owed, and the day is not used up (a missing SID is recorded as `no_template`).
+4. **Refused sends** (stopped, untrusted, `no_window`, `no_template`, `template_cap`, a provider's no) never use up the day
+   (`flags.lastProactiveDay`); a timeout or no answer does (it may have gone).
+5. **Twilio set-up.** Create each template as a Content Template (`twilio/text`, or `twilio/call-to-action` for the URL buttons), once per
+   language, request WhatsApp approval with the category above, and put each approved SID in its env var.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (the defaults are built; each is one named constant in `src/transport/templates.ts`)
 
-1. Outside the window, is "one template a day, the lead part only" right (section 5, item 2)? It means a promised event or subscription text can
-   wait a day.
-2. Submit the pay-link templates as UTILITY and accept re-categorisation, or as MARKETING and pay the higher price?
-3. The weekly recap template carries the headline and next week only. Is it right that the full review (category, bills, goal, leftover offer)
-   waits for the person to reply WEEK?
-4. A neutral `en` copy of every template for Nigerian numbers, or one `en_GB` set for everyone?
+1. `MAX_TEMPLATES_A_DAY` = 1 and `OUTSIDE_WINDOW_CARRIES` = the lead part only. A promised event or subscription text can then wait a day.
+2. `PAY_LINK_CATEGORY` = MARKETING for every template whose button opens the pay page (`stash_trial_pay_link`, `stash_trial_ended_link`,
+   `stash_founder_pay_link`, `stash_founder_ended_link`, `stash_payment_check`, `stash_subscription_ended`, `stash_refund_ended`); everything else UTILITY. Submit the pay-link ones as UTILITY
+   and accept re-categorisation instead?
+3. The weekly recap template carries the headline and next week only; the full review goes after the person replies (at the next allowed
+   time inside the window, within two days). Is that right, and is "Reply to this message for the full recap." the right line?
+4. `TEMPLATE_LANGUAGES` = an `en_GB` set and an `en` set (Nigerian numbers, `EN_PREFIXES`). One set for everyone instead?

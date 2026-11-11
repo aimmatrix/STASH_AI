@@ -122,8 +122,10 @@ describe('whatsappStatus', () => {
     const s = base();
     s.flags.lastInboundAt = '2026-11-08T12:00:01.000Z'; // 23h59m59s ago
     expect(whatsappStatus(s, env, now).sessionOpen).toBe(true);
+    // Exactly 24h: CLOSED (task 8.1). WhatsApp's window is 24 hours from their last message; at the boundary Stash is not sure it is still
+    // open, and the safe direction is closed (transport/templates.ts windowOpen). The sender uses the same rule.
     s.flags.lastInboundAt = '2026-11-08T12:00:00.000Z'; // exactly 24h
-    expect(whatsappStatus(s, env, now).sessionOpen).toBe(true);
+    expect(whatsappStatus(s, env, now).sessionOpen).toBe(false);
     s.flags.lastInboundAt = '2026-11-08T11:59:59.000Z'; // just over
     const closed = whatsappStatus(s, env, now);
     expect(closed.sessionOpen).toBe(false);

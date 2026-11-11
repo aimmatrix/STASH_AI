@@ -16,9 +16,13 @@
 //     (a review can be), and a promised part that still cannot ride stays owed and goes at the
 //     next allowed time (the scheduler keeps it: see Part.unsent).
 //
+//   - WhatsApp outside the 24-hour window (task 8.1, transport/templates.ts): nothing can be glued together. The day's
+//     message is the template of the first part (in this order) that has one, carrying that part only
+//     (OUTSIDE_WINDOW_CARRIES); every other part stays owed or waits, as it would for a full day (templateLead).
+//
 // Every figure in a message is already in the part's text, made by the engine and the copy files.
 // This file only decides which parts go together and which go at all.
-import type { IsoDay, OutboundKind } from '../types';
+import type { IsoDay, OutboundKind, TemplateCall } from '../types';
 import { checkMessage, limitFor } from '../copy/format';
 import { isQuietHours } from '../clock';
 
@@ -89,6 +93,15 @@ export interface Part {
   done?: () => void;
   /** The part is due but is not in the message (the day's message had gone, or there was no room). It must keep itself owed if it was promised. */
   unsent?: () => void;
+  /**
+   * The part as an approved WhatsApp template, for when the person's 24-hour window has closed (transport/templates.ts builders: engine
+   * figures only). Absent or null: the part only goes inside the window, and outside it simply waits.
+   */
+  template?: TemplateCall | null;
+  /** The template went in place of the full text. Default: done. (The weekly review keeps its full text for after their reply.) */
+  templateDone?: () => void;
+  /** The full text after its template already went (and was counted as sent): it is not counted a second time. */
+  followsTemplate?: true;
 }
 
 export interface Composed {
@@ -103,6 +116,20 @@ export interface Composed {
 }
 
 const questions = (text: string) => (text.match(/\?/g) ?? []).length;
+
+/** The parts in priority order (PART_ORDER, then LAST_PARTS; ties keep the order given). */
+const byRank = (parts: readonly Part[]): Part[] => parts
+  .map((p, i) => ({ p, i }))
+  .sort((a, b) => rankOf(a.p.kind) - rankOf(b.p.kind) || a.i - b.i)
+  .map((x) => x.p);
+
+/**
+ * WhatsApp outside the 24-hour window: the part whose template is the day's one message, the first in priority order that has one.
+ * Null when none has (then nothing goes until the window opens). It goes ALONE: the others stay owed or wait (OUTSIDE_WINDOW_CARRIES).
+ */
+export function templateLead(parts: readonly Part[]): Part | null {
+  return byRank(parts).find((p) => p.template) ?? null;
+}
 const isPromised = (p: Part) => PROMISED.has(p.kind);
 const marks = (p: Part): readonly string[] => (p.covered === undefined ? [] : typeof p.covered === 'string' ? [p.covered] : p.covered);
 
@@ -116,11 +143,7 @@ const marks = (p: Part): readonly string[] => (p.covered === undefined ? [] : ty
  */
 export function composeProactive(parts: readonly Part[]): Composed | null {
   if (parts.length === 0) return null;
-  const sorted = parts
-    .map((p, i) => ({ p, i }))
-    .sort((a, b) => rankOf(a.p.kind) - rankOf(b.p.kind) || a.i - b.i)
-    .map((x) => x.p);
-  const [lead, ...riders] = sorted;
+  const [lead, ...riders] = byRank(parts);
   const kind = MESSAGE_KIND[lead.kind];
   const limit = limitFor(kind);
 

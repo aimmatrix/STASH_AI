@@ -5,9 +5,14 @@
 //   day 7, 18:00   the payment link, when it has not gone yet (the last trial day)
 //   day 8, 18:00   if not paid: "did the payment go through OK?" with the link again (the link itself, if none went before)
 //   from day 9     unpaid: updates stop; any text gets the link (HELP gets support)
-// The price is per country (billing/price.ts). A country with no price set (Nigeria until PRICE_NG_MONTHLY is set) gets one
-// "price coming soon" line the day before the trial ends, no link, and no end: updates carry on (OWNER QUESTION).
+// The price is per country (billing/price.ts). A country with no price at all (none by default since task 8.3) gets one
+// "price coming soon" line the day before the trial ends, no link, and no end: updates carry on.
 // Demo-persona users have no trialEndsAt and never see any of this.
+//
+// FOUNDERS (task 8.3, billing/founders.ts): a founder with no subscription is on the founder clock instead of the free week. In the beta
+// (LAUNCH_DATE unset) there is no end at all; with a launch date the end is their local day three calendar months after it, and the
+// same steps run then in founder words: the notice the day before, the pay link that day (never earlier: no Sunday link, and the pay
+// page takes no payment before that day), the follow-up the day after, updates stop the day after that. Never charged or cut off early.
 import type { Deps, IsoDay, Profile, SubscriptionRecord, UserState } from '../types';
 import * as lc from '../copy/linking';
 import * as bc from '../copy/billing';
@@ -15,8 +20,10 @@ import { day as dayText } from '../copy/format';
 import { addDays, diffDays, localAt, localMinutes, toLocalIsoDay, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { priceForUser } from '../billing/price';
-import { accessOf, everPaid } from '../billing/subscription';
+import { accessOf, everPaid, restartAllowed, subscriptionAccess } from '../billing/subscription';
+import { founderTrialEnd, paidAtOnly } from '../billing/founders';
 import { hasTextedFirst } from '../transport/trust';
+import { paidThanksTemplate, templateOpts } from '../transport/templates';
 import { normaliseText } from './rules';
 import { payUrl, type Say } from './linking';
 import { stillThere } from './stop';
@@ -24,17 +31,29 @@ import { daysSince, track } from '../analytics';
 
 export type TrialPhase = 'none' | 'trial' | 'last_day' | 'grace' | 'ended' | 'paid';
 
+/**
+ * The founder clock: undefined = not on it (not a founder, or a founder who has subscribed: billing notes apply to them); null = a
+ * founder in the beta (no end yet); otherwise the end as a trial-end instant (12:00 local on their last free day).
+ */
+export function founderClock(profile: Profile): string | null | undefined {
+  const sub = profile.subscription;
+  if (sub && sub.status !== 'incomplete') return undefined;
+  return founderTrialEnd(profile);
+}
+
 export function trialPhase(profile: Profile, now: Date): TrialPhase {
-  // Access follows the subscription (billing/subscription.ts), not paidAt. 'paid' = has access through a payment; a subscriber whose paid
-  // period is over is 'ended' like an unpaid trial (updates stop, any text gets the way to restart), whatever the trial dates say.
+  // Access follows the subscription (billing/subscription.ts), not paidAt. 'paid' = has access through a payment (or a founder in the
+  // beta); a subscriber whose paid period is over is 'ended' like an unpaid trial (updates stop, any text gets the way to restart).
   const a = accessOf(profile, now);
-  if (a.access) return 'paid';
+  const fc = founderClock(profile);
+  if (a.access && !(a.state === 'founder' && fc)) return 'paid';
   if (a.state === 'ended') return priceForUser(profile) ? 'ended' : 'none'; // no price in their country: nothing to restart with, updates carry on
-  if (!profile.trialEndsAt) return 'none';
-  // No price in their country: nothing to pay, so there is no trial end (updates carry on, no pay link). OWNER QUESTION.
+  const trialEnd = fc ?? profile.trialEndsAt;
+  if (!trialEnd) return 'none';
+  // No price in their country: nothing to pay, so there is no trial end (updates carry on, no pay link).
   if (!priceForUser(profile)) return 'none';
   const tz = timeZoneFor(profile);
-  const endDay = toLocalIsoDay(new Date(profile.trialEndsAt), tz);
+  const endDay = toLocalIsoDay(new Date(trialEnd), tz);
   const today = toLocalIsoDay(now, tz);
   if (today < endDay) return 'trial';
   if (today === endDay) return 'last_day';
@@ -57,6 +76,18 @@ const LATE_MINUTES = 21 * 60 + 30;
  */
 export function settleTrialPrice(state: UserState, now: Date): boolean {
   const { profile, flags } = state;
+  // A founder's end (task 8.3): once the launch date gives one, it becomes their trial end and the end-of-free steps are due afresh
+  // (whatever an earlier free week marked as sent). Idempotent: nothing changes while the end is the same. In the beta: nothing.
+  const fc = founderClock(profile);
+  if (fc !== undefined) {
+    if (fc === null || profile.trialEndsAt === fc) return false;
+    profile.trialEndsAt = fc;
+    flags.trialNoticeSent = false;
+    flags.trialLinkSent = false;
+    flags.trialFollowUpSent = false;
+    flags.trialUnpriced = false;
+    return true;
+  }
   if (!profile.trialEndsAt || everPaid(profile)) return false;
   if (!priceForUser(profile)) {
     if (flags.trialUnpriced) return false;
@@ -119,14 +150,20 @@ function reachable(state: UserState): boolean {
  */
 export function trialStepToday(state: UserState, day: IsoDay, opts: { review?: boolean } = {}): TrialDue['step'] | null {
   const { profile, flags } = state;
-  if (!profile.trialEndsAt || everPaid(profile) || profile.paused) return null; // someone who ever paid gets the billing notes (billing/notes.ts), never the trial's
-  const endDay = toLocalIsoDay(new Date(profile.trialEndsAt), timeZoneFor(profile));
+  if (profile.paused) return null;
+  const fc = founderClock(profile);
+  if (fc === null) return null; // a founder in the beta: no end, nothing to say
+  const trialEnd = fc ?? profile.trialEndsAt;
+  // Someone who ever paid gets the billing notes (billing/notes.ts), never the trial's; a founder with paidAt only is on the founder clock.
+  if (!trialEnd || (fc === undefined && everPaid(profile))) return null;
+  const endDay = toLocalIsoDay(new Date(trialEnd), timeZoneFor(profile));
   const dayBefore = addDays(endDay, -1);
   // Never ask anyone to pay a price that is not set: only the notice that it is coming.
   if (!priceForUser(profile)) return day === dayBefore && !flags.trialNoticeSent ? 'notice' : null;
   if (!flags.trialLinkSent) {
     if (day === endDay) return 'link';
-    if (opts.review && day < endDay && day === payLinkSunday(endDay) && reachable(state)) return 'link';
+    // Never an early link to a founder: they are not asked to pay before their last free day.
+    if (fc === undefined && opts.review && day < endDay && day === payLinkSunday(endDay) && reachable(state)) return 'link';
   }
   if (day === dayBefore && !flags.trialNoticeSent) return 'notice';
   if (day === addDays(endDay, 1) && !flags.trialFollowUpSent) return flags.trialLinkSent ? 'follow_up' : 'link_late';
@@ -160,22 +197,28 @@ export function trialDue(deps: Deps, state: UserState, now: Date, opts: { review
   // No price: only the "coming soon" line, and no link is made at all.
   if (!price) return { step, text: lc.trialPricePending(), done: () => { flags.trialNoticeSent = true; } };
   const url = payUrl(deps, state);
-  const endDay = toLocalIsoDay(new Date(profile.trialEndsAt!), tz);
+  const fc = founderClock(profile);
+  const founder = typeof fc === 'string';
+  const endDay = toLocalIsoDay(new Date(fc ?? profile.trialEndsAt!), tz);
   switch (step) {
     case 'notice': return {
       step,
-      text: flags.trialLinkSent ? lc.trialEndsTomorrowLinkSent(price.line) : lc.trialEndsTomorrow(price.line),
+      text: founder ? lc.founderEndsTomorrow(price.line) : flags.trialLinkSent ? lc.trialEndsTomorrowLinkSent(price.line) : lc.trialEndsTomorrow(price.line),
       done: () => { flags.trialNoticeSent = true; },
     };
     case 'link': {
       const daysLeft = diffDays(today, endDay);
-      const text = daysLeft <= 0 ? lc.trialEndsToday(url, price.line) : lc.trialPayLinkEarly(url, price.line, daysLeft, dayText(endDay));
+      const text = founder ? lc.founderEndsToday(url, price.line)
+        : daysLeft <= 0 ? lc.trialEndsToday(url, price.line) : lc.trialPayLinkEarly(url, price.line, daysLeft, dayText(endDay));
       // On the day before the last, the link says the trial ends tomorrow, so it is also the notice.
       return { step, text, done: () => { flags.trialLinkSent = true; if (daysLeft === 1) flags.trialNoticeSent = true; } };
     }
     case 'follow_up': return { step, text: lc.trialFollowUp(url), plain: lc.trialFollowUpPlain(url), done: () => { flags.trialFollowUpSent = true; } };
     // The link never went out on the last day (the service was down): this one is the first, so it cannot say "again".
-    case 'link_late': return { step, text: lc.trialLinkLate(url, price.line), done: () => { flags.trialFollowUpSent = true; flags.trialLinkSent = true; } };
+    case 'link_late': return {
+      step, text: founder ? lc.founderLinkLate(url, price.line) : lc.trialLinkLate(url, price.line),
+      done: () => { flags.trialFollowUpSent = true; flags.trialLinkSent = true; },
+    };
   }
 }
 
@@ -190,11 +233,14 @@ export async function trialReply(deps: Deps, state: UserState, raw: string, now:
     // A subscriber whose paid period is over restarts; the trial's "your free week has ended" would be wrong for them.
     const a = accessOf(state.profile, now);
     if (a.state === 'ended') {
+      // A refund whose subscription is not yet cancelled at Stripe gets no restart link (task 8.3: a second subscription could start).
+      if (a.how === 'refunded' && !restartAllowed(state.profile.subscription)) { await say('billing', bc.refundedEndedNoLink()); return true; }
       const url = payUrl(deps, state);
       await say('billing', help ? lc.trialHelp(url) : a.how === 'refunded' ? bc.refundedEnded(url) : bc.subscriptionEnded(url, price.line));
       return true;
     }
-    await say('trial', help ? lc.trialHelp(payUrl(deps, state)) : lc.trialEnded(payUrl(deps, state), price.line));
+    const url = payUrl(deps, state);
+    await say('trial', help ? lc.trialHelp(url) : typeof founderClock(state.profile) === 'string' ? lc.founderEnded(url, price.line) : lc.trialEnded(url, price.line));
     return true;
   }
   if ((phase === 'grace' || phase === 'last_day') && help && state.flags.trialLinkSent) {
@@ -215,7 +261,9 @@ export async function trialReply(deps: Deps, state: UserState, raw: string, now:
 export async function markPaid(deps: Deps, state: UserState, sub?: SubscriptionRecord): Promise<void> {
   if (!stillThere(deps, state)) return;
   const p = state.profile;
-  const had = accessOf(p, deps.clock.now()).access;
+  // Had they paid access already? A live subscription, or (a bare call only) a paidAt-only record. A founder's free months are not a
+  // payment: a founder who subscribes is thanked like anyone else.
+  const had = subscriptionAccess(p, deps.clock.now()).access || (!sub && paidAtOnly(p));
   if (!sub && had) return;
   if (sub) p.subscription = sub;
   if (!p.paidAt) p.paidAt = deps.clock.now().toISOString();
@@ -225,6 +273,8 @@ export async function markPaid(deps: Deps, state: UserState, sub?: SubscriptionR
   // pays again on a NEW subscription later is a new payment. A bare call with no subscription is keyed by the time it was first recorded.
   if (!had) track(deps, state, 'paid', { trial_day: daysSince(p.joinedAt, deps.clock.now()) }, `paid:${p.subscription?.subscriptionId ?? p.paidAt}`);
   if (had || p.stopped) return;
-  await deps.send(p.userId, 'trial', lc.paid(priceForUser(p)?.line ?? null));
+  // Sent by a webhook, so maybe outside the WhatsApp window: the approved thanks template goes then (task 8.1), never refused free text.
+  const line = priceForUser(p)?.line ?? null;
+  await deps.send(p.userId, 'trial', lc.paid(line), templateOpts(paidThanksTemplate(line)));
   if (stillThere(deps, state)) deps.store.put(state);
 }

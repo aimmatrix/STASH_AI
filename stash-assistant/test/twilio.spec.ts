@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { allowList, computeSignature, sendWhatsApp, twilioConfig, verifySignature, type TwilioConfig } from '../src/transport/twilio';
+import { allowList, computeSignature, sendWhatsApp, sendWhatsAppTemplate, twilioConfig, verifySignature, type TwilioConfig } from '../src/transport/twilio';
 
 // Twilio's documented webhook-validation example ("Validating requests are
 // coming from Twilio"). The docs page currently shows other worked examples;
@@ -102,6 +102,30 @@ describe('sendWhatsApp', () => {
     expect(r.ok).toBe(false);
     expect(r.error).toContain('63016');
     expect(r.error).toContain('Outside the allowed window');
+  });
+
+  it('a template goes as ContentSid and ContentVariables, with no Body (task 8.1)', async () => {
+    const f = fakeFetch(() => json(201, { sid: 'SM7' }));
+    const sid = `HX${'a'.repeat(32)}`;
+    const r = await sendWhatsAppTemplate(cfg, '+447700900123', sid, ['£198', '£230'], f.fn);
+    expect(r).toEqual({ ok: true, providerId: 'SM7' });
+    const form = new URLSearchParams(f.calls[0].init.body as string);
+    expect(form.get('From')).toBe('whatsapp:+14155238886');
+    expect(form.get('To')).toBe('whatsapp:+447700900123');
+    expect(form.get('ContentSid')).toBe(sid);
+    expect(JSON.parse(form.get('ContentVariables')!)).toEqual({ 1: '£198', 2: '£230' });
+    expect(form.has('Body')).toBe(false);
+    const none = fakeFetch(() => json(201, { sid: 'SM8' }));
+    await sendWhatsAppTemplate(cfg, '+447700900123', sid, [], none.fn);
+    expect(new URLSearchParams(none.calls[0].init.body as string).has('ContentVariables')).toBe(false);
+  });
+
+  it('a 4xx answer is a refusal (certainly not sent); a 5xx, a timeout or no answer is not (it may have gone)', async () => {
+    expect((await sendWhatsApp(cfg, '+447700900123', 'x', fakeFetch(() => json(400, { code: 63016, message: 'no' })).fn)).refused).toBe(true);
+    expect((await sendWhatsApp(cfg, '+447700900123', 'x', fakeFetch(() => json(404, {})).fn)).refused).toBe(true);
+    expect((await sendWhatsApp(cfg, '+447700900123', 'x', fakeFetch(() => json(503, { code: 20500, message: 'down' })).fn)).refused).toBeUndefined();
+    expect((await sendWhatsApp(cfg, '+447700900123', 'x', fakeFetch(() => { throw new Error('reset'); }).fn)).refused).toBeUndefined();
+    expect((await sendWhatsApp(cfg, '+447700900123', 'x', fakeFetch(() => json(201, { sid: 'SM1' })).fn)).refused).toBeUndefined();
   });
 
   it('handles a non-JSON error page', async () => {

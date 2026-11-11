@@ -55,11 +55,20 @@ export function stripeWhy(err: unknown): string {
 
 const API = 'https://api.stripe.com/v1';
 
-async function call<T>(cfg: StripeConfig, f: Fetch, method: 'GET' | 'POST', path: string, form?: Record<string, string>, idempotencyKey?: string): Promise<T> {
+/**
+ * How long any one Stripe call may take before it is given up (task 8.3). Every Stripe request in this service passes
+ * `stripeSignal()`: a hung Stripe never holds a pay page, a CANCEL reply, a delete or a webhook open. A call that times out
+ * fails like any other Stripe failure (each caller's fail-safe applies: no grant, keep access, the operator line on a cancel).
+ */
+export const STRIPE_TIMEOUT_MS = 8_000;
+/** A fresh abort signal for one Stripe call (STRIPE_TIMEOUT_MS). */
+export const stripeSignal = (): AbortSignal => AbortSignal.timeout(STRIPE_TIMEOUT_MS);
+
+async function call<T>(cfg: StripeConfig, f: Fetch, method: 'GET' | 'POST' | 'DELETE', path: string, form?: Record<string, string>, idempotencyKey?: string): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${cfg.secretKey}` };
   if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded';
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
-  const res = await f(`${API}${path}`, { method, headers, body: form ? new URLSearchParams(form).toString() : undefined });
+  const res = await f(`${API}${path}`, { method, headers, body: form ? new URLSearchParams(form).toString() : undefined, signal: stripeSignal() });
   const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } } & T;
   if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}`, res.status, body.error?.code);
   return body;
@@ -121,6 +130,56 @@ export async function invoiceOfPayment(cfg: StripeConfig, paymentIntentId: strin
   const inv = typeof first.invoice === 'string' ? first.invoice : (first.invoice as { id?: unknown } | null | undefined)?.id;
   if (typeof inv !== 'string' || !/^[A-Za-z0-9_]{3,100}$/.test(inv)) throw new StripeError('no invoice id');
   return inv;
+}
+
+/**
+ * Ends a subscription NOW (task 8.3): DELETE /v1/subscriptions/{id}. No proration or refund is asked for; Stripe stops billing at once.
+ * Used when a person deletes their data and when their current payment is fully refunded. A subscription Stripe does not have (404) is
+ * already gone, so there is nothing left to bill: that counts as done. Throws StripeError on anything else (the caller logs the operator line).
+ */
+export async function cancelSubscriptionNow(cfg: StripeConfig, subscriptionId: string, f: Fetch = fetch): Promise<void> {
+  if (!/^[A-Za-z0-9_]{3,100}$/.test(subscriptionId)) throw new StripeError('bad subscription id');
+  try {
+    await call<{ status?: string }>(cfg, f, 'DELETE', `/subscriptions/${encodeURIComponent(subscriptionId)}`);
+  } catch (err) {
+    if (err instanceof StripeError && err.status === 404) return;
+    throw err;
+  }
+}
+
+/** A subscription Checkout session as Stripe returns it (the first four fields are read here; applyCheckoutSession reads the rest). */
+export type SubSession = { id: string; url?: string | null; status?: string | null; metadata?: Record<string, string> | null } & Record<string, unknown>;
+
+/** The monthly price (billing/price.ts), billed by Stripe (no app store cut). The amount is always the one Stash shows. */
+export function createSubscriptionCheckout(
+  cfg: StripeConfig,
+  i: { token: string; userId: string; baseUrl: string; email?: string; price: { currency: string; amountMinor: number } },
+  f: Fetch = fetch,
+): Promise<SubSession> {
+  return call<SubSession>(cfg, f, 'POST', '/checkout/sessions', {
+    // Pre-filled so they don't type it twice; Stripe sends the receipts there.
+    ...(i.email ? { customer_email: i.email } : {}),
+    mode: 'subscription',
+    'line_items[0][quantity]': '1',
+    'line_items[0][price_data][currency]': i.price.currency.toLowerCase(),
+    'line_items[0][price_data][unit_amount]': String(i.price.amountMinor),
+    'line_items[0][price_data][recurring][interval]': 'month',
+    'line_items[0][price_data][product_data][name]': 'Stash',
+    client_reference_id: i.userId,
+    'metadata[stash_pay_token]': i.token,
+    'subscription_data[metadata][stash_pay_token]': i.token,
+    // The subscription's own events (created, updated, deleted) carry no session, so they name the person themselves.
+    'subscription_data[metadata][stash_user]': i.userId,
+    locale: 'en-GB',
+    success_url: `${i.baseUrl}/pay/${i.token}?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${i.baseUrl}/pay/${i.token}`,
+  });
+}
+
+/** A subscription Checkout session read back (the way back from Stripe). Rejects an id that is not a Checkout session id. */
+export function retrieveSubscriptionCheckout(cfg: StripeConfig, sessionId: string, f: Fetch = fetch): Promise<SubSession> {
+  if (!CHECKOUT_SESSION_ID.test(sessionId)) return Promise.reject(new StripeError('bad session id'));
+  return call<SubSession>(cfg, f, 'GET', `/checkout/sessions/${encodeURIComponent(sessionId)}`);
 }
 
 export const CHECKOUT_SESSION_ID = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;

@@ -1,5 +1,7 @@
 // Task 5.3: the price is per country (one function, billing/price.ts) and the pay link goes with the first Sunday review.
-// GB: £4.99 a month, text unchanged. NG: PRICE_NG_MONTHLY (kobo); with none set there is no price, no pay link, and no trial end.
+// GB: £4.99 a month, text unchanged. NG: ₦6,000 a month by default (task 8.3), PRICE_NG_MONTHLY (kobo) overrides it.
+// The "no price at all" path (no pay link, no trial end) is kept for a country with no price; these tests stand Nigeria in for one by
+// clearing its default (unpriced()), which is the only way a country has no price now.
 import fastify from 'fastify';
 import formbody from '@fastify/formbody';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -11,7 +13,7 @@ import { onboardUser } from '../src/brain/onboard';
 import { handleInbound } from '../src/brain/router';
 import { advanceTo, tickAll } from '../src/scheduler/scheduler';
 import { trialPhase, trialStepToday, markPaid, updatesStopped } from '../src/brain/trial';
-import { GB_MONTHLY_PENCE, NG_MONTHLY_MAX_KOBO, priceFor, priceForUser } from '../src/billing/price';
+import { DEFAULT_MONTHLY_MINOR, GB_MONTHLY_PENCE, NG_MONTHLY_DEFAULT_KOBO, NG_MONTHLY_MAX_KOBO, priceFor, priceForUser } from '../src/billing/price';
 import * as lc from '../src/copy/linking';
 import { createProviders } from '../src/bank';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
@@ -27,8 +29,10 @@ const NO_FEED = { everyday: false } as const;
 const START = '2026-11-09T09:00:00Z'; // Monday
 const BASE = 'https://stash.test';
 
-beforeEach(() => { delete process.env.PRICE_NG_MONTHLY; });
-afterEach(() => { delete process.env.PRICE_NG_MONTHLY; });
+beforeEach(() => { delete process.env.PRICE_NG_MONTHLY; DEFAULT_MONTHLY_MINOR.NG = NG_MONTHLY_DEFAULT_KOBO; });
+afterEach(() => { delete process.env.PRICE_NG_MONTHLY; DEFAULT_MONTHLY_MINOR.NG = NG_MONTHLY_DEFAULT_KOBO; });
+/** Nigeria standing in for a country with no price at all (the "price coming soon" path). PRICE_NG_MONTHLY still sets one. */
+const unpriced = () => { DEFAULT_MONTHLY_MINOR.NG = null; };
 
 const PROACTIVE = (m: OutboundMessage) => !['welcome', 'question', 'reply', 'answer_ack', 'goal_confirm', 'goal_update', 'system'].includes(m.kind);
 
@@ -75,9 +79,17 @@ describe('priceFor: one price per country', () => {
     expect(GB_MONTHLY_PENCE).toBe(499);
   });
 
-  it('NG with no PRICE_NG_MONTHLY has no price at all', () => {
+  it('NG with no PRICE_NG_MONTHLY is the default, ₦6,000 a month (600000 kobo, NGN): never "no price" (task 8.3)', () => {
+    const want = { country: 'NG', currency: 'NGN', amountMinor: 600000, line: '₦6,000 a month' };
+    expect(priceFor('NG', {})).toEqual(want);
+    expect(priceFor('NG', { PRICE_NG_MONTHLY: '' })).toEqual(want);
+    expect(NG_MONTHLY_DEFAULT_KOBO).toBe(600000);
+  });
+
+  it('a country with no price at all (none by default) has none', () => {
+    unpriced();
     expect(priceFor('NG', {})).toBeNull();
-    expect(priceFor('NG', { PRICE_NG_MONTHLY: '' })).toBeNull();
+    expect(priceFor('NG', { PRICE_NG_MONTHLY: '300000' })?.amountMinor).toBe(300000);
   });
 
   it('NG with a value in kobo: the amount, NGN, and a ₦ line (whole naira)', () => {
@@ -86,8 +98,8 @@ describe('priceFor: one price per country', () => {
   });
 
   it.each(['abc', '0', '-5', '3000.50', '1e6', '30 000', 'free', '0x10', String(NG_MONTHLY_MAX_KOBO + 1), '999999999999'])(
-    'NG with a value that is not a sane whole number of kobo (%s) counts as not set (fail-safe: never show a doubtful price)',
-    (v) => { expect(priceFor('NG', { PRICE_NG_MONTHLY: v })).toBeNull(); },
+    'NG with a value that is not a sane whole number of kobo (%s) is ignored: the default ₦6,000, never a doubtful price and never "no price"',
+    (v) => { expect(priceFor('NG', { PRICE_NG_MONTHLY: v })).toEqual({ country: 'NG', currency: 'NGN', amountMinor: 600000, line: '₦6,000 a month' }); },
   );
 
   it('the price follows the person: country, then currency, then phone prefix; unknown is the UK', () => {
@@ -181,6 +193,7 @@ describe('the pay page and the Stripe checkout use the same price', () => {
   });
 
   it('NG with no price: "coming soon", no price on the page, no test button, and Stripe is never called even with a key', async () => {
+    unpriced();
     const { seen, f } = capture();
     const b = await boot({ STRIPE_SECRET_KEY: 'sk_test_x' }, LAGOS_PHONE, f);
     const r = await b.app.inject({ method: 'GET', url: `/pay/${b.token}` });
@@ -200,6 +213,7 @@ describe('the pay page and the Stripe checkout use the same price', () => {
 // ---------------------------------------------------------------------------
 
 describe('Nigeria with no price set', () => {
+  beforeEach(unpriced);
   it('has no trial end, sends one "coming soon" line the day before, and never a pay link or a price; updates carry on', async () => {
     // Trial would end Wed 18 Nov: the notice (Tue 17) is its own message.
     const w = await world({ phone: LAGOS_PHONE, trialEnds: '2026-11-18T12:00:00.000Z' });
@@ -392,6 +406,7 @@ describe('trialStepToday: when the link is due', () => {
   });
 
   it('no price (Nigeria, nothing set): never a link, only the day-before notice', async () => {
+    unpriced();
     const w = await world({ phone: LAGOS_PHONE, trialEnds: '2026-11-18T12:00:00.000Z' });
     const s = w.state();
     expect(trialStepToday(s, '2026-11-15', { review: true })).toBeNull();
@@ -406,6 +421,7 @@ describe('trialStepToday: when the link is due', () => {
 // ---------------------------------------------------------------------------
 
 describe('a price set after the unpriced trial would have ended', () => {
+  beforeEach(unpriced);
   /** Signed up Wed 11 Nov 09:00 Lagos (08:00Z), trial end Wed 18 Nov; the real clock ticks through to `until`, no price set. */
   async function unpricedWorld(until: string) {
     const w = await world({ phone: LAGOS_PHONE, real: true, startIso: '2026-11-11T08:00:00Z', trialEnds: '2026-11-18T08:00:00.000Z' });

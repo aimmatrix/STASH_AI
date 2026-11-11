@@ -1,6 +1,6 @@
 // Reactive rules (PLAN.md 8.4): what happens right after new transactions land.
 // Bank feeds and the scenario buttons call afterNewTxns; so does logging cash by text.
-import type { Deps, OutboundKind, OutboundMessage, Txn } from '../types';
+import type { Deps, OutboundKind, OutboundMessage, SendOptions, Txn } from '../types';
 import * as copy from '../copy/messages';
 import { newThingLead } from '../copy/afford';
 import { tomorrowDaily } from '../engine/day';
@@ -9,6 +9,8 @@ import { isQuietHours, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recomputePlan, refresh, releaseStaleQuestion } from './context';
 import { promisedLater } from './promised';
+import { maskUserId } from '../log';
+import { deliveryNotSent, overAlertTemplate, payLandedTemplate, templateOpts } from '../transport/templates';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -29,11 +31,17 @@ export async function afterNewTxns(
   const today = toLocalIsoDay(now, tz);
   const quiet = isQuietHours(now, tz);
   const sent: OutboundMessage[] = [];
-  const send = async (kind: OutboundKind, text: string) => {
-    const m = await deps.send(userId, kind, text);
+  const send = async (kind: OutboundKind, text: string, opts?: SendOptions) => {
+    const m = opts ? await deps.send(userId, kind, text, opts) : await deps.send(userId, kind, text);
     sent.push(m);
     return m;
   };
+  /**
+   * WhatsApp with the person's 24-hour window closed (task 8.1): only a template can go, at most one a day. A text with no template
+   * (the queued question) is then not sent at all; it waits. Absent route (the simulator, tests): always free text, as before.
+   */
+  const windowClosed = deps.send.route?.(userId).via === 'template';
+  const note = (why: string) => deps.log?.(`${maskUserId(userId)}: ${why}`);
 
   const before = refresh(state, now);
   const priorIncomes = before.analysis.incomes;
@@ -62,12 +70,23 @@ export async function afterNewTxns(
     if ((firstToday && !weekAlreadyOver) || weekFlipped) {
       if (quiet) {
         flags.heldOverAlert = true; // the scheduler folds it into the 08:00 message
+      } else if (windowClosed && promisedLater(state, now, after)) {
+        // Outside the window the alert would take the day's one template from a promised message due later today: it waits for 08:00.
+        flags.heldOverAlert = true;
+        note('over alert held for 08:00: a promised message gets today\'s template');
       } else {
-        await send('over_alert', copy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) }));
-        flags.overAlertDay = today;
-        if (after.day.overWeek) flags.overWeekAlertWeek = after.plan.weekStart;
-        flags.heldOverAlert = false;
-        overSent = true;
+        const m = await send('over_alert', copy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) }), templateOpts(overAlertTemplate(after.day)));
+        if (deliveryNotSent(m)) {
+          // It certainly did not go (no window and no template, no SID, today's template used, refused): not marked as told, and kept
+          // for the 08:00 message instead of lost. FAIL-SAFE: a timeout counts as sent (it may have gone), so it is never told twice.
+          flags.heldOverAlert = true;
+          note(`over alert not sent (${m.delivery?.status}): held for 08:00`);
+        } else {
+          flags.overAlertDay = today;
+          if (after.day.overWeek) flags.overWeekAlertWeek = after.plan.weekStart;
+          flags.heldOverAlert = false;
+          overSent = true;
+        }
       }
     }
   }
@@ -94,10 +113,18 @@ export async function afterNewTxns(
           day: today, weekStart: after.plan.weekStart, label: stream.label, amount: t.amount, estimate: prior.typicalAmount, before: change.before,
         }].slice(-3);
       } else {
-        await send('income_landed', copy.incomeLanded({
+        const m = await send('income_landed', copy.incomeLanded({
           label: stream.label, amount: t.amount, estimate: prior.typicalAmount, before: change.before, after: change.after,
-        }));
-        flags.lastProactiveDay = today;
+        }), templateOpts(payLandedTemplate({ label: stream.label, amount: t.amount, after: change.after })));
+        if (deliveryNotSent(m)) {
+          // It did not go: the day stays free, and the figures are held so it rides on the next message (two days at most, as above).
+          flags.heldPay = [...(flags.heldPay ?? []), {
+            day: today, weekStart: after.plan.weekStart, label: stream.label, amount: t.amount, estimate: prior.typicalAmount, before: change.before,
+          }].slice(-3);
+          note(`pay-landed text not sent (${m.delivery?.status}): held for the next message`);
+        } else {
+          flags.lastProactiveDay = today;
+        }
       }
       incomeSent = true;
       break;
@@ -112,12 +139,20 @@ export async function afterNewTxns(
     && !(proactive && (flags.lastProactiveDay === today || holdForPromised))) {
     // (When the day's message is used or a promised one is still to come, the question stays queued and rides on a later message.)
     const q = nextQuestion(fresh);
-    if (q) {
-      await send('question', copy.appendQuestion(newThingLead(), q));
-      q.status = 'asked';
-      q.askedAt = now.toISOString();
-      flags.lastQueuedQuestionDay = today;
-      if (proactive) flags.lastProactiveDay = today;
+    if (q && windowClosed) {
+      // A question is never a template: it stays queued and rides on a later message inside the window (or is asked when they text).
+      note('question kept queued: outside the 24-hour window');
+    } else if (q) {
+      const m = await send('question', copy.appendQuestion(newThingLead(), q));
+      if (deliveryNotSent(m)) {
+        // It did not go: the question stays queued (not "asked": nobody saw it), and neither the question's day nor the day's message is used.
+        note(`question not sent (${m.delivery?.status}): kept queued`);
+      } else {
+        q.status = 'asked';
+        q.askedAt = now.toISOString();
+        flags.lastQueuedQuestionDay = today;
+        if (proactive) flags.lastProactiveDay = today;
+      }
     }
   }
 

@@ -74,11 +74,16 @@ function tmpDir(): string {
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 /** A Stripe that answers only what these tests ask it, and remembers every call. */
-function fakeStripe(o: { portal?: 'ok' | 'down'; session?: () => Record<string, unknown>; invoiceOf?: Record<string, unknown>; invoicePayments?: 'down' } = {}) {
+function fakeStripe(o: { portal?: 'ok' | 'down'; session?: () => Record<string, unknown>; invoiceOf?: Record<string, unknown>; invoicePayments?: 'down'; cancel?: 'ok' | 'down' } = {}) {
   const calls: { method: string; url: string; form: URLSearchParams }[] = [];
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push({ method: init?.method ?? 'GET', url, form: new URLSearchParams(String(init?.body ?? '')) });
+    // Task 8.3: a delete and a full refund cancel the subscription at once (DELETE /v1/subscriptions/{id}).
+    if (init?.method === 'DELETE' && url.includes('/subscriptions/') && o.cancel) {
+      if (o.cancel === 'down') return new Response(JSON.stringify({ error: { message: 'secret detail about cus_leak', code: 'api_error' } }), { status: 500 });
+      return new Response(JSON.stringify({ id: url.split('/').pop(), status: 'canceled' }), { status: 200 });
+    }
     if (url.endsWith('/billing_portal/sessions')) {
       if (o.portal === 'down') return new Response(JSON.stringify({ error: { message: 'secret detail about cus_leak and sk_test_leaky', code: 'api_error' } }), { status: 500 });
       return new Response(JSON.stringify({ id: 'bps_1', url: 'https://billing.stripe.com/p/session/test_portal_1' }), { status: 200 });
@@ -767,13 +772,16 @@ describe('2. charge.refunded', () => {
   });
 
   it('a refund for a customer nobody has stored changes nothing; a payment after a refund (a new invoice) brings access back', async () => {
-    const w = await world();
+    // Task 8.3: a full refund now cancels the subscription at once. Only when that cancel FAILS can the same subscription invoice again,
+    // so that is the case kept here (and the operator is told to cancel it by hand).
+    const w = await world({ stripe: fakeStripe({ cancel: 'down' }) });
     const { post } = await paid(w);
     const before = JSON.stringify(w.state());
     await post(ev('charge.refunded', charge({ customer: 'cus_other' }), T0 + 100));
     expect(JSON.stringify(w.state())).toBe(before);
     await post(ev('charge.refunded', charge(), T0 + 110));
     expect(w.phase()).toBe('ended');
+    expect(w.logs.filter((l) => l.startsWith('billing needs a manual cancel'))).toHaveLength(1);
     await post(ev('invoice.paid', invoice({ id: 'in_9' }), T0 + 200));
     expect(w.phase()).toBe('paid');
   });
@@ -1143,15 +1151,14 @@ describe('5. CANCEL and BILLING', () => {
     expect(w.stripe.portalCalls()).toHaveLength(0);
   });
 
-  it('someone who paid before customers were tracked (only paidAt) is pointed to support, never told there is nothing to cancel', async () => {
+  it('someone who paid before customers were tracked (only paidAt) is a founder (task 8.3): one line, nothing to cancel, free until three months after launch', async () => {
     const w = await world();
     const s = w.state();
     s.profile.paidAt = '2026-10-01T10:00:00Z';
     w.store.put(s);
     const reply = await w.text('cancel my subscription');
     expect(reply).toHaveLength(1);
-    expect(reply[0].text).toContain('support@stashai.co.uk');
-    expect(reply[0].text).not.toContain('nothing to cancel');
+    expect(reply[0].text).toBe("There's nothing to cancel: you're on founder access, free until three months after Stash launches.");
     expect(w.stripe.portalCalls()).toHaveLength(0);
   });
 
@@ -1301,13 +1308,18 @@ describe('6. pretend I paid, env vars and logs', () => {
     for (const l of lines) expect(l.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '').length, l).toBeLessThanOrEqual(3);
   });
 
-  it('"delete my data" tells a subscriber who is still being charged that billing continues, and a cancelled one that it does not', async () => {
+  it('"delete my data" tells a subscriber that deleting cancels the subscription (task 8.3), never to text BILLING; a lapsed one hears nothing of billing', async () => {
     const live = await world();
     await paid(live);
-    expect((await live.text('delete my data'))[0].text).toContain('Billing continues');
+    const ask = (await live.text('delete my data'))[0].text;
+    expect(ask).toContain('cancels your subscription');
+    expect(ask).not.toContain('BILLING');
     const gone = await world();
-    await paid(gone, { periodEnd: '2026-11-20T09:00:00Z', cancelAtPeriodEnd: true });
-    expect((await gone.text('delete my data'))[0].text).not.toContain('Billing continues');
+    const { post } = await paid(gone);
+    await post(ev('customer.subscription.deleted', subObj(gone, { status: 'canceled', current_period_end: unix('2026-11-09T08:00:00Z') }), T0 + 500));
+    expect(gone.sub()?.status).toBe('canceled');
+    const ask2 = (await gone.text('delete my data'))[0].text;
+    expect(ask2).not.toMatch(/subscription|billing/i);
   });
 });
 
@@ -1381,7 +1393,11 @@ describe('7. delete races: a slow call never puts a deleted person back', () => 
   it('CANCEL: DELETE while the portal is being opened sends nothing and saves nothing', async () => {
     const g = gate();
     const stripe = fakeStripe();
-    const slowFetch = (async (input: RequestInfo | URL, init?: RequestInit) => { g.hit(); await g.promise; return stripe.f(input, init); }) as typeof fetch;
+    // Only the portal is slow: the delete's own Stripe cancel (task 8.3) is not held by the gate.
+    const slowFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/billing_portal/sessions')) { g.hit(); await g.promise; }
+      return stripe.f(input, init);
+    }) as typeof fetch;
     const w = await world({ stripe: { ...stripe, f: slowFetch } });
     await paid(w);
     if (portal) w.deps.billing = portal.createBilling({ env: { STRIPE_SECRET_KEY: 'sk_test_x' }, baseUrl: BASE, fetch: slowFetch });

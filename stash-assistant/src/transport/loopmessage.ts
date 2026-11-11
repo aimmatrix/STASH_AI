@@ -82,7 +82,10 @@ export async function sendIMessage(
       const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
       const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
       const short = typeof json.code === 'number' || (typeof json.code === 'string' && /^\d{1,6}$/.test(json.code)) ? `LoopMessage ${json.code}` : `HTTP ${res.status}`;
-      return { ok: false, error: scrub(`LoopMessage rejected the message${code}: ${message}`), code: short } as SendResult;
+      const r: SendResult = { ok: false, error: scrub(`LoopMessage rejected the message${code}: ${message}`), code: short };
+      // It answered and said no (a 4xx, or a 2xx with success: false): certainly not sent. A 5xx may have gone (twilio.ts SendResult).
+      if ((res.status >= 400 && res.status < 500) || (res.ok && json.success === false)) r.refused = true;
+      return r;
     });
   } catch (err) {
     const timedOut = isTimeout(err);

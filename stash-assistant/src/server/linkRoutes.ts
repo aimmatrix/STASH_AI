@@ -3,7 +3,8 @@
 //   GET /link/:token/back     -> the provider sends them back here; Stash takes over in the chat
 //   GET <TrueLayer redirect>  -> same as /back (TrueLayer only allows its registered redirect URI)
 //   GET /pay/:token           -> Stripe Checkout at the price for their country (billing/price.ts; a test button without Stripe;
-//                                a country with no price set gets a "coming soon" page and no checkout)
+//                                a country with no price at all gets a "coming soon" page and no checkout; a founder inside their
+//                                free months gets "nothing to pay" and no checkout; a refund not yet cancelled at Stripe gets support)
 //   GET /billing/:token       -> a fresh Stripe customer-portal session (update the card, cancel), for the link in a billing text
 //   GET /billing/back         -> where the portal sends them back to: "head back to the chat"
 // Small server-rendered pages: one message, one action, nothing to fill in.
@@ -19,10 +20,12 @@ import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink } from '../bank/sync';
 import { markPaid } from '../brain/trial';
 import { stillThere } from '../brain/stop';
-import { priceForUser, GB_MONTHLY_PENCE, type Price } from '../billing/price';
-import { accessOf, simulatedSubscription } from '../billing/subscription';
+import { priceForUser } from '../billing/price';
+import { accessOf, restartAllowed, simulatedSubscription } from '../billing/subscription';
+import { founderEndDay } from '../billing/founders';
 import { applyCheckoutSession } from '../billing/stripeEvents';
 import { createBilling } from '../billing/portal';
+import { longDay } from '../copy/billing';
 import { channelOf } from '../transport';
 import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
@@ -219,6 +222,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
 
   // ---- payment ---------------------------------------------------------------
   const stripeFetch = o.stripeFetch ?? fetch;
+  // The one payment provider (billing/provider.ts): checkout, the return check and the portal all go through it. undefined = no Stripe key.
+  const payments = createBilling({ env, baseUrl: o.baseUrl, fetch: stripeFetch });
 
   app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/pay/:token', async (req, reply) => {
     // A pay link expires (PAY_TOKEN_TTL_MS). The one exception is the way back from Stripe: a customer who opened the page in time
@@ -228,12 +233,22 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     const state = live ?? (returning ? findByPayToken(deps, req.params.token, { anyAge: true }) : undefined);
     if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1><p>Use the link Stash texted you. If it has expired, text Stash and I'll send you a new one.</p>");
     // Access follows the subscription (billing/subscription.ts): someone whose paid period is over can start again here.
-    if (accessOf(state.profile, deps.clock.now()).access) return page(reply, 200, 'All set', `<h1>You're all set</h1><p>Head back to ${appName(state)}.</p>`);
-    const cfg = stripeConfig(env);
+    const access = accessOf(state.profile, deps.clock.now(), env);
+    // A founder inside their free months is never charged (task 8.3): no checkout until their last free day.
+    if (access.state === 'founder') {
+      const end = founderEndDay(env);
+      return page(reply, 200, 'Nothing to pay', `<h1>Nothing to pay yet</h1><p>You're on founder access: Stash is free for you until ${
+        end ? esc(longDay(end)) : 'three months after it launches'}. Head back to ${appName(state)}.</p>`);
+    }
+    if (access.access) return page(reply, 200, 'All set', `<h1>You're all set</h1><p>Head back to ${appName(state)}.</p>`);
+    // A refund whose subscription is not cancelled at Stripe yet: a new checkout could leave two live subscriptions (task 8.3).
+    if (!restartAllowed(state.profile.subscription)) {
+      return page(reply, 409, 'Get in touch', '<h1>Get in touch to restart</h1><p>Email support@stashai.co.uk and we\'ll restart Stash for you.</p>');
+    }
 
-    if (req.query.session_id && cfg) {
+    if (req.query.session_id && payments) {
       try {
-        const s = await stripeGet(cfg.secretKey, stripeFetch, req.query.session_id);
+        const s = await payments.checkoutSession(req.query.session_id);
         if (s.status === 'complete' && s.metadata?.stash_pay_token === req.params.token) {
           // The same checks as the webhook (paid, our price, this person), then the grant. The person is looked up again AFTER Stripe
           // answered, so someone who deleted their data meanwhile is not brought back (and markPaid checks again before it saves).
@@ -247,17 +262,17 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
     if (!live) return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text Stash and I'll send you a new one.</p>");
 
-    // The one price for this person's country. None (Nigeria before PRICE_NG_MONTHLY is set): no price on the page, no checkout.
+    // The one price for this person's country. None (a country with no price at all): no price on the page, no checkout.
     const price = priceForUser(state.profile, env);
     if (!price) return page(reply, 503, 'Price coming soon', `<h1>The price is coming soon</h1><p>Stash's price for ${esc(COUNTRIES[countryFor(state.profile)].name)} isn't set yet, so there is nothing to pay. You can keep using Stash for now.</p>`);
 
-    if (!cfg) {
+    if (!payments) {
       const testPay = admin !== null;
       return page(reply, 503, 'Payments', `<h1>Keep Stash for ${esc(price.line)}</h1><p>Payments aren't switched on in this test build.</p>${
         testPay ? `<form method="post" action="/pay/${esc(req.params.token)}/test"><button class="btn">Pretend I paid (test only)</button></form>` : ''}`);
     }
     try {
-      const session = await stripeSubscription(cfg.secretKey, stripeFetch, {
+      const session = await payments.createCheckout({
         token: req.params.token, userId: state.profile.userId, baseUrl: o.baseUrl, email: state.profile.email, price,
       });
       if (!session.url) throw new StripeError('no url');
@@ -281,7 +296,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   }
 
   // ---- billing: the link in a billing text ------------------------------------------------------------------------------
-  const billing = createBilling({ env, baseUrl: o.baseUrl, fetch: stripeFetch });
+  const billing = payments;
   app.get('/billing/back', async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
   app.get<{ Params: { token: string } }>('/billing/:token', async (req, reply) => {
     const state = findByPayToken(deps, req.params.token);
@@ -295,47 +310,5 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       log(`stripe portal failed: ${errorName(err)}${stripeWhy(err)}`);
       return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>Try again in a minute.</p><a class="btn" href="/billing/${esc(req.params.token)}">Try again</a>`);
     }
-  });
-}
-
-/** A Checkout session as Stripe returns it (only the first four fields are read here; applyCheckoutSession reads the rest). */
-type SubSession = { id: string; url?: string | null; status?: string | null; metadata?: Record<string, string> | null } & Record<string, unknown>;
-
-async function stripeForm<T>(key: string, f: Fetch, method: 'GET' | 'POST', path: string, form?: Record<string, string>): Promise<T> {
-  const res = await f(`https://api.stripe.com/v1${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${key}`, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
-    body: form ? new URLSearchParams(form).toString() : undefined,
-  });
-  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } } & T;
-  if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}`, res.status, body.error?.code);
-  return body;
-}
-
-function stripeGet(key: string, f: Fetch, sessionId: string): Promise<SubSession> {
-  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(sessionId)) return Promise.reject(new StripeError('bad session id'));
-  return stripeForm<SubSession>(key, f, 'GET', `/checkout/sessions/${encodeURIComponent(sessionId)}`);
-}
-
-/** The monthly price (billing/price.ts, GB £4.99 unless given), billed by Stripe (no app store cut). */
-export function stripeSubscription(key: string, f: Fetch, i: { token: string; userId: string; baseUrl: string; email?: string; price?: Pick<Price, 'currency' | 'amountMinor'> }): Promise<SubSession> {
-  const price = i.price ?? { currency: 'GBP', amountMinor: GB_MONTHLY_PENCE };
-  return stripeForm<SubSession>(key, f, 'POST', '/checkout/sessions', {
-    // Pre-filled so they don't type it twice; Stripe sends the receipts there.
-    ...(i.email ? { customer_email: i.email } : {}),
-    mode: 'subscription',
-    'line_items[0][quantity]': '1',
-    'line_items[0][price_data][currency]': price.currency.toLowerCase(),
-    'line_items[0][price_data][unit_amount]': String(price.amountMinor),
-    'line_items[0][price_data][recurring][interval]': 'month',
-    'line_items[0][price_data][product_data][name]': 'Stash',
-    client_reference_id: i.userId,
-    'metadata[stash_pay_token]': i.token,
-    'subscription_data[metadata][stash_pay_token]': i.token,
-    // The subscription's own events (created, updated, deleted) carry no session, so they name the person themselves.
-    'subscription_data[metadata][stash_user]': i.userId,
-    locale: 'en-GB',
-    success_url: `${i.baseUrl}/pay/${i.token}?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${i.baseUrl}/pay/${i.token}`,
   });
 }

@@ -9,16 +9,21 @@
 // HELD and go the moment the person texts (flushHeld); every other message is recorded but never sent.
 //
 // WhatsApp (Twilio sandbox): the person must text the join code first; free-form
-// messages only go out within 24h of their last message.
+// messages only go out within 24h of their last message. Outside that window only an
+// approved template goes, at most one a day, and only for the kinds the table in
+// transport/templates.ts allows (task 8.1); anything else is recorded and not sent.
 // iMessage (LoopMessage): the person must text Stash first, so messages before
 // that are held and sent the moment they do (flushHeld). Messages to someone who
 // hasn't texted in 24 hours are spaced 2 minutes apart (see loopmessage.ts).
-import type { Channel, Clock, OutboundKind, OutboundMessage, SendFn, Store, UserState, UserView } from '../types';
+import type { Channel, Clock, OutboundKind, OutboundMessage, SendFn, SendOptions, SendRoute, Store, UserState, UserView } from '../types';
 import { normalisePhone } from '../store/store';
 import { maskUserId, safeError } from '../log';
 import { createPacer, imessageAllowList, loopConfig, sendIMessage } from './loopmessage';
 import { recordDelivery, recordOutbound } from './outbox';
-import { allowList, sendWhatsApp, twilioConfig } from './twilio';
+import { allowList, sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from './twilio';
+import { templateLanguage, templateSid, validCall, windowOpen } from './templates';
+import { timeZoneFor } from '../bank/countries';
+import { toLocalIsoDay } from '../clock';
 import { SIGN_UP_KINDS, hasTextedFirst } from './trust';
 import { LINK_TTL_MS, newToken, tokenLive } from '../brain/identity';
 
@@ -78,15 +83,22 @@ export function createSender(o: {
   /** Records a delivery unless the person was deleted while the provider was being asked. */
   const record = (userId: string, messageId: string, d: Delivery): void => { if (store.get(userId)) recordDelivery(store, userId, messageId, d); };
 
+  /** The delivery for a provider's answer. `refused` only when it answered no (task 8.1): then the scheduler leaves the day free. */
+  const deliveryOf = (channel: Channel, r: SendResult): Delivery => {
+    const d: Delivery = { channel, ok: r.ok };
+    if (r.providerId) d.providerId = r.providerId;
+    if (r.error) d.error = r.error;
+    if (!r.ok && r.refused) d.status = 'refused';
+    return d;
+  };
+
   const deliverIMessage = async (userId: string, kind: string, messageId: string, phone: string, text: string): Promise<Delivery> => {
     const cfg = loopConfig(env);
     if (!cfg) return { channel: 'simulator', ok: true };
     const stop = blocked(userId, kind, messageId, 'imessage');
     if (stop) return stop;
     const r = await sendIMessage(cfg, phone, text, fetchImpl);
-    const d: Delivery = { channel: 'imessage', ok: r.ok };
-    if (r.providerId) d.providerId = r.providerId;
-    if (r.error) d.error = r.error;
+    const d = deliveryOf('imessage', r);
     log?.(`imessage ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
     record(userId, messageId, d);
     return d;
@@ -98,11 +110,58 @@ export function createSender(o: {
     const stop = blocked(userId, kind, messageId, 'whatsapp');
     if (stop) return stop;
     const r = await sendWhatsApp(cfg, phone, text, fetchImpl);
-    const d: Delivery = { channel: 'whatsapp', ok: r.ok };
-    if (r.providerId) d.providerId = r.providerId;
-    if (r.error) d.error = r.error;
+    const d = deliveryOf('whatsapp', r);
     log?.(`whatsapp ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
     record(userId, messageId, d);
+    return d;
+  };
+
+  /** The person's own local day (the template-a-day rule counts on it). */
+  const localDay = (state: UserState): string => toLocalIsoDay(clock.now(), timeZoneFor(state.profile));
+
+  /**
+   * WhatsApp to a trusted number (task 8.1). Inside the 24-hour window: free text, as always. Outside it: only an approved template the
+   * table allows for this kind, built from engine figures by the caller, at most MAX_TEMPLATES_A_DAY (one) a day. FAIL-SAFE, in order:
+   * no template form for this message (no_window), no approved SID for it (no_template), today's template already gone (template_cap):
+   * nothing is sent, and none of these uses up the day's template. The day is CLAIMED before the provider is asked, so two sends at once
+   * can never both go; a definite refusal (4xx) gives it back.
+   */
+  const viaWhatsApp = async (state: UserState, kind: OutboundKind, message: OutboundMessage, phone: string, opts: SendOptions | undefined): Promise<Delivery> => {
+    const { userId } = state.profile;
+    if (windowOpen(state.flags.lastInboundAt, clock.now())) return deliverWhatsApp(userId, kind, message.id, phone, message.text);
+    const tpl = opts?.template;
+    if (!validCall(kind, tpl)) {
+      log?.(`whatsapp ${kind} to ${maskUserId(userId)}: not sent, outside the 24-hour window and it has no template`);
+      return { channel: 'whatsapp', ok: false, status: 'no_window' };
+    }
+    const lang = templateLanguage(phone);
+    const template = { name: tpl.name, lang };
+    const sid = templateSid(env, tpl.name, lang);
+    if (!sid) {
+      log?.(`whatsapp ${kind} to ${maskUserId(userId)}: not sent, no approved template id for ${tpl.name} (${lang})`);
+      return { channel: 'whatsapp', ok: false, status: 'no_template', template };
+    }
+    const today = localDay(state);
+    if (state.flags.lastTemplateDay === today) {
+      log?.(`whatsapp ${kind} to ${maskUserId(userId)}: not sent, today's template has already gone`);
+      return { channel: 'whatsapp', ok: false, status: 'template_cap', template };
+    }
+    const cfg = twilioConfig(env);
+    if (!cfg) return { channel: 'simulator', ok: true };
+    const stop = blocked(userId, kind, message.id, 'whatsapp');
+    if (stop) return stop;
+    // Claim the day before the await (never two templates in a day, even with two sends at once).
+    const cur = store.require(userId);
+    cur.flags.lastTemplateDay = today;
+    store.put(cur);
+    const r = await sendWhatsAppTemplate(cfg, phone, sid, tpl.vars, fetchImpl);
+    const d: Delivery = { ...deliveryOf('whatsapp', r), template };
+    if (d.status === 'refused') {
+      const now = store.get(userId);
+      if (now && now.flags.lastTemplateDay === today) { now.flags.lastTemplateDay = undefined; store.put(now); }
+    }
+    log?.(`whatsapp ${kind} to ${maskUserId(userId)}: template ${tpl.name} (${lang}) ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
+    record(userId, message.id, d);
     return d;
   };
 
@@ -129,7 +188,7 @@ export function createSender(o: {
     return { channel: 'imessage', ok: false, status: 'queued' };
   };
 
-  const send = (async (userId: string, kind: OutboundKind, text: string): Promise<OutboundMessage> => {
+  const send = (async (userId: string, kind: OutboundKind, text: string, opts?: SendOptions): Promise<OutboundMessage> => {
     // STOP (task 5.1): a number that has opted out is never sent anything but the answer to STOP, START, HELP or DELETE ('optout').
     // This is the last gate, whatever asked for the send (scheduler, a late bank callback, a held message): the text is not even
     // written to their thread. FAIL-SAFE: unsure who this is, or whether they stopped: a missing record is not stopped, but it is not sent either (require throws).
@@ -155,7 +214,7 @@ export function createSender(o: {
       const cfg = twilioConfig(env);
       const allowed = allowList(env).includes(phone);
       if (state.flags.sendToWhatsApp && cfg && allowed) {
-        delivery = hasTextedFirst(state, 'whatsapp') ? await deliverWhatsApp(userId, kind, message.id, phone, text) : untrusted(userId, 'whatsapp', kind);
+        delivery = hasTextedFirst(state, 'whatsapp') ? await viaWhatsApp(state, kind, message, phone, opts) : untrusted(userId, 'whatsapp', kind);
       } else if (state.flags.sendToWhatsApp) {
         log?.(`whatsapp ${kind} to ${maskUserId(userId)}: suppressed (${cfg ? 'number not in allow-list' : 'Twilio not configured'})`);
       }
@@ -165,6 +224,21 @@ export function createSender(o: {
     if (!current) record(userId, message.id, delivery);
     return { ...message, delivery: current ?? delivery };
   }) as Sender;
+
+  /**
+   * The pre-flight the scheduler asks before it decides what goes (SendFn.route): 'template' only when a message would really go to
+   * WhatsApp (the app they are on, the toggle on, Twilio set up, the number allowed and trusted) and the 24-hour window is closed.
+   * Everything else is 'free' (the send itself still refuses a stopped or untrusted number).
+   */
+  send.route = (userId: string): SendRoute => {
+    const state = store.get(userId);
+    if (!state || channelOf(state) !== 'whatsapp') return { via: 'free' };
+    const phone = normalisePhone(state.profile.phone);
+    if (!state.flags.sendToWhatsApp || !twilioConfig(env) || !allowList(env).includes(phone) || !hasTextedFirst(state, 'whatsapp')) return { via: 'free' };
+    if (windowOpen(state.flags.lastInboundAt, clock.now())) return { via: 'free' };
+    const lang = templateLanguage(phone);
+    return { via: 'template', lang, usedToday: state.flags.lastTemplateDay === localDay(state), ready: (name) => templateSid(env, name, lang) !== null };
+  };
 
   send.flushHeld = async (userId: string) => {
     const state = store.require(userId);
@@ -212,7 +286,7 @@ export function whatsappStatus(state: UserState, env: Env, now: Date): UserView[
     configured: twilioConfig(env) !== null,
     allowed: allowList(env).includes(normalisePhone(state.profile.phone)),
     enabled: state.flags.sendToWhatsApp,
-    sessionOpen: within24h(last, now),
+    sessionOpen: windowOpen(last, now),
     lastInboundAt: last,
   };
 }

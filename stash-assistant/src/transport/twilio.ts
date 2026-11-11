@@ -6,11 +6,13 @@
 //    their own WhatsApp before the sandbox can message them.
 //  - Free-form (non-template) messages are only allowed within 24 hours of
 //    that person's last message to us. Outside the window Twilio rejects the
-//    send (error 63016); the control panel shows the session as closed.
+//    send (error 63016); the control panel shows the session as closed. Stash
+//    itself sends only an approved template there (transport/templates.ts).
 //  - Sandbox membership expires after a few days; the person must re-join.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
 import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
+import { contentVariables } from './templates';
 
 export interface TwilioConfig {
   accountSid: string;
@@ -38,8 +40,12 @@ export function allowList(env: Env): string[] {
     .filter((s) => s.length > 0);
 }
 
-/** `code` is a short, safe word for logs ("Twilio 63016", "HTTP 502", "timed out", "no answer"); `error` is the longer text kept with the message. */
-export interface SendResult { ok: boolean; providerId?: string; error?: string; code?: string }
+/**
+ * `code` is a short, safe word for logs ("Twilio 63016", "HTTP 502", "timed out", "no answer"); `error` is the longer text kept with the message.
+ * `refused`: the provider answered and said no (an HTTP 4xx), so the message certainly did not go. A 5xx, a timeout or no answer is NOT
+ * refused: it may have gone (FAIL-SAFE: the scheduler then counts the day as used, task 8.1).
+ */
+export interface SendResult { ok: boolean; providerId?: string; error?: string; code?: string; refused?: true }
 
 /** POST one WhatsApp message through Twilio's REST API. Never throws; never puts the token in `error`. */
 export async function sendWhatsApp(
@@ -48,12 +54,37 @@ export async function sendWhatsApp(
   body: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<SendResult> {
+  return postMessage(cfg, toE164, { Body: body }, fetchImpl);
+}
+
+/**
+ * POST one approved WhatsApp template through Twilio's Content API (task 8.1): `ContentSid` and `ContentVariables` ({"1": "£198"}),
+ * no Body. Used only outside the 24-hour window (transport/templates.ts). Never throws; never puts the token in `error`.
+ */
+export async function sendWhatsAppTemplate(
+  cfg: TwilioConfig,
+  toE164: string,
+  contentSid: string,
+  vars: readonly string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<SendResult> {
+  // A template with no variables is sent with its SID alone.
+  const content: Record<string, string> = vars.length > 0 ? { ContentSid: contentSid, ContentVariables: contentVariables(vars) } : { ContentSid: contentSid };
+  return postMessage(cfg, toE164, content, fetchImpl);
+}
+
+async function postMessage(
+  cfg: TwilioConfig,
+  toE164: string,
+  content: Record<string, string>,
+  fetchImpl: typeof fetch,
+): Promise<SendResult> {
   const scrub = (s: string) => (cfg.authToken ? s.split(cfg.authToken).join('[hidden]') : s);
   const url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.accountSid)}/Messages.json`;
   const form = new URLSearchParams({
     From: `whatsapp:${normalisePhone(cfg.from)}`,
     To: `whatsapp:${normalisePhone(toE164)}`,
-    Body: body,
+    ...content,
   });
   const auth = Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64');
   try {
@@ -76,7 +107,9 @@ export async function sendWhatsApp(
       const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
       const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
       const short = typeof json.code === 'number' || (typeof json.code === 'string' && /^\d{1,6}$/.test(json.code)) ? `Twilio ${json.code}` : `HTTP ${res.status}`;
-      return { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`), code: short } as SendResult;
+      const r: SendResult = { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`), code: short };
+      if (res.status >= 400 && res.status < 500) r.refused = true;
+      return r;
     });
   } catch (err) {
     const timedOut = isTimeout(err);
