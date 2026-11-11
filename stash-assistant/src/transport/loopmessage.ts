@@ -19,6 +19,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
 import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
 import type { SendResult } from './twilio';
+import { parseAllowList, type AllowList } from './trust';
 
 export interface LoopConfig {
   apiKey: string;
@@ -48,12 +49,9 @@ export function loopConfig(env: Env): LoopConfig | null {
   return cfg;
 }
 
-/** ALLOWED_IMESSAGE_NUMBERS: comma list -> E.164 numbers. Only these can ever get an iMessage. */
-export function imessageAllowList(env: Env): string[] {
-  return (env.ALLOWED_IMESSAGE_NUMBERS ?? '')
-    .split(',')
-    .map((s) => normalisePhone(s.trim()))
-    .filter((s) => s.length > 0);
+/** ALLOWED_IMESSAGE_NUMBERS: comma list -> E.164 numbers. Only these can ever get an iMessage; `*` opens it to everyone signed up (transport/trust.ts AllowList). */
+export function imessageAllowList(env: Env): AllowList {
+  return parseAllowList(env.ALLOWED_IMESSAGE_NUMBERS, normalisePhone);
 }
 
 /** POST one iMessage. Never throws; never puts the API key in `error`. */

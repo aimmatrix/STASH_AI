@@ -16,3 +16,42 @@ export function hasTextedFirst(state: UserState, channel: Channel): boolean {
  * is not sent at all to such a number: nothing proactive ever reaches a number that has not texted first.
  */
 export const SIGN_UP_KINDS: ReadonlySet<OutboundKind> = new Set<OutboundKind>(['welcome', 'question', 'intro', 'link']);
+
+/** The value in ALLOWED_WHATSAPP_NUMBERS / ALLOWED_IMESSAGE_NUMBERS that opens the app to everyone who has signed up (task 8.2). */
+export const ALLOW_ALL = '*';
+const E164 = /^\+\d{8,15}$/;
+
+/**
+ * An app's allow-list. It is the listed numbers (an array, as before, so every `allowList(env).includes(phone)` keeps working), plus `all`:
+ * true when the setting holds the single entry `*`, alone or among numbers. With `all`, `includes` is true for any full international number,
+ * so the allow-list no longer narrows who may be texted; what still stands is everything else on the way out: an account must exist (a
+ * send is always to a user id), the number must have texted Stash first (trust above), STOP, quiet hours and the daily rule. Who may be
+ * ANSWERED when they text in, and who may sign up, is decided at those two doors (server/inbound.ts admitInbound, the sign-up route), which
+ * also apply the beta gate.
+ * FAIL-SAFE: only the exact entry `*` opens the list; `**`, `all`, `+*` or an empty value do not (unset = nobody, as before), and `includes`
+ * never matches something that is not a whole E.164 number.
+ */
+export class AllowList extends Array<string> {
+  // Private, so it is not an own key: a list without `*` still equals the plain array of its numbers.
+  #all = false;
+  /** True when the setting holds `*`. */
+  get all(): boolean { return this.#all; }
+  /** Only parseAllowList calls this. */
+  openToAll(): void { this.#all = true; }
+  override includes(phone: string, fromIndex?: number): boolean {
+    if (this.#all && typeof phone === 'string' && E164.test(phone)) return true;
+    return super.includes(phone, fromIndex);
+  }
+}
+
+/** A comma list ("07700 900123, +14155550100, *") into an AllowList, each entry normalised with `normalise`. */
+export function parseAllowList(raw: string | undefined, normalise: (s: string) => string): AllowList {
+  const list = new AllowList();
+  for (const part of (raw ?? '').split(',')) {
+    const s = part.trim();
+    if (s === ALLOW_ALL) { list.openToAll(); continue; }
+    const p = normalise(s);
+    if (p.length > 0) list.push(p);
+  }
+  return list;
+}

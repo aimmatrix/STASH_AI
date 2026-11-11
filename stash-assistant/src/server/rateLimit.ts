@@ -68,3 +68,9 @@ export const WAITLIST_PER_PHONE = { limit: 5, windowMs: HOUR };
 export const INBOUND_PER_SENDER = { limit: 30, windowMs: MINUTE };
 /** Wrong admin secrets from one address before it is turned away for a while. */
 export const ADMIN_FAILURES_PER_IP = { limit: 10, windowMs: MINUTE };
+/** The public sign-up's largest body (task 8.2): the form is six short fields. */
+export const SIGNUP_BODY_LIMIT = 4 * 1024;
+/** The one line a number Stash does not let in may get when it texts (sign-up or waitlist address): once a day per number... */
+export const DOOR_LINE_PER_PHONE = { limit: 1, windowMs: 24 * HOUR };
+/** ...and at most this many such lines a day in all, so a flood of strangers cannot run up the provider bill. */
+export const DOOR_LINES_PER_DAY = { limit: 500, windowMs: 24 * HOUR };

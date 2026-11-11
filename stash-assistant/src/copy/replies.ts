@@ -438,3 +438,25 @@ export function noneInCategory(i: { amount: Pence; category: string }): string {
 export function goalHasMoney(i: { name: string }): string {
   return `You've put money in ${i.name} since, so I've left the goal. Undo that top-up first.`;
 }
+
+// ---- people Stash does not know yet (task 8.2). Sent at most once a day to a number that texted in; never to anyone else. ----
+
+/** A number with no account texted Stash: where to sign up. */
+export function signUpFirst(url: string): string {
+  return `Hi, I'm Stash. Sign up here first and I'll be ready for you: ${url}`;
+}
+
+/** The beta is on and this number is not an early-access member: where the waitlist is. */
+export function waitlistFirst(url: string): string {
+  return `Hi, I'm Stash. I'm only open to early-access members for now, so join the waitlist here: ${url}`;
+}
+
+/**
+ * The note on the public sign-up page's answer while the beta is on. The SAME words for everyone, founder or not, so the page never says
+ * whether a typed number or email is on the waitlist: a founder simply finds that Stash answers when they text from their own phone.
+ */
+export function betaSignupNote(waitlistUrl: string | null): string {
+  return waitlistUrl
+    ? `Stash is open to early-access members until launch: if that's you, text from the number you joined with. Not on it yet? Join the waitlist: ${waitlistUrl}`
+    : "Stash is open to early-access members until launch: if that's you, text from the number you joined with.";
+}

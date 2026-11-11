@@ -6,10 +6,10 @@ Live server 4400 (PID 79226) and 4401 (PID 79149) up, untouched. Stray 4410 (PID
 
 | Task | State | Commit | Round | Next |
 |---|---|---|---|---|
-| 8.1 WhatsApp window/templates | wip committed with 8.3 (wave-1 commit) | see git log | 0 | review |
-| 8.3 billing | wip committed with 8.1 (wave-1 commit) | see git log | 0 | review |
-| 8.2 public sign-up | todo | | | |
-| 8.4 AI context | todo | | | |
+| 8.1 WhatsApp window/templates | PASS (round 1) | 97c44a6b + 7d315f11 | 1 | done |
+| 8.3 billing | PASS (round 1) | 97c44a6b + 7d315f11 | 1 | done |
+| 8.2 public sign-up | building (wave 2) | | 0 | |
+| 8.4 AI context | building (wave 2) | | 0 | |
 | 8.5 reminder | todo | | | |
 | 8.6 sentences | todo | | | |
 | 8.7 small fixes | todo | | | |
@@ -23,3 +23,4 @@ Wave-1 file split: `.env.example` and `src/types.ts` belong to 8.1; 8.3 lists it
 Wave 1 wip gates: typecheck 0; vitest 0, 77 files, 4,111 passed, 1 skipped; e2e 0 (out/ unchanged). package files unchanged.
 Rework 1 (8.1 held over-alert; 8.3 late founder end): gates typecheck 0; vitest 0, 77 files, 4,122 passed, 1 skipped; e2e 0.
 8.1 and 8.3 share one wip commit (8.1's scheduler uses 8.3's founder clock; neither typechecks alone).
+Wave 2 wip gates: typecheck 0; vitest 0, 79 files, 4,174 passed, 1 skipped; e2e 0 (out/ unchanged). package.json: one scripts line (eval:replies).

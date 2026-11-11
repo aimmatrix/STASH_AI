@@ -9,6 +9,8 @@
 //     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
 //     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
 //     GET  /link/:token, /link/:token/back, the TrueLayer redirect path, GET /pay/:token   (server/linkRoutes.ts; the token is the key)
+//     POST /api/signup                       the public sign-up (task 8.2): rate limited per IP and per phone, SIGNUP_BODY_LIMIT,
+//     OPTIONS /api/signup                    SIGNUP_ALLOWED_ORIGINS (CORS); the same answer for everyone, never a user id
 //
 //   WEBHOOK (always on; the provider's signature is checked first, a bad or missing one changes nothing)
 //     POST /webhooks/twilio                  X-Twilio-Signature, HMAC-SHA1 over the public URL + sorted params
@@ -35,19 +37,26 @@ import { ZodError, z } from 'zod';
 import { isQuietHours, toIsoDay } from '../clock';
 import { errorName } from '../log';
 import { PERSONA_LIST } from '../fixtures/personas';
-import { normalisePhone } from '../store/store';
+import { normaliseEmail, normalisePhone } from '../store/store';
 import { TEXT_FIRST_LINE } from '../copy/linking';
+import { betaSignupNote } from '../copy/replies';
+import { displayName } from '../copy/format';
+import { BANK_IN_CHAT } from '../brain/onboard';
+import { betaOpen } from '../billing/founders';
+import { COUNTRIES } from '../bank/countries';
 import {
-  imessageAllowList, imessageStartHref, loopConfig, parseLoopWebhook, verifyLoopWebhook,
+  imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../transport/loopmessage';
 import { recordFailureByProviderId } from '../transport/outbox';
-import { allowList, twilioConfig, verifySignature } from '../transport/twilio';
+import { sendWhatsApp, twilioConfig, verifySignature } from '../transport/twilio';
 import { SCENARIOS } from '../types';
 import type { Channel, Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
 import { ADMIN_LOGIN_PATH, adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import {
-  INBOUND_PER_SENDER, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP, WAITLIST_PER_PHONE, createRateLimiter,
+  DOOR_LINES_PER_DAY, DOOR_LINE_PER_PHONE, INBOUND_PER_SENDER, SIGNUP_BODY_LIMIT, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP,
+  WAITLIST_PER_PHONE, createRateLimiter,
 } from './rateLimit';
+import { admitInbound, appAllowList, doorLine, listedByHand, openDoorLetsIn, waitlistPageUrl, type InboundDoor } from './inbound';
 import { trustProxyFn } from './proxy';
 import { createReplayGuard } from './replayGuard';
 import { BILLING_EVENT_TYPES, type StripeEvent } from '../billing/stripeEvents';
@@ -110,6 +119,11 @@ export interface BuildServerOptions {
   onSubscriptionPaid?: (payToken: string, userId?: string) => Promise<void>;
   /** Wall-clock milliseconds for rate limits and the replay memory (tests pass a fake they move by hand). Default Date.now. */
   now?: () => number;
+  /**
+   * fetch for the one-line answers to numbers Stash does not let in (task 8.2), which have no account and so no sender of their own.
+   * Default the global fetch; tests pass a fake (nothing in tests reaches the network).
+   */
+  providerFetch?: typeof fetch;
 }
 
 /** Files under /assets that belong to the simulator / panel: served only to an admin, and only with SIMULATOR=1. */
@@ -120,6 +134,17 @@ const WEBHOOK_PATH = '/webhooks/twilio';
 const LOOP_WEBHOOK_PATH = '/webhooks/loopmessage';
 /** What a new person sends to start, unless the WhatsApp sandbox needs its join code. */
 const START_TEXT = 'Hi Stash';
+
+/** The "open a chat with Stash" link for one app, or null when that app is not set up. */
+function startLink(env: Record<string, string | undefined>, app: Channel): { href: string; to: string; text: string } | null {
+  if (app === 'whatsapp') {
+    const wa = twilioConfig(env);
+    const join = env.TWILIO_WHATSAPP_JOIN_TEXT?.trim() || START_TEXT;
+    return wa ? { href: `https://wa.me/${wa.from.replace(/\D/g, '')}?text=${encodeURIComponent(join)}`, to: wa.from, text: join } : null;
+  }
+  const loop = loopConfig(env);
+  return loop?.handle ? { href: imessageStartHref(loop.handle, START_TEXT), to: loop.handle, text: START_TEXT } : null;
+}
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -154,6 +179,43 @@ const waitlistBody = z.object({
   channel: z.enum(['whatsapp', 'imessage']).optional().catch(undefined),
 });
 const resetBody = z.object({ userId: id('a user').optional() });
+// The public sign-up form (task 8.2). Unknown keys (a userId, a personaId) are dropped: only these reach onboarding.
+const signupBody = z.object({
+  name: text('your name', 80),
+  phone: text('your phone number', 40),
+  email: text('your email', 254),
+  app: z.enum(['whatsapp', 'imessage'], { error: 'Choose iMessage or WhatsApp.' }),
+  country: z.enum(['GB', 'NG'], { error: 'Choose the country you bank in.' }),
+  consent: z.literal(true, { error: 'Tick the box so Stash can message you.' }),
+});
+
+/**
+ * The number as E.164 from the form: a national number ("07700 900123", "0803 123 4567") takes the chosen country's code; a number
+ * already written with + or 00 is kept. Anything else is returned as typed and fails the E.164 check (FAIL-SAFE: never guessed).
+ */
+export function signupPhone(raw: string, country: 'GB' | 'NG'): string {
+  const s = raw.trim().replace(/^whatsapp:/i, '').replace(/[\s().-]/g, '');
+  if (s.startsWith('+')) return s;
+  if (s.startsWith('00')) return `+${s.slice(2)}`;
+  if (/^0\d+$/.test(s)) return `+${COUNTRIES[country].dial}${s.slice(1)}`;
+  return s;
+}
+
+/** SIGNUP_ALLOWED_ORIGINS: a comma list of site origins (https://stashai.co.uk). `*` and anything that is not an http(s) origin is skipped. */
+export function signupOrigins(env: Record<string, string | undefined>): Set<string> {
+  const out = new Set<string>();
+  const add = (raw: string | undefined) => {
+    const v = raw?.trim();
+    if (!v || v === '*') return;
+    try {
+      const u = new URL(v);
+      if (u.protocol === 'https:' || u.protocol === 'http:') out.add(u.origin);
+    } catch { /* not an origin: skipped */ }
+  };
+  for (const part of (env.SIGNUP_ALLOWED_ORIGINS ?? '').split(',')) add(part);
+  add(env.PUBLIC_BASE_URL); // this server's own pages
+  return out;
+}
 const clockBody = z.object({
   set: z.string({ error: 'That time is not valid.' }).optional(),
   advanceMinutes: z.number({ error: 'Minutes must be a number.' }).optional(),
@@ -211,6 +273,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now });
   const waitlistByPhone = createRateLimiter({ ...WAITLIST_PER_PHONE, now });
   const inboundBySender = createRateLimiter({ ...INBOUND_PER_SENDER, now });
+  const doorLineByPhone = createRateLimiter({ ...DOOR_LINE_PER_PHONE, now });
+  const doorLinesAll = createRateLimiter({ ...DOOR_LINES_PER_DAY, now });
+  const providerFetch = o.providerFetch ?? fetch;
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
   // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=<hops> makes the rate limits use the address the
   // last trusted proxy saw (server/proxy.ts). Never the left-most X-Forwarded-For: the caller writes that one. Off by default.
@@ -353,6 +418,91 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     return { status: s.status === 'expired' ? 'expired' : 'pending' };
   });
 
+  // ---- public sign-up (task 8.2) ---------------------------------------------------------------------------------------------
+  // FAIL-SAFE throughout: when unsure, create nothing and send nothing. And THE ANSWER IS THE SAME FOR EVERYONE who gets past the checks
+  // that read only the request (origin, the rate limits, the form): the text-first line, the link that opens a chat with Stash, and in the
+  // beta one fixed note. Never a user id, a token, whether the number has an account, or whether the number or email is on the waitlist
+  // (a page that said "you're in" for a typed number would tell anyone who is a founder). A founder simply finds that Stash answers when
+  // they text from their own phone; anyone else who texts gets one line a day pointing to the waitlist (only their own phone sees it).
+  // The account is made after the answer has gone, so how long the answer takes says nothing either (an existing, trusted number may be
+  // sent "You're already set up", which is a network call).
+  const origins = signupOrigins(env);
+  /** CORS for the marketing site. No Origin header (not a browser page) passes; a page on any other site is refused. */
+  const signupOrigin = (req: FastifyRequest, reply: FastifyReply): boolean => {
+    const origin = req.headers.origin;
+    if (origin === undefined) return true;
+    if (typeof origin !== 'string' || !origins.has(origin)) return false;
+    reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');
+    return true;
+  };
+  const signupsInFlight = new Set<Promise<unknown>>();
+  app.addHook('onClose', async () => { await Promise.allSettled([...signupsInFlight]); });
+  app.options('/api/signup', async (req, reply) => {
+    if (!signupOrigin(req, reply)) return reply.code(403).send({ error: 'Sign up from the Stash website.' });
+    return reply.code(204)
+      .header('Access-Control-Allow-Methods', 'POST')
+      .header('Access-Control-Allow-Headers', 'content-type')
+      .header('Access-Control-Max-Age', '600')
+      .send();
+  });
+  app.post('/api/signup', {
+    bodyLimit: SIGNUP_BODY_LIMIT,
+    onRequest: async (req, reply) => {
+      if (!signupOrigin(req, reply)) return reply.code(403).send({ error: 'Sign up from the Stash website.' });
+      if (!signupByIp.take(req.ip).ok) throw tooManyTries();
+    },
+  }, async (req) => {
+    const b = parse(signupBody, req.body);
+    // The checks onboardUser makes, made here first: the account is made after the answer, so it must not fail for a reason we could have said.
+    const name = displayName(b.name);
+    if (name.length === 0) throw new HttpError(400, 'Add the name you would like me to use.');
+    if (name.length > 40) throw new HttpError(400, 'Use a shorter name, up to 40 letters.');
+    const phone = signupPhone(b.phone, b.country);
+    if (!/^\+\d{8,15}$/.test(phone)) throw new HttpError(400, 'Enter your mobile number, like 07700 900123.');
+    const email = normaliseEmail(b.email);
+    if (!email) throw new HttpError(400, 'Check your email address, like sam@example.com.');
+    if (!signupByPhone.take(phone).ok) throw tooManyTries();
+
+    const at = clock.now();
+    const list = appAllowList(env, b.app);
+    // Who may be made an account: a number written in the app's list by hand (as today), or anyone through `*` (from launch; in the beta
+    // only a founder, matched by this phone or this email). Nobody else: nothing is made. A known number is never changed beyond what
+    // onboardUser's signUpAgain allows (a trusted number keeps everything; it may get one "already set up" line on its own phone).
+    const letIn = listedByHand(list, phone) || (list.all && openDoorLetsIn(env, at, { phone, email }));
+    if (letIn) {
+      const job = Promise.resolve()
+        .then(() => handlers.onboard({ name: b.name.trim(), phone, email, personaId: BANK_IN_CHAT, consent: true, channel: b.app }))
+        .catch((err) => { log(`public sign-up failed (${errorName(err)})`); });
+      signupsInFlight.add(job);
+      void job.finally(() => signupsInFlight.delete(job));
+    } else {
+      log('public sign-up: not let in (no account made)');
+    }
+    const beta = betaOpen(at, env);
+    return {
+      ok: true,
+      textFirst: TEXT_FIRST_LINE,
+      chat: startLink(env, b.app),
+      ...(beta ? { beta: betaSignupNote(waitlistPageUrl(env)) } : {}),
+    };
+  });
+
+  /**
+   * The one line a number that is not let in may get (InboundDoor 'signup_line' / 'waitlist_line'): at most DOOR_LINE_PER_PHONE (one a day
+   * per number) and DOOR_LINES_PER_DAY in all, sent straight to the provider because there is no account (none is made). Nothing is
+   * recorded about the number. FAIL-SAFE: no address configured, a STOP text, a limit reached, or the app not set up: nothing goes.
+   */
+  const sendDoorLine = async (door: InboundDoor, app: 'whatsapp' | 'imessage', phone: string, text: string): Promise<void> => {
+    const line = doorLine(env, door, text);
+    if (!line) return;
+    if (!doorLinesAll.peek('all') || !doorLineByPhone.take(phone).ok) return;
+    doorLinesAll.take('all');
+    const result = app === 'whatsapp'
+      ? await (async () => { const cfg = twilioConfig(env); return cfg ? sendWhatsApp(cfg, phone, line, providerFetch) : null; })()
+      : await (async () => { const cfg = loopConfig(env); return cfg ? sendIMessage(cfg, phone, line, providerFetch) : null; })();
+    log(`${door.replace('_', ' ')} on ${app}: ${result?.ok ? 'sent' : `not sent${result?.code ? ` (${result.code})` : ''}`}`);
+  };
+
   // Stripe signs the exact bytes it sends, so this route reads the body raw.
   await app.register(async (sub) => {
     sub.removeContentTypeParser('application/json');
@@ -405,17 +555,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       sub.addHook('onRequest', admin.guard);
 
     // The "Text Stash to start" buttons on the sign-up page: one per app that is set up.
-    sub.get('/api/start-links', async () => {
-      const wa = twilioConfig(env);
-      const loop = loopConfig(env);
-      const join = env.TWILIO_WHATSAPP_JOIN_TEXT?.trim() || START_TEXT;
-      return {
-        whatsapp: wa
-          ? { href: `https://wa.me/${wa.from.replace(/\D/g, '')}?text=${encodeURIComponent(join)}`, to: wa.from, text: join }
-          : null,
-        imessage: loop?.handle ? { href: imessageStartHref(loop.handle, START_TEXT), to: loop.handle, text: START_TEXT } : null,
-      };
-    });
+    sub.get('/api/start-links', async () => ({ whatsapp: startLink(env, 'whatsapp'), imessage: startLink(env, 'imessage') }));
 
     sub.get('/api/personas', async () => ({
       personas: PERSONA_LIST.map((p) => ({ id: p.id, name: p.name, age: p.age, blurb: p.blurb })),
@@ -542,7 +682,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
 
     const from = typeof params.From === 'string' ? normalisePhone(params.From) : '';
     const body = typeof params.Body === 'string' ? params.Body : '';
-    if (!from || !allowList(env).includes(from)) return xml(reply); // not on the allow-list: ignored
+    // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
+    const door = from ? admitInbound({ env, store, now: clock.now(), app: 'whatsapp', phone: from }) : 'ignore';
+    if (door === 'ignore') return xml(reply);
     if (body.trim() === '') return xml(reply); // media-only message: nothing to read
     // A message Twilio sent before (its retry, or a captured request replayed): 200 and nothing else. Twilio always
     // sends a MessageSid, and it is inside the signed data, so a replay cannot shed it.
@@ -554,7 +696,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     // Replies go out through the REST API (so they land in the outbox), not TwiML.
     // Wait for the brain, but never past the cap: Twilio times out at 15 seconds.
     const work = Promise.resolve()
-      .then(() => handlers.inbound({ phone: from, text: body, channel: 'whatsapp' }))
+      .then(() => door === 'brain' ? handlers.inbound({ phone: from, text: body, channel: 'whatsapp' }) : sendDoorLine(door, 'whatsapp', from, body))
       .catch((err) => { log(`webhook inbound failed (${errorName(err)})`); });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
@@ -582,12 +724,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       return { ok: true };
     }
     if (ev.type === 'ignore') return { ok: true };
-    if (!imessageAllowList(env).includes(ev.phone)) return { ok: true }; // not on the allow-list: ignored
+    // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
+    const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone });
+    if (door === 'ignore') return { ok: true };
     if (ev.messageId && !replay.firstTime('loopmessage', `msg:${ev.messageId}`)) return { ok: true }; // same text, new webhook id
     if (!inboundBySender.take(ev.phone).ok) { log('inbound rate limit: dropped an imessage text'); return { ok: true }; }
 
     const work = Promise.resolve()
-      .then(() => handlers.inbound({ phone: ev.phone, text: ev.text, channel: 'imessage' }))
+      .then(() => door === 'brain' ? handlers.inbound({ phone: ev.phone, text: ev.text, channel: 'imessage' }) : sendDoorLine(door, 'imessage', ev.phone, ev.text))
       .catch((err) => { log(`imessage inbound failed (${errorName(err)})`); });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });

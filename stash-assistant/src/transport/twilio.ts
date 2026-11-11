@@ -13,6 +13,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
 import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
 import { contentVariables } from './templates';
+import { parseAllowList, type AllowList } from './trust';
 
 export interface TwilioConfig {
   accountSid: string;
@@ -32,12 +33,9 @@ export function twilioConfig(env: Env): TwilioConfig | null {
   return { accountSid, authToken, from: normalisePhone(from) };
 }
 
-/** ALLOWED_WHATSAPP_NUMBERS: comma list -> E.164 numbers. Only these can ever be texted. */
-export function allowList(env: Env): string[] {
-  return (env.ALLOWED_WHATSAPP_NUMBERS ?? '')
-    .split(',')
-    .map((s) => normalisePhone(s.trim()))
-    .filter((s) => s.length > 0);
+/** ALLOWED_WHATSAPP_NUMBERS: comma list -> E.164 numbers. Only these can ever be texted; `*` opens it to everyone signed up (transport/trust.ts AllowList). */
+export function allowList(env: Env): AllowList {
+  return parseAllowList(env.ALLOWED_WHATSAPP_NUMBERS, normalisePhone);
 }
 
 /**
