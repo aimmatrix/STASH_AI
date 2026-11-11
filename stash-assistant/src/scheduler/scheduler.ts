@@ -12,7 +12,8 @@
 //          subscription reminder; on Sunday, the weekly review (which mentions a Monday plan)
 //   20:30  end-of-day rebalance (not on Sunday)
 // Caps: quiet hours 21:30 to 08:00 (no slot falls inside them), at most one proactive message a day
-// besides over alerts and the opted-in reminder, at most one queued question a day riding on a message
+// besides over alerts and the opted-in reminder when it is important (task 8.5: otherwise the reminder IS that day's one message),
+// at most one queued question a day riding on a message
 // that was going out anyway. The cap lives in ONE place, scheduler/proactive.ts: every proactive part
 // that is due is handed to composeProactive, which makes the day's single message out of them, and
 // sendProactive (below) is the only place a proactive message is sent. A promised event text that
@@ -47,7 +48,7 @@ import { track } from '../analytics';
 import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
-import { CAP_EXEMPT, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, proactiveAllowed, templateLead, type Part } from './proactive';
+import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
 import * as tpl from '../transport/templates';
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed } from '../billing/subscription';
@@ -324,7 +325,7 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   const route: SendRoute = c.deps.send.route?.(c.userId) ?? { via: 'free' };
   if (route.via === 'template') return sendTemplate(c, parts, route);
   const { state } = c;
-  const exempt = CAP_EXEMPT.has(composed.lead.kind);
+  const exempt = capExempt(composed.lead);
   const allowed = proactiveAllowed({
     lastProactiveDay: state.flags.lastProactiveDay, day: c.day, now: c.at, tz: timeZoneFor(state.profile), exempt,
   });
@@ -373,7 +374,7 @@ async function claimDayAndSend(c: Ctx, exempt: boolean, go: () => Promise<Outbou
 async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { via: 'template' }>): Promise<boolean> {
   const { state, deps } = c;
   const lead = templateLead(parts);
-  const exempt = lead !== null && CAP_EXEMPT.has(lead.kind);
+  const exempt = lead !== null && capExempt(lead);
   const allowed = proactiveAllowed({
     lastProactiveDay: state.flags.lastProactiveDay, day: c.day, now: c.at, tz: timeZoneFor(state.profile), exempt,
   });
@@ -385,8 +386,9 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
   if (!allowed) { for (const p of parts) p.unsent?.(); return false; }
   if (!lead || !lead.template) return keep('outside the 24-hour window and none has a template');
   if (route.usedToday) return keep("outside the 24-hour window and today's template has already gone");
-  // The opt-in reminder never takes the day's one template from a promised message still due today (the review, the trial, a plan).
-  if (exempt && promisedLater(state, c.at, refresh(state, c.at))) return keep("a promised message is due later today and gets the day's template");
+  // The opt-in reminder never takes the day's one template from a promised message still due today (the review, the trial, a plan),
+  // important or not (an important one does not get a second template either: MAX_TEMPLATES_A_DAY).
+  if (lead.kind === 'reminder' && promisedLater(state, c.at, refresh(state, c.at))) return keep("a promised message is due later today and gets the day's template");
   const kind = MESSAGE_KIND[lead.kind];
   const template = lead.template;
   const text = tpl.renderTemplate(template);
@@ -866,7 +868,45 @@ async function heldOver(c: Ctx): Promise<void> {
   if (info) await tellHeldOver(c, info, snap);
 }
 
-/** 08:30: the opt-in daily reminder, with bills due today or tomorrow and any held over-alert. */
+/**
+ * The facts reminderImportance reads (proactive.ts), from the engine's snapshot and the stored state. Nothing is worked out here that the
+ * engine does not already say: which bills are counted, today's figures, which payers are not counted, the trial's end, the owed plans.
+ */
+function reminderFacts(c: Ctx, snap: Snapshot, billsSoon: ReminderFacts['billsSoon']): ReminderFacts {
+  const { state } = c;
+  const { profile } = state;
+  const yesterday = addDays(c.day, -1);
+  // Pay not counted: money IN that landed yesterday or today on an income stream the engine has not counted (and not ruled out).
+  const byId = new Map(snap.analysis.txns.map((t) => [t.id, t]));
+  const payNotCounted = snap.analysis.incomes
+    .filter((s) => !s.counted && s.status !== 'excluded')
+    .flatMap((s) => s.txnIds.map((id) => byId.get(id))
+      .filter((t): t is Txn => t !== undefined && t.amount > 0 && t.date >= yesterday && t.date <= c.day)
+      .map((t) => ({ label: s.label, amount: t.amount })));
+  // The free period ends today or tomorrow: only while it is still running (trialPhase 'trial' or 'last_day': unpaid, with a price).
+  let freeEnds: ReminderFacts['freeEnds'] = null;
+  const phase = trialPhase(profile, c.at);
+  const fc = founderClock(profile);
+  const end = typeof fc === 'string' ? fc : profile.trialEndsAt;
+  if (end && (phase === 'trial' || phase === 'last_day')) {
+    const endDay = toLocalIsoDay(new Date(end), timeZoneFor(profile));
+    const founder = typeof fc === 'string';
+    if (endDay === c.day) freeEnds = { when: 'today', founder };
+    else if (endDay === addDays(c.day, 1)) freeEnds = { when: 'tomorrow', founder };
+  }
+  const eventsToday = eventsOwed(memoriesOf(state), c.day, { afterEve: false, tomorrow: false })
+    .filter((e) => e.day === c.day).map((e) => ({ label: e.label }));
+  return { today: c.day, billsSoon, day: snap.day, weekAmount: snap.plan.available, payNotCounted, freeEnds, eventsToday };
+}
+
+/**
+ * 08:30: the opt-in daily reminder, with bills due today or tomorrow and any held over-alert.
+ * Task 8.5 (owner decision 9, assumption E): it skips the day's cap ONLY when it carries something important (reminderImportance in
+ * proactive.ts), and then its first sentence says why. Otherwise it is that day's one message: it uses up the day, and when the day is
+ * already used, or a promised message is still due later today (the review, the trial, a plan: that one keeps the day), it does not go.
+ * Then what it would have carried goes as it would for someone without reminders: an owed plan or subscription line under the daily
+ * rule, and a held over-alert on its own (over alerts are not counted by the cap).
+ */
 async function dailyReminder(c: Ctx): Promise<void> {
   const { state } = c;
   const flags = state.flags;
@@ -881,16 +921,25 @@ async function dailyReminder(c: Ctx): Promise<void> {
   const billsSoon = snap.analysis.obligations
     .filter((o) => o.counted)
     .flatMap((o) => occurrencesBetween(o, c.day, addDays(c.day, 1)).map((due) => ({ label: o.label, amount: o.amount, due })));
+  const why = reminderImportance(reminderFacts(c, snap, billsSoon));
+
+  if (!why && (flags.lastProactiveDay === c.day || promisedLater(state, c.at, snap))) {
+    flags.reminderSentDay = c.day; // decided for today: not tried again (no log line: this is the everyday case, not a fault)
+    await sendOwed(c, ['event', 'sub', 'relink']);
+    if (held) await tellHeldOver(c, held, snap);
+    return;
+  }
+
   const base = copy.dailyReminder({
-    name: state.profile.name, day: snap.day, billsSoon, today: c.day,
+    name: state.profile.name, day: snap.day, billsSoon, today: c.day, why,
     ...(held && yesterday ? { heldOver: { spent: held.spent, allowance: held.allowance } } : {}),
   });
-  // The opt-in reminder is not counted by the daily cap, and it carries a promised event text still owed today. Outside the WhatsApp
-  // window, with an alert held, its template is the alert's own (the alert matters more than the morning figure); otherwise the morning one.
+  // It carries a promised event text still owed today. Outside the WhatsApp window, with an alert held, its template is the alert's own
+  // (the alert matters more than the morning figure); otherwise the morning one, saying why first when it is important.
   let told = false;
   const reminder: Part = {
-    kind: 'reminder', lead: base,
-    template: held ? heldOverTemplate(c, held, snap) : tpl.dailyMorningTemplate(state.profile.name, snap.day),
+    kind: 'reminder', lead: base, important: why !== null,
+    template: held ? heldOverTemplate(c, held, snap) : tpl.dailyMorningTemplate(state.profile.name, snap.day, why ? { reason: why, today: c.day } : null),
     afterSend: (m) => { told = !tpl.deliveryNotSent(m) && (m.delivery?.template !== undefined || textCarries); },
   };
   await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub', 'relink'])]);

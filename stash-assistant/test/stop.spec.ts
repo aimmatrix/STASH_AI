@@ -401,7 +401,11 @@ describe('4. START', () => {
     const stopped = await run(true);
     expect(stopped.during).toBe(1); // only the opt-out line
     // After START the same day's own messages go as for anyone (Monday's end-of-day line), and nothing else: no review, no reminder backlog.
-    expect(stopped.after).toEqual(control.after);
+    // Task 8.5: the control person's Monday 08:30 reminder (nothing important in it) was their one message that day, so no 20:30 line
+    // follows for them; the stopped person had no Monday reminder, so theirs goes. That one line is all: nothing from the stopped week.
+    expect(control.after).toEqual([]);
+    expect(stopped.after).toHaveLength(1);
+    expect(stopped.after[0]).toMatch(/^Today: /);
   });
 
   it('works in lower case, "unstop" and "resume", and is nothing special from someone who has not stopped', async () => {

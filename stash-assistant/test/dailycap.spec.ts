@@ -49,7 +49,10 @@ interface W {
   tickAt(at: Date): Promise<OutboundMessage[]>;
   /** Proactive messages sent (not replies, welcome or questions). */
   sent(): OutboundMessage[];
-  /** The ones that count against the day's cap: everything but over alerts and the opt-in reminder. */
+  /**
+   * The ones that count against the day's cap: everything but over alerts and the opt-in reminder. (Task 8.5: a reminder with nothing
+   * important in it does count; the rows below avoid that case, and test/reminderImportance.spec.ts and the block at the end cover it.)
+   */
   capped(day?: string): OutboundMessage[];
 }
 
@@ -188,7 +191,8 @@ const ROWS: Row[] = [
   {
     name: 'the 20:30 rebalance alone (daily texts on)',
     day: '2026-11-10', kind: 'eod_rebalance', at: '20:30',
-    setup: async (w) => { await w.say('daily on'); },
+    // Switched on after Tuesday's 08:30: a morning reminder with nothing important in it would itself be the day's one message (task 8.5).
+    setup: async (w) => { await w.goTo(when(w, '2026-11-10', '09:00')); await w.say('daily on'); },
     says: [/new daily amount/],
   },
 ];

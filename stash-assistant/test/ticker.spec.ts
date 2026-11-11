@@ -13,7 +13,9 @@ import { handleInbound } from '../src/brain/router';
 import { advanceTo, tickAll } from '../src/scheduler/scheduler';
 import { createTicker } from '../src/scheduler/ticker';
 import { missedSlotAction, planTick, recordSlotKeys, slotKey, SLOT_GRACE_MINUTES } from '../src/scheduler/slots';
-import type { Deps, OutboundKind, OutboundMessage, SendFn, Store } from '../src/types';
+import { afterNewTxns } from '../src/brain/events';
+import { refresh } from '../src/brain/context';
+import type { Deps, OutboundKind, OutboundMessage, SendFn, Store, Txn } from '../src/types';
 
 const LONDON = 'Europe/London';
 const LAGOS = 'Africa/Lagos';
@@ -658,7 +660,14 @@ describe('time zones and clock changes', () => {
     { name: 'London, clocks go forward (Sun 29 Mar 2026)', start: '2026-03-27T20:00:00Z', end: '2026-03-31T10:00:00Z', sunday: '2026-03-29', review: '2026-03-29T17:00:00.000Z', sat: '2026-03-28', satReminder: '2026-03-28T08:30:00.000Z' },
   ]) {
     it(`${c.name}: the same messages as the simulator, each exactly once, none in the repeated or missing hour, none lost`, async () => {
-      const extras = async (w: World, id: string) => { await w.say(id, "I'm going out on Monday"); };
+      // Task 8.5: a reminder with nothing important in it does not go on a Sunday (the review keeps the day). Most of the week is spent on
+      // Friday, so the week is nearly used up and the weekend reminders are important: the clock-change Sunday's 08:30 slot is still seen.
+      const extras = async (w: World, id: string) => {
+        await w.say(id, "I'm going out on Monday");
+        const plan = refresh(w.store.require(id), w.now()).plan;
+        const spend: Txn = { id: 'dst-most', date: toLocalIsoDay(w.now(), LONDON), amount: -Math.round(plan.available * 0.95), description: 'AMAZON.CO.UK*2H7', type: 'card', category: 'Shopping' };
+        await afterNewTxns(w.deps, id, [spend], { source: 'bank' });
+      };
       const real = await realRun(c.start, c.end, UK_PHONE, extras);
       const virt = await virtualRun(c.start, c.end, UK_PHONE, extras);
       expect(real.map(line)).toEqual(virt.map(line));

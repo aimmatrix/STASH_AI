@@ -72,9 +72,14 @@ describe.each(PERSONA_LIST.map((p) => [p.id, p] as const))('scripted week: %s', 
     }
   });
 
-  it('anti-spam: no daily reminder before they ask for one, then one at 08:30 each morning', () => {
+  it('anti-spam: no daily reminder before they ask for one, then one at 08:30 each morning (Sunday only with something important)', () => {
     const reminders = run.messages.filter((m) => m.kind === 'daily_reminder');
-    expect(reminders.map(dayOf)).toEqual(['2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14', '2026-11-15']);
+    // Task 8.5: Sunday's review keeps the day, so a reminder goes beside it only when it carries something important, said first (for
+    // Sam and Priya a bill today or tomorrow; Alex and Jay have nothing important that Sunday, so theirs does not go).
+    expect(reminders.map(dayOf).filter((d) => d !== '2026-11-15')).toEqual(['2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14']);
+    const sunday = reminders.filter((m) => dayOf(m) === '2026-11-15');
+    expect(sunday).toHaveLength(id === 'sam' || id === 'priya' ? 1 : 0);
+    for (const m of sunday) expect(m.text.split('\n')[0]).toMatch(/ goes out (today|tomorrow)\.$/);
     expect(reminders.every((m) => time(m) === '08:30')).toBe(true);
     const dailyOn = run.thread.find((t) => t.from === 'user' && t.text === 'daily on')!;
     expect(reminders[0].at > dailyOn.at).toBe(true);

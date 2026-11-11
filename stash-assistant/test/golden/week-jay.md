@@ -108,37 +108,22 @@ _Ask a question_
 
 _Under-budget week, then Sunday 18:00_
 
-**13:00 Stash · income_landed**
-> Your Uber pay landed: £347, more than usual (about £258). I've left your week at *£222* so the extra stays with you.
-
 ## Thu 12 Nov 2026
 
 **08:30 Stash · daily_reminder**
 > Morning Jay ☀️ *£34 to spend today.* £139 left this week.
-
-**20:30 Stash · eod_rebalance**
-> Today: £14. Your new daily amount is *£41* for the next 3 days.
 
 ## Fri 13 Nov 2026
 
 **08:30 Stash · daily_reminder**
 > Morning Jay ☀️ *£41 to spend today.* £125 left this week.
 
-**20:30 Stash · eod_rebalance**
-> Today: £16. Your new daily amount is *£54* for the next 2 days.
-
 ## Sat 14 Nov 2026
 
 **08:30 Stash · daily_reminder**
 > Morning Jay ☀️ *£54 to spend today.* £109 left this week.
 
-**20:30 Stash · eod_rebalance**
-> Today: £22. Your new daily amount is *£87* for tomorrow.
-
 ## Sun 15 Nov 2026
-
-**08:30 Stash · daily_reminder**
-> Morning Jay ☀️ *£87 to spend today.* It's the last day of your week.
 
 **18:00 Stash · weekly_review**
 > Your week: *£135 of £222* 🎉 £87 left.

@@ -109,24 +109,16 @@ _Ask a question_
 
 _Under-budget week, then Sunday 18:00_
 
-**20:30 Stash · eod_rebalance**
-> Today: £11. Your new daily amount is *£32* for the next 4 days.
-
 ## Thu 12 Nov 2026
 
 **08:30 Stash · daily_reminder**
 > Morning Alex ☀️ *£32 to spend today.* £128 left this week.
 
-**20:30 Stash · eod_rebalance**
-> Today: £13. Your new daily amount is *£38* for the next 3 days.
->
-> Heads up: Energy £110 goes out on Sat 14 Nov. It's already set aside, nothing to do.
-
 ## Fri 13 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Alex ☀️ *£38 to spend today.* £116 left this week.
-> Energy £110 goes out tomorrow.
+> Morning Alex ☀️ Energy £110 goes out tomorrow.
+> *£38 to spend today.* £116 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £15. Your new daily amount is *£50* for the next 2 days.
@@ -134,16 +126,13 @@ _Under-budget week, then Sunday 18:00_
 ## Sat 14 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Alex ☀️ *£50 to spend today.* £100 left this week.
-> Energy £110 goes out today.
+> Morning Alex ☀️ Energy £110 goes out today.
+> *£50 to spend today.* £100 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £20. Your new daily amount is *£80* for tomorrow.
 
 ## Sun 15 Nov 2026
-
-**08:30 Stash · daily_reminder**
-> Morning Alex ☀️ *£80 to spend today.* It's the last day of your week.
 
 **18:00 Stash · weekly_review**
 > Your week: *£178 of £258* 🎉 £80 left.

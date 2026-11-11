@@ -220,6 +220,18 @@ describe('"today" for the user', () => {
   });
 });
 
+/**
+ * Task 8.5: a morning reminder with nothing important in it is the day's one message (no 20:30 after it, none on a day a promised message
+ * keeps). These tests are about WHEN the slots fire, so most of the week is spent at the start: the week is then nearly used up, every
+ * reminder of that week is important (it skips the cap, as every reminder did before), and each slot shows on every day as before.
+ */
+async function spendMostOfTheWeek(w: { store: { require(id: string): import('../src/types').UserState }; deps: Deps }, id: string, at: Date): Promise<void> {
+  const state = w.store.require(id);
+  const plan = refresh(state, at).plan;
+  const day = toLocalIsoDay(at, timeZoneFor(state.profile));
+  await afterNewTxns(w.deps, id, [{ id: `most_${day}`, date: day, amount: -Math.round(plan.available * 0.95), description: 'AMAZON.CO.UK*2H7', type: 'card', category: 'Shopping' }], { source: 'bank' });
+}
+
 describe('scheduled times follow the user\'s zone', () => {
   const utc = (m: OutboundMessage) => m.at;
 
@@ -231,6 +243,7 @@ describe('scheduled times follow the user\'s zone', () => {
     for (const id of w.ids) await w.say(id, 'daily on');
     await w.say(lagos, "I'm going out on Thursday");
     await w.say(london, "I'm going out on Thursday");
+    for (const id of w.ids) await spendMostOfTheWeek(w, id, w.clock.now()); // task 8.5: see spendMostOfTheWeek
     await advanceTo(w.deps, z('2026-11-16T12:00:00Z'), NO_FEED);
 
     const times = (id: string, kind: OutboundKind) => w.of(id, kind).map(utc);
@@ -310,6 +323,10 @@ describe('clock-change weekends for London users', () => {
       const sat = c.days[1];
       await w.say(id, "I'm going out on Sunday"); // the evening text is Saturday 18:00
       await w.say(id, "I'm going out on Tuesday"); // the evening text is Monday 18:00
+      // Task 8.5 (see spendMostOfTheWeek): both weeks nearly used up, so every reminder is important and each slot shows as before.
+      await spendMostOfTheWeek(w, id, w.clock.now());
+      await advanceTo(w.deps, londonAt(mon, '08:10'), NO_FEED);
+      await spendMostOfTheWeek(w, id, w.clock.now());
       await advanceTo(w.deps, z(c.end), NO_FEED);
 
       const out = w.store.require(id).outbox;

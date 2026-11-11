@@ -99,7 +99,9 @@ describe('moving the clock', () => {
     const times = state.outbox.map((m) => m.at);
     expect([...times].sort()).toEqual(times);
     expect(ofKind('daily_reminder').map((m) => m.at.slice(11, 16))).toEqual(['08:30', '08:30', '08:30']);
-    expect(ofKind('eod_rebalance').map((m) => m.at.slice(11, 16))).toEqual(['20:30', '20:30', '20:30', '20:30']);
+    // Task 8.5: a morning reminder with nothing important in it is the day's one message, so the 20:30 rebalance goes on Mon (no reminder
+    // yet) and Wed (J SMITH's pay landed and is not counted: the reminder is important and does not use the day), not on Tue or Thu.
+    expect(ofKind('eod_rebalance').map((m) => m.at.slice(0, 16))).toEqual([at(MON, '20:30'), at('2026-11-11', '20:30')].map((d) => d.toISOString().slice(0, 16)));
   });
 });
 
@@ -248,6 +250,7 @@ describe('08:00 held over-alert and 08:30 daily reminder', () => {
     expect(state.flags.heldOverAlert).toBeFalsy();
   });
 
+  // Wed 11 Nov: J SMITH's £200 lands and is not counted, so the reminder is important (task 8.5) and does not use the day.
   it('the daily reminder is opt-in, once a day, and does not use up the daily cap', async () => {
     const w = await world();
     await advanceTo(w.deps, at('2026-11-10', '09:00'), NO_FEED);
@@ -307,6 +310,8 @@ describe('18:00 bill heads-up', () => {
 
   it('rides on the 20:30 message when one is coming that evening', async () => {
     const w = await world({ persona: 'alex' });
+    // Daily texts switched on after Thursday's 08:30: no morning reminder used Thursday's one message (task 8.5), so the 20:30 one is coming.
+    await advanceTo(w.deps, at('2026-11-12', '09:00'), NO_FEED);
     await w.say('daily on');
     await advanceTo(w.deps, at('2026-11-12', '18:30'), NO_FEED);
     expect(w.ofKind('bill_heads_up')).toHaveLength(0);
@@ -339,6 +344,7 @@ describe('18:00 bill heads-up', () => {
 
   it('a heads-up that was waiting for the 20:30 message is still sent if that message turns out not to be due', async () => {
     const w = await world({ persona: 'alex' });
+    await advanceTo(w.deps, at('2026-11-12', '09:00'), NO_FEED); // after Thursday's 08:30 (see above)
     await w.say('daily on');
     await advanceTo(w.deps, at('2026-11-12', '18:30'), NO_FEED); // deferred: a 20:30 message was expected
     expect(w.ofKind('bill_heads_up')).toHaveLength(0);
@@ -457,13 +463,15 @@ describe('20:30 end-of-day rebalance', () => {
     expect(over.state.flags.lastProactiveDay).toBe('2026-11-10');
   });
 
-  it('comes every evening for daily reminder users, but never twice in a day', async () => {
+  it('comes in the evening for daily reminder users when the morning did not use up the day, but never twice in a day', async () => {
     const w = await world();
     await w.say('daily on');
     await advanceTo(w.deps, at('2026-11-11', '21:00'), NO_FEED);
-    expect(w.ofKind('eod_rebalance').map((m) => m.at.slice(0, 10))).toEqual(['2026-11-09', '2026-11-10', '2026-11-11']);
+    // Task 8.5: Mon has no reminder yet; Tue's has nothing important (it is the day's one message); Wed's is important (J SMITH's pay
+    // landed and is not counted), so it does not use the day.
+    expect(w.ofKind('eod_rebalance').map((m) => m.at.slice(0, 10))).toEqual(['2026-11-09', '2026-11-11']);
     await fireDue(w.deps, w.userId, at('2026-11-11', '20:30'));
-    expect(w.ofKind('eod_rebalance')).toHaveLength(3);
+    expect(w.ofKind('eod_rebalance')).toHaveLength(2);
   });
 
   it('is skipped when the day\'s one proactive message has been used (income_landed, a heads-up ...)', async () => {
@@ -487,8 +495,8 @@ describe('20:30 end-of-day rebalance', () => {
 
   it('says it plainly when they are past the week (daily texts on)', async () => {
     const w = await world();
-    await w.say('daily on');
     await advanceTo(w.deps, at('2026-11-10', '12:00'), NO_FEED);
+    await w.say('daily on'); // after Tuesday's 08:30: no morning reminder used the day (task 8.5)
     await afterNewTxns(w.deps, w.userId, [spend('huge', '2026-11-10', 30000)], { source: 'bank' });
     await advanceTo(w.deps, at('2026-11-10', '21:00'), NO_FEED);
     expect(w.ofKind('eod_rebalance').at(-1)!.text).toMatch(/You're \*£\d+\* past this week's amount\. Next week starts fresh on Monday\./);
@@ -535,7 +543,10 @@ describe('queued questions ride on messages that were going out anyway', () => {
     const w = await morning({ amount_changed: 'queued', p2p_in: 'queued' });
     // Task 4.1: a bare "2" only answers a question asked in the last OPEN_QUESTION_MS, so it is answered ten minutes after the
     // 08:30 reminder (not twelve hours later, when it would just be noted). Everything the test checks is unchanged.
+    // Task 8.5: the week nearly used up makes Tuesday's reminder important, so it does not use the day and the 20:30 message still goes.
+    await afterNewTxns(w.deps, w.userId, [spend('most-of-it', MON, 21000)], { source: 'bank' });
     await advanceTo(w.deps, at('2026-11-10', '08:40'), NO_FEED); // reminder (question), sent at 08:30
+    expect(w.ofKind('daily_reminder')[0].text).toMatch(/^Morning Sam ☀️ Heads up, this week's money is nearly used up\./);
     expect(w.ofKind('daily_reminder')[0].text).toContain('Quick one: You get about £200 from J SMITH');
     // Answering frees the slot, but the day's one question has been used: the evening message carries none, tomorrow's carries the next.
     await w.say('2');

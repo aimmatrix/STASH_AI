@@ -8,6 +8,7 @@ import {
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
 import { todayLine } from './replies';
+import type { ReminderReason } from '../scheduler/proactive';
 
 export * from './replies';
 
@@ -100,19 +101,46 @@ export function answerAck(i: { before: Pence; after: Pence; note?: string }): st
 // Daily rhythm
 // ---------------------------------------------------------------------------
 
+/**
+ * Why an important morning reminder is being sent (task 8.5): ONE short sentence, the reminder's first after "Morning Sam ☀️".
+ * Figures from the engine, labels as the bank gives them. `template`: the words for the WhatsApp template's variable, which never
+ * carries a plan's label (a label can come from a model): that one says "a plan" instead. Null for 'week_over': today's own line
+ * already starts with it ("You're £12 past this week's amount." / "£0 to spend today.").
+ */
+export function reminderWhy(r: ReminderReason, today: IsoDay, o: { template?: boolean } = {}): string | null {
+  switch (r.kind) {
+    case 'bill': return `${r.label} ${billAmount(r.amount)} goes out ${dueWhen(r.due, today)}.`;
+    case 'week_over': return null;
+    case 'week_nearly_gone': return "Heads up, this week's money is nearly used up.";
+    case 'pay_not_counted': return `${money(r.amount)} came in from ${cleanIncomeLabel(r.label)}, and I haven't counted it yet.`;
+    case 'free_ending': return r.founder ? `Your free founder months end ${r.when}.` : `Your free week ends ${r.when}.`;
+    case 'event_today': return o.template ? "You've got a plan on today." : `${r.label} is today.`;
+  }
+}
+
 export function dailyReminder(i: {
   name: string; day: DayState; billsSoon: { label: string; amount: Pence; due: IsoDay }[]; today: IsoDay;
   heldOver?: { spent: Pence; allowance: Pence };
+  /** Set when the reminder is important (scheduler/proactive.ts reminderImportance): its first sentence says why. */
+  why?: ReminderReason | null;
 }): string {
-  const lines: string[] = [`Morning ${displayName(i.name) || 'there'} ☀️ ${todayLine(i.day)}`];
+  const hello = `Morning ${displayName(i.name) || 'there'} ☀️`;
+  const why = i.why ? reminderWhy(i.why, i.today) : null;
+  const lines: string[] = why ? [`${hello} ${why}`, todayLine(i.day)] : [`${hello} ${todayLine(i.day)}`];
   if (i.heldOver && i.heldOver.spent > i.heldOver.allowance) {
     lines.push(
       `Yesterday you spent ${money(i.heldOver.spent)}, ${money(i.heldOver.spent - i.heldOver.allowance)} over your ${money(i.heldOver.allowance)}. `
       + "No stress, today's amount already takes it into account.",
     );
   }
-  const soon = [...i.billsSoon].sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : b.amount - a.amount)).slice(0, 2);
-  for (const b of soon) {
+  let soon = [...i.billsSoon].sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : b.amount - a.amount));
+  // The bill the first sentence names is not said twice.
+  const named = i.why?.kind === 'bill' ? i.why : null;
+  if (named) {
+    const at = soon.findIndex((b) => b.label === named.label && b.amount === named.amount && b.due === named.due);
+    if (at >= 0) soon = [...soon.slice(0, at), ...soon.slice(at + 1)];
+  }
+  for (const b of soon.slice(0, named ? 1 : 2)) {
     lines.push(`${b.label} ${billAmount(b.amount)} goes out ${dueWhen(b.due, i.today)}.`);
   }
   return lines.join('\n');

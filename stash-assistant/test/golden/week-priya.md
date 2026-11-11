@@ -64,8 +64,8 @@ _Morning_
 ## Wed 11 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Priya ☀️ *£22 to spend today.* £110 left this week.
-> Spotify £5.99 goes out tomorrow.
+> Morning Priya ☀️ Spotify £5.99 goes out tomorrow.
+> *£22 to spend today.* £110 left this week.
 
 _Set a goal_
 
@@ -102,8 +102,8 @@ _Under-budget week, then Sunday 18:00_
 ## Thu 12 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Priya ☀️ *£19 to spend today.* £79 left this week.
-> Spotify £5.99 goes out today.
+> Morning Priya ☀️ Spotify £5.99 goes out today.
+> *£19 to spend today.* £79 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £7.60. Your new daily amount is *£23* for the next 3 days.
@@ -113,22 +113,16 @@ _Under-budget week, then Sunday 18:00_
 **08:30 Stash · daily_reminder**
 > Morning Priya ☀️ *£23 to spend today.* £71 left this week.
 
-**20:30 Stash · eod_rebalance**
-> Today: £9.20. Your new daily amount is *£30* for the next 2 days.
-
 ## Sat 14 Nov 2026
 
 **08:30 Stash · daily_reminder**
 > Morning Priya ☀️ *£30 to spend today.* £62 left this week.
 
-**20:30 Stash · eod_rebalance**
-> Today: £12. Your new daily amount is *£49* for tomorrow.
-
 ## Sun 15 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Priya ☀️ *£49 to spend today.* It's the last day of your week.
-> Duolingo £2.99 goes out tomorrow.
+> Morning Priya ☀️ Duolingo £2.99 goes out tomorrow.
+> *£49 to spend today.* It's the last day of your week.
 
 **18:00 Stash · weekly_review**
 > Your week: *£113 of £162* 🎉 £49 left.

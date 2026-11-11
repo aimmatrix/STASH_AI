@@ -21,6 +21,8 @@ import type { DayState, IsoDay, OutboundKind, OutboundMessage, Pence, SendOption
 import { billAmount, day as dayText, displayName, dueWhen, money } from '../copy/format';
 import { ceilToPound, floorToPound, threshold } from '../money';
 import { normalisePhone } from '../store/store';
+import { reminderWhy } from '../copy/messages';
+import type { ReminderReason } from '../scheduler/proactive';
 
 // ---------------------------------------------------------------------------
 // The window
@@ -95,6 +97,10 @@ export const TEMPLATES = T({
   stash_daily_morning: {
     body: "Morning {{1}} ☀️ You've got {{2}} to spend today, and {{3}} left this week.",
     vars: ['their name as stored', 'left to spend today', 'left this week'],
+  },
+  stash_daily_morning_why: {
+    body: "Morning {{1}} ☀️ {{2}} You've got {{3}} to spend today, and {{4}} left this week.",
+    vars: ['their name as stored', 'why this morning matters, one sentence (copy reminderWhy, template words)', 'left to spend today', 'left this week'],
   },
   stash_over_today: {
     body: "Heads up: today's {{1}} is {{2}} over your {{3}} for today. You've got {{4}} left for the week. No stress.",
@@ -259,8 +265,8 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   question: only('a queued question waits for their next text; never a template'),
   answer_ack: only('a reply to their answer'),
   daily_reminder: {
-    outside: 'template', templates: ['stash_daily_morning', 'stash_over_week', 'stash_over_today', 'stash_over_yesterday', 'stash_over_on_day'],
-    fill: 'dailyMorningTemplate (DayState); with an over-alert held, the alert\'s own template (heldOverTemplate) instead',
+    outside: 'template', templates: ['stash_daily_morning', 'stash_daily_morning_why', 'stash_over_week', 'stash_over_today', 'stash_over_yesterday', 'stash_over_on_day'],
+    fill: 'dailyMorningTemplate (DayState, and the reason when it is important: reminderImportance); with an over-alert held, the alert\'s own template (heldOverTemplate) instead',
   },
   over_alert: {
     outside: 'template', templates: ['stash_over_today', 'stash_over_week', 'stash_over_yesterday', 'stash_over_on_day'],
@@ -360,10 +366,19 @@ export function weeklyRecapTemplate(r: WeekReview, late = false): TemplateCall |
   return call(late ? 'stash_weekly_recap_late' : 'stash_weekly_recap', [money(spentShown), money(r.budget), money(r.next.budget), money(perDay)]);
 }
 
-/** 08:30: today's amount and the week (the over-week form when the week is already over). */
-export function dailyMorningTemplate(name: string, d: DayState): TemplateCall | null {
+/**
+ * 08:30: today's amount and the week (the over-week form when the week is already over). With an important reason (task 8.5) the
+ * template says why first (stash_daily_morning_why), in the template words of copy reminderWhy (engine figures and bank labels, never a
+ * plan's label). 'week_over' needs no extra sentence: the over-week form, or "You've got £0 to spend today", already says it.
+ */
+export function dailyMorningTemplate(name: string, d: DayState, why?: { reason: ReminderReason; today: IsoDay } | null): TemplateCall | null {
   if (d.overWeek || d.remainingWeek < 0) return overWeekTemplate(d);
-  return call('stash_daily_morning', [displayName(name) || 'there', money(Math.max(0, d.allowanceToday - d.spentToday)), money(Math.max(0, d.remainingWeek))]);
+  const who = displayName(name) || 'there';
+  const today = money(Math.max(0, d.allowanceToday - d.spentToday));
+  const week = money(Math.max(0, d.remainingWeek));
+  const sentence = why ? reminderWhy(why.reason, why.today, { template: true }) : null;
+  if (sentence) return call('stash_daily_morning_why', [who, label(sentence), today, week]);
+  return call('stash_daily_morning', [who, today, week]);
 }
 
 function overWeekTemplate(d: DayState): TemplateCall | null {

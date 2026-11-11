@@ -9,7 +9,9 @@
 //     the reactive texts in brain/events.ts hold back when a promised message is still to come.
 //   - Never inside the user's quiet hours (21:30 to 08:00 local).
 //   - Not counted: over-budget alerts (the one exception, they never come through here) and the
-//     opt-in daily reminder (CAP_EXEMPT; the person asked for a text every morning).
+//     opt-in daily reminder WHEN it carries something important (CAP_EXEMPT + Part.important, decided by
+//     reminderImportance below; task 8.5). A reminder with nothing important in it is that day's one
+//     message: it uses up the day, and when the day is already used it does not go.
 //   - Short: the message keeps the length limit of the kind that leads it (copy/format.ts). The
 //     lowest-priority riding parts that do not fit are dropped. A PROMISED part (trial, event,
 //     subscription reminder) is never dropped for room: the leading text is shortened to make room
@@ -22,9 +24,9 @@
 //
 // Every figure in a message is already in the part's text, made by the engine and the copy files.
 // This file only decides which parts go together and which go at all.
-import type { IsoDay, OutboundKind, TemplateCall } from '../types';
+import type { DayState, IsoDay, OutboundKind, Pence, TemplateCall } from '../types';
 import { checkMessage, limitFor } from '../copy/format';
-import { isQuietHours } from '../clock';
+import { addDays, isQuietHours } from '../clock';
 
 /**
  * What can be due. The order is the priority: the first part due leads the message, the rest ride on it,
@@ -61,8 +63,84 @@ export const MESSAGE_KIND: Record<PartKind, OutboundKind> = {
   billing: 'billing',
 };
 
-/** Parts that do not use up the day: the opt-in daily reminder (over alerts never come through here). OWNER QUESTION: keep exempt? */
+/**
+ * Parts that MAY skip the day's cap: the opt-in daily reminder (over alerts never come through here). Only when it is important
+ * (Part.important, set from reminderImportance): see capExempt. Owner decision 9 / assumption E (task 8.5).
+ */
 export const CAP_EXEMPT: ReadonlySet<PartKind> = new Set<PartKind>(['reminder']);
+
+/**
+ * Does this part skip the day's cap? Only a CAP_EXEMPT kind that is marked important. FAIL-SAFE: a part not marked (unsure) counts,
+ * so the day keeps its one message. Quiet hours hold every part either way (proactiveAllowed).
+ */
+export const capExempt = (p: Pick<Part, 'kind' | 'important'>): boolean => CAP_EXEMPT.has(p.kind) && p.important === true;
+
+// ---------------------------------------------------------------------------
+// The morning reminder: is there something important in it? (task 8.5, owner decision 9: "remind people when it is important, and say why")
+// ---------------------------------------------------------------------------
+
+/**
+ * The week is "about to be over" when what is left of it is at most this share of the week's amount (the engine's plan.available),
+ * and more than nothing (nothing or less is "already over"). A share, so it reads the same in pounds and naira.
+ */
+export const WEEK_NEARLY_GONE_SHARE = 0.1;
+
+/** Why a morning reminder matters today. The reminder's first sentence says it (copy/messages.ts reminderWhy). */
+export type ReminderReason =
+  | { kind: 'bill'; label: string; amount: Pence; due: IsoDay }
+  | { kind: 'week_over' }
+  | { kind: 'week_nearly_gone' }
+  | { kind: 'pay_not_counted'; label: string; amount: Pence }
+  | { kind: 'free_ending'; when: 'today' | 'tomorrow'; founder: boolean }
+  | { kind: 'event_today'; label: string };
+
+/** What reminderImportance looks at, all from the engine and the stored state (the scheduler gathers it; nothing here reads a store). */
+export interface ReminderFacts {
+  today: IsoDay;
+  /** Counted bills going out today or tomorrow (engine obligations). */
+  billsSoon: readonly { label: string; amount: Pence; due: IsoDay }[];
+  /** Today's figures (engine dayState). */
+  day: DayState;
+  /** The week's amount the day's figures are counted against (engine plan.available). */
+  weekAmount: Pence;
+  /** Money in that landed yesterday or today from a payer Stash has not counted (an income stream not counted and not ruled out). */
+  payNotCounted: readonly { label: string; amount: Pence }[];
+  /** Their free period ends today or tomorrow (unpaid, with a price to pay), else null. */
+  freeEnds: { when: 'today' | 'tomorrow'; founder: boolean } | null;
+  /** Plans they told Stash about that are today and whose promised text has not gone yet (brain/memory.ts eventsOwed). */
+  eventsToday: readonly { label: string }[];
+}
+
+/**
+ * THE rule for "is today's morning reminder important?" (task 8.5). Returns the reason, or null for not important.
+ * Important, checked in this order (the first that applies is the one the reminder says, in its first sentence):
+ *   1. a counted bill goes out today or tomorrow                            ('bill', the soonest, then the biggest);
+ *   2. the week is already over: nothing or less is left of it              ('week_over');
+ *   3. the week is about to be over: at most WEEK_NEARLY_GONE_SHARE is left ('week_nearly_gone');
+ *   4. pay landed (yesterday or today) and is not counted yet               ('pay_not_counted');
+ *   5. the free period ends today or tomorrow                               ('free_ending');
+ *   6. a plan they told Stash about is today and its promised text is owed  ('event_today').
+ * Anything else: not important, so the reminder is the day's one message.
+ * FAIL-SAFE (the safe direction is "not important": one message a day): a fact that is missing, zero or odd is not a reason. A week
+ * whose amount is nothing (bills come to more than the money in) is never "over" or "nearly over" here: there is nothing new to say.
+ */
+export function reminderImportance(f: ReminderFacts): ReminderReason | null {
+  const tomorrow = addDays(f.today, 1);
+  const bills = f.billsSoon
+    .filter((b) => b.amount > 0 && (b.due === f.today || b.due === tomorrow))
+    .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : b.amount - a.amount));
+  if (bills.length > 0) return { kind: 'bill', label: bills[0].label, amount: bills[0].amount, due: bills[0].due };
+  if (Number.isFinite(f.weekAmount) && f.weekAmount > 0 && Number.isFinite(f.day.remainingWeek)) {
+    if (f.day.overWeek || f.day.remainingWeek <= 0) return { kind: 'week_over' };
+    if (f.day.remainingWeek <= WEEK_NEARLY_GONE_SHARE * f.weekAmount) return { kind: 'week_nearly_gone' };
+  }
+  const pay = f.payNotCounted.filter((p) => p.amount > 0 && p.label.trim().length > 0).sort((a, b) => b.amount - a.amount);
+  if (pay.length > 0) return { kind: 'pay_not_counted', label: pay[0].label, amount: pay[0].amount };
+  if (f.freeEnds) return { kind: 'free_ending', when: f.freeEnds.when, founder: f.freeEnds.founder };
+  const event = f.eventsToday.find((e) => e.label.trim().length > 0);
+  if (event) return { kind: 'event_today', label: event.label };
+  return null;
+}
 
 /** Promised parts: Stash told the person it would send them (or they are a sale that must not slip). Never dropped for room. */
 export const PROMISED: ReadonlySet<PartKind> = new Set<PartKind>(['review', 'trial', 'event', 'sub_reminder']);
@@ -102,6 +180,11 @@ export interface Part {
   templateDone?: () => void;
   /** The full text after its template already went (and was counted as sent): it is not counted a second time. */
   followsTemplate?: true;
+  /**
+   * The reminder carries something important (reminderImportance): only then does a CAP_EXEMPT part skip the day's cap (capExempt).
+   * Absent = not important (FAIL-SAFE).
+   */
+  important?: boolean;
   /** Called with the message once it has been handed to the sender, if this part was in it (to check it really went). */
   afterSend?: (m: import('../types').OutboundMessage) => void;
 }

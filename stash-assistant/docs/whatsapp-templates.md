@@ -54,7 +54,7 @@ waits until the person next texts.
 | `welcome` | none | Only inside the 24-hour window (held until the person's first text, which opens it) |
 | `question` | none | Only inside the 24-hour window. A queued question waits for the next time they text; it is never sent as a template |
 | `answer_ack` | none | Only inside the 24-hour window (a reply to their answer) |
-| `daily_reminder` | `stash_daily_morning`, `stash_over_week`, `stash_over_today`, `stash_over_yesterday`, `stash_over_on_day` | Template (they asked for it with "daily on"); with an over-alert held, the alert's own template instead (the alert is cleared only when it really went); it never takes the day's template from a promised message due later that day |
+| `daily_reminder` | `stash_daily_morning`, `stash_daily_morning_why`, `stash_over_week`, `stash_over_today`, `stash_over_yesterday`, `stash_over_on_day` | Template (they asked for it with "daily on"); when it is important (task 8.5, `reminderImportance`) the one that says why first (`stash_daily_morning_why`); with an over-alert held, the alert's own template instead (the alert is cleared only when it really went); it never takes the day's template from a promised message due later that day, and it is never a second template that day, important or not |
 | `over_alert` | `stash_over_today`, `stash_over_week`, `stash_over_yesterday`, `stash_over_on_day` | Template (after a bank feed, `brain/events.ts`, or the 08:00 held alert). Not when a promised message is due later that day: then it is held. One that cannot go is not marked told: it stays held, with its own figures, and is tried each morning for two days (`HELD_OVER_DAYS`); after a day it names the day (`stash_over_on_day`) |
 | `eod_rebalance` | `stash_evening_new_daily`, `stash_evening_week_left`, `stash_evening_week_over` | Template |
 | `weekly_review` | `stash_weekly_recap`, `stash_weekly_recap_late` | Template with the headline and next week; the full review (category, bills, goals, leftover offer) waits and goes inside the window after their reply |
@@ -105,6 +105,15 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 - **Variables:** 1 their name as stored, e.g. `Sam`; 2 left to spend today, e.g. `£33`; 3 left this week, e.g. `£168`
 - **Env:** `WA_TEMPLATE_DAILY_MORNING_EN_GB`, `WA_TEMPLATE_DAILY_MORNING_EN`
 - **Sent by:** `dailyReminder` (08:30), `dailyMorningTemplate(name, day)`. When the week is already over the template is `stash_over_week` instead. Outside the window it does not go when a promised message (the review, a free-week note, a plan) is due later that day: that one gets the day's template.
+
+#### stash_daily_morning_why
+- **Category:** UTILITY. The same morning figure on a day when something important is in it (task 8.5): the second variable says why, first.
+- **Body:** `Morning {{1}} ☀️ {{2}} You've got {{3}} to spend today, and {{4}} left this week.`
+- **Variables:** 1 their name as stored, e.g. `Sam`; 2 why this morning matters, one sentence from a fixed set of wordings (`reminderWhy` in `src/copy/messages.ts`, template words), e.g. `Rent £850 goes out tomorrow.`, `Heads up, this week's money is nearly used up.`, `£200 came in from J SMITH, and I haven't counted it yet.`, `Your free week ends tomorrow.` or `You've got a plan on today.` (a plan's own label never goes in, as it can come from a model); 3 left to spend today, e.g. `£33`; 4 left this week, e.g. `£168`
+- **Env:** `WA_TEMPLATE_DAILY_MORNING_WHY_EN_GB`, `WA_TEMPLATE_DAILY_MORNING_WHY_EN`
+- **Sent by:** `dailyReminder` (08:30), `dailyMorningTemplate(name, day, why)` when `reminderImportance` gives a reason other than the week
+  being over (then it is `stash_over_week`, whose first sentence already says it). **[check]** a variable that is a whole sentence may be
+  refused by Meta; if it is, the fallback is one template per reason (owner question 5).
 
 #### stash_over_today
 - **Category:** UTILITY. An alert about the person's own spending that they asked Stash to watch.
@@ -351,3 +360,6 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 3. The weekly recap template carries the headline and next week only; the full review goes after the person replies (at the next allowed
    time inside the window, within two days). Is that right, and is "Reply to this message for the full recap." the right line?
 4. `TEMPLATE_LANGUAGES` = an `en_GB` set and an `en` set (Nigerian numbers, `EN_PREFIXES`). One set for everyone instead?
+5. Task 8.5: an important morning reminder outside the window goes as `stash_daily_morning_why`, whose second variable is the why sentence.
+   Until that template has an approved SID an important reminder outside the window is not sent (no_template). Submit it as it is, or one
+   template per reason instead?
