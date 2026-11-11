@@ -6,7 +6,7 @@
 import type { CategoriseItem, LlmClient } from '../types';
 import { DEFAULT_TIMEOUT_MS } from './gemini';
 import {
-  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification,
+  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
 } from './prompt';
 
 /** Same model the app's AI fallback uses. */
@@ -80,11 +80,11 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
 
   return {
     async classify(text, ctx) {
-      const out = await call(buildClassifySystemPrompt(ctx), text, true);
+      const out = await call(buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      const out = await call(buildReplySystemPrompt(ctx), text, false);
+      const out = await call(buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
       return out === null ? null : out.trim();
     },
     async categorise(items: CategoriseItem[]) {

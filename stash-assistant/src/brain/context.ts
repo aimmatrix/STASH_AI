@@ -11,6 +11,8 @@ import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
 import { activeMemories, type MemoryItem } from './memory';
 import { splitMeaning } from './guard';
+import { firstNameOf, PERSON_STAND_IN, type AiChatContext, type PromptTopic } from './prompt';
+import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
   const tz = timeZoneFor(state.profile);
@@ -185,8 +187,38 @@ function recentTurns(state: UserState): ChatContext['recent'] {
   return turns.slice(-8).map(({ from, text }) => ({ from, text }));
 }
 
-/** What the LLM is allowed to know. extraNumbers are figures the router worked out itself (e.g. what a purchase would leave). */
-export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers: string[] = []): ChatContext {
+/**
+ * PERSON_NAMES_RULE (task 8.4): the bank names of the people this person pays or is paid by, each with the words a model sees
+ * instead ('J SMITH' -> 'someone'), and their own full name -> their first name. A name is a person's when the payment is to or from
+ * a person (isPersonToPerson), or its wording is shaped like a person's name and it is not a provider-proven card payment.
+ * Family words ('MUM') are not names and stay. SAFE DIRECTION: a shop that only looks like a name is replaced too (a reply is a
+ * little less specific); a real name is never sent.
+ */
+export function namesToRedact(state: UserState): [string, string][] {
+  const out = new Map<string, string>();
+  const add = (name: string | undefined) => {
+    const n = name?.trim().replace(/\s+/g, ' ');
+    if (!n || n.length < 2 || isFamilyKey(n)) return;
+    out.set(n.toUpperCase(), PERSON_STAND_IN);
+  };
+  for (const t of state.txns) {
+    const provenCard = t.type === 'card' && t.cardProven !== false;
+    if (!isPersonToPerson(t) && !(looksLikePerson(t) && !provenCard)) continue;
+    const key = normaliseKey(t);
+    for (const n of [key, merchantName(t), t.counterparty, key ? titleCaseKey(key) : undefined]) add(n);
+  }
+  const full = state.profile.name?.trim().replace(/\s+/g, ' ') ?? '';
+  const first = firstNameOf(full);
+  if (full && full !== first) out.set(full.toUpperCase(), first);
+  return [...out.entries()];
+}
+
+/**
+ * What the LLM is allowed to know. extraNumbers are figures the router worked out itself (e.g. what a purchase would leave).
+ * `topic` says why the model is asked (prompt.ts PROMPT_FIELDS, THREAD_TURNS); unset is an open question. The ChatContext itself is
+ * complete and unchanged whatever the topic (the number guard reads it); only the prompt built from it is cut down.
+ */
+export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers: string[] = [], topic?: PromptTopic): AiChatContext {
   const pendingQuestion = state.questions.find((q) => q.status === 'asked');
   return {
     profile: state.profile,
@@ -199,6 +231,7 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
     recent: recentTurns(state),
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today),
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers },
   };
 }
 

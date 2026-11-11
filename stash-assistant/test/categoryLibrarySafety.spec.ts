@@ -380,8 +380,11 @@ describe('item 4: nothing private reaches the shared library', () => {
       const library = createCategoryLibrary({ file });
       const t = mapMonoTxn(mono('p', 'POSI ADEYEMI'));
       expect(normaliseKey(t)).toBe('I ADEYEMI');
-      const r = await run(library, [t], { country: 'NG', llm: llmReturning([merchantLabel('I ADEYEMI', 'Shopping', 0.9)]) });
-      expect(r.txns[0].category).toBe('Shopping'); // this user's own payment: applied, not kept
+      const llm = llmReturning([merchantLabel('I ADEYEMI', 'Shopping', 0.9)]);
+      const r = await run(library, [t], { country: 'NG', llm });
+      // Task 8.4 (MAY_LABEL_WITH_AI): a person-shaped name on an unproven card is never sent to the AI; it stays a question.
+      expect(llm.calls).toHaveLength(0);
+      expect(r.txns[0].category).toBeUndefined();
       expect(shared(library, 'I ADEYEMI', 'NG')).toBeUndefined();
       expect(library.size()).toBe(0);
       expect(existsSync(file) ? readFileSync(file, 'utf8') : '').not.toContain('ADEYEMI');
@@ -397,14 +400,17 @@ describe('item 4: nothing private reaches the shared library', () => {
       expect(mapTrueLayerTxn(tl({ transaction_category: 'TRANSFER' })).cardProven).toBeUndefined();
     });
 
-    it('a person on a plain Mono debit is not shared even when the model calls it a merchant; the user still gets the label; the file has no names', async () => {
+    it('a person on a plain Mono debit is not shared, and (task 8.4) not even sent to the model: it stays a question; the file has no names', async () => {
       const { file } = tempFile();
       const library = createCategoryLibrary({ file });
       const names = ['ADA OBI', 'JOHN SMITH', 'CHIDI EMEKA EZE'];
       const txns = names.map((n, i) => mapMonoTxn(mono(`p${i}`, n)));
       const keys = txns.map((t) => normaliseKey(t));
-      const first = await run(library, txns, { country: 'NG', llm: llmReturning(keys.map((k) => merchantLabel(k, 'Shopping', 0.9))) });
-      expect(first.txns.map((t) => t.category)).toEqual(['Shopping', 'Shopping', 'Shopping']); // this user's own payments: applied, not kept
+      const firstLlm = llmReturning(keys.map((k) => merchantLabel(k, 'Shopping', 0.9)));
+      const first = await run(library, txns, { country: 'NG', llm: firstLlm });
+      // Task 8.4 (MAY_LABEL_WITH_AI): a person's name on a plain debit never reaches the labelling call; the payments stay questions.
+      expect(firstLlm.calls).toHaveLength(0);
+      expect(first.txns.map((t) => t.category)).toEqual([undefined, undefined, undefined]);
       for (const k of keys) expect(shared(library, k, 'NG'), k).toBeUndefined();
       expect(library.size()).toBe(0);
       // A second Nigerian user with the same payees gets nothing from the library.
@@ -469,9 +475,12 @@ describe('item 4: nothing private reaches the shared library', () => {
 
   it("an AI label that calls a person's name a merchant on a bank transfer is not stored", async () => {
     const library = createCategoryLibrary();
-    const r = await run(library, [txn('1', 'CHIDI EZE', 'faster_payment')], { country: 'NG', llm: llmReturning([merchantLabel('CHIDI EZE', 'Shopping', 0.95)]) });
+    const llm = llmReturning([merchantLabel('CHIDI EZE', 'Shopping', 0.95)]);
+    const r = await run(library, [txn('1', 'CHIDI EZE', 'faster_payment')], { country: 'NG', llm });
     expect(library.size()).toBe(0);
-    expect(r.txns[0].category).toBe('Shopping'); // still the user's own payment: applied, not kept
+    // Task 8.4 (MAY_LABEL_WITH_AI): a transfer to a person is never sent to the AI at all; the payment stays a question.
+    expect(llm.calls).toHaveLength(0);
+    expect(r.txns[0].category).toBeUndefined();
   });
 
   it('an account number in the wording never reaches the library file', async () => {
@@ -696,12 +705,15 @@ describe('item 7: delete and re-sign-up', () => {
     const library = createCategoryLibrary({ file });
     const raw = 'POS PURCHASE SHOPRITE LEKKI 08031234567 CARD 4111111111111111 JOHN DOE';
     const key = normaliseKey({ description: raw });
-    await run(library, [txn('1', raw)], { country: 'NG', llm: llmReturning([merchantLabel(key, 'Food')]) });
-    const text = readFileSync(file, 'utf8');
+    const llm = llmReturning([merchantLabel(key, 'Food')]);
+    await run(library, [txn('1', raw)], { country: 'NG', llm });
+    // Task 8.4 (MAY_LABEL_WITH_AI): wording with a phone and a card number is never sent to the AI, so nothing is learned from it.
+    expect(llm.calls).toHaveLength(0);
+    const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
     expect(text).not.toContain('08031234567');
     expect(text).not.toContain('4111111111111111');
     expect(text).not.toContain('POS PURCHASE');
-    const entry = JSON.parse(text).entries.NG?.[key];
+    const entry = text ? JSON.parse(text).entries.NG?.[key] : undefined;
     if (entry) expect(entry.example).toBe(key);
     // Any example the caller offers is replaced by the key.
     aiSet(library, 'KEPT LTD', 'GB', 'Food');

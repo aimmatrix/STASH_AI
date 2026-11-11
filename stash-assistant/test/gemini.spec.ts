@@ -90,7 +90,9 @@ describe('gemini client: request shape', () => {
     expect(json.today.todaysAmount).toBe('£32');
     expect(json.today.leftThisWeek).toBe('£218');
     expect(json.week.billsThisWeek[0]).toEqual({ what: 'Rent', amount: '£850', due: '2026-11-12' });
-    expect(json.allowedNumbers).toEqual(['£230', '£32', '£60']);
+    // Task 8.4: a figure already written in the week or today block is not listed again; every allowed figure is still in the CONTEXT.
+    expect(json.allowedNumbers).toEqual(['£60']);
+    for (const n of ['£230', '£32', '£60']) expect(JSON.stringify(json), n).toContain(`"${n}"`);
     expect(json.recent).toEqual(ctx.recent);
     // The phone number is never sent.
     expect(system).not.toContain('+447700900123');

@@ -4,7 +4,7 @@
 // is never logged.
 import type { CategoriseItem, LlmClient } from '../types';
 import {
-  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification,
+  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
 } from './prompt';
 
 // The prompt text lives in prompt.ts (shared by every provider); these re-exports keep the old import path working.
@@ -60,11 +60,11 @@ export function createGeminiClient(o: { apiKey: string; model: string; fetchImpl
 
   return {
     async classify(text, ctx) {
-      const out = await call(buildClassifySystemPrompt(ctx), text, true);
+      const out = await call(buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      const out = await call(buildReplySystemPrompt(ctx), text, false);
+      const out = await call(buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
       return out === null ? null : out.trim();
     },
     async categorise(items: CategoriseItem[]) {

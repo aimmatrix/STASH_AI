@@ -5,6 +5,7 @@ import type { CategoriseResult, ChatContext, IntentResult } from '../types';
 import { formatMoney } from '../money';
 import { formatDayMonth } from '../clock';
 import { BANNED_WORDS } from '../copy/format';
+import { maskAccountLike } from '../engine/categoryLibrary';
 import { IntentSchema } from './intents';
 import { z } from 'zod';
 
@@ -18,21 +19,145 @@ export const SYSTEM_PROMPT =
 
 const money = (p: number): string => formatMoney(p);
 
-/** The figures and facts the model may use, as words the model can repeat (never raw pence). */
+// ---------------------------------------------------------------------------
+// What goes to a model, per call (task 8.4)
+// ---------------------------------------------------------------------------
+//
+// Cost: the stable text (the rules above, the classify or categorise instructions) always comes first and the CONTEXT block last;
+// inside CONTEXT what changes least comes first (name, what they told Stash, goals, the week) and what changes every message last
+// (today, the figures, the thread), so a provider's prompt cache can reuse the longest possible prefix. Each call gets only the
+// fields its topic needs (PROMPT_FIELDS below) and the thread is cut to THREAD_TURNS.
+// Privacy: the first name only; in every piece of free text (the thread, the waiting question, bill labels, the user's own message)
+// emails, phones, account numbers, NUBANs, card numbers and sort codes are masked, and the names of people the person pays or is
+// paid by (from their bank) are replaced by 'someone'.
+// The number guard (guard.ts) is NOT changed by any of this: it still reads the full ChatContext, never this smaller text.
+
+/**
+ * Why the model is being asked: 'open' (an open question: the full context), 'afford' (a "can I afford" that the engine says fits),
+ * 'classify' (sort a text the rules were unsure of) and 'log' (the same, for a text with an amount in it: a likely spend log).
+ */
+export type PromptTopic = 'open' | 'afford' | 'classify' | 'log';
+
+/** What buildChatContext adds for the prompt builder only. Never read by the guard. */
+export interface PromptHints {
+  topic?: PromptTopic;
+  /** Bank names of people (and the person's full name), each with what to write instead. Matched as whole words, any case. */
+  redact?: [from: string, to: string][];
+  /** The figures the router worked out for this message ('£60 fits', '£137 left'), as given to buildChatContext. */
+  extra?: string[];
+}
+/** A ChatContext with the prompt hints. A plain ChatContext (no hints) is an 'open' question with nothing to redact by name. */
+export type AiChatContext = ChatContext & { ai?: PromptHints };
+
+/**
+ * THREAD_TURNS: how many of the latest messages go with each topic. 8 is the ceiling (an open question may lean on the conversation);
+ * an afford answer or an intent needs only the last exchange or two; a likely spend log needs only the last one.
+ */
+export const THREAD_TURNS: Readonly<Record<PromptTopic, number>> = { open: 8, afford: 4, classify: 4, log: 2 };
+
+/** The words that stand in for a bank name of a person. */
+export const PERSON_STAND_IN = 'someone';
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Free text made safe to send to a model: emails, phones, account numbers, NUBANs, card numbers and sort codes masked
+ * (maskAccountLike), then each redact name replaced (longest first, whole words, any case). Money figures are kept.
+ */
+export function maskForModel(text: string, redact: readonly (readonly [string, string])[] = []): string {
+  let out = maskAccountLike(text);
+  for (const [from, to] of [...redact].sort((a, b) => b[0].length - a[0].length)) {
+    if (from.trim().length < 2) continue;
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(from.trim()).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'giu'), to);
+  }
+  return out;
+}
+
+/** The user's message as it goes to the model (the same masking as the thread). */
+export function userTextForModel(text: string, ctx: ChatContext): string {
+  return maskForModel(text, (ctx as AiChatContext).ai?.redact);
+}
+
+/** The first word of the name they signed up with ('Sam Taylor' -> 'Sam'). */
+export function firstNameOf(name: string): string {
+  return (name ?? '').trim().split(/\s+/)[0] ?? '';
+}
+
+const figureValue = (f: string): number | null => {
+  const n = Number(f.replace(/[^\d.]/g, ''));
+  return /\d/.test(f) && Number.isFinite(n) ? n : null;
+};
+
+/** '£14 over' -> ['£14', 'over'], "£60 doesn't fit" -> ['£60', "doesn't fit"]: every meaning the engine or the router writes is the figure, a space and the words. */
+function figureAndWords(entry: string): [string, string] {
+  const m = entry.trim().match(/^(\S+)\s+(.+)$/);
+  return m ? [m[1], m[2]] : [entry.trim(), ''];
+}
+
+/**
+ * The figure meanings as one list per meaning ({"left": ["£230", "£197"], "spent": [...]}), with the exact form dropped when the
+ * rounded form of the same figure is there too ('£493.85 earned' beside '£494 earned'): the guard still accepts both, and the model
+ * needs one. `keep` limits it to figures already shown elsewhere in the context plus the router's own (afford).
+ */
+function groupedMeanings(meanings: readonly string[], keep?: (figure: string) => boolean): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const m of meanings) {
+    const [figure, meaning] = figureAndWords(m);
+    if (!meaning || (keep && !keep(figure))) continue;
+    const list = (out[meaning] ??= []);
+    if (!list.includes(figure)) list.push(figure);
+  }
+  for (const [meaning, figures] of Object.entries(out)) {
+    const whole = new Set(figures.map(figureValue).filter((v): v is number => v !== null && Number.isInteger(v)));
+    out[meaning] = figures.filter((f) => { const v = figureValue(f); return v === null || Number.isInteger(v) || !whole.has(Math.round(v)); });
+  }
+  return out;
+}
+
+/** The waiting question's wording and options (never its id: the router answers the question it asked, whatever the model says). */
+function questionForPrompt(ctx: ChatContext, mask: (s: string) => string): Record<string, unknown> | undefined {
+  const q = ctx.pendingQuestion;
+  return q ? { prompt: mask(q.prompt), options: q.options.map((o) => mask(`${o.key} ${o.label}`)) } : undefined;
+}
+
+/**
+ * PROMPT_FIELDS, the reply CONTEXT per topic:
+ *  - 'open': everything the model may use: name, what they told Stash, goals, the week and its bills, the waiting question, today,
+ *    every figure with its meaning, the other allowed figures, the allowed days and the last 8 messages.
+ *  - 'afford': the same minus money in, the waiting question and the history figures (category averages, usual week, income and
+ *    bill amounts): the answer is about this week's room, so it keeps the week, today, goals, the router's own figures (what the
+ *    purchase leaves) and the last 4 messages.
+ * What they told Stash (knownAboutUser) is in both: it is what makes a reply personal.
+ */
 export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
+  const hints = (ctx as AiChatContext).ai ?? {};
+  const topic: PromptTopic = hints.topic === 'afford' ? 'afford' : 'open';
+  const mask = (s: string) => maskForModel(s, hints.redact);
   const d = ctx.day;
   const w = ctx.week;
-  return {
-    name: ctx.profile.name,
+  const head: Record<string, unknown> = {
+    name: firstNameOf(ctx.profile.name),
+    knownAboutUser: ctx.memory ?? [],
+    ...(ctx.goals.length > 0 ? {
+      goals: ctx.goals.map((g) => ({
+        name: mask(g.name),
+        target: money(g.target),
+        saved: money(g.saved),
+        perWeek: money(g.weeklyContribution),
+        by: g.targetDate ? formatDayMonth(g.targetDate) : null,
+        status: g.status,
+      })),
+    } : {}),
     week: {
       from: w.weekStart,
       to: w.weekEnd,
       canSpendThisWeek: money(w.available),
-      moneyInPerWeek: money(w.incomeWeekly),
+      ...(topic === 'open' ? { moneyInPerWeek: money(w.incomeWeekly) } : {}),
       setAsideForBillsPerWeek: money(w.obligationsWeekly),
       setAsideForGoalsPerWeek: money(w.goalsWeekly),
-      billsThisWeek: w.billsThisWeek.map((b) => ({ what: b.label, amount: money(b.amount), due: b.due })),
+      billsThisWeek: w.billsThisWeek.map((b) => ({ what: mask(b.label), amount: money(b.amount), due: b.due })),
     },
+    ...(topic === 'open' && ctx.pendingQuestion ? { pendingQuestion: questionForPrompt(ctx, mask) } : {}),
     today: {
       date: d.date,
       spentToday: money(d.spentToday),
@@ -42,22 +167,52 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
       overToday: d.overToday,
       overWeek: d.overWeek,
     },
-    goals: ctx.goals.map((g) => ({
-      name: g.name,
-      target: money(g.target),
-      saved: money(g.saved),
-      perWeek: money(g.weeklyContribution),
-      by: g.targetDate ? formatDayMonth(g.targetDate) : null,
-      status: g.status,
-    })),
-    pendingQuestion: ctx.pendingQuestion
-      ? { id: ctx.pendingQuestion.id, prompt: ctx.pendingQuestion.prompt, options: ctx.pendingQuestion.options.map((o) => `${o.key} ${o.label}`) }
-      : null,
-    allowedNumbers: ctx.allowedNumbers,
-    figureMeanings: ctx.figureMeanings ?? [],
+  };
+  // A figure already written above (as a whole JSON value, or leading one: "£14 over this week's amount") is not listed again.
+  const shown = JSON.stringify(head);
+  const inHead = (f: string) => shown.includes(`"${f}"`) || shown.includes(`"${f} `);
+  // The router's own figures for this message (afford: the price, what it leaves, a day's share) are always kept.
+  const extra = new Set((hints.extra ?? []).map((e) => figureAndWords(e)[0]));
+  const meanings = groupedMeanings(ctx.figureMeanings ?? [], topic === 'afford' ? (f) => inHead(f) || extra.has(f) : undefined);
+  const listed = new Set(Object.values(meanings).flat());
+  const otherNumbers = topic === 'open'
+    ? ctx.allowedNumbers.filter((n) => !inHead(n) && !listed.has(n) && !roundedTwinListed(n, listed))
+    : [];
+  return {
+    ...head,
+    ...(Object.keys(meanings).length > 0 ? { figureMeanings: meanings } : {}),
+    ...(topic === 'open' ? { allowedNumbers: otherNumbers } : {}),
     allowedDates: ctx.allowedDates ?? [],
-    recent: ctx.recent.slice(-8),
+    recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })),
+  };
+}
+
+/** '£493.85' when '£494' is already listed: the model has the figure in the form it should say. */
+function roundedTwinListed(n: string, listed: ReadonlySet<string>): boolean {
+  const v = figureValue(n);
+  if (v === null || Number.isInteger(v)) return false;
+  const rounded = Math.round(v);
+  for (const f of listed) if (figureValue(f) === rounded && f.replace(/[\d.,]/g, '') === n.replace(/[\d.,]/g, '')) return true;
+  return false;
+}
+
+/**
+ * The classify CONTEXT: what is needed to tell which intent a text is, and nothing about money. Today's date (to turn "by March"
+ * into a date), the waiting question (a reply to it is an answer), goal names (money into a goal), what they told Stash and the last
+ * few messages (THREAD_TURNS: 4, or 2 for a text with an amount). No figures: the intent's amounts come from the user's own words.
+ */
+export function classifyContextForPrompt(ctx: ChatContext): Record<string, unknown> {
+  const hints = (ctx as AiChatContext).ai ?? {};
+  const topic: PromptTopic = hints.topic === 'log' ? 'log' : 'classify';
+  const mask = (s: string) => maskForModel(s, hints.redact);
+  const goals = ctx.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => mask(g.name));
+  const question = questionForPrompt(ctx, mask);
+  return {
     knownAboutUser: ctx.memory ?? [],
+    ...(goals.length > 0 ? { goalNames: goals } : {}),
+    today: ctx.day.date,
+    ...(question ? { pendingQuestion: question } : {}),
+    recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })),
   };
 }
 
@@ -137,6 +292,7 @@ export function parseCategorisation(raw: string): CategoriseResult[] | null {
   return parsed.success ? parsed.data.items : null;
 }
 
+/** The classify call's system prompt: the fixed instructions first, then the classify CONTEXT (no figures). */
 export function buildClassifySystemPrompt(ctx: ChatContext): string {
-  return `${CLASSIFY_PROMPT}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
+  return `${CLASSIFY_PROMPT}\n\nCONTEXT:\n${JSON.stringify(classifyContextForPrompt(ctx))}`;
 }

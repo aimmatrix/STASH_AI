@@ -335,8 +335,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     const topic = detectTopic(raw);
     if (topic && topic.kind !== 'open') return handleTopic(c, raw, topic, snap);
 
-    if (deps.llm && normaliseText(raw)) {
-      const result = await deps.llm.classify(raw, buildChatContext(state, snap));
+    if (deps.llm && normaliseText(raw) && !rulesHaveTheAnswer(first)) {
+      // A text with an amount in it is most likely a spend log: the model gets the last message only (prompt.ts THREAD_TURNS).
+      const result = await deps.llm.classify(raw, buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify'));
       const verified = result ? verifyLlm(result, raw) : null;
       if (verified && verified.intent.type !== 'unknown' && verified.confidence > rr.confidence) {
         rr = { ...verified, alternatives: first.alternatives };
@@ -352,6 +353,21 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     return clarify(c, raw, rr);
   }
   return execute(c, rr.intent, raw, snap);
+}
+
+/**
+ * SKIP_MODEL_RULE (task 8.4): the model is not asked to classify when the rules' reply is already confident and complete. That is
+ * the case when the text holds two amounts that disagree and no doing word says which was spent ("coffee 4.50 and a £3 muffin",
+ * "bought 4 for £12"): the rules are sure the only right reply is to offer both and log nothing (rules.ts FAIL-SAFE: never pick one
+ * of two amounts for the person). A model reading could only pick one, and the router would then log it, so the call costs money
+ * and can only make the reply worse. Rules sure at RULES_SURE or more, a "not a spend" line, advice and an afford question that does
+ * not fit never reach a model either (dispatch, handleTopic).
+ * SAFE DIRECTION (a user's sentence): nothing is logged; the person gets the one "did you mean" question.
+ */
+function rulesHaveTheAnswer(rr: Rules): boolean {
+  const alts = rr.alternatives ?? [];
+  return rr.intent.type === 'unknown' && rr.specific === true && alts.length === 2
+    && alts.every((a) => a.type === 'log_spend') && new Set(alts.map((a) => (a.type === 'log_spend' ? a.amount : -1))).size === 2;
 }
 
 /** An LLM intent is only trusted when it is valid and its figures are ones the user actually typed. */
@@ -414,18 +430,18 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
       ...tagged(perDay, 'left'),
       ...tagged(Math.max(0, remaining), 'left'),
     ];
-    return llmOrTemplate(c, raw, snap, extra, template);
+    return llmOrTemplate(c, raw, snap, extra, template, 'afford');
   }
 
   // Any other open question: the LLM may answer from the context, otherwise what we know.
-  return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }));
+  return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }), 'open');
 }
 
 /** Ask the LLM (guarded). A missing, failed or rejected reply falls back to the deterministic template. */
-async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string): Promise<void> {
+async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string, topic: 'afford' | 'open'): Promise<void> {
   const { deps, state } = c;
   if (deps.llm) {
-    const ctx = buildChatContext(state, snap, extra);
+    const ctx = buildChatContext(state, snap, extra, topic);
     const reply = await deps.llm.reply(raw, ctx);
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);

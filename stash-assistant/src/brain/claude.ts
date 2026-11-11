@@ -5,7 +5,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { CategoriseItem, LlmClient } from '../types';
 import {
-  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification,
+  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
 } from './prompt';
 
 export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5';
@@ -56,11 +56,11 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
 
   return {
     async classify(text, ctx) {
-      const out = await call(buildClassifySystemPrompt(ctx), text);
+      const out = await call(buildClassifySystemPrompt(ctx), userTextForModel(text, ctx));
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      return call(buildReplySystemPrompt(ctx), text);
+      return call(buildReplySystemPrompt(ctx), userTextForModel(text, ctx));
     },
     async categorise(items: CategoriseItem[]) {
       if (items.length === 0) return [];

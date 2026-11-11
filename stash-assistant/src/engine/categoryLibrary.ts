@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import type { AnswerRule, Category, CategoriseItem, CountryCode, DescriptionKind, IsoTime, LlmClient, Txn, TxnType } from '../types';
 import { categorise } from './categorise';
-import { isFamilyKey, looksLikePerson, normaliseKey } from './normalise';
+import { isCompanyName, isFamilyKey, isPersonToPerson, looksLikePerson, normaliseKey } from './normalise';
 
 export interface LibraryEntry {
   category: Category;
@@ -162,6 +162,70 @@ export function shareableAiLabel(key: string, o: { kind: DescriptionKind; confid
   if (!o.bankType || !SHAREABLE_BANK_TYPES.has(o.bankType)) return false;
   if (isHardPrivateKey(key)) return false;
   return !isPersonShapedKey(key) || (AI_PERSON_SHAPED_CARD_EXEMPTION && o.kind === 'merchant' && o.bankType === 'card' && o.cardProven === true);
+}
+
+// ---------------------------------------------------------------------------
+// What may leave for the AI labelling call (task 8.4)
+// ---------------------------------------------------------------------------
+
+/** An email address: any word with an @ in it. */
+const EMAIL_TEXT = /[^\s@<>()"']+@[^\s@<>()"']+/g;
+/** A phone written with its country code ('+234 803 123 4567', '+447700900123'). */
+const PLUS_PHONE = /\+\s?\d(?:[\s-]?\d){6,}/g;
+/** Ten or more digits in one run, with single spaces or dashes allowed between them: a phone ('0803 123 4567') or account and sort code. */
+const SPACED_DIGITS = /\d(?:[\s-]?\d){9,}/g;
+/** Eight or more digits in a row: a UK account number (8), a NUBAN (10), a phone (11), a card number (16). */
+const LONG_DIGITS = /\d{8,}/g;
+/** A sort code ('20-45-45'). */
+const SORT_CODE = /\b\d{2}-\d{2}-\d{2}\b/g;
+const ACCOUNT_LIKE: readonly RegExp[] = [EMAIL_TEXT, PLUS_PHONE, SPACED_DIGITS, LONG_DIGITS, SORT_CODE];
+
+/**
+ * ACCOUNT_LIKE_TEXT: the text carries an email, a phone number, an account number, a NUBAN, a card number or a sort code. Store
+ * numbers and dates ('TESCO STORES 3317', '14/03') are shorter and are not caught. SAFE DIRECTION: a longer digit run is treated as
+ * account-like whatever it really is (a payment then stays with the question system instead of going to a model).
+ */
+export function hasAccountLikeText(text: string): boolean {
+  return ACCOUNT_LIKE.some((re) => { re.lastIndex = 0; return re.test(text); });
+}
+
+/**
+ * The same text with every email, phone, account number, NUBAN, card number and sort code replaced by '[email]', '[phone]' or
+ * '[number]'. For text that goes to a model (the conversation, a question's wording); money figures ('£1,250', '₦150,000') are short
+ * runs with separators and are kept.
+ */
+export function maskAccountLike(text: string): string {
+  const phoneOr = (m: string) => {
+    const digits = m.replace(/\D/g, '').length;
+    return /^[+0]/.test(m) && digits >= 10 && digits <= 13 ? '[phone]' : '[number]';
+  };
+  return text
+    .replace(EMAIL_TEXT, '[email]')
+    .replace(PLUS_PHONE, '[phone]')
+    .replace(SPACED_DIGITS, phoneOr)
+    .replace(LONG_DIGITS, phoneOr)
+    .replace(SORT_CODE, '[number]');
+}
+
+/**
+ * MAY_LABEL_WITH_AI (task 8.4): may this payment's bank wording go to the AI labelling call? The AI only ever sees wording that is
+ * very likely a business. Not sent, whatever else is true:
+ *  - wording with an email, phone, account number, NUBAN, card number or sort code (in the description, the counterparty or the key);
+ *  - a hard-private key (transfer or own-account wording, family words, digits, a key over 60 characters: isHardPrivateKey);
+ *  - a payment to or from a person ('J SMITH' by faster payment or standing order);
+ *  - a key shaped like a person's name, unless the payment is a provider-proven card payment and AI_PERSON_SHAPED_CARD_EXEMPTION
+ *    is on (the same two-signal rule the shared library uses: 'SHOPRITE LEKKI' on a POS payment);
+ *  - a bank transfer, standing order, bacs payment or an unknown type, unless the name has a company word (LTD, COUNCIL, ENERGY...).
+ * A card payment (proven or not) or a direct debit under a name that is not person-shaped is sent.
+ * SAFE DIRECTION: when unsure it is NOT sent. The payment is still counted as spending and stays with the question system (an
+ * "unknown shop" question), exactly as when no model is set; the cost is one question, never a name or an account at a model provider.
+ */
+export function mayLabelWithAi(t: Txn, key: string): boolean {
+  if (hasAccountLikeText(t.description ?? '') || hasAccountLikeText(t.counterparty ?? '') || hasAccountLikeText(key)) return false;
+  if (isHardPrivateKey(key) || isPersonToPerson(t)) return false;
+  if (isPersonShapedKey(key) || looksLikePerson(t)) return AI_PERSON_SHAPED_CARD_EXEMPTION && t.type === 'card' && t.cardProven !== false;
+  if (t.type === 'card' || t.type === 'direct_debit') return true;
+  return isCompanyName(key);
 }
 
 // ---------------------------------------------------------------------------
@@ -367,7 +431,11 @@ export async function categoriseWithLibrary(
   o: { library: CategoryLibrary; llm: LlmClient | null; country: CountryCode; now: Date; /** The user's own answers: they win over everything, for this user only. */ rules?: AnswerRule[] },
 ): Promise<{ txns: Txn[]; stats: LibraryStats }> {
   const stats: LibraryStats = { fromRules: 0, fromLibrary: 0, fromAi: 0, unresolved: 0, aiCalls: 0 };
-  const needs = new Map<string, { example: string; types: Set<TxnType>; /** Some payment under this key was typed 'card' only as the bank adapter's fallback. */ unprovenCard: boolean }>();
+  const needs = new Map<string, {
+    example: string; types: Set<TxnType>; /** Some payment under this key was typed 'card' only as the bank adapter's fallback. */ unprovenCard: boolean;
+    /** Every payment under this key may go to the labelling call (mayLabelWithAi). One that may not keeps the whole key away from the AI. */
+    sendable: boolean;
+  }>();
   const keyOf = new Map<string, string>();
   const rules = o.rules ?? [];
 
@@ -380,14 +448,19 @@ export async function categoriseWithLibrary(
     keyOf.set(t.id, key);
     const known = needs.get(key);
     const unproven = t.type === 'card' && t.cardProven === false;
-    if (known) { known.types.add(t.type); known.unprovenCard ||= unproven; }
-    else if (!o.library.get(key, o.country)) needs.set(key, { example: t.description, types: new Set([t.type]), unprovenCard: unproven });
+    const sendable = mayLabelWithAi(t, key);
+    // A person-shaped key that may be sent (a proven card payment) goes as its cleaned key only: its raw bank text is never sent.
+    const example = isPersonShapedKey(key) || looksLikePerson(t) ? key : t.description;
+    if (known) { known.types.add(t.type); known.unprovenCard ||= unproven; known.sendable &&= sendable; }
+    else if (!o.library.get(key, o.country)) needs.set(key, { example, types: new Set([t.type]), unprovenCard: unproven, sendable });
   }
 
-  // Ask the AI about wording the library hasn't seen, in batches.
+  // Ask the AI about wording the library hasn't seen, in batches (one call for up to BATCH new keys; each key at most once a run).
+  // Only keys whose every payment passed MAY_LABEL_WITH_AI are sent; the rest stay unresolved for the question system.
   const learned = new Map<string, { category: Category; kind: DescriptionKind }>();
-  if (o.llm?.categorise && needs.size > 0) {
-    const items: CategoriseItem[] = [...needs.entries()].map(([key, v]) => ({ key, example: v.example, direction: 'out', country: o.country }));
+  const askable = [...needs.entries()].filter(([, v]) => v.sendable);
+  if (o.llm?.categorise && askable.length > 0) {
+    const items: CategoriseItem[] = askable.map(([key, v]) => ({ key, example: v.example, direction: 'out', country: o.country }));
     for (let i = 0; i < items.length; i += BATCH) {
       const batch = items.slice(i, i + BATCH);
       stats.aiCalls += 1;
