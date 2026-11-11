@@ -90,7 +90,7 @@ Every open question from the phase reports, once, numbered 1 to 68. The tag at t
 45. `DELETE_CONFIRM_WINDOW_MS` = 10 minutes (P5 2).
 46. Should "delete my data" also cancel the Stripe subscription (at period end)? Today billing continues, and the confirmation points to BILLING, which no longer works after delete (P5 3).
 47. Should delete also clear the paid-waitlist and early-access buyer files (P5 4)?
-48. The panel's "Pause" button now texts STOP (a full opt-out). Change it to "pause"? (P5 5)
+48. The panel's "Pause" button texted STOP (a full opt-out). Done in task 8.7: it now texts "pause" (the soft pause); say if STOP was wanted. (P5 5)
 49. `PRICE_NG_MONTHLY`: until a Nigerian price is set, Nigerian free weeks never end and get one "price coming soon" line. Keep access going? (P5 6)
 50. The pay link rides the first Sunday review inside the free week (a Saturday sign-up gets it 6 days before the end) (P5 7). Confirm?
 51. People who paid before subscriptions were tracked have no stored Stripe customer, so CANCEL tells them to email support. Backfill customer ids from Stripe once? (P5 8)

@@ -59,7 +59,7 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - Bank and card-brand employers with no SALARY wording wait for an answer. Scotland and Northern Ireland bank holidays are not in the calendar. A yearly bill seen once stays ignored.
 - The `own_or_spend` question can never appear in a demo (it applies only to live-bank ids).
 - A person-shaped card payment ("JOHN SMITH", "POS ADA OBI") can be shared in the category library if the model calls it a merchant (`AI_PERSON_SHAPED_CARD_EXEMPTION`). One-word, four-word and prefixed names ("TOLU", "USSD ADA OBI") are not caught by the name check. *(Unsafe direction, rare.)*
-- The own-account question shows a figure in whole pounds from £10 up, so £150.50 reads "£151"; the answer is kept for £150.50 (Phase 2, task 2.2).
+- Two different people with the same name (two "J SMITH"s) share one remembered answer: nothing in the key tells them apart (Phase 2, question P2a 10). *(Unsafe direction, rare.)*
 - Answers saved under the older bank-wording keys (before task 2.2 changed them) are asked once more; the payment counts as spending meanwhile (Phase 2, task 2.2).
 - A shared category-library file written by the first version of task 2.5 (`cc2c1d35`) could hold a person-shaped entry. That version was never run in production and no such file exists (Phase 2, task 2.5).
 - A subscription the person confirmed stays set aside even if it later stops. A single payment from a person answered "income" is spread as weekly income. Over alerts can fire for tiny amounts, like £1.11: there is no minimum.

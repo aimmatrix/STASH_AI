@@ -19,8 +19,8 @@ templates answer everything. The demo uses four made-up people (Sam, Priya, Jay,
 You need Node 22.5 or newer (the store uses `node:sqlite`).
 
 1. `npm ci`
-2. `cp .env.example .env`. Everything in it is optional; with nothing set the server runs on the local simulator with the rule-based brain. `.env` is git-ignored: never print or commit it.
-3. For the simulator and control panel add `SIMULATOR=1` and an `ADMIN_SECRET` of at least 16 characters (for example `openssl rand -hex 24`). The server will not start with one but not the other. Without `SIMULATOR=1` only the webhooks, `/waitlist` and the link pages are served.
+2. `cp .env.example .env`. `.env` is git-ignored: never print or commit it. A server without `SIMULATOR=1` refuses to start unless `STORE_KEY` is set (32 random bytes, for example `openssl rand -hex 32`); with `STORE_KEY` set and nothing else it starts with no control panel and no sign-up page.
+3. For the demo, simulator and control panel set `SIMULATOR=1` and an `ADMIN_SECRET` of at least 16 characters (for example `openssl rand -hex 24`) in `.env`. With `SIMULATOR=1`, a missing or short `ADMIN_SECRET` stops the server at start; `STORE_KEY` is then optional (values are kept unencrypted and marked). `ADMIN_SECRET` without `SIMULATOR=1` does nothing. Without `SIMULATOR=1` only the webhooks, `/waitlist` and the link pages are served.
 4. `npm run dev` (restarts on change) or `npm start`, then open http://localhost:4400 and enter the admin secret once.
 5. For a live server set `CLOCK_MODE=real`, plus `STORE_KEY` (32 random bytes, for example `openssl rand -hex 32`), `PUBLIC_BASE_URL`, `TRUST_PROXY` and the provider keys you use. Without `CLOCK_MODE=real` nothing ticks, so no reminder or scheduled message is sent; a live server (no `SIMULATOR=1`) on the virtual clock logs a warning at start, and `GET /api/health` shows the clock as `real` or `virtual`. Without `STORE_KEY` the server refuses to start (except with `SIMULATOR=1`).
 
