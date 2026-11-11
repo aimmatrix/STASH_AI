@@ -50,3 +50,7 @@ A following small change adds public holding-state fields so the website leads w
 ## Resume point
 
 Complete the already-approved Hobby upgrade when the Railway browser tab is available. Approval persists. Then verify the plan is active, configure managed volume backups if offered, and keep providers off until credentials and real-provider tests are ready. The website and service remain live in holding mode; the trial is still limited to 30 days or $5 usage. The async browser-coordination question has not been answered yet.
+
+## Hobby checkout reached
+
+The owner made the Railway tab available. Checkout at `https://railway.com/workspace/upgrade` shows Hobby, $5 upfront and $5 monthly minimum plus usage above included $5. No saved payment card is present; Subscribe is disabled. The owner was asked to enter card details directly in Safari and confirm when ready (or complete subscription themselves). No charge or active Hobby plan has been confirmed. Existing approval persists; do not request it again.
