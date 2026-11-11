@@ -542,6 +542,11 @@ export interface UserFlags {
   lastQueuedQuestionDay?: IsoDay; // day a queued question piggybacked
   eodSentDay?: IsoDay;
   reminderSentDay?: IsoDay;
+  /**
+   * Task 8.5: the local day a morning reminder with nothing important in it went and was the day's one message. While it is today, one
+   * message carrying a promised part may still go as the day's second (scheduler.ts promisedAfterPlainReminder); sending it clears this.
+   */
+  plainReminderDay?: IsoDay;
   reviewSentWeek?: IsoDay;        // weekStart of the reviewed week
   headsUpSent: string[];          // `${obligationId}:${due}`
   streak: number;                 // weeks in a row under budget

@@ -208,7 +208,7 @@ interface W {
 
 const nextDay = (d: string) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); };
 
-async function world(mode: Mode, o: { phone?: string; currency?: CurrencyCode; persona?: 'sam' | 'alex' } = {}): Promise<W> {
+async function world(mode: Mode, o: { phone?: string; currency?: CurrencyCode; persona?: 'sam' | 'alex' | 'jay' } = {}): Promise<W> {
   const startIso = '2026-11-09T09:00:00Z';
   let t = new Date(startIso).getTime();
   const store = createStore();
@@ -278,11 +278,11 @@ describe('3. the scheduler: important skips the cap and says why; nothing import
       expect(w.state().flags.reminderSentDay).toBe('2026-11-10'); // not tried again later that day
     });
 
-    it(`[${mode}] nothing important on a Sunday: the review keeps the day and the reminder does not go`, async () => {
+    it(`[${mode}] nothing important on a Sunday: the reminder is the day's one message, and the promised review still goes as the second`, async () => {
       const w = await world(mode, { persona: 'alex' });
       await w.say('daily on');
       await w.goTo('2026-11-15', '23:00');
-      expect(w.sent('2026-11-15').map((m) => m.kind)).toEqual(['weekly_review']);
+      expect(w.sent('2026-11-15').map((m) => m.kind)).toEqual(['daily_reminder', 'weekly_review']);
     });
 
     it(`[${mode}] a bill due tomorrow (Sat): says so first, and the day stays free`, async () => {
@@ -373,6 +373,73 @@ describe('3. the scheduler: important skips the cap and says why; nothing import
       expect(tue[0].at.slice(0, 16)).toBe(localAt('2026-11-10', '08:30', LONDON).toISOString().slice(0, 16));
       expect(tue[0].text).toContain('Yesterday you spent £60');
       expect(w.state().flags.heldOverAlert).toBe(false);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 3b. Rework round 1: a reminder with nothing important in it never loses a pay-landed text and never blocks a promised part
+// ---------------------------------------------------------------------------------------------------------------------
+
+const changeAt = async (w: W, day: string, hhmm: string, f: (s: UserState) => void) => {
+  await w.goTo(day, hhmm);
+  const s = w.state();
+  f(s);
+  w.store.put(s);
+};
+
+describe('3b. the plain reminder holds back nothing that matters', () => {
+  for (const mode of MODES) {
+    it(`[${mode}] pay landed after the reminder used the day: held, then carried by the next morning's reminder, once (Jay)`, async () => {
+      const w = await world(mode, { persona: 'jay' });
+      await w.say('daily on');
+      await w.goTo('2026-11-10', '23:00');
+      expect(w.sent('2026-11-10').map((m) => m.kind)).toEqual(['daily_reminder']); // Tue: the reminder was the day's one message
+      expect(w.state().flags.heldPay?.map((h) => h.label)).toEqual([expect.stringMatching(/Deliveroo/)]); // held, not lost
+      await w.goTo('2026-11-13', '23:00');
+      const wed = w.reminder(WED)!;
+      expect(wed.text).toContain('Your Deliveroo pay landed: £143, less than usual');
+      expect(wed.text).toMatch(/Your week is now \*£\d+\*, down £\d+\./);
+      // Said once, and the next pay (Uber, Wednesday) the same way on Thursday.
+      expect(w.sent().filter((m) => m.text.includes('Deliveroo pay landed'))).toHaveLength(1);
+      expect(w.reminder('2026-11-12')!.text).toContain('Your Uber pay landed: £347');
+      expect(w.sent().filter((m) => m.text.includes('Uber pay landed'))).toHaveLength(1);
+      expect(w.state().flags.heldPay ?? []).toEqual([]);
+    });
+
+    it(`[${mode}] a plan told after the reminder ("I'm going out on Friday" on Thu 10:00): the promised 18:00 text still goes, as the second`, async () => {
+      const w = await world(mode);
+      await w.say('daily on');
+      await w.goTo('2026-11-12', '10:00');
+      await w.say("I'm going out on Friday");
+      await w.goTo('2026-11-12', '23:00');
+      const thu = w.sent('2026-11-12');
+      expect(thu.map((m) => m.kind)).toEqual(['daily_reminder', 'event_eve']);
+      expect(thu[1].at.slice(0, 16)).toBe(localAt('2026-11-12', '18:00', LONDON).toISOString().slice(0, 16));
+      expect(thu[1].text).toContain('Night out tomorrow');
+      // The allowance is spent: nothing more that day (no 20:30), and Friday gets no second copy.
+      await w.goTo('2026-11-13', '23:00');
+      expect(w.sent().filter((m) => m.kind === 'event_eve')).toHaveLength(1);
+    });
+
+    it(`[${mode}] a subscription reminder switched on after the reminder (Alex, Disney+ tomorrow): still goes at 18:00`, async () => {
+      const w = await world(mode, { persona: 'alex' });
+      await w.say('daily on');
+      await changeAt(w, '2026-11-10', '12:00', (s) => { s.flags.subReminders = true; });
+      await w.goTo('2026-11-10', '23:00');
+      const tue = w.sent('2026-11-10');
+      expect(tue.map((m) => m.kind)).toEqual(['daily_reminder', 'sub_reminder']);
+      expect(tue[1].text).toMatch(/Disney\+ £7\.99 comes out tomorrow/);
+    });
+
+    it(`[${mode}] a free-week notice that came due after the reminder: still goes at 18:00`, async () => {
+      const w = await world(mode);
+      await w.say('daily on');
+      await changeAt(w, '2026-11-10', '12:00', (s) => { s.profile.trialEndsAt = '2026-11-11T12:00:00.000Z'; delete s.profile.paidAt; });
+      await w.goTo('2026-11-10', '23:00');
+      const tue = w.sent('2026-11-10');
+      expect(tue.map((m) => m.kind)).toEqual(['daily_reminder', 'trial']);
+      expect(tue[1].text).toContain('Your free week ends tomorrow');
     });
   }
 });

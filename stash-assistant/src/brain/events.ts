@@ -98,8 +98,11 @@ export async function afterNewTxns(
   const proactive = opts.source !== 'cash';
   const holdForPromised = proactive && promisedLater(state, now, after);
 
-  // 2. Pay landed that is not what we planned on
-  if (!silent && !quiet && flags.lastProactiveDay !== today && !(flags.heldPay ?? []).some((h) => h.day === today)) {
+  // 2. Pay landed that is not what we planned on. When the day's one message has already gone (task 8.5 rework: a morning reminder with
+  // nothing important in it uses the day at 08:30), the text is HELD, never dropped: it rides on the next allowed message, or on the next
+  // morning's reminder (scheduler.ts heldPayParts, two days at most). It is removed only when it is sent, so it never goes twice.
+  const dayUsed = proactive && flags.lastProactiveDay === today;
+  if (!silent && !quiet && (proactive || flags.lastProactiveDay !== today) && !(flags.heldPay ?? []).some((h) => h.day === today)) {
     for (const t of txns) {
       if (t.amount <= 0) continue;
       const stream = after.analysis.incomes.find((s) => s.counted && s.txnIds.includes(t.id));
@@ -107,9 +110,9 @@ export async function afterNewTxns(
       if (!stream || !prior || prior.pattern === 'fixed' || prior.typicalAmount <= 0) continue;
       if (Math.abs(t.amount - prior.typicalAmount) / prior.typicalAmount <= INCOME_DIFFERENCE) continue;
       const change = recomputePlan(state, now);
-      if (holdForPromised) {
-        // Rides on the evening message (scheduler.ts), which also carries what is promised. The figures are kept and the
-        // text is made again when it goes, so it never states a stale amount.
+      if (holdForPromised || dayUsed) {
+        // Rides on the evening message (scheduler.ts), which also carries what is promised, or on the next allowed message when today's
+        // has gone. The figures are kept and the text is made again when it goes, so it never states a stale amount.
         flags.heldPay = [...(flags.heldPay ?? []), {
           day: today, weekStart: after.plan.weekStart, label: stream.label, amount: t.amount, estimate: prior.typicalAmount, before: change.before,
         }].slice(-3);

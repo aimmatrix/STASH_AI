@@ -51,7 +51,7 @@ interface W {
   sent(): OutboundMessage[];
   /**
    * The ones that count against the day's cap: everything but over alerts and the opt-in reminder. (Task 8.5: a reminder with nothing
-   * important in it does count; the rows below avoid that case, and test/reminderImportance.spec.ts and the block at the end cover it.)
+   * important in it does count; the rows below avoid that case, and test/reminderImportance.spec.ts covers it.)
    */
   capped(day?: string): OutboundMessage[];
 }
@@ -406,8 +406,10 @@ describe('a promised event text is never lost to the cap', () => {
   async function usedDay(mode: Mode, daily: boolean) {
     const w = await world(mode);
     await w.say("I'm going out on Friday");
-    if (daily) await w.say('daily on');
     await w.goTo(when(w, '2026-11-12', '12:00'));
+    // Switched on after Thursday's 08:30 (task 8.5): a Thursday reminder with nothing important in it would leave a promised part room for
+    // a second message, and this test is about a day that something else used up.
+    if (daily) await w.say('daily on');
     w.state().flags.lastProactiveDay = '2026-11-12'; // something else went out today
     return w;
   }

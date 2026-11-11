@@ -134,6 +134,9 @@ _Under-budget week, then Sunday 18:00_
 
 ## Sun 15 Nov 2026
 
+**08:30 Stash · daily_reminder**
+> Morning Alex ☀️ *£80 to spend today.* It's the last day of your week.
+
 **18:00 Stash · weekly_review**
 > Your week: *£178 of £258* 🎉 £80 left.
 > Transport was £82, £15 more than usual.

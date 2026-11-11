@@ -27,3 +27,4 @@ Wave 2 wip gates: typecheck 0; vitest 0, 79 files, 4,174 passed, 1 skipped; e2e 
 Rework 1 wave 2 (8.2 STOP/admission, phone-only founders, disputed sign-up; 8.4 unproven card, masking): typecheck 0; vitest 0, 79 files, 4,184 passed, 1 skipped; e2e 0.
 8.4 rework 2 + 8.6 build: typecheck 0; vitest 0, 79 files, 4,264 passed, 1 skipped; e2e 0.
 8.6 follow-up + 8.5 build: typecheck 0; vitest 0, 80 files, 4,328 passed, 1 skipped; e2e 0 (golden week files changed by 8.5: reminder uses up the day unless important).
+Rework 1 wave 3 (8.6 eight findings; 8.5 pay-landed held, promised parts not blocked): typecheck 0; vitest 0, 80 files, 4,377 passed, 1 skipped; e2e 0.
