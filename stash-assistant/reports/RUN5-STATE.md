@@ -15,7 +15,7 @@ Live server 4400 (PID 79226) and 4401 (PID 79149) up, untouched. Stray 4410 (PID
 | 8.7 small fixes | PASS (round 1) | eeee09f5 + c86eba36 | 1 | done |
 | 8.9 waitlist holding mode (added by owner mid-run, via peer session) | PASS (round 0) | a7d22722 | 0 | done |
 | 8.8 documents | PASS (round 1) | 42cd36c6 + 82e6c80b | 1 | done |
-| Final review (Fable) | round 1 running | | 1 | |
+| Final review (Fable) | PASS (round 1), no findings | a7772946 | 1 | done |
 
 Parked: none.
 Wave-1 file split: `.env.example` and `src/types.ts` belong to 8.1; 8.3 lists its env lines and adds them after 8.1 lands.
@@ -33,3 +33,4 @@ Rework 1 wave 3 (8.6 eight findings; 8.5 pay-landed held, promised parts not blo
 8.6 fixer follow-up + 8.8 docs: typecheck 0; vitest 0, 81 files, 4,538 passed, 1 skipped; e2e 0.
 8.6 reviewer-proven fix: typecheck 0; vitest 0, 81 files, 4,550 passed, 1 skipped; e2e 0.
 Phase 8 final gates on 82e6c80b: typecheck 0; vitest 0, 81 files, 4,550 passed, 1 skipped; e2e 0. PHASE-8.md committed.
+Fable final review: PASS round 1. PHASE-8 final-review section, PLAN 14.1 questions 108-110, BUILD-SUMMARY updated. Run complete.

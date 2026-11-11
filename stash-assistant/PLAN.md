@@ -792,7 +792,11 @@ Every open question, once. The numbers are stable because other files cite them:
 106. P8 8.9: "delete my data" in holding mode only opts the number out and deletes nothing: a data-deletion request is not actioned. Handle by hand, or delete the ledger entry?
 107. P8 8.9: the ledger key is an unsalted SHA-256 of the number (`numberKey`), so a leaked ledger could be checked against a list of numbers. Add a secret salt?
 
-That is 98 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68) and 39 from Phase 8 (69 to 107). Nine questions from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's answers, and eleven earlier ones before that (section 14.5).
+108. P8 final review: a plain morning reminder followed by a promised part (Sunday review, free-period step, plan text, subscription reminder) makes two messages that day, looser than assumption E ("otherwise it is that day's one message"). `promisedAfterPlainReminder` / `plainReminderDay` in `src/scheduler/scheduler.ts`. Keep, or hold the reminder when the promise is already known at 08:30?
+109. P8 final review: founders are read from the early-access buyers CSV (`EARLY_ACCESS_BUYERS_FILE`), refreshed only when `scripts/early-access-buyers.ts` is run by hand, while `npm run waitlist:welcome` reads Stripe live. A buyer who signs up before the CSV is refreshed is refused during the beta and treated as a normal free week after launch. Refresh the CSV on a schedule, or read Stripe at sign-up?
+110. P8 final review: names of other people the person types themselves ("lent John Okafor £20") reach the model as typed (only phones, emails, account-like numbers and bank-text names are masked). Mask typed names too, at some cost to reply quality?
+
+That is 101 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 39 from Phase 8 (69 to 107) and 3 from the final review (108 to 110). Nine questions from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's answers, and eleven earlier ones before that (section 14.5).
 
 ### 14.2 Not verified against the real providers
 
