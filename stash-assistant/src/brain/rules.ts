@@ -388,7 +388,10 @@ const MONEY_IN_86 = new RegExp(
  * spends: only an amount straight after "got", then "from" / "for my..." / "as a gift", counts.)
  */
 const GOT_FROM = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+from\\b`);
-const GOT_FOR_MINE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:for (?:my|our|his|her) |as a (?:gift|present)\\b)`);
+// Rework round 2: "got £X for my …" is money in only for an occasion or a thing sold ("for my birthday", "for my old phone", "for my bike").
+// "got £8 for my lunch", "got £30 for my mum's present" could be a spend: GOT_FOR_UNSURE asks (the not-sure line), never the money-in line.
+const GOT_FOR_MINE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:for (?:my|our|his|her) (?:birthday|bday|b'?day|christmas|xmas|eid|graduation|anniversary|old|used|second-?hand|bike|phone|iphone|car|laptop|ps\\d|xbox|console|camera|guitar|tv|sofa|bed|desk|watch|ipad|tablet|trainers|clothes)\\b|as a (?:gift|present)\\b)`);
+const GOT_FOR_UNSURE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+for (?:my|our|his|her) `);
 /**
  * "£50 back", "£1,800 landed", "it went into my account": money coming back or in, unless the sentence also says the person paid.
  * (Rework round 1: "landed at Heathrow", "returned to work", "came in on the train" are about a trip, not money: the money must be what lands.)
@@ -975,6 +978,8 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (reading?.unclear && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (reading && !questionish) {
     const why = notSpendKind(t, acts, reading);
+    // "got £8 for my lunch": got it, or spent it? Not said: ask (FAIL-SAFE: never the money-in line, never dropped).
+    if (!why && GOT_FOR_UNSURE.test(t) && !SPEAKER_OWNS.test(t.slice(0, reading.at))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // Two days in one sentence ("£10 yesterday and £5 today"): which amount is which day is not said, so ask (rework round 1).
     if (!why && withoutYesterday(t) !== t && TODAY_WORD.test(withoutYesterday(t))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads

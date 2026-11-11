@@ -271,6 +271,13 @@ const SHOULD_NOT_LOG: NoLogRow[] = [
   // ...two days in one sentence: which amount is which day is not said
   ['spent £10 yesterday and £5 today', 'not_sure'],
   ['£5 today and £10 yesterday', 'not_sure'],
+  // 8.6 rework round 2: "got £X for my …" that could be a spend asks, never the money-in line
+  ["got £30 for my mum's present", 'not_sure'],
+  ['got £8 for my lunch', 'not_sure'],
+  ['got £12 for my train', 'not_sure'],
+  ['got ₦3,000 for my data', 'not_sure_ngn', undefined, 'NGN'],
+  ['got £30 for my birthday', 'money_in', '£30'],
+  ['got £50 for my bike', 'money_in', '£50'],
   // task 8.6: money in, by meaning: selling, winning, finding, a return, someone else sending it
   ['returned the jacket, £50 back', 'money_in', '£50'],
   ['Sam sent £15 for the pizza', 'money_in', '£15'],
