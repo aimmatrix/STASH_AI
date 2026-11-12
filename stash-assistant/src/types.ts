@@ -980,6 +980,8 @@ export interface Store {
   recordEvent(event: NewAnalyticsEvent): boolean;
   /** Every saved event, oldest first. */
   listEvents(): AnalyticsEvent[];
+  /** Task 9.2: the shared price book (receipts and typed prices only, rule B). Delete goes through brain/identity.ts removeUser. */
+  prices: import('./prices/book').PriceBook;
   /** A cheap check that the store can be read (the health route). Absent = nothing to check. */
   ping?(): boolean;
 }

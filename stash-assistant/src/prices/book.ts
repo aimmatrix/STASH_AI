@@ -1,0 +1,465 @@
+// The shared price book (run 7, task 9.2): what an item cost at a shop, learned from people's receipts and the prices they typed,
+// so the next person who buys the same thing at the same shop gets an answer without a search (BUILD-LOOP-RESUME-4 sections 5 and 12).
+//
+// WHAT IS IN IT (and what never is)
+//  - One row per country, shop key, item key, day seen and regular price, with the loyalty price ("Clubcard Price") apart from the
+//    regular one, the item's label and size, the currency, where it came from (receipt | typed) and its CONTRIBUTORS.
+//  - Contributors are keyed hashes (HMAC-SHA256 with the store's index key, the keying of `users.id_key`), never a user id. Each hash
+//    is made from the user id AND the row's country, shop and item, so one person's rows cannot be joined to each other or to their
+//    `users` row by anyone holding the file without the key; `forgetUser` re-makes the hash per item to find them. The prefix says
+//    how that person gave it ('r.' a reconciled receipt, 't.' typed), so a delete can tell whether a row is still backed by a receipt.
+//  - No user id, no phone, no name, no free text beyond the item label (and the label is refused when it carries an email, a phone,
+//    an account-like number or a link: hasAccountLikeText). A shop key shaped like a person's name is refused.
+//
+// RULE B (Parallel's terms 2(b)(i)): a searched price is for the person who asked. `add` refuses source 'search' unless
+// SHARE_SEARCH_PRICES is true (it is false, and only the owner changes it after Parallel agrees in writing). Even then the table only
+// takes 'receipt' and 'typed': opening it to searched prices also needs a schema change. Source 'book' is refused always (a price read
+// from the book is never written back as new evidence).
+//
+// SHARING (who can read a row)
+//  - A line from a receipt that reconciles (task 10.3) is readable by everyone in that country at once.
+//  - A typed price only once TYPED_PRICE_MIN_PEOPLE different people gave the same amount for the same country, shop and item, within
+//    PRICE_FRESH_DAYS of each other. One person typing it twice is one person.
+//  - A price seen more than PRICE_FRESH_DAYS before `today` is returned marked stale: shown only as "last seen", never as current.
+//
+// KEYS LEAN SPECIFIC (AGENT-RULES fail-safe: a remembered answer). A key that is too specific costs one search; a key that is too broad
+// shows one product's price for another. So the item key keeps every word and the size ("semi skimmed milk 1.13l"), and the shop key is
+// the merchant library's key only when that key names ONE shop (TESCO for 'TESCO STORES 3317'), never a group (PETROL for 'SHELL').
+//
+// Money is integer minor units with its currency on every row; the currency must be the country's. Rule A: a book price is evidence
+// for a shown item price, never a plan figure. Nothing here changes the week, the day or a logged amount.
+import { COUNTRIES } from '../bank/countries';
+import { diffDays } from '../clock';
+import { hasAccountLikeText } from '../engine/categoryLibrary';
+import { isFamilyKey, looksLikePerson, merchantName, titleCaseKey } from '../engine/normalise';
+import { lookupMerchant, MERCHANTS } from '../fixtures/merchants';
+import type { CountryCode, CurrencyCode, IsoDay, LoyaltyScheme, Pence, PriceEvidence, PriceSource } from '../types';
+
+// ---- owner-tunable rules (BUILD-LOOP-RESUME-4 section 12 defaults) -------------------------------------------------------------
+/** OWNER QUESTION 12: how many different people must type the same price before it is shared. A reconciled receipt is shared at once. */
+export const TYPED_PRICE_MIN_PEOPLE = 2;
+/** OWNER QUESTION 12: a price is current for this many days; older ones are returned stale ("last seen"). */
+export const PRICE_FRESH_DAYS = 30;
+/**
+ * RULE B. Searched (Parallel) prices never enter the shared book. Changes only after Parallel agrees in writing (owner question); the
+ * table would also need to take 'search' as a source.
+ */
+export const SHARE_SEARCH_PRICES = false as boolean;
+/** The largest price for one item the book takes, per currency (a typo or a misread total stays out). */
+export const PRICE_MAX_MINOR: Record<CurrencyCode, Pence> = { GBP: 100_000, NGN: 100_000_000 };
+/** The longest label kept (characters) and the longest item key (characters). */
+export const PRICE_LABEL_MAX = 60;
+export const ITEM_KEY_MAX = 80;
+/** The longest shop key. */
+export const SHOP_KEY_MAX = 40;
+
+const LOYALTY_SCHEMES: readonly LoyaltyScheme[] = ['clubcard', 'nectar', 'more', 'lidl_plus', 'asda_rewards'];
+
+// ---- keys ------------------------------------------------------------------------------------------------------------------------
+/** Unit words people and receipts use, folded to one spelling. */
+const UNIT: Record<string, string> = {
+  ml: 'ml', mls: 'ml', millilitre: 'ml', millilitres: 'ml', milliliter: 'ml', milliliters: 'ml',
+  cl: 'cl', l: 'l', lt: 'l', ltr: 'l', ltrs: 'l', litre: 'l', litres: 'l', liter: 'l', liters: 'l',
+  g: 'g', gm: 'g', gms: 'g', gr: 'g', grm: 'g', gram: 'g', grams: 'g', gramme: 'g', grammes: 'g',
+  kg: 'kg', kgs: 'kg', kilo: 'kg', kilos: 'kg', kilogram: 'kg', kilograms: 'kg',
+  pt: 'pint', pts: 'pint', pint: 'pint', pints: 'pint',
+  pk: 'pack', pck: 'pack', pack: 'pack', packs: 'pack',
+  oz: 'oz', lb: 'lb', lbs: 'lb',
+};
+const NUM = String.raw`\d+(?:\.\d+)?`;
+const UNIT_WORDS = Object.keys(UNIT).sort((a, b) => b.length - a.length).join('|');
+/** '1.13 l', '500g', '4 pints', '6 x 330ml', '6x330 ml' (a number with its unit, or a multipack). */
+const SIZE_IN_TEXT = new RegExp(String.raw`\b(?:(\d+)\s*x\s*)?(${NUM})\s*(${UNIT_WORDS})\b`, 'g');
+/** A size token as it is in a key: '1.13l', '500g', '4pint', '6x330ml'. */
+const SIZE_TOKEN = /^(?:\d+x)?\d+(?:\.\d+)?(?:ml|cl|l|g|kg|pint|pack|oz|lb)$/;
+
+/**
+ * The item key: lower-case words with the size kept and written one way. 'Semi-Skimmed Milk 1.13 Litre' -> 'semi skimmed milk 1.13l',
+ * 'Heinz Beans 4 x 415g' -> 'heinz beans 4x415g', "Sainsbury's Bread & Butter" -> 'sainsburys bread and butter'. Every word stays
+ * (a brand, 'organic', 'free range'): too specific is the safe side. null when nothing usable is left (no letter, or too long).
+ */
+export function itemKeyOf(label: string): string | null {
+  let s = String(label ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
+  s = s.replace(/&/g, ' and ').replace(/['‘’`]/g, '');
+  // A decimal point between digits is part of a size; every other mark is a word break.
+  s = s.replace(/(\d)\.(\d)/g, '$1\u0000$2').replace(/[^a-z0-9\u0000]+/g, ' ').replace(/\u0000/g, '.');
+  s = s.replace(SIZE_IN_TEXT, (_m, packs: string | undefined, n: string, unit: string) => {
+    const amount = n.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+    return ` ${packs ? `${Number(packs)}x` : ''}${amount}${UNIT[unit] ?? unit} `;
+  });
+  s = s.replace(/\s+/g, ' ').trim();
+  if (!s || !/[a-z]/.test(s) || s.length > ITEM_KEY_MAX) return null;
+  return s;
+}
+
+/** The size in an item key ('1.13l', '6x330ml'), or null when the key names none. */
+export function sizeOfItemKey(itemKey: string): string | null {
+  const sizes = itemKey.split(' ').filter((t) => SIZE_TOKEN.test(t));
+  return sizes.length ? sizes.join(' ') : null;
+}
+
+/** True when the pattern has a '|' outside every group: it matches several different names (DOMINO|PIZZA HUT, SHELL|BP|ESSO). */
+function hasTopLevelAlternation(source: string): boolean {
+  let depth = 0;
+  let inClass = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const c = source[i];
+    if (c === '\\') { i += 1; continue; }
+    if (inClass) { if (c === ']') inClass = false; continue; }
+    if (c === '[') inClass = true;
+    else if (c === '(') depth += 1;
+    else if (c === ')') depth -= 1;
+    else if (c === '|' && depth === 0) return true;
+  }
+  return false;
+}
+
+const containsWords = (text: string, words: string): boolean => ` ${text} `.includes(` ${words} `);
+/** Merchant kinds that are never a shop with a price list. */
+const NOT_A_SHOP = new Set<string>(['savings', 'debt', 'gig', 'student_loan', 'benefit', 'housing']);
+
+/**
+ * The shop key for a shop name or a bank payment: the merchant library's key when it names ONE shop and that name is in the text
+ * ('TESCO STORES 3317', 'Tesco Express' -> 'TESCO'; "Sainsbury's" -> 'SAINSBURYS'), else the cleaned name itself ('SHELL 4412' ->
+ * 'SHELL', never the group 'PETROL'; 'Pizza Hut' -> 'PIZZA HUT', never 'PIZZA'). FAIL-SAFE: null (not a shop, nothing is kept) for a
+ * person's name, a family word, account-like text, or a name that is empty or too long.
+ */
+export function shopKeyOf(shop: string | { description?: string; counterparty?: string }): string | null {
+  const t = typeof shop === 'string' ? { description: shop } : { description: shop.description ?? '', counterparty: shop.counterparty };
+  const raw = `${t.description ?? ''} ${t.counterparty ?? ''}`;
+  if (hasAccountLikeText(raw)) return null;
+  const cleaned = merchantName(t as { description: string; counterparty?: string });
+  if (!cleaned || isFamilyKey(cleaned)) return null;
+  let key = cleaned;
+  const info = lookupMerchant(cleaned);
+  if (!info) {
+    // An unknown name shaped like a person's ('J SMITH', 'BEAN THERE' too: one search more is the safe side) is never a shop key.
+    if (looksLikePerson({ description: cleaned })) return null;
+  } else if (info.kind === undefined) {
+    const entry = MERCHANTS.find((m) => m.info === info);
+    const oneShop = entry !== undefined && !hasTopLevelAlternation(entry.pattern.source);
+    if ((oneShop && containsWords(cleaned, info.key)) || cleaned === info.key) key = info.key;
+  } else if (NOT_A_SHOP.has(info.kind)) {
+    return null; // savings, loans, benefits, pay, rent: never a shop
+  }
+  if (key.length > SHOP_KEY_MAX || !/[A-Z]/.test(key)) return null;
+  return key;
+}
+
+/** How a shop key reads in a reply: the merchant library's name for its own key ('Tesco', "Sainsbury's"), else title case. */
+export function shopLabel(shopKey: string): string {
+  const info = lookupMerchant(shopKey);
+  return info && info.key === shopKey ? info.label : titleCaseKey(shopKey);
+}
+
+// ---- rows ------------------------------------------------------------------------------------------------------------------------
+/** One price someone gave: a reconciled receipt line or a price they typed. */
+export interface PriceObservation {
+  country: CountryCode;
+  /** Must be the country's currency. */
+  currency: CurrencyCode;
+  /** From shopKeyOf. */
+  shopKey: string;
+  /** The item as the receipt or the person wrote it, tidied ('Semi Skimmed Milk 1.13L'). */
+  label: string;
+  /** From itemKeyOf(label) when absent. When given it must already be a key (itemKeyOf(itemKey) === itemKey). */
+  itemKey?: string;
+  /** The regular price for one unit. */
+  amountMinor: Pence;
+  /** The loyalty price for one unit, below the regular one, with its scheme. Dropped (the regular price is still kept) when not. */
+  loyaltyMinor?: Pence;
+  loyaltyScheme?: LoyaltyScheme;
+  seenDay: IsoDay;
+  source: PriceSource;
+  /** Receipt lines only: the receipt reconciled (task 10.3). A receipt line without it is refused. */
+  reconciled?: boolean;
+}
+
+/** A row as both stores keep it. `contributors` are 'r.<hash>' / 't.<hash>' (see the file comment), never a user id. */
+export interface StoredPriceRow {
+  country: CountryCode;
+  shopKey: string;
+  itemKey: string;
+  label: string;
+  size: string | null;
+  priceMinor: Pence;
+  currency: CurrencyCode;
+  loyaltyMinor: Pence | null;
+  loyaltyScheme: LoyaltyScheme | null;
+  seenDay: IsoDay;
+  source: 'receipt' | 'typed';
+  contributors: string[];
+}
+
+/** The primary key: country, shop, item, day, regular price. */
+export type PriceRowKey = Pick<StoredPriceRow, 'country' | 'shopKey' | 'itemKey' | 'seenDay' | 'priceMinor'>;
+
+/** What a store gives the book. Every method is synchronous; `tx` makes all of `fn` one transaction. */
+export interface PriceBookBackend {
+  tx<T>(fn: () => T): T;
+  get(key: PriceRowKey): StoredPriceRow | undefined;
+  /** Insert, or replace the row with the same key. */
+  put(row: StoredPriceRow): void;
+  delete(key: PriceRowKey): void;
+  /** Every row for this item in this country, for one shop or (shopKey absent) every shop. */
+  byItem(country: CountryCode, itemKey: string, shopKey?: string): StoredPriceRow[];
+  /** The distinct (country, shop, item) triples, for forgetUser. */
+  itemGroups(): Pick<StoredPriceRow, 'country' | 'shopKey' | 'itemKey'>[];
+  /** Every row of one (country, shop, item). */
+  group(country: CountryCode, shopKey: string, itemKey: string): StoredPriceRow[];
+  count(): number;
+}
+
+/** The keyed hash of one person for one (country, shop, item). The store supplies it (its index key). */
+export type ContributorHash = (userId: string, country: CountryCode, shopKey: string, itemKey: string) => string;
+
+export type PriceAddRefusal =
+  | 'search_not_shared' // rule B
+  | 'source'            // 'book', or anything that is not receipt / typed
+  | 'not_reconciled'    // a receipt line from a receipt that does not reconcile
+  | 'user'
+  | 'country'
+  | 'currency'          // not the country's currency
+  | 'shop'
+  | 'label'
+  | 'item'
+  | 'amount'
+  | 'day';
+
+export type PriceAddResult =
+  | { ok: true; status: 'added' | 'already'; /** Readable by other people now. */ shared: boolean }
+  | { ok: false; reason: PriceAddRefusal };
+
+export interface PriceQuery {
+  country: CountryCode;
+  /** One shop; absent = every shop (the "cheaper elsewhere" insight, task 10.4). */
+  shopKey?: string;
+  itemKey: string;
+  /** Rows seen before this day are not returned at all. */
+  onOrAfterDay: IsoDay;
+  /** The asker's today: decides stale and the typed-price window. Rows dated after it are not returned. */
+  today: IsoDay;
+  /** The asker, when known: each hit then says whether they are one of its contributors (`mine`). Never widens what is returned. */
+  userId?: string;
+}
+
+/** One shared price. No contributor key leaves the book: only how many people back it. */
+export interface PriceHit {
+  country: CountryCode;
+  shopKey: string;
+  /** The shop as a reply shows it ('Tesco'). */
+  shop: string;
+  itemKey: string;
+  label: string;
+  size: string | null;
+  priceMinor: Pence;
+  currency: CurrencyCode;
+  loyaltyMinor?: Pence;
+  loyaltyScheme?: LoyaltyScheme;
+  seenDay: IsoDay;
+  source: 'receipt' | 'typed';
+  /** How many different people gave this price. */
+  people: number;
+  /** Seen more than PRICE_FRESH_DAYS before `today`: show only as "last seen". */
+  stale: boolean;
+  /** The asker is one of the contributors (false when no userId was given). */
+  mine: boolean;
+  /** The same price as PriceEvidence (source 'book'), ready for a reply (rule A). */
+  evidence: PriceEvidence;
+}
+
+export interface PriceBook {
+  /** Adds one price from one person. Refused (nothing stored) unless every rule above holds. */
+  add(observation: PriceObservation, userId: string): PriceAddResult;
+  /** The prices other people may read for this item, fresh first, then newest, receipts before typed, more people first. */
+  find(query: PriceQuery): PriceHit[];
+  /** Takes the person's key off every row and deletes each row left with no contributor. Returns how many rows changed. */
+  forgetUser(userId: string): number;
+  /** How many rows are kept (shared or not). */
+  size(): number;
+}
+
+const isDay = (d: unknown): d is IsoDay => {
+  if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const t = Date.parse(`${d}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === d;
+};
+const isMinor = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+
+/** The label as kept: one line, single spaces, at most PRICE_LABEL_MAX characters of plain product text. null when refused. */
+export function tidyLabel(label: string): string | null {
+  const s = String(label ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s || s.length > PRICE_LABEL_MAX) return null;
+  // The label is the one piece of text other people read. Plain product words only: no email, phone, account-like number or link.
+  if (hasAccountLikeText(s) || /@|https?:|www\.|\.(?:com|co\.uk|ng)\b/i.test(s)) return null;
+  if (!/^[\p{L}\p{N} &.,'’%()\/+-]+$/u.test(s)) return null;
+  return s;
+}
+
+type Checked = { row: Omit<StoredPriceRow, 'contributors' | 'source'>; source: 'receipt' | 'typed' };
+
+/** Every rule an observation must pass. FAIL-SAFE: anything not sure is refused (nothing is shared). */
+function check(o: PriceObservation, userId: string): Checked | PriceAddRefusal {
+  if (o?.source === 'search' && !SHARE_SEARCH_PRICES) return 'search_not_shared';
+  if (o?.source !== 'receipt' && o?.source !== 'typed') return 'source';
+  if (o.source === 'receipt' && o.reconciled !== true) return 'not_reconciled';
+  if (typeof userId !== 'string' || !userId) return 'user';
+  const info = COUNTRIES[o.country as CountryCode];
+  if (!info || !Object.prototype.hasOwnProperty.call(COUNTRIES, o.country)) return 'country';
+  if (o.currency !== info.currency) return 'currency';
+  if (typeof o.shopKey !== 'string' || shopKeyOf(o.shopKey) !== o.shopKey) return 'shop';
+  const label = tidyLabel(o.label);
+  if (!label) return 'label';
+  const itemKey = o.itemKey === undefined ? itemKeyOf(label) : (itemKeyOf(o.itemKey) === o.itemKey ? o.itemKey : null);
+  if (!itemKey) return 'item';
+  if (!isMinor(o.amountMinor) || o.amountMinor > PRICE_MAX_MINOR[o.currency]) return 'amount';
+  if (!isDay(o.seenDay)) return 'day';
+  // A loyalty price is kept only when it is a real one: a whole amount below the regular price, with a scheme Stash knows.
+  const loyaltyOk = isMinor(o.loyaltyMinor) && o.loyaltyMinor < o.amountMinor && LOYALTY_SCHEMES.includes(o.loyaltyScheme as LoyaltyScheme);
+  return {
+    source: o.source,
+    row: {
+      country: o.country, shopKey: o.shopKey, itemKey, label, size: sizeOfItemKey(itemKey), priceMinor: o.amountMinor, currency: o.currency,
+      loyaltyMinor: loyaltyOk ? (o.loyaltyMinor as number) : null, loyaltyScheme: loyaltyOk ? (o.loyaltyScheme as LoyaltyScheme) : null,
+      seenDay: o.seenDay,
+    },
+  };
+}
+
+const hashOf = (c: string): string => c.slice(2);
+const people = (contributors: readonly string[]): Set<string> => new Set(contributors.map(hashOf));
+const rowSource = (contributors: readonly string[]): 'receipt' | 'typed' => (contributors.some((c) => c.startsWith('r.')) ? 'receipt' : 'typed');
+
+/**
+ * Is this row readable by people who did not give it? A receipt row: yes. A typed row: only when TYPED_PRICE_MIN_PEOPLE different
+ * people typed this same price for this country, shop and item within PRICE_FRESH_DAYS of this row's day. `siblings` are every row of
+ * the same (country, shop, item).
+ */
+export function rowShared(row: StoredPriceRow, siblings: readonly StoredPriceRow[]): boolean {
+  if (rowSource(row.contributors) === 'receipt') return true;
+  const typed = new Set<string>();
+  for (const r of siblings) {
+    if (r.priceMinor !== row.priceMinor || r.shopKey !== row.shopKey || r.country !== row.country || r.itemKey !== row.itemKey) continue;
+    if (Math.abs(diffDays(r.seenDay, row.seenDay)) > PRICE_FRESH_DAYS) continue;
+    for (const c of r.contributors) if (c.startsWith('t.')) typed.add(hashOf(c));
+  }
+  return typed.size >= TYPED_PRICE_MIN_PEOPLE;
+}
+
+/** The book over a store's backend. Both stores (SQLite, the in-memory JSON one) use this, so the rules are the same in both. */
+export function createPriceBook(backend: PriceBookBackend, contributorHash: ContributorHash): PriceBook {
+  return {
+    add(observation, userId) {
+      const c = check(observation, userId);
+      if (typeof c === 'string') return { ok: false, reason: c };
+      const { row } = c;
+      const me = `${c.source === 'receipt' ? 'r' : 't'}.${contributorHash(userId, row.country, row.shopKey, row.itemKey)}`;
+      return backend.tx(() => {
+        const existing = backend.get(row);
+        let status: 'added' | 'already' = 'added';
+        let saved: StoredPriceRow;
+        if (!existing) {
+          saved = { ...row, source: c.source, contributors: [me] };
+        } else {
+          if (existing.contributors.includes(me)) status = 'already';
+          const contributors = status === 'already' ? existing.contributors : [...existing.contributors, me];
+          // The loyalty price: kept when this one agrees on the scheme; two different loyalty prices keep the HIGHER one (the safe side:
+          // never promise a bigger saving than someone paid). The first label is kept.
+          let { loyaltyMinor, loyaltyScheme } = existing;
+          if (row.loyaltyMinor !== null && (loyaltyScheme === null || loyaltyScheme === row.loyaltyScheme)) {
+            loyaltyMinor = loyaltyMinor === null ? row.loyaltyMinor : Math.max(loyaltyMinor, row.loyaltyMinor);
+            loyaltyScheme = row.loyaltyScheme;
+          }
+          saved = { ...existing, contributors, source: rowSource(contributors), loyaltyMinor, loyaltyScheme };
+        }
+        if (status === 'added' || saved.loyaltyMinor !== existing?.loyaltyMinor) backend.put(saved);
+        const shared = rowShared(saved, backend.group(saved.country, saved.shopKey, saved.itemKey));
+        return { ok: true as const, status, shared };
+      });
+    },
+
+    find(q) {
+      if (!q || !Object.prototype.hasOwnProperty.call(COUNTRIES, q.country) || !isDay(q.today) || !isDay(q.onOrAfterDay)) return [];
+      if (typeof q.itemKey !== 'string' || itemKeyOf(q.itemKey) !== q.itemKey) return []; // a key that is not a key matches nothing
+      const rows = backend.byItem(q.country, q.itemKey, q.shopKey);
+      const hits: PriceHit[] = [];
+      const myHash = new Map<string, string>();
+      for (const r of rows) {
+        if (r.itemKey !== q.itemKey || r.country !== q.country || (q.shopKey !== undefined && r.shopKey !== q.shopKey)) continue;
+        if (r.seenDay < q.onOrAfterDay || r.seenDay > q.today) continue;
+        if (!rowShared(r, rows)) continue;
+        let mine = false;
+        if (q.userId) {
+          if (!myHash.has(r.shopKey)) myHash.set(r.shopKey, contributorHash(q.userId, r.country, r.shopKey, r.itemKey));
+          mine = people(r.contributors).has(myHash.get(r.shopKey) as string);
+        }
+        const stale = diffDays(r.seenDay, q.today) > PRICE_FRESH_DAYS;
+        const shop = shopLabel(r.shopKey);
+        const evidence: PriceEvidence = { amountMinor: r.priceMinor, currency: r.currency, source: 'book', seenDay: r.seenDay, shop };
+        if (r.loyaltyMinor !== null && r.loyaltyScheme !== null) { evidence.loyaltyMinor = r.loyaltyMinor; evidence.loyaltyScheme = r.loyaltyScheme; }
+        if (stale) evidence.stale = true;
+        const hit: PriceHit = {
+          country: r.country, shopKey: r.shopKey, shop, itemKey: r.itemKey, label: r.label, size: r.size, priceMinor: r.priceMinor,
+          currency: r.currency, seenDay: r.seenDay, source: rowSource(r.contributors), people: people(r.contributors).size, stale, mine, evidence,
+        };
+        if (evidence.loyaltyMinor !== undefined) { hit.loyaltyMinor = evidence.loyaltyMinor; hit.loyaltyScheme = evidence.loyaltyScheme; }
+        hits.push(hit);
+      }
+      return hits.sort((a, b) =>
+        Number(a.stale) - Number(b.stale)
+        || (a.seenDay < b.seenDay ? 1 : a.seenDay > b.seenDay ? -1 : 0)
+        || Number(a.source !== 'receipt') - Number(b.source !== 'receipt')
+        || b.people - a.people
+        || a.priceMinor - b.priceMinor
+        || (a.shopKey < b.shopKey ? -1 : a.shopKey > b.shopKey ? 1 : 0));
+    },
+
+    forgetUser(userId) {
+      if (typeof userId !== 'string' || !userId) return 0;
+      return backend.tx(() => {
+        let changed = 0;
+        for (const g of backend.itemGroups()) {
+          const h = contributorHash(userId, g.country, g.shopKey, g.itemKey);
+          for (const r of backend.group(g.country, g.shopKey, g.itemKey)) {
+            const left = r.contributors.filter((c) => hashOf(c) !== h);
+            if (left.length === r.contributors.length) continue;
+            changed += 1;
+            if (left.length === 0) backend.delete(r);
+            else backend.put({ ...r, contributors: left, source: rowSource(left) });
+          }
+        }
+        return changed;
+      });
+    },
+
+    size: () => backend.count(),
+  };
+}
+
+// ---- the in-memory backend (the JSON store: tests and the demo) -----------------------------------------------------------------
+const rowId = (k: PriceRowKey): string => JSON.stringify([k.country, k.shopKey, k.itemKey, k.seenDay, k.priceMinor]);
+const copyRow = (r: StoredPriceRow): StoredPriceRow => ({ ...r, contributors: [...r.contributors] });
+
+/** The same backend in memory. A write that throws inside `tx` leaves the rows as they were before it. */
+export function memoryPriceBackend(): PriceBookBackend {
+  let rows = new Map<string, StoredPriceRow>();
+  return {
+    tx(fn) {
+      const before = new Map(rows);
+      try { return fn(); } catch (e) { rows = before; throw e; }
+    },
+    get: (k) => { const r = rows.get(rowId(k)); return r ? copyRow(r) : undefined; },
+    put: (r) => { rows.set(rowId(r), copyRow(r)); },
+    delete: (k) => { rows.delete(rowId(k)); },
+    byItem: (country, itemKey, shopKey) => [...rows.values()]
+      .filter((r) => r.country === country && r.itemKey === itemKey && (shopKey === undefined || r.shopKey === shopKey)).map(copyRow),
+    itemGroups: () => {
+      const seen = new Map<string, Pick<StoredPriceRow, 'country' | 'shopKey' | 'itemKey'>>();
+      for (const r of rows.values()) seen.set(JSON.stringify([r.country, r.shopKey, r.itemKey]), { country: r.country, shopKey: r.shopKey, itemKey: r.itemKey });
+      return [...seen.values()];
+    },
+    group: (country, shopKey, itemKey) => [...rows.values()]
+      .filter((r) => r.country === country && r.shopKey === shopKey && r.itemKey === itemKey).map(copyRow),
+    count: () => rows.size,
+  };
+}

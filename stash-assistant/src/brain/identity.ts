@@ -61,16 +61,17 @@ export function tokenNeedsRenewal(issuedAt: IsoTime | undefined, ttlMs: number, 
 // ---- removing a user -----------------------------------------------------------------------------------------------
 /**
  * Removes one user and takes back everything of theirs that lives outside their own record: their answers in the shared
- * category library. (Their own category rules, goals, memories, bank credential and every other field live on the record
+ * category library and their keys in the shared price book. (Their own category rules, goals, memories, bank credential and every other field live on the record
  * and go with it.) Every place that removes a user goes through here, never straight to store.remove.
  */
 export function removeUser(deps: Pick<Deps, 'store' | 'library'>, userId: string): void {
+  deps.store.prices?.forgetUser(userId); // their price-book keys first (task 9.2): a crash between leaves the person, never an orphan key
   deps.store.remove(userId);
   deps.library?.forgetUser(userId);
 }
 
 /** Removes every user (the panel's "reset everything"), with the same clean-up as removeUser. */
 export function removeAllUsers(deps: Pick<Deps, 'store' | 'library'>): void {
-  for (const u of deps.store.list()) deps.library?.forgetUser(u.profile.userId);
+  for (const u of deps.store.list()) { deps.store.prices?.forgetUser(u.profile.userId); deps.library?.forgetUser(u.profile.userId); }
   deps.store.clear();
 }

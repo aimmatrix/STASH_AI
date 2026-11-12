@@ -2,10 +2,11 @@
 // every user plus store meta (the virtual clock). Writes are synchronous and
 // atomic (tmp file + rename): this is a single-process prototype.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
 import { analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
 import { syncTimeZone } from '../bank/countries';
+import { createPriceBook, memoryPriceBackend } from '../prices/book';
 import type { AnalyticsEvent, NewAnalyticsEvent, Profile, Store, StoreEvent, StoreMeta, Txn, UserState } from '../types';
 
 interface FileShape { version: 1; meta: StoreMeta; users: Record<string, UserState> }
@@ -29,6 +30,11 @@ export function createStore(opts: StoreOptions = {}): Store {
   const eventKey = opts.analyticsKey ?? analyticsKeyFrom(process.env.ANALYTICS_KEY) ?? randomBytes(32);
   const events: AnalyticsEvent[] = [];
   const onceSeen = new Set<string>();
+  // The shared price book (task 9.2): the same rules as the SQLite store, in memory only (never in the JSON file). Contributors are
+  // keyed with a random key for this store's life, so a hash means nothing outside it.
+  const priceKey = randomBytes(32);
+  const prices = createPriceBook(memoryPriceBackend(), (userId, country, shopKey, itemKey) =>
+    createHmac('sha256', priceKey).update(JSON.stringify(['price', userId, country, shopKey, itemKey])).digest('hex'));
 
   if (file && existsSync(file)) {
     try {
@@ -112,6 +118,7 @@ export function createStore(opts: StoreOptions = {}): Store {
       return true;
     },
     listEvents: () => events.map((e) => ({ ...e, props: { ...e.props } })),
+    prices,
     ping: () => true,
   };
 }

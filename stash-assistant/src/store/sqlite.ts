@@ -21,6 +21,8 @@
 // clear are keyed hashes: the user id and the normalised phone are stored as HMAC-SHA256 values, so `findByPhone` looks a
 // number up by its hash and the file holds no number, no name, no email, no text. With no key the store refuses to start,
 // except in the simulator (SIMULATOR=1) or a test, where it keeps clearly marked plain values (the same rule as bank/vault.ts).
+// Two tables are in the clear on purpose and hold nothing about a person: `events` (analytics, keyed user hashes) and, from schema
+// version 2, `price_book` (src/prices/book.ts: shop, item label, prices, day, and contributors as keyed hashes made per item).
 //
 // FAIL-SAFE: a database that cannot be opened, fails its integrity check, or holds a row that cannot be read (wrong key,
 // damaged) is NEVER treated as empty: the store refuses to start with one plain line and touches nothing, so the owner
@@ -33,7 +35,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { syncTimeZone } from '../bank/countries';
 import { mayStorePlain, readKey } from '../bank/vault';
 import { ANALYTICS_KEY_ENV, analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
-import type { AnalyticsEvent, AnalyticsEventName, NewAnalyticsEvent, Store, StoreEvent, StoreMeta, UserState } from '../types';
+import { createPriceBook, type PriceBookBackend, type StoredPriceRow } from '../prices/book';
+import type { AnalyticsEvent, AnalyticsEventName, CountryCode, CurrencyCode, LoyaltyScheme, NewAnalyticsEvent, Store, StoreEvent, StoreMeta, UserState } from '../types';
 import { normalisePhone } from './store';
 
 /** The environment variable that holds the key for the saved data. */
@@ -101,13 +104,18 @@ const SEALED = 's1.';
 const PLAIN = 'p1.';
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
+/** The index key of a store with no STORE_KEY (simulator, tests): the hashes are then only labels, and are remade when a key is set. */
+const PLAIN_INDEX_KEY = Buffer.from('stash-store-plain-index');
+const plainMac = (label: string, value: string): string => createHmac('sha256', PLAIN_INDEX_KEY).update(`${label}:${value}`).digest('hex');
+/** What a price-book contributor hash is made from: the person and the row's item (so one person's rows cannot be joined). */
+const priceContributorInput = (userId: string, country: string, shopKey: string, itemKey: string): string => JSON.stringify([userId, country, shopKey, itemKey]);
 
 interface Sealer {
   readonly keyed: boolean;
   seal(text: string, aad: string): string;
   open(stored: string, aad: string): string;
-  /** A keyed hash of a value (the user id, the normalised phone). Same input, same output; useless without the key. */
-  mac(label: 'id' | 'phone', value: string): string;
+  /** A keyed hash of a value (the user id, the normalised phone, a price-book contributor). Same input, same output; useless without the key. */
+  mac(label: 'id' | 'phone' | 'price', value: string): string;
   /** The key the analytics user pseudonyms are made with: ANALYTICS_KEY when set (long enough), else derived from STORE_KEY. */
   readonly analyticsKey: Buffer;
 }
@@ -120,7 +128,7 @@ function createSealer(env: Record<string, string | undefined>, onWarn?: (message
   if (!key && !plainOk) {
     throw new StoreError(`${STORE_KEY_ENV} is not set, so Stash will not store people's data unencrypted. Set it to 32 random bytes (openssl rand -hex 32).`);
   }
-  const indexKey = key ? createHmac('sha256', key).update('stash-store/index/v1').digest() : Buffer.from('stash-store-plain-index');
+  const indexKey = key ? createHmac('sha256', key).update('stash-store/index/v1').digest() : PLAIN_INDEX_KEY;
   const fromEnv = analyticsKeyFrom(env[ANALYTICS_KEY_ENV]);
   if (env[ANALYTICS_KEY_ENV]?.trim() && !fromEnv) onWarn?.(`${ANALYTICS_KEY_ENV} is too short to use, so the analytics user keys are made from ${STORE_KEY_ENV} instead.`);
   return {
@@ -203,7 +211,13 @@ function takeLock(file: string): () => void {
 }
 
 // ---- the store ---------------------------------------------------------------------------------------------------------
-const SCHEMA_VERSION = 1;
+// SCHEMA VERSIONS (PRAGMA user_version). 1: kv, users, events (tasks 6.1, 6.2). 2: adds price_book (run 7, task 9.2).
+// Opening a version-1 file adds price_book and sets version 2 in ONE transaction, and only after the key check and every row have been
+// read (a refusal leaves a version-1 file exactly as it was). A kill at any point leaves version 1 or version 2, never between. A
+// version-2 file opens as it is. A newer file is refused. NOTE: the code before run 7 (Railway, d52e688c) refuses a version-2 file
+// ("made by a newer Stash"), so going back to it after this code has opened the database needs the backup taken before the upgrade.
+export const SCHEMA_VERSION = 2;
+/** The version-1 schema, unchanged since task 6.2 (it is still run, as before, on every open of a version-1 file). */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS users (
@@ -226,9 +240,36 @@ CREATE TABLE IF NOT EXISTS events (
   props TEXT NOT NULL
 ) STRICT;
 `;
+/**
+ * Version 2: the shared price book (src/prices/book.ts). Kept in the clear like events: it holds no user id, phone, name or free text
+ * beyond the item label; `contributors` is a JSON array of keyed hashes ('r.<hex>' a receipt, 't.<hex>' typed), never a user id.
+ */
+const PRICE_BOOK_SCHEMA = `
+CREATE TABLE IF NOT EXISTS price_book (
+  country TEXT NOT NULL,
+  shop_key TEXT NOT NULL,
+  item_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  size TEXT,
+  price_minor INTEGER NOT NULL CHECK (price_minor > 0),
+  currency TEXT NOT NULL,
+  loyalty_minor INTEGER CHECK (loyalty_minor IS NULL OR loyalty_minor > 0),
+  loyalty_scheme TEXT,
+  seen_day TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('receipt', 'typed')),
+  contributors TEXT NOT NULL,
+  PRIMARY KEY (country, shop_key, item_key, seen_day, price_minor)
+) STRICT;
+CREATE INDEX IF NOT EXISTS price_book_item ON price_book (country, item_key);
+`;
 
-/** Opens the file and checks it. Any failure releases the lock first and refuses with one plain line; the file is never changed on a refusal. */
-function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, release: () => void): DatabaseSync {
+const hasTable = (db: DatabaseSync, name: string): boolean => !!db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+
+/**
+ * Opens the file and checks it. Any failure releases the lock first and refuses with one plain line; the file is never changed on a refusal.
+ * Returns the version the file had: a new file is made at SCHEMA_VERSION in one transaction; a version-1 file is upgraded later (upgradeToV2).
+ */
+function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, release: () => void): { db: DatabaseSync; version: number } {
   let db: DatabaseSync | undefined;
   try {
     db = new Db(file ?? ':memory:');
@@ -243,9 +284,25 @@ function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, rel
     if (version > SCHEMA_VERSION) throw new StoreError('This database was made by a newer Stash than this one, so it was not opened.');
     const check = db.prepare('PRAGMA quick_check').all() as { quick_check: string }[];
     if (check.length !== 1 || check[0].quick_check !== 'ok') throw new StoreError('The database failed its integrity check, so it was not opened and was not changed. Restore a backup.');
-    db.exec(SCHEMA);
-    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-    return db;
+    if (version === 0) {
+      // A new database: every table and the version in one transaction.
+      const d = db;
+      d.exec('BEGIN IMMEDIATE');
+      try {
+        d.exec(SCHEMA);
+        d.exec(PRICE_BOOK_SCHEMA);
+        d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        d.exec('COMMIT');
+      } catch (e) {
+        try { d.exec('ROLLBACK'); } catch { /* the first failure is the one that matters */ }
+        throw e;
+      }
+    } else if (version === 1) {
+      db.exec(SCHEMA); // as every open of a version-1 file did (IF NOT EXISTS: a file from before the events table gains it)
+    } else if (!hasTable(db, 'price_book')) {
+      throw new StoreError('The database says it is version 2 but has no price book, so it was not opened and was not changed. Restore a backup.');
+    }
+    return { db, version };
   } catch (e) {
     release();
     try { db?.close(); } catch { /* not open */ }
@@ -262,7 +319,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
 
   if (file) mkdirSync(dirname(file), { recursive: true });
   const release = file ? takeLock(file) : () => {};
-  const db = openDatabase(Db, file, release);
+  const { db, version: openedVersion } = openDatabase(Db, file, release);
 
   let meta: StoreMeta = {};
   let users = new Map<string, UserState>();
@@ -377,6 +434,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
         stmt.deleteAll.run(); // the row keys and phone hashes change with the key, so the rows are made again, in the same order
         for (const [, u] of users) writeUser(u, written.get(u.profile.userId) as string);
         if (kvGet('meta') !== undefined) writeMeta();
+        if (openedVersion >= 2) rekeyPriceContributors(); // the contributor hashes change with the key too (or a delete would miss them)
       });
       userOfKey = new Map([...users.keys()].map((id) => [idKeyOf(id), id]));
       // The new (sealed) pages are only in the write-ahead log so far: the main file and any crash-left log still hold every
@@ -395,10 +453,75 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* the key check holds nothing private */ }
       opts.onWarn?.('The database held unencrypted records and they were encrypted with STORE_KEY.');
     }
+    if (openedVersion === 1) {
+      // Version 1 -> 2, only now that the key and every row have been read: the price book and the version, in one transaction.
+      try {
+        tx(() => {
+          db.exec(PRICE_BOOK_SCHEMA);
+          db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        });
+      } catch {
+        throw new StoreError('The database could not be upgraded to this version of Stash (is the disk full?), so it was not opened and was not changed.');
+      }
+    }
   } catch (e) {
     release();
     try { db.close(); } catch { /* already closed */ }
     throw e;
+  }
+
+  // ---- the price book (version 2) ------------------------------------------------------------------------------------------------
+  const priceStmt = {
+    get: db.prepare('SELECT * FROM price_book WHERE country = ? AND shop_key = ? AND item_key = ? AND seen_day = ? AND price_minor = ?'),
+    put: db.prepare(
+      'INSERT INTO price_book (country, shop_key, item_key, label, size, price_minor, currency, loyalty_minor, loyalty_scheme, seen_day, source, contributors) '
+      + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(country, shop_key, item_key, seen_day, price_minor) DO UPDATE SET '
+      + 'label = excluded.label, size = excluded.size, currency = excluded.currency, loyalty_minor = excluded.loyalty_minor, '
+      + 'loyalty_scheme = excluded.loyalty_scheme, source = excluded.source, contributors = excluded.contributors',
+    ),
+    del: db.prepare('DELETE FROM price_book WHERE country = ? AND shop_key = ? AND item_key = ? AND seen_day = ? AND price_minor = ?'),
+    byItem: db.prepare('SELECT * FROM price_book WHERE country = ? AND item_key = ?'),
+    byItemShop: db.prepare('SELECT * FROM price_book WHERE country = ? AND item_key = ? AND shop_key = ?'),
+    groups: db.prepare('SELECT DISTINCT country, shop_key, item_key FROM price_book'),
+    group: db.prepare('SELECT * FROM price_book WHERE country = ? AND shop_key = ? AND item_key = ?'),
+    count: db.prepare('SELECT count(*) AS n FROM price_book'),
+  };
+  const priceBackend: PriceBookBackend = {
+    tx,
+    get: (k) => { const r = priceStmt.get.get(k.country, k.shopKey, k.itemKey, k.seenDay, k.priceMinor) as PriceRowDb | undefined; return r ? priceRowFromDb(r) : undefined; },
+    put: (r) => {
+      priceStmt.put.run(r.country, r.shopKey, r.itemKey, r.label, r.size, r.priceMinor, r.currency, r.loyaltyMinor, r.loyaltyScheme, r.seenDay, r.source, JSON.stringify(r.contributors));
+    },
+    delete: (k) => { priceStmt.del.run(k.country, k.shopKey, k.itemKey, k.seenDay, k.priceMinor); },
+    byItem: (country, itemKey, shopKey) => ((shopKey === undefined ? priceStmt.byItem.all(country, itemKey) : priceStmt.byItemShop.all(country, itemKey, shopKey)) as unknown as PriceRowDb[]).map(priceRowFromDb),
+    itemGroups: () => (priceStmt.groups.all() as { country: string; shop_key: string; item_key: string }[])
+      .map((g) => ({ country: g.country as CountryCode, shopKey: g.shop_key, itemKey: g.item_key })),
+    group: (country, shopKey, itemKey) => (priceStmt.group.all(country, shopKey, itemKey) as unknown as PriceRowDb[]).map(priceRowFromDb),
+    count: () => (priceStmt.count.get() as { n: number }).n,
+  };
+  const prices = createPriceBook(priceBackend, (userId, country, shopKey, itemKey) => sealer.mac('price', priceContributorInput(userId, country, shopKey, itemKey)));
+
+  /**
+   * A simulator database opened with a key (inside the upgrade transaction above): every contributor hash was made with the plain index
+   * key. Each is remade with the real one for the person it belongs to (found by trying every known user). A hash that belongs to no
+   * one still here (a person removed without their prices being forgotten) is dropped, and a row left with no contributor is deleted.
+   */
+  function rekeyPriceContributors(): void {
+    const ids = [...users.keys()];
+    const rows = db.prepare('SELECT * FROM price_book').all() as unknown as PriceRowDb[];
+    const put = db.prepare('UPDATE price_book SET contributors = ?, source = ? WHERE country = ? AND shop_key = ? AND item_key = ? AND seen_day = ? AND price_minor = ?');
+    const del = db.prepare('DELETE FROM price_book WHERE country = ? AND shop_key = ? AND item_key = ? AND seen_day = ? AND price_minor = ?');
+    for (const raw of rows) {
+      const r = priceRowFromDb(raw);
+      const remade: string[] = [];
+      for (const c of r.contributors) {
+        const owner = ids.find((id) => plainMac('price', priceContributorInput(id, r.country, r.shopKey, r.itemKey)) === c.slice(2));
+        if (owner !== undefined) remade.push(`${c.slice(0, 2)}${sealer.mac('price', priceContributorInput(owner, r.country, r.shopKey, r.itemKey))}`);
+      }
+      const keyArgs = [r.country, r.shopKey, r.itemKey, r.seenDay, r.priceMinor] as const;
+      if (remade.length === 0) del.run(...keyArgs);
+      else put.run(JSON.stringify(remade), remade.some((c) => c.startsWith('r.')) ? 'receipt' : 'typed', ...keyArgs);
+    }
   }
 
   function emit(e: StoreEvent) {
@@ -484,6 +607,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       return Number(r.changes) > 0;
     },
     listEvents: () => (stmt.allEvents.all() as unknown as EventRow[]).map(eventFromRow),
+    prices,
     ping: () => (stmt.ping.get() as { ok: number } | undefined)?.ok === 1,
     flush,
     close() {
@@ -512,6 +636,26 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       }); } catch (e) { meta = before; throw e; }
       loadAll();
     },
+  };
+}
+
+/** A row of the price_book table as SQLite returns it. */
+interface PriceRowDb {
+  country: string; shop_key: string; item_key: string; label: string; size: string | null; price_minor: number; currency: string;
+  loyalty_minor: number | null; loyalty_scheme: string | null; seen_day: string; source: string; contributors: string;
+}
+
+/** A price_book row as the book's row. Contributors that cannot be read count as none (the row is then shared with no one). */
+function priceRowFromDb(r: PriceRowDb): StoredPriceRow {
+  let contributors: string[] = [];
+  try {
+    const c = JSON.parse(r.contributors) as unknown;
+    if (Array.isArray(c)) contributors = c.filter((x): x is string => typeof x === 'string' && /^[rt]\./.test(x));
+  } catch { /* none */ }
+  return {
+    country: r.country as CountryCode, shopKey: r.shop_key, itemKey: r.item_key, label: r.label, size: r.size ?? null,
+    priceMinor: Number(r.price_minor), currency: r.currency as CurrencyCode, loyaltyMinor: r.loyalty_minor === null ? null : Number(r.loyalty_minor),
+    loyaltyScheme: (r.loyalty_scheme ?? null) as LoyaltyScheme | null, seenDay: r.seen_day, source: r.source === 'receipt' ? 'receipt' : 'typed', contributors,
   };
 }
 
