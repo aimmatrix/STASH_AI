@@ -28,6 +28,10 @@
 // shows one product's price for another. So the item key keeps every word and the size ("semi skimmed milk 1.13l"), and the shop key is
 // the merchant library's key only when that key names ONE shop (TESCO for 'TESCO STORES 3317'), never a group (PETROL for 'SHELL').
 //
+// RUN 8: small-format shops (question 118) are keys of their own ('TESCO EXPRESS', formatShopKeyOf; same column, no schema change),
+// and a typed label loses a "for <name>" tail and possessive names before it can be shared, or is refused if a name is left
+// (question 120, shareableTypedLabel).
+//
 // Money is integer minor units with its currency on every row; the currency must be the country's. Rule A: a book price is evidence
 // for a shown item price, never a plan figure. Nothing here changes the week, the day or a logged amount.
 import { COUNTRIES } from '../bank/countries';
@@ -148,8 +152,59 @@ export function shopKeyOf(shop: string | { description?: string; counterparty?: 
   return key;
 }
 
+// ---- small-format shops (run 8, question 118: "separate shops when prices differ") ---------------------------------------------
+// Tesco Express, Sainsbury's Local, Morrisons Daily and Asda Express charge more than the big shops, so a price seen at one is kept
+// under its own key. The Co-op stays one key (its shops share one price list). shopKeyOf itself is unchanged (habits, basket
+// questions and loyalty still group every Tesco under 'TESCO'): formatShopKeyOf is the price book's finer key, used where a receipt or
+// a bank line NAMES the format. FAIL-SAFE: a line that does not name the format ('TESCO STORES 3317') is the main shop, as before.
+
+export interface SmallFormat {
+  /** The price-book shop key ('TESCO EXPRESS'). */
+  key: string;
+  /** The main shop's key ('TESCO'). */
+  main: string;
+  /** How a reply names it ('Tesco Express'). */
+  label: string;
+  /** The format's own word, for "Tesco price; Express can be higher". */
+  word: string;
+}
+
+export const SMALL_FORMATS: readonly SmallFormat[] = [
+  { key: 'TESCO EXPRESS', main: 'TESCO', label: 'Tesco Express', word: 'Express' },
+  { key: 'SAINSBURYS LOCAL', main: 'SAINSBURYS', label: "Sainsbury's Local", word: 'Local' },
+  { key: 'MORRISONS DAILY', main: 'MORRISONS', label: 'Morrisons Daily', word: 'Daily' },
+  { key: 'ASDA EXPRESS', main: 'ASDA', label: 'Asda Express', word: 'Express' },
+];
+
+/** The small format a shop key names, or null ('TESCO EXPRESS' -> Tesco Express; 'TESCO' -> null). */
+export function smallFormatOf(shopKey: string | null | undefined): SmallFormat | null {
+  return SMALL_FORMATS.find((f) => f.key === shopKey) ?? null;
+}
+
+/** The main shop's key for a small-format key ('TESCO EXPRESS' -> 'TESCO'); any other key as it is. */
+export function mainShopKeyOf(shopKey: string): string {
+  return smallFormatOf(shopKey)?.main ?? shopKey;
+}
+
+/**
+ * The price book's shop key: shopKeyOf, except that a receipt or bank line that names a small format gets that format's key
+ * ('TESCO EXPRESS 1234', 'Tesco Express' -> 'TESCO EXPRESS'; "Sainsbury's Local" -> 'SAINSBURYS LOCAL'; 'TESCO STORES 3317' -> 'TESCO';
+ * 'Co-op' -> 'CO-OP'). A format key gives itself back. null exactly when shopKeyOf is null.
+ */
+export function formatShopKeyOf(shop: string | { description?: string; counterparty?: string }): string | null {
+  const key = shopKeyOf(shop);
+  if (!key) return null;
+  const formats = SMALL_FORMATS.filter((f) => f.main === key);
+  if (formats.length === 0) return key;
+  const t = typeof shop === 'string' ? { description: shop } : { description: shop.description ?? '', counterparty: shop.counterparty };
+  const cleaned = merchantName(t as { description: string; counterparty?: string });
+  return formats.find((f) => containsWords(cleaned, f.key))?.key ?? key;
+}
+
 /** How a shop key reads in a reply: the merchant library's name for its own key ('Tesco', "Sainsbury's"), else title case. */
 export function shopLabel(shopKey: string): string {
+  const format = smallFormatOf(shopKey);
+  if (format) return format.label;
   const info = lookupMerchant(shopKey);
   return info && info.key === shopKey ? info.label : titleCaseKey(shopKey);
 }
@@ -180,6 +235,11 @@ export interface PriceObservation {
   source: PriceSource;
   /** Receipt lines only: the receipt reconciled (task 10.3). A receipt line without it is refused. */
   reconciled?: boolean;
+  /**
+   * Typed prices only (run 8, question 120): the names the giver uses (their own first name, their contacts), so a "for Jay" tail or
+   * "Jay's" can be taken off the label before it is shared. Read for that check only: never stored, never in a row.
+   */
+  personNames?: readonly string[];
 }
 
 /**
@@ -383,6 +443,67 @@ export function tidyOwnLabel(label: string): string | null {
   return s;
 }
 
+// ---- a typed label before it is shared (run 8, question 120: "tighter") -----------------------------------------------------------
+// A price someone typed carries their own words ("nappies for Jay", "mum's cake"). Before such a label can enter the shared book, a
+// "for <person>" tail and a possessive name are taken off; if a name is still left anywhere, the label is refused. The person's own
+// basket keeps their words (basketTurn.ts keeps the item as typed; only the book's copy is changed). FAIL-SAFE (the shared book): an
+// unknown word after "for" might be a name, so the label is refused (one shared price fewer), never kept with it.
+
+/** Words after "for" that say who it is for: taken off with the tail. Family words are matched apart (FAMILY_WORDS). */
+const FOR_PERSON_WORDS = new Set([
+  'me', 'myself', 'him', 'her', 'them', 'us', 'son', 'daughter', 'wife', 'husband', 'partner', 'boyfriend', 'girlfriend', 'bf', 'gf',
+  'friend', 'friends', 'mate', 'mates', 'flatmate', 'flatmates', 'housemate', 'housemates', 'boss', 'neighbour', 'neighbours',
+  'nephew', 'niece', 'cousin', 'cousins', 'fiance', 'fiancee', 'bestie', 'hubby',
+]);
+/** Family words: a person, never a product ('mum', 'nan', 'uncle'). 'family' and 'parent' are left out ('family pack'). */
+const FAMILY_WORDS = new Set([
+  'mum', 'mummy', 'mom', 'mother', 'dad', 'daddy', 'father', 'nan', 'nana', 'nanna', 'nanny', 'gran', 'granny', 'grandad', 'grandma',
+  'grandpa', 'grandmother', 'grandfather', 'bro', 'brother', 'sis', 'sister', 'aunt', 'aunty', 'auntie', 'uncle',
+]);
+/** Little words in a "for" tail that name nobody ('for my mum' -> mum; 'for the week'). */
+const TAIL_FILLER = new Set(['my', 'the', 'a', 'an', 'our', 'his', 'their', 'your', 'and', '&', 'of']);
+/** Words after "for" that describe the product, not a person: the label is kept whole ('bags for life', 'food for dogs'). */
+const FOR_NOT_A_PERSON = new Set([
+  'life', 'dog', 'dogs', 'cat', 'cats', 'pet', 'pets', 'puppy', 'puppies', 'kitten', 'kittens', 'baby', 'babies', 'kids', 'children',
+  'toddlers', 'men', 'women', 'adults', 'lunch', 'lunches', 'dinner', 'dinners', 'breakfast', 'supper', 'party', 'parties', 'school',
+  'work', 'office', 'week', 'weekend', 'tonight', 'today', 'tomorrow', 'christmas', 'xmas', 'easter', 'birthday', 'bbq', 'picnic',
+  'house', 'home', 'garden', 'car', 'cooking', 'baking', 'roasting', 'frying', 'cleaning', 'dishwasher', 'hair', 'skin', 'face',
+  'body', 'sensitive', 'two', 'one', 'four', 'six', 'everyone', 'all', 'later', 'sharing', 'microwave', 'oven',
+]);
+
+/** A word as matched: lower case, the possessive and every mark taken off ("Jay's" -> 'jay', '(mum)' -> 'mum'). */
+const wordBase = (w: string): string => w.toLowerCase().replace(/['’]s(?=[^\p{L}\p{N}]*$)/u, '').replace(/[^\p{L}\p{N}&]/gu, '');
+const isPossessive = (w: string): boolean => /\p{L}['’]s[^\p{L}\p{N}]*$/u.test(w);
+
+/** A word that IS a name or a family word: never left in a shared label. */
+function isNameWord(base: string, names: ReadonlySet<string>): boolean {
+  return base !== '' && (GIVEN_NAMES.has(base) || names.has(base) || FAMILY_WORDS.has(base));
+}
+
+/**
+ * The typed label as the shared book may take it, or null (refused). 'nappies for Jay' -> 'nappies'; 'cake for my mum' -> 'cake';
+ * "Jay's nappies" -> 'nappies'; 'bags for life' -> 'bags for life'; 'nappies for Jayden' -> null (an unknown word after "for");
+ * 'Jack Daniels' -> null (a name left). `personNames` are the giver's own first name and contacts (matched whatever their case).
+ */
+export function shareableTypedLabel(label: string, personNames: readonly string[] = []): string | null {
+  const names = new Set(personNames.map((n) => wordBase(String(n ?? ''))).filter(Boolean));
+  let words = String(label ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  // 1. A "for ..." tail (the last "for" that has words before it).
+  const at = words.map(wordBase).lastIndexOf('for');
+  if (at > 0) {
+    const tail = words.slice(at + 1).map(wordBase).filter((w) => w && !TAIL_FILLER.has(w));
+    const person = tail.length === 0 || tail.some((w) => isNameWord(w, names) || FOR_PERSON_WORDS.has(w));
+    if (person) words = words.slice(0, at);
+    else if (!tail.every((w) => FOR_NOT_A_PERSON.has(w) || PRODUCT_WORDS.has(w) || /^\d/.test(w))) return null;
+  }
+  // 2. A possessive name or family word anywhere ("Jay's nappies", "mum's cake").
+  words = words.filter((w) => !(isPossessive(w) && isNameWord(wordBase(w), names)));
+  // 3. A name still left anywhere: refused.
+  if (words.length === 0 || words.some((w) => isNameWord(wordBase(w), names))) return null;
+  const out = words.join(' ').replace(/^[\s,.&+-]+|[\s,.&+-]+$/g, '');
+  return out || null;
+}
+
 type Checked = { row: Omit<StoredPriceRow, 'contributors' | 'source'>; source: 'receipt' | 'typed' };
 
 /** Every rule an observation must pass. FAIL-SAFE: anything not sure is refused (nothing is shared). */
@@ -394,10 +515,20 @@ function check(o: PriceObservation, userId: string): Checked | PriceAddRefusal {
   const info = COUNTRIES[o.country as CountryCode];
   if (!info || !Object.prototype.hasOwnProperty.call(COUNTRIES, o.country)) return 'country';
   if (o.currency !== info.currency) return 'currency';
-  if (typeof o.shopKey !== 'string' || shopKeyOf(o.shopKey) !== o.shopKey) return 'shop';
-  const label = tidyLabel(o.label);
+  // A small-format key ('TESCO EXPRESS', question 118) is a shop key of its own; every other key must be shopKeyOf's.
+  if (typeof o.shopKey !== 'string' || formatShopKeyOf(o.shopKey) !== o.shopKey) return 'shop';
+  // Question 120: a typed label loses a "for <name>" tail and a possessive name first, and is refused if a name is still left.
+  const names = Array.isArray(o.personNames) ? o.personNames : [];
+  const given = o.source === 'typed' ? shareableTypedLabel(o.label, names) : o.label;
+  if (given === null) return 'label';
+  const label = tidyLabel(given);
   if (!label) return 'label';
-  const itemKey = o.itemKey === undefined ? itemKeyOf(label) : (itemKeyOf(o.itemKey) === o.itemKey ? o.itemKey : null);
+  const stripped = o.source === 'typed' && label !== tidyLabel(o.label);
+  let itemKey: string | null;
+  if (o.itemKey === undefined || stripped) itemKey = itemKeyOf(label); // a stripped label's key is made from what is left, never the words taken off
+  else if (itemKeyOf(o.itemKey) !== o.itemKey) itemKey = null;
+  else if (o.source === 'typed' && shareableTypedLabel(o.itemKey, names) !== o.itemKey) return 'label'; // a typed key that carries a name
+  else itemKey = o.itemKey;
   if (!itemKey) return 'item';
   if (!isMinor(o.amountMinor) || o.amountMinor > PRICE_MAX_MINOR[o.currency]) return 'amount';
   if (!isDay(o.seenDay) || !isDay(o.today) || diffDays(o.today, o.seenDay) > 1) return 'day';

@@ -102,6 +102,8 @@ export interface BasketLineView {
   leadLoyalty: boolean;
   /** The day the price was seen (the receipt's day, the book row's, the page's). */
   seen?: IsoDay;
+  /** Question 118: at a small-format shop this price is the main shop's ("Tesco price; Express can be higher"). */
+  fallback?: { main: string; format: string };
 }
 
 /** 'Pizzas', 'Warburtons toastie': the person's words with a capital, nothing that would read as a question or as formatting. */
@@ -112,6 +114,7 @@ export function shownItem(name: string): string {
 
 /**
  * 'Milk £1.65 (your receipt, 3 Nov)'; 'Chicken £5.50 (you said)'; 'Bread about £1.40, or £1.10 with Clubcard (seen 5 Nov)';
+ * at Tesco Express from Tesco's rows (question 118): 'Bread about £1.40 (Tesco price; Express can be higher, seen 5 Nov)';
  * with the card: 'Bread about £1.10 with Clubcard, £1.40 without (seen 5 Nov)'; 'Pizzas x2 about £3.50 each (seen online 12 Nov)'.
  */
 export function basketLine(v: BasketLineView): string {
@@ -127,7 +130,8 @@ export function basketLine(v: BasketLineView): string {
   }
   const when = v.seen ? formatDayMonth(v.seen) : '';
   const mark = v.from === 'receipt' ? `your receipt${when ? `, ${when}` : ''}` : v.from === 'book' ? `seen ${when}` : `seen online ${when}`;
-  return `${name} ${price} (${mark.trim()})`;
+  const fallback = v.fallback ? `${v.fallback.main} price; ${v.fallback.format} can be higher, ` : '';
+  return `${name} ${price} (${fallback}${mark.trim()})`;
 }
 
 /** The header of the priced reply. */

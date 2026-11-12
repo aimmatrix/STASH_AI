@@ -33,7 +33,7 @@ import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, moneyMentions, withCurrency } from '../money';
 import { itemKeyOf, tidyOwnLabel } from '../prices/book';
 import {
-  biggestLine, cheaperElsewhere, coveredMinor, paidLine, priceFromStore, schemeOfShop, searchRung,
+  biggestLine, cheaperElsewhere, coveredMinor, paidLine, priceFromStore, schemeOfShop, searchRung, smallFormatFallback, visitShop,
   type HasCard, type LadderCtx, type PricedItem, type WantedItem,
 } from '../prices/lookup';
 import { keepBasket } from '../receipts/receipt';
@@ -213,6 +213,7 @@ function lineView(i: PricedItem, hasCard: HasCard): copy.BasketLineView | null {
     name: i.name, quantity: i.quantity, from: i.rung, about: i.rung !== 'receipt' || i.approx,
     regular: e.amountMinor, ...(loyal ? { loyalty: e.loyaltyMinor, scheme: e.loyaltyScheme } : {}),
     leadLoyalty: loyal && hasCard(e.loyaltyScheme as LoyaltyScheme), seen: e.seenDay,
+    ...(i.fallback ? { fallback: i.fallback } : {}), // question 118: "Tesco price; Express can be higher"
   };
 }
 
@@ -318,14 +319,17 @@ async function priceAndReply(state: UserState, questionId: string, visit: NonNul
   const names = ownNames(state);
   for (const w of wanted) if (w.typedLineMinor === undefined) w.searchText = withoutNames(w.name, names);
 
-  const ladder: LadderCtx = { state, book: deps.store.prices, userId, country, currency, shopKey: visit.shopKey, shop: visit.shop, day: visit.day, today };
+  // Question 118: a bank line that names a small format (TESCO EXPRESS) is priced at that format first (prices/lookup.ts visitShop).
+  const at = visitShop(state, visit);
+  const ladder: LadderCtx = { state, book: deps.store.prices, userId, country, currency, shopKey: at.shopKey, shop: at.shop, day: visit.day, today };
   let items = priceFromStore(wanted, ladder);
 
   // Rung 4: Parallel, only with SEARCH_ENABLED=1, a market and a grocer it covers. The service spends the person's own count and
   // checks the key, the model, the pause and the ceiling before any fetch.
   if (featureOn(env, 'SEARCH_ENABLED') && isSupportedMarket(country, currency) && findGroceryShop(visit.shop) && items.some((i) => i.rung === 'unknown')) {
     const searchDeps = { env, store: deps.store, llm: deps.llm, log: deps.log ?? (() => {}), now: () => deps.clock.now().getTime() };
-    const r = await searchRung(items, (item) => lookupGroceryPrice(userId, { item, shop: visit.shop, country, today }, searchDeps), currency);
+    // An online price is always the main shop's (visit.shop is the habit's shop, 'Tesco'): marked at a small format (question 118).
+    const r = await searchRung(items, (item) => lookupGroceryPrice(userId, { item, shop: visit.shop, country, today }, searchDeps), currency, undefined, smallFormatFallback(at.shopKey));
     items = r.items;
     // The service wrote the person's count to the store while it ran: read them again before writing anything back.
     if (!stillWanted(deps, userId, state)) return;
@@ -336,7 +340,8 @@ async function priceAndReply(state: UserState, questionId: string, visit: NonNul
   for (const i of items) {
     if (i.rung !== 'typed' || i.typedUnitMinor === undefined) continue;
     try {
-      deps.store.prices.add({ country, currency, shopKey: visit.shopKey, label: i.name, amountMinor: i.typedUnitMinor, seenDay: visit.day, today, source: 'typed' }, userId);
+      // personNames (question 120): the book takes "for Jay" / "Jay's" off its own copy of the label, or refuses it; never stored.
+      deps.store.prices.add({ country, currency, shopKey: at.shopKey, label: i.name, amountMinor: i.typedUnitMinor, seenDay: visit.day, today, source: 'typed', personNames: names }, userId);
     } catch {
       // The book is shared evidence, never needed for the reply.
     }
@@ -345,7 +350,7 @@ async function priceAndReply(state: UserState, questionId: string, visit: NonNul
   // The person's own record of what they were told (searched prices live only here, rule B). No txnId: a typed list never holds the
   // payment, so a receipt of the same visit still links to it silently (receiptTurn.ts nearPayments skips held payments).
   const basket: Basket = {
-    id: basketId(now), shop: visit.shop, shopKey: visit.shopKey, day: visit.day, currency, source: 'typed',
+    id: basketId(now), shop: at.shop, shopKey: at.shopKey, day: visit.day, currency, source: 'typed',
     items: items.map((i): BasketItem => ({
       name: i.name, itemKey: i.itemKey, quantity: i.quantity,
       ...(i.typedLineMinor !== undefined ? { lineMinor: i.typedLineMinor } : {}),
@@ -357,7 +362,7 @@ async function priceAndReply(state: UserState, questionId: string, visit: NonNul
 
   const hasCard: HasCard = (scheme) => loyaltyOf(state, scheme) === 'has';
   const reply = withCurrency(currency, () => composeBasketReply({
-    items, shop: visit.shop, bankTotal: visit.amountMinor, hasCard, ladder,
+    items, shop: at.shop, bankTotal: visit.amountMinor, hasCard, ladder,
     askScheme: (schemes) => schemes.find((s) => s === schemeOfShop(visit.shopKey) && mayAskLoyalty(state, s, now, env)) ?? null,
   }));
   deps.store.put(state);

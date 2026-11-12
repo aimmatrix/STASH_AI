@@ -2,7 +2,7 @@
 // argument (the receipt's printed total once it has reconciled, or the account's own figures) and is written by the money formatter in
 // the person's own currency (the caller runs these inside withCurrency).
 import type { CurrencyCode, Pence } from '../types';
-import { formatExact } from '../money';
+import { currentCurrency, formatExact } from '../money';
 
 const items = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`;
 const whose = (shop: string | null): string => (shop ? `your ${shop} receipt` : 'your receipt');
@@ -16,8 +16,18 @@ export const PHOTO_OTHER_LINE = "That doesn't look like a receipt. I can read re
  */
 export const SCREENSHOT_NOT_YET_LINE = "That looks like a banking app screen. I can't add payments from those yet.";
 
-/** A receipt that does not add up to its own total (or could not be read at all): nothing is kept. */
+/** A receipt that does not add up to its own total (or could not be read at all), or "no" to its tax question: nothing is kept. */
 export const RECEIPT_NOT_RECONCILED_LINE = "I couldn't make that receipt add up to its total. Could you send a flatter photo, or type what you got?";
+
+/**
+ * Question 132: lines short of the printed total by a tax-shaped gap (receipts/receipt.ts missingTaxGap). The exact words of the brief:
+ * "The items come to £13.20 and the total is £15.20. Add the £2.00 as tax?". Pounds are shown with their pence here (£2.00, not £2), so
+ * the three figures read alike and add up on the page; naira stay whole (formatExact).
+ */
+export function receiptTaxAsk(i: { items: Pence; total: Pence; tax: Pence }): string {
+  return `The items come to ${withPence(i.items)} and the total is ${withPence(i.total)}. Add the ${withPence(i.tax)} as tax?`;
+}
+const withPence = (p: Pence): string => (currentCurrency() === 'NGN' || Math.round(p) % 100 !== 0 ? formatExact(p) : `${formatExact(p)}.00`);
 
 const CURRENCY_WORD: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira' };
 

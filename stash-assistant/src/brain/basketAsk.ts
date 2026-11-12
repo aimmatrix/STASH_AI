@@ -28,7 +28,7 @@ import { currentCurrency, withCurrency } from '../money';
 import { detectHabits, habitMatters, type Habit, type HabitMatter } from '../engine/habits';
 import { obligationTxnIds } from '../engine/analyse';
 import { BASKET_QUEUE_DAYS, questionId } from '../engine/questions';
-import { shopKeyOf } from '../prices/book';
+import { mainShopKeyOf, shopKeyOf } from '../prices/book';
 import { ASK_IGNORED_AFTER_MS, isNoAsk, recordAsk, settleAsk, shouldAsk, usualBasket } from './knowledge';
 import * as copy from '../copy/basket';
 
@@ -146,7 +146,7 @@ export function usualItems(state: UserState, shopKey: string): string[] | null {
   const lists: { day: IsoDay; at: string; items: ListItem[] }[] = [];
   const held = new Set<string>();
   for (const b of state.baskets ?? []) {
-    if (b.shopKey.toLowerCase() !== k) continue;
+    if (mainShopKeyOf(b.shopKey).toLowerCase() !== k) continue; // a Tesco Express basket is a Tesco one here (question 118)
     if (b.questionId) held.add(b.questionId);
     lists.push({ day: b.day, at: b.at, items: basketListItems(b.items.map((i) => i.name).join(', ')) });
   }

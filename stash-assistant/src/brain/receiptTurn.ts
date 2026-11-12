@@ -20,22 +20,31 @@
 // PRIVACY: the image bytes live only in this call's memory: they go to the model inside one request and are never put in the state, a
 // message, an event or a log. What is kept is the shop, the day, the total and the product lines.
 //
+// RUN 8 (MEDIA_ENABLED=1, like everything here):
+//  - question 118: a receipt that names a small format ('TESCO EXPRESS') is kept and priced under that format's own key
+//    (prices/book.ts formatShopKeyOf); it still links to a bank payment at the main shop ('TESCO STORES 3317').
+//  - question 132: a receipt whose lines fall short of its total by a tax-shaped gap is no longer refused: "The items come to £13.20
+//    and the total is £15.20. Add the £2.00 as tax?". Nothing is kept before the answer (the receipt waits in the flow). Yes keeps it
+//    with one tax line (Basket.taxMinor; never an item, never in the price book) and goes on as for any receipt; no refuses it as before.
+//
 // GATE: MEDIA_ENABLED=1 (receiptsOn). The inbound path only hands over pictures with the flag on; this checks it again. With it unset
 // nothing here runs. Price-book sharing has no switch of its own: a receipt that reconciles is shared at once (RECEIPT_PRICES_SHARED,
 // the section 12 default "a reconciled receipt is shared at once"). Loyalty knowledge ("has a Clubcard") is written only when knowledge
 // is on (BASKETS_ENABLED or SPLIT_ENABLED, knowledge.ts knowledgeOn).
-import type { Basket, CurrencyCode, Deps, FlowState, IsoDay, OutboundKind, Snapshot, Txn, UserState, VisionImage } from '../types';
+import type {
+  Basket, CurrencyCode, Deps, FlowState, IsoDay, LoyaltyScheme, OutboundKind, ReceiptTaxHold, Snapshot, Txn, UserState, VisionImage,
+} from '../types';
 import { featureOn } from '../features';
 import { addDays, diffDays } from '../clock';
 import { currentCurrency, floorToPound, moneyMentions, roundToPound, threshold } from '../money';
 import { parseRules } from './rules';
 import { track } from '../analytics';
 import { readImage, type ReceiptRead } from '../media/read';
-import { shopKeyOf, shopLabel, tidyLabel } from '../prices/book';
+import { formatShopKeyOf, mainShopKeyOf, shopKeyOf, shopLabel, tidyLabel } from '../prices/book';
 import { BASKET_ANSWER_MAX } from '../engine/answers';
 import {
-  basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, productLines, receiptDay, RECEIPT_LINK_DAYS, sameReceipt,
-  type ProductLine,
+  basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, missingTaxGap, productLines, receiptDay, RECEIPT_LINK_DAYS,
+  sameReceipt, type ProductLine,
 } from '../receipts/receipt';
 import { knowledgeOn, loyaltyOf, setLoyalty } from './knowledge';
 import { currencyMismatch, noted } from '../copy/afford';
@@ -100,7 +109,9 @@ function nearPayments(state: UserState, basket: Basket): Txn[] {
  */
 export function findReceiptPayment(state: UserState, basket: Basket): { txn: Txn; from: 'bank' | 'cash' } | null {
   if (!basket.shopKey) return null;
-  const same = nearPayments(state, basket).filter((t) => t.type !== 'transfer_own' && shopKeyOf(t) === basket.shopKey);
+  // Question 118: a Tesco Express receipt is paid to TESCO STORES on the bank line; payments match on the main shop's key.
+  const main = mainShopKeyOf(basket.shopKey);
+  const same = nearPayments(state, basket).filter((t) => t.type !== 'transfer_own' && shopKeyOf(t) === main);
   const bank = same.find((t) => !isCash(t));
   if (bank) return { txn: bank, from: 'bank' };
   const cash = same.find(isCash);
@@ -182,19 +193,21 @@ function link(c: ReceiptTurnCtx | { deps: Deps; now: Date }, state: UserState, b
   return answered;
 }
 
-/** The product lines to the shared price book (rule B: receipts only; rule A: evidence only). Refused lines are simply not kept. */
-function sharePrices(c: ReceiptTurnCtx, state: UserState, r: ReceiptRead, shopKey: string, day: IsoDay, lines: readonly ProductLine[], currency: CurrencyCode): void {
+/**
+ * The product lines to the shared price book (rule B: receipts only; rule A: evidence only). Refused lines are simply not kept. Only
+ * product lines are ever passed here: a receipt's tax line (question 132) is never one, so it never reaches the book.
+ */
+function sharePrices(k: KeepCtx, state: UserState, scheme: LoyaltyScheme | null, shopKey: string, day: IsoDay, lines: readonly ProductLine[], currency: CurrencyCode): void {
   if (!RECEIPT_PRICES_SHARED) return;
   const country = state.profile.country ?? 'GB';
-  const scheme = loyaltySchemeOf(r.loyaltyScheme, shopKey);
   for (const l of lines) {
     if (l.unitMinor === null) continue; // a weighed item or a line that does not divide: no price for one
     try {
-      c.deps.store.prices.add({
+      k.deps.store.prices.add({
         country, currency, shopKey, label: l.label, itemKey: l.itemKey, amountMinor: l.unitMinor,
         ...(scheme && l.loyaltyUnitMinor !== null ? { loyaltyMinor: l.loyaltyUnitMinor, loyaltyScheme: scheme } : {}),
-        seenDay: day, source: 'receipt', reconciled: true, today: c.snap.today,
-      }, c.userId);
+        seenDay: day, source: 'receipt', reconciled: true, today: k.today,
+      }, k.userId);
     } catch {
       // The book is shared evidence, never needed for the reply: a store error leaves the person's own basket as it is.
     }
@@ -202,13 +215,11 @@ function sharePrices(c: ReceiptTurnCtx, state: UserState, r: ReceiptRead, shopKe
 }
 
 /** A receipt with loyalty savings printed against its lines names the person's card: noted once, never over what they said. */
-function noteLoyalty(c: ReceiptTurnCtx, state: UserState, r: ReceiptRead, shopKey: string | null, lines: readonly ProductLine[]): void {
-  const env = c.env ?? process.env;
-  if (!knowledgeOn(env)) return;
-  const scheme = loyaltySchemeOf(r.loyaltyScheme, shopKey);
+function noteLoyalty(k: KeepCtx, state: UserState, scheme: LoyaltyScheme | null, lines: readonly ProductLine[]): void {
+  if (!knowledgeOn(k.env)) return;
   if (!scheme || !lines.some((l) => l.loyaltySavingMinor > 0)) return;
   if (loyaltyOf(state, scheme) !== undefined) return;
-  setLoyalty(state, scheme, 'has', 'receipt', c.now);
+  setLoyalty(state, scheme, 'has', 'receipt', k.now);
 }
 
 /**
@@ -260,42 +271,78 @@ async function receiptReply(state: UserState, r: ReceiptRead, c: ReceiptTurnCtx,
       : copy.receiptOtherCurrency({ code, mine }));
     return;
   }
-  const check = checkReceipt(r, { amountCapMinor: threshold('amount_cap', mine) });
-  if (!check.ok) { await c.say('reply', copy.RECEIPT_NOT_RECONCILED_LINE); return; }
+  const cap = { amountCapMinor: threshold('amount_cap', mine) };
+  const check = checkReceipt(r, cap);
+  // Question 132: a tax-shaped gap is asked about, the app's way; any other refusal is the one line, as before.
+  const gap = check.ok ? null : missingTaxGap(r, cap);
+  if (!check.ok && !gap) { await c.say('reply', copy.RECEIPT_NOT_RECONCILED_LINE); return; }
 
-  const shopKey = shopKeyOf(r.merchant);
+  const shopKey = formatShopKeyOf(r.merchant); // question 118: 'TESCO EXPRESS' when the receipt names the format
   const shop = shopShown(r, shopKey);
   const day = receiptDay(r, c.snap.today);
   const lines = productLines(r);
+  const scheme = loyaltySchemeOf(r.loyaltyScheme, shopKey);
   const fresh = basketFromReceipt({
     id: basketId(c.now), shop: shop ?? 'Shop', shopKey: shopKey ?? '', day, currency: mine, totalMinor: r.totalMinor, lines, at: c.now.toISOString(),
   });
+  if (gap) {
+    // Nothing is kept yet: the receipt waits in the flow for the answer (receiptFlowAnswer). The same receipt already kept is said so.
+    // The same receipt already kept (they said yes before) goes on as a kept one, with no second tax question.
+    const kept = (state.baskets ?? []).find((b) => sameReceipt(b, fresh));
+    if (!kept) {
+      const tax: ReceiptTaxHold = { gapMinor: gap.gapMinor, itemsMinor: gap.itemsMinor, basket: fresh, lines: lines.map((l) => ({ ...l })), scheme, shop };
+      state.flow = { type: 'receipt_log', basketId: fresh.id, amountMinor: r.totalMinor, currency: mine, day, label: shop ?? 'shopping', at: c.now.toISOString(), tax };
+      await c.say('question', copy.receiptTaxAsk({ items: gap.itemsMinor, total: r.totalMinor, tax: gap.gapMinor }));
+      return;
+    }
+  }
+  const out = keepReceipt(state, { fresh, lines, scheme, shop }, {
+    deps: c.deps, userId: c.userId, today: c.snap.today, now: c.now, canLogOn: c.canLogOn, env: c.env ?? process.env, mine,
+  });
+  await c.say(out.kind, out.text);
+}
+
+/** What keeping a receipt needs (the photo's turn, or the yes to its tax question). */
+interface KeepCtx {
+  deps: Deps;
+  userId: string;
+  today: IsoDay;
+  now: Date;
+  canLogOn: (day: IsoDay) => boolean;
+  env: Env;
+  mine: CurrencyCode;
+}
+
+/**
+ * A receipt that adds up (on its own, or with the tax the person said yes to): kept as a basket (its product lines to the price book,
+ * its card noted), then linked to its payment, or the cash question, or "Add this £15.20 to today's spending?". Returns the one reply.
+ */
+function keepReceipt(state: UserState, o: { fresh: Basket; lines: readonly ProductLine[]; scheme: LoyaltyScheme | null; shop: string | null }, k: KeepCtx): { kind: OutboundKind; text: string } {
+  const { fresh, lines, scheme, shop } = o;
+  const shopKey = fresh.shopKey || null;
   const again = (state.baskets ?? []).find((b) => sameReceipt(b, fresh));
-  if (again?.txnId) { await c.say('reply', copy.receiptAlreadyHave({ shop })); return; }
+  if (again?.txnId) return { kind: 'reply', text: copy.receiptAlreadyHave({ shop }) };
   const basket = again ?? fresh;
   if (!again) {
     state.baskets = keepBasket(state.baskets, basket);
-    if (shopKey) sharePrices(c, state, r, shopKey, day, lines, mine);
-    noteLoyalty(c, state, r, shopKey, lines);
+    if (shopKey) sharePrices(k, state, scheme, shopKey, basket.day, lines, k.mine);
+    noteLoyalty(k, state, scheme, lines);
   }
   const count = basket.items.length;
-  const total = r.totalMinor;
+  const total = basket.totalMinor ?? 0;
 
   const found = findReceiptPayment(state, basket);
   if (found) {
-    const answered = link(c, state, basket, found.txn.id);
-    await c.say('reply', answered ? copy.receiptAnswersBasket({ shop, count, total }) : copy.receiptLinked({ shop, count, total, from: found.from }));
-    return;
+    const answered = link(k, state, basket, found.txn.id);
+    return { kind: 'reply', text: answered ? copy.receiptAnswersBasket({ shop, count, total }) : copy.receiptLinked({ shop, count, total, from: found.from }) };
   }
   // A cash log of the same total that does not name the shop: asked once, never assumed (finding 1).
   const cash = cashToAsk(state, basket);
   if (cash) {
-    state.flow = { type: 'receipt_log', basketId: basket.id, amountMinor: total, currency: mine, day, label: shop ?? 'shopping', at: c.now.toISOString(), cashId: cash.id };
-    await c.say('question', copy.receiptCashAsk({ shop, count, total, what: cashWords(cash) }));
-    return;
+    state.flow = { type: 'receipt_log', basketId: basket.id, amountMinor: total, currency: k.mine, day: basket.day, label: shop ?? 'shopping', at: k.now.toISOString(), cashId: cash.id };
+    return { kind: 'question', text: copy.receiptCashAsk({ shop, count, total, what: cashWords(cash) }) };
   }
-  const next = addQuestion(state, basket, { today: c.snap.today, canLogOn: c.canLogOn, now: c.now, mine });
-  await c.say(next.kind, next.text);
+  return addQuestion(state, basket, { today: k.today, canLogOn: k.canLogOn, now: k.now, mine: k.mine });
 }
 
 /** The shop as replies name it, from a kept basket. */
@@ -323,7 +370,8 @@ export type ReceiptFlowAction =
  *  - "Add this £15.20 to today's spending?": yes logs it (the router's logSpend, then linkLoggedSpend), unless its payment has come
  *    in since (linked, nothing logged); no keeps the items and logs nothing.
  */
-export function receiptFlowAnswer(state: UserState, flow: ReceiptLogFlow, yes: boolean, o: { deps: Deps; now: Date; today: IsoDay; canLogOn: (day: IsoDay) => boolean }): ReceiptFlowAction {
+export function receiptFlowAnswer(state: UserState, flow: ReceiptLogFlow, yes: boolean, o: { deps: Deps; now: Date; today: IsoDay; canLogOn: (day: IsoDay) => boolean; env?: Env }): ReceiptFlowAction {
+  if (flow.tax) return taxAnswer(state, flow, flow.tax, yes, o);
   const basket = (state.baskets ?? []).find((b) => b.id === flow.basketId);
   if (!basket) return { kind: 'say', out: 'reply', text: noted() };
   const total = flow.amountMinor;
@@ -347,6 +395,23 @@ export function receiptFlowAnswer(state: UserState, flow: ReceiptLogFlow, yes: b
   }
   if (!yes) return { kind: 'say', out: 'reply', text: copy.RECEIPT_NOT_ADDED_LINE };
   return cameIn() ?? { kind: 'log', amount: total, label: flow.label, day: flow.day };
+}
+
+/**
+ * Question 132, the answer to "Add the £2.00 as tax?". Yes: the receipt is kept with one tax line (Basket.taxMinor) and goes on exactly
+ * as a receipt that added up (linked, the cash question, or "Add this £15.20 to today's spending?"); the tax line never reaches the price
+ * book (only product lines are shared). No: refused as before, nothing kept. With MEDIA_ENABLED unset meanwhile, nothing is kept either.
+ */
+function taxAnswer(state: UserState, flow: ReceiptLogFlow, hold: ReceiptTaxHold, yes: boolean, o: { deps: Deps; now: Date; today: IsoDay; canLogOn: (day: IsoDay) => boolean; env?: Env }): ReceiptFlowAction {
+  const env = o.env ?? process.env;
+  if (!yes || !receiptsOn(env) || !(hold.gapMinor > 0) || !hold.basket || !Array.isArray(hold.lines)) {
+    return { kind: 'say', out: 'reply', text: copy.RECEIPT_NOT_RECONCILED_LINE };
+  }
+  const fresh: Basket = { ...hold.basket, items: hold.basket.items.map((i) => ({ ...i })), taxMinor: hold.gapMinor };
+  const out = keepReceipt(state, { fresh, lines: hold.lines, scheme: hold.scheme ?? null, shop: typeof hold.shop === 'string' ? hold.shop : null }, {
+    deps: o.deps, userId: state.profile.userId, today: o.today, now: o.now, canLogOn: o.canLogOn, env, mine: flow.currency,
+  });
+  return { kind: 'say', out: out.kind, text: out.text };
 }
 
 /** After the yes logged the receipt: the basket belongs to that log (and a basket question about it, if any, is answered). */

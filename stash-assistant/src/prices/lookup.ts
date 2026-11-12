@@ -16,9 +16,14 @@
 // KEYS LEAN SPECIFIC (AGENT-RULES fail-safe, a remembered answer): an item matches by its whole item key, with only a plural 's' on
 // the last word ignored ('pizzas' / 'pizza'). The person's own receipts also match when every typed word is in exactly ONE kept receipt
 // product at that shop ("milk" -> their 'Semi Skimmed Milk 2.272L'): that price is still theirs, but it is shown as "about".
+//
+// SMALL-FORMAT SHOPS (run 8, question 118): at Tesco Express, Sainsbury's Local, Morrisons Daily or Asda Express (book.ts SMALL_FORMATS)
+// rungs 2 and 3 read that format's own rows first; only then the main shop's, and a price taken from the main shop is marked
+// (`fallback`) so the reply says "Tesco price; Express can be higher". A searched online price is always the main shop's and is marked
+// the same way at a small format. A main-shop visit never reads a small format's rows.
 import type { Basket, BasketItem, CountryCode, CurrencyCode, IsoDay, LoyaltyScheme, Pence, PriceEvidence, UserState } from '../types';
 import { addDays, diffDays } from '../clock';
-import { itemKeyOf, PRICE_FRESH_DAYS, type PriceBook, type PriceHit } from './book';
+import { formatShopKeyOf, itemKeyOf, mainShopKeyOf, PRICE_FRESH_DAYS, shopLabel, smallFormatOf, type PriceBook, type PriceHit } from './book';
 
 /** The most items of one basket that are looked up through Parallel (each lookup is at most two Parallel requests). */
 export const BASKET_SEARCH_MAX = 6;
@@ -34,7 +39,34 @@ const SCHEME_OF_SHOP: Record<string, LoyaltyScheme> = {
 
 /** The loyalty scheme of a shop key, or null. */
 export function schemeOfShop(shopKey: string): LoyaltyScheme | null {
-  return SCHEME_OF_SHOP[shopKey.toUpperCase()] ?? null;
+  return SCHEME_OF_SHOP[mainShopKeyOf(shopKey.toUpperCase())] ?? null; // a small format takes its main shop's card (Clubcard at Express)
+}
+
+// ---- small-format shops (question 118) ------------------------------------------------------------------------------------------
+
+/** A price at a small-format visit that came from the main shop: "Tesco price; Express can be higher". */
+export interface ShopFallback {
+  /** The main shop as replies name it ('Tesco'). */
+  main: string;
+  /** The format's own word ('Express'). */
+  format: string;
+}
+
+/** The fallback mark for a visit at this shop key, or undefined when the shop is not a small format. */
+export function smallFormatFallback(shopKey: string): ShopFallback | undefined {
+  const f = smallFormatOf(shopKey);
+  return f ? { main: shopLabel(f.main), format: f.word } : undefined;
+}
+
+/**
+ * The shop a basket visit is priced at: the visit's own key, or the small format its bank line names ('TESCO EXPRESS 1234' on a visit
+ * the habit keyed 'TESCO' -> Tesco Express). FAIL-SAFE: a payment that is not found, or names another shop, leaves the visit as it is.
+ */
+export function visitShop(state: UserState, visit: { shopKey: string; shop: string; txnId?: string }): { shopKey: string; shop: string } {
+  const txn = visit.txnId ? state.txns.find((t) => t.id === visit.txnId) : undefined;
+  const key = txn ? formatShopKeyOf(txn) : null;
+  const f = key ? smallFormatOf(key) : null;
+  return f && f.main === visit.shopKey ? { shopKey: f.key, shop: f.label } : { shopKey: visit.shopKey, shop: visit.shop };
 }
 
 // ---- keys -----------------------------------------------------------------------------------------------------------------------
@@ -82,6 +114,8 @@ export interface PricedItem extends WantedItem {
   evidence?: PriceEvidence;
   /** Rung 2 matched by its words, not its whole key: shown as "about". */
   approx: boolean;
+  /** Question 118: at a small-format shop this price is the main shop's (its rows, its receipt, or online). */
+  fallback?: ShopFallback;
 }
 
 export interface LadderCtx {
@@ -181,10 +215,16 @@ export function priceFromStore(items: readonly WantedItem[], c: LadderCtx): Pric
         : undefined;
       return { ...w, rung: 'typed', ...(evidence ? { evidence } : {}), approx: false };
     }
-    const own = ownReceiptPrice(c.state, { shopKey: c.shopKey, itemKey: w.itemKey, today: c.today, currency: c.currency });
-    if (own) return { ...w, rung: 'receipt', evidence: own.evidence, approx: own.approx };
-    const shared = bookPrice(c.book, { country: c.country, shopKey: c.shopKey, itemKey: w.itemKey, today: c.today, userId: c.userId, currency: c.currency });
-    if (shared) return { ...w, rung: 'book', evidence: shared, approx: false };
+    // A small format reads its own rows first (rungs 2 and 3), then the main shop's, marked (question 118).
+    const fallback = smallFormatFallback(c.shopKey);
+    const shops: [string, ShopFallback | undefined][] = fallback ? [[c.shopKey, undefined], [mainShopKeyOf(c.shopKey), fallback]] : [[c.shopKey, undefined]];
+    for (const [shopKey, mark] of shops) {
+      const extra = mark ? { fallback: mark } : {};
+      const own = ownReceiptPrice(c.state, { shopKey, itemKey: w.itemKey, today: c.today, currency: c.currency });
+      if (own) return { ...w, rung: 'receipt', evidence: own.evidence, approx: own.approx, ...extra };
+      const shared = bookPrice(c.book, { country: c.country, shopKey, itemKey: w.itemKey, today: c.today, userId: c.userId, currency: c.currency });
+      if (shared) return { ...w, rung: 'book', evidence: shared, approx: false, ...extra };
+    }
     return { ...w, rung: 'unknown', approx: false };
   });
 }
@@ -195,9 +235,9 @@ export type SearchOne = (searchText: string) => Promise<{ status: string; eviden
 /**
  * Rung 4: up to BASKET_SEARCH_MAX unknown items that may be searched, all at once. A price is taken only when the search core
  * returned it as checked evidence (source 'search', the person's currency); anything else leaves the item unknown. Returns how many
- * lookups were started.
+ * lookups were started. `fallback` (a small-format visit, question 118): an online price is the main shop's, so it carries the mark.
  */
-export async function searchRung(items: PricedItem[], search: SearchOne, currency: CurrencyCode, max = BASKET_SEARCH_MAX): Promise<{ items: PricedItem[]; searched: number }> {
+export async function searchRung(items: PricedItem[], search: SearchOne, currency: CurrencyCode, max = BASKET_SEARCH_MAX, fallback?: ShopFallback): Promise<{ items: PricedItem[]; searched: number }> {
   const todo = items.filter((i) => i.rung === 'unknown' && !!i.searchText).slice(0, Math.max(0, max));
   const found = await Promise.all(todo.map((i) => search(i.searchText as string).catch(() => null)));
   const byItem = new Map<PricedItem, PriceEvidence>();
@@ -207,7 +247,7 @@ export async function searchRung(items: PricedItem[], search: SearchOne, currenc
     if (e && e.source === 'search' && e.currency === currency && Number.isSafeInteger(e.amountMinor) && e.amountMinor > 0) byItem.set(i, e);
   });
   return {
-    items: items.map((i) => (byItem.has(i) ? { ...i, rung: 'search', evidence: byItem.get(i) } : i)),
+    items: items.map((i) => (byItem.has(i) ? { ...i, rung: 'search', evidence: byItem.get(i), ...(fallback ? { fallback } : {}) } : i)),
     searched: todo.length,
   };
 }
@@ -251,6 +291,8 @@ export function cheaperElsewhere(items: readonly PricedItem[], c: LadderCtx, has
   for (const i of items) {
     const here = i.rung === 'typed' ? (i.typedUnitMinor ?? null) : paidUnit(i, hasCard);
     if (here === null || here <= 0) continue;
+    // A price that is already the main shop's (question 118 fallback) is never compared with the main shop itself.
+    const skip = i.fallback ? mainShopKeyOf(c.shopKey) : null;
     const others: { shop: string; amountMinor: Pence; seenDay: IsoDay; source: 'book' | 'receipt' }[] = [];
     for (const key of keyForms(i.itemKey)) {
       let hits: PriceHit[];
@@ -259,10 +301,10 @@ export function cheaperElsewhere(items: readonly PricedItem[], c: LadderCtx, has
       } catch {
         hits = [];
       }
-      for (const h of hits) if (!h.stale && h.shopKey !== c.shopKey && h.currency === c.currency) others.push({ shop: h.shop, amountMinor: h.priceMinor, seenDay: h.seenDay, source: 'book' });
+      for (const h of hits) if (!h.stale && h.shopKey !== c.shopKey && h.shopKey !== skip && h.currency === c.currency) others.push({ shop: h.shop, amountMinor: h.priceMinor, seenDay: h.seenDay, source: 'book' });
     }
     for (const b of ownReceipts(c.state, null, c.today, c.currency)) {
-      if (b.shopKey === c.shopKey) continue;
+      if (b.shopKey === c.shopKey || b.shopKey === skip) continue;
       for (const x of b.items) {
         if (!x.itemKey || !sameItem(x.itemKey, i.itemKey)) continue;
         const e = receiptEvidence(b, x);

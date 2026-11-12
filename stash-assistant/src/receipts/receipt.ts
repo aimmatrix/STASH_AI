@@ -13,7 +13,7 @@
 import type { Basket, BasketItem, CurrencyCode, IsoDay, LoyaltyScheme, Pence } from '../types';
 import type { ReceiptLine, ReceiptRead } from '../media/read';
 import { addDays } from '../clock';
-import { itemKeyOf, tidyOwnLabel } from '../prices/book';
+import { itemKeyOf, mainShopKeyOf, tidyOwnLabel } from '../prices/book';
 
 // ---- the app's tax rules (lib/receiptScan.ts at 1b789c56) ---------------------------------------------------------------------
 
@@ -59,9 +59,9 @@ export function resolveAddedTax(input: TaxBalanceInput): number {
 
 /**
  * The mirror: no tax line was read, but the rows fall short of the printed total by a tax-shaped amount (more than the row noise, at
- * most 35% of the total). Returns that shortfall in minor units, else 0. The app offered it to the person as "add as tax"; here there
- * is no review screen, so a receipt with a missing tax does NOT reconcile (receiptTurn asks for a flatter photo or a typed list). It is
- * reported so the reason can be told apart in tests and logs.
+ * most 35% of the total). Returns that shortfall in minor units, else 0. The app offered it to the person as "add as tax". A receipt
+ * with a missing tax does NOT reconcile on its own (checkReceipt says 'missing_tax'); run 8 (question 132) asks the person the app's
+ * way, "Add the £2.00 as tax?" (receiptTurn.ts, missingTaxGap below), and only their yes keeps it.
  */
 export function detectMissingTax(input: TaxBalanceInput): number {
   const total = units(input.total);
@@ -143,6 +143,34 @@ export function checkReceipt(r: ReceiptRead, o: { amountCapMinor: Pence }): Rece
   return { ok: false, why: missing ? 'missing_tax' : 'not_reconciled' };
 }
 
+/** A receipt the lines fall short of by a tax-shaped gap (question 132): the gap, and what the lines come to without it. */
+export interface MissingTax {
+  /** The tax-shaped shortfall (detectMissingTax). */
+  gapMinor: Pence;
+  /** What the lines come to (items + service − discount): the printed total less the gap. */
+  itemsMinor: Pence;
+}
+
+/**
+ * The tax-shaped gap of a receipt that checkReceipt refused as 'missing_tax', or null for any other receipt. Tried over the same
+ * discount readings as checkReceipt, in the same order; the first reading with a tax-shaped gap is the one offered. By construction the
+ * lines plus that gap meet the printed total exactly, so a yes makes the receipt add up; nothing is guessed beyond the one tax line.
+ */
+export function missingTaxGap(r: ReceiptRead, o: { amountCapMinor: Pence }): MissingTax | null {
+  const check = checkReceipt(r, o);
+  if (check.ok || check.why !== 'missing_tax') return null;
+  const itemsSum = r.lines.reduce((s, l) => s + l.lineTotalMinor, 0);
+  const loyaltySum = r.lines.reduce((s, l) => s + l.loyaltyDiscountMinor, 0);
+  const readings = [r.discountMinor];
+  if (loyaltySum > 0 && r.discountMinor === 0) readings.push(loyaltySum);
+  if (loyaltySum > 0 && r.discountMinor > 0 && r.discountMinor !== loyaltySum) readings.push(r.discountMinor + loyaltySum);
+  for (const discount of readings) {
+    const gap = detectMissingTax({ itemsSum, tax: r.taxMinor, service: r.serviceMinor, discount, total: r.totalMinor, rows: r.lines.length });
+    if (gap > 0) return { gapMinor: gap, itemsMinor: r.totalMinor - gap };
+  }
+  return null;
+}
+
 // ---- which lines are products ---------------------------------------------------------------------------------------------------
 
 /**
@@ -176,7 +204,7 @@ export function loyaltySchemeOf(printed: string | null, shopKey: string | null):
   if (!printed || !shopKey) return null;
   const hit = SCHEME_WORDS.find(([re]) => re.test(printed));
   if (!hit) return null;
-  return SCHEME_SHOP[hit[1]] === shopKey ? hit[1] : null;
+  return SCHEME_SHOP[hit[1]] === mainShopKeyOf(shopKey) ? hit[1] : null; // a Clubcard at Tesco Express is Tesco's (question 118)
 }
 
 // ---- the basket and the price book ----------------------------------------------------------------------------------------------
@@ -244,12 +272,17 @@ export function productLines(r: ReceiptRead): ProductLine[] {
 /** The basket kept in the person's own state. `txnId` / `questionId` are set by the caller when it links one. */
 export function basketFromReceipt(o: {
   id: string; shop: string; shopKey: string; day: IsoDay; currency: CurrencyCode; totalMinor: Pence; lines: readonly ProductLine[]; at: string;
+  /** Question 132: the tax the person said yes to ("Add the £2.00 as tax?"). Kept as the basket's one tax line, never an item. */
+  taxMinor?: Pence;
 }): Basket {
   const items: BasketItem[] = o.lines.map((l) => ({
     name: l.label, itemKey: l.itemKey, quantity: l.qty, lineMinor: l.lineMinor,
     ...(l.loyaltySavingMinor > 0 ? { loyaltySavingMinor: l.loyaltySavingMinor } : {}),
   }));
-  return { id: o.id, shop: o.shop, shopKey: o.shopKey, day: o.day, currency: o.currency, source: 'receipt', totalMinor: o.totalMinor, items, at: o.at };
+  return {
+    id: o.id, shop: o.shop, shopKey: o.shopKey, day: o.day, currency: o.currency, source: 'receipt', totalMinor: o.totalMinor, items,
+    ...(o.taxMinor !== undefined && o.taxMinor > 0 ? { taxMinor: o.taxMinor } : {}), at: o.at,
+  };
 }
 
 /** Adds the basket, newest last, keeping at most MAX_BASKETS_KEPT (the oldest go). Returns the list. */

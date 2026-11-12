@@ -612,7 +612,9 @@ export type FlowState =
   /** 10.3: a reconciled receipt with no matching payment: "Add this £15.20 to today's spending?". Nothing is logged without the yes. */
   | { type: 'receipt_log'; basketId: string; amountMinor: Pence; currency: CurrencyCode; day: IsoDay; label: string; at: IsoTime;
       /** 10.3 rework: set while asking "Is this the £15.20 taxi you told me about?" about this cash log (yes links it; no asks to add). */
-      cashId?: string }
+      cashId?: string;
+      /** Run 8 (question 132): set while asking "Add the £2.00 as tax?". Nothing of the receipt is kept before the yes. */
+      tax?: ReceiptTaxHold }
   /** 13.1: payments read from a bank-app screenshot, waiting for "Add them?". `skipped` = rows left out as already logged. Money in is never a row. */
   | { type: 'screenshot'; rows: ScreenshotRow[]; skipped: number; currency: CurrencyCode; at: IsoTime };
 
@@ -813,6 +815,21 @@ export interface PriceEvidence {
   stale?: true;
 }
 
+/**
+ * Run 8 (question 132): a receipt whose lines fall short of its total by a tax-shaped gap, held in the flow while "Add the £2.00 as tax?"
+ * waits. The person's own state only. `basket` has no tax yet; `lines` are the product lines as receipts/receipt.ts productLines made
+ * them (for the price book on a yes); `scheme` is the loyalty scheme the receipt named for its shop, or null.
+ */
+export interface ReceiptTaxHold {
+  gapMinor: Pence;
+  itemsMinor: Pence;
+  basket: Basket;
+  lines: { label: string; itemKey: string; qty: number; lineMinor: Pence; loyaltySavingMinor: Pence; unitMinor: Pence | null; loyaltyUnitMinor: Pence | null }[];
+  scheme: LoyaltyScheme | null;
+  /** The shop as the receipt's replies name it ('Tesco Express', the receipt's own tidied name), or null. */
+  shop: string | null;
+}
+
 /** One line of a basket: an item the person bought. */
 export interface BasketItem {
   /** As the receipt or the person wrote it, tidied ('Semi skimmed milk 1.13L'). */
@@ -839,6 +856,8 @@ export interface Basket {
   /** The receipt's printed total, when there is a receipt. The bank's amount stays the truth for what was spent. */
   totalMinor?: Pence;
   items: BasketItem[];
+  /** Run 8 (question 132): the receipt's one tax line, which the person said yes to. Never an item, never in the price book. */
+  taxMinor?: Pence;
   /** The bank payment or cash log it belongs to, once linked. */
   txnId?: string;
   /** The basket question it answered. */
