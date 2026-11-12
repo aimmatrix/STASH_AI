@@ -174,8 +174,21 @@ describe('the words', () => {
     for (const t of [sc.SCREENSHOT_EMPTY_LINE, sc.SCREENSHOT_LINKED_LINE, sc.SCREENSHOT_RELINK_LINE, sc.SCREENSHOT_NOTHING_LEFT_LINE, sc.SCREENSHOT_NOT_ADDED_LINE,
       sc.screenshotOtherCurrency({ code: 'USD', mine: 'GBP' }), sc.screenshotCaptionNotRead({ amounts: [400] }), sc.screenshotCaptionNotRead({ amounts: [400, 500] }),
       sc.screenshotNothingNew({ leftOut: '2 already counted and money coming in' }),
-      sc.screenshotAdded({ count: 3, total: 2470, alsoLeft: 1, figure: '£20 left for today.' }),
+      sc.screenshotAdded({ count: 3, total: 2470, countedSince: 1, otherDay: 2, figure: '£20 left for today.' }),
+      sc.screenshotNothingLeft({ countedSince: 0, otherDay: 1 }), sc.screenshotNothingLeft({ countedSince: 0, otherDay: 2 }),
+      sc.screenshotNothingLeft({ countedSince: 2, otherDay: 1 }),
       sc.screenshotUndone({ count: 1, total: 450, figure: '£20 left to spend today.' })]) ok(t);
     expect(sc.screenshotUndone({ count: 1, total: 450, figure: 'X' })).toBe('Removed the payment from your screenshot, £4.50. X');
+  });
+
+  it('rows not added at the yes are each said as what they are: counted since, or from another day now (rework finding 1)', () => {
+    const add = (countedSince: number, otherDay: number) => sc.screenshotAdded({ count: 2, total: 1820, countedSince, otherDay, figure: 'X' });
+    expect(add(0, 0)).toBe('Added 2 payments, £18.20. X');
+    expect(add(1, 0)).toBe('Added 2 payments, £18.20. 1 was counted since, so I left it out. X');
+    expect(add(0, 1)).toBe('Added 2 payments, £18.20. 1 is from another day now, so I left it out. X');
+    expect(add(1, 2)).toBe('Added 2 payments, £18.20. 1 was counted since and 2 are from another day now, so I left them out. X');
+    expect(sc.screenshotNothingLeft({ countedSince: 2, otherDay: 0 })).toBe(sc.SCREENSHOT_NOTHING_LEFT_LINE);
+    expect(sc.screenshotNothingLeft({ countedSince: 0, otherDay: 1 })).toBe("That one's from another day now, so I haven't added it. I only add today's and yesterday's spending.");
+    expect(sc.screenshotNothingLeft({ countedSince: 1, otherDay: 1 })).toBe("1 was counted since and 1 is from another day now, so I haven't added anything.");
   });
 });

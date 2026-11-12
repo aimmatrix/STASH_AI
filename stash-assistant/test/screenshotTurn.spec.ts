@@ -13,7 +13,7 @@ import { handleInbound } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
 import { withCurrency } from '../src/money';
 import {
-  describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, undoScreenshotBatch, type ScreenshotBatchChange, type ScreenshotFlowCtx,
+  describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, screenshotYes, undoScreenshotBatch, type ScreenshotBatchChange, type ScreenshotFlowCtx,
 } from '../src/brain/screenshotTurn';
 import * as rc from '../src/copy/receipt';
 import * as sc from '../src/copy/screenshot';
@@ -252,6 +252,53 @@ describe('no double count against what is already counted', () => {
   });
 });
 
+describe('the day turns between the question and the yes (rework finding 1)', () => {
+  it('photo Wed 23:50, yes Thu 00:05: Tuesday\'s row is named as another day, never as counted, and the rest are added', async () => {
+    on();
+    const w = await world();
+    w.clock.set(londonAt(WED, '23:50').toISOString());
+    const before = w.week();
+    expect(texts(await w.photo())).toEqual(['I read 3 payments, £21.40, yesterday and today. I left out 1 from another day, 1 bill and money coming in. Add them?']);
+    w.clock.set(londonAt('2026-11-12', '00:05').toISOString());
+    const yes = await w.answerFlow(true);
+    expect(yes[0].text).toMatch(/^Added 2 payments, £18\.20\. 1 is from another day now, so I left it out\. /);
+    expect(yes[0].text).not.toMatch(/counted since/);
+    clean(yes);
+    expect(w.week()).toBe(before + 1820);
+  });
+
+  it('photo Wed 23:50 of Tuesday\'s row alone, yes Thu 00:05: nothing added, and it says why (another day, not "already counted")', async () => {
+    on();
+    const w = await world({ vision: screen([row('Costa Coffee', 3.2, { date: TUE })]) });
+    w.clock.set(londonAt(WED, '23:50').toISOString());
+    const before = w.week();
+    expect(texts(await w.photo())).toEqual(['I read 1 payment, £3.20, yesterday. Add it?']);
+    w.clock.set(londonAt('2026-11-12', '00:05').toISOString());
+    const yes = await w.answerFlow(true);
+    expect(texts(yes)).toEqual(["That one's from another day now, so I haven't added it. I only add today's and yesterday's spending."]);
+    expect(w.week()).toBe(before);
+  });
+
+  it('one counted since and one from another day: both said, each as what it is', async () => {
+    on();
+    const w = await world({ vision: screen([row('Costa Coffee', 3.2, { date: TUE }), row('Pret A Manger', 5.4)]) });
+    w.clock.set(londonAt(WED, '23:50').toISOString());
+    await w.photo();
+    cashLog(w.s(), 'cash_z_1', WED, 540, 'PRET A MANGER');
+    w.clock.set(londonAt('2026-11-12', '00:05').toISOString());
+    expect(texts(await w.answerFlow(true))).toEqual(["1 was counted since and 1 is from another day now, so I haven't added anything."]);
+  });
+});
+
+describe('the yes words', () => {
+  it('"add them", "add them all", "go on then", "go on", "yes add them", "ok add them" are a yes; more words are not', () => {
+    for (const t of ['add them', 'Add them all', 'go on then', 'go on', 'yes add them', 'ok add them', 'Add them!', 'yes, add them please', 'add it'])
+      expect(screenshotYes(t), t).toBe(true);
+    for (const t of ['add them but not the tesco one', 'go on holiday', "don't add them", 'add', 'yes', 'no'])
+      expect(screenshotYes(t), t).toBe(false);
+  });
+});
+
 describe('money in is never added', () => {
   it('a screen of only money in: nothing to add, one line, no question', async () => {
     on();
@@ -343,6 +390,27 @@ describe('words beside the screenshot', () => {
     // An amount that IS on the screen is the screen itself: no extra line.
     const same = await (await world()).photo(MONZO, 'spent £12.80 at tesco');
     expect(same[0].text).toBe('I read 3 payments, £21.40, yesterday and today. I left out 1 from another day, 1 bill and money coming in. Add them?');
+  });
+});
+
+describe('words beside the screenshot: only a money-out row of the screen hides an amount (rework finding 2)', () => {
+  it('"spent £20 on dinner" beside a £20 refund coming in and a £5 Pret: the £20 is named back before "Add it?"', async () => {
+    on();
+    const w = await world({ vision: screen([row('Amazon refund', 20, { direction: 'income', category: 'Shopping' }), row('Pret A Manger', 5)]) });
+    const before = w.week();
+    const out = await w.photo(undefined, 'spent £20 on dinner');
+    expect(texts(out)).toEqual(["I read 1 payment, £5, today. I left out money coming in. I've only read the screen. Send the £20 on its own and I'll add it. Add it?"]);
+    clean(out);
+    expect(w.week()).toBe(before);
+  });
+
+  it('a bill, an older or an unclear row of the same amount does not hide it either; a row already counted does', async () => {
+    on();
+    const bill = await world({ vision: screen([row('Netflix', 20, { category: 'Subscriptions', isSubscription: true }), row('Old', 20, { date: MON }), row('Blur', 20, { confidence: 0.1 })]) });
+    expect((await bill.photo(undefined, 'spent £20 on dinner'))[0].text).toMatch(/Send the £20 on its own and I'll add it\.$/);
+    const counted = await world({ vision: screen([row('Tesco', 20)]) });
+    cashLog(counted.s(), 'cash_c_1', WED, 2000, 'TESCO');
+    expect(texts(await counted.photo(undefined, 'spent £20 at tesco'))).toEqual(["There's nothing new to add from that screen. I left out 1 already counted."]);
   });
 });
 

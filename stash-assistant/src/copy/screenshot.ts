@@ -83,14 +83,36 @@ export function screenshotCaptionNotRead(i: { amounts: Pence[] }): string {
     : "I've only read the screen. Send the other spends on their own and I'll add them.";
 }
 
-/** The yes: what was added, then where today stands (the engine's line). `alsoLeft`: rows counted since the question, left out now. */
-export function screenshotAdded(i: { count: number; total: Pence; alsoLeft: number; figure: string }): string {
-  const also = i.alsoLeft > 0 ? ` ${i.alsoLeft} ${i.alsoLeft === 1 ? 'was' : 'were'} counted since, so I left ${i.alsoLeft === 1 ? 'it' : 'them'} out.` : '';
+/** "1 was counted since and 2 are from another day now", each reason only for the rows it is true of. */
+function sinceWords(i: { countedSince: number; otherDay: number }): string {
+  const parts: string[] = [];
+  if (i.countedSince > 0) parts.push(`${i.countedSince} ${i.countedSince === 1 ? 'was' : 'were'} counted since`);
+  if (i.otherDay > 0) parts.push(`${i.otherDay} ${i.otherDay === 1 ? 'is' : 'are'} from another day now`);
+  return parts.join(' and ');
+}
+
+/**
+ * The yes: what was added, then where today stands (the engine's line). `countedSince`: rows matched by a payment counted since the
+ * question; `otherDay`: rows whose day can no longer be logged (the day turned). Each is said as what it is.
+ */
+export function screenshotAdded(i: { count: number; total: Pence; countedSince: number; otherDay: number; figure: string }): string {
+  const n = i.countedSince + i.otherDay;
+  const also = n > 0 ? ` ${sinceWords(i)}, so I left ${n === 1 ? 'it' : 'them'} out.` : '';
   return `Added ${payments(i.count)}, ${formatExact(i.total)}.${also} ${i.figure}`;
 }
 
-/** The yes, but every row has been counted since (or can no longer go on its day): nothing added. */
+/** The yes, but every row has been counted since: nothing added. */
 export const SCREENSHOT_NOTHING_LEFT_LINE = "Those are already counted now, so I haven't added anything.";
+
+/** The yes, but no row can be added now: counted since, or from a day Stash no longer adds to. Said as what it is. */
+export function screenshotNothingLeft(i: { countedSince: number; otherDay: number }): string {
+  if (i.otherDay === 0) return SCREENSHOT_NOTHING_LEFT_LINE;
+  if (i.countedSince === 0) {
+    const one = i.otherDay === 1;
+    return `${one ? "That one's" : "Those are"} from another day now, so I haven't added ${one ? 'it' : 'them'}. I only add today's and yesterday's spending.`;
+  }
+  return `${sinceWords(i)}, so I haven't added anything.`.replace(/^./, (ch) => ch.toUpperCase());
+}
 
 /** The no. */
 export const SCREENSHOT_NOT_ADDED_LINE = "Okay, I haven't added them.";

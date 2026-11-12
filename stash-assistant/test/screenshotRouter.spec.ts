@@ -98,6 +98,30 @@ describe('the answer to "Add them?" through the router', () => {
     expect(w.week()).toBe(before);
   });
 
+  it('"add them all" and "go on then" are a yes through the router', async () => {
+    on();
+    for (const words of ['add them all', 'go on then']) {
+      const w = await world();
+      const before = w.week();
+      await w.photo();
+      const out = await w.say(words);
+      expect(out[0].text, words).toMatch(/^Added 3 payments, £21\.40\. /);
+      expect(w.week()).toBe(before + 2140);
+    }
+  });
+
+  it('photo Wed 23:50, yes Thu 00:05: Tuesday\'s row is named as another day, not as counted', async () => {
+    on();
+    const w = await world();
+    w.clock.set(londonAt(WED, '23:50').toISOString());
+    const before = w.week();
+    await w.photo();
+    w.clock.set(londonAt('2026-11-12', '00:05').toISOString());
+    const yes = await w.say('yes');
+    expect(yes[0].text).toMatch(/^Added 2 payments, £18\.20\. 1 is from another day now, so I left it out\. /);
+    expect(w.week()).toBe(before + 1820);
+  });
+
   it('a yes after 30 minutes adds nothing', async () => {
     on();
     const w = await world();

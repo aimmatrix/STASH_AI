@@ -36,7 +36,7 @@ import { basketSpendCheck, type BasketSpendCheck } from './basketAsk';
 import { basketFlowSpend, basketLoyaltyAnswer, isBareBasketReply, startBasketPricing } from './basketTurn';
 import * as basketCopy from '../copy/basket';
 import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
-import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, undoScreenshotBatch } from './screenshotTurn';
+import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, screenshotYes, undoScreenshotBatch } from './screenshotTurn';
 import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
 import { createSplit, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
@@ -989,7 +989,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       // unset (a question saved while it was on): dropped and the message is read fresh; nothing is added (FAIL-SAFE, a user's sentence).
       state.flow = undefined;
       if (!screenshotsOn()) return false;
-      const answer = yes || optionKey === '1' ? true : no || optionKey === '2' ? false : null;
+      const answer = yes || optionKey === '1' || screenshotYes(raw) ? true : no || optionKey === '2' ? false : null;
       if (answer === null) return false;
       await screenshotFlowTurn({
         deps: c.deps, userId: c.userId, state, now: c.now, say: (kind, text) => say(c, kind, text), remember: (ch) => remember(c, ch),

@@ -25,6 +25,7 @@ import { tomorrowDaily } from '../engine/day';
 import { refresh } from './context';
 import { afterNewTxns } from './events';
 import { guessCategory } from './intents';
+import { normaliseText } from './rules';
 import { matchCounted, screenCurrency, screenRows } from '../receipts/screenshot';
 import { currencyMismatch } from '../copy/afford';
 import { spendFigure, todayLine } from '../copy/replies';
@@ -98,8 +99,10 @@ export async function screenshotTurn(state: UserState, raw: string, read: Screen
   const maybe = matches.filter((m) => m === 'maybe').length;
   const leftOut = copy.leftOutWords({ counted, maybe, left: sorted.left, savings: sorted.savings });
 
-  // Words beside the photo: an amount that is not on the screen is named back, never logged (FAIL-SAFE, a user's sentence).
-  const onScreen = new Set(read.rows.map((r) => r.amountMinor));
+  // Words beside the photo: an amount that is not a money-out row of this screen is named back, never logged (FAIL-SAFE, a user's
+  // sentence). Only a row offered now, or one matched as already counted, is "the screen itself"; money in, a bill, an older or an
+  // unclear row with the same amount does not hide a spend the person typed ("spent £20 on dinner" beside a £20 refund is named back).
+  const onScreen = new Set(sorted.offer.map((r) => r.amountMinor));
   const offeredTotal = offer.reduce((s, r) => s + r.amountMinor, 0);
   const extra = c.captionAmounts.filter((p) => !onScreen.has(p) && p !== offeredTotal);
   const caption = extra.length ? copy.screenshotCaptionNotRead({ amounts: extra }) : null;
@@ -150,10 +153,15 @@ export async function screenshotFlowTurn(c: ScreenshotFlowCtx, flow: ScreenshotF
   const total0 = flow.rows.reduce((s, r) => s + r.amountMinor, 0);
   if (flow.currency !== mine) return c.say('reply', currencyLine(flow.currency, mine, total0));
 
+  // Two different reasons a row offered at the photo is not added now, each said as what it is (never "counted" when it was not):
+  //  - its day can no longer be logged (the day turned since the question: Tuesday's row asked about late on Wednesday);
+  //  - it was counted since (a typed spend, the same screenshot added twice).
   const allowed = flow.rows.filter((r) => r.amountMinor > 0 && c.canLogOn(r.day));
+  const otherDay = flow.rows.length - allowed.length;
   const matches = matchCounted(allowed.map((r) => ({ ...r, merchant: r.label })), state.txns);
   const rows = allowed.filter((_, i) => matches[i] === null);
-  if (rows.length === 0) return c.say('reply', copy.SCREENSHOT_NOTHING_LEFT_LINE);
+  const countedSince = allowed.length - rows.length;
+  if (rows.length === 0) return c.say('reply', copy.screenshotNothingLeft({ countedSince, otherDay }));
 
   const base = `cash_${c.now.getTime().toString(36)}_`;
   const txns: Txn[] = rows.map((r, i) => ({
@@ -171,8 +179,18 @@ export async function screenshotFlowTurn(c: ScreenshotFlowCtx, flow: ScreenshotF
   c.remember({ kind: 'screenshot_batch', txns: added.map((t) => ({ ...t })), totalMinor: total });
   const after = refresh(state, c.now);
   const figure = spendFigure({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) });
-  await c.say('reply', copy.screenshotAdded({ count: added.length, total, alsoLeft: flow.rows.length - rows.length, figure }));
+  await c.say('reply', copy.screenshotAdded({ count: added.length, total, countedSince, otherDay, figure }));
   overSaid(state, after);
+}
+
+/**
+ * Words that say yes to "Add them?" beyond the usual yes ("add them", "add them all", "go on then", "yes add them", "ok add them").
+ * FAIL-SAFE (a user's sentence): only a whole message of these words; anything with more in it ("add them but not the Tesco one") is
+ * not a yes, the question is dropped and nothing is added.
+ */
+export function screenshotYes(raw: string): boolean {
+  const t = normaliseText(raw).replace(/[!.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^(?:(?:yes|yeah|yep|ok|okay|sure)\s+)?(?:please\s+)?(?:add (?:them|it|those|these|those ones|them in)(?: all)?(?: please)?|go on(?: then)?(?: please)?)$/.test(t);
 }
 
 /** What the batch is called in "Do you mean …? Say "…"" and for a named undo ("undo the £84.20", "undo the £84.20 screenshot"). */
