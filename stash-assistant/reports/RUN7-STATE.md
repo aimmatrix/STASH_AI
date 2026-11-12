@@ -38,6 +38,7 @@ test/sqliteStore.spec.ts "three processes opening at once" fails under full-suit
 | 12.2 plan in chat + runway hook | PASS | 833ad6a9, rework a171fad3 | 6,278 | 1 | |
 | 13.1 bank-app screenshots | PASS | b939548b, rework cf29fe36 | 6,287 | 1 | |
 | 14.1 documents | committed, review at the end | d65290d7 | | | |
-| 12.3 plan suggestions | in review | 4e0e3cbc | 6,327 | | (builder hit the 5-hour limit at ~02:00; resumed 07:20) |
+| 12.3 plan suggestions | PASS | 4e0e3cbc, rework e67c9a2d | 6,329 | 1 | (builder hit the 5-hour limit at ~02:00; resumed 07:20) |
+| Phase 12 + 13 reports | done | reports/PHASE-12.md, PHASE-13.md | | | |
 | 13.3 pattern line | skipped (optional) | | | | |
 | Sonnet end-to-end test (owner's request) | running | | | | |
