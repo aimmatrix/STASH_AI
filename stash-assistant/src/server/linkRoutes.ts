@@ -29,6 +29,7 @@ import { longDay } from '../copy/billing';
 import { channelOf } from '../transport';
 import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
+import { registerSplitRoutes, type SplitRoutesOptions } from './splitRoutes';
 
 export interface LinkRoutesOptions {
   deps: Deps;
@@ -41,6 +42,8 @@ export interface LinkRoutesOptions {
   log?: (line: string) => void;
   /** Tests await the background work (categorising + digest) instead of racing it. */
   onBackground?: (p: Promise<void>) => void;
+  /** The request page's first "I've paid" for a person (task 11.3; wired by 11.4). Only used with SPLIT_ENABLED=1. */
+  onSplitClaimed?: SplitRoutesOptions['onClaimed'];
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
@@ -311,4 +314,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>Try again in a minute.</p><a class="btn" href="/billing/${esc(req.params.token)}">Try again</a>`);
     }
   });
+
+  // ---- split a bill: the request page (task 11.3) ---------------------------------------------------------------------------
+  // Nothing at all unless SPLIT_ENABLED=1 (server/splitRoutes.ts).
+  registerSplitRoutes(app, { deps, env, baseUrl: o.baseUrl, ...(o.now ? { now: o.now } : {}), log, ...(o.onSplitClaimed ? { onClaimed: o.onSplitClaimed } : {}) });
 }
