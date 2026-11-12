@@ -5,8 +5,8 @@
 // Callers wrap these in withCurrency (money() reads the current user's currency); brain/runwayTurn.ts does.
 import type { IsoDay, Pence } from '../types';
 import { formatDayMonth } from '../clock';
-import { money, ordinal, plural, shortWeekday } from './format';
-import { threshold } from '../money';
+import { exampleMoney, money, ordinal, plural, shortWeekday } from './format';
+import { formatExact, threshold } from '../money';
 import type { RunwayAnswer } from '../engine/runway';
 
 /** 'Fri 15th' for a day in the same month as today, 'Thu 3rd Dec' otherwise (the month shows whenever it differs, or the year does). */
@@ -31,17 +31,25 @@ export function runwayLine(a: RunwayAnswer, today: IsoDay): string {
   return `That's about ${money(a.perDay)} a day until ${when} (${days}).`;
 }
 
+/**
+ * The sentence every ask quotes. It MUST be a shape runwayTurn reads (brain/runwayTurn.ts): a bare "£120 until the 15th" is not one, and
+ * the router would then read it as a spend. test/runway.spec.ts feeds each quoted example back through runwayTurn.
+ */
+function example(shown: string): string {
+  return `Say it like "I've got ${shown} until the 15th".`;
+}
+
 /** No date, or one Stash cannot be sure of (a bare "Friday" on a Friday, a 31st in a 30-day month). Nothing is stored: say it all at once. */
 export function runwayAskDate(amount: Pence): string {
-  return `Until which day should the ${money(amount)} last? Say it like "${money(amount)} until the 15th".`;
+  return `Until which day should the ${formatExact(amount)} last? ${example(formatExact(amount))}`;
 }
 
 /** A day that has already gone. */
 export function runwayAskPast(amount: Pence): string {
-  return `That day has already passed. Which day should the ${money(amount)} last until? Say it like "${money(amount)} until the 15th".`;
+  return `That day has already passed. Which day should the ${formatExact(amount)} last until? ${example(formatExact(amount))}`;
 }
 
-/** The amount could not be read for certain. */
+/** The amount could not be read for certain. The example uses a typical amount for the currency (no amount of theirs was read). */
 export function runwayAskAmount(): string {
-  return `I couldn't read that amount. How much do you have, and until which day?`;
+  return `I couldn't read that amount. How much do you have, and until which day? ${example(exampleMoney('weekly'))}`;
 }

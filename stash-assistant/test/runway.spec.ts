@@ -288,7 +288,7 @@ describe('asks: no day, a day gone, an unclear day, an unreadable amount', () =>
     expect(turn('£80 has to last the week')).toBe(want);
     expect(turn('£80 has to last 10 days')).toBe(want);
     expect(turn('£80 has to last until')).toBe(want);
-    expect(want).toBe('Until which day should the £80 last? Say it like "£80 until the 15th".');
+    expect(want).toBe('Until which day should the £80 last? Say it like "I\'ve got £80 until the 15th".');
   });
   it('payday with no date asks, and so does "until I get paid"', () => {
     expect(turn("I've got £120 until payday")).toBe(runwayAskDate(12_000));
@@ -301,7 +301,7 @@ describe('asks: no day, a day gone, an unclear day, an unreadable amount', () =>
     expect(turn('£80 has to last till yesterday')).toBe(want);
     expect(turn("I've got £80 until 3/11")).toBe(want);
     expect(turn("I've got £80 until 5 Nov 2026")).toBe(want);
-    expect(want).toBe('That day has already passed. Which day should the £80 last until? Say it like "£80 until the 15th".');
+    expect(want).toBe('That day has already passed. Which day should the £80 last until? Say it like "I\'ve got £80 until the 15th".');
   });
   it('a day that could be two asks instead of guessing', () => {
     expect(turn('£80 has to last till Tuesday')).toBe(runwayAskDate(8_000)); // today is a Tuesday
@@ -327,9 +327,52 @@ describe('asks: no day, a day gone, an unclear day, an unreadable amount', () =>
       expect(checkMessage(q, 'question'), q).toEqual([]);
       expect(q.match(/\?/g)).toHaveLength(1);
     }
-    for (const q of [runwayAskDate(2_000_000), runwayAskPast(2_000_000)]) {
-      withCurrency('NGN', () => expect(checkMessage(q, 'question')).toEqual([]));
+    withCurrency('NGN', () => {
+      for (const q of [runwayAskDate(2_000_000), runwayAskPast(2_000_000), runwayAskAmount()]) {
+        expect(checkMessage(q, 'question'), q).toEqual([]);
+        expect(q.match(/\?/g)).toHaveLength(1);
+      }
+    });
+  });
+});
+
+describe('every ask quotes an example the turn itself reads (a bare "£120 until the 15th" would be read as a spend)', () => {
+  const quoted = (ask: string): string => {
+    const m = /"([^"]+)"/.exec(ask);
+    expect(m, ask).not.toBeNull();
+    return (m as RegExpExecArray)[1];
+  };
+  const asks = (currency: CurrencyCode): { name: string; text: string }[] =>
+    withCurrency(currency, () => {
+      const big = currency === 'NGN' ? 2_000_050 : 12_050;
+      return [
+        { name: 'date', text: runwayAskDate(big) },
+        { name: 'past', text: runwayAskPast(big) },
+        { name: 'amount', text: runwayAskAmount() },
+      ];
+    });
+  for (const currency of ['GBP', 'NGN'] as const) {
+    const tz = currency === 'NGN' ? LAGOS : LONDON;
+    for (const { name, text } of asks(currency)) {
+      it(`${currency} ${name}: the quoted example answers with a figure`, () => {
+        const example = quoted(text);
+        expect(example).toMatch(/^I've got /);
+        expect(example).toContain(currency === 'NGN' ? '₦' : '£');
+        const reply = turn(example, { currency, tz });
+        expect(reply, example).not.toBeNull();
+        expect(reply as string).toMatch(/a day until|for today/);
+        // the same reading on other days of the month, including after the 15th (rolls to next month) and on it (one day)
+        for (const now of ['2026-11-01T10:00:00Z', '2026-11-15T10:00:00Z', '2026-11-20T10:00:00Z', '2026-12-31T10:00:00Z']) {
+          expect(turn(example, { currency, tz, now: new Date(now) }), `${example} @${now}`).toMatch(/a day until|for today/);
+        }
+      });
     }
+  }
+  it('the asked amount is echoed exactly (£120.50 is not £121), in the question and in the example', () => {
+    const t = withCurrency('GBP', () => runwayAskDate(12_050));
+    expect(t).toBe('Until which day should the £120.50 last? Say it like "I\'ve got £120.50 until the 15th".');
+    expect(turn("I've got £120.50 until the 15th")).toMatch(/^That's about £20 a day until Sun 15th \(6 days\)\.$/);
+    expect(withCurrency('NGN', () => runwayAskPast(2_000_000))).toBe('That day has already passed. Which day should the ₦20,000 last until? Say it like "I\'ve got ₦20,000 until the 15th".');
   });
 });
 
