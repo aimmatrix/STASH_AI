@@ -35,7 +35,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { syncTimeZone } from '../bank/countries';
 import { mayStorePlain, readKey } from '../bank/vault';
 import { ANALYTICS_KEY_ENV, analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
-import { createPriceBook, type PriceBookBackend, type StoredPriceRow } from '../prices/book';
+import { contributorHashOf, createPriceBook, rowLoyalty, type PriceBookBackend, type StoredPriceRow } from '../prices/book';
 import type { AnalyticsEvent, AnalyticsEventName, CountryCode, CurrencyCode, LoyaltyScheme, NewAnalyticsEvent, Store, StoreEvent, StoreMeta, UserState } from '../types';
 import { normalisePhone } from './store';
 
@@ -242,7 +242,8 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 /**
  * Version 2: the shared price book (src/prices/book.ts). Kept in the clear like events: it holds no user id, phone, name or free text
- * beyond the item label; `contributors` is a JSON array of keyed hashes ('r.<hex>' a receipt, 't.<hex>' typed), never a user id.
+ * beyond the item label; `contributors` is a JSON array of keyed hashes ('r.<hex>' a receipt, 'r.<hex>.<minor>.<scheme>' a receipt
+ * that printed that loyalty price, 't.<hex>' typed), never a user id. loyalty_minor / loyalty_scheme are made from those entries.
  */
 const PRICE_BOOK_SCHEMA = `
 CREATE TABLE IF NOT EXISTS price_book (
@@ -509,18 +510,23 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
   function rekeyPriceContributors(): void {
     const ids = [...users.keys()];
     const rows = db.prepare('SELECT * FROM price_book').all() as unknown as PriceRowDb[];
-    const put = db.prepare('UPDATE price_book SET contributors = ?, source = ? WHERE country = ? AND shop_key = ? AND item_key = ? AND seen_day = ? AND price_minor = ?');
+    const put = db.prepare('UPDATE price_book SET contributors = ?, source = ?, loyalty_minor = ?, loyalty_scheme = ? WHERE country = ? AND shop_key = ? AND item_key = ? AND seen_day = ? AND price_minor = ?');
     const del = db.prepare('DELETE FROM price_book WHERE country = ? AND shop_key = ? AND item_key = ? AND seen_day = ? AND price_minor = ?');
     for (const raw of rows) {
       const r = priceRowFromDb(raw);
       const remade: string[] = [];
       for (const c of r.contributors) {
-        const owner = ids.find((id) => plainMac('price', priceContributorInput(id, r.country, r.shopKey, r.itemKey)) === c.slice(2));
-        if (owner !== undefined) remade.push(`${c.slice(0, 2)}${sealer.mac('price', priceContributorInput(owner, r.country, r.shopKey, r.itemKey))}`);
+        const hash = contributorHashOf(c);
+        const owner = ids.find((id) => plainMac('price', priceContributorInput(id, r.country, r.shopKey, r.itemKey)) === hash);
+        // The new hash replaces the old one; the kind and any loyalty price printed on that person's receipt stay with them.
+        if (owner !== undefined) remade.push(`${c.slice(0, 2)}${sealer.mac('price', priceContributorInput(owner, r.country, r.shopKey, r.itemKey))}${c.slice(2 + hash.length)}`);
       }
       const keyArgs = [r.country, r.shopKey, r.itemKey, r.seenDay, r.priceMinor] as const;
       if (remade.length === 0) del.run(...keyArgs);
-      else put.run(JSON.stringify(remade), remade.some((c) => c.startsWith('r.')) ? 'receipt' : 'typed', ...keyArgs);
+      else {
+        const loyalty = rowLoyalty(remade, r.priceMinor);
+        put.run(JSON.stringify(remade), remade.some((c) => c.startsWith('r.')) ? 'receipt' : 'typed', loyalty.loyaltyMinor, loyalty.loyaltyScheme, ...keyArgs);
+      }
     }
   }
 

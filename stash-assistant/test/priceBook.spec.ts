@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { removeAllUsers, removeUser } from '../src/brain/identity';
 import { addDays } from '../src/clock';
 import {
-  itemKeyOf, PRICE_FRESH_DAYS, SHARE_SEARCH_PRICES, shopKeyOf, shopLabel, sizeOfItemKey, TYPED_PRICE_MIN_PEOPLE,
+  itemKeyOf, PRICE_FRESH_DAYS, tidyLabel, SHARE_SEARCH_PRICES, shopKeyOf, shopLabel, sizeOfItemKey, TYPED_PRICE_MIN_PEOPLE,
   type PriceObservation,
 } from '../src/prices/book';
 import { backupDatabase } from '../src/store/backup';
@@ -48,7 +48,7 @@ function user(userId: string, phone: string, name = 'Sam'): UserState {
 /** A reconciled Tesco receipt line, or a typed price, for the GB book. */
 const obs = (o: Partial<PriceObservation> = {}): PriceObservation => ({
   country: 'GB', currency: 'GBP', shopKey: 'TESCO', label: 'Semi Skimmed Milk 1.13L', amountMinor: 145, seenDay: TODAY,
-  source: 'receipt', reconciled: true, ...o,
+  source: 'receipt', reconciled: true, today: TODAY, ...o,
 });
 const typed = (amountMinor: number, seenDay = TODAY, o: Partial<PriceObservation> = {}) => obs({ source: 'typed', reconciled: undefined, amountMinor, seenDay, label: 'Chicken Breast 650g', ...o });
 const MILK = 'semi skimmed milk 1.13l';
@@ -239,6 +239,91 @@ describe.each(STORES)('2. the sharing rules on the %s', (_name, make) => {
     expect(s.prices.size()).toBe(0);
   });
 
+  // Rework round 1, finding 1: a loyalty price comes only from a reconciled receipt, from someone still in the row.
+  const clubcard = (loyaltyMinor: number) => ({ loyaltyMinor, loyaltyScheme: 'clubcard' as const });
+  const loyaltyNow = (s: Store) => { const h = s.prices.find(q()); expect(h).toHaveLength(1); return h[0].loyaltyMinor; };
+  const expectNoLoyalty = (s: Store) => {
+    const [h] = s.prices.find(q());
+    expect(h).not.toHaveProperty('loyaltyMinor');
+    expect(h).not.toHaveProperty('loyaltyScheme');
+    expect(h.evidence).not.toHaveProperty('loyaltyMinor');
+  };
+
+  it('probe h: one typed loyalty price on a shared receipt row never reaches anyone (nor two typed ones)', () => {
+    const s = make();
+    s.prices.add(obs(), 'u_r'); // a reconciled receipt, no loyalty price printed
+    expect(s.prices.add(obs({ source: 'typed', reconciled: undefined, ...clubcard(20) }), 'u_x')).toMatchObject({ ok: true, shared: true });
+    expectNoLoyalty(s);
+    s.prices.add(obs({ source: 'typed', reconciled: undefined, ...clubcard(20) }), 'u_y');
+    expectNoLoyalty(s);
+    s.prices.forgetUser('u_x');
+    expectNoLoyalty(s);
+  });
+
+  it('probe h2: a typed loyalty price given first is not shared when a receipt without one makes the row shared', () => {
+    const s = make();
+    expect(s.prices.add(obs({ source: 'typed', reconciled: undefined, ...clubcard(20) }), 'u_x')).toMatchObject({ ok: true, shared: false });
+    expect(s.prices.add(obs(), 'u_r')).toMatchObject({ ok: true, shared: true });
+    expect(s.prices.find(q())).toMatchObject([{ source: 'receipt', people: 2 }]);
+    expectNoLoyalty(s);
+    expect(s.prices.forgetUser('u_x')).toBe(1);
+    expectNoLoyalty(s);
+  });
+
+  it('delete: a loyalty price printed only on the deleted person\'s receipt leaves with them', () => {
+    const s = make();
+    s.prices.add(obs(), 'u_a'); // A's receipt: no loyalty price
+    s.prices.add(obs(clubcard(20)), 'u_x'); // X's receipt printed one
+    expect(loyaltyNow(s)).toBe(20); // traceable to X, who is still here
+    s.prices.forgetUser('u_x');
+    expect(s.prices.find(q())).toMatchObject([{ people: 1 }]);
+    expectNoLoyalty(s);
+  });
+
+  it('delete: two receipts, only B printed 120; after B is forgotten the row backed by A shows no loyalty price', () => {
+    const s = make();
+    s.prices.add(obs(), 'u_a');
+    s.prices.add(obs(clubcard(120)), 'u_b');
+    expect(loyaltyNow(s)).toBe(120);
+    s.prices.forgetUser('u_b');
+    expectNoLoyalty(s);
+  });
+
+  it('several receipts: the higher loyalty price of one scheme is kept while its giver stays, the next one when they go; schemes that disagree give none', () => {
+    const s = make();
+    s.prices.add(obs(clubcard(110)), 'u_a');
+    s.prices.add(obs(clubcard(120)), 'u_b');
+    expect(loyaltyNow(s)).toBe(120);
+    s.prices.forgetUser('u_b');
+    expect(loyaltyNow(s)).toBe(110);
+    s.prices.add(obs({ loyaltyMinor: 100, loyaltyScheme: 'nectar' }), 'u_c');
+    expectNoLoyalty(s);
+    // The same person sending the receipt again counts once, and their own newer reading replaces their older one.
+    const bread = { label: 'Bread 800g', amountMinor: 150 };
+    s.prices.add(obs({ ...bread, ...clubcard(130) }), 'u_a');
+    expect(s.prices.add(obs({ ...bread, ...clubcard(125) }), 'u_a')).toMatchObject({ ok: true, status: 'already' });
+    expect(s.prices.find(q({ itemKey: 'bread 800g' }))).toMatchObject([{ people: 1, loyaltyMinor: 125 }]);
+  });
+
+  it('cheap guard (a): a seen day more than one day after the giver\'s today is refused', () => {
+    const s = make();
+    expect(s.prices.add(obs({ seenDay: addDays(TODAY, 2) }), 'u_a')).toEqual({ ok: false, reason: 'day' });
+    expect(s.prices.add(obs({ seenDay: '2027-11-12' }), 'u_a')).toEqual({ ok: false, reason: 'day' });
+    expect(s.prices.add(obs({ today: undefined as never }), 'u_a')).toEqual({ ok: false, reason: 'day' });
+    expect(s.prices.size()).toBe(0);
+    expect(s.prices.add(obs({ seenDay: addDays(TODAY, 1) }), 'u_a')).toMatchObject({ ok: true }); // one day ahead: a zone difference
+    expect(s.prices.add(obs({ seenDay: addDays(TODAY, -400) }), 'u_a')).toMatchObject({ ok: true }); // an old receipt is fine (stale)
+  });
+
+  it('cheap guard (b): a label with a UK postcode is refused', () => {
+    const s = make();
+    for (const label of ['Cake for SW1A 1AA', 'deliver to m1 1ae', 'Flat 2 B338TH', 'EC1A 1BB milk', 'GIR 0AA'])
+      expect(s.prices.add(obs({ label }), 'u_a'), label).toEqual({ ok: false, reason: 'label' });
+    expect(s.prices.size()).toBe(0);
+    for (const label of ['Coke 6x330ml', 'Coke 6 x 330 ML', 'Vitamin B12 1000mg', 'Heinz Beans 4 x 415g', 'Milk 4 Pints', 'Eggs 12pk', 'Semi Skimmed Milk 1.13L'])
+      expect(tidyLabel(label), label).toBe(label);
+  });
+
   it('removeUser and removeAllUsers forget the person in the book (the existing delete path)', () => {
     const s = make();
     s.put(user('u_a', '+447700900123'));
@@ -330,6 +415,20 @@ describe('3. the SQLite table: shape, privacy, restart, backup, delete', () => {
     expect(bytes.includes(Buffer.from('Semi Skimmed Milk'))).toBe(true); // control: Bob's row is still there
   });
 
+  it('the loyalty columns on disk follow the contributors: cleared when the only receipt that printed one is forgotten', () => {
+    const s = sqlite();
+    s.prices.add(obs(), 'u_a');
+    s.prices.add(obs({ loyaltyMinor: 120, loyaltyScheme: 'clubcard' }), 'u_b');
+    s.prices.add(obs({ source: 'typed', reconciled: undefined, loyaltyMinor: 20, loyaltyScheme: 'clubcard' }), 'u_x');
+    const col = () => { const r = raw(); const v = r.prepare('SELECT loyalty_minor, loyalty_scheme, contributors FROM price_book').get() as Record<string, unknown>; r.close(); return v; };
+    expect(col()).toMatchObject({ loyalty_minor: 120, loyalty_scheme: 'clubcard' });
+    expect(String(col().contributors)).not.toContain('.20.'); // the typed figure was never kept
+    s.prices.forgetUser('u_b');
+    expect(col()).toMatchObject({ loyalty_minor: null, loyalty_scheme: null });
+    s.close();
+    expect(sqlite().prices.find(q())[0]).not.toHaveProperty('loyaltyMinor');
+  });
+
   it('npm run backup copies the price book with everything else', () => {
     const s = sqlite();
     s.put(user('u_a', '+447700900123'));
@@ -347,16 +446,17 @@ describe('3. the SQLite table: shape, privacy, restart, backup, delete', () => {
     const a = sqlite({ env: SIM });
     a.put(user('u_a', '+447700900123'));
     a.put(user('u_b', '+447700900456'));
-    a.prices.add(obs(), 'u_a');
+    a.prices.add(obs({ loyaltyMinor: 120, loyaltyScheme: 'clubcard' }), 'u_a');
     a.prices.add(obs(), 'u_b');
     a.prices.add(obs({ label: 'Bread 800g' }), 'u_a');
     a.prices.add(obs({ label: 'Gone Person Jam 340g' }), 'u_gone'); // someone removed without their prices being forgotten
     a.close();
     const b = sqlite({ onWarn: () => {} });
-    expect(b.prices.find(q({ userId: 'u_a' }))).toMatchObject([{ people: 2, mine: true }]);
+    expect(b.prices.find(q({ userId: 'u_a' }))).toMatchObject([{ people: 2, mine: true, loyaltyMinor: 120 }]); // the receipt's loyalty price kept its giver
     expect(b.prices.find(q({ itemKey: 'gone person jam 340g' }))).toEqual([]); // a hash that belongs to no one was dropped
     removeUser({ store: b }, 'u_a');
     expect(b.prices.find(q({ userId: 'u_b' }))).toMatchObject([{ people: 1, mine: true }]);
+    expect(b.prices.find(q())[0]).not.toHaveProperty('loyaltyMinor'); // and left with them
     expect(b.prices.find(q({ itemKey: 'bread 800g' }))).toEqual([]);
     expect(b.prices.size()).toBe(1);
   });

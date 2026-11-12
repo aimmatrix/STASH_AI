@@ -8,6 +8,8 @@
 //    is made from the user id AND the row's country, shop and item, so one person's rows cannot be joined to each other or to their
 //    `users` row by anyone holding the file without the key; `forgetUser` re-makes the hash per item to find them. The prefix says
 //    how that person gave it ('r.' a reconciled receipt, 't.' typed), so a delete can tell whether a row is still backed by a receipt.
+//    A loyalty price comes ONLY from a reconciled receipt and is written in that person's own entry ('r.<hash>.120.clubcard'), so the
+//    row's loyalty price is always traceable to someone still in it and leaves with the last person who gave it.
 //  - No user id, no phone, no name, no free text beyond the item label (and the label is refused when it carries an email, a phone,
 //    an account-like number or a link: hasAccountLikeText). A shop key shaped like a person's name is refused.
 //
@@ -166,16 +168,25 @@ export interface PriceObservation {
   itemKey?: string;
   /** The regular price for one unit. */
   amountMinor: Pence;
-  /** The loyalty price for one unit, below the regular one, with its scheme. Dropped (the regular price is still kept) when not. */
+  /**
+   * The loyalty price for one unit, below the regular one, with its scheme. Taken from a reconciled receipt ONLY: a typed loyalty price
+   * is ignored (one person's unverified figure would otherwise reach everyone). Dropped (the regular price is still kept) when not valid.
+   */
   loyaltyMinor?: Pence;
   loyaltyScheme?: LoyaltyScheme;
   seenDay: IsoDay;
+  /** The giver's today. A seenDay more than one day after it is refused (a misread or mistyped date never lands as "current"). */
+  today: IsoDay;
   source: PriceSource;
   /** Receipt lines only: the receipt reconciled (task 10.3). A receipt line without it is refused. */
   reconciled?: boolean;
 }
 
-/** A row as both stores keep it. `contributors` are 'r.<hash>' / 't.<hash>' (see the file comment), never a user id. */
+/**
+ * A row as both stores keep it. `contributors` are 't.<hash>' (typed), 'r.<hash>' (a reconciled receipt) or 'r.<hash>.<minor>.<scheme>'
+ * (a reconciled receipt that printed that loyalty price), never a user id. `loyaltyMinor` / `loyaltyScheme` are a cache of
+ * rowLoyalty(contributors): the loyalty price is always traceable to a receipt from someone still in the row.
+ */
 export interface StoredPriceRow {
   country: CountryCode;
   shopKey: string;
@@ -286,12 +297,15 @@ const isDay = (d: unknown): d is IsoDay => {
 };
 const isMinor = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 
+/** A UK postcode anywhere in the text ('SW1A 1AA', 'm1 1ae', 'B338TH'): an address is never a label. */
+const UK_POSTCODE = /\b(?:GIR ?0AA|[A-Z]{1,2}\d[A-Z\d]? ?\d[ABD-HJLNP-UW-Z]{2})\b/i;
+
 /** The label as kept: one line, single spaces, at most PRICE_LABEL_MAX characters of plain product text. null when refused. */
 export function tidyLabel(label: string): string | null {
   const s = String(label ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s || s.length > PRICE_LABEL_MAX) return null;
   // The label is the one piece of text other people read. Plain product words only: no email, phone, account-like number or link.
-  if (hasAccountLikeText(s) || /@|https?:|www\.|\.(?:com|co\.uk|ng)\b/i.test(s)) return null;
+  if (hasAccountLikeText(s) || /@|https?:|www\.|\.(?:com|co\.uk|ng)\b/i.test(s) || UK_POSTCODE.test(s)) return null;
   if (!/^[\p{L}\p{N} &.,'’%()\/+-]+$/u.test(s)) return null;
   return s;
 }
@@ -313,9 +327,11 @@ function check(o: PriceObservation, userId: string): Checked | PriceAddRefusal {
   const itemKey = o.itemKey === undefined ? itemKeyOf(label) : (itemKeyOf(o.itemKey) === o.itemKey ? o.itemKey : null);
   if (!itemKey) return 'item';
   if (!isMinor(o.amountMinor) || o.amountMinor > PRICE_MAX_MINOR[o.currency]) return 'amount';
-  if (!isDay(o.seenDay)) return 'day';
-  // A loyalty price is kept only when it is a real one: a whole amount below the regular price, with a scheme Stash knows.
-  const loyaltyOk = isMinor(o.loyaltyMinor) && o.loyaltyMinor < o.amountMinor && LOYALTY_SCHEMES.includes(o.loyaltyScheme as LoyaltyScheme);
+  if (!isDay(o.seenDay) || !isDay(o.today) || diffDays(o.today, o.seenDay) > 1) return 'day';
+  // A loyalty price is kept only when it is a real one: from a reconciled receipt, a whole amount below the regular price, with a scheme
+  // Stash knows. A typed one is ignored (FAIL-SAFE: one price fewer, never one person's figure shown to everyone).
+  const loyaltyOk = o.source === 'receipt' && isMinor(o.loyaltyMinor) && o.loyaltyMinor < o.amountMinor
+    && LOYALTY_SCHEMES.includes(o.loyaltyScheme as LoyaltyScheme);
   return {
     source: o.source,
     row: {
@@ -326,7 +342,35 @@ function check(o: PriceObservation, userId: string): Checked | PriceAddRefusal {
   };
 }
 
-const hashOf = (c: string): string => c.slice(2);
+/** The person's hash in a contributor entry ('r.<hash>.120.clubcard' -> '<hash>'). */
+export const contributorHashOf = (c: string): string => c.slice(2).split('.')[0];
+const hashOf = contributorHashOf;
+
+/**
+ * The loyalty price of a row, from its receipt contributors only: each receipt that printed one says so in its own entry. None when no
+ * remaining receipt printed one, or when the receipts disagree on the scheme; two loyalty prices for one scheme keep the HIGHER (never
+ * promise a bigger saving than someone paid). So a loyalty price leaves with the last person who gave it.
+ */
+export function rowLoyalty(contributors: readonly string[], priceMinor: Pence): { loyaltyMinor: Pence | null; loyaltyScheme: LoyaltyScheme | null } {
+  let minor: number | null = null;
+  let scheme: LoyaltyScheme | null = null;
+  for (const c of contributors) {
+    if (!c.startsWith('r.')) continue;
+    const [, m, sc] = c.slice(2).split('.');
+    if (m === undefined) continue;
+    const n = Number(m);
+    if (!isMinor(n) || n >= priceMinor || !LOYALTY_SCHEMES.includes(sc as LoyaltyScheme)) continue;
+    if (scheme !== null && scheme !== sc) return { loyaltyMinor: null, loyaltyScheme: null };
+    scheme = sc as LoyaltyScheme;
+    minor = minor === null ? n : Math.max(minor, n);
+  }
+  return minor === null ? { loyaltyMinor: null, loyaltyScheme: null } : { loyaltyMinor: minor, loyaltyScheme: scheme };
+}
+
+/** A row with its source and loyalty cache made again from its contributors. */
+function withContributors(r: StoredPriceRow, contributors: string[]): StoredPriceRow {
+  return { ...r, contributors, source: rowSource(contributors), ...rowLoyalty(contributors, r.priceMinor) };
+}
 const people = (contributors: readonly string[]): Set<string> => new Set(contributors.map(hashOf));
 const rowSource = (contributors: readonly string[]): 'receipt' | 'typed' => (contributors.some((c) => c.startsWith('r.')) ? 'receipt' : 'typed');
 
@@ -353,26 +397,25 @@ export function createPriceBook(backend: PriceBookBackend, contributorHash: Cont
       const c = check(observation, userId);
       if (typeof c === 'string') return { ok: false, reason: c };
       const { row } = c;
-      const me = `${c.source === 'receipt' ? 'r' : 't'}.${contributorHash(userId, row.country, row.shopKey, row.itemKey)}`;
+      const tag = c.source === 'receipt' ? 'r' : 't';
+      const hash = contributorHash(userId, row.country, row.shopKey, row.itemKey);
+      // A receipt that printed a loyalty price carries it in this person's own entry (so it leaves with them on delete).
+      const me = `${tag}.${hash}${tag === 'r' && row.loyaltyMinor !== null ? `.${row.loyaltyMinor}.${row.loyaltyScheme}` : ''}`;
       return backend.tx(() => {
         const existing = backend.get(row);
         let status: 'added' | 'already' = 'added';
         let saved: StoredPriceRow;
         if (!existing) {
-          saved = { ...row, source: c.source, contributors: [me] };
+          saved = withContributors({ ...row, source: c.source, contributors: [] }, [me]);
+          backend.put(saved);
         } else {
-          if (existing.contributors.includes(me)) status = 'already';
-          const contributors = status === 'already' ? existing.contributors : [...existing.contributors, me];
-          // The loyalty price: kept when this one agrees on the scheme; two different loyalty prices keep the HIGHER one (the safe side:
-          // never promise a bigger saving than someone paid). The first label is kept.
-          let { loyaltyMinor, loyaltyScheme } = existing;
-          if (row.loyaltyMinor !== null && (loyaltyScheme === null || loyaltyScheme === row.loyaltyScheme)) {
-            loyaltyMinor = loyaltyMinor === null ? row.loyaltyMinor : Math.max(loyaltyMinor, row.loyaltyMinor);
-            loyaltyScheme = row.loyaltyScheme;
-          }
-          saved = { ...existing, contributors, source: rowSource(contributors), loyaltyMinor, loyaltyScheme };
+          // This person's earlier entry of the same kind is replaced (the same receipt sent again counts once). The first label is kept.
+          const mine = existing.contributors.filter((x) => x.startsWith(`${tag}.`) && hashOf(x) === hash);
+          if (mine.length > 0) status = 'already';
+          const contributors = [...existing.contributors.filter((x) => !mine.includes(x)), me];
+          saved = withContributors(existing, contributors);
+          if (!(mine.length === 1 && mine[0] === me)) backend.put(saved);
         }
-        if (status === 'added' || saved.loyaltyMinor !== existing?.loyaltyMinor) backend.put(saved);
         const shared = rowShared(saved, backend.group(saved.country, saved.shopKey, saved.itemKey));
         return { ok: true as const, status, shared };
       });
@@ -396,7 +439,8 @@ export function createPriceBook(backend: PriceBookBackend, contributorHash: Cont
         const stale = diffDays(r.seenDay, q.today) > PRICE_FRESH_DAYS;
         const shop = shopLabel(r.shopKey);
         const evidence: PriceEvidence = { amountMinor: r.priceMinor, currency: r.currency, source: 'book', seenDay: r.seenDay, shop };
-        if (r.loyaltyMinor !== null && r.loyaltyScheme !== null) { evidence.loyaltyMinor = r.loyaltyMinor; evidence.loyaltyScheme = r.loyaltyScheme; }
+        const loyalty = rowLoyalty(r.contributors, r.priceMinor); // from the contributors, never only the cached column
+        if (loyalty.loyaltyMinor !== null && loyalty.loyaltyScheme !== null) { evidence.loyaltyMinor = loyalty.loyaltyMinor; evidence.loyaltyScheme = loyalty.loyaltyScheme; }
         if (stale) evidence.stale = true;
         const hit: PriceHit = {
           country: r.country, shopKey: r.shopKey, shop, itemKey: r.itemKey, label: r.label, size: r.size, priceMinor: r.priceMinor,
@@ -425,7 +469,7 @@ export function createPriceBook(backend: PriceBookBackend, contributorHash: Cont
             if (left.length === r.contributors.length) continue;
             changed += 1;
             if (left.length === 0) backend.delete(r);
-            else backend.put({ ...r, contributors: left, source: rowSource(left) });
+            else backend.put(withContributors(r, left)); // the loyalty price is made again from who is left: gone if only they gave it
           }
         }
         return changed;
