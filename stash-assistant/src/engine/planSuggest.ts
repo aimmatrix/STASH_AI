@@ -1,0 +1,398 @@
+// Automatic suggestions for a saved category plan (task 12.3): when the plan no longer fits how the person spends, ONE change is
+// worked out here and offered as the Sunday review's one prompt (or on "any suggestions"). Nothing here changes a saved plan: a
+// suggestion is only applied by brain/planTurn.ts after a plain yes (Stash never changes the plan without a yes).
+//
+// Ported from the app at 1b789c56:
+//  - lib/budgetRestructure.ts (buildRestructureProposal): a proposal grounded in how the person ACTUALLY spends, offered only
+//    when it is worth surfacing (`warranted`: "only if we can actually offer a BETTER budget ... don't nag"), its materiality
+//    gate `totalAbsDelta >= max(income * 0.12, 60)` (a month) becoming "the change is at least the larger of MATTERS_SHARE of the
+//    weekly figure and the per-currency floor SUGGEST_MIN_CHANGE" (a week), and REBALANCE_REASONS becoming the four reasons below
+//    (shifted -> over_target / under_target, drift -> repeat_shop, a changed income -> income_or_bills_changed, spareToSavings ->
+//    the spare offered to a goal on a lowered target);
+//  - lib/budgetRebalanceSnooze.ts: DISMISS_SNOOZE_MS (14 days) and APPLY_SNOOZE_MS (30 days, here 28: four whole weeks, the brief's
+//    SUGGEST_SNOOZE_*), "never SHORTENS an existing longer snooze" (snoozeUntil), and isRebalanceSnoozed (suggestionAllowed).
+// Changes from the app: weeks, not months; one change at a time (one category and the one that pays for it), not a whole new
+// budget, except the rebuild; targets still sum to the plan's weekly figure exactly after every change.
+//
+// Pure and deterministic: no clock (today and the time are passed in), no I/O, no model. Money is integer minor units.
+import type {
+  AnswerRule, Category, CategoryPlan, CurrencyCode, Goal, IsoDay, IsoTime, Pence, PlanCategory, PlanSuggestion, Txn,
+} from '../types';
+import { addDays, weekStartOf } from '../clock';
+import { THRESHOLDS } from '../money';
+import { categorise } from './categorise';
+import { buildCategoryPlan, EVERYTHING_ELSE, planCategoryOf, spentByPlanCategory } from './categoryPlan';
+import { detectHabits, HABIT_SHARE_MIN, type Habit } from './habits';
+import { planForWeek } from './week';
+
+// ---- tunables ------------------------------------------------------------------------------------------------------------------
+
+/** A no snoozes suggestions for this many days (the app's DISMISS_SNOOZE_MS). */
+export const SUGGEST_SNOOZE_NO_DAYS = 14;
+/** A yes (an applied suggestion) snoozes them for this many days (the app's APPLY_SNOOZE_MS, 30 days, as four whole weeks). */
+export const SUGGEST_SNOOZE_YES_DAYS = 28;
+/** The over and under reasons read this many of the latest complete weeks since the plan's own first week. */
+export const SUGGEST_LOOK_WEEKS = 4;
+/** Over: spent more than its target by at least this share... */
+export const OVER_TARGET_SHARE = 0.15;
+/** ...in at least this many of the SUGGEST_LOOK_WEEKS weeks. */
+export const OVER_TARGET_WEEKS = 3;
+/** Under: spent at most (1 - this share) of its target... */
+export const UNDER_TARGET_SHARE = 0.25;
+/** ...in this many weeks (every one of them). */
+export const UNDER_TARGET_WEEKS = 4;
+/** A named category pays for a raise only when it ran under its target in at least this many of the weeks. */
+export const PAYER_UNDER_WEEKS = 3;
+/** The weekly figure moved by this share of the plan's own figure or more: rebuild (see income_or_bills_changed below). */
+export const REBUILD_CHANGE_SHARE = 0.1;
+/** Only when it matters: the change is at least this share of the weekly figure... */
+export const MATTERS_SHARE = 0.05;
+/**
+ * ...and at least this much (per currency, minor units; the money.ts THRESHOLDS pattern, a naira about 1/2,000 of a pound).
+ * OWNER QUESTION: £5 / ₦10,000 is a default.
+ */
+export const SUGGEST_MIN_CHANGE: Record<CurrencyCode, Pence> = { GBP: 500, NGN: 1_000_000 };
+/** A repeat shop "now" costs what its visits since the plan's basis cost: at least this many of them. */
+export const REPEAT_SHOP_RECENT_VISITS = 3;
+/** ...and its category went over its target in at least this many of the weeks (else the person already made room for it). */
+export const REPEAT_SHOP_OVER_WEEKS = 2;
+
+const unitOf = (currency: CurrencyCode): Pence => THRESHOLDS.round_step[currency];
+const upToUnit = (x: number, unit: Pence): Pence => Math.ceil(x / unit - 1e-9) * unit;
+const downToUnit = (x: number, unit: Pence): Pence => Math.floor(x / unit + 1e-9) * unit;
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const m = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2;
+}
+const categoryOf = (t: Txn): Category => t.category ?? categorise(t).category;
+
+/**
+ * A plan category's limit: its target, less the spare "Everything else" holds (the spare is money not yet spoken for, never part of
+ * what everything else is judged against: the brief's "subtract spareMinor when judging Everything else"). brain/planTurn.ts limitOf
+ * is the same rule (the engine does not read the brain).
+ */
+export function planLimit(plan: Pick<CategoryPlan, 'targets' | 'spareMinor'>, category: PlanCategory): Pence {
+  const target = plan.targets.find((t) => t.category === category)?.weeklyMinor ?? 0;
+  return category === EVERYTHING_ELSE ? target - (plan.spareMinor ?? 0) : target;
+}
+
+// ---- snoozes (ported from budgetRebalanceSnooze.ts) ----------------------------------------------------------------------------
+
+/** A suggestion may be offered on `today`: not snoozed (no suggestion before suggestSnoozedUntil) and none offered this week yet. */
+export function suggestionAllowed(plan: Pick<CategoryPlan, 'suggestSnoozedUntil' | 'lastSuggestWeek'>, today: IsoDay): boolean {
+  if (plan.suggestSnoozedUntil && today < plan.suggestSnoozedUntil) return false;
+  return plan.lastSuggestWeek !== weekStartOf(today);
+}
+
+/** The snooze after a no or a yes: `days` from today, never shortening a longer snooze already there (the app's snoozeRebalance). */
+export function snoozeUntil(existing: IsoDay | undefined, today: IsoDay, days: number): IsoDay {
+  const until = addDays(today, Math.max(0, days));
+  return existing && existing > until ? existing : until;
+}
+
+// ---- reading the weeks since the plan --------------------------------------------------------------------------------------------
+
+export interface PlanSuggestInput {
+  /** The saved plan (status 'ready', the account's currency: brain/planTurn.ts reviewPlanOf). Never changed here. */
+  plan: CategoryPlan;
+  /** Categorised txns with refunds matched (Analysis.txns). */
+  txns: readonly Txn[];
+  /** Bill and repayment payments (engine/analyse.ts obligationTxnIds): never everyday spending. */
+  obligationTxnIds: ReadonlySet<string>;
+  /** Answer rules (a payment called a one-off is left out, as everywhere else). */
+  rules?: readonly AnswerRule[];
+  /** The person's own local day. A week counts once its Sunday is today or earlier (the Sunday review counts its own week). */
+  today: IsoDay;
+  /** The engine's full weekly figure now (WeekPlan.budget). */
+  weeklyFigure: Pence;
+  /** Active goals: a lowered target offers its spare to the first one (as the leftover offer does). */
+  goals?: readonly Goal[];
+  /** When the suggestion is made (PlanSuggestion.at). */
+  at: IsoTime;
+}
+
+interface WeekRead {
+  monday: IsoDay;
+  /** Any txn at all in the week: a week with none is unknown (not £0), so it is neither over nor under. */
+  known: boolean;
+  /** The plan as it stood for that week's figure (engine/week.ts planForWeek). */
+  plan: CategoryPlan;
+  spent: Map<PlanCategory, Pence>;
+}
+
+/**
+ * The latest SUGGEST_LOOK_WEEKS complete weeks (Monday to Sunday, the Sunday today or earlier), never before the plan's own first
+ * week (the week it was built in), oldest first. Each is judged against the plan scaled to its figure: this week's figure now for the
+ * current week, the plan's own figure for the weeks before it (no earlier week's figure is kept; a figure that moved by
+ * REBUILD_CHANGE_SHARE or more is the rebuild reason instead).
+ */
+function weeksSincePlan(i: PlanSuggestInput): WeekRead[] {
+  const first = weekStartOf(i.plan.builtDay);
+  const thisWeek = weekStartOf(i.today);
+  let monday = addDays(thisWeek, 6) <= i.today ? thisWeek : addDays(thisWeek, -7);
+  const out: WeekRead[] = [];
+  for (let k = 0; k < SUGGEST_LOOK_WEEKS && monday >= first; k++, monday = addDays(monday, -7)) {
+    const sunday = addDays(monday, 6);
+    const figure = monday === thisWeek ? i.weeklyFigure : i.plan.weeklyFigure;
+    const scaled = planForWeek(i.plan, figure);
+    const known = !!scaled && i.txns.some((t) => t.date >= monday && t.date <= sunday);
+    const plan = scaled ?? i.plan;
+    const spent = known ? spentByPlanCategory(plan, i.txns, i.obligationTxnIds, monday, sunday, i.rules ?? []) : new Map<PlanCategory, Pence>();
+    out.unshift({ monday, known, plan, spent });
+  }
+  return out;
+}
+
+/** One category's weeks: its limit and what was spent, known weeks with a limit only. */
+function cells(weeks: readonly WeekRead[], category: PlanCategory): { limit: Pence; spent: Pence }[] {
+  return weeks
+    .filter((w) => w.known)
+    .map((w) => ({ limit: planLimit(w.plan, category), spent: w.spent.get(category) ?? 0 }))
+    .filter((c) => c.limit > 0);
+}
+
+const isOver = (c: { limit: Pence; spent: Pence }, share: number): boolean => c.spent * 100 > c.limit * Math.round(100 * (1 + share));
+const isUnder = (c: { limit: Pence; spent: Pence }): boolean => c.spent * 100 <= c.limit * Math.round(100 * (1 - UNDER_TARGET_SHARE));
+
+/** Only when it matters (the app's materiality gate, in weeks): the larger of MATTERS_SHARE of the weekly figure and the floor. */
+export function mattersMin(weeklyFigure: Pence, currency: CurrencyCode): Pence {
+  return Math.max(Math.ceil(Math.max(0, weeklyFigure) * MATTERS_SHARE), SUGGEST_MIN_CHANGE[currency]);
+}
+
+/**
+ * Who pays for a raise of `raise` to `category`: the named category (not "Everything else", not the raised one) that ran under its
+ * limit in at least PAYER_UNDER_WEEKS weeks and whose usual unused part (the median over the known weeks) covers the whole raise,
+ * the largest such first (ties by name). None: everything else pays, up to its spare plus its own usual unused part; the raise is
+ * then cut to what it can give (whole units). Everything else cannot pay for itself.
+ * Returns the payer (undefined = everything else) and the raise it can pay, or null when nothing can.
+ */
+function payerFor(weeks: readonly WeekRead[], plan: CategoryPlan, category: PlanCategory, raise: Pence, unit: Pence):
+  { from?: PlanCategory; amount: Pence } | null {
+  const named = plan.targets
+    .filter((t) => t.category !== EVERYTHING_ELSE && t.category !== category)
+    .map((t) => {
+      const cs = cells(weeks, t.category);
+      const under = cs.filter((c) => c.spent < c.limit).length;
+      const unused = downToUnit(median(cs.map((c) => Math.max(0, c.limit - c.spent))), unit);
+      return { category: t.category, under, unused, target: t.weeklyMinor };
+    })
+    .filter((p) => p.under >= PAYER_UNDER_WEEKS && p.unused >= raise && p.target >= raise)
+    .sort((a, b) => b.unused - a.unused || a.category.localeCompare(b.category));
+  if (named.length > 0) return { from: named[0].category, amount: raise };
+  if (category === EVERYTHING_ELSE) return null;
+  const ee = plan.targets.find((t) => t.category === EVERYTHING_ELSE);
+  if (!ee) return null;
+  const own = cells(weeks, EVERYTHING_ELSE);
+  const ownUnused = own.length ? Math.max(0, median(own.map((c) => c.limit - c.spent))) : 0;
+  const room = Math.min(ee.weeklyMinor, downToUnit((plan.spareMinor ?? 0) + ownUnused, unit));
+  const amount = Math.min(raise, room);
+  return amount > 0 ? { amount } : null;
+}
+
+type Draft = Omit<PlanSuggestion, 'id' | 'currency' | 'weekStart' | 'at'>;
+
+/** A raise of a plan category (over_target, repeat_shop), paid for by payerFor, in the saved plan's terms. */
+function raiseOf(i: PlanSuggestInput, weeks: readonly WeekRead[], category: PlanCategory, raise: Pence, reason: Draft['reason'], shop?: string): Draft | null {
+  const unit = unitOf(i.plan.currency);
+  const pay = payerFor(weeks, i.plan, category, raise, unit);
+  if (!pay || pay.amount < mattersMin(i.weeklyFigure, i.plan.currency)) return null;
+  const old = planLimit(i.plan, category);
+  return {
+    reason, category, ...(pay.from ? { fromCategory: pay.from } : {}), ...(shop ? { shop } : {}),
+    oldTargetMinor: old, newTargetMinor: old + pay.amount, changeMinor: pay.amount,
+  };
+}
+
+// ---- the four reasons ------------------------------------------------------------------------------------------------------------
+
+/**
+ * The weekly income or the bills changed by REBUILD_CHANGE_SHARE or more: offered as a rebuild from the spending. Read through the
+ * weekly figure the plan was fitted to (income less bills, goals and the buffer: engine/budget.ts), the one number a saved plan keeps;
+ * the rebuild must itself be a ready plan. oldTargetMinor / newTargetMinor hold the plan's weekly figure and the figure now.
+ * OWNER QUESTION: compare income and bills themselves (they would have to be saved with the plan) rather than the weekly figure.
+ */
+function rebuildReason(i: PlanSuggestInput): Draft | null {
+  const before = i.plan.weeklyFigure;
+  const now = i.weeklyFigure;
+  if (!(before > 0) || !(now > 0)) return null;
+  const change = Math.abs(now - before);
+  if (change * 100 < before * Math.round(100 * REBUILD_CHANGE_SHARE)) return null;
+  if (change < mattersMin(now, i.plan.currency)) return null;
+  const rebuilt = buildCategoryPlan({
+    txns: i.txns, obligationTxnIds: i.obligationTxnIds, today: i.today, weeklyFigure: now, currency: i.plan.currency, rules: i.rules,
+  }).plan;
+  if (rebuilt.status !== 'ready' || rebuilt.targets.length === 0) return null;
+  return { reason: 'income_or_bills_changed', oldTargetMinor: before, newTargetMinor: now, changeMinor: change };
+}
+
+/** The category a habit's visits are counted under (the most common one; ties by name), as categoryPlan.ts spreads it. */
+function habitCategory(h: Habit, byId: ReadonlyMap<string, Txn>): Category {
+  const counts = new Map<Category, number>();
+  for (const id of h.txnIds) {
+    const t = byId.get(id);
+    if (t) counts.set(categoryOf(t), (counts.get(categoryOf(t)) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? 'Other';
+}
+
+/**
+ * A repeat shop (engine/habits.ts) that now costs at least HABIT_SHARE_MIN of the weekly figure in a week, more than it did when the
+ * plan was built (its weekly cost from its visits since the plan's basis, against the habit as found at the basis's last day; none
+ * then is nothing), and whose category (with a target of its own) went over in at least REPEAT_SHOP_OVER_WEEKS weeks: raise that
+ * category by the rise, never by more than the category's usual overrun in those weeks. The biggest raise first (ties by shop key).
+ */
+function repeatShopReason(i: PlanSuggestInput, weeks: readonly WeekRead[]): Draft | null {
+  if (weeks.length < SUGGEST_LOOK_WEEKS || !(i.weeklyFigure > 0)) return null;
+  const unit = unitOf(i.plan.currency);
+  const basisDay = i.plan.basis.toDay;
+  const now = detectHabits({ txns: i.txns, asOf: i.today, currency: i.plan.currency, obligationTxnIds: i.obligationTxnIds });
+  if (now.length === 0) return null;
+  const then = new Map(detectHabits({
+    txns: i.txns.filter((t) => t.date <= basisDay), asOf: basisDay, currency: i.plan.currency, obligationTxnIds: i.obligationTxnIds,
+  }).map((h) => [h.shopKey, h]));
+  const byId = new Map(i.txns.map((t) => [t.id, t]));
+  const rises: { h: Habit; category: PlanCategory; rise: Pence }[] = [];
+  for (const h of now) {
+    const recent = h.txnIds.map((id) => byId.get(id)).filter((t): t is Txn => !!t && t.date > basisDay);
+    if (recent.length < REPEAT_SHOP_RECENT_VISITS) continue;
+    const mean = recent.reduce((s, t) => s - t.amount, 0) / recent.length;
+    const weekly = h.cadence === 'weekly' ? mean : h.cadence === 'fortnightly' ? mean / 2 : (mean * 12) / 52;
+    if (weekly < HABIT_SHARE_MIN * i.weeklyFigure) continue;
+    const rise = weekly - (then.get(h.shopKey)?.weeklyMinor ?? 0);
+    if (rise <= 0) continue;
+    const category = planCategoryOf(i.plan, habitCategory(h, byId));
+    if (category === EVERYTHING_ELSE) continue; // no target of its own to raise
+    const overs = cells(weeks, category).filter((c) => c.spent > c.limit);
+    if (overs.length < REPEAT_SHOP_OVER_WEEKS) continue;
+    // Never more than the category really ran over by (its usual overrun): the plan may already hold part of the shop.
+    const overrun = upToUnit(median(overs.map((c) => c.spent - c.limit)), unit);
+    rises.push({ h, category, rise: Math.min(upToUnit(rise, unit), overrun) });
+  }
+  rises.sort((a, b) => b.rise - a.rise || a.h.shopKey.localeCompare(b.h.shopKey));
+  for (const r of rises) {
+    const d = raiseOf(i, weeks, r.category, r.rise, 'repeat_shop', r.h.shop);
+    if (d) return d;
+  }
+  return null;
+}
+
+/**
+ * A category over its (week-scaled) limit by OVER_TARGET_SHARE or more in at least OVER_TARGET_WEEKS of the SUGGEST_LOOK_WEEKS
+ * weeks: raise it by its usual overrun (the median of those weeks' overruns, up to whole units), paid for by payerFor. The biggest
+ * raise first (ties by name).
+ */
+function overReason(i: PlanSuggestInput, weeks: readonly WeekRead[]): Draft | null {
+  if (weeks.length < SUGGEST_LOOK_WEEKS) return null;
+  const unit = unitOf(i.plan.currency);
+  const raises = i.plan.targets
+    .map((t) => {
+      const overs = cells(weeks, t.category).filter((c) => isOver(c, OVER_TARGET_SHARE));
+      return { category: t.category, overs, raise: upToUnit(median(overs.map((c) => c.spent - c.limit)), unit) };
+    })
+    .filter((r) => r.overs.length >= OVER_TARGET_WEEKS && r.raise > 0)
+    .sort((a, b) => b.raise - a.raise || a.category.localeCompare(b.category));
+  for (const r of raises) {
+    const d = raiseOf(i, weeks, r.category, r.raise, 'over_target');
+    if (d) return d;
+  }
+  return null;
+}
+
+/**
+ * A category under its (week-scaled) limit by UNDER_TARGET_SHARE or more in every one of UNDER_TARGET_WEEKS known weeks: lower it to
+ * its highest of those weeks (the cut is the smallest unused part, down to whole units), the cut becoming spare in everything else.
+ * Only the plan changes; no money moves. The spare is offered to the first active goal by name (the words only). The biggest cut first.
+ */
+function underReason(i: PlanSuggestInput, weeks: readonly WeekRead[]): Draft | null {
+  if (weeks.length < UNDER_TARGET_WEEKS) return null;
+  const unit = unitOf(i.plan.currency);
+  const min = mattersMin(i.weeklyFigure, i.plan.currency);
+  const goal = (i.goals ?? []).find((g) => g.status === 'active');
+  const cuts = i.plan.targets
+    .map((t) => {
+      const cs = cells(weeks, t.category);
+      const ok = cs.length >= UNDER_TARGET_WEEKS && cs.every(isUnder);
+      const cut = ok ? downToUnit(Math.min(...cs.map((c) => c.limit - c.spent)), unit) : 0;
+      return { category: t.category, cut: Math.min(cut, planLimit(i.plan, t.category)) };
+    })
+    .filter((c) => c.cut > 0 && c.cut >= min)
+    .sort((a, b) => b.cut - a.cut || a.category.localeCompare(b.category));
+  const c = cuts[0];
+  if (!c) return null;
+  const old = planLimit(i.plan, c.category);
+  return {
+    reason: 'under_target', category: c.category, ...(goal ? { goalId: goal.id } : {}),
+    oldTargetMinor: old, newTargetMinor: old - c.cut, changeMinor: c.cut,
+  };
+}
+
+/**
+ * The one suggestion for the plan now, or null. Reasons in order: the weekly figure moved (rebuild), a repeat shop that now costs
+ * more, a category over its target, a category under it. Each passes the "only when it matters" gate (mattersMin) or is not offered.
+ * Snoozes and the one-a-week rule are the caller's (suggestionAllowed): this only says what, if anything, is worth changing.
+ */
+export function suggestPlanChange(i: PlanSuggestInput): PlanSuggestion | null {
+  const plan = i.plan;
+  if (plan.status !== 'ready' || plan.targets.length === 0 || !(plan.weeklyFigure > 0)) return null;
+  const weeks = weeksSincePlan(i);
+  const draft = rebuildReason(i) ?? repeatShopReason(i, weeks) ?? overReason(i, weeks) ?? underReason(i, weeks);
+  if (!draft) return null;
+  const weekStart = weekStartOf(i.today);
+  return {
+    id: `${weekStart}:${draft.reason}:${draft.category ?? 'week'}`,
+    ...draft, currency: plan.currency, weekStart, at: i.at,
+  };
+}
+
+// ---- applying a suggestion (after a yes) -----------------------------------------------------------------------------------------
+
+/** Targets in the read-back order (named first as they were, everything else last), none at nothing; the spare only inside EE. */
+function tidy(plan: CategoryPlan): CategoryPlan {
+  const named = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE && t.weeklyMinor > 0);
+  const ee = plan.targets.find((t) => t.category === EVERYTHING_ELSE && t.weeklyMinor > 0);
+  const { spareMinor, ...rest } = plan;
+  const spare = ee ? Math.min(ee.weeklyMinor, Math.max(0, spareMinor ?? 0)) : 0;
+  return { ...rest, targets: [...named, ...(ee ? [ee] : [])], ...(spare > 0 ? { spareMinor: spare } : {}) };
+}
+
+/**
+ * The saved plan with a raise or a lowered target applied, or null when it no longer applies (the plan changed since it was offered:
+ * the category's limit is not the one offered, the payer cannot give it, or the sum would not hold). Never a rebuild (the brain
+ * rebuilds from the engine). The result's targets sum to the plan's weekly figure exactly and none is below nothing.
+ */
+export function applyPlanSuggestion(plan: CategoryPlan, s: PlanSuggestion): CategoryPlan | null {
+  if (plan.status !== 'ready' || plan.currency !== s.currency || !s.category || s.reason === 'income_or_bills_changed') return null;
+  const change = s.changeMinor;
+  if (!(change > 0) || planLimit(plan, s.category) !== s.oldTargetMinor) return null;
+  const p = structuredClone(plan);
+  const find = (c: PlanCategory) => p.targets.find((t) => t.category === c);
+  const target = find(s.category);
+  if (!target) return null;
+  if (s.reason === 'under_target') {
+    if (change > planLimit(p, s.category)) return null;
+    if (s.category !== EVERYTHING_ELSE) {
+      target.weeklyMinor -= change;
+      const ee = find(EVERYTHING_ELSE) ?? (p.targets.push({ category: EVERYTHING_ELSE, weeklyMinor: 0, baselineMinor: 0 }), find(EVERYTHING_ELSE)!);
+      ee.weeklyMinor += change;
+    }
+    p.spareMinor = (p.spareMinor ?? 0) + change;
+  } else {
+    target.weeklyMinor += change;
+    if (s.fromCategory) {
+      const from = find(s.fromCategory);
+      if (!from || s.fromCategory === EVERYTHING_ELSE || from.weeklyMinor < change) return null;
+      from.weeklyMinor -= change;
+    } else {
+      const ee = find(EVERYTHING_ELSE);
+      if (!ee || s.category === EVERYTHING_ELSE || ee.weeklyMinor < change) return null;
+      ee.weeklyMinor -= change;
+      p.spareMinor = Math.max(0, (p.spareMinor ?? 0) - change);
+    }
+  }
+  const out = tidy(p);
+  const sum = out.targets.reduce((n, t) => n + t.weeklyMinor, 0);
+  if (sum !== out.weeklyFigure || out.targets.some((t) => t.weeklyMinor < 0)) return null;
+  return out;
+}

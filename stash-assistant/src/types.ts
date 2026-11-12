@@ -957,6 +957,8 @@ export interface PlanSuggestion {
   fromCategory?: PlanCategory;
   /** A lowered target: the goal the spare is offered to. */
   goalId?: string;
+  /** Task 12.3, reason 'repeat_shop' only: how the shop reads in a message ('Tesco'). */
+  shop?: string;
   oldTargetMinor?: Pence;
   newTargetMinor?: Pence;
   /** The size of the change, positive. */

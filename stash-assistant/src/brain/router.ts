@@ -45,7 +45,7 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { runwayOn, runwayTurn } from './runwayTurn';
-import { planFlowTurn, planTurn, undoCategoryPlan } from './planTurn';
+import { planFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan } from './planTurn';
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
@@ -382,6 +382,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 4b. Task 12.2 (CATEGORY_PLAN_ENABLED=1 only): "build my budget from my spending" (read back, "Use this?"), "how's food" (against the
   //     saved target). Unset, planTurn returns false before reading anything.
   if (await planTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
+  // 4c. Task 12.3 (CATEGORY_PLAN_ENABLED=1 and a plan saved only): "any suggestions" gets the engine's suggestion or one line saying
+  //     there is nothing to change. Otherwise planSuggestTurn returns false before anything is said and the text is routed as before.
+  if (await planSuggestTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
 
   // 5 to 8.
   await dispatch(c, raw, rr, snap);
@@ -977,11 +980,13 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change),
       });
 
-    // Run 7 (task 9.1): declared, nothing starts these yet. FAIL-SAFE: one found is dropped and the message is read as a fresh one
-    // (nothing saved, nothing logged); the task that owns each flow replaces its line here.
     case 'plan_suggest':
-      state.flow = undefined;
-      return false;
+      // Task 12.3: a plan suggestion (the Sunday review's one prompt, or the answer to "any suggestions"). Yes applies it (one undo
+      // entry); no changes nothing and rests suggestions; anything else drops the flow and the text is read fresh (FAIL-SAFE, a user's
+      // sentence: nothing changed). Flag unset: dropped, as before.
+      return planSuggestFlowTurn(state, flow, yes || optionKey === '1' ? 'yes' : no || optionKey === '2' ? 'no' : 'other', {
+        snap, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change),
+      });
 
     case 'screenshot': {
       // Task 13.1: "I read 6 payments, £84.20, … Add them?". Yes adds the rows as one batch (screenshotTurn.ts screenshotFlowTurn: checked

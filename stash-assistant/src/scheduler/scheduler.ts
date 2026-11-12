@@ -18,9 +18,9 @@
 // that is due is handed to composeProactive, which makes the day's single message out of them, and
 // sendProactive (below) is the only place a proactive message is sent. A promised event text that
 // the day's message could not carry stays owed (brain/memory.ts eventsOwed) and goes first thing.
-import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, SendOptions, SendRoute, Snapshot, Txn, UserState } from '../types';
+import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, SendOptions, SendRoute, Snapshot, Txn, UserState, WeekReview } from '../types';
 import * as copy from '../copy/messages';
-import { billAmount, checkMessage, dueWhen } from '../copy/format';
+import { billAmount, checkMessage, dueWhen, LIMITS } from '../copy/format';
 import { refresh, releaseStaleQuestion } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
 import { obligationTxnIds } from '../engine/analyse';
@@ -54,7 +54,7 @@ import { adoptEarlyLink } from '../bank/state';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
 import * as tpl from '../transport/templates';
-import { reviewPlanOf } from '../brain/planTurn';
+import { reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed } from '../billing/subscription';
 
@@ -1073,6 +1073,7 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
     categoryPlan: reviewPlanOf(state), // task 12.2: undefined unless CATEGORY_PLAN_ENABLED=1 and a plan is saved (the review as before)
   });
   const settle = () => { flags.streak = review.streak; flags.reviewSentWeek = plan.weekStart; };
+  const prompt = reviewPrompt(c, snap, review);
   const parts: Part[] = [{
     kind: 'review',
     lead: copy.weeklyReview(review),
@@ -1099,6 +1100,9 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
         ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId } } : {}),
       };
     },
+    // Task 12.3: the free-text review with its one prompt chosen again (reviewPrompt). The template, the held review and an unsent
+    // review stay exactly as above: a suggestion only goes with a fresh free-text review, and is not offered otherwise.
+    ...(prompt ? { lead: prompt.lead, fit: prompt.fit, noQueuedQuestion: prompt.noQueuedQuestion, done: () => { settle(); prompt.done(); } } : {}),
   }];
   const monday = eventsOn(memoriesOf(state), addDays(c.day, 1));
   if (monday.length > 0) {
@@ -1106,6 +1110,43 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
     parts.push({ kind: 'event', lead: line, done: () => { for (const e of monday) e.nudgedAt = c.at.toISOString(); } });
   }
   return parts;
+}
+
+/**
+ * Task 12.3: the review's one prompt when a plan suggestion wants that place (reviewSuggestion: CATEGORY_PLAN_ENABLED=1, a plan in use,
+ * not snoozed, none this week, a change that matters). Otherwise undefined and the review is exactly as before. The order when several
+ * want the place: a waiting money question, then the suggestion, then the leftover offer.
+ *  - a question asked and still waiting for its answer: the suggestion is not offered and the review is as before;
+ *  - a queued question this message would carry (withQuestion): the review goes without the leftover offer, so that question is its
+ *    one prompt, and the suggestion is not offered (it may come next week);
+ *  - otherwise the suggestion is the prompt (its line last, the review shortened to make room) and the leftover offer is left out.
+ * The suggestion is only marked offered (and its flow opened) when the review carrying it is sent (`done`).
+ */
+function reviewPrompt(c: Ctx, snap: Snapshot, review: WeekReview):
+  { lead: string; fit: (max: number) => string; noQueuedQuestion: boolean; done: () => void } | undefined {
+  const offer = reviewSuggestion(c.state, snap, c.at);
+  if (!offer) return undefined;
+  const waiting = moneyQuestionWaiting(c);
+  if (waiting === 'asked') return undefined;
+  const { leftoverOffer: _offer, ...bare } = review;
+  if (waiting === 'queued') {
+    return { lead: copy.weeklyReview(bare), fit: (max) => copy.weeklyReview(bare, max), noQueuedQuestion: false, done: () => {} };
+  }
+  const line = offer.text;
+  const text = (max: number) => `${copy.weeklyReview(bare, Math.max(0, max - line.length - 2))}\n\n${line}`;
+  return { lead: text(LIMITS.weekly_review), fit: text, noQueuedQuestion: true, done: () => suggestionOffered(c.state, offer.suggestion, c.at) };
+}
+
+/**
+ * Is a money question waiting for the review's prompt place? 'asked': one was asked and is still open (withQuestion would not release
+ * it: no askedAt, or asked within 24 hours); 'queued': none is open and withQuestion would carry a queued one today. Reads only.
+ */
+function moneyQuestionWaiting(c: Ctx): 'asked' | 'queued' | undefined {
+  const { state } = c;
+  const open = (q: UserState['questions'][number]) => q.status === 'asked' && (!q.askedAt || c.at.getTime() - Date.parse(q.askedAt) <= 24 * 3_600_000);
+  if (state.questions.some(open)) return 'asked';
+  if (state.flags.lastQueuedQuestionDay === c.day) return undefined;
+  return nextQuestion(state.questions.filter((x) => !noAskCoversQuestion(state, x)), { carry: true }) ? 'queued' : undefined;
 }
 
 // ---------------------------------------------------------------------------

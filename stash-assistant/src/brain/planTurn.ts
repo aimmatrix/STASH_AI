@@ -17,12 +17,25 @@
 //    returns false and the router reads it as before ("build a shed", "food was £12", "how's it going", "how's food at Tesco");
 //  - nothing is saved without a plain yes to "Use this?" (a bare "yes" / "1" while that read-back is recent, router flowSuperseded);
 //  - a plan whose currency is not the account's is never shown or used.
-import type { Category, CategoryPlan, CurrencyCode, FlowState, OutboundKind, Pence, PlanCategory, Snapshot, Txn, UndoChange, UserState } from '../types';
+//
+// Task 12.3, automatic suggestions (engine/planSuggest.ts makes every figure; nothing here changes the plan without a plain yes):
+//   - the Sunday review (scheduler.ts) asks reviewSuggestion for its one prompt and, once the review is really sent, calls
+//     suggestionOffered (flow plan_suggest, one a week: lastSuggestWeek);
+//   - "any suggestions" (planSuggestTurn, its own router hook) asks for one on demand, or says in one line there is nothing to change;
+//   - the answer (planSuggestFlowTurn): yes applies it (targets still sum to the weekly figure exactly, saved in the read-back shape,
+//     one undo entry, old and new in one line, suggestions rest SUGGEST_SNOOZE_YES_DAYS); no changes nothing and rests them
+//     SUGGEST_SNOOZE_NO_DAYS; anything else drops the flow and the text is read fresh (FAIL-SAFE, a user's sentence: nothing saved).
+import type { Category, CategoryPlan, CurrencyCode, FlowState, OutboundKind, Pence, PlanCategory, PlanSuggestion, Snapshot, Txn, UndoChange, UserState } from '../types';
 import { featureOn } from '../features';
 import { categoryPlanFromAnalysis, EVERYTHING_ELSE, planCategoryOf, spentByPlanCategory } from '../engine/categoryPlan';
 import { obligationTxnIds } from '../engine/analyse';
 import { spendEffect } from '../engine/filters';
 import { planForWeek } from '../engine/week';
+import {
+  applyPlanSuggestion, planLimit, snoozeUntil, suggestionAllowed, suggestPlanChange, SUGGEST_LOOK_WEEKS, SUGGEST_SNOOZE_NO_DAYS,
+  SUGGEST_SNOOZE_YES_DAYS,
+} from '../engine/planSuggest';
+import { checkMessage } from '../copy/format';
 import * as planCopy from '../copy/plan';
 import type { OverAlertCategory } from '../copy/plan';
 
@@ -316,4 +329,147 @@ export function undoCategoryPlan(state: UserState, ch: Extract<UndoChange, { kin
   if (ch.before) { state.categoryPlan = structuredClone(ch.before); return 'restored'; }
   delete state.categoryPlan;
   return 'removed';
+}
+
+// ---- suggestions (task 12.3) ------------------------------------------------------------------------------------------------------
+
+/** The engine's suggestion for the plan in use now (no snooze or weekly check here), or undefined. */
+function findSuggestion(state: UserState, plan: CategoryPlan, snap: Snapshot, now: Date): PlanSuggestion | undefined {
+  return suggestPlanChange({
+    plan, txns: snap.analysis.txns, obligationTxnIds: obligationTxnIds(snap.analysis), rules: snap.analysis.rules,
+    today: snap.today, weeklyFigure: snap.plan.budget, goals: state.goals, at: now.toISOString(),
+  }) ?? undefined;
+}
+
+/**
+ * The suggestion as it is said: one prompt with one '?'. A goal name that would break the message (a second '?', a banned word) is left
+ * out; a prompt that still does not pass checkMessage is not offered (undefined).
+ */
+export function suggestionText(state: UserState, s: PlanSuggestion): string | undefined {
+  const goalName = s.goalId ? state.goals.find((g) => g.id === s.goalId && g.status === 'active')?.name : undefined;
+  const words = (withGoal: boolean) => planCopy.suggestionPrompt({
+    reason: s.reason, category: s.category, fromCategory: s.fromCategory, shop: s.shop,
+    oldTargetMinor: s.oldTargetMinor ?? 0, newTargetMinor: s.newTargetMinor ?? 0, changeMinor: s.changeMinor, weeks: SUGGEST_LOOK_WEEKS,
+    ...(withGoal && goalName ? { goalName } : {}),
+  });
+  for (const text of goalName ? [words(true), words(false)] : [words(false)]) {
+    if (checkMessage(text, 'question').length === 0) return text;
+  }
+  return undefined;
+}
+
+/**
+ * Task 12.3: the plan suggestion for this Sunday's review, with its words, or undefined (then the review is exactly as it would be
+ * without one). Only with the flag on and a plan in use (reviewPlanOf), not snoozed, none offered this week yet, and only when the
+ * engine finds a change that matters. Nothing is changed here: the scheduler calls suggestionOffered once the review is really sent.
+ */
+export function reviewSuggestion(state: UserState, snap: Snapshot, now: Date, env: Env = process.env): { suggestion: PlanSuggestion; text: string } | undefined {
+  const plan = reviewPlanOf(state, env);
+  if (!plan || !suggestionAllowed(plan, snap.today)) return undefined;
+  const suggestion = findSuggestion(state, plan, snap, now);
+  const text = suggestion ? suggestionText(state, suggestion) : undefined;
+  return suggestion && text ? { suggestion, text } : undefined;
+}
+
+/** The suggestion went out (the review was sent, or the answer to "any suggestions"): it waits for a yes or a no; one a week at most. */
+export function suggestionOffered(state: UserState, s: PlanSuggestion, now: Date): void {
+  if (state.categoryPlan) state.categoryPlan.lastSuggestWeek = s.weekStart;
+  state.flow = { type: 'plan_suggest', suggestion: structuredClone(s), at: now.toISOString() };
+}
+
+/** "any suggestions", "do you have any suggestions for my budget", "how can I improve my budget". */
+const SUGGEST_SHAPES: RegExp[] = [
+  /^(?:(?:do\s+you\s+have|have\s+you\s+got|got)\s+)?any\s+suggestions?(?:\s+(?:for|about|on)\s+(?:my|the)\s+(?:budget|plan|spending|categories)(?:\s+by\s+category)?)?$/,
+  /^(?:(?:do\s+you\s+have|have\s+you\s+got|got)\s+)?any\s+(?:ideas|changes)\s+(?:for|to)\s+(?:my|the)\s+(?:budget|plan)(?:\s+by\s+category)?$/,
+  /^(?:what\s+)?would\s+you\s+change\s+(?:anything\s+)?(?:in|about)\s+my\s+(?:budget|plan)(?:\s+by\s+category)?$/,
+  /^(?:should|can|could)\s+i\s+(?:change|improve|tweak|adjust)\s+my\s+(?:budget|plan)(?:\s+by\s+category)?$/,
+  /^how\s+(?:can|could|should)\s+i\s+(?:improve|change|tweak|adjust)\s+my\s+(?:budget|plan)(?:\s+by\s+category)?$/,
+  /^(?:suggest|recommend)\s+(?:a\s+change|changes|something)(?:\s+(?:to|for)\s+my\s+(?:budget|plan))?$/,
+];
+
+/**
+ * Is this the whole of an "any suggestions" sentence? FAIL-SAFE (a user's sentence): anchored shapes only, no digit or amount word;
+ * anything else is false and the router reads it as before.
+ */
+export function readSuggestSentence(raw: string): boolean {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 120) return false;
+  if (/[0-9£₦$€]|\b(?:quid|pounds?|naira|grand|k)\b/i.test(raw)) return false;
+  const t = normalise(raw);
+  return !!t && SUGGEST_SHAPES.some((re) => re.test(t));
+}
+
+/**
+ * Task 12.3, the router's "any suggestions" hook (beside planTurn). With a plan in use: the engine's suggestion now (asked for, so the
+ * snooze and the one-a-week rule do not hold it back), or one line saying there is nothing to change. With no plan in use, or the
+ * flag unset: false, and the text is routed exactly as before.
+ */
+export async function planSuggestTurn(state: UserState, raw: string, ctx: PlanTurnCtx): Promise<boolean> {
+  if (!planOn() || !readSuggestSentence(raw)) return false;
+  const plan = reviewPlanOf(state);
+  if (!plan) return false;
+  const suggestion = findSuggestion(state, plan, ctx.snap, ctx.now);
+  const text = suggestion ? suggestionText(state, suggestion) : undefined;
+  if (!suggestion || !text) { await ctx.say('reply', planCopy.suggestionNone()); return true; }
+  suggestionOffered(state, suggestion, ctx.now);
+  await ctx.say('question', text);
+  return true;
+}
+
+/** The plan to save after a yes, and its one line, or why nothing changes. */
+function appliedPlan(state: UserState, current: CategoryPlan, s: PlanSuggestion, snap: Snapshot): { plan: CategoryPlan; line: string } | { line: string } {
+  if (s.reason === 'income_or_bills_changed') {
+    // A rebuild is made fresh from the engine now (the offer named only the weekly figures), in the read-back shape.
+    if (current.weeklyFigure !== s.oldTargetMinor || snap.plan.budget === current.weeklyFigure) return { line: planCopy.planChangedSince() };
+    const build = categoryPlanFromAnalysis(snap.analysis, { weeklyFigure: snap.plan.budget, currency: accountCurrency(state), today: snap.today });
+    if (build.plan.status !== 'ready' || build.plan.targets.length === 0) return { line: planCopy.suggestionCannotRebuild() };
+    const plan = readBackPlan(build.plan);
+    return { plan, line: planCopy.suggestionRebuilt({ from: current.weeklyFigure, to: plan.weeklyFigure }) };
+  }
+  const plan = applyPlanSuggestion(current, s);
+  if (!plan || !s.category) return { line: planCopy.planChangedSince() };
+  const from = planLimit(current, s.category);
+  const to = planLimit(plan, s.category);
+  if (s.reason === 'under_target') return { plan, line: planCopy.suggestionLowered({ category: s.category, from, to, change: s.changeMinor }) };
+  const payer = s.fromCategory
+    ? { category: s.fromCategory, from: planLimit(current, s.fromCategory), to: planLimit(plan, s.fromCategory) }
+    : undefined;
+  return { plan, line: planCopy.suggestionRaised({ category: s.category, from, to, change: s.changeMinor, ...(payer ? { payer } : {}) }) };
+}
+
+/**
+ * The answer to a suggestion (flow plan_suggest). Yes: applied to the saved plan (or rebuilt), one undo entry, old and new in one
+ * line, suggestions rest SUGGEST_SNOOZE_YES_DAYS. Undo puts the earlier targets back and leaves suggestions resting as a no would
+ * (the entry's `before` carries that snooze, so an undone yes is not offered again the next Sunday). No: nothing changes, they rest
+ * SUGGEST_SNOOZE_NO_DAYS. Anything else, or the flag now off: the flow is dropped and the text read fresh (returns false).
+ * FAIL-SAFE: only a plain yes changes the plan; a plan that changed since the offer is left as it is.
+ */
+export async function planSuggestFlowTurn(
+  state: UserState, flow: Extract<FlowState, { type: 'plan_suggest' }>, reply: 'yes' | 'no' | 'other',
+  ctx: { snap: Snapshot; say: Say; remember: (change: UndoChange) => void },
+): Promise<boolean> {
+  state.flow = undefined;
+  if (!planOn() || reply === 'other') return false;
+  const today = ctx.snap.today;
+  const current = reviewPlanOf(state);
+  if (!current) { await ctx.say('reply', planCopy.planChangedSince()); return true; }
+  const s = flow.suggestion;
+  if (reply === 'no') {
+    current.suggestSnoozedUntil = snoozeUntil(current.suggestSnoozedUntil, today, SUGGEST_SNOOZE_NO_DAYS);
+    await ctx.say('reply', planCopy.suggestionKept());
+    return true;
+  }
+  const out: { plan?: CategoryPlan; line: string } = s.currency === current.currency
+    ? appliedPlan(state, current, s, ctx.snap) : { line: planCopy.planChangedSince() };
+  if (!out.plan) { await ctx.say('reply', out.line); return true; }
+  const saved: CategoryPlan = {
+    ...out.plan,
+    suggestSnoozedUntil: snoozeUntil(current.suggestSnoozedUntil, today, SUGGEST_SNOOZE_YES_DAYS),
+    ...(current.lastSuggestWeek ? { lastSuggestWeek: current.lastSuggestWeek } : {}),
+  };
+  if (saved.targets.reduce((n, t) => n + t.weeklyMinor, 0) !== saved.weeklyFigure) { await ctx.say('reply', planCopy.planChangedSince()); return true; }
+  const before: CategoryPlan = { ...structuredClone(current), suggestSnoozedUntil: snoozeUntil(current.suggestSnoozedUntil, today, SUGGEST_SNOOZE_NO_DAYS) };
+  state.categoryPlan = saved;
+  ctx.remember({ kind: 'category_plan', before, saved: structuredClone(saved) });
+  await ctx.say('reply', out.line);
+  return true;
 }

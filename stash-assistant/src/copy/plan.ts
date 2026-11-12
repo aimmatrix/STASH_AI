@@ -96,6 +96,88 @@ export function reviewTargetLine(i: { category: PlanCategory; spent: Pence; targ
   return `${i.category} was ${money(i.spent)}, ${cmp}.`;
 }
 
+// ---- suggestions (task 12.3) -----------------------------------------------------------------------------------------------------
+// Every figure is engine/planSuggest.ts's (the suggestion's old and new targets and its change) or the saved plan's. One '?' at most:
+// the suggestion itself, which is the Sunday review's one prompt or the answer to "any suggestions".
+
+/** What a suggestion needs to be said (brain/planTurn.ts fills goalName from the suggestion's goalId). */
+export interface SuggestionWords {
+  reason: 'over_target' | 'under_target' | 'income_or_bills_changed' | 'repeat_shop';
+  category?: PlanCategory;
+  fromCategory?: PlanCategory;
+  shop?: string;
+  goalName?: string;
+  oldTargetMinor: Pence;
+  newTargetMinor: Pence;
+  changeMinor: Pence;
+  /** How many weeks the reason was read over (engine/planSuggest.ts SUGGEST_LOOK_WEEKS). */
+  weeks: number;
+}
+
+/** "Raise it to £60, with £8 from Shopping?" / "Raise Food to £60, with £8 from everything else?" */
+function raiseAsk(s: SuggestionWords, subject: string): string {
+  const from = s.fromCategory ? inLine(s.fromCategory) : 'everything else';
+  return `Raise ${subject} to ${money(s.newTargetMinor)}, with ${money(s.changeMinor)} from ${from}?`;
+}
+
+/**
+ * The suggestion as one prompt (one '?'):
+ *  - over_target: "Food has gone past its £52 target in most of the last 4 weeks. Raise it to £60, with £8 from Shopping?"
+ *  - repeat_shop: "Your Tesco shop costs more than when I built your budget by category. Raise Food to £60, with £8 from everything else?"
+ *  - under_target: "Food has come in well under its £52 target for 4 weeks. Lower it to £40, leaving £12 a week spare for Holiday?"
+ *  - income_or_bills_changed: "Your week is now £260, up from £230 when I built your budget by category. Rebuild it from your spending?"
+ */
+export function suggestionPrompt(s: SuggestionWords): string {
+  const name = s.category ?? 'Everything else';
+  switch (s.reason) {
+    case 'over_target':
+      return `${name} has gone past its ${money(s.oldTargetMinor)} target in most of the last ${plural(s.weeks, 'week', 'weeks')}. ${raiseAsk(s, 'it')}`;
+    case 'repeat_shop':
+      return `Your ${s.shop ?? 'regular'} shop costs more than when I built your budget by category. ${raiseAsk(s, inLine(name))}`;
+    case 'under_target': {
+      const goal = s.goalName ? ` for ${s.goalName}` : '';
+      return `${name} has come in well under its ${money(s.oldTargetMinor)} target for ${plural(s.weeks, 'week', 'weeks')}. Lower it to ${money(s.newTargetMinor)}, leaving ${money(s.changeMinor)} a week spare${goal}?`;
+    }
+    case 'income_or_bills_changed': {
+      const way = s.newTargetMinor > s.oldTargetMinor ? 'up' : 'down';
+      return `Your week is now ${money(s.newTargetMinor)}, ${way} from ${money(s.oldTargetMinor)} when I built your budget by category. Rebuild it from your spending?`;
+    }
+  }
+}
+
+/** A yes to a raise: old and new in one line ("Done, Food goes from £52 to £60 a week, and Shopping from £40 to £32."). */
+export function suggestionRaised(i: { category: PlanCategory; from: Pence; to: Pence; payer?: { category: PlanCategory; from: Pence; to: Pence }; change: Pence }): string {
+  const tail = i.payer
+    ? `, and ${inLine(i.payer.category)} from ${money(i.payer.from)} to ${money(i.payer.to)}.`
+    : `, with ${money(i.change)} from everything else.`;
+  return `Done, ${inLine(i.category)} goes from ${money(i.from)} to ${money(i.to)} a week${tail}`;
+}
+
+/** A yes to a lowered target: old and new in one line. */
+export function suggestionLowered(i: { category: PlanCategory; from: Pence; to: Pence; change: Pence }): string {
+  return `Done, ${inLine(i.category)} goes from ${money(i.from)} to ${money(i.to)} a week, and ${money(i.change)} more is spare.`;
+}
+
+/** A yes to a rebuild: old and new in one line. */
+export function suggestionRebuilt(i: { from: Pence; to: Pence }): string {
+  return `Done, your budget by category now fits your ${money(i.to)} week (it was ${money(i.from)}).`;
+}
+
+/** A no: nothing changes (suggestions rest for SUGGEST_SNOOZE_NO_DAYS). */
+export function suggestionKept(): string {
+  return "Okay, I'll leave your budget by category as it is.";
+}
+
+/** "any suggestions" with nothing worth changing. */
+export function suggestionNone(): string {
+  return "Nothing I'd change in your budget by category right now.";
+}
+
+/** The plan cannot be rebuilt now (not enough to build from, or it would not fit): nothing changes. */
+export function suggestionCannotRebuild(): string {
+  return "I can't rebuild your budget by category right now, so I've left it as it is.";
+}
+
 /** The plan category of the payment that tipped the day over: its week so far and its own target (brain/planTurn.ts overAlertCategory). */
 export interface OverAlertCategory { category: PlanCategory; spent: Pence; limit: Pence }
 
