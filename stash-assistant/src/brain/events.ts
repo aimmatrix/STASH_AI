@@ -11,6 +11,7 @@ import { recomputePlan, refresh, releaseStaleQuestion } from './context';
 import { promisedLater } from './promised';
 import { maskUserId } from '../log';
 import { deliveryNotSent, overAlertTemplate, payLandedTemplate, templateOpts } from '../transport/templates';
+import { basketsOn, queueBasketQuestion } from './basketAsk';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -135,8 +136,9 @@ export async function afterNewTxns(
     }
   }
 
-  // 3. Something new worth asking about: one question, one message
-  const fresh = state.questions.filter((q) => q.status === 'queued' && !priorQuestionIds.has(q.id));
+  // 3. Something new worth asking about: one question, one message. (A basket question, task 10.2, is never sent on its own: it only
+  // rides a message going out anyway, so it is not one of these.)
+  const fresh = state.questions.filter((q) => q.status === 'queued' && !priorQuestionIds.has(q.id) && q.kind !== 'basket');
   if (fresh.length > 0) releaseStaleQuestion(state, now);
   if (!silent && !quiet && !overSent && !incomeSent && fresh.length > 0
     && flags.lastQueuedQuestionDay !== today && !state.questions.some((q) => q.status === 'asked')
@@ -159,6 +161,11 @@ export async function afterNewTxns(
       }
     }
   }
+
+  // 4. Task 10.2 (BASKETS_ENABLED): a new payment at a shop the person goes back to, when the habit matters to the week, queues ONE
+  // basket question. Nothing is sent here, in or out of quiet hours: it rides the next message that goes anyway (scheduler.ts
+  // withQuestion). Not for a cash log (conversation) or a silent landing (paused, or the ticker's first sight of old data).
+  if (!silent && opts.source !== 'cash' && basketsOn()) queueBasketQuestion(state, after, txns, now);
 
   store.put(state);
   return sent;

@@ -8,6 +8,7 @@ import { formatExact, formatMoney, parseMoney } from '../money';
 import { normaliseKey, slugKey } from './normalise';
 import { transferKey } from './moves';
 import { bankName, joinList } from './questions';
+import { basketNoted } from '../copy/basket';
 
 export type AnswerResult =
   | { ok: true; question: Question; rules: AnswerRule[]; note: string }   // rules = FULL new rule list (old + new)
@@ -147,6 +148,16 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
       if (has(/\b(?:own|mine|savings?|saving|pot|isa|moved)\b/)) return pick('own');
       return null;
     }
+    case 'basket': {
+      // Only the "Same as usual?" question has options to pick (a yes or a no). Anything else is no option: applyAnswer then takes
+      // the words as the person's list (basketWords below).
+      const usualKey = keyFor('basket', 'same_as_usual');
+      if (usualKey && keys.includes(usualKey)) {
+        if (no || has(/\b(?:different|something else|not (?:the )?same|not (?:the )?usual|other stuff)\b/)) return pick('something_else');
+        if (yes || has(/\b(?:same|usual|as always|the lot|everything)\b/)) return { optionKey: usualKey };
+      }
+      return null;
+    }
     case 'large_one_off': {
       if (has(/\bnot (?:a )?one[- ]?off\b/) || has(/\b(?:regular|regularly|often|every (?:month|week)|monthly|weekly|keep (?:buying|paying)|usual|normal)\b/) || no) return pick('regular');
       if (has(/\b(?:one[- ]?off|once|just once|single|one time|one-time|treat|special|never again)\b/) || yes) return pick('one_off');
@@ -196,17 +207,24 @@ export function applyAnswer(i: {
   // Pick the option: an explicit key wins, otherwise read the free text.
   let optionKey = i.optionKey?.trim();
   let amount: Pence | null = null;
+  const fromText = optionKey === undefined || optionKey === '';
   if (optionKey === undefined || optionKey === '') {
     if (!i.freeText) return { ok: false, reason: 'unclear', question: q };
-    const m = matchFreeText(q, i.freeText);
+    // FAIL-SAFE (a user's sentence): a basket answer only keeps the person's own words on the question (answerText below); it adds
+    // no rule and changes no figure, so words that pick no option are taken as their list (the open "What did you get?" has none).
+    const m = matchFreeText(q, i.freeText)
+      ?? (q.kind === 'basket' && i.freeText.trim() ? { optionKey: keyFor('basket', 'something_else') ?? '2' } : null);
     if (!m) return { ok: false, reason: 'unclear', question: q };
     if ('amount' in m) {
       optionKey = keyFor(q.kind, 'different_amount');
       amount = m.amount;
     } else optionKey = m.optionKey;
   }
-  if (!optionKey || !q.options.some((o) => o.key === optionKey)) return { ok: false, reason: 'unknown_option', question: q };
+  // A basket question's own words answer it even when it shows no options (the open "What did you get?").
+  const basketWords = q.kind === 'basket' && fromText && QUESTION_OPTION_KEYS.basket.some((o) => o.key === optionKey);
+  if (!optionKey || (!q.options.some((o) => o.key === optionKey) && !basketWords)) return { ok: false, reason: 'unknown_option', question: q };
   const meaning = QUESTION_OPTION_KEYS[q.kind].find((o) => o.key === optionKey)?.meaning ?? '';
+  const answerText = q.kind === 'basket' ? basketAnswerText(q, meaning, fromText ? i.freeText : undefined) : undefined;
 
   // A merged question (several payers, engine/questions.ts) takes no amount: its second option asks about them one by one.
   if (q.kind === 'variable_income' && meaning === 'different_amount' && amount === null && mergedStreams(analysis, q).length < 2) {
@@ -214,10 +232,10 @@ export function applyAnswer(i: {
     if (amount === null) return { ok: false, reason: 'need_amount', question: q };
   }
 
-  const outcome = outcomeFor(analysis, q, meaning, amount);
+  const outcome = outcomeFor(analysis, q, meaning, amount, answerText);
   return {
     ok: true,
-    question: { ...q, status: 'answered', answer: optionKey, answeredAt: i.at },
+    question: { ...q, status: 'answered', answer: optionKey, answeredAt: i.at, ...(answerText ? { answerText } : {}) },
     rules: addRules(analysis.rules, outcome.rules),
     note: outcome.note,
   };
@@ -237,7 +255,28 @@ function mergedStreams(a: Analysis, q: Question): IncomeStream[] {
   return streams.length >= 2 && streams.every((s): s is IncomeStream => s !== undefined) ? streams : [];
 }
 
-function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | null): Outcome {
+/** The longest basket answer kept (task 10.4 reads it as a list). */
+export const BASKET_ANSWER_MAX = 300;
+/** A reply that says nothing about what they got ("no", "nothing", "dunno"): kept as no list. */
+const NO_LIST = /^(?:no|nope|nah|n|nothing|nothing much|not much|dunno|don'?t know|not sure|no idea|can'?t remember|forgot|skip|pass|ok|okay|yes|yeah|yep)$/;
+/** "stop asking about Tesco", "don't ask me that": an instruction, never a list (brain/knowledge.ts keeps the stop itself). */
+const STOP_ASKING = /^(?:(?:please|pls|plz|ok|okay|can you|could you) )*(?:stop|quit|don'?t|do not|never|no more)\b.*\b(?:ask|asking|questions?)\b/;
+
+/**
+ * What a basket answer keeps for task 10.4: the usual items for "same as usual", the person's own words for anything else
+ * (whitespace tidied, at most BASKET_ANSWER_MAX characters), or undefined when the words name nothing (no letters, or only
+ * "no" / "nothing" / "dunno").
+ */
+function basketAnswerText(q: Question, meaning: string, text: string | undefined): string | undefined {
+  if (meaning === 'same_as_usual') return q.basket?.usual?.length ? q.basket.usual.join(', ') : undefined;
+  const t = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!/\p{L}/u.test(t)) return undefined;
+  const said = normaliseText(t).replace(/[.!?,\s]+$/g, '');
+  if (NO_LIST.test(said) || STOP_ASKING.test(said)) return undefined;
+  return t.slice(0, BASKET_ANSWER_MAX);
+}
+
+function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | null, text?: string): Outcome {
   const key = q.subjectId;
   const obligation = a.obligations.find((o) => o.key === key);
   const income = a.incomes.find((s) => s.key === key);
@@ -339,9 +378,16 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
         : { rules: [], note: `I'll treat ${big ? bankName(big) : key} as part of your usual spending.` };
     }
 
-    // Run 7 (task 9.1): declared kinds nothing raises yet. FAIL-SAFE: an answer adds no rule (no money counted, no share marked paid);
-    // tasks 10.2 and 11.4 give them their own handling.
-    case 'basket':
+    // Task 10.2: a basket answer adds no rule and changes no figure (a habit is never a bill); the words are kept on the question
+    // (answerText) for task 10.4 to price.
+    case 'basket': {
+      const shop = q.basket?.shop ?? 'the shop';
+      const how = meaning === 'same_as_usual' && text ? 'usual' : text ? 'list' : 'nothing';
+      return { rules: [], note: basketNoted({ shop, how }) };
+    }
+
+    // Run 7 (task 9.1): declared, nothing raises it yet. FAIL-SAFE: an answer adds no rule (no share marked paid); task 11.4 gives it
+    // its own handling.
     case 'split_paid':
       return { rules: [], note: '' };
   }

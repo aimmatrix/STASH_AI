@@ -140,6 +140,13 @@ export interface Question {
   askedAt?: IsoTime;
   answeredAt?: IsoTime;
   answer?: string;
+  /**
+   * Task 10.2, kind 'basket' only: the visit the question is about (brain/basketAsk.ts). `usual`: the usual items shown in a
+   * "Same as usual (milk, bread, chicken)?" question. Absent on every other question.
+   */
+  basket?: { shop: string; shopKey: string; day: IsoDay; txnId: string; amountMinor: Pence; currency: CurrencyCode; usual?: string[] };
+  /** Task 10.2, kind 'basket' only: what the person said they got, kept for task 10.4 to price. Never a figure Stash uses. */
+  answerText?: string;
 }
 
 export interface Analysis {

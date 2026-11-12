@@ -50,9 +50,22 @@ export function questionId(kind: QuestionKind, subject: string): string {
 
 const STATUS_ORDER: Record<Question['status'], number> = { queued: 0, asked: 0, answered: 1, skipped: 1 };
 
+/**
+ * Task 10.2: a basket question ("You were at Tesco again, £15.20. What did you get?") never moves a figure, so it always ranks after
+ * every money question, whatever their impact (money questions rank first). With BASKETS_ENABLED unset none exists, so the order
+ * of every other question is exactly as before.
+ */
+const rankOf = (q: Question): number => (q.kind === 'basket' ? 1 : 0);
+
 function byImpact(a: Question, b: Question): number {
-  return b.impactWeekly - a.impactWeekly || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
+  return rankOf(a) - rankOf(b) || b.impactWeekly - a.impactWeekly || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
 }
+
+/**
+ * A queued basket question is about one visit: it may ride a message on the visit's day and the day after (BASKET_QUEUE_DAYS = 2 days
+ * in all), then it is dropped unasked (marked skipped with no askedAt, so the ask-once ledger never counts it as ignored).
+ */
+export const BASKET_QUEUE_DAYS = 2;
 
 /** The highest-impact question still waiting to be asked. */
 export function nextQuestion(questions: Question[]): Question | undefined {
@@ -440,11 +453,11 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
     }
   }
 
-  return merge(out, prior);
+  return merge(out, prior, asOf);
 }
 
 /** Carry state over from `prior`, drop duplicates, keep answered/skipped history after the live ones. */
-function merge(generated: Question[], prior: Question[]): Question[] {
+function merge(generated: Question[], prior: Question[], asOf: IsoDay): Question[] {
   const priorById = new Map<string, Question>();
   for (const p of prior) priorById.set(p.id, p);
 
@@ -455,10 +468,19 @@ function merge(generated: Question[], prior: Question[]): Question[] {
     if (p && (p.status === 'answered' || p.status === 'skipped')) continue; // stays in history, not re-asked
     live.set(q.id, p ? { ...q, status: p.status, ...(p.askedAt ? { askedAt: p.askedAt } : {}) } : q);
   }
+  // Task 10.2: a basket question is raised by brain/basketAsk.ts, not from the history, so a waiting one is carried over as it is
+  // (none exists with BASKETS_ENABLED unset). A queued one older than BASKET_QUEUE_DAYS is dropped unasked.
+  const stale: Question[] = [];
+  for (const p of prior) {
+    if (p.kind !== 'basket' || (p.status !== 'queued' && p.status !== 'asked') || live.has(p.id)) continue;
+    const day = p.basket?.day;
+    if (p.status === 'queued' && (!day || diffDays(day, asOf) >= BASKET_QUEUE_DAYS)) stale.push({ ...p, status: 'skipped' });
+    else live.set(p.id, p);
+  }
 
   const history: Question[] = [];
   const seen = new Set<string>();
-  for (const p of prior) {
+  for (const p of [...prior, ...stale]) {
     if ((p.status !== 'answered' && p.status !== 'skipped') || seen.has(p.id)) continue;
     seen.add(p.id);
     history.push(p);
