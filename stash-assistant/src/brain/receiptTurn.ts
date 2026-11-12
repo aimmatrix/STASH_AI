@@ -27,7 +27,8 @@
 import type { Basket, CurrencyCode, Deps, FlowState, IsoDay, OutboundKind, Snapshot, Txn, UserState, VisionImage } from '../types';
 import { featureOn } from '../features';
 import { addDays, diffDays } from '../clock';
-import { currentCurrency, threshold } from '../money';
+import { currentCurrency, floorToPound, moneyMentions, roundToPound, threshold } from '../money';
+import { parseRules } from './rules';
 import { track } from '../analytics';
 import { readImage, type ReceiptRead } from '../media/read';
 import { shopKeyOf, shopLabel, tidyLabel } from '../prices/book';
@@ -82,23 +83,69 @@ function shopShown(r: ReceiptRead, shopKey: string | null): string | null {
   return tidy && tidy.length <= 30 ? tidy : null;
 }
 
+/** Payments of the receipt's total within RECEIPT_LINK_DAYS that no other basket holds, nearest day first. */
+function nearPayments(state: UserState, basket: Basket): Txn[] {
+  if (!basket.totalMinor) return [];
+  const taken = new Set((state.baskets ?? []).filter((b) => b.id !== basket.id && b.txnId).map((b) => b.txnId as string));
+  const gap = (t: Txn) => Math.abs(diffDays(basket.day, t.date));
+  return state.txns.filter((t) => t.amount === -basket.totalMinor! && gap(t) <= RECEIPT_LINK_DAYS && !taken.has(t.id)).sort((a, b) => gap(a) - gap(b));
+}
+
 /**
- * The payment a receipt belongs to, or null. A bank payment at the same shop (price-book shop key) for the same total within
- * RECEIPT_LINK_DAYS first (nearest day), else a cash log of the same total in the same window. A payment another basket already holds
- * is never taken twice. FAIL-SAFE (money out): a link only ever means "already counted"; when unsure there is no link and the person
- * is asked.
+ * The payment a receipt belongs to SILENTLY, or null: a bank payment, else a cash log, at the same shop (price-book shop key) for the
+ * same total within RECEIPT_LINK_DAYS (nearest day). A payment another basket already holds is never taken twice. FAIL-SAFE (money
+ * out): a silent link means "already counted", so it needs the shop as well as the amount ("spent £15.20 on a taxi" is not the Tesco
+ * receipt); a cash log at another or no shop is asked about (cashToAsk), never assumed.
  */
 export function findReceiptPayment(state: UserState, basket: Basket): { txn: Txn; from: 'bank' | 'cash' } | null {
-  if (!basket.totalMinor) return null;
-  const taken = new Set((state.baskets ?? []).filter((b) => b.id !== basket.id && b.txnId).map((b) => b.txnId as string));
-  const near = (t: Txn) => t.amount === -basket.totalMinor! && Math.abs(diffDays(basket.day, t.date)) <= RECEIPT_LINK_DAYS && !taken.has(t.id);
-  const byGap = (a: Txn, b: Txn) => Math.abs(diffDays(basket.day, a.date)) - Math.abs(diffDays(basket.day, b.date));
-  if (basket.shopKey) {
-    const bank = state.txns.filter((t) => !isCash(t) && t.type !== 'transfer_own' && near(t) && shopKeyOf(t) === basket.shopKey).sort(byGap);
-    if (bank.length) return { txn: bank[0], from: 'bank' };
+  if (!basket.shopKey) return null;
+  const same = nearPayments(state, basket).filter((t) => t.type !== 'transfer_own' && shopKeyOf(t) === basket.shopKey);
+  const bank = same.find((t) => !isCash(t));
+  if (bank) return { txn: bank, from: 'bank' };
+  const cash = same.find(isCash);
+  return cash ? { txn: cash, from: 'cash' } : null;
+}
+
+/** A cash log of the same total within RECEIPT_LINK_DAYS that does not name the shop: asked about once ("Is this the £15.20 taxi…?"). */
+export function cashToAsk(state: UserState, basket: Basket): Txn | null {
+  return nearPayments(state, basket).find(isCash) ?? null;
+}
+
+/** How a cash log is named in the question: the person's own words ('taxi', 'groceries'), or nothing for a bare log. */
+function cashWords(t: Txn): string | null {
+  const w = t.description.toLowerCase().replace(/[^\p{L}' &-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  return w && w !== 'cash spend' && w.length <= 30 ? w : null;
+}
+
+// ---- words beside the photo (rework round 1, finding 2) ---------------------------------------------------------------------------
+
+/**
+ * The amounts in a caption that are a spend other than the receipt ("also spent £4 on coffee", "and £4 coffee at pret"). Only the
+ * receipt is read, so these are named back in one line and never dropped silently. FAIL-SAFE (a user's sentence): nothing is logged
+ * from the words; an amount that is the receipt's own total ("spent £15.20 at tesco", "spent £15 at tesco") is the receipt itself.
+ * Words that are not a spend (money in, a balance) are left alone: nothing to add.
+ */
+export function captionSpends(raw: string, total: number, today: IsoDay, mine: CurrencyCode): number[] {
+  if (!raw.trim()) return [];
+  const rr = parseRules(raw, { today });
+  if (rr.notSpend) return [];
+  const spend = [rr.intent, ...(rr.alternatives ?? [])].some((i) => i.type === 'log_spend') || rr.unsure === true;
+  if (!spend) return [];
+  const receiptOwn = new Set([total, floorToPound(total), roundToPound(total)]);
+  const out: number[] = [];
+  for (const m of moneyMentions(raw)) {
+    if (m.currency && m.currency !== mine) continue;
+    if (m.pence > 0 && !receiptOwn.has(m.pence) && !out.includes(m.pence)) out.push(m.pence);
   }
-  const cash = state.txns.filter((t) => isCash(t) && near(t)).sort(byGap);
-  return cash.length ? { txn: cash[0], from: 'cash' } : null;
+  return out;
+}
+
+/** Puts the caption line into a reply: before its closing question, so the question stays the last thing said. */
+function withCaption(text: string, line: string | null): string {
+  if (!line) return text;
+  if (!text.trim().endsWith('?')) return `${text} ${line}`;
+  const cut = text.lastIndexOf('. ');
+  return cut < 0 ? `${line} ${text}` : `${text.slice(0, cut + 1)} ${line} ${text.slice(cut + 2)}`;
 }
 
 /** The basket's payment as it stands: by id, else (a cash log merged away into the bank payment by a sync) the bank payment it became. For task 10.4. */
@@ -187,9 +234,12 @@ export async function receiptTurn(state: UserState, raw: string, c: ReceiptTurnC
       if (words) return false;
       await c.say('reply', copy.SCREENSHOT_NOT_YET_LINE);
       return true;
-    case 'receipt':
-      await receiptReply(state, read.receipt, c, mine);
+    case 'receipt': {
+      const extra = captionSpends(raw, read.receipt.totalMinor, c.snap.today, mine);
+      const line = extra.length ? copy.captionNotRead({ amounts: extra }) : null;
+      await receiptReply(state, read.receipt, { ...c, say: (kind, text) => c.say(kind, withCaption(text, line)) }, mine);
       return true;
+    }
   }
 }
 
@@ -229,28 +279,66 @@ async function receiptReply(state: UserState, r: ReceiptRead, c: ReceiptTurnCtx,
     await c.say('reply', answered ? copy.receiptAnswersBasket({ shop, count, total }) : copy.receiptLinked({ shop, count, total, from: found.from }));
     return;
   }
-  const when = day === c.snap.today ? 'today' : day === addDays(c.snap.today, -1) ? 'yesterday' : null;
-  if (!when || !c.canLogOn(day)) { await c.say('reply', copy.receiptKeptOnly({ shop, count })); return; }
-  state.flow = { type: 'receipt_log', basketId: basket.id, amountMinor: total, currency: mine, day, label: shop ?? 'shopping', at: c.now.toISOString() };
-  await c.say('question', copy.receiptAddAsk({ shop, count, total, when }));
+  // A cash log of the same total that does not name the shop: asked once, never assumed (finding 1).
+  const cash = cashToAsk(state, basket);
+  if (cash) {
+    state.flow = { type: 'receipt_log', basketId: basket.id, amountMinor: total, currency: mine, day, label: shop ?? 'shopping', at: c.now.toISOString(), cashId: cash.id };
+    await c.say('question', copy.receiptCashAsk({ shop, count, total, what: cashWords(cash) }));
+    return;
+  }
+  const next = addQuestion(state, basket, { today: c.snap.today, canLogOn: c.canLogOn, now: c.now, mine });
+  await c.say(next.kind, next.text);
 }
 
-/**
- * The yes to "Add this £15.20 to today's spending?". Its payment may have come in since the question: then it is linked and nothing is
- * logged. Otherwise the router logs `log` through its usual path and calls linkLoggedSpend with the new log's id.
- */
-export function receiptLogYes(state: UserState, flow: ReceiptLogFlow, o: { deps: Deps; now: Date }):
+/** The shop as replies name it, from a kept basket. */
+const basketShop = (b: Basket): string | null => (b.shopKey ? b.shop : null);
+
+/** "Add this £15.20 to today's spending?" (opening the flow), or the kept-only line for a day Stash does not add to. */
+function addQuestion(state: UserState, basket: Basket, o: { today: IsoDay; canLogOn: (day: IsoDay) => boolean; now: Date; mine: CurrencyCode }): { kind: OutboundKind; text: string } {
+  const shop = basketShop(basket);
+  const count = basket.items.length;
+  const total = basket.totalMinor ?? 0;
+  const when = basket.day === o.today ? 'today' : basket.day === addDays(o.today, -1) ? 'yesterday' : null;
+  if (!when || !o.canLogOn(basket.day) || total <= 0) return { kind: 'reply', text: copy.receiptKeptOnly({ shop, count }) };
+  state.flow = { type: 'receipt_log', basketId: basket.id, amountMinor: total, currency: o.mine, day: basket.day, label: shop ?? 'shopping', at: o.now.toISOString() };
+  return { kind: 'question', text: copy.receiptAddAsk({ shop, count, total, when }) };
+}
+
+export type ReceiptFlowAction =
   | { kind: 'log'; amount: number; label: string; day: IsoDay }
-  | { kind: 'say'; text: string } {
+  | { kind: 'say'; out: OutboundKind; text: string };
+
+/**
+ * The answer to the receipt's one question. The flow is already closed by the router.
+ *  - "Is this the £15.20 taxi you told me about?" (flow.cashId): yes links the receipt to that log (nothing new counted); no (or the
+ *    log has gone) goes on to "Add this £15.20 to today's spending?", unless the receipt's own payment has come in since.
+ *  - "Add this £15.20 to today's spending?": yes logs it (the router's logSpend, then linkLoggedSpend), unless its payment has come
+ *    in since (linked, nothing logged); no keeps the items and logs nothing.
+ */
+export function receiptFlowAnswer(state: UserState, flow: ReceiptLogFlow, yes: boolean, o: { deps: Deps; now: Date; today: IsoDay; canLogOn: (day: IsoDay) => boolean }): ReceiptFlowAction {
   const basket = (state.baskets ?? []).find((b) => b.id === flow.basketId);
-  if (!basket) return { kind: 'say', text: noted() };
-  if (basket.txnId) return { kind: 'say', text: copy.receiptAlreadyCounted({ total: flow.amountMinor }) };
-  const found = findReceiptPayment(state, basket);
-  if (found) {
+  if (!basket) return { kind: 'say', out: 'reply', text: noted() };
+  const total = flow.amountMinor;
+  if (basket.txnId) return { kind: 'say', out: 'reply', text: copy.receiptAlreadyCounted({ total }) };
+  const cameIn = (): ReceiptFlowAction | null => {
+    const found = findReceiptPayment(state, basket);
+    if (!found) return null;
     link(o, state, basket, found.txn.id);
-    return { kind: 'say', text: found.from === 'bank' ? copy.receiptBankCameIn({ total: flow.amountMinor }) : copy.receiptAlreadyCounted({ total: flow.amountMinor }) };
+    return { kind: 'say', out: 'reply', text: found.from === 'bank' ? copy.receiptBankCameIn({ total }) : copy.receiptAlreadyCounted({ total }) };
+  };
+  if (flow.cashId) {
+    const taken = (state.baskets ?? []).some((b) => b.id !== basket.id && b.txnId === flow.cashId);
+    if (yes && !taken && state.txns.some((t) => t.id === flow.cashId)) {
+      link(o, state, basket, flow.cashId);
+      return { kind: 'say', out: 'reply', text: copy.receiptCashLinked() };
+    }
+    const done = cameIn();
+    if (done) return done;
+    const next = addQuestion(state, basket, { today: o.today, canLogOn: o.canLogOn, now: o.now, mine: flow.currency });
+    return { kind: 'say', out: next.kind, text: next.text };
   }
-  return { kind: 'log', amount: flow.amountMinor, label: flow.label, day: flow.day };
+  if (!yes) return { kind: 'say', out: 'reply', text: copy.RECEIPT_NOT_ADDED_LINE };
+  return cameIn() ?? { kind: 'log', amount: total, label: flow.label, day: flow.day };
 }
 
 /** After the yes logged the receipt: the basket belongs to that log (and a basket question about it, if any, is answered). */

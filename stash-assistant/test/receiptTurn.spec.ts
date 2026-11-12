@@ -133,8 +133,8 @@ describe('a Tesco receipt with Clubcard savings', () => {
     const before = w.spent();
     await w.photo();
     const yes = await w.say('yes');
-    // (the usual log line, in the house money format)
-    expect(yes[0].text).toMatch(/^Got it, £15 on Tesco\./);
+    // The question named £15.20, so the confirmation does too.
+    expect(yes[0].text).toMatch(/^Got it, £15\.20 on Tesco\./);
     clean(yes);
     expect(w.spent()).toBe(before + 1520);
     const log = w.s().txns.find((t) => t.type === 'cash_manual' && t.amount === -1520)!;
@@ -183,6 +183,22 @@ describe('a Tesco receipt with Clubcard savings', () => {
     expect(texts(again)).toEqual(['I already have your Tesco receipt.']);
     expect(w.s().baskets).toHaveLength(1);
     expect(w.store.prices.size()).toBe(5);
+  });
+});
+
+describe('personal lines on a receipt never reach the shared book (rework finding 3)', () => {
+  it('a masked card number, a customer or staff name, a reference: only the milk is shared', async () => {
+    on();
+    const w = await world({ vision: receipt({ total: 6.65, lines: [
+      L('Semi Skimmed Milk 2.272L', 1.65), L('Clubcard 634004XXXXXX4821', 1), L('Customer Ammad Khan', 1), L('Sarah Jones', 1),
+      L('Served by Sarah', 1), L('Ref 4821', 1),
+    ] }) });
+    await w.photo();
+    expect(w.store.prices.size()).toBe(1);
+    expect(tescoRows(w.store, 'semi skimmed milk 2.272l')).toHaveLength(1);
+    expect(w.s().baskets![0].items.map((i) => i.name)).toEqual(['Semi Skimmed Milk 2.272L']);
+    const kept = JSON.stringify(w.store.list());
+    for (const p of ['4821', 'Ammad', 'Khan', 'Sarah', 'Jones']) expect(kept.includes(p), p).toBe(false);
   });
 });
 
@@ -268,15 +284,47 @@ describe('linking to a payment already counted', () => {
     expect(w.s().baskets![0].txnId).toBeUndefined();
   });
 
-  it('a cash log of the same total is linked silently', async () => {
+  it('a cash log of the same total AT THE SAME SHOP is linked silently', async () => {
     on();
     const w = await world();
-    await w.say('spent £15.20 on groceries');
+    await w.say('spent £15.20 at tesco');
     const after = w.spent();
     const out = await w.photo();
     expect(texts(out)).toEqual(['Got your Tesco receipt, 6 items. It matches the £15.20 in what you told me, so it\'s already counted.']);
+    expect(w.s().flow).toBeUndefined();
     expect(w.spent()).toBe(after);
     expect(w.s().txns.filter((t) => t.type === 'cash_manual' && t.amount === -1520)).toHaveLength(1);
+  });
+
+  it('a cash log of the same total that names no shop or another one is asked about, never assumed (rework finding 1)', async () => {
+    on();
+    // "spent £15.20 on a taxi": asked; no -> the add question; yes -> the Tesco spend is counted as well.
+    const w = await world();
+    await w.say('spent £15.20 on a taxi');
+    const withTaxi = w.spent();
+    const ask = await w.photo();
+    expect(texts(ask)).toEqual(['Got your Tesco receipt, 6 items. Is this the £15.20 taxi you told me about?']);
+    clean(ask);
+    expect(w.s().baskets![0].txnId).toBeUndefined();
+    expect(w.spent()).toBe(withTaxi);
+    const no = await w.say('no');
+    expect(texts(no)).toEqual(["Got your Tesco receipt, 6 items. Add this £15.20 to today's spending?"]);
+    expect(no[0].kind).toBe('question');
+    const yes = await w.say('yes');
+    expect(yes[0].text).toMatch(/^Got it, £15\.20 on Tesco\./);
+    expect(w.spent()).toBe(withTaxi + 1520);
+    expect(w.s().txns.filter((t) => t.type === 'cash_manual' && t.amount === -1520)).toHaveLength(2);
+
+    // "spent £15.20 on groceries": asked rather than offering a second £15.20; yes links it, nothing new counted.
+    const g = await world();
+    await g.say('spent £15.20 on groceries');
+    const withLog = g.spent();
+    expect(texts(await g.photo())).toEqual(['Got your Tesco receipt, 6 items. Is this the £15.20 groceries you told me about?']);
+    expect(texts(await g.say('yes'))).toEqual(["Thanks, I've put the receipt with it, so it's already counted."]);
+    const log = g.s().txns.find((t) => t.type === 'cash_manual' && t.amount === -1520)!;
+    expect(g.s().baskets![0].txnId).toBe(log.id);
+    expect(g.spent()).toBe(withLog);
+    expect(g.s().flow).toBeUndefined();
   });
 
   it('a receipt photo answers the open basket question about that very payment', async () => {
@@ -410,6 +458,29 @@ describe('every photo gets one reply; words beside a non-receipt are read as usu
     expect(out).toHaveLength(1);
     expect(out[0].text).toMatch(/Add this £15\.20 to today's spending\?$/);
     expect(w.spent()).toBe(before);
+  });
+
+  it('words naming another spend beside a receipt are never dropped silently: one line says to send them on their own (rework finding 2)', async () => {
+    on();
+    const line = "I've only read the receipt. Send the £4 on its own and I'll add it.";
+    for (const caption of ['also spent £4 on coffee', 'and £4 coffee at pret', 'spent £15.20 at tesco and £4 on coffee']) {
+      const w = await world();
+      const before = w.spent();
+      const out = await w.photo(TESCO(), caption);
+      expect(texts(out), caption).toEqual([`Got your Tesco receipt, 6 items. ${line} Add this £15.20 to today's spending?`]);
+      clean(out);
+      expect(w.spent(), caption).toBe(before);
+    }
+    // The same line beside a receipt that is refused (it still has its one question at the end).
+    const blurry = await world();
+    expect(texts(await blurry.photo(BLURRY, 'also spent £4 on coffee'))).toEqual([
+      `I couldn't make that receipt add up to its total. ${line} Could you send a flatter photo, or type what you got?`,
+    ]);
+    // The receipt's own total, as "£15" or "£15.20", or words that are not a spend: no extra line.
+    for (const caption of ['spent £15 at tesco', 'spent £15.20 at tesco', 'got £20 from mum', 'my tesco shop']) {
+      const w = await world();
+      expect(texts(await w.photo(TESCO(), caption)), caption).toEqual(["Got your Tesco receipt, 6 items. Add this £15.20 to today's spending?"]);
+    }
   });
 
   it('paused: only the paused notice, and the picture is never sent to the model', async () => {

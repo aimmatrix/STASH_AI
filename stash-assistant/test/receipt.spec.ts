@@ -199,10 +199,25 @@ describe('the words (src/copy/receipt.ts)', () => {
       rc.receiptLinked({ shop: null, count: 1, total: 1520, from: 'cash' }), rc.receiptAnswersBasket({ shop: 'Tesco', count: 6, total: 1520 }),
       rc.receiptAddAsk({ shop: 'Tesco', count: 6, total: 1520, when: 'yesterday' }), rc.receiptKeptOnly({ shop: null, count: 2 }),
       rc.receiptAlreadyHave({ shop: 'Tesco' }), rc.receiptBankCameIn({ total: 1520 }), rc.receiptAlreadyCounted({ total: 1520 }),
+      rc.receiptCashAsk({ shop: 'Tesco', count: 6, total: 1520, what: 'taxi' }), rc.receiptCashAsk({ shop: null, count: 1, total: 1520, what: null }),
+      rc.receiptCashLinked(), rc.captionNotRead({ amounts: [400] }), rc.captionNotRead({ amounts: [400, 250] }),
     ];
     for (const l of lines) {
       expect(checkMessage(l, 'reply'), l).toEqual([]);
       expect((l.match(/\?/g) ?? []).length, l).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('tidyLabel refuses personal text (rework finding 3)', async () => {
+  const { tidyLabel } = await import('../src/prices/book');
+  it('masked numbers, lines about a person or the sale, and bare names are refused; products stay', () => {
+    for (const s of ['Clubcard 634004XXXXXX4821', 'Card ****4821', 'Customer Ammad Khan', 'Member 1234', 'Served by Sarah', 'Cashier 12', 'Operator Dave',
+      'Table 4', 'Ref 4821', 'No. 4821', 'Receipt no 1234', 'Transaction 99', 'Sarah Jones', 'AMMAD KHAN', 'Mary Ann Smith']) {
+      expect(tidyLabel(s), s).toBeNull();
+    }
+    for (const s of ['Semi Skimmed Milk 2.272L', 'Hovis Bread', 'Flat White', 'Coca Cola', 'Table Salt', 'Heinz Baked Beans 4x415g', 'Free Range Eggs']) {
+      expect(tidyLabel(s), s).toBe(s);
     }
   });
 });

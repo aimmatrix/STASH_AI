@@ -65,5 +65,25 @@ export function receiptAlreadyCounted(i: { total: Pence }): string {
   return `The ${formatExact(i.total)} is already counted, so I haven't added it again.`;
 }
 
+/** A cash log of the same total that does not name the shop: "Is this the £15.20 taxi you told me about?" (one question). */
+export function receiptCashAsk(i: { shop: string | null; count: number; total: Pence; what: string | null }): string {
+  return `${Got(i.shop, i.count)} Is this the ${formatExact(i.total)}${i.what ? ` ${i.what}` : ''} you told me about?`;
+}
+
+/** Yes to that: the receipt goes with the log, nothing new is counted. */
+export function receiptCashLinked(): string {
+  return "Thanks, I've put the receipt with it, so it's already counted.";
+}
+
+/**
+ * Words beside the photo that name another spend ("also spent £4 on coffee"): only the receipt was read. No question mark: it goes
+ * into a reply that may already hold the receipt's one question.
+ */
+export function captionNotRead(i: { amounts: Pence[] }): string {
+  return i.amounts.length === 1
+    ? `I've only read the receipt. Send the ${formatExact(i.amounts[0])} on its own and I'll add it.`
+    : "I've only read the receipt. Send the other spends on their own and I'll add them.";
+}
+
 /** A photo while sign-up is still going: nothing is read. */
 export const PHOTO_DURING_SIGNUP_LINE = "I'll read photos once you're set up. Let's finish that first.";

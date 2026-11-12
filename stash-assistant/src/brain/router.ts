@@ -34,7 +34,7 @@ import { findOfferFor, findTurn, withFindOffer } from './findTurn';
 import { knowledgeOn } from './knowledge';
 import { basketSpendCheck, type BasketSpendCheck } from './basketAsk';
 import * as basketCopy from '../copy/basket';
-import { linkLoggedSpend, receiptLogYes, receiptsOn, receiptTurn } from './receiptTurn';
+import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
 import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
 import { guardReply } from './guard';
@@ -661,10 +661,14 @@ async function basketSpendTurn(c: Ctx, raw: string, check: BasketSpendCheck): Pr
  * Task 10.3: the yes to "Add this £15.20 to today's spending?". Its payment may have come in since (then it is linked, nothing logged);
  * otherwise the receipt's total is logged by logSpend like a typed spend, and the basket is linked to that log.
  */
-async function receiptLogTurn(c: Ctx, flow: Extract<FlowState, { type: 'receipt_log' }>): Promise<void> {
-  const r = receiptLogYes(c.state, flow, { deps: c.deps, now: c.now });
-  if (r.kind === 'say') return say(c, 'reply', r.text);
-  await logSpend(c, { amount: r.amount, label: r.label, day: r.day });
+async function receiptLogTurn(c: Ctx, flow: Extract<FlowState, { type: 'receipt_log' }>, yes: boolean, snap: Snapshot): Promise<void> {
+  const r = receiptFlowAnswer(c.state, flow, yes, {
+    deps: c.deps, now: c.now, today: snap.today,
+    canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
+  });
+  if (r.kind === 'say') return say(c, r.out, r.text);
+  // The question named the receipt's exact total ("Add this £15.20…?"), so the confirmation does too.
+  await logSpend(c, { amount: r.amount, label: r.label, day: r.day }, '', { exact: true });
   const rec = c.state.undo?.[c.state.undo.length - 1];
   if (rec && rec.at === nowIso(c) && rec.change.kind === 'spend' && rec.change.txn.amount === -r.amount && c.state.txns.some((t) => t.id === (rec.change as { txn: Txn }).txn.id)) {
     linkLoggedSpend(c.state, flow.basketId, rec.change.txn.id, { deps: c.deps, now: c.now });
@@ -809,12 +813,12 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     }
 
     case 'receipt_log': {
-      // Task 10.3: "Add this £15.20 to today's spending?". Yes: logged through the usual log path (undo and the same-payment check apply)
-      // unless its payment has come in since. No: nothing logged, the items stay kept. Anything else: dropped and the message is read
-      // fresh; nothing is logged (FAIL-SAFE, a user's sentence).
+      // Task 10.3: "Add this £15.20 to today's spending?" or "Is this the £15.20 taxi you told me about?". Yes / no go to the receipt's
+      // own answer (receiptTurn.ts receiptFlowAnswer); a spend is logged through the usual log path (undo and the same-payment check
+      // apply). Anything else: dropped and the message is read fresh; nothing is logged (FAIL-SAFE, a user's sentence).
       state.flow = undefined;
-      if (yes || optionKey === '1') { await receiptLogTurn(c, flow); return true; }
-      if (no || optionKey === '2') { await say(c, 'reply', receiptCopy.RECEIPT_NOT_ADDED_LINE); return true; }
+      if (yes || optionKey === '1') { await receiptLogTurn(c, flow, true, snap); return true; }
+      if (no || optionKey === '2') { await receiptLogTurn(c, flow, false, snap); return true; }
       return false;
     }
 
@@ -1041,8 +1045,13 @@ function datedSpendAllowed(c: Ctx, day: IsoDay, snap: Snapshot): boolean {
   return day >= snap.plan.countFrom && day >= snap.plan.weekStart && day <= snap.today && !(reviewed !== undefined && day <= reviewed);
 }
 
-async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; category?: Category; day?: IsoDay }, raw = ''): Promise<void> {
+async function logSpend(
+  c: Ctx, intent: { amount: Pence; label?: string; category?: Category; day?: IsoDay }, raw = '',
+  /** Task 10.3: the amount is shown exactly ('£15.20', not '£15') in the reply, as the receipt question showed it. */
+  o: { exact?: boolean } = {},
+): Promise<void> {
   const { state, deps } = c;
+  const shown$ = (text: string): string => (o.exact ? text.replace(`Got it, ${formatMoney(intent.amount)}`, `Got it, ${formatExact(intent.amount)}`) : text);
   const label = intent.label?.trim() || undefined;
   const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
   // A day that is not today and not a counted day of this week: nothing is logged, one line (FAIL-SAFE: never filed under today).
@@ -1073,13 +1082,13 @@ async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; categor
     // The figure (and any over-budget line) waits for the answer, which changes it: the yes or no reply says it.
     state.flow = { type: 'same_payment', cashId: txn.id, bankId: same.id, at: nowIso(c), day: after.today };
     const ask = samePaymentAsk({ amount: formatMoney(intent.amount), what: sentenceCase(same.counterparty ?? same.description) });
-    await say(c, 'question', `${copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) })} ${ask}`);
+    await say(c, 'question', shown$(`${copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) })} ${ask}`));
     return;
   }
   // A spend put on yesterday says so ("Got it, £20 on lunch yesterday."); the figure after it is today's, with yesterday's spend counted.
   const logged = copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) });
-  await say(c, 'reply', dated ? `${logged.replace(/\.$/, ' yesterday.')} ${copy.spendFigure({ day: after.day, tomorrow })}`
-    : copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow }));
+  await say(c, 'reply', shown$(dated ? `${logged.replace(/\.$/, ' yesterday.')} ${copy.spendFigure({ day: after.day, tomorrow })}`
+    : copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow })));
   overSaid(state, after);
 }
 

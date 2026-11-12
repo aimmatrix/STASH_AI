@@ -600,7 +600,9 @@ export type FlowState =
   /** 12.3: a suggestion offered as the review's one prompt, waiting for a yes or a no. */
   | { type: 'plan_suggest'; suggestion: PlanSuggestion; at: IsoTime }
   /** 10.3: a reconciled receipt with no matching payment: "Add this £15.20 to today's spending?". Nothing is logged without the yes. */
-  | { type: 'receipt_log'; basketId: string; amountMinor: Pence; currency: CurrencyCode; day: IsoDay; label: string; at: IsoTime }
+  | { type: 'receipt_log'; basketId: string; amountMinor: Pence; currency: CurrencyCode; day: IsoDay; label: string; at: IsoTime;
+      /** 10.3 rework: set while asking "Is this the £15.20 taxi you told me about?" about this cash log (yes links it; no asks to add). */
+      cashId?: string }
   /** 13.1: payments read from a bank-app screenshot, waiting for "Add them?". `skipped` = rows left out as already logged. Money in is never a row. */
   | { type: 'screenshot'; rows: ScreenshotRow[]; skipped: number; currency: CurrencyCode; at: IsoTime };
 

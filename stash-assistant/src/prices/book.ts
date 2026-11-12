@@ -300,6 +300,39 @@ const isMinor = (n: unknown): n is number => typeof n === 'number' && Number.isS
 /** A UK postcode anywhere in the text ('SW1A 1AA', 'm1 1ae', 'B338TH'): an address is never a label. */
 const UK_POSTCODE = /\b(?:GIR ?0AA|[A-Z]{1,2}\d[A-Z\d]? ?\d[ABD-HJLNP-UW-Z]{2})\b/i;
 
+/** A card or account number with its middle masked ('634004XXXXXX4821', '****4821', '••••4821'). */
+const MASKED_DIGITS = /[X*•]{3,}\s*\d{2,}/i;
+/**
+ * Receipt lines about a person or the sale, never a product ('Customer Ammad Khan', 'Served by Sarah', 'Cashier 12', 'Table 4',
+ * 'Ref 4821', 'No. 4821', 'Receipt no 1234', 'Transaction 99'). Task 10.3 rework.
+ */
+const PERSONAL_LINE = /^(?:customer|member|served by|cashier|server|operator|staff|host|ref(?:erence)?\b|receipt\s*(?:no|number|#)|transaction|table\s*(?:no\.?\s*|#\s*)?\d|no\.?\s*:?\s*\d|#\s*\d)/i;
+/**
+ * Words that make a two- or three-word label a product rather than a person's name ('Hovis Bread', 'Flat White', 'Coca Cola').
+ * A label shaped like a name with none of these is refused (task 10.3 rework: 'Sarah Jones' printed on a receipt). FAIL-SAFE (the
+ * shared book): an unusual product name with no word here costs one price; a name let through would be shown to everyone.
+ */
+const PRODUCT_WORDS = new Set([
+  'milk', 'bread', 'loaf', 'rolls', 'roll', 'bun', 'buns', 'bagel', 'bagels', 'wrap', 'wraps', 'baguette', 'croissant', 'croissants', 'toast',
+  'butter', 'cheese', 'cheddar', 'mozzarella', 'yoghurt', 'yogurt', 'cream', 'eggs', 'egg', 'spread', 'margarine',
+  'chicken', 'beef', 'pork', 'lamb', 'mince', 'bacon', 'ham', 'sausage', 'sausages', 'turkey', 'fish', 'salmon', 'tuna', 'cod', 'prawns', 'steak', 'burger', 'burgers', 'fillets', 'breast', 'thighs', 'wings', 'nuggets',
+  'beans', 'peas', 'rice', 'pasta', 'spaghetti', 'noodles', 'flour', 'sugar', 'salt', 'pepper', 'oil', 'vinegar', 'sauce', 'ketchup', 'mayo', 'mayonnaise', 'soup', 'stock', 'oats', 'cereal', 'granola', 'muesli', 'cornflakes',
+  'apple', 'apples', 'banana', 'bananas', 'orange', 'oranges', 'grapes', 'berries', 'strawberries', 'blueberries', 'raspberries', 'lemon', 'lemons', 'lime', 'limes', 'pear', 'pears', 'melon', 'mango', 'avocado', 'avocados', 'pineapple', 'fruit',
+  'potato', 'potatoes', 'chips', 'fries', 'onion', 'onions', 'carrot', 'carrots', 'tomato', 'tomatoes', 'lettuce', 'salad', 'cucumber', 'broccoli', 'spinach', 'mushrooms', 'peppers', 'garlic', 'veg', 'vegetables', 'sweetcorn', 'leaves',
+  'tea', 'coffee', 'latte', 'cappuccino', 'americano', 'espresso', 'mocha', 'flat', 'white', 'juice', 'water', 'cola', 'lemonade', 'squash', 'smoothie', 'beer', 'lager', 'cider', 'wine', 'gin', 'vodka', 'whisky', 'drink', 'drinks', 'soda', 'tonic',
+  'crisps', 'chocolate', 'biscuits', 'biscuit', 'cookies', 'cookie', 'cake', 'cakes', 'muffin', 'muffins', 'sweets', 'snack', 'snacks', 'popcorn', 'nuts', 'cashews', 'peanuts', 'bar', 'bars', 'ice', 'pie', 'pizza', 'sandwich', 'meal', 'deal', 'curry', 'kebab', 'sushi',
+  'nappies', 'wipes', 'tissues', 'toilet', 'tissue', 'roll', 'kitchen', 'shampoo', 'conditioner', 'soap', 'toothpaste', 'deodorant', 'detergent', 'washing', 'liquid', 'bleach', 'bags', 'bag', 'foil', 'batteries',
+  'free', 'range', 'organic', 'large', 'small', 'medium', 'fresh', 'frozen', 'whole', 'semi', 'skimmed', 'wholemeal', 'brown', 'red', 'green', 'sweet', 'sliced', 'pack', 'mix', 'original', 'classic', 'light', 'diet', 'zero',
+]);
+
+/** Two or three plain words shaped like a person's name, with no product word among them. */
+function personShapedLabel(s: string): boolean {
+  const words = s.split(' ');
+  if (words.length < 2 || words.length > 3 || !words.every((w) => /^\p{L}[\p{L}'’-]*$/u.test(w))) return false;
+  if (words.some((w) => PRODUCT_WORDS.has(w.toLowerCase().replace(/['’]/g, '')))) return false;
+  return looksLikePerson({ description: s.toUpperCase() });
+}
+
 /** The label as kept: one line, single spaces, at most PRICE_LABEL_MAX characters of plain product text. null when refused. */
 export function tidyLabel(label: string): string | null {
   const s = String(label ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -307,6 +340,8 @@ export function tidyLabel(label: string): string | null {
   // The label is the one piece of text other people read. Plain product words only: no email, phone, account-like number or link.
   if (hasAccountLikeText(s) || /@|https?:|www\.|\.(?:com|co\.uk|ng)\b/i.test(s) || UK_POSTCODE.test(s)) return null;
   if (!/^[\p{L}\p{N} &.,'’%()\/+-]+$/u.test(s)) return null;
+  // Task 10.3 rework: a masked card number, a line about a person or the sale, or a label that is just a person's name.
+  if (MASKED_DIGITS.test(s) || PERSONAL_LINE.test(s) || personShapedLabel(s)) return null;
   return s;
 }
 
