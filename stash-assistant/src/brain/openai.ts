@@ -3,8 +3,9 @@
 // error, a non-2xx reply, a refusal, a cut-off answer or unusable output, and the router
 // (or the next provider in the chain) then takes over. The API key only ever goes in the
 // Authorization header and is never logged.
-import type { CategoriseItem, LlmClient } from '../types';
+import type { CategoriseItem, LlmClient, VisionImage } from '../types';
 import { DEFAULT_TIMEOUT_MS } from './gemini';
+import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USER_TEXT, parseModelJson, sendableImages, toBase64 } from '../media/vision';
 import {
   CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
 } from './prompt';
@@ -28,6 +29,8 @@ export interface OpenAiOptions {
   reasoningEffort?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** The wait for an image call (task 9.4). Default VISION_TIMEOUT_MS. */
+  visionTimeoutMs?: number;
 }
 
 interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[] }
@@ -43,7 +46,8 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
   const asked = o.reasoningEffort?.trim().toLowerCase();
   const effort = !reasoning || asked === '' ? '' : asked !== undefined && EFFORTS.includes(asked) ? asked : 'low';
 
-  async function call(system: string, user: string, json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+  /** `user` is the user turn: text, or (vision, task 9.4) a list of content parts with the images as base64 data URLs. */
+  async function call(system: string, user: string | unknown[], json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
     const fetchImpl = o.fetchImpl ?? fetch;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -92,6 +96,22 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
       // Same prompt, token budget and 30s wait as the Gemini client: a batch runs while the user waits for the digest.
       const out = await call(CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
       return out === null ? null : parseCategorisation(out);
+    },
+    // Task 9.4: JSON out, the caller validates. Any failure (timeout, non-2xx, refusal, cut off, not JSON) is null.
+    async structured(system: string, user: string) {
+      const out = await call(system, user, true, STRUCTURED_MAX_TOKENS);
+      return out === null ? null : parseModelJson(out);
+    },
+    // Task 9.4: the images go as base64 data URLs inside this one request, in memory; nothing else is kept.
+    async vision(images: VisionImage[], system: string) {
+      const usable = sendableImages(images);
+      if (usable.length === 0) return null;
+      const parts = [
+        ...usable.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.contentType};base64,${toBase64(i.bytes)}` } })),
+        { type: 'text', text: VISION_USER_TEXT },
+      ];
+      const out = await call(system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      return out === null ? null : parseModelJson(out);
     },
   };
 }

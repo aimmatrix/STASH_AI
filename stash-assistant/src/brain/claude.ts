@@ -3,7 +3,8 @@
 // the caller then tries the next provider or a template. The key is never logged.
 // Same prompts as every other provider (brain/prompt.ts).
 import Anthropic from '@anthropic-ai/sdk';
-import type { CategoriseItem, LlmClient } from '../types';
+import type { CategoriseItem, LlmClient, VisionImage } from '../types';
+import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USER_TEXT, parseModelJson, sendableImages, toBase64 } from '../media/vision';
 import {
   CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
 } from './prompt';
@@ -19,7 +20,17 @@ export interface ClaudeOptions {
   effort?: Effort;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** The wait for an image call (task 9.4). Default VISION_TIMEOUT_MS. */
+  visionTimeoutMs?: number;
 }
+
+/** The image types the Messages API takes; fetch.ts only ever lets these three through. */
+type ClaudeImageType = 'image/jpeg' | 'image/png' | 'image/webp';
+/** A user turn: text, or (vision, task 9.4) image blocks then a text block. */
+type UserTurn = string | (
+  | { type: 'image'; source: { type: 'base64'; media_type: ClaudeImageType; data: string } }
+  | { type: 'text'; text: string }
+)[];
 
 export function createClaudeClient(o: ClaudeOptions): LlmClient {
   const client = new Anthropic({
@@ -31,7 +42,7 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
     ...(o.fetchImpl ? { fetch: o.fetchImpl } : {}),
   });
 
-  async function call(system: string, user: string, extraTokens = 0, timeout?: number): Promise<string | null> {
+  async function call(system: string, user: UserTurn, extraTokens = 0, timeout?: number): Promise<string | null> {
     try {
       const res = await client.beta.messages.create({
         model: o.model,
@@ -67,6 +78,22 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
       // Same prompt and 30s wait as the other clients. Tokens are 2000 (adaptive thinking) plus 60 per item, more than their 60n + 200 because Claude may think first. A batch runs while the user waits for the digest.
       const out = await call(CATEGORISE_PROMPT, JSON.stringify({ items }), 60 * items.length, 30_000);
       return out === null ? null : parseCategorisation(out);
+    },
+    // Task 9.4: JSON out (the prompt asks for JSON only; fences and words around it are tolerated), the caller validates. Null on failure.
+    async structured(system: string, user: string) {
+      const out = await call(system, user, STRUCTURED_MAX_TOKENS);
+      return out === null ? null : parseModelJson(out);
+    },
+    // Task 9.4: the images go as base64 image blocks inside this one request, in memory; nothing else is kept.
+    async vision(images: VisionImage[], system: string) {
+      const usable = sendableImages(images);
+      if (usable.length === 0) return null;
+      const content: UserTurn = [
+        ...usable.map((i) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: i.contentType as ClaudeImageType, data: toBase64(i.bytes) } })),
+        { type: 'text' as const, text: VISION_USER_TEXT },
+      ];
+      const out = await call(system, content, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      return out === null ? null : parseModelJson(out);
     },
   };
 }

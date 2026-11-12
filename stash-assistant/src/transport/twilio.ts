@@ -14,6 +14,7 @@ import { normalisePhone } from '../store/store';
 import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
 import { contentVariables } from './templates';
 import { parseAllowList, type AllowList } from './trust';
+import type { InboundMedia } from '../types';
 
 export interface TwilioConfig {
   accountSid: string;
@@ -140,4 +141,31 @@ export function verifySignature(authToken: string, url: string, params: Signatur
   const got = Buffer.from(signature);
   if (expected.length !== got.length) return false;
   return timingSafeEqual(expected, got);
+}
+
+/** Twilio sends at most 10 media items with one message. */
+const TWILIO_MAX_MEDIA = 10;
+
+/**
+ * The pictures (or other files) on one Twilio webhook (task 9.4): NumMedia, then MediaUrl<n> and MediaContentType<n> for each.
+ * Only read when MEDIA_ENABLED=1 (server/routes.ts). The URLs are Twilio's (api.twilio.com, fetched with the account's basic auth by
+ * media/fetch.ts); a missing or odd entry is left out. FAIL-SAFE: an unreadable NumMedia means no media.
+ */
+export function twilioMedia(params: Record<string, unknown>): InboundMedia[] {
+  const raw = typeof params.NumMedia === 'string' ? params.NumMedia.trim() : '';
+  if (!/^\d{1,2}$/.test(raw)) return [];
+  const n = Math.min(Number(raw), TWILIO_MAX_MEDIA);
+  const out: InboundMedia[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const url = params[`MediaUrl${i}`];
+    const type = params[`MediaContentType${i}`];
+    if (typeof url !== 'string' || !url.trim()) continue;
+    out.push({ url: url.trim(), contentType: typeof type === 'string' ? type.trim().toLowerCase() : '' });
+  }
+  return out;
+}
+
+/** The Authorization header for fetching this account's media from api.twilio.com (never sent to any other host: media/fetch.ts). */
+export function twilioMediaAuth(cfg: TwilioConfig): string {
+  return `Basic ${Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64')}`;
 }

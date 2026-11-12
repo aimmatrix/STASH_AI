@@ -15,6 +15,9 @@
 //   WEBHOOK (always on; the provider's signature is checked first, a bad or missing one changes nothing)
 //     POST /webhooks/twilio                  X-Twilio-Signature, HMAC-SHA1 over the public URL + sorted params
 //     POST /webhooks/loopmessage             shared secret in the Authorization header   (scheme UNVERIFIED, see below)
+//                                            MEDIA_ENABLED=1 (task 9.4): both also read pictures; a message with pictures and no
+//                                            text then reaches the brain (only through the 'brain' door), the pictures fetched in
+//                                            memory by media/fetch.ts. Unset: pictures are not read, a picture-only message is dropped.
 //     POST /webhooks/stripe                  Stripe-Signature, HMAC-SHA256 over `t.rawBody`, 5 minute tolerance
 //
 //   ADMIN (NOT REGISTERED unless SIMULATOR=1; even then the admin secret is needed; see server/adminAuth.ts)
@@ -48,7 +51,9 @@ import {
   imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../transport/loopmessage';
 import { recordFailureByProviderId } from '../transport/outbox';
-import { sendWhatsApp, twilioConfig, verifySignature } from '../transport/twilio';
+import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
+import { featureOn } from '../features';
+import { MAX_IMAGES, MAX_IMAGE_BYTES, decodeSimImage, fetchMedia, type MediaFetchResult } from '../media/fetch';
 import { SCENARIOS } from '../types';
 import type { Channel, Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
 import { ADMIN_LOGIN_PATH, adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
@@ -56,7 +61,9 @@ import {
   DOOR_LINES_PER_DAY, DOOR_LINE_PER_PHONE, INBOUND_PER_SENDER, SIGNUP_BODY_LIMIT, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP,
   WAITLIST_PER_PHONE, createRateLimiter,
 } from './rateLimit';
-import { admitInbound, appAllowList, doorLine, listedByHand, openDoorLetsIn, waitlistPageUrl, type InboundDoor } from './inbound';
+import {
+  admitInbound, appAllowList, doorLine, listedByHand, openDoorLetsIn, waitlistPageUrl, type InboundDoor, type InboundInput, type InboundPhotos,
+} from './inbound';
 import { trustProxyFn } from './proxy';
 import { createReplayGuard } from './replayGuard';
 import { BILLING_EVENT_TYPES, type StripeEvent } from '../billing/stripeEvents';
@@ -72,7 +79,8 @@ import { waitlistSignupNote } from '../copy/waitlist';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
-  inbound(i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] }): Promise<void>;
+  /** `photos` only with MEDIA_ENABLED=1 and at least one picture (task 9.4, server/inbound.ts InboundInput). */
+  inbound(i: InboundInput): Promise<void>;
   view(userId: string): UserView;
   scenario(userId: string, id: ScenarioId): Promise<string | void>; // optional one-line note for the panel
   setClock(iso: IsoTime): Promise<void>;
@@ -134,6 +142,8 @@ export interface BuildServerOptions {
    * Default the global fetch; tests pass a fake (nothing in tests reaches the network).
    */
   providerFetch?: typeof fetch;
+  /** fetch for the pictures people send (task 9.4, MEDIA_ENABLED=1). Default providerFetch; tests pass a fake. */
+  mediaFetch?: typeof fetch;
 }
 
 /** Files under /assets that belong to the simulator / panel: served only to an admin, and only with SIMULATOR=1. */
@@ -178,6 +188,40 @@ const onboardBody = z.object({
   channel: z.enum(['whatsapp', 'imessage'], { error: 'Choose iMessage or WhatsApp.' }).default('whatsapp'),
 });
 const simInboundBody = z.object({ userId: id('a user'), text: text('a message', 1600) });
+/** Base64 of one MAX_IMAGE_BYTES picture, with room for a data: prefix. */
+const SIM_IMAGE_CHARS = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64;
+/** The simulator's body limit with MEDIA_ENABLED=1: MAX_IMAGES pictures plus the text. Without the flag the route keeps the default. */
+const SIM_MEDIA_BODY_LIMIT = MAX_IMAGES * SIM_IMAGE_CHARS + 64 * 1024;
+const simImage = z.object({
+  data: z.string({ error: need('the picture as base64') }).min(1, need('the picture as base64')).max(SIM_IMAGE_CHARS, 'That picture is too big.'),
+  contentType: z.string().max(100).optional(),
+});
+/**
+ * The simulator's inbound with MEDIA_ENABLED=1 (task 9.4): the text may be empty when a picture comes with it. One picture (`image`)
+ * or up to MAX_IMAGES (`images`), base64. They are decoded in memory, handed to the brain and never stored.
+ */
+const simInboundMediaBody = z.object({
+  userId: id('a user'),
+  text: z.string().max(1600, 'That message is too long.').optional(),
+  image: simImage.optional(),
+  images: z.array(simImage).max(MAX_IMAGES, `Send at most ${MAX_IMAGES} pictures.`).optional(),
+}).refine((b) => (b.text ?? '').trim().length > 0 || b.image !== undefined || (b.images?.length ?? 0) > 0, need('a message'));
+
+/** The simulator's pictures as an InboundPhotos: decoded (size and magic bytes, media/fetch.ts) in memory, nothing fetched. */
+function simPhotos(items: z.infer<typeof simImage>[]): InboundPhotos | undefined {
+  if (items.length === 0) return undefined;
+  const decoded = items.map((it) => decodeSimImage(it.data));
+  const loaded: MediaFetchResult = { images: [], refused: [] };
+  decoded.forEach((d, index) => { if (d.ok) loaded.images.push(d.image); else loaded.refused.push({ index, why: d.why }); });
+  return {
+    // Never a data: URL: the picture is named by its place only.
+    media: items.map((it, k) => {
+      const d = decoded[k];
+      return { url: `simulator:${k + 1}`, contentType: d.ok ? d.image.contentType : (it.contentType ?? '').trim().toLowerCase().slice(0, 100) };
+    }),
+    loadImages: async () => loaded,
+  };
+}
 const whatsappBody = z.object({ on: z.boolean({ error: need('on as true or false') }) });
 const scenarioBody = z.object({
   userId: id('a user'),
@@ -286,6 +330,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const doorLineByPhone = createRateLimiter({ ...DOOR_LINE_PER_PHONE, now });
   const doorLinesAll = createRateLimiter({ ...DOOR_LINES_PER_DAY, now });
   const providerFetch = o.providerFetch ?? fetch;
+  // Task 9.4: pictures in, only with MEDIA_ENABLED=1. FAIL-SAFE: unset or anything but '1' leaves every route exactly as before.
+  const mediaOn = featureOn(env, 'MEDIA_ENABLED');
+  const mediaFetch = o.mediaFetch ?? providerFetch;
   // Waitlist holding mode (task 8.9, WAITLIST_MODE=1; admitInbound gives the door 'holding'). It never waits: the webhook answers 200 at
   // once, and the reply is claimed in the ledger before the provider is asked, so a provider retry or a second text cannot send it twice.
   const holding = createHolding({
@@ -603,12 +650,22 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       return { userId, textFirst: TEXT_FIRST_LINE };
     });
 
-    sub.post('/api/sim/inbound', async (req) => {
-      const b = parse(simInboundBody, req.body);
-      userOr404(b.userId);
-      await run(() => handlers.inbound({ userId: b.userId, text: b.text, channel: 'simulator' }));
-      return { ok: true };
-    });
+    if (mediaOn) {
+      sub.post('/api/sim/inbound', { bodyLimit: SIM_MEDIA_BODY_LIMIT }, async (req) => {
+        const b = parse(simInboundMediaBody, req.body);
+        userOr404(b.userId);
+        const photos = simPhotos(b.image ? [b.image, ...(b.images ?? [])].slice(0, MAX_IMAGES) : (b.images ?? []));
+        await run(() => handlers.inbound({ userId: b.userId, text: b.text ?? '', channel: 'simulator', ...(photos ? { photos } : {}) }));
+        return { ok: true };
+      });
+    } else {
+      sub.post('/api/sim/inbound', async (req) => {
+        const b = parse(simInboundBody, req.body);
+        userOr404(b.userId);
+        await run(() => handlers.inbound({ userId: b.userId, text: b.text, channel: 'simulator' }));
+        return { ok: true };
+      });
+    }
 
     sub.get('/api/users', async () => ({
       users: store.list().map((u) => ({
@@ -716,7 +773,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
     const door = from ? admitInbound({ env, store, now: clock.now(), app: 'whatsapp', phone: from, text: body }) : 'ignore';
     if (door === 'ignore') return xml(reply);
-    if (body.trim() === '') return xml(reply); // media-only message: nothing to read
+    // Pictures are read only with MEDIA_ENABLED=1 (task 9.4), and a picture-only message goes only through the 'brain' door (never a
+    // door line or the holding reply). Unset: a media-only message is dropped, as it always was.
+    const media = mediaOn ? twilioMedia(params) : [];
+    if (body.trim() === '' && (media.length === 0 || door !== 'brain')) return xml(reply); // media-only message: nothing to read
     // A message Twilio sent before (its retry, or a captured request replayed): 200 and nothing else. Twilio always
     // sends a MessageSid, and it is inside the signed data, so a replay cannot shed it.
     const sid = typeof params.MessageSid === 'string' ? params.MessageSid : '';
@@ -728,7 +788,13 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     // Replies go out through the REST API (so they land in the outbox), not TwiML.
     // Wait for the brain, but never past the cap: Twilio times out at 15 seconds.
     const work = Promise.resolve()
-      .then(() => door === 'brain' ? handlers.inbound({ phone: from, text: body, channel: 'whatsapp' }) : sendDoorLine(door, 'whatsapp', from, body))
+      .then(() => door === 'brain'
+        ? handlers.inbound({
+          phone: from, text: body, channel: 'whatsapp',
+          // The pictures are fetched inside the person's lane (server/inbound.ts), with the account's basic auth sent to api.twilio.com only.
+          ...(media.length > 0 ? { photos: { media, loadImages: () => fetchMedia(media, { provider: 'twilio', fetchImpl: mediaFetch, auth: twilioMediaAuth(cfg) }) } } : {}),
+        })
+        : sendDoorLine(door, 'whatsapp', from, body))
       .catch((err) => { log(`webhook inbound failed (${errorName(err)})`); });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
@@ -748,7 +814,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (!cfg || !verifyLoopWebhook(cfg.webhookSecret, req.headers.authorization)) {
       return reply.code(403).send({ error: 'This request was not sent by LoopMessage.' });
     }
-    const ev = parseLoopWebhook(req.body);
+    const ev = parseLoopWebhook(req.body, { media: mediaOn });
     if (ev.webhookId && !replay.firstTime('loopmessage', `hook:${ev.webhookId}`)) return { ok: true };
     if (ev.type === 'failed') {
       recordFailureByProviderId(store, ev.messageId, `iMessage didn't deliver this${ev.errorCode ? ` (code ${ev.errorCode})` : ''}.`);
@@ -759,12 +825,22 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
     const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone, text: ev.text });
     if (door === 'ignore') return { ok: true };
+    // MEDIA_ENABLED=1 only (task 9.4): a picture-only message goes only through the 'brain' door. Unset, parseLoopWebhook never
+    // returns one (a message with no text is ignored there, as before).
+    const media = ev.media ?? [];
+    if (!ev.text.trim() && (media.length === 0 || door !== 'brain')) return { ok: true };
     if (ev.messageId && !replay.firstTime('loopmessage', `msg:${ev.messageId}`)) return { ok: true }; // same text, new webhook id
     if (!inboundBySender.take(ev.phone).ok) { log('inbound rate limit: dropped an imessage text'); return { ok: true }; }
     if (door === 'holding') { runHolding('imessage', ev.phone, ev.text); return { ok: true }; } // task 8.9: never the brain
 
     const work = Promise.resolve()
-      .then(() => door === 'brain' ? handlers.inbound({ phone: ev.phone, text: ev.text, channel: 'imessage' }) : sendDoorLine(door, 'imessage', ev.phone, ev.text))
+      .then(() => door === 'brain'
+        ? handlers.inbound({
+          phone: ev.phone, text: ev.text, channel: 'imessage',
+          // NOT VERIFIED: LoopMessage's attachment URLs are assumed fetchable without the API key (it is never sent with them).
+          ...(media.length > 0 ? { photos: { media, loadImages: () => fetchMedia(media, { provider: 'loopmessage', fetchImpl: mediaFetch }) } } : {}),
+        })
+        : sendDoorLine(door, 'imessage', ev.phone, ev.text))
       .catch((err) => { log(`imessage inbound failed (${errorName(err)})`); });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });

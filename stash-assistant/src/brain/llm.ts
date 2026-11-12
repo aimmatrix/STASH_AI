@@ -1,8 +1,9 @@
 // LLM entry points: createLlm (null without any key, so the rules-only path is the
 // default) and a scripted FakeLlm for tests. Nothing here touches the network
 // unless a provider client is built with a real fetch.
+import { featureOn } from '../features';
 import { safeEcho, structuredLine } from '../log';
-import type { CategoriseItem, ChatContext, IntentResult, LlmClient } from '../types';
+import type { CategoriseItem, ChatContext, IntentResult, LlmClient, VisionImage } from '../types';
 import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
 import { DEFAULT_MODEL, createGeminiClient } from './gemini';
 import { DEFAULT_OPENAI_MODEL, createOpenAiClient } from './openai';
@@ -79,6 +80,8 @@ export function configuredProviders(env: Env): Provider[] {
 /** Tries each client in turn; the first non-null answer wins. A client that throws counts as null. */
 export function chainLlm(clients: LlmClient[]): LlmClient {
   const categorisers = clients.filter((c) => typeof c.categorise === 'function');
+  const structurers = clients.filter((c) => typeof c.structured === 'function');
+  const readers = clients.filter((c) => typeof c.vision === 'function');
   const firstAnswer = async <T>(list: LlmClient[], ask: (c: LlmClient) => Promise<T | null>): Promise<T | null> => {
     for (const c of list) {
       try {
@@ -94,7 +97,24 @@ export function chainLlm(clients: LlmClient[]): LlmClient {
     ...(categorisers.length > 0
       ? { categorise: (items: CategoriseItem[]) => firstAnswer(categorisers, (c) => c.categorise!(items)) }
       : {}),
+    // Task 9.4: present only when at least one client has them, so "no client can read images" stays visible (media/read.ts canReadImages).
+    ...(structurers.length > 0
+      ? { structured: (system: string, user: string) => firstAnswer(structurers, (c) => c.structured!(system, user)) }
+      : {}),
+    ...(readers.length > 0
+      ? { vision: (images: VisionImage[], system: string) => firstAnswer(readers, (c) => c.vision!(images, system)) }
+      : {}),
   };
+}
+
+/**
+ * Images reach a model only when MEDIA_ENABLED=1 (BUILD-LOOP-RESUME-4 privacy lines): without it the client has no `vision` at all,
+ * a second lock behind the routes, which never fetch a picture with the flag off. FAIL-SAFE: unset or anything but '1' = no vision.
+ */
+export function withMediaGate(llm: LlmClient, env: Env): LlmClient {
+  if (featureOn(env, 'MEDIA_ENABLED') || typeof llm.vision !== 'function') return llm;
+  const { vision: _vision, ...rest } = llm;
+  return rest;
 }
 
 /**
@@ -118,21 +138,47 @@ export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: strin
     warn(`LLM_PROVIDERS lists only ${explicit.join(', ')}, and no key is set for ${explicit.length === 1 ? 'it' : 'them'}, so no model is used (rules and templates only). Set the key, or change LLM_PROVIDERS.`);
   }
   if (clients.length === 0) return null;
-  return clients.length === 1 ? clients[0] : chainLlm(clients);
+  return withMediaGate(clients.length === 1 ? clients[0] : chainLlm(clients), env);
 }
 
 export interface FakeLlmScript {
   /** A fixed result, or a function of the text. null = "the model gave nothing useful". */
   classify?: IntentResult | null | ((text: string, ctx: ChatContext) => IntentResult | null);
   reply?: string | null | ((text: string, ctx: ChatContext) => string | null);
+  /** Task 9.4. Set = the fake HAS `structured` (a fixed JSON value, or a function); unset = it has none, like a client without it. */
+  structured?: unknown | ((system: string, user: string) => unknown);
+  /** Task 9.4. Set = the fake HAS `vision` (a fixed JSON value, or a function); unset = it cannot read images (like no key). */
+  vision?: unknown | ((images: VisionImage[], system: string) => unknown);
 }
 
 /** Scripted stand-in for tests. Records every call so a test can assert what was (not) asked. */
 export class FakeLlm implements LlmClient {
   classifyCalls: { text: string; ctx: ChatContext }[] = [];
   replyCalls: { text: string; ctx: ChatContext }[] = [];
+  structuredCalls: { system: string; user: string }[] = [];
+  visionCalls: { images: VisionImage[]; system: string }[] = [];
+  structured?: (system: string, user: string) => Promise<unknown | null>;
+  vision?: (images: VisionImage[], system: string) => Promise<unknown | null>;
 
-  constructor(public script: FakeLlmScript = {}) {}
+  constructor(public script: FakeLlmScript = {}) {
+    // Only a script that names them gives the fake these methods, so an existing FakeLlm stays a client that cannot read images.
+    if ('structured' in script) {
+      this.structured = async (system, user) => {
+        this.structuredCalls.push({ system, user });
+        const s = this.script.structured;
+        const out = typeof s === 'function' ? (s as (a: string, b: string) => unknown)(system, user) : s;
+        return out === undefined ? null : out;
+      };
+    }
+    if ('vision' in script) {
+      this.vision = async (images, system) => {
+        this.visionCalls.push({ images, system });
+        const s = this.script.vision;
+        const out = typeof s === 'function' ? (s as (a: VisionImage[], b: string) => unknown)(images, system) : s;
+        return out === undefined ? null : out;
+      };
+    }
+  }
 
   async classify(text: string, ctx: ChatContext): Promise<IntentResult | null> {
     this.classifyCalls.push({ text, ctx });

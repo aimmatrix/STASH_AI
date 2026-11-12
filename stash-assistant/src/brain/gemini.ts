@@ -2,7 +2,8 @@
 // Both calls return null on timeout, network error, a non-2xx reply or unusable output,
 // and the router then uses a template. The API key is only ever sent as a header and
 // is never logged.
-import type { CategoriseItem, LlmClient } from '../types';
+import type { CategoriseItem, LlmClient, VisionImage } from '../types';
+import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USER_TEXT, parseModelJson, sendableImages, toBase64 } from '../media/vision';
 import {
   CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
 } from './prompt';
@@ -19,11 +20,16 @@ export const DEFAULT_TIMEOUT_MS = 8000;
 
 interface GeminiResponse { candidates?: { content?: { parts?: { text?: unknown }[] } }[] }
 
-export function createGeminiClient(o: { apiKey: string; model: string; fetchImpl?: typeof fetch; timeoutMs?: number }): LlmClient {
+export function createGeminiClient(o: {
+  apiKey: string; model: string; fetchImpl?: typeof fetch; timeoutMs?: number;
+  /** The wait for an image call (task 9.4). Default VISION_TIMEOUT_MS. */
+  visionTimeoutMs?: number;
+}): LlmClient {
   const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`;
 
-  async function call(system: string, user: string, json: boolean, maxOutputTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+  /** `user` is the user turn: text, or (vision, task 9.4) a list of parts with the images as inlineData base64. */
+  async function call(system: string, user: string | unknown[], json: boolean, maxOutputTokens = 300, waitMs = timeoutMs): Promise<string | null> {
     const fetchImpl = o.fetchImpl ?? fetch;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -36,7 +42,7 @@ export function createGeminiClient(o: { apiKey: string; model: string; fetchImpl
         headers: { 'content-type': 'application/json', 'x-goog-api-key': o.apiKey },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: user }] }],
+          contents: [{ role: 'user', parts: typeof user === 'string' ? [{ text: user }] : user }],
           generationConfig: {
             temperature: 0.3,
             maxOutputTokens,
@@ -72,6 +78,22 @@ export function createGeminiClient(o: { apiKey: string; model: string; fetchImpl
       // A batch is slower than a chat reply and runs while the user waits for the digest, not mid-chat.
       const out = await call(CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
       return out === null ? null : parseCategorisation(out);
+    },
+    // Task 9.4: JSON out, the caller validates. Any failure (timeout, non-2xx, empty, not JSON) is null.
+    async structured(system: string, user: string) {
+      const out = await call(system, user, true, STRUCTURED_MAX_TOKENS);
+      return out === null ? null : parseModelJson(out);
+    },
+    // Task 9.4: the images go as inlineData base64 inside this one request, in memory; nothing else is kept.
+    async vision(images: VisionImage[], system: string) {
+      const usable = sendableImages(images);
+      if (usable.length === 0) return null;
+      const parts = [
+        ...usable.map((i) => ({ inlineData: { mimeType: i.contentType, data: toBase64(i.bytes) } })),
+        { text: VISION_USER_TEXT },
+      ];
+      const out = await call(system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      return out === null ? null : parseModelJson(out);
     },
   };
 }

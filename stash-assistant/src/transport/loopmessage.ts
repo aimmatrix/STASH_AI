@@ -20,6 +20,7 @@ import { normalisePhone } from '../store/store';
 import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
 import type { SendResult } from './twilio';
 import { parseAllowList, type AllowList } from './trust';
+import type { InboundMedia } from '../types';
 
 export interface LoopConfig {
   apiKey: string;
@@ -102,16 +103,37 @@ export function verifyLoopWebhook(secret: string | undefined, header: unknown): 
 }
 
 export type LoopEvent =
-  | { type: 'inbound'; webhookId?: string; messageId?: string; phone: string; text: string }
+  | { type: 'inbound'; webhookId?: string; messageId?: string; phone: string; text: string; /** Task 9.4, only with `media: true`. */ media?: InboundMedia[] }
   | { type: 'failed'; webhookId?: string; messageId: string; errorCode?: number }
   | { type: 'ignore'; webhookId?: string; reason: string };
+
+/**
+ * The attachments on one inbound LoopMessage webhook (task 9.4).
+ * NOT VERIFIED against LoopMessage's docs or a live webhook: the field is assumed to be `attachments`, a list of URLs (a plain string,
+ * or an object with `url` and a `mime_type` / `content_type`). Re-check before relying on it; anything else is ignored (no media).
+ */
+export function loopAttachments(b: Record<string, unknown>): InboundMedia[] {
+  const list = Array.isArray(b.attachments) ? b.attachments : [];
+  const out: InboundMedia[] = [];
+  for (const a of list.slice(0, 10)) {
+    if (typeof a === 'string' && a.trim()) { out.push({ url: a.trim(), contentType: '' }); continue; }
+    if (!a || typeof a !== 'object') continue;
+    const o = a as Record<string, unknown>;
+    const url = typeof o.url === 'string' ? o.url.trim() : '';
+    const type = typeof o.mime_type === 'string' ? o.mime_type : typeof o.content_type === 'string' ? o.content_type : '';
+    if (url) out.push({ url, contentType: type.trim().toLowerCase() });
+  }
+  return out;
+}
 
 /**
  * What one webhook body means for Stash. Only one-to-one texts (or voice notes
  * LoopMessage transcribed) from a phone number count; groups, reactions and
  * iMessage email addresses are ignored, because Stash knows people by number.
+ * With `o.media` (MEDIA_ENABLED=1, task 9.4) the attachments are read too, and a message with pictures but no text counts; without
+ * it the result is exactly as before (no `media`, a message with no text is ignored).
  */
-export function parseLoopWebhook(body: unknown): LoopEvent {
+export function parseLoopWebhook(body: unknown, o: { media?: boolean } = {}): LoopEvent {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const webhookId = typeof b.webhook_id === 'string' ? b.webhook_id : undefined;
   const event = typeof b.event === 'string' ? b.event : '';
@@ -128,9 +150,10 @@ export function parseLoopWebhook(body: unknown): LoopEvent {
   if (!/^\+[1-9]\d{7,14}$/.test(phone)) return { type: 'ignore', webhookId, reason: 'not a phone number' };
   const speech = b.speech && typeof b.speech === 'object' ? (b.speech as Record<string, unknown>).text : undefined;
   const text = typeof b.text === 'string' && b.text.trim() ? b.text : typeof speech === 'string' ? speech : '';
-  if (!text.trim()) return { type: 'ignore', webhookId, reason: 'nothing to read' };
+  const media = o.media ? loopAttachments(b) : [];
+  if (!text.trim() && media.length === 0) return { type: 'ignore', webhookId, reason: 'nothing to read' };
   const messageId = typeof b.message_id === 'string' && b.message_id ? b.message_id : undefined;
-  return { type: 'inbound', webhookId, ...(messageId ? { messageId } : {}), phone, text };
+  return { type: 'inbound', webhookId, ...(messageId ? { messageId } : {}), phone, text: text.trim() ? text : '', ...(media.length > 0 ? { media } : {}) };
 }
 
 /** In-memory dedupe, kept for its tests. The server uses the persisted server/replayGuard.ts instead. */

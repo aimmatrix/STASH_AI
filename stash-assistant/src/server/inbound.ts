@@ -10,8 +10,35 @@ import { allowList, sendWhatsApp, twilioConfig } from '../transport/twilio';
 import { allowListAdmits, type AllowList } from '../transport/trust';
 import { maskUserId } from '../log';
 import { normalisePhone } from '../store/store';
-import type { Deps, InboundMessage, OutboundKind, OutboundMessage, Store } from '../types';
+import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage } from '../types';
 import { waitlistMode } from '../waitlist/holding';
+import type { MediaFetchResult } from '../media/fetch';
+import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/lines';
+import { canReadImages } from '../media/read';
+
+/**
+ * Task 9.4 (MEDIA_ENABLED=1 only: with the flag off the routes never set it, and a message is exactly what it was before).
+ * `media` is where the pictures are (the provider's URLs, or `simulator:<n>`); `loadImages` fetches them into memory (server/routes.ts
+ * builds it with the provider's allow-list and credentials, media/fetch.ts). It runs inside the person's lane, so a photo and the text
+ * after it keep their order. The bytes are never written anywhere: not the store, the inbox, the outbox or a log.
+ */
+export interface InboundPhotos {
+  media: InboundMedia[];
+  loadImages: () => Promise<MediaFetchResult>;
+}
+
+/** One inbound message from a route. `photos` only with MEDIA_ENABLED=1 and at least one attachment. */
+export interface InboundInput {
+  userId?: string; phone?: string; text: string; channel: InboundMessage['channel'];
+  photos?: InboundPhotos;
+}
+
+/**
+ * What the brain (brain/router.ts handleInbound) is handed. `media` and `images` ride beside the text: the router does not read them yet
+ * (tasks 10.3 and 13.1 hook in and call media/read.ts readImage(images, llm)). recordInbound stores only the text, so neither reaches
+ * the saved inbox.
+ */
+export type BrainInbound = Parameters<typeof handleInbound>[1] & { media?: InboundMedia[]; images?: VisionImage[] };
 
 /**
  * Someone's first text ("Hi Stash") releases the sign-up messages held for them since sign-up (the welcome and first
@@ -40,7 +67,7 @@ function inLane(store: Store, id: string, work: () => Promise<void>): Promise<vo
 export function receiveInbound(
   deps: Deps,
   send: Pick<Sender, 'flushHeld'>,
-  i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] },
+  i: InboundInput,
 ): Promise<void> {
   const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
   if (!id) return handleOne(deps, send, i);
@@ -102,19 +129,51 @@ export function receiveHoldingDelete(
 async function handleOne(
   deps: Deps,
   send: Pick<Sender, 'flushHeld'>,
-  i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel'] },
+  i: InboundInput,
 ): Promise<void> {
-  const real = i.channel === 'imessage' || i.channel === 'whatsapp';
-  const held = real && i.phone ? deps.store.findByPhone(i.phone) : undefined;
+  const { photos, ...message } = i;
+  const real = message.channel === 'imessage' || message.channel === 'whatsapp';
+  const held = real && message.phone ? deps.store.findByPhone(message.phone) : undefined;
   // STOP and "delete my data" (and everything from someone who has stopped) are never the "first text" that releases held sign-up
   // messages: they go to the brain's first step, which drops the held messages instead (task 5.1).
-  if (held && hasHeld(held) && !isOptOutInput(held, i.text)) {
-    recordInbound(deps.store, deps.clock, held.profile.userId, i.text, i.channel);
+  if (held && hasHeld(held) && !isOptOutInput(held, message.text)) {
+    recordInbound(deps.store, deps.clock, held.profile.userId, message.text, message.channel);
     if ((await send.flushHeld(held.profile.userId)) > 0) return;
-    await handleInbound(deps, { ...i, alreadyRecorded: true });
+    await toBrain(deps, { ...message, alreadyRecorded: true }, photos);
     return;
   }
-  await handleInbound(deps, i);
+  await toBrain(deps, message, photos);
+}
+
+/**
+ * The brain, with the pictures when there are any (task 9.4). Without `photos` this is exactly handleInbound, as before.
+ * With them: the pictures are loaded into memory, handed to the brain beside the text, and, for a message with NO text that the
+ * brain did not answer, one written line goes back through the normal sender as a reply (never a proactive message):
+ *  - every picture refused: what Stash can read (a HEIC, a video, a voice note, a PDF), or that it could not open it;
+ *  - read, but no model can read images (no key): MEDIA_NO_MODEL_LINE;
+ *  - read and a model can read them: nothing yet (tasks 10.3 and 13.1 act on media/read.ts readImage in the router).
+ * FAIL-SAFE: a stopped or paused person, or one removed this turn, gets no line; a message with words is answered by the brain alone
+ * (one reply per message, never a second line beside it).
+ */
+async function toBrain(deps: Deps, message: Parameters<typeof handleInbound>[1], photos: InboundPhotos | undefined): Promise<void> {
+  if (!photos) { await handleInbound(deps, message); return; }
+  // No account, or a stopped one: the pictures are not even fetched (the brain gets the text exactly as before, and a stopped person
+  // gets no reply but what STOP / START / HELP allow).
+  const who = message.userId ? deps.store.get(message.userId) : message.phone ? deps.store.findByPhone(message.phone) : undefined;
+  if (!who || who.profile.stopped) { await handleInbound(deps, message); return; }
+  let loaded: MediaFetchResult;
+  try { loaded = await photos.loadImages(); } catch { loaded = { images: [], refused: photos.media.map((_m, index) => ({ index, why: 'failed' as const })) }; }
+  if (loaded.refused.length > 0) deps.log?.(`media: ${loaded.refused.length} of ${photos.media.length} picture(s) not read (${[...new Set(loaded.refused.map((r) => r.why))].join(', ')})`);
+  const input: BrainInbound = { ...message, media: photos.media, images: loaded.images };
+  const sent = await handleInbound(deps, input);
+  if (message.text.trim() !== '' || sent.length > 0) return;
+  const userId = who.profile.userId;
+  const state = deps.store.get(userId);
+  if (!state || state.profile.stopped || state.profile.paused) return;
+  const line = loaded.images.length === 0
+    ? (loaded.refused.length > 0 ? refusedLine(loaded.refused.map((r) => r.why)) : MEDIA_FAILED_LINE)
+    : !canReadImages(deps.llm) ? MEDIA_NO_MODEL_LINE : null;
+  if (line) await deps.send(userId, 'reply', line);
 }
 
 // ---- who may come in (task 8.2) ------------------------------------------------------------------------------------------------------
