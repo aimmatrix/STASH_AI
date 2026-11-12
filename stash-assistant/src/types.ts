@@ -621,7 +621,19 @@ export type UndoChange =
   /** A goal started from a text: undo removes it. */
   | { kind: 'goal_new'; goalId: string; goalName: string }
   /** An answer to a question: undo takes out the rules it added, puts back the ones it replaced (and no others), and the question is open again. */
-  | { kind: 'answer'; question: Question; added: AnswerRule[]; displaced: AnswerRule[]; label: string };
+  | { kind: 'answer'; question: Question; added: AnswerRule[]; displaced: AnswerRule[]; label: string }
+  // Task 11.1 (SPLIT_ENABLED=1 only; nothing writes these with the flag unset).
+  /**
+   * A split saved by a yes: undo removes it, and the spend the same yes logged (`txn`, absent when the split used a payment already
+   * there), and puts each contact it wrote back as it was (`before` null: there was none).
+   */
+  | { kind: 'split_new'; splitId: string; label: string; txn?: Txn; contacts: { key: string; before: KnowledgeItem | null }[];
+      /** `state.splits` / `state.knowledge` were absent before this split (undo leaves them absent again, not empty). */
+      noSplitsBefore?: true; noKnowledgeBefore?: true }
+  /** "Jay paid me" / "Jay paid 10": undo puts that person back exactly as they were (`before`, an exact copy). */
+  | { kind: 'split_paid'; splitId: string; label: string; before: SplitPerson }
+  /** "cancel the dinner split": undo puts the whole split back exactly as it was (`before`, an exact copy). */
+  | { kind: 'split_cancel'; splitId: string; label: string; before: SplitBill };
 
 export interface UndoRecord {
   at: IsoTime;
@@ -865,6 +877,16 @@ export interface SplitDraft {
   ownShareMinor: Pence;
   people: { name: string; owedMinor: Pence }[];
   spendTxnId?: string;
+  /**
+   * Task 11.1: no payment for this bill is in Stash yet, so the yes logs `totalMinor` as a new spend (through the usual log path) and
+   * the split belongs to it. Absent: nothing is logged (the split uses `spendTxnId`, or has no spend, as for "Jay owes me 25").
+   */
+  logOnYes?: true;
+  /**
+   * Task 11.1: a payment with this amount is already in Stash, but it is not certain it is this bill, so the read-back asked "Is this
+   * the £60 at Dishoom already in your spending?". Yes: the split belongs to it (nothing logged). No: it is a new spend (logged).
+   */
+  askTxnId?: string;
 }
 
 /**

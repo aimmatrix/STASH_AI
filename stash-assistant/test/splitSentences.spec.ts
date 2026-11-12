@@ -1,0 +1,99 @@
+// Task 11.1: which sentences start a split (rules.ts parseSplit) and which look like one but must not. FAIL-SAFE (a user's sentence):
+// a look-alike is read exactly as before the task, so with SPLIT_ENABLED=1 it gets the same reply as with the flag unset.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseSplit, type SplitSentence } from '../src/brain/rules';
+import { createStore } from '../src/store/store';
+import { createClock, londonAt } from '../src/clock';
+import { createRecordingSender } from '../src/transport/outbox';
+import { handleInbound } from '../src/brain/router';
+import { signUp } from './support/signUp';
+import type { Deps } from '../src/types';
+
+afterEach(() => vi.unstubAllEnvs());
+
+const SPLITS: [string, SplitSentence][] = [
+  ['split £60 dinner with Jay and Priya', { kind: 'new', names: ['Jay', 'Priya'], totalMinor: 6000, label: 'dinner' }],
+  ['split 45 between me and Sam', { kind: 'new', names: ['Sam'], totalMinor: 4500 }],
+  ['split that with Jay', { kind: 'new', names: ['Jay'], ref: 'that' }],
+  ['split it with Priya', { kind: 'new', names: ['Priya'], ref: 'that' }],
+  ['split the bill with Jay and Sam', { kind: 'new', names: ['Jay', 'Sam'], ref: 'that' }],
+  ['split the £60 dinner with Jay', { kind: 'new', names: ['Jay'], totalMinor: 6000, label: 'dinner' }],
+  ['split £60 with Jay for dinner', { kind: 'new', names: ['Jay'], totalMinor: 6000, label: 'dinner' }],
+  ['split £60 for dinner with Jay', { kind: 'new', names: ['Jay'], totalMinor: 6000, label: 'dinner' }],
+  ['dinner £60, split with Jay', { kind: 'new', names: ['Jay'], totalMinor: 6000, label: 'dinner' }],
+  ['can you split £24.50 taxi with Sam please', { kind: 'new', names: ['Sam'], totalMinor: 2450, label: 'taxi' }],
+  ['split 60 quid with jay and priya', { kind: 'new', names: ['Jay', 'Priya'], totalMinor: 6000 }],
+  ['split £60 with Jay Smith and Priya Patel', { kind: 'new', names: ['Jay', 'Priya'], totalMinor: 6000 }],
+  ['split £60 dinner with Jay, Priya and Sam', { kind: 'new', names: ['Jay', 'Priya', 'Sam'], totalMinor: 6000, label: 'dinner' }],
+  ['split ₦10,000 with Tunde', { kind: 'new', names: ['Tunde'], totalMinor: 1_000_000 }],
+  ['split the taxi with Sam', { kind: 'new', names: ['Sam'], label: 'taxi' }],
+  ['Jay owes me 25 for the gig', { kind: 'owed', name: 'Jay', amountMinor: 2500, label: 'gig' }],
+  ['Jay Smith owes me £25', { kind: 'owed', name: 'Jay', amountMinor: 2500 }],
+  ['who owes me', { kind: 'list' }],
+  ['who owes me?', { kind: 'list' }],
+  ["who hasn't paid me back", { kind: 'list' }],
+  ['Jay paid me', { kind: 'paid', name: 'Jay' }],
+  ["Jay's paid", { kind: 'paid', name: 'Jay' }],
+  ['Jay paid 10', { kind: 'paid', name: 'Jay', amountMinor: 1000 }],
+  ['Jay paid me back £10 for dinner', { kind: 'paid', name: 'Jay', amountMinor: 1000, label: 'dinner' }],
+  ['cancel the dinner split', { kind: 'cancel', label: 'dinner' }],
+  ['cancel the split with Jay', { kind: 'cancel', name: 'Jay' }],
+  ['I owe Jay £20', { kind: 'i_owe' }],
+  ['split £90 three ways', { kind: 'who', totalMinor: 9000 }],
+  ['split £60 between us', { kind: 'who', totalMinor: 6000 }],
+];
+
+const LOOKALIKES = [
+  'split shift', 'we split up', 'banana split £4', 'my split ends', 'spilt my coffee', 'split the difference with him', 'split up with my boyfriend',
+  'split my time between work and uni', 'split £50 between savings and spending', 'split pea soup £3', 'a split second', 'flight to Split £120',
+  'Split was lovely', 'split shift with Sam', 'cancel my split shift', 'Jay paid for dinner', 'Jay paid me a compliment', 'she owes me £30',
+  'Jay owes me', 'split £60 dinner with mum', 'split £60 with Jay yesterday', 'split £20 each with Jay', 'did a split shift £40',
+  'should I split £60 with Jay?', 'I split my trousers', 'split screen',
+];
+
+describe('parseSplit: the sentence table', () => {
+  it(`reads ${SPLITS.length} split sentences`, () => {
+    expect(SPLITS.length).toBeGreaterThanOrEqual(15);
+    for (const [text, want] of SPLITS) expect(parseSplit(text), text).toEqual(want);
+  });
+
+  it(`reads ${LOOKALIKES.length} look-alikes as nothing`, () => {
+    expect(LOOKALIKES.length).toBeGreaterThanOrEqual(15);
+    for (const text of LOOKALIKES) expect(parseSplit(text), text).toBeNull();
+  });
+
+  it('keeps first names only: a surname is never in the reading', () => {
+    const r = parseSplit('split £60 with Jay Smith and Priya Patel-Jones');
+    expect(r).toEqual({ kind: 'new', names: ['Jay', 'Priya'], totalMinor: 6000 });
+    expect(JSON.stringify(r)).not.toMatch(/Smith|Patel|Jones/);
+  });
+});
+
+async function world(flag: string | undefined) {
+  if (flag !== undefined) vi.stubEnv('SPLIT_ENABLED', flag);
+  const store = createStore();
+  const clock = createClock('2026-11-09T09:00:00Z');
+  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), baseUrl: 'https://stash.example' };
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
+  const st = store.require(userId);
+  for (const q of st.questions) q.status = 'answered';
+  store.put(st);
+  clock.set(londonAt('2026-11-09', '12:00').toISOString());
+  return { say: (text: string) => handleInbound(deps, { userId, text, channel: 'simulator' }), s: () => store.require(userId) };
+}
+
+describe('look-alikes through the router: the same reply and the same state with the flag on as with it off', () => {
+  it('each look-alike, one fresh world per flag', async () => {
+    for (const text of LOOKALIKES) {
+      const off = await world(undefined);
+      const a = await off.say(text);
+      vi.stubEnv('SPLIT_ENABLED', '1');
+      const on = await world('1');
+      const b = await on.say(text);
+      vi.unstubAllEnvs();
+      expect(b.map((m) => m.text), text).toEqual(a.map((m) => m.text));
+      expect(on.s().splits, text).toBeUndefined();
+      expect(on.s().txns, text).toEqual(off.s().txns);
+    }
+  });
+});

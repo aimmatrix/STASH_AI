@@ -38,6 +38,8 @@ import * as basketCopy from '../copy/basket';
 import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
 import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
+import { createSplit, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
+import * as splitCopy from '../copy/split';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
@@ -289,7 +291,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
   // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
-  const correction = parseCorrection(raw, snap.today);
+  const correction = parseCorrection(raw, snap.today) ?? splitUndoRef(raw); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
 
@@ -331,6 +333,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
       return;
     }
   }
+
+  // 2-split. Splitting a bill (task 11.1): "split £60 dinner with Jay and Priya", "who owes me", "Jay paid me", "cancel the dinner split".
+  //     SPLIT_ENABLED=1 only: unset, splitTurn returns false before reading anything.
+  if (await splitTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change) })) return;
 
   // 2a. Atlas search (task 10.1): a find sentence, or a yes to "Want me to find some?". SEARCH_ENABLED=1 only: unset, findTurn returns
   //     false before reading anything.
@@ -668,6 +674,46 @@ async function basketSpendTurn(c: Ctx, raw: string, check: BasketSpendCheck): Pr
 }
 
 /**
+ * Task 11.1: the answer to a split's read-back. A save that owes a new spend logs it through logSpend (the same-payment question and the
+ * figures as for any typed spend), with the "Split saved" line inside that one reply; then the one message to forward. One undo takes
+ * back the split and the spend its yes logged together (the spend's own undo entry is folded into the split's).
+ */
+async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>, answer: SplitAnswer, snap: Snapshot): Promise<void> {
+  const { state } = c;
+  state.flow = undefined;
+  const draft = flow.draft;
+  const plan = splitAnswer(state, draft, answer, { today: snap.today });
+  if (plan.kind === 'say') return say(c, 'reply', plan.text);
+  const made = createSplit(state, draft, { now: c.now, today: snap.today, ...(plan.spendTxnId ? { spendTxnId: plan.spendTxnId } : {}) });
+  const { split } = made;
+  let lines: ReturnType<typeof splitSavedMessages> | undefined;
+  let logged: Txn | undefined;
+  if (plan.log) {
+    const undoBefore = state.undo?.length ?? 0;
+    await withCurrency(draft.currency, () => logSpend(c, { amount: draft.totalMinor, ...(draft.label ? { label: draft.label } : {}) }, '', {
+      exact: true,
+      tail: (asking) => { lines = splitSavedMessages(state, split, { deps: c.deps, now: c.now, asking }); return { text: lines.saved, asks: lines.asks }; },
+    }));
+    const rec = state.undo?.[state.undo.length - 1];
+    if (rec && (state.undo?.length ?? 0) >= undoBefore && rec.at === nowIso(c) && rec.change.kind === 'spend' && rec.change.txn.amount === -draft.totalMinor
+      && state.txns.some((t) => t.id === (rec.change as { txn: Txn }).txn.id)) {
+      logged = rec.change.txn;
+      state.undo!.pop();
+      split.spendTxnId = logged.id;
+    }
+  }
+  if (!lines) {
+    lines = splitSavedMessages(state, split, { deps: c.deps, now: c.now, asking: false });
+    await say(c, lines.asks ? 'question' : 'reply', lines.saved);
+  }
+  remember(c, {
+    kind: 'split_new', splitId: split.id, label: split.label, ...(logged ? { txn: { ...logged } } : {}), contacts: made.contacts,
+    ...(made.noSplitsBefore ? { noSplitsBefore: true as const } : {}), ...(made.noKnowledgeBefore ? { noKnowledgeBefore: true as const } : {}),
+  });
+  await say(c, 'reply', lines.forward);
+}
+
+/**
  * Task 10.3: the yes to "Add this £15.20 to today's spending?". Its payment may have come in since (then it is linked, nothing logged);
  * otherwise the receipt's total is logged by logSpend like a typed spend, and the basket is linked to that log.
  */
@@ -850,9 +896,21 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return false;
     }
 
+    case 'split': {
+      // Task 11.1: the read-back of a split ("… Shall I save it?" or "Is this the £60 … already in your spending?"). "cancel" / "never
+      // mind" save nothing whatever was asked; anything else drops the flow and the message is read fresh (FAIL-SAFE, a user's sentence).
+      // With SPLIT_ENABLED unset (a read-back saved while it was on) the flow is dropped as before task 11.1: nothing is saved.
+      if (!splitOn()) { state.flow = undefined; return false; }
+      if (/\b(?:cancel|never ?mind|forget it|don'?t split|do not split|stop)\b/.test(normaliseText(raw)) && !yes) { await splitConfirm(c, flow, 'cancel', snap); return true; }
+      if (yes || optionKey === '1') { await splitConfirm(c, flow, 'yes', snap); return true; }
+      if (no || optionKey === '2') { await splitConfirm(c, flow, 'no', snap); return true; }
+      state.flow = undefined;
+      return false;
+    }
+
     // Run 7 (task 9.1): declared, nothing starts these yet. FAIL-SAFE: one found is dropped and the message is read as a fresh one
     // (nothing saved, nothing logged); the task that owns each flow replaces its line here.
-    case 'split': case 'payee': case 'plan_build': case 'plan_suggest': case 'screenshot':
+    case 'payee': case 'plan_build': case 'plan_suggest': case 'screenshot':
       state.flow = undefined;
       return false;
   }
@@ -1076,7 +1134,14 @@ function datedSpendAllowed(c: Ctx, day: IsoDay, snap: Snapshot): boolean {
 async function logSpend(
   c: Ctx, intent: { amount: Pence; label?: string; category?: Category; day?: IsoDay }, raw = '',
   /** Task 10.3: the amount is shown exactly ('£15.20', not '£15') in the reply, as the receipt question showed it. */
-  o: { exact?: boolean } = {},
+  o: {
+    exact?: boolean;
+    /**
+     * Task 11.1: a line to put in this reply (the "Split saved" line), made once the reply's shape is known: `asking` is true when the
+     * reply holds the same-payment question (the line then goes before it, and must not ask). `asks`: the line is the reply's question.
+     */
+    tail?: (asking: boolean) => { text: string; asks: boolean };
+  } = {},
 ): Promise<void> {
   const { state, deps } = c;
   const shown$ = (text: string): string => (o.exact ? text.replace(`Got it, ${formatMoney(intent.amount)}`, `Got it, ${formatExact(intent.amount)}`) : text);
@@ -1110,13 +1175,15 @@ async function logSpend(
     // The figure (and any over-budget line) waits for the answer, which changes it: the yes or no reply says it.
     state.flow = { type: 'same_payment', cashId: txn.id, bankId: same.id, at: nowIso(c), day: after.today };
     const ask = samePaymentAsk({ amount: formatMoney(intent.amount), what: sentenceCase(same.counterparty ?? same.description) });
-    await say(c, 'question', shown$(`${copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) })} ${ask}`));
+    const tail = o.tail ? ` ${o.tail(true).text}` : '';
+    await say(c, 'question', shown$(`${copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) })}${tail} ${ask}`));
     return;
   }
   // A spend put on yesterday says so ("Got it, £20 on lunch yesterday."); the figure after it is today's, with yesterday's spend counted.
   const logged = copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) });
-  await say(c, 'reply', shown$(dated ? `${logged.replace(/\.$/, ' yesterday.')} ${copy.spendFigure({ day: after.day, tomorrow })}`
-    : copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow })));
+  const tail = o.tail?.(false);
+  await say(c, tail?.asks ? 'question' : 'reply', shown$(dated ? `${logged.replace(/\.$/, ' yesterday.')} ${copy.spendFigure({ day: after.day, tomorrow })}`
+    : copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow })) + (tail ? ` ${tail.text}` : ''));
   overSaid(state, after);
 }
 
@@ -1253,6 +1320,8 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
     case 'goal_add': return goalLine(ch.goalName, ch.amount);
     case 'goal_new': return { what: `your ${ch.goalName} goal`, say: `undo the ${ch.goalName} goal`, text: `${ch.goalName} goal`.toLowerCase() };
     case 'answer': return { what: `your answer "${ch.label}"`, say: 'undo my answer', text: `answer ${ch.label}`.toLowerCase() };
+    case 'split_new': case 'split_cancel': return splitCopy.splitChangeName(ch.kind, ch.label);
+    case 'split_paid': return splitCopy.splitChangeName(ch.kind, ch.label, ch.before.name);
   }
 }
 
@@ -1381,6 +1450,29 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       // "that's wrong": ask the question again, as the one question of this message. A plain undo only says it is open again.
       if (ask) return { kind: 'question', text: `${undone}\n\n${copy.question(reopened, 0, 0)}` };
       return { kind: 'reply', text: `${undone} The question is open again.` };
+    }
+    // Task 11.1: a split saved by a yes (and the spend that yes logged), "Jay paid", "cancel the dinner split": each put back exactly.
+    case 'split_new': {
+      if (!undoSplitNew(state, ch)) return { kind: 'reply', text: copy.alreadyGone() };
+      const txn = ch.txn && state.txns.find((t) => t.id === ch.txn!.id);
+      if (txn) {
+        state.txns = state.txns.filter((t) => t.id !== txn.id);
+        if (state.flow?.type === 'same_payment' && state.flow.cashId === txn.id) state.flow = undefined;
+      }
+      const shownLabel = txn ? itemLabel(c, ch.txn!) : undefined;
+      return reply(splitCopy.undoneSplitNew({
+        label: ch.label || undefined,
+        ...(txn ? { spend: { amount: -txn.amount, ...(shownLabel ? { label: shownLabel } : {}), currency: currentCurrency() }, figure: standing(c) } : {}),
+      }));
+    }
+    case 'split_paid': {
+      const person = undoSplitPaid(state, ch);
+      if (!person) return { kind: 'reply', text: copy.alreadyGone() };
+      return reply(splitCopy.undonePaid({ name: person.name, left: splitLeft(person), label: ch.label || undefined, currency: currentCurrency() }));
+    }
+    case 'split_cancel': {
+      if (!undoSplitCancel(state, ch)) return { kind: 'reply', text: copy.alreadyGone() };
+      return reply(splitCopy.undoneCancel(ch.label || undefined));
     }
   }
 }

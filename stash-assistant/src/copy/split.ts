@@ -1,0 +1,198 @@
+// Words for splitting a bill in the chat (task 11.1). Every figure comes from the engine (src/engine/split.ts) and is shown to the
+// penny (pageAmount: people type these amounts into a bank app, so "£33" for £33.33 would be wrong). One '?' at most per message;
+// kind, plain words (copy/format.ts checkMessage holds both). Names are first names only, as the person typed them.
+import type { CurrencyCode, Pence } from '../types';
+import { pageAmount } from '../split/page';
+import { SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, SPLITS_PER_DAY } from '../engine/split';
+
+const amt = (p: Pence, currency: CurrencyCode): string => pageAmount(p, currency);
+const cap = (s: string): string => (s ? s.charAt(0).toLocaleUpperCase('en-GB') + s.slice(1) : s);
+
+/** "Jay", "Jay and Priya", "Jay, Priya and Sam". */
+export function nameList(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** Things said without "the" ("for dinner", "for drinks"); anything else gets it ("for the gig", "for the taxi"). */
+const NO_ARTICLE = /^(?:dinner|lunch|breakfast|brunch|supper|tea|drinks|food|coffee|coffees|takeaway|groceries|shopping|petrol|fuel|rent|bills)$/;
+const forLabel = (label?: string): string => (!label ? '' : NO_ARTICLE.test(label.toLowerCase()) ? ` for ${label}` : ` for the ${label}`);
+
+/** Every person owes the same (always so for an even split: the odd penny is the person's own). */
+function sameShare(people: { owedMinor: Pence }[]): Pence | null {
+  return people.length > 0 && people.every((p) => p.owedMinor === people[0].owedMinor) ? people[0].owedMinor : null;
+}
+
+/** The shares on one line: "£20 each for you, Jay and Priya" or "£3.33 each for Jay and Priya, and £3.34 for you". */
+function sharesLine(d: { ownShareMinor: Pence; people: { name: string; owedMinor: Pence }[]; currency: CurrencyCode }): string {
+  const each = sameShare(d.people);
+  const names = d.people.map((p) => p.name);
+  if (each !== null && each === d.ownShareMinor) return `${amt(each, d.currency)} each for ${nameList(['you', ...names])}`;
+  if (each !== null && d.people.length > 1) return `${amt(each, d.currency)} each for ${nameList(names)}, and ${amt(d.ownShareMinor, d.currency)} for you`;
+  const theirs = d.people.map((p) => `${amt(p.owedMinor, d.currency)} for ${p.name}`);
+  return `${theirs.join(', ')}, and ${amt(d.ownShareMinor, d.currency)} for you`;
+}
+
+/** What the read-back's one question asks about a payment already in Stash. */
+export type AskAbout = { kind: 'bank'; name: string } | { kind: 'cash'; label?: string };
+
+/**
+ * The read-back with its one question. A split of a spend: "Split £60 for dinner: £20 each for you, Jay and Priya. Shall I save it?".
+ * Money owed: "Jay owes you £25 for the gig. Shall I save it?". With `ask`, the question is whether a payment already in Stash is
+ * this bill ("Is this the £60 Dishoom payment already in your spending?").
+ */
+export function readBack(d: {
+  label?: string; totalMinor: Pence; ownShareMinor: Pence; people: { name: string; owedMinor: Pence }[]; currency: CurrencyCode; owed?: boolean;
+}, ask?: AskAbout): string {
+  const question = !ask ? 'Shall I save it?'
+    : ask.kind === 'bank' ? `Is this the ${amt(d.totalMinor, d.currency)} ${ask.name} payment already in your spending?`
+      : `Is this the ${amt(d.totalMinor, d.currency)} you logged${ask.label ? ` for ${ask.label}` : ' earlier'}?`;
+  if (d.owed) {
+    const p = d.people[0];
+    const of = d.totalMinor > p.owedMinor ? ` of the ${amt(d.totalMinor, d.currency)}` : '';
+    return `${p.name} owes you ${amt(p.owedMinor, d.currency)}${of}${forLabel(d.label)}. ${question}`;
+  }
+  return `Split ${amt(d.totalMinor, d.currency)}${forLabel(d.label)}: ${sharesLine(d)}. ${question}`;
+}
+
+/** After the yes: "Split saved: Jay and Priya owe you £20 each. Forward the next message to them." */
+export function savedLine(d: { people: { name: string; owedMinor: Pence }[]; currency: CurrencyCode }): string {
+  const each = sameShare(d.people);
+  const names = nameList(d.people.map((p) => p.name));
+  const owes = d.people.length === 1
+    ? `${names} owes you ${amt(d.people[0].owedMinor, d.currency)}`
+    : each !== null ? `${names} owe you ${amt(each, d.currency)} each`
+      : `${d.people.map((p) => `${p.name} owes you ${amt(p.owedMinor, d.currency)}`).join(', ')}`;
+  return `Split saved: ${owes}. Forward the next message to ${d.people.length === 1 ? names : 'them'}.`;
+}
+
+/** The one message to forward: "Dinner, £20 each. Pay me here: <link>". No phone, no surname, no other split. */
+export function forwardText(d: { label?: string; people: { owedMinor: Pence }[]; currency: CurrencyCode; link: string }): string {
+  const each = sameShare(d.people);
+  const amounts = each === null ? 'your share is on the page' : `${amt(each, d.currency)}${d.people.length > 1 ? ' each' : ''}`;
+  return d.label ? `${cap(d.label)}, ${amounts}. Pay me here: ${d.link}` : `${cap(amounts)}. Pay me here: ${d.link}`;
+}
+
+/** PAYEE_HOOK default (task 11.2 replaces it with its one question): no confirmed payee details yet. */
+export const PAYEE_NOT_YET = "The page doesn't show how to pay you yet.";
+
+export function notSaved(): string {
+  return "OK, I haven't split it. Nothing's saved.";
+}
+
+/** "I owe Jay £20": out of scope (owner question). */
+export function iOwe(): string {
+  return "I only keep track of money people owe you, so I haven't saved that.";
+}
+
+export function whoWith(): string {
+  return 'Who is it with? Say it like "split £60 dinner with Jay and Priya".';
+}
+
+export function whichSpend(): string {
+  return 'Which one? Say it with the amount, like "split £60 dinner with Jay".';
+}
+
+export function howMuch(label?: string): string {
+  return `How much was ${label ? `the ${label}` : 'it'}? Say it like "split £60 ${label ?? 'dinner'} with Jay".`;
+}
+
+export function alreadySplit(): string {
+  return "That one's already split. Say \"who owes me\" to see it.";
+}
+
+export function tooManyToday(): string {
+  return `That's ${SPLITS_PER_DAY} splits today, the most I save in a day. Try again tomorrow.`;
+}
+
+export function tooManyPeople(): string {
+  return `I can split a bill between up to ${SPLIT_MAX_PEOPLE} people, you included.`;
+}
+
+export function tooBig(currency: CurrencyCode): string {
+  return `I can only split bills up to ${amt(SPLIT_MAX_MINOR[currency], currency)}.`;
+}
+
+export function shareZero(): string {
+  return "That's too small to split between that many people.";
+}
+
+export function shareOverTotal(i: { name: string; totalMinor: Pence; currency: CurrencyCode }): string {
+  return `${i.name}'s share can't be more than the ${amt(i.totalMinor, i.currency)} it was.`;
+}
+
+export function sameName(): string {
+  return "I can't save two people with the same name on one split. Use a different name for one of them.";
+}
+
+// ---- who owes me ----------------------------------------------------------------------------------------------------------------
+
+export interface OwedRow { name: string; leftMinor: Pence; label?: string; claimed: boolean }
+/** At most this many people are listed; the rest are counted. */
+export const OWED_ROWS_SHOWN = 6;
+
+export function whoOwes(rows: OwedRow[], currency: CurrencyCode): string {
+  if (rows.length === 0) return 'Nobody owes you anything right now.';
+  const shown = rows.slice(0, OWED_ROWS_SHOWN).map((r) => `${r.name} ${amt(r.leftMinor, currency)}${forLabel(r.label)}${r.claimed ? ' (says paid)' : ''}`);
+  const more = rows.length > OWED_ROWS_SHOWN ? `, and ${rows.length - OWED_ROWS_SHOWN} more` : '';
+  return `Owed to you: ${shown.join(', ')}${more}.`;
+}
+
+// ---- paid --------------------------------------------------------------------------------------------------------------------
+
+export function paidAll(i: { name: string; amount: Pence; label?: string; everyone: boolean; currency: CurrencyCode }): string {
+  return `Got it, ${i.name} has paid the ${amt(i.amount, i.currency)}${forLabel(i.label)}.${i.everyone ? ` That's everyone${forLabel(i.label)}.` : ''}`;
+}
+
+export function paidPart(i: { name: string; amount: Pence; left: Pence; label?: string; currency: CurrencyCode }): string {
+  return `Got it, ${i.name} paid ${amt(i.amount, i.currency)}. ${amt(i.left, i.currency)} left${forLabel(i.label)}.`;
+}
+
+export function paidTooMuch(i: { name: string; left: Pence; label?: string; currency: CurrencyCode }): string {
+  return `${i.name} only owes ${amt(i.left, i.currency)}${forLabel(i.label)}, so I haven't changed it.`;
+}
+
+export function paidWhich(i: { name: string; labels: string[] }): string {
+  const what = i.labels.length ? `: ${nameList(i.labels)}` : '';
+  return `${i.name} is on ${i.labels.length > 0 ? i.labels.length : 'more than one'} splits${what}. Say which, like "${i.name} paid me for ${i.labels[0] ?? 'dinner'}".`;
+}
+
+// ---- cancel ------------------------------------------------------------------------------------------------------------------
+
+const splitName = (label?: string): string => (label ? `the ${label} split` : 'the split');
+
+export function cancelled(label?: string): string {
+  return `Cancelled ${splitName(label)}. Its page won't work any more.`;
+}
+
+export function cancelNone(): string {
+  return "There's no open split to cancel.";
+}
+
+export function cancelWhich(labels: string[]): string {
+  return `You have ${labels.length} splits open: ${nameList(labels.map((l) => l || 'one with no name'))}. Say which, like "cancel the ${labels.find(Boolean) ?? 'dinner'} split".`;
+}
+
+// ---- undo -----------------------------------------------------------------------------------------------------------------------
+
+export function undoneSplitNew(i: { label?: string; spend?: { amount: Pence; label?: string; currency: CurrencyCode }; figure?: string }): string {
+  const spend = i.spend ? ` and the ${amt(i.spend.amount, i.spend.currency)}${i.spend.label ? ` on ${i.spend.label}` : ''}` : '';
+  return `Removed ${splitName(i.label)}${spend}.${i.figure ? ` ${i.figure}` : ''}`;
+}
+
+export function undonePaid(i: { name: string; left: Pence; label?: string; currency: CurrencyCode }): string {
+  return `${i.name} owes ${amt(i.left, i.currency)}${forLabel(i.label)} again.`;
+}
+
+export function undoneCancel(label?: string): string {
+  return `${cap(splitName(label))} is open again.`;
+}
+
+/** How a split change is named in "Do you mean...?" and matched by "undo the dinner split". */
+export function splitChangeName(kind: 'split_new' | 'split_paid' | 'split_cancel', label: string, name?: string): { what: string; say: string; text: string } {
+  const s = splitName(label || undefined);
+  if (kind === 'split_new') return { what: s, say: `undo ${s}`, text: `${label} split` };
+  const who = (name ?? '').toLowerCase();
+  if (kind === 'split_paid') return { what: `${name}'s payment${forLabel(label || undefined)}`, say: `undo ${name}'s payment`, text: `${who} ${who}'s payment paid ${label}` };
+  return { what: `cancelling ${s}`, say: `undo cancelling ${s}`, text: `${label} split cancel cancelling` };
+}

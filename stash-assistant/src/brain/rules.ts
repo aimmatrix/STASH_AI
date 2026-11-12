@@ -1463,3 +1463,229 @@ export function findPhrase(raw: string): string | null {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Splitting a bill (task 11.1, SPLIT_ENABLED=1 only: brain/splitTurn.ts is the only caller, and only with the flag on)
+// ---------------------------------------------------------------------------
+//
+//   "split £60 dinner with Jay and Priya"   -> new: £60, dinner, [Jay, Priya] (three ways: the person always has a share)
+//   "split 45 between me and Sam"           -> new: £45, [Sam]
+//   "split that with Jay"                   -> new: the spend just logged or the receipt just read, [Jay]
+//   "Jay owes me 25 for the gig"            -> owed: Jay, £25, gig
+//   "who owes me"                           -> list
+//   "Jay paid me" / "Jay paid 10"           -> paid: Jay (all of it) / Jay, £10 (a part)
+//   "cancel the dinner split"               -> cancel: dinner
+//   "I owe Jay £20"                         -> i_owe (out of scope: one line, nothing saved)
+//   "split £90 three ways", "split the bill" -> who (no names: Stash asks who with, nothing saved)
+//
+// Each pattern matches the WHOLE sentence (after a short polite lead such as "can you" or "please"), so anything extra means it is
+// not a split sentence and the router reads it exactly as it did before task 11.1. Names are FIRST NAMES only: "Jay Smith" is
+// "Jay" (a surname is never kept). A name must look like a name: a word of letters that is not a pronoun, a group, a family or
+// relationship word, or a money word ("split my time between work and uni", "split it between savings and spending" are not splits).
+// FAIL-SAFE (a user's sentence): null whenever it is not plainly one of the sentences above; null costs the person one rewording,
+// a wrong reading would save a split nobody asked for. Look-alikes that stay null: "split shift", "we split up", "banana split £4",
+// "my split ends", "spilt my coffee", "split the difference", "split pea soup £3", "a split second", "flight to Split £120".
+
+export type SplitSentence =
+  | { kind: 'new'; totalMinor?: Pence; names: string[]; label?: string; ref?: 'that' }
+  | { kind: 'who'; totalMinor?: Pence; label?: string; ref?: 'that' }
+  | { kind: 'owed'; name: string; amountMinor: Pence; label?: string }
+  | { kind: 'i_owe' }
+  | { kind: 'list' }
+  | { kind: 'paid'; name: string; amountMinor?: Pence; label?: string }
+  | { kind: 'cancel'; label?: string; name?: string };
+
+const SPLIT_LEAD = /^(?:(?:hey|hi|hiya|ok|okay|so|right|please|pls|stash|can you|could you|can we|could we|let'?s|lets|i want to|i'?d like to|id like to|i need to|we need to|help me|i wanna|wanna|need to|just)\s+)+/;
+const SPLIT_TAIL = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
+/** A day other than today: a split is of a bill being split now; any other day is read as before (FAIL-SAFE). */
+const SPLIT_OTHER_DAY = /\b(?:yesterday|yday|last night|the night before|tomorrow|tmrw|tonight|next (?:week|month|time)|last (?:week|month|time)|on (?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\w*)\b/;
+/** "Jay", "Priya", "O'Neill", "Anne-Marie". */
+const NAME_WORD = /^\p{L}[\p{L}'-]{0,29}$/u;
+/** Words that are never a first name on a split (FAIL-SAFE: a sentence with one is not a split). No relationship or family word is ever kept as a contact. */
+const NOT_A_NAME = new Set([
+  'me', 'myself', 'i', 'you', 'your', 'yours', 'my', 'our', 'ours', 'the', 'a', 'an', 'his', 'her', 'hers', 'their', 'theirs', 'him', 'them',
+  'they', 'he', 'she', 'us', 'we', 'it', 'its', 'that', 'this', 'these', 'those', 'who', 'what', 'which', 'some', 'any', 'one', 'someone',
+  'somebody', 'anyone', 'everyone', 'everybody', 'nobody', 'none', 'all', 'both', 'each', 'other', 'others', 'another', 'people', 'person',
+  'friends', 'friend', 'mates', 'mate', 'guys', 'lads', 'girls', 'boys', 'team', 'group', 'squad', 'crew', 'family', 'flatmates', 'flatmate',
+  'housemates', 'housemate', 'roommates', 'roommate', 'colleagues', 'colleague', 'coworkers', 'coworker', 'boss', 'neighbour', 'neighbours',
+  'mum', 'mom', 'mam', 'mummy', 'dad', 'daddy', 'parents', 'nan', 'nana', 'gran', 'granny', 'grandma', 'grandad', 'grandpa', 'aunt', 'auntie',
+  'aunty', 'uncle', 'cousin', 'cousins', 'brother', 'sister', 'bro', 'sis', 'son', 'daughter', 'kids', 'children', 'baby', 'boyfriend',
+  'girlfriend', 'partner', 'husband', 'wife', 'hubby', 'wifey', 'bf', 'gf', 'ex', 'fiance', 'fiancee', 'date',
+  'savings', 'saving', 'isa', 'pot', 'pots', 'account', 'accounts', 'bank', 'bills', 'bill', 'rent', 'spending', 'food', 'groceries', 'budget',
+  'work', 'uni', 'school', 'college', 'home', 'job', 'jobs', 'time', 'everything', 'nothing', 'cash', 'card', 'money', 'half', 'halves',
+  'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'and', 'or', 'with', 'for', 'on', 'at', 'in', 'to', 'from', 'of',
+  'today', 'tonight', 'now', 'later', 'again', 'too', 'also', 'still', 'please', 'thanks', 'evenly', 'equally', 'fairly',
+]);
+/** "split it between us", "split with everyone": a split, but who with is not said. */
+const GROUP_NAMES = /^(?:us|us all|all of us|the (?:two|three|four|five|six) of us|everyone|everybody|the group|the lads|the girls|the team|my mates|my friends|friends|mates|them|the others)$/;
+/** A bill the person points back at: "split that", "split the bill" (the spend just logged or the receipt just read). */
+const SPLIT_REF = /^(?:that|this|it|that one|this one|the bill|that bill|this bill|the cost|the total|the receipt|that receipt|the shopping|the lot|the tab)$/;
+/** What a split is never of, when no amount is said ("split shift", "split ends", "split the difference", "split my time"). */
+const NOT_A_SPLIT_LABEL = /\b(?:shifts?|ends?|screens?|seconds?|decisions?|peas?|lips?|personality|personalities|hairs?|difference|time|times|week|weekend|days?|votes?|atoms?|woods?|logs?|rocks?|seams?|trousers|jeans|pants|heads?|nails?|lanes?|squats?|workouts?|routines?|legs?|sides?|group|team|class|room|up)\b/;
+const WAY_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+
+/** The text with each amount replaced by '§' (lower case and as typed, the same length), and the amounts in order. Null when an amount cannot be read whole. */
+function splitAmounts(o: string): { o: string; t: string; amounts: Pence[] } | null {
+  const t = o.toLowerCase();
+  if (t.length !== o.length || hasUnclearMoney(t)) return null;
+  const spans: { index: number; end: number; pence: Pence }[] = moneyMentions(t).map((m) => ({ index: m.index, end: m.end, pence: m.pence }));
+  const bare = /(?<![\d.,£₦\p{L}])\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?(?![\d.,]*\d)|(?<![\d.,£₦\p{L}])\d+(?:\.\d{1,2})?(?![\d.,]*\d)/gu;
+  for (const m of t.matchAll(bare)) {
+    const index = m.index ?? 0;
+    const end = index + m[0].length;
+    if (spans.some((s) => index < s.end && end > s.index)) continue;
+    const pence = parseBareAmount(m[0]);
+    if (pence === null) return null;
+    spans.push({ index, end, pence });
+  }
+  spans.sort((a, b) => a.index - b.index);
+  let lo = '';
+  let oo = '';
+  let at = 0;
+  for (const s of spans) {
+    lo += `${t.slice(at, s.index)}§`;
+    oo += `${o.slice(at, s.index)}§`;
+    at = s.end;
+  }
+  return { o: oo + o.slice(at), t: lo + t.slice(at), amounts: spans.map((s) => s.pence) };
+}
+
+/** "Jay", "jay" -> "Jay"; "O'Neill" stays. */
+function asFirstName(word: string): string {
+  return word === word.toLowerCase() ? word.charAt(0).toLocaleUpperCase('en-GB') + word.slice(1) : word;
+}
+
+/** One person as typed ("Jay", "Jay Smith") -> their first name, or null when it is not a person's name. */
+function firstNameOf(chunk: string): string | null {
+  const words = chunk.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 3) return null;
+  if (words.some((w) => !NAME_WORD.test(w) || NOT_A_NAME.has(w.toLowerCase()))) return null;
+  return asFirstName(words[0]);
+}
+
+/** "Jay and Priya", "Jay, Priya & Sam", "me and Sam" -> first names (the person's own "me" left out). Null when any part is not a name. */
+function namesOf(text: string): string[] | 'group' | null {
+  const flat = text.trim();
+  if (GROUP_NAMES.test(flat.toLowerCase())) return 'group';
+  const chunks = flat.split(/\s*,\s*(?:and\s+)?|\s+(?:and|plus)\s+|\s*[&+]\s*/i).map((c) => c.trim()).filter(Boolean);
+  const names: string[] = [];
+  for (const c of chunks) {
+    if (/^(?:me|myself|i|me too)$/i.test(c)) continue;
+    const name = firstNameOf(c);
+    if (!name) return null;
+    names.push(name);
+  }
+  return names.length ? names : null;
+}
+
+/** A short label of letters ("dinner", "the gig tickets" -> "gig tickets"), or undefined; null when it is not a label. */
+function labelOf(words: string): string | undefined | null {
+  const w = words.replace(/^(?:the|our|my|a|an|that|this|for|on)\s+/, '').replace(/\s+/g, ' ').trim();
+  if (!w) return undefined;
+  if (!/^\p{L}[\p{L}' -]{0,29}$/u.test(w) || w.split(' ').length > 4) return null;
+  return w;
+}
+
+/** What is split ("£60 dinner", "the £60 dinner", "that", "the taxi"): its amount, label and whether it points back. Null when it is none of these. */
+function splitWhat(what: string, amounts: Pence[]): { totalMinor?: Pence; label?: string; ref?: 'that' } | null {
+  const count = (what.match(/§/g) ?? []).length;
+  if (count > 1) return null;
+  const rest = what.replace(/§/, ' ').replace(/\b(?:for|on)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const ref = SPLIT_REF.test(rest) || /^(?:that|this|the)$/.test(rest) ? 'that' as const : undefined;
+  const label = ref ? undefined : labelOf(rest);
+  if (label === null) return null;
+  if (count === 0 && !ref && !label) return null;
+  if (label && NOT_A_SPLIT_LABEL.test(label)) return null;
+  return {
+    ...(count === 1 ? { totalMinor: amounts[0] } : {}),
+    ...(label ? { label } : {}),
+    ...(ref && count === 0 ? { ref } : {}),
+  };
+}
+
+/** Reads a split sentence (see the table above), or null. Pure: the router decides what an amount belongs to. */
+export function parseSplit(raw: string): SplitSentence | null {
+  const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
+  if (!typed || typed.length > 160) return null;
+  const lead = typed.toLowerCase().match(SPLIT_LEAD)?.[0].length ?? 0;
+  let core = typed.slice(lead);
+  for (let i = 0; i < 2; i++) core = core.replace(new RegExp(SPLIT_TAIL.source, 'i'), '');
+  const read = splitAmounts(core);
+  if (!read) return null;
+  const { o, t, amounts } = read;
+  if (SPLIT_OTHER_DAY.test(t) || /\beach\b|\bper (?:person|head)\b|\b(?:half|halves|percent|%)/.test(t)) return null;
+  const at = (m: RegExpMatchArray, name: string): string => {
+    const g = m.indices?.groups?.[name];
+    return g ? o.slice(g[0], g[1]) : '';
+  };
+
+  // "who owes me", "who hasn't paid me back"
+  if (/^(?:who owes me(?: money| anything)?|who still owes me(?: money| anything)?|who(?:'s| has|s)? (?:not |n't )?paid(?: me)?(?: back)?(?: yet)?|who hasn'?t paid(?: me)?(?: back)?(?: yet)?|what am i owed|what'?s owed to me|what do people owe me|(?:show |see |list )?(?:me )?my splits|my open splits|open splits|splits)$/.test(t)) {
+    return { kind: 'list' };
+  }
+  // "I owe Jay £20", "I still owe £20 to Jay": money the person owes (out of scope, owner question).
+  if (/^i (?:still )?owe\b/.test(t) && amounts.length === 1) return { kind: 'i_owe' };
+
+  // "cancel the dinner split", "delete the split with Jay", "cancel the split for dinner"
+  const cancel = t.match(/^(?:cancel|delete|remove|scrap|drop|close|forget(?: about)?)\s+(?:the |my |that |this |our )?(?:(?<label>\p{L}[\p{L}' ]{0,29}?) )?split(?: (?:with (?<name>\p{L}[\p{L}'-]{0,29})|for (?:the |my |our )?(?<label2>\p{L}[\p{L}' ]{0,29})))?$/du);
+  if (cancel) {
+    const label = cancel.groups?.label ?? cancel.groups?.label2;
+    const name = cancel.groups?.name ? firstNameOf(at(cancel, 'name')) : undefined;
+    if (cancel.groups?.name && !name) return null;
+    if (label && (NOT_A_SPLIT_LABEL.test(label) || labelOf(label) === null)) return null;
+    return { kind: 'cancel', ...(label ? { label: labelOf(label) ?? undefined } : {}), ...(name ? { name } : {}) };
+  }
+
+  // "Jay owes me 25 for the gig"
+  const owed = t.match(/^(?<name>\p{L}[\p{L}'-]{0,29}(?: \p{L}[\p{L}'-]{0,29})?) (?:still )?owes me (?:another )?§(?: (?:for|from) (?<label>.+))?$/du);
+  if (owed && amounts.length === 1) {
+    const name = firstNameOf(at(owed, 'name'));
+    const label = owed.groups?.label !== undefined ? labelOf(owed.groups.label) : undefined;
+    if (!name || label === null || (label && NOT_A_SPLIT_LABEL.test(label))) return null;
+    return { kind: 'owed', name, amountMinor: amounts[0], ...(label ? { label } : {}) };
+  }
+
+  // "Jay paid me", "Jay's paid", "Jay paid 10", "Jay paid me back £10 for dinner", "Jay sent me £20"
+  const paid = t.match(/^(?<name>\p{L}[\p{L}-]{0,29})(?<has>'s| has| just| finally| already| now)* (?:paid|payed|sent|transferred|gave)(?<me> me back| me| back| up)?(?: (?<amt>§))?(?: back)?(?: (?:for|towards) (?<label>.+))?$/du);
+  if (paid && amounts.length <= 1) {
+    const name = firstNameOf(at(paid, 'name'));
+    const label = paid.groups?.label !== undefined ? labelOf(paid.groups.label) : undefined;
+    // "Jay paid for dinner" (Jay covered it) and "Jay gave" are not repayments: a repayment says "me", "back", an amount or "has paid".
+    const repays = !!paid.groups?.me || !!paid.groups?.amt || (!!paid.groups?.has && !paid.groups?.label);
+    if (!name || label === null || !repays || (amounts.length === 1 && !paid.groups?.amt)) return null;
+    return { kind: 'paid', name, ...(paid.groups?.amt ? { amountMinor: amounts[0] } : {}), ...(label ? { label } : {}) };
+  }
+
+  // New splits. "split £90 three ways" / "split it 3 ways": who with is not said.
+  const ways = t.match(/^split(?:ting)? (?<what>.+?) (?<n>§|two|three|four|five|six|seven|eight|nine|ten) ways$/du);
+  if (ways) {
+    const n = ways.groups?.n;
+    // ("3 ways" read the 3 as an amount: it is a count, and the amount is the other one)
+    const own = n === '§' ? amounts.slice(0, -1) : amounts;
+    const count = n === '§' ? Math.round(amounts[amounts.length - 1] / 100) : WAY_WORDS[n ?? ''];
+    if (!count || count < 2 || count > 10 || (n === '§' && amounts[amounts.length - 1] % 100 !== 0)) return null;
+    const what = splitWhat(ways.groups?.what ?? '', own);
+    return what ? { kind: 'who', ...what } : null;
+  }
+  // "split that", "split the bill": who with is not said.
+  if (/^split(?:ting)? (?:that|this|it|the bill|that bill|the cost|the total|the receipt)$/.test(t)) return { kind: 'who', ref: 'that' };
+
+  // "split £60 dinner with Jay and Priya", "split 45 between me and Sam", "split £60 with Jay for dinner", "split that with Jay"
+  const verbFirst = t.match(/^split(?:ting)? (?<what>.+?) (?:with|between|among|amongst) (?<names>.+?)(?: (?:for|on) (?<label2>[^§]+))?$/du);
+  // "dinner £60, split with Jay", "£60 taxi split between me and Sam" (an amount must be in the first part)
+  const verbAfter = verbFirst ? null : t.match(/^(?<what>[^]*§[^]*?),? split(?: it| that)? (?:with|between) (?<names>.+)$/du);
+  const m = verbFirst ?? verbAfter;
+  if (!m) return null;
+  if (/^up\b/.test(m.groups?.what ?? '')) return null; // "split up with ..."
+  const what = splitWhat(m.groups?.what ?? '', amounts);
+  if (!what) return null;
+  if (m.groups?.label2 !== undefined) {
+    const label2 = labelOf(m.groups.label2);
+    if (!label2 || what.label || NOT_A_SPLIT_LABEL.test(label2)) return null;
+    what.label = label2;
+  }
+  const names = namesOf(at(m, 'names'));
+  if (names === 'group') return { kind: 'who', ...what };
+  if (!names) return null;
+  return { kind: 'new', names, ...what };
+}
