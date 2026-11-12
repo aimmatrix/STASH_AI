@@ -499,6 +499,8 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
   if (topic.kind === 'advice') return say(c, 'reply', copy.cantAdvise());
 
   if (topic.kind === 'afford') {
+    // Run 7 tester (cosmetic): a message holding bank details names no item (rules.ts detailsNotItem reads the card and account words).
+    if (topic.label && hasBankDetails(raw)) topic = { kind: 'afford', amount: topic.amount };
     const remaining = snap.day.remainingWeek;
     const left = remaining - topic.amount;
     const days = snap.day.daysLeftIncludingToday;

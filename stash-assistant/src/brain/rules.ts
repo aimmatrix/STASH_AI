@@ -290,6 +290,24 @@ const AFFORD_RE = /\b(afford|can i (?:buy|get|spend|have|treat)|could i (?:buy|g
 const TIME_WORD = /^(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\b/;
 const LABEL_END = '(?=\\s+(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\\b|$)';
 
+/** Words that only describe a card or a bank account ("my card ends", "sort code"): never an item to afford or find. */
+const DETAIL_ITEM_WORDS = new Set([
+  'my', 'the', 'a', 'an', 'card', 'cards', 'debit', 'credit', 'end', 'ends', 'ending', 'in', 'with', 'account', 'acc', 'acct', 'number',
+  'no', 'sort', 'code', 'sortcode', 'nuban', 'iban', 'bank', 'details', 'detail', 'is', 'and', 'pin', 'long',
+]);
+/** A card or bank detail named in the message: "card ends 4821", "card ending in 4821", "sort code", "account number", "NUBAN". */
+const DETAIL_PHRASE = /(?:card (?:ends?|ending|number|no)|sort ?code|account (?:number|no)|acc(?:ount)? no|nuban|iban|bank details)/;
+
+/**
+ * Run 7 tester (cosmetic): an afford "item" that is only card or account words ("my card ends"), or any item in a message naming a
+ * card or bank detail ("…, my card ends 4821 and sort code 12 34 56"), is no item: the reply is about the amount alone and no find is
+ * offered for it. SAFE DIRECTION: a plainer reply ("Can I afford £30") never names the person's card or account as a thing to buy.
+ */
+function detailsNotItem(t: string, label: string): boolean {
+  if (DETAIL_PHRASE.test(t)) return true;
+  return label.split(/\s+/).every((w) => DETAIL_ITEM_WORDS.has(w));
+}
+
 export type Topic =
   | { kind: 'advice' }
   | { kind: 'afford'; amount: Pence; label?: string }
@@ -313,6 +331,7 @@ export function detectTopic(raw: string): Topic | null {
       const b = t.match(/afford\s+(?:a |an |the |some |to buy |to get )?([a-z][a-z' -]{1,30}?)\s+(?:for|at|costing|that costs|which costs)\b/);
       if (b && !LABEL_STOP.has(b[1].trim())) label = b[1].trim();
     }
+    if (label && detailsNotItem(t, label)) label = undefined;
     return { kind: 'afford', amount, ...(label ? { label } : {}) };
   }
   if (isOpenQuestion(raw)) return { kind: 'open' };

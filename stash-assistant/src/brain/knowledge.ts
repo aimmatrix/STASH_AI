@@ -372,6 +372,10 @@ const USUAL_RE = [
 ];
 /** "stop asking about Tesco", "don't ask me about my shopping", "no more questions about Clubcard". */
 const NO_ASK_RE = /^(?:(?:please|pls|plz|ok|okay|can you|could you) )*(?:stop|quit|don't|dont|do not|never) (?:asking|ask) (?:me )?(?:about|re) (?:my |the )?(.+?)(?: (?:anymore|any more|again|please|pls|plz|thanks|thank you|ta|mate))*$|^no more questions (?:about|on) (?:my |the )?(.+?)(?: (?:please|pls|thanks))*$/;
+/** The start of a "stop asking about …" sentence (NO_ASK_RE's lead), for clausesOf. */
+const NO_ASK_LEAD = /^(?:(?:please|pls|plz|ok|okay|can you|could you) )*(?:(?:stop|quit|don't|dont|do not|never) (?:asking|ask) (?:me )?(?:about|re)|no more questions (?:about|on)) /;
+/** What may follow "and" inside a "stop asking about" list: another target (a shop, a scheme, the shopping or loyalty topic). */
+const NO_ASK_TARGET_AHEAD = `(?:(?:my|the) )?(?:${SHOP_RE}|spencer|${SCHEME_RE}|shop|shopping|food|weekly|groceries|grocery|baskets?|what i|receipts?|loyalty|cards?|points|rewards?)`;
 const BASKET_TOPIC = /^(?:shopping|shop|food shop|weekly shop|groceries|grocery|food shopping|baskets?|what i buy|what i bought|what i get|receipts?)$/;
 const LOYALTY_TOPIC = /^(?:loyalty cards?|loyalty|cards?|points cards?|reward cards?|rewards cards?)$/;
 /** "it's just me", "I live alone", "it's just the two of us", "we're a family of four". */
@@ -411,12 +415,68 @@ function clausesOf(raw: string): { text: string; question: boolean; whole: boole
   const out: { text: string; question: boolean; whole: boolean }[] = [];
   for (const sentence of typed.match(/[^.?!;\n]+[.?!;\n]*/g) ?? []) {
     const question = /\?/.test(sentence);
-    const parts = sentence.split(',').flatMap((piece) => normaliseText(piece)
-      .split(new RegExp(`\\s+(?:but|though|although|then|and then)\\s+|\\s+and\\s+(?!(?:${SHOP_RE}|spencer)\\b)`)))
+    // Run 7 tester N1: a "stop asking about Tesco, Aldi and my Clubcard" sentence keeps its list in one clause (commas and "and"
+    // join its targets); it is still split at "but", "though", "then".
+    const stopList = NO_ASK_LEAD.test(normaliseText(sentence));
+    const pieces = sentence.split(',');
+    if (stopList) {
+      // A comma piece that is only more targets ("…about Tesco, Aldi and Lidl") joins the list; any other ("…, I've got a Clubcard")
+      // stays its own clause, as before.
+      for (let i = pieces.length - 1; i > 0; i -= 1) {
+        if (onlyTargets(normaliseText(pieces[i]))) { pieces[i - 1] = `${pieces[i - 1]} and ${pieces[i]}`; pieces.splice(i, 1); }
+      }
+    }
+    const parts = pieces.flatMap((piece, i) => normaliseText(piece)
+      .split(new RegExp(`\\s+(?:but|though|although|then|and then)\\s+|\\s+and\\s+(?!(?:${stopList && i === 0 ? NO_ASK_TARGET_AHEAD : `${SHOP_RE}|spencer`})\\b)`)))
       .map((p) => p.trim()).filter((p) => p && !FILLER.test(p));
     for (const text of parts) out.push({ text, question, whole: parts.length === 1 });
   }
   return out;
+}
+
+/** One "stop asking about …" target: a shop, a loyalty scheme, the shopping topic or the loyalty topic. Null: not one Stash knows. */
+function noAskTarget(target: string): Extract<KnowledgeFind, { kind: 'no_ask' }> | null {
+  const t = target.trim().replace(/^(?:my|the)\s+/, '');
+  const shop = shopKeyFromWords(t);
+  if (shop) return { kind: 'no_ask', key: shop, label: shopLabel(shop) };
+  const scheme = schemeFromWords(t);
+  if (scheme) return { kind: 'no_ask', key: scheme, label: LOYALTY_NAME[scheme] };
+  if (BASKET_TOPIC.test(t)) return { kind: 'no_ask', key: 'basket', label: 'your shopping' };
+  if (LOYALTY_TOPIC.test(t)) return { kind: 'no_ask', key: 'loyalty', label: 'loyalty cards' };
+  return null;
+}
+
+/**
+ * Run 7 tester N1: a LIST of "stop asking about" targets ("Tesco and Aldi", "Tesco, Aldi and Lidl" (normaliseText drops the commas),
+ * "Tesco or Aldi", "Tesco and my Clubcard"). Every shop name in it is read whole ("marks and spencer"), then what is left is split
+ * at "and", "or", "nor", "&" and read as a scheme or a topic. Each known target is one find; words Stash does not know are ignored.
+ * SAFE DIRECTION: a no_ask can only make Stash ask less, and only a named shop, scheme or topic is ever saved (never a guess).
+ */
+function noAskList(target: string): KnowledgeFind[] {
+  return readTargets(target).finds;
+}
+
+/** A comma piece of a "stop asking about" sentence that holds only more targets (and "and", "or"): it belongs to the list. */
+function onlyTargets(text: string): boolean {
+  const r = readTargets(text);
+  return r.finds.length > 0 && r.unknown === 0;
+}
+
+const SHOP_WORD = new RegExp(`(?<![\\p{L}\\p{N}])${SHOP_RE}(?![\\p{L}\\p{N}])`, 'gu');
+
+function readTargets(target: string): { finds: KnowledgeFind[]; unknown: number } {
+  const out = new Map<string, KnowledgeFind>();
+  let unknown = 0;
+  for (const w of target.match(SHOP_WORD) ?? []) {
+    const f = noAskTarget(w);
+    if (f) out.set(f.key, f);
+  }
+  for (const piece of target.replace(SHOP_WORD, ' ').split(/\s*(?:,|&|\band\b|\bor\b|\bnor\b)\s*/)) {
+    if (!piece.trim()) continue;
+    const f = noAskTarget(piece);
+    if (f) out.set(f.key, f); else unknown += 1;
+  }
+  return { finds: [...out.values()], unknown };
 }
 
 /** Every find in one clause (a shop list gives one find per shop), or [] when the clause is not exactly one statement. */
@@ -437,13 +497,9 @@ function findAllIn(clause: string, whole: boolean, money: boolean): KnowledgeFin
   m = clause.match(NO_ASK_RE);
   if (m) {
     const target = (m[1] ?? m[2] ?? '').trim();
-    const shop = shopKeyFromWords(target);
-    if (shop) return [{ kind: 'no_ask', key: shop, label: shopLabel(shop) }];
-    const scheme = schemeFromWords(target);
-    if (scheme) return [{ kind: 'no_ask', key: scheme, label: LOYALTY_NAME[scheme] }];
-    if (BASKET_TOPIC.test(target)) return [{ kind: 'no_ask', key: 'basket', label: 'your shopping' }];
-    if (LOYALTY_TOPIC.test(target)) return [{ kind: 'no_ask', key: 'loyalty', label: 'loyalty cards' }];
-    return []; // FAIL-SAFE: a target Stash does not know saves nothing
+    const one = noAskTarget(target);
+    if (one) return [one];
+    return noAskList(target); // FAIL-SAFE: a target Stash does not know saves nothing
   }
   // FAIL-SAFE: who lives with them only from a sentence that says nothing else ("it's just me, my partner and the kids" is not "just me").
   if (!whole) return [];

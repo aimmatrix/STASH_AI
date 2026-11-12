@@ -17,6 +17,8 @@ import { findsSettled } from '../src/brain/findTurn';
 import { basketsSettled } from '../src/brain/basketTurn';
 import { maskAccountLike } from '../src/engine/categoryLibrary';
 import { hasBankDetails, scrubForModel } from '../src/brain/prompt';
+import { readKnowledge } from '../src/brain/knowledge';
+import { detectTopic } from '../src/brain/rules';
 import { signUp } from './support/signUp';
 import type { Deps, OutboundMessage, Txn } from '../src/types';
 
@@ -176,5 +178,56 @@ describe('D5: "stop asking about Tesco" while the Tesco question is open', () =>
     const text = out.map((m) => m.text).join(' ');
     expect(text).toMatch(/Tesco/);
     expect(text).not.toMatch(/Text "help"/);
+  });
+});
+
+describe('N1: "stop asking about Tesco and Aldi" (a list) while the Tesco question is open', () => {
+  const basketWorld = async () => {
+    const w = await makeWorld();
+    w.at('2026-11-09', '12:00');
+    await w.land(card('zara', 2000, '2026-11-09', 'ZARA UK', 'Shopping')); await w.land(card('tesco', 1520, '2026-11-09', 'TESCO STORES 3492'));
+    await w.to('2026-11-09', '20:30'); w.at('2026-11-09', '20:35');
+    expect(w.s().questions.some((q) => q.kind === 'basket' && q.status === 'asked')).toBe(true);
+    return w;
+  };
+  it('saves both, says both back in one line, closes the Tesco question, lists both in "what do you remember", and Tesco is not asked again', async () => {
+    const w = await basketWorld();
+    const out = await w.say('stop asking about Tesco and Aldi');
+    expect(out.map((m) => m.text)).toEqual(["Okay, I won't ask about Tesco or Aldi again."]);
+    expect(w.s().questions.filter((q) => q.kind === 'basket' && (q.status === 'asked' || q.status === 'queued'))).toEqual([]);
+    const remember = (await w.say('what do you remember')).map((m) => m.text).join(' ');
+    expect(remember).toMatch(/Not asking about Tesco/);
+    expect(remember).toMatch(/Not asking about Aldi/);
+    // The next Tesco visit is not asked about.
+    w.at('2026-11-11', '12:00');
+    await w.land(card('tesco', 1610, '2026-11-11', 'TESCO STORES 3492'));
+    await w.to('2026-11-11', '20:30');
+    expect(w.s().questions.filter((q) => q.kind === 'basket' && (q.status === 'asked' || q.status === 'queued'))).toEqual([]);
+  });
+  it('reads "Tesco, Aldi and Lidl", "Tesco or Aldi" and "Tesco and my Clubcard"; unknown words are ignored; another statement after a comma stays its own', () => {
+    const keys = (t: string) => readKnowledge(t).finds.map((f) => (f.kind === 'no_ask' ? f.key : f.kind));
+    expect(keys('stop asking about Tesco, Aldi and Lidl')).toEqual(['TESCO', 'ALDI', 'LIDL']);
+    expect(keys('stop asking about Tesco or Aldi')).toEqual(['TESCO', 'ALDI']);
+    expect(keys('stop asking about Tesco and my Clubcard')).toEqual(['TESCO', 'clubcard']);
+    expect(keys('stop asking about Tesco and Narnia')).toEqual(['TESCO']);
+    expect(keys('stop asking about Narnia')).toEqual([]);
+    expect(keys("stop asking about Tesco, I've got a Clubcard")).toEqual(['TESCO', 'loyalty']);
+    expect(keys('stop asking about marks and spencer')).toEqual(['M&S']);
+  });
+});
+
+describe('afford item that is only card or account words (cosmetic)', () => {
+  it('"can I afford £30, my card ends 4821 and sort code 12 34 56": the reply names no item and offers no find', async () => {
+    const w = await makeWorld();
+    w.at('2026-11-09', '12:00');
+    const out = await w.say('can I afford £30, my card ends 4821 and sort code 12 34 56');
+    const text = out.map((m) => m.text).join(' ');
+    expect(text).toMatch(/£30/);
+    expect(text).not.toMatch(/card|sort code|find some/i);
+  });
+  it('detectTopic: card and account words are no item; a real item still is', () => {
+    expect(detectTopic('can I afford £30, my card ends 4821 and sort code 12 34 56')).toEqual({ kind: 'afford', amount: 3000 });
+    expect(detectTopic('can I afford £30 my card')).toEqual({ kind: 'afford', amount: 3000 });
+    expect(detectTopic('can I afford a £30 jacket')).toEqual({ kind: 'afford', amount: 3000, label: 'jacket' });
   });
 });

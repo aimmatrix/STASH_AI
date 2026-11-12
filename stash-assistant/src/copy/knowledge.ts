@@ -7,9 +7,9 @@ import { LIMITS } from './format';
 
 const COUNT_WORD: Record<string, string> = { two: 'two', three: 'three', four: 'four', five: 'five', six: 'six' };
 
-function joinNames(names: string[]): string {
+function joinNames(names: string[], word: 'and' | 'or' = 'and'): string {
   if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`;
 }
 
 /** The reply to a text that only told Stash something it keeps ("I've got a Clubcard"). */
@@ -17,7 +17,7 @@ export function knowledgeNoted(finds: KnowledgeFind[]): string {
   const shops = finds.filter((f): f is Extract<KnowledgeFind, { kind: 'usual_shop' }> => f.kind === 'usual_shop');
   if (shops.length > 0 && shops.length === finds.length) return `Got it, you usually shop at ${joinNames(shops.map((s) => shopLabel(s.shopKey)))}.`;
   const stops = finds.filter((f): f is Extract<KnowledgeFind, { kind: 'no_ask' }> => f.kind === 'no_ask');
-  if (stops.length > 0 && stops.length === finds.length) return `Okay, I won't ask about ${joinNames(stops.map((s) => s.label))} again.`;
+  if (stops.length > 0 && stops.length === finds.length) return `Okay, I won't ask about ${joinNames(stops.map((s) => s.label), 'or')} again.`; // "won't ask about Tesco or Aldi" (run 7 N1)
   if (finds.length !== 1) return `Got it, noted.`;
   const f = finds[0];
   if (f.kind === 'loyalty') return f.value === 'has' ? `Got it, you've got a ${LOYALTY_NAME[f.scheme]}.` : `Got it, no ${LOYALTY_NAME[f.scheme]}.`;
