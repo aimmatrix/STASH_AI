@@ -657,6 +657,55 @@ describe('rework 1: a spend, an order, a date or a note is never read as bank de
     expect(texts(await w.say(NAME))).toEqual(['Saved. Your split pages now show your account ending 4321.']);
   });
 
+  it('follow-up 1: money sent, transferred, given or owed beside numbers is not details: it goes the usual way, as with the flag unset', async () => {
+    const SENT = ['sent 50 to John Smith 20-30-40 11223344', 'transferred £40 to John Smith 20-30-40 11223344', 'gave John Smith 30 20-30-40 11223344',
+      'I owe John Smith 20-30-40 11223344', 'send John Smith 20-30-40 11223344', 'transfer to John Smith 20-30-40 11223344'];
+    for (const t of SENT) {
+      expect(spendish(t), t).toBe(true);
+      expect(strictDetails(t, 'GB'), t).toBeNull();
+      const off = await asWithFlagOff(t);
+      const w = await world();
+      await w.split();
+      const n = w.s().txns.length;
+      await w.say(t);
+      expect(w.s().flow?.type === 'payee' && w.s().flow, t).toBeFalsy();
+      expect(logged(n, w.s()), t).toEqual(off.logged);
+      await w.say('yes');
+      expect(w.s().payee, t).toBeUndefined();
+    }
+  });
+
+  it('follow-up 2: a possessive or relationship word in the leftover is never the account name; the name is asked for', async () => {
+    for (const t of [`Mum's Jane Doe 40-11-62 ${ACC}`, `my brother's Jack Doe 40-11-62 ${ACC}`, `Her Jane Doe 40-11-62 ${ACC}`,
+      `Dad Jack Doe 40-11-62 ${ACC}`, `Their Jane Doe 40-11-62 ${ACC}`, `name: Mum's Account 40-11-62 ${ACC}`, `40-11-62 ${ACC} James's Account`]) {
+      expect(parsePayee(t, 'GB'), t).toMatchObject({ kind: 'gb_bank', accountName: '' });
+      expect(strictDetails(t, 'GB'), t).toBeNull(); // no question open: not even read (no named fields, no clear name)
+    }
+    const w = await world();
+    await w.split();
+    expect(texts(await w.say(`Mum's Jane Doe 40-11-62 ${ACC}`))).toEqual([copy.ASK_NAME]);
+    expect(w.s().payee).toBeUndefined();
+    // The name reply itself may not be a possessive either: it is not taken as the name (read as usual, nothing saved).
+    await w.say("Mum's account");
+    expect(w.s().payee).toBeUndefined();
+    expect(w.s().flow?.type).not.toBe('payee');
+  });
+
+  it('follow-up 3: filler after "What name is on that account?" is not a name: one line asking for the full name', async () => {
+    const w = await world();
+    await w.split();
+    expect(texts(await w.say(`40-11-62 ${ACC}`))).toEqual([copy.ASK_NAME]);
+    for (const f of ['sure thing', 'ok then', 'yes please']) {
+      expect(texts(await w.say(f)), f).toEqual([copy.FULL_NAME]);
+      expect(w.s().flow, f).toMatchObject({ type: 'payee', awaiting: 'details' });
+      w.s().flow = { ...(w.s().flow as Extract<UserState['flow'], { type: 'payee' }>), attempts: 0 }; // (each one its own try)
+    }
+    expect(texts(await w.say('no problem'))).toEqual([copy.FULL_NAME]);
+    expect(w.s().payee).toBeUndefined();
+    w.s().flow = { ...(w.s().flow as Extract<UserState['flow'], { type: 'payee' }>), attempts: 0 };
+    expect(texts(await w.say(NAME))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+  });
+
   it('"forget my bank details" with only the bank\'s offer kept removes it and says so', async () => {
     const w = await world();
     w.s().bank = { provider: 'truelayer', accounts: [], ownNames: [], status: 'ok', payeeOffer: { kind: 'gb_bank', label: 'Monzo', last4: '4321', sealed: 'x' } };

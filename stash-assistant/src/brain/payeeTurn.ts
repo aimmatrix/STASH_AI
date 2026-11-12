@@ -125,7 +125,12 @@ const STOP_WORDS = new Set([
   'to', 'at', 'on', 'in', 'into', 'with', 'from', 'of', 'by', 'under', 'or', 'a', 'an', 'it', 'that', 'those', 'them', 'they', 'me', 'i',
   'im', "i'm", 'our', 'your', 'be', 'can', 'go', 'goes', 'send', 'sent', 'transfer', 'was', 'were', 'lunch', 'dinner', 'breakfast',
   'coffee', 'rent', 'drinks', 'food', 'taxi', 'page', 'pages', 'people', 'money', 'back', 'link', 'each', 'pp', 'p', 'pence', 'pound',
-  'pounds', 'quid', 'naira', 'kobo', 'k', 'ends', 'ending', 'last', 'digits',
+  'pounds', 'quid', 'naira', 'kobo', 'k', 'ends', 'ending', 'last', 'digits', 'transferred', 'gave', 'give', 'giving', 'sending',
+  // Follow-up: a possessive or relationship word means the numbers may be someone else's ("Mum's", "my brother's", "her"), so the
+  // name is asked for instead (FAIL-SAFE: never another person's account saved as the person's own).
+  'his', 'her', 'hers', 'their', 'theirs', 'mum', 'mom', 'mam', 'dad', 'mother', 'father', 'brother', 'sister', 'son', 'daughter',
+  'wife', 'husband', 'partner', 'girlfriend', 'boyfriend', 'friend', 'mate', 'nan', 'gran', 'grandma', 'grandad', 'auntie', 'aunt',
+  'uncle', 'cousin', 'niece', 'nephew', 'landlord', 'boss',
 ]);
 
 /**
@@ -133,7 +138,7 @@ const STOP_WORDS = new Set([
  * as bank details only when its digits make complete details AND it holds a clear account name; otherwise it goes the usual way and
  * a spend in it is counted. Outside the question it is never read as details at all.
  */
-const SPEND_WORDS = /\b(?:spent|spend|spending|paid|bought|buy|buying|cost|costs|owe|owes|owed|order|ordered|ref|reference|date|dated|remember|receipt|invoice|booking|tracking|split)\b/i;
+const SPEND_WORDS = /\b(?:spent|spend|spending|paid|bought|buy|buying|cost|costs|owe|owes|owed|order|ordered|ref|reference|date|dated|remember|receipt|invoice|booking|tracking|split|sent|send|transferred|transfer|gave|give)\b/i;
 const hasMoney = (raw: string): boolean => new RegExp(MONEY.source, 'i').test(String(raw ?? ''));
 /** The message is (or may be) about money moving, not only details. */
 export function spendish(raw: string): boolean {
@@ -163,8 +168,10 @@ const NAME_WORD = /^[\p{L}][\p{L}'’.-]*$/u;
 const NAME_MAX_WORDS = 6;
 const NAME_MAX_CHARS = 60;
 
-const cleanWord = (w: string): string => w.replace(/^[.'’-]+|[.'’-]+$/g, '');
-const isNameWord = (w: string): boolean => NAME_WORD.test(w) && !LABEL_WORDS.has(w.toLowerCase()) && !STOP_WORDS.has(w.toLowerCase());
+const cleanWord = (w: string): string => (/s['’]$/i.test(w) ? w : w.replace(/^[.'’-]+|[.'’-]+$/g, ''));
+/** A possessive ("Mum's", "James’s", "parents'"): never part of the person's own account name (follow-up). */
+const POSSESSIVE = /['’]s$|s['’]$/i;
+const isNameWord = (w: string): boolean => NAME_WORD.test(w) && !POSSESSIVE.test(w) && !LABEL_WORDS.has(w.toLowerCase()) && !STOP_WORDS.has(w.toLowerCase());
 /** An explicit cue for the account name: "name: …", "account name …", "name on the account is …", "in the name of …". */
 const NAME_CUE = /(?:^|[\s,;:])(?:account name|account holder|name on (?:the |that |my )?account|in the name of|(?:my )?name)\s*(?:is\b|:|-|=)?\s*/iu;
 
@@ -340,6 +347,17 @@ const NOT_A_NAME = /^(?:who|what|whats|how|when|why|where|which|can|could|should
 
 const nameOnly = (raw: string): boolean => NAME_ONLY.test(String(raw ?? '').trim()) && !NOT_A_NAME.test(String(raw ?? '').trim());
 
+/** Words that answer a question without being a name ("sure thing", "ok then", "yes please", "no problem"). */
+const FILLER_WORDS = new Set(['sure', 'thing', 'things', 'ok', 'okay', 'k', 'then', 'yes', 'yeah', 'yep', 'yup', 'please', 'pls', 'no', 'problem',
+  'problems', 'np', 'fine', 'cool', 'great', 'good', 'sounds', 'perfect', 'thanks', 'thank', 'you', 'ta', 'cheers', 'alright', 'right',
+  'will', 'do', 'go', 'on', 'ahead', 'of', 'course', 'absolutely', 'definitely', 'lovely', 'nice', 'brilliant', 'done', 'got', 'it', 'all',
+  'here', 'there', 'hmm', 'um', 'erm', 'oh', 'ah', 'mate', 'babe', 'hun', 'x', 'xx', 'lol', 'haha']);
+/** The whole reply is filler words (follow-up): not a name, so the full name is asked for in one line. */
+function fillerOnly(raw: string): boolean {
+  const words = normaliseText(String(raw ?? '')).split(/\s+/).map((w) => w.replace(/[^\p{L}']/gu, '')).filter(Boolean);
+  return words.length > 0 && words.every((w) => FILLER_WORDS.has(w));
+}
+
 /**
  * The reply to "What name is on that account?" (rework 1: it must be person-shaped): the name as typed (2 to 6 words, letters only,
  * none of the label or stop words); 'one_word' for a single word ("Great", "Sam"), which gets one line asking for the full name; null
@@ -498,7 +516,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       // as they type it, and must be person-shaped).
       if (no || notNow) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
       if (detailsLike(raw)) { scrubInbox(state, raw); return retry(state, flow, c, copy.JUST_NAME); }
-      const name = nameReply(raw);
+      const name = fillerOnly(raw) ? 'one_word' : nameReply(raw);
       if (name === 'one_word') { scrubInbox(state, raw); return retry(state, flow, c, copy.FULL_NAME); }
       if (!name || !flow.draft || flow.draft.kind === 'link') { state.flow = undefined; return false; } // a fresh message
       scrubInbox(state, raw);
