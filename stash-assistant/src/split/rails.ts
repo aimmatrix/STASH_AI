@@ -366,3 +366,26 @@ export function payLinkFor(raw: string, amountMinor: Pence, currency: CurrencyCo
   if (!built.url) return { url: parts.url, amountFilled: false, railName: name };
   return { url: built.url, amountFilled: !built.omitAmountFromUrl && !built.showEquivalentNote, railName: name };
 }
+
+const LINK_SLUG = /^[A-Za-z0-9._-]{1,64}$/;
+
+/**
+ * Task 11.2 (the 11.3 reviewer's follow-up): the form of an allowed pay link that Stash SAVES. https, the host, and the path down
+ * to the handle only: the query string and anything after the handle (an amount such as monzo.me/sam/20 or paypal.me/sam/20GBP, a
+ * note) are dropped, so an amount left in the person's own link can never prefill a payer's app (payLinkFor puts each share's own
+ * amount in at page time). Paystack and Flutterwave keep /pay/<slug> and nothing after it.
+ * FAIL-SAFE: null when the link is not on the allow-list (payLinkRail), or it is on an allowed host but its path cannot be cut down
+ * to a handle we can read (wise.com/pay/r/..., a handle with odd characters): it is refused, never saved as it came.
+ */
+export function payLinkToSave(raw: string): string | null {
+  const parts = payLinkRail(raw);
+  if (!parts) return null;
+  if (parts.rail === 'paystack' || parts.rail === 'flutterwave') {
+    const u = new URL(parts.url);
+    const slug = u.pathname.split('/').filter(Boolean)[1];
+    return slug && LINK_SLUG.test(slug) ? `https://${u.hostname}/pay/${slug}` : null;
+  }
+  if (!parts.handle) return null;
+  const bare = railUrl(parts.rail, parts.handle, 0);
+  return bare && payLinkRail(bare) ? bare : null;
+}

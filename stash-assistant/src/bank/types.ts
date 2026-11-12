@@ -12,6 +12,12 @@ export interface LinkedAccount {
   used: boolean;
   /** A credit card's issuer as the bank names it ('American Express'), so a payment to that card company is matched to it (engine/moves.ts). */
   issuer?: string;
+  /**
+   * Task 11.2: the account's own details as the provider gave them, digits only (TrueLayer account_number.sort_code / .number; Mono
+   * account_number with the bank's name). In memory only, between finish() and bank/state.ts, which keeps them only SEALED and only
+   * with SPLIT_ENABLED=1 (BankSync.payeeOffer). Never log them. NOT VERIFIED against the real providers.
+   */
+  own?: { sortCode: string; accountNumber: string } | { nuban: string; bankName: string };
 }
 
 export interface LinkedBank {

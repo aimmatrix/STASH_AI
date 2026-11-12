@@ -34,6 +34,7 @@ import { newSplitToken, splitLinkFor } from '../split/token';
 import { paymentReference } from '../split/rails';
 import * as copy from '../copy/split';
 import { getKnowledge, setContact } from './knowledge';
+import { payeeAsk } from './payeeTurn';
 import { basketTxn } from './receiptTurn';
 import { normaliseText, parseSplit, type Correction, type SplitSentence } from './rules';
 
@@ -328,15 +329,15 @@ export function createSplit(state: UserState, draft: SplitDraft, o: { now: Date;
 }
 
 /**
- * PAYEE_HOOK for task 11.2. Called once a split is saved, before the forward message goes. Returns the line that ends the "Split saved"
- * message (`asks`: it is that message's one question), or null for nothing. `asking`: the message already holds a question (the
- * same-payment question of a spend just logged), so this must not ask another. 11.1's default: no confirmed payee details yet gives
- * one short line and asks nothing; 11.2 turns it into "How would you like to be paid…?" (once, through the ask-once ledger).
+ * PAYEE_HOOK (task 11.2). Called once a split is saved, before the forward message goes. Returns the line that ends the "Split saved"
+ * message (`asks`: it is that message's one question), or null for nothing. Confirmed payee details: nothing to add. Otherwise
+ * payeeTurn.ts payeeAsk: the one "How should people pay you back?" question (or "Use your Monzo account ending 4821…?"), asked once
+ * through the ask-once ledger; or, when `asking` (the message already holds the same-payment question of a spend just logged) or it
+ * was asked before, one plain line with no question mark, so a message never carries a second '?'.
  */
 export function afterSplitSaved(state: UserState, split: SplitBill, o: { now: Date; asking: boolean }): { text: string; asks: boolean } | null {
-  void split; void o;
   if (state.payee?.confirmedAt) return null;
-  return { text: copy.PAYEE_NOT_YET, asks: false };
+  return payeeAsk(state, { now: o.now, asking: o.asking, splitId: split.id });
 }
 
 /** "https://…/s/<token>" from the configured public address (Deps.baseUrl, PUBLIC_BASE_URL on the server; as linking.ts reads it). */

@@ -22,7 +22,25 @@ export function trueLayerConfig(env: Record<string, string | undefined>): TrueLa
 const SCOPES = 'info accounts balance cards transactions offline_access';
 const HISTORY_DAYS = 365;
 
-interface TlAccount { account_id: string; account_type?: string; display_name?: string; currency?: string; provider?: { display_name?: string } }
+interface TlAccount {
+  account_id: string; account_type?: string; display_name?: string; currency?: string; provider?: { display_name?: string };
+  /**
+   * Task 11.2. NOT VERIFIED against the live API: TrueLayer's Data API account object is documented (as remembered) to carry the
+   * account's own number, `{ number, sort_code, iban?, swift_bic? }`. Read only by tlOwnDetails, for the one "Use your Monzo account
+   * ending 4821?" offer. Never logged.
+   */
+  account_number?: { number?: string; sort_code?: string; iban?: string; swift_bic?: string };
+}
+
+/**
+ * Task 11.2: a UK current account's own sort code and account number as digits, only when both are plainly there (6 and 8 digits once
+ * spaces and hyphens are taken out). Anything else: undefined, and no offer is made (FAIL-SAFE: never a guessed number).
+ */
+export function tlOwnDetails(n: TlAccount['account_number']): { sortCode: string; accountNumber: string } | undefined {
+  const sortCode = String(n?.sort_code ?? '').replace(/[\s.-]/g, '');
+  const accountNumber = String(n?.number ?? '').replace(/\s/g, '');
+  return /^\d{6}$/.test(sortCode) && /^\d{8}$/.test(accountNumber) ? { sortCode, accountNumber } : undefined;
+}
 interface TlCard { account_id: string; card_type?: string; display_name?: string; currency?: string; provider?: { display_name?: string } }
 interface TlBalance { current?: number; available?: number }
 export interface TlTxn {
@@ -215,7 +233,8 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
       for (const a of accounts) {
         const used = (a.account_type ?? 'TRANSACTION').toUpperCase() === 'TRANSACTION';
         const got = await pull('accounts', a.account_id);
-        linked.push({ id: a.account_id, name: a.display_name ?? 'Account', type: a.account_type ?? 'TRANSACTION', currency: a.currency ?? 'GBP', balance: got.balance, used });
+        const own = used ? tlOwnDetails(a.account_number) : undefined; // task 11.2: a current account's own details, in memory only
+        linked.push({ id: a.account_id, name: a.display_name ?? 'Account', type: a.account_type ?? 'TRANSACTION', currency: a.currency ?? 'GBP', balance: got.balance, used, ...(own ? { own } : {}) });
         if (used) txns.push(...got.txns.map((t) => mapTrueLayerTxn(t, ownNames, { id: a.account_id, card: false })));
       }
       for (const c of cards) {

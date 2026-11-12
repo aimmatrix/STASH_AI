@@ -40,6 +40,7 @@ import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
 import { createSplit, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
+import { payeeTurn } from './payeeTurn';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
@@ -136,6 +137,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
   if (await billingReply(deps, state, raw, c.now, sayIt)) return;
   if (await trialReply(deps, state, raw, c.now, sayIt)) return;
+  // Task 11.2 (SPLIT_ENABLED=1 only; unset, payeeTurn returns false before reading anything): the person's own bank details and pay
+  // link are read here by rules alone, in their own step, BEFORE the foreign-money check, linking, undo, splits, memory, the flows and
+  // parseRules, so no rule can read their digits as a spend and they never reach a model. While the payee flow is open (or its question
+  // waits) every message that could hold a bank detail ends here.
+  if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
   // gets one short line. A bare number has no currency, so it uses the account's. A paused user is not written to (route() handles
@@ -908,9 +914,16 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return false;
     }
 
+    case 'payee':
+      // Task 11.2: payeeTurn (routeAll, before parseRules) takes every message this flow can use and drops the flow for any other, so
+      // one reaches here only when it was not run (SPLIT_ENABLED unset, a picture with no words). FAIL-SAFE: dropped, nothing saved,
+      // the message read as a fresh one (as before the task).
+      state.flow = undefined;
+      return false;
+
     // Run 7 (task 9.1): declared, nothing starts these yet. FAIL-SAFE: one found is dropped and the message is read as a fresh one
     // (nothing saved, nothing logged); the task that owns each flow replaces its line here.
-    case 'payee': case 'plan_build': case 'plan_suggest': case 'screenshot':
+    case 'plan_build': case 'plan_suggest': case 'screenshot':
       state.flow = undefined;
       return false;
   }

@@ -103,7 +103,8 @@ describe('a new split, read back and saved on a yes', () => {
     const txn = w.s().txns.find((t) => t.id === split.spendTxnId)!;
     expect(txn.amount).toBe(-6000);
     expect(w.s().txns.filter((t) => t.amount === -6000)).toHaveLength(1);
-    expect(out[0].text).toMatch(/^Got it, £60 on dinner\. .* Split saved: Jay and Priya owe you £20 each\. Forward the next message to them\. The page doesn't show how to pay you yet\.$/);
+    // (task 11.2 filled the PAYEE_HOOK: with no details saved, the first split asks how to be paid, once, as this message's one question)
+    expect(out[0].text).toMatch(/^Got it, £60 on dinner\. .* Split saved: Jay and Priya owe you £20 each\. Forward the next message to them\. How should people pay you back\? Send a pay link like monzo\.me\/yourname, or your sort code, account number and the name on the account\.$/);
     expect(out[1].text).toBe(`Dinner, £20 each. Pay me here: ${BASE}/s/${split.token}`);
     // 11.3's page finds it by that token.
     expect(findSplitByToken(w.store, split.token, w.clock.now())?.split.id).toBe(split.id);
@@ -249,8 +250,11 @@ describe('a split never logs a spend twice', () => {
     await w.say('split £60 dinner with Jay and Priya');
     const out = await w.say('no');
     clean(out);
-    expect(out[0].kind).toBe('reply');
-    expect(out[0].text).not.toMatch(/\?/);
+    // (task 11.2: the message's one question is now the first split's "How should people pay you back?"; the same-payment question
+    // about the Dishoom payment is still not asked)
+    expect(out[0].kind).toBe('question');
+    expect(out[0].text).not.toMatch(/from your bank\?|Dishoom/);
+    expect(out[0].text).toMatch(/How should people pay you back\? [^?]*$/);
     expect(w.s().flow).toBeUndefined();
     expect(w.s().txns.filter((t) => t.amount === -6000)).toHaveLength(2);
     // (an ordinary typed £60 still gets the same-payment question: only that one log skips it)

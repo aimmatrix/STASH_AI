@@ -37,6 +37,17 @@ interface MonoDetails {
   meta?: { data_status?: string };
   account?: { id?: string; _id?: string; name?: string; currency?: string; balance?: number; type?: string; accountNumber?: string; account_number?: string; institution?: { name?: string } };
 }
+/**
+ * Task 11.2: the account's own NUBAN (10 digits) and the bank's name, only when both are plainly there. NOT VERIFIED against the live
+ * API: Mono's account details are documented (as remembered) to carry `account_number` (some answers spell it `accountNumber`) and
+ * `institution.name`. Anything else: undefined, and no offer is made. Never logged.
+ */
+export function monoOwnDetails(acct: MonoDetails['account']): { nuban: string; bankName: string } | undefined {
+  const nuban = String(acct?.account_number ?? acct?.accountNumber ?? '').replace(/\s/g, '');
+  const bankName = String(acct?.institution?.name ?? '').replace(/\s+/g, ' ').trim();
+  return /^\d{10}$/.test(nuban) && bankName ? { nuban, bankName } : undefined;
+}
+
 export interface MonoTxn { id?: string; _id?: string; narration?: string; amount: number; type: 'debit' | 'credit' | string; currency?: string; date: string; balance?: number }
 
 /**
@@ -198,6 +209,7 @@ export function createMono(
         .catch(() => ({ data: [] }));
       const raw = unwrap<MonoTxn[]>(txBody);
       const holder = acct.name?.trim() ? [acct.name.trim()] : [];
+      const own = monoOwnDetails(acct); // task 11.2: in memory only (bank/state.ts keeps it sealed, SPLIT_ENABLED=1 only)
       const txns = (Array.isArray(raw) ? raw : []).filter((t) => t && t.date).map((t) => mapMonoTxn(t, holder));
 
       return {
@@ -206,7 +218,7 @@ export function createMono(
         currency: 'NGN',
         accounts: [{
           id: accountId, name: acct.name ?? 'Account', type: acct.type ?? 'ACCOUNT', currency,
-          balance: typeof acct.balance === 'number' ? Math.round(acct.balance) : null, used: true,
+          balance: typeof acct.balance === 'number' ? Math.round(acct.balance) : null, used: true, ...(own ? { own } : {}),
         }],
         txns,
         credential: accountId,

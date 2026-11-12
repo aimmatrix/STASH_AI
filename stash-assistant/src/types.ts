@@ -349,6 +349,14 @@ export interface BankSync {
   accountsGoneSince?: IsoDay;
   /** 'upgrade': linked before live sync existed (no credential was kept), so the one re-link text asks them to link once more. */
   relinkReason?: 'upgrade';
+  /**
+   * Task 11.2 (written only with SPLIT_ENABLED=1, bank/state.ts payeeOfferFrom): the person's own current account as the provider
+   * gave it, for the one offer "Use your Monzo account ending 4821 for people to pay you back?". `label` and `last4` are all the
+   * offer shows; the full sort code and account number (or bank and NUBAN) are kept only SEALED by the bank vault (user-bound, like
+   * the credential), opened only after their yes, then moved into UserState.payee. Removed on a no, once used, and by "forget my bank
+   * details". Never in a prompt or a log. NOT VERIFIED against the real providers (TrueLayer account_number, Mono account_number).
+   */
+  payeeOffer?: { kind: 'gb_bank' | 'ng_bank'; label: string; last4: string; sealed: string };
 }
 
 /** A real messaging app Stash can text on. The simulator is always on beside it. */
@@ -594,7 +602,9 @@ export type FlowState =
   /** 11.1: a split read back and waiting for a yes ("£20 each: you, Jay and Priya. Right?"). */
   | { type: 'split'; awaiting: 'confirm'; draft: SplitDraft; at: IsoTime }
   /** 11.2: asking how the person wants to be paid, or reading their details back masked for a yes. Never sent to a model. */
-  | { type: 'payee'; awaiting: 'choice' | 'use_bank' | 'details' | 'confirm'; splitId?: string; draft?: PayeeDetails; at: IsoTime }
+  | { type: 'payee'; awaiting: 'choice' | 'use_bank' | 'details' | 'confirm'; splitId?: string; draft?: PayeeDetails; at: IsoTime;
+      /** Task 11.2: details that were refused in this flow so far (it closes after PAYEE_TRIES). */
+      attempts?: number }
   /** 12.2: a category plan read back, waiting for "Use this?". */
   | { type: 'plan_build'; proposal: CategoryPlan; at: IsoTime }
   /** 12.3: a suggestion offered as the review's one prompt, waiting for a yes or a no. */

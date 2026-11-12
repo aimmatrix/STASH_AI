@@ -1,6 +1,7 @@
 // What the store keeps about a user's live bank link (BankSync, types.ts), made from a finished link.
 // Kept apart from sync.ts and brain/linking.ts so both can use it without importing each other.
 import type { BankSync, IsoDay, UserState } from '../types';
+import { featureOn } from '../features';
 import { newToken } from '../brain/identity';
 import { maskUserId, safeText } from '../log';
 import { VaultError, type Vault } from './vault';
@@ -32,7 +33,38 @@ export function bankStateFrom(
     status: 'ok',
     lastSyncDay: o.today,
     lastSyncAt: o.now.toISOString(),
+    ...withPayeeOffer(linked, o),
   };
+}
+
+/** Task 11.2: the offer goes in only with SPLIT_ENABLED=1 and a vault; with the flag unset the record is exactly as before. */
+function withPayeeOffer(linked: LinkedBank, o: { vault?: Vault; userId: string }): { payeeOffer?: NonNullable<BankSync['payeeOffer']> } {
+  if (!featureOn(process.env, 'SPLIT_ENABLED') || !o.vault) return {};
+  const payeeOffer = payeeOfferFrom(linked, o.vault, o.userId);
+  return payeeOffer ? { payeeOffer } : {};
+}
+
+/**
+ * Task 11.2: "Use your Monzo account ending 4821 for people to pay you back?". The first current account (not a card) whose provider
+ * gave its own details (LinkedAccount.own). The offer keeps the bank's label and the last four in clear (all it shows) and the full
+ * details ONLY sealed by the vault, bound to this user; brain/payeeTurn.ts opens them after a yes and moves them into UserState.payee.
+ * Why the full number is kept at all: after the yes it must be on the person's own split page, and the provider gives it only at
+ * link time. Null when there is nothing to offer, or the vault cannot seal (FAIL-SAFE: no offer, Stash asks for typed details).
+ * Never logged. NOT VERIFIED against the real providers.
+ */
+export function payeeOfferFrom(linked: LinkedBank, vault: Vault, userId: string): NonNullable<BankSync['payeeOffer']> | null {
+  const acct = linked.accounts.find((a) => a.used && a.own && !/CREDIT|CARD/i.test(a.type));
+  const own = acct?.own;
+  if (!own) return null;
+  const label = linked.institution.replace(/\s+/g, ' ').trim().slice(0, 40) || 'your bank';
+  try {
+    if ('nuban' in own) {
+      return { kind: 'ng_bank', label, last4: own.nuban.slice(-4), sealed: vault.seal(JSON.stringify({ bankName: own.bankName, nuban: own.nuban }), userId) };
+    }
+    return { kind: 'gb_bank', label, last4: own.accountNumber.slice(-4), sealed: vault.seal(JSON.stringify({ sortCode: own.sortCode, accountNumber: own.accountNumber }), userId) };
+  } catch {
+    return null;
+  }
 }
 
 /**
