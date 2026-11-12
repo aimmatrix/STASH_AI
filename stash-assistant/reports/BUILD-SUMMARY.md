@@ -1,3 +1,16 @@
+> **Run 7 (12 Nov 2026, overnight): Atlas search, basket question and receipts, split a bill, category budget and suggestions, runway, screenshots.** Branch `feat/stash-assistant-product` (local only, not pushed, nothing deployed). Base ed0e0ec5, tip a01f5a5c (55 commits). Final gates on a01f5a5c (keys unset, each alone, no pipe): typecheck exit 0; vitest exit 0, 129 files, 6,458 passed, 2 skipped; e2e exit 0, every persona 0 problems, `out/` byte-identical to ed0e0ec5. Every new feature is behind a flag that is off by default (`SEARCH_ENABLED`, `MEDIA_ENABLED`, `BASKETS_ENABLED`, `SPLIT_ENABLED`, `CATEGORY_PLAN_ENABLED`, `SCREENSHOT_ENABLED`); with all off the service behaves as at ed0e0ec5 except two deliberate privacy changes (PLAN 15.1). No dependency added. Database schema v1 -> v2 (the code on Railway, d52e688c, refuses v2: back up before deploying). Brief: `docs/stash-assistant/BUILD-LOOP-RESUME-4.md` (STASH_AI-main, untracked). Reports: `reports/PHASE-9.md` ... `PHASE-13.md`, `reports/RUN7-STATE.md`. Product description: `PLAN.md` section 15.
+>
+> | Phase | State | Tasks (rework rounds) |
+> |---|---|---|
+> | 9 foundations | done | 9.1 (0), 9.2 (1), 9.3 (1), 9.4 (0), 9.5 (1) |
+> | 10 search, basket question, receipts | done | 10.1 (1), 10.2 (1), 10.3 (1), 10.4 (0), 10.5 live check Parallel-only (60 requests; no model key, so no price extracted live) |
+> | 11 split a bill | done | 11.1 (1), 11.2 (1), 11.3 (1), 11.4 (2) |
+> | 12 budget from spending + suggestions | done | 12.1 (1; accuracy bar changed, owner question 173), 12.2 (1), 12.3 (1) |
+> | 13 from the app | done | 13.1 (1), 13.2 (1); 13.3 skipped (optional) |
+> | 14 documents, tests, final review | done | 14.1 docs; Sonnet end-to-end test (owner's request) found 5 defects, then 3 more after the fixes: all fixed; Fable final review round 1 found 5, round 2 PASS; 3 leftovers fixed after |
+>
+> Nothing parked. One gated open case: a bare "yes" more than 30 minutes after a "Has Jay paid?" nudge gets the help line (`OPEN_QUESTION_MS`, owner question 8). New owner questions: 118 to 183 (`reports/OWNER-QUESTIONS.md`). Before real users (PLAN 14.3): Parallel key on the host and Parallel's written answer on sharing/reuse + DPA/UK addendum; privacy policy and terms for photos, Parallel, stored bank details and shared prices; real-provider checks (Twilio media host, LoopMessage attachments, vision on each model, TrueLayer/Mono account numbers, Monzo link format); a model key so the live price check can run in full; the three new WhatsApp templates; a database backup before the first deploy; flags switched on one at a time.
+
 > Current hosting decision: stay on the Railway trial. The owner superseded the earlier Hobby approval; do not submit the paid upgrade.
 
 > Latest continuation (11 November 2026): owner decisions implemented, `/start` website and Railway waitlist service deployed. See [RUN6-STATE.md](RUN6-STATE.md) for live versions, checks and remaining provider/hosting-plan setup. All remaining owner questions: [OWNER-QUESTIONS.md](OWNER-QUESTIONS.md).

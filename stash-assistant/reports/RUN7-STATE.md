@@ -11,7 +11,7 @@ typecheck exit 0; vitest exit 0, 86 files, 4,654 passed, 1 skipped; e2e exit 0 (
 test/sqliteStore.spec.ts "three processes opening at once" fails under full-suite load now and then (seen at 9.1 before any store change, and at 9.2 rework); passes alone every time. Not a regression; re-run alone.
 
 ## Parallel requests used
-60 of 150 (10.5 live check, 12 Nov, Parallel-only: no model key).
+60 of 150 (10.5 live check, 12 Nov, Parallel-only: no model key). No other live call in the run.
 
 ## Tasks
 | Task | State | Commit | Tests passed (full) | Rounds | Next |
@@ -41,4 +41,6 @@ test/sqliteStore.spec.ts "three processes opening at once" fails under full-suit
 | 12.3 plan suggestions | PASS | 4e0e3cbc, rework e67c9a2d | 6,329 | 1 | (builder hit the 5-hour limit at ~02:00; resumed 07:20) |
 | Phase 12 + 13 reports | done | reports/PHASE-12.md, PHASE-13.md | | | |
 | 13.3 pattern line | skipped (optional) | | | | |
-| Sonnet end-to-end test (owner's request) | running | | | | |
+| Sonnet end-to-end test (owner's request) | done | spec f5706c12; fixes 6b7ce138, e7b30e82, 526d3d89, e7b2b72a | 6,435 | 2 | |
+| Final review (Fable) | PASS round 2 | fixes ee5ab596, fcf1a65a, a01f5a5c; docs 89158512 | 6,458 | 1 | |
+| RUN END | tip a01f5a5c; gates typecheck 0, vitest 6,458 passed 2 skipped, e2e 0, out/ identical to ed0e0ec5 | | | | |
