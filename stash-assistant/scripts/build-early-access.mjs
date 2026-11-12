@@ -53,6 +53,7 @@ swap(
 );
 swap('<a class="logo" href="/waitlist">', '<a class="logo" href="/">');
 swapAll('/assets/vendor/', '/early-access/vendor/');
+swapAll('/assets/banks/', '/early-access/banks/');
 swapAll('/assets/img/', '/img/'); // the live site already serves the app icon there
 swap('<link rel="modulepreload" href="/assets/waitlist-scene.js">', '<link rel="modulepreload" href="/early-access/scene.js">');
 swap('<link rel="modulepreload" href="/assets/phone-countries.js">', '<link rel="modulepreload" href="/early-access/phone.js">');
@@ -78,4 +79,5 @@ copyFileSync(join(root, 'web', 'early-access.js'), join(out, 'page.js'));
 copyFileSync(join(root, 'web', 'phone-countries.js'), join(out, 'phone.js'));
 copyFileSync(join(root, 'web', 'waitlist-scene.js'), join(out, 'scene.js'));
 cpSync(join(root, 'web', 'vendor'), join(out, 'vendor'), { recursive: true }); // three.js r170, MIT
-console.log(`wrote ${out}/{index.html,page.js,phone.js,scene.js,vendor/} with ${link}`);
+cpSync(join(root, 'web', 'banks'), join(out, 'banks'), { recursive: true }); // bank logos for the looping strip
+console.log(`wrote ${out}/{index.html,page.js,phone.js,scene.js,vendor/,banks/} with ${link}`);

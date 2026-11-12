@@ -48,6 +48,23 @@ An error screen when nothing is wrong (a missing table shown as "check your
 connection") tells users the app is broken. Show an error only for an error,
 and make it say what to do.
 
+## Other companies' logos (banks, partners, payment providers)
+
+- **Use the company's real logo file.** Never a coloured tile with an initial,
+  a made-up mark, or the name typed in our font. A stand-in looks cheap and
+  takes away the trust the logo was there to add. If we cannot get the real
+  logo, leave that company out.
+- **Keep the logo's own colours and shape.** Logos drawn for white paper sit
+  on a white tile; do not recolour, stretch, or crop them.
+- **A set of logos is one strip that loops across the screen**, not a grid of
+  cards with supporting bullet points. One heading, one line, the strip.
+  With reduced motion on, the strip stops and can be swiped by hand.
+
+Worked example: waitlist banks (2026-11-12). Before: a two-column block with
+three trust bullets and twelve tiles, each a tinted square holding the bank's
+first letter. The owner called it ugly. After: "Link your trusted bank", one
+line, and the banks' real logos looping in a single strip.
+
 ## How to check a design
 
 Before calling a screen done, put it in front of someone who has not seen it
