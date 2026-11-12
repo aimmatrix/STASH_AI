@@ -367,6 +367,29 @@ describe('rework round 1: the figure and the words in the second reply', () => {
     expect(shownName('Full HD 1080p TV', 60)).toBe('Full HD 1080p TV');
   });
 
+  it('follow-up: pence of any length, ranges, a figure left beside a cut amount, units touching only, dangling symbols', () => {
+    // Pence of any length, and a decimal in pence; a screen resolution is not pence.
+    expect(shownName('Kettle 999p', 60)).toBe('Kettle');
+    expect(shownName('Kettle 9.99p', 60)).toBe('Kettle');
+    expect(shownName('Full HD 1080p TV', 60)).toBe('Full HD 1080p TV');
+    // Ranges go whole; a figure left beside a cut amount drops the option.
+    expect(shownName('Kettle 10–12 quid', 60)).toBe('Kettle');
+    expect(shownName('Kettle £10-£12', 60)).toBe('Kettle');
+    expect(shownName('Kettle £10-12', 60)).toBe('Kettle');
+    expect(shownName('Kettle 10 or 12 quid', 60)).toBeNull();
+    // A short unit only counts when it touches the figure; a unit word may follow a space.
+    expect(shownName('Swan 9.99 in white', 60)).toBeNull();
+    expect(shownName('Kettle 9.99 m', 60)).toBeNull();
+    expect(shownName('Kettle 9.99 g', 60)).toBeNull();
+    expect(shownName('Kettle 1.75 L', 60)).toBeNull();
+    expect(shownName('Swan 9.99in kettle', 60)).toBe('Swan 9.99in kettle');
+    expect(shownName('Kettle 1.75 litre', 60)).toBe('Kettle 1.75 litre');
+    expect(shownName('Kettle 3.00 kg', 60)).toBe('Kettle 3.00 kg');
+    // No symbol is left hanging once its figure went.
+    expect(shownName('Kettle save 20%', 60)).toBe('Kettle');
+    expect(shownName('Kettle ~£10', 60)).toBe('Kettle');
+  });
+
   it('an option whose title cannot be made safe is left out, never shown with an unchecked amount', () => {
     withCurrency('GBP', () => {
       const v = { price: 1499, shop: 'Kettle Shop', url: KETTLE_URL, seen: TODAY_REAL, delivery: 'extra' as const, total: 1898 };

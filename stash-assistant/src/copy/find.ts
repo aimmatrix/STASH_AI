@@ -82,32 +82,53 @@ export function tidyName(s: string, max: number): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, '')}…`;
 }
 
-/** An amount written with a currency sign or code ("£39.99", "GBP 20", "$15"), or with a money word after it ("20 pounds", "99p"). */
-const AMOUNT = String.raw`(?:(?:[£$€₦]|\b(?:gbp|usd|eur|ngn)\b)\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?[km]\b)?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:pounds?|quid|pence|gbp|usd|eur|ngn|naira|dollars?|euros?)\b|\b\d{1,2}p\b)`;
-/** Price words: "was £39.99", "only 9.99", "save £5", "RRP 20". */
+/** One figure, and a range of two ("10-12", "10 to 12"). */
+const NUM = String.raw`\d[\d,]*(?:\.\d+)?`;
+const RANGE = String.raw`${NUM}(?:\s*(?:-|–|—|to)\s*${NUM})?`;
+/**
+ * An amount written with a currency sign or code ("£39.99", "~£10", "£10-£12", "GBP 20", "$15"), with a money word after it
+ * ("20 pounds", "10–12 quid"), or in pence ("99p", "999p", "9.99p"; a screen resolution such as "1080p" is not pence).
+ */
+const AMOUNT = String.raw`(?:[~≈]\s*)?(?:(?:[£$€₦]|\b(?:gbp|usd|eur|ngn)\b)\s?${NUM}(?:\s?[km]\b)?(?:\s*(?:-|–|—|to)\s*(?:[£$€₦]\s?)?${NUM}(?:\s?[km]\b)?)?|\b${RANGE}\s?(?:pounds?|quid|pence|gbp|usd|eur|ngn|naira|dollars?|euros?)\b|\b(?!(?:480|576|720|1080|1440|2160|4320)p\b)${NUM}p\b)`;
+/** Price words: "was £39.99", "only 9.99", "save £5", "save 20%", "RRP 20". */
 const PRICE_WORD = String.raw`(?:was|now|only|just|save|from|rrp|reduced\s+to|down\s+to)`;
+/** Each amount becomes CUT, so a figure left touching where one was cut ("9." of "9.99p", "10" of "10-12 quid") can be seen. */
+const CUT = '\u0001';
 const AMOUNT_RE = new RegExp(String.raw`(?:\b${PRICE_WORD}\s*|\b(?:for|at)\s+)?${AMOUNT}`, 'gi');
-const WORD_NUMBER_RE = new RegExp(String.raw`\b${PRICE_WORD}\s+\d[\d,]*(?:\.\d{1,2})?\b`, 'gi');
+const WORD_NUMBER_RE = new RegExp(String.raw`\b${PRICE_WORD}\s+[~≈]?\s*${RANGE}(?:\s?%)?(?:\s+off)?`, 'gi');
+/** A figure left right next to a cut amount (joined by nothing, a dash, "to", "or", "and"). */
+const LEFT_BESIDE_CUT = new RegExp(String.raw`\d[\d.,]*\s*(?:[-–—~≈/]|to|or|and)?\s*${CUT}|${CUT}\s*(?:[-–—~≈/.,]|to|or|and)?\s*\d`, 'i');
+/** A size unit that may follow a decimal: short ones only touching the figure (9.99in, 1.7L), words with or without a space. */
+const UNIT_TOUCH = String.raw`(?:l|ml|g|kg|m|cm|mm|in|w|kw|v|oz|lbs?|gb|tb|mah|ghz|mhz|"|”)`;
+const UNIT_WORD = String.raw`(?:litres?|liters?|millilitres?|inch(?:es)?|cm|mm|kg|ml|grams?|kilograms?|watts?|volts?|metres?|meters?|ghz|mhz|mah|kw)`;
+/** A bare price-shaped figure ("9.99") that is not a size. */
+const BARE_PRICE_RE = new RegExp(String.raw`(?<![\d.])\d+\.\d{2}(?![\d.])(?!${UNIT_TOUCH}(?![a-z])|\s?${UNIT_WORD}\b)`, 'i');
 
 /**
  * A page title or shop name as it may be shown beside a checked price (rule A), or null when it cannot be. The model wrote it, so
  * every money amount in it is taken out ("Quest Kettle, was £39.99, only £9.99 today" -> "Quest Kettle, today"), and so are phone
- * numbers, emails and account-like numbers (maskAccountLike). FAIL-SAFE: if anything that still looks like a price is left (a sign
- * beside a figure, a money token, a bare "9.99"), the option is left out, never shown with an amount nothing checked.
+ * numbers, emails and account-like numbers (maskAccountLike). FAIL-SAFE: the option is left out, never shown with an amount nothing
+ * checked, when anything that still looks like a price is left: a sign beside a figure, a money token, a bare "9.99" that is not a
+ * size, a figure left beside a cut amount ("9." of "9.99p", "10" of "10–12 quid"), or a figure ending in a bare point.
  */
 export function shownName(s: string, max: number): string | null {
-  const stripped = maskAccountLike(String(s ?? ''))
+  const cut = maskAccountLike(String(s ?? ''))
     .replace(/\[(?:number|phone|email)\]/g, ' ')
-    .replace(AMOUNT_RE, ' ')
-    .replace(WORD_NUMBER_RE, ' ')
+    .replace(AMOUNT_RE, ` ${CUT} `)
+    .replace(WORD_NUMBER_RE, ` ${CUT} `);
+  if (LEFT_BESIDE_CUT.test(cut)) return null;
+  const stripped = cut
+    .split(CUT).join(' ')
+    // Symbols left on their own once their figure went ("save 20%" -> "%", "~£10" -> "~").
+    .replace(/(^|\s)[~≈%+*/]+(?=\s|$)/g, '$1')
     .replace(/\(\s*\)/g, ' ')
     .replace(/\s+([,;:.!])/g, '$1')
     .replace(/([,;:])(?:\s*[,;:.])+/g, '$1')
     .replace(/\s+/g, ' ')
-    .replace(/^[\s,;:.\-–—/]+|[\s,;:\-–—/]+$/g, '');
+    .replace(/^[\s,;:.\-–—/~≈%]+|[\s,;:\-–—/~≈%]+$/g, '');
   const name = tidyName(stripped, max);
   if (!name) return null;
-  if (/[£$€₦]\s?\d|\d\s?[£$€₦]/.test(name) || moneyTokens(name, 'GBP').length > 0 || /(?<![\d.])\d+\.\d{2}(?![\d.])(?!\s?(?:l|litres?|liters?|ml|kg|g|cm|mm|m|in|inch(?:es)?|ghz|mhz|mah|kw|w|v|oz|lbs?)\b)/i.test(name)) return null;
+  if (/[£$€₦]\s?\d|\d\s?[£$€₦]/.test(name) || moneyTokens(name, 'GBP').length > 0 || BARE_PRICE_RE.test(name) || /(?<![\d.])\d+\.(?!\d)/.test(name)) return null;
   return name;
 }
 
