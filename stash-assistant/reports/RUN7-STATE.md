@@ -29,5 +29,10 @@ test/sqliteStore.spec.ts "three processes opening at once" fails under full-suit
 | 10.4 basket pricing | PASS | a58c7022 | 5,793 | 0 | |
 | 10.5 live check | done (Parallel-only) | reports/PHASE-10.md | | | |
 | Phase 10 report | done | reports/PHASE-10.md | | | |
-| 12.1 category plan engine | rework (accuracy bar) | 9a8cfffb | 5,833 | 1 | review |
-| 11.1 split chat flow | building | | | | |
+| 12.1 category plan engine | PASS | 9a8cfffb, rework 3c435453 | 5,837 | 1 | |
+| 13.2 runway module | PASS (not wired) | 8c3b88a0, rework c80a4999 | 5,988 | 1 | wire in 12.2 |
+| 11.1 split chat flow | PASS | 330c55d8, rework 1077397a | 5,991 | 1 | |
+| 11.4 did they pay | PASS | 11cabd5d, a3bb5f85, 4ecdb96e | 6,114 | 2 | |
+| 11.2 how to pay me | PASS | 8e6150e1, rework 806db1e3 | 6,093 | 1 | small follow-up running |
+| Phase 11 report | done | reports/PHASE-11.md | | | |
+| 12.2 plan in chat + runway hook | building | | | | |
