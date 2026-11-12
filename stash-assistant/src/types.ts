@@ -926,12 +926,24 @@ export interface SearchUse {
   priceLookups: number;
 }
 
+/** Task 9.5: the whole service's Parallel use, kept in store meta so it holds across a restart (src/search/quota.ts). */
+export interface SearchMeta {
+  /** The UTC day `requests` counts. */
+  day: IsoDay;
+  /** Parallel requests made that day, every search and extract call (PARALLEL_DAILY_CEILING). */
+  requests: number;
+  /** Set when Parallel answered 401, 402 or 403: search is off until this wall-clock time (ms). */
+  pausedUntilMs?: number;
+}
+
 export interface StoreMeta {
   clockIso?: IsoTime;
   /** Webhook / provider message ids already handled ("twilio:SM..."), with the wall-clock ms they were first seen (server/replayGuard.ts). */
   seenWebhookIds?: Record<string, number>;
   /** Waitlist holding mode (task 8.9, waitlist/holding.ts): one entry per number, keyed by a hash of the E.164 number (never the number). */
   waitlist?: Record<string, import('./waitlist/holding').WaitlistEntry>;
+  /** Task 9.5: Parallel requests today and the auth/payment pause (src/search/quota.ts). */
+  search?: SearchMeta;
 }
 
 export type StoreEvent =

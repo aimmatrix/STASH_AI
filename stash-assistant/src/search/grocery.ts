@@ -1,0 +1,652 @@
+// Task 9.5, new: one grocery item's price at one shop, read from a page Parallel fetched in the last 24 hours.
+//
+// groceryPrice({ item, shop, country, today }) → at most one PriceEvidence, or null. Rule A (BUILD-LOOP-RESUME-4): an outside
+// price is evidence, never a plan figure, and it is shown only when that exact amount stands in the page text. The model picks
+// which product on the page and QUOTES the text; CODE then checks, against the page text itself:
+//  - the quotes are on the page (snippetAppearsIn), and the amount is in the quote with a £ (priceTextSupports);
+//  - the regular price is a plain shelf price on its line: not the loyalty price, not "from", "was", per kg / per litre, a
+//    multibuy ("Any 2 for £4") or a meal deal (claimedPriceIsQualified, with the loyalty and multibuy parts blanked out);
+//  - the loyalty price is the amount the page prints beside the shop's OWN scheme words ("£2.00 Clubcard Price",
+//    "Nectar Price £1.50"), lower than the regular price, not a multibuy or meal deal, and with no printed offer date on the
+//    product page that is past (an end) or still to come (a start). Anything doubtful drops the loyalty price, keeps the regular;
+//  - on a comparison page the shop's name stands beside that amount, nearer than any other shop's;
+//  - the page copy is at most MAX_COPY_AGE_DAYS old on Parallel's own date, read with max_age PRICE_MAX_AGE_SECONDS and no
+//    cached fallback; it is a single product page about the item (at least half the item's words in its title).
+// Sources in order: the shop's own product page, then a comparison page. No evidence → null, never a guess.
+//
+// What leaves (privacy lines): to Parallel the item words (masked), the shop's public name and domains, and the country. To
+// the model the item words and the page text. Nothing about the person. Nothing is kept or reused here (rule B): the caller
+// keeps the result only on that person's basket.
+//
+// SAFE DIRECTION: dropping is always safe (the item is listed as unknown); one wrong price is the failure this avoids.
+
+import type { IsoDay, LoyaltyScheme, PriceEvidence } from '../types';
+import { itemFromPhrase, maskForSearch, sanitizeShoppingQuery } from './intent';
+import {
+    claimedPriceIsQualified,
+    copyIsTooOld,
+    isSamePage,
+    looksLikeListingPage,
+    looksLikeNonProductUrl,
+    majorToMinor,
+    markerFitsCurrency,
+    moneyTokens,
+    NOT_SHOPPER_PRICE_RE,
+    priceTextSupports,
+    productPageLines,
+    sanitizeFreeText,
+    snippetAppearsIn,
+    urlIsNamedAfterQuery,
+    validateOfferUrl,
+} from './offers';
+import {
+    MAX_EXTRACT_URLS,
+    MAX_SEARCH_EXCERPT_CHARS,
+    EXTRACT_EXCERPT_CHARS,
+    EXTRACT_FULL_CONTENT_CHARS,
+    ParallelError,
+    parsePages,
+    postJson,
+    type ParallelPage,
+} from './parallel';
+import {
+    COMMON_RULES,
+    FRESH_READ_TIMEOUT_MS,
+    MAX_COPY_AGE_DAYS,
+    MIN_STAGE_MS,
+    OVERALL_DEADLINE_MS,
+    PASS2_FAILOVER_TIMEOUT_MS,
+    PASS2_RESERVE_MS,
+    PRICE_MAX_AGE_SECONDS,
+    SEARCH_TIMEOUT_MS,
+    modelJson,
+    neutralize,
+} from './pipeline';
+import type { LlmClient } from '../types';
+import { randomUUID } from 'node:crypto';
+
+// ── Shops ────────────────────────────────────────────────────────────────────
+
+export interface GroceryShop {
+    key: string;
+    /** As shown ('Tesco'). */
+    name: string;
+    /** The shop's own site(s). */
+    domains: readonly string[];
+    /** The shop's own loyalty scheme, if it prints member prices. Only this scheme's price is read at this shop. */
+    scheme: LoyaltyScheme | null;
+    /** Names a comparison page uses for it, lower-case. */
+    aliases: readonly string[];
+}
+
+/** The grocers Stash can look up (UK). Public names and domains only. An unknown shop is never searched. */
+export const GROCERY_SHOPS: readonly GroceryShop[] = [
+    { key: 'tesco', name: 'Tesco', domains: ['tesco.com'], scheme: 'clubcard', aliases: ['tesco'] },
+    { key: 'sainsburys', name: "Sainsbury's", domains: ['sainsburys.co.uk'], scheme: 'nectar', aliases: ["sainsbury's", 'sainsburys', 'sainsbury'] },
+    { key: 'asda', name: 'Asda', domains: ['asda.com'], scheme: 'asda_rewards', aliases: ['asda'] },
+    { key: 'morrisons', name: 'Morrisons', domains: ['groceries.morrisons.com', 'morrisons.com'], scheme: 'more', aliases: ['morrisons'] },
+    { key: 'lidl', name: 'Lidl', domains: ['lidl.co.uk'], scheme: 'lidl_plus', aliases: ['lidl'] },
+    { key: 'aldi', name: 'Aldi', domains: ['aldi.co.uk', 'groceries.aldi.co.uk'], scheme: null, aliases: ['aldi'] },
+    { key: 'waitrose', name: 'Waitrose', domains: ['waitrose.com'], scheme: null, aliases: ['waitrose'] },
+    { key: 'ocado', name: 'Ocado', domains: ['ocado.com'], scheme: null, aliases: ['ocado'] },
+    { key: 'iceland', name: 'Iceland', domains: ['iceland.co.uk'], scheme: null, aliases: ['iceland'] },
+    { key: 'coop', name: 'Co-op', domains: ['coop.co.uk', 'shop.coop.co.uk'], scheme: null, aliases: ['co-op', 'coop'] },
+    { key: 'mands', name: 'M&S', domains: ['marksandspencer.com'], scheme: null, aliases: ['m&s', 'marks & spencer', 'marks and spencer'] },
+];
+
+/**
+ * Price-comparison sites read when the shop's own page gives nothing. A named constant (owner question): only sites that list
+ * each shop's price beside the shop's name.
+ */
+export const GROCERY_COMPARISON_DOMAINS: readonly string[] = ['trolley.co.uk'];
+
+/** The markets grocery lookups cover. NG has no grocer list yet (owner question). */
+const GROCERY_MARKETS: Readonly<Record<string, 'GBP'>> = { GB: 'GBP' };
+
+/** The scheme words, as the shops print them. */
+const SCHEME_PHRASE: Readonly<Record<LoyaltyScheme, RegExp>> = {
+    clubcard: /\bclubcard\s+price\b/gi,
+    nectar: /\bnectar\s+price\b/gi,
+    more: /\bmore\s+card\s+price\b/gi,
+    lidl_plus: /\blidl\s+plus\s+price\b/gi,
+    asda_rewards: /\basda\s+rewards\s+price\b/gi,
+};
+/** Tesco prints the member price BEFORE the words ("£2.00 Clubcard Price £2.50" = £2.00 with Clubcard, £2.50 without). For every
+ *  other scheme an amount on both sides of the words is ambiguous, so neither is taken as the loyalty price or the regular one. */
+const AMOUNT_BEFORE_WORDS: ReadonlySet<LoyaltyScheme> = new Set(['clubcard']);
+
+/** The shop named in `shop` ("Tesco", "sainsburys", "Sainsbury’s Local"), or null for one we do not know. */
+export function findGroceryShop(shop: string): GroceryShop | null {
+    const s = shop.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim();
+    if (!s) return null;
+    for (const g of GROCERY_SHOPS) {
+        if (g.key === s.replace(/[^a-z]/g, '')) return g;
+        if (g.aliases.some((a) => new RegExp(`(?:^|[^a-z])${escapeRe(a)}(?:$|[^a-z])`).test(s))) return g;
+    }
+    return null;
+}
+
+function escapeRe(s: string): string {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hostOf(url: string): string {
+    try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
+}
+
+function onDomain(url: string, domains: readonly string[]): boolean {
+    const h = hostOf(url);
+    return domains.some((d) => h === d || h.endsWith(`.${d}`));
+}
+
+// ── Payloads (allowlist: item words, shop, country) ──────────────────────────
+
+export interface GrocerySearchPayload {
+    search_queries: string[];
+    objective: string;
+    mode: 'fast';
+    max_chars_total: number;
+    advanced_settings: { location: string; max_results: number; source_policy: { include_domains: string[] } };
+}
+
+export interface GroceryExtractPayload {
+    urls: string[];
+    objective: string;
+    max_chars_total: number;
+    advanced_settings: {
+        fetch_policy: { max_age_seconds: number; disable_cache_fallback: true; timeout_seconds: number };
+        excerpt_settings: { max_chars_per_result: number };
+        full_content: { max_chars_per_result: number };
+    };
+}
+
+const SCHEME_NAME: Readonly<Record<LoyaltyScheme, string>> = {
+    clubcard: 'Clubcard', nectar: 'Nectar', more: 'More Card', lidl_plus: 'Lidl Plus', asda_rewards: 'Asda Rewards',
+};
+
+const GROCERY_SEARCH_RESULTS = 10;
+
+/** Built only from the cleaned item words, the shop (from GROCERY_SHOPS, not typed text) and the country code. */
+export function buildGrocerySearchPayload(item: string, shop: GroceryShop, country: string): GrocerySearchPayload {
+    const q = sanitizeFreeText(item, 80);
+    const scheme = shop.scheme ? ` and any ${SCHEME_NAME[shop.scheme]} price` : '';
+    return {
+        search_queries: [`${q} ${shop.name}`, `${q} ${shop.name} price`],
+        objective: `Find the ${shop.name} product page for "${q}" in ${country} showing its price in GBP${scheme}. ` +
+            `A price comparison page that lists the ${shop.name} price for it is also useful. Skip recipes, news and category pages.`,
+        mode: 'fast',
+        max_chars_total: 8000,
+        advanced_settings: {
+            location: country.toLowerCase(),
+            max_results: GROCERY_SEARCH_RESULTS,
+            source_policy: { include_domains: [...shop.domains, ...GROCERY_COMPARISON_DOMAINS] },
+        },
+    };
+}
+
+export function buildGroceryExtractPayload(urls: readonly string[], item: string, shop: GroceryShop, timeoutSeconds: number): GroceryExtractPayload {
+    const safe: string[] = [];
+    for (const u of urls) {
+        const ok = validateOfferUrl(u);
+        if (ok && !safe.includes(ok)) safe.push(ok);
+        if (safe.length >= MAX_EXTRACT_URLS) break;
+    }
+    const scheme = shop.scheme ? `, the ${SCHEME_NAME[shop.scheme]} price with its words and any offer dates` : '';
+    return {
+        urls: safe,
+        objective: `Read this page for "${sanitizeFreeText(item, 80)}" at ${shop.name}. Quote the product name, the shelf price${scheme}, ` +
+            'and any multibuy or meal deal wording exactly as printed.',
+        max_chars_total: 12000,
+        advanced_settings: {
+            // A copy at most a day old, read live if Parallel has none that fresh; never a cached fallback (rule A).
+            fetch_policy: { max_age_seconds: PRICE_MAX_AGE_SECONDS, disable_cache_fallback: true, timeout_seconds: Math.max(1, Math.min(60, Math.round(timeoutSeconds))) },
+            excerpt_settings: { max_chars_per_result: EXTRACT_EXCERPT_CHARS },
+            full_content: { max_chars_per_result: EXTRACT_FULL_CONTENT_CHARS },
+        },
+    };
+}
+
+// ── The model's reading (untrusted) ──────────────────────────────────────────
+
+export const GROCERY_SCHEMA = {
+    type: 'OBJECT',
+    properties: {
+        readings: {
+            type: 'ARRAY',
+            items: {
+                type: 'OBJECT',
+                properties: {
+                    sourceIndex: { type: 'INTEGER' },
+                    isProductPage: { type: 'BOOLEAN' },
+                    isWantedItem: { type: 'BOOLEAN' },
+                    isAdultProduct: { type: 'BOOLEAN' },
+                    title: { type: 'STRING' },
+                    price: { type: 'NUMBER', nullable: true },
+                    priceText: { type: 'STRING', nullable: true },
+                    loyaltyPrice: { type: 'NUMBER', nullable: true },
+                    loyaltyText: { type: 'STRING', nullable: true },
+                },
+                required: ['sourceIndex', 'isProductPage', 'isWantedItem', 'isAdultProduct', 'title'],
+            },
+        },
+    },
+    required: ['readings'],
+};
+
+export const GROCERY_INSTRUCTION = [
+    COMMON_RULES,
+    'Task: the data is one or more supermarket or price-comparison pages ([SOURCE n]). For each page about the wanted item at the',
+    'wanted shop, return sourceIndex (the n shown), isProductPage (true only for one product; false for a list, search, recipe or',
+    'category page), isWantedItem (true only if this product IS the wanted item, not something that merely contains its name),',
+    'isAdultProduct, and title (the product name as printed). price = the ordinary shelf price at the wanted shop for ONE unit,',
+    'in major units: not a loyalty-card or member price, not a multibuy ("Any 2 for £4"), meal deal, "was" or per kg / per litre',
+    'price. priceText = a short verbatim quote containing that price; on a comparison page the quote must include the shop\'s name.',
+    'loyaltyPrice and loyaltyText: the member price with its scheme words exactly as printed (e.g. "£2.00 Clubcard Price") and,',
+    'if printed, the offer dates; null when the page shows none. Return at most 4 readings.',
+].join(' ');
+
+interface GrocerySource {
+    url: string;
+    title: string | null;
+    text: string;
+    kind: 'own' | 'comparison';
+    copyDay: string | null;
+}
+
+// ── Code checks over the page text ───────────────────────────────────────────
+
+const AMOUNT = String.raw`£\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?`;
+/** Multibuy and meal-deal wording with its amount: never a unit price, regular or loyalty. */
+const MULTIBUY_SEGMENT_RE = new RegExp(
+    String.raw`\b(?:any\s+)?\d+\s*(?:for|x)\s*${AMOUNT}|\bmeal\s+deal\b[^£\n]{0,30}${AMOUNT}|${AMOUNT}\s+meal\s+deal\b|` +
+    String.raw`\bbuy\s+\d+\s+get\s+\d+\b|\bhalf\s+price\s+when\b|\bmix\s*(?:&|and)\s*match\b[^£\n]{0,30}(?:${AMOUNT})?`,
+    'gi',
+);
+const MULTIBUY_WORDS_RE = /\b(?:any\s+)?\d+\s*(?:for|x)\s*£|\bmeal\s+deal\b|\bbuy\s+\d+\s+get\b|\bmix\s*(?:&|and)\s*match\b|\bhalf\s+price\s+when\b/i;
+
+function norm(s: string): string {
+    return s.replace(/[*_`\\]/g, '').replace(/[’]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** The page lines (or two lines joined) that contain the quote. Empty when it cannot be placed: nothing is then read from it. */
+export function linesHolding(quote: string, pageText: string): string[] {
+    const needle = norm(quote);
+    if (needle.length < 3) return [];
+    const lines = pageText.split('\n').map((l) => l.trim()).filter(Boolean);
+    const one = lines.filter((l) => norm(l).includes(needle));
+    if (one.length > 0) return one;
+    const two: string[] = [];
+    for (let i = 0; i + 1 < lines.length; i++) {
+        const joined = `${lines[i]} ${lines[i + 1]}`;
+        if (norm(joined).includes(needle)) two.push(joined);
+    }
+    return two;
+}
+
+interface Segment { start: number; end: number }
+
+interface SchemeHit {
+    /** The loyalty amount the page prints beside the words, or null when there is none or it is ambiguous. */
+    minor: number | null;
+    /** Text to blank out before reading a regular price: the words and every amount that might be the loyalty one. */
+    blank: Segment[];
+}
+
+/** Every appearance of any scheme's words in `line`, with the amount beside it read by the shop's convention. */
+function schemeHits(line: string, scheme: LoyaltyScheme): SchemeHit[] {
+    const out: SchemeHit[] = [];
+    const tokens = moneyTokens(line, 'GBP').filter((t) => markerFitsCurrency(t.marker, 'GBP'));
+    for (const [name, re] of Object.entries(SCHEME_PHRASE) as [LoyaltyScheme, RegExp][]) {
+        for (const m of line.matchAll(new RegExp(re.source, 'gi'))) {
+            const start = m.index ?? 0;
+            const end = start + m[0].length;
+            const before = tokens.filter((t) => t.end <= start && /^[ \t:]*$/.test(line.slice(t.end, start))).pop();
+            const after = tokens.find((t) => t.start >= end && /^[ \t:]*$/.test(line.slice(end, t.start)));
+            const blank: Segment[] = [{ start, end }];
+            let minor: number | null = null;
+            if (AMOUNT_BEFORE_WORDS.has(name)) {
+                const pick = before ?? after;
+                if (pick) { minor = pick.minor; blank.push({ start: pick.start, end: pick.end }); }
+            } else {
+                if (before) blank.push({ start: before.start, end: before.end });
+                if (after) blank.push({ start: after.start, end: after.end });
+                // Amounts on both sides: which is the member price is not certain, so neither is taken.
+                minor = before && after ? null : (before ?? after)?.minor ?? null;
+            }
+            // Another scheme's words at this shop blank the amount but never give a loyalty price.
+            out.push({ minor: name === scheme ? minor : null, blank });
+        }
+    }
+    return out;
+}
+
+function blankOut(line: string, segments: readonly Segment[]): string {
+    let out = line;
+    for (const s of segments) out = out.slice(0, s.start) + ' '.repeat(Math.max(0, s.end - s.start)) + out.slice(s.end);
+    return out;
+}
+
+/** A line with every loyalty and multibuy part blanked: what is left can hold a plain shelf price. */
+function regularOnly(line: string, scheme: LoyaltyScheme | null): string {
+    const segs: Segment[] = [];
+    for (const h of schemeHits(line, scheme ?? 'clubcard')) segs.push(...h.blank);
+    for (const m of line.matchAll(MULTIBUY_SEGMENT_RE)) segs.push({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
+    return blankOut(line, segs);
+}
+
+/** Is `minor` a plain shelf price on this line (no loyalty, multibuy, unit-rate or "was/from" beside it)? */
+export function plainShelfPrice(line: string, minor: number, scheme: LoyaltyScheme | null): boolean {
+    if (NOT_SHOPPER_PRICE_RE.test(line)) return false;
+    const left = regularOnly(line, scheme);
+    return priceTextSupports(left, minor, 'GBP') === 'ok' && !claimedPriceIsQualified(left, minor, 'GBP');
+}
+
+/** Every alias of every shop in a line, as [start, end, shop key]. */
+function shopMentions(line: string): { start: number; end: number; key: string }[] {
+    const lower = line.toLowerCase().replace(/[’`]/g, "'");
+    const out: { start: number; end: number; key: string }[] = [];
+    for (const g of GROCERY_SHOPS) {
+        for (const a of g.aliases) {
+            for (const m of lower.matchAll(new RegExp(`(?<![a-z])${escapeRe(a)}(?![a-z])`, 'g'))) {
+                out.push({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length, key: g.key });
+            }
+        }
+    }
+    return out;
+}
+
+/** Most characters between a shop's name and its price on a comparison page. */
+const SHOP_NEAR_CHARS = 40;
+
+/** On a comparison line: is `minor` printed with this shop's name nearer to it than any other shop's? */
+export function namesShopBeside(line: string, shop: GroceryShop, minor: number): boolean {
+    const tokens = moneyTokens(line, 'GBP').filter((t) => t.minor === minor && markerFitsCurrency(t.marker, 'GBP'));
+    const shops = shopMentions(line);
+    return tokens.some((t) => {
+        const gap = (s: { start: number; end: number }) => (s.end <= t.start ? t.start - s.end : s.start >= t.end ? s.start - t.end : 0);
+        const ours = Math.min(...shops.filter((s) => s.key === shop.key).map(gap));
+        const others = Math.min(...shops.filter((s) => s.key !== shop.key).map(gap));
+        return Number.isFinite(ours) && ours <= SHOP_NEAR_CHARS && ours < others;
+    });
+}
+
+// ── Offer dates ──────────────────────────────────────────────────────────────
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const DATE_SRC = String.raw`(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})|(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+(\d{4}))?`;
+const END_RE = new RegExp(String.raw`\b(?:until|till|til|to|ends?|ending|expires?|expiring|end\s+date:?|offer\s+ends|valid\s+(?:until|till|to))\s+(?:on\s+)?(?:[a-z]+day,?\s+)?(?:${DATE_SRC})`, 'gi');
+const START_RE = new RegExp(String.raw`\b(?:from|starts?|starting)\s+(?:on\s+)?(?:[a-z]+day,?\s+)?(?:${DATE_SRC})`, 'gi');
+
+function isoFrom(m: RegExpMatchArray, today: IsoDay): IsoDay | null {
+    let d: number; let mo: number; let y: number;
+    if (m[1]) {
+        d = Number(m[1]); mo = Number(m[2]); y = Number(m[3]);
+        if (y < 100) y += 2000;
+    } else {
+        d = Number(m[4]); mo = MONTHS.indexOf(m[5].slice(0, 3).toLowerCase()) + 1; y = m[6] ? Number(m[6]) : Number(today.slice(0, 4));
+    }
+    if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && y >= 2000 && y < 2100)) return null;
+    const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return Number.isFinite(Date.parse(`${iso}T00:00:00Z`)) ? iso : null;
+}
+
+/**
+ * Does the offer text say this offer is not on `today`: a printed end date before it, or a start date after it? A date that cannot
+ * be read is ignored; an end date with no year is read in today's year (an offer that ended "2 Jan" read on 30 Dec is then
+ * taken as ended: the safe direction, the regular price stays).
+ */
+export function offerNotCurrent(text: string, today: IsoDay): boolean {
+    for (const m of text.matchAll(END_RE)) {
+        const end = isoFrom(m, today);
+        if (end && end < today) return true;
+    }
+    for (const m of text.matchAll(START_RE)) {
+        const start = isoFrom(m, today);
+        if (start && start > today) return true;
+    }
+    return false;
+}
+
+// ── Checking one reading ─────────────────────────────────────────────────────
+
+function stems(text: string): string[] {
+    return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3).map((w) => w.replace(/s$/, ''));
+}
+
+/** At least half the item's words (and at least one) in the product's name: a "milk" search is not "milk chocolate"-blind, but it is not "bread". */
+function titleFits(title: string, item: string): boolean {
+    const want = stems(item);
+    if (want.length === 0) return false;
+    const have = title.toLowerCase();
+    const hits = want.filter((w) => have.includes(w)).length;
+    return hits >= Math.max(1, Math.ceil(want.length / 2));
+}
+
+export interface GroceryReading {
+    sourceIndex?: unknown;
+    isProductPage?: unknown;
+    isWantedItem?: unknown;
+    isAdultProduct?: unknown;
+    title?: unknown;
+    price?: unknown;
+    priceText?: unknown;
+    loyaltyPrice?: unknown;
+    loyaltyText?: unknown;
+}
+
+/** Why a reading was not used (tests and coarse trace only; never page text). */
+export type GroceryRejection =
+    | 'not_product' | 'wrong_item' | 'unsuitable' | 'missing_price' | 'not_beside_shop' | 'old_copy';
+
+/** One reading checked against its page. The price, or why not. Loyalty problems only drop the loyalty price. */
+export function checkGroceryReading(
+    r: GroceryReading,
+    src: GrocerySource,
+    shop: GroceryShop,
+    item: string,
+    today: IsoDay,
+    nowIso: string,
+): { ok: true; evidence: PriceEvidence } | { ok: false; reason: GroceryRejection } {
+    if (copyIsTooOld(src.copyDay, nowIso, MAX_COPY_AGE_DAYS)) return { ok: false, reason: 'old_copy' };
+    if (r.isProductPage !== true || looksLikeListingPage(src.url, src.text)) return { ok: false, reason: 'not_product' };
+    // Each must be stated: an unanswered flag is a no.
+    if (r.isAdultProduct !== false) return { ok: false, reason: 'unsuitable' };
+    const title = sanitizeFreeText(r.title, 140);
+    if (r.isWantedItem !== true || !title || !titleFits(title, item)) return { ok: false, reason: 'wrong_item' };
+
+    // ── The regular price ────────────────────────────────────────────────
+    const amountMinor = majorToMinor(r.price, 'GBP');
+    const priceText = sanitizeFreeText(r.priceText, 120);
+    if (amountMinor === null || !priceText || !snippetAppearsIn(priceText, src.text)) return { ok: false, reason: 'missing_price' };
+    if (priceTextSupports(priceText, amountMinor, 'GBP') !== 'ok') return { ok: false, reason: 'missing_price' };
+    const priceLines = linesHolding(priceText, src.text);
+    const shelfLine = priceLines.find((l) => plainShelfPrice(l, amountMinor, shop.scheme));
+    if (!shelfLine) return { ok: false, reason: 'missing_price' };
+    if (src.kind === 'comparison' && !namesShopBeside(shelfLine, shop, amountMinor)) return { ok: false, reason: 'not_beside_shop' };
+
+    const evidence: PriceEvidence = {
+        amountMinor,
+        currency: 'GBP',
+        source: 'search',
+        seenDay: src.copyDay ?? today,
+        shop: shop.name,
+        url: src.url,
+    };
+
+    // ── The loyalty price (dropped, never guessed, on any doubt) ─────────
+    const loyalty = shop.scheme ? loyaltyFrom(r, src, shop, shop.scheme, amountMinor, today) : null;
+    if (loyalty !== null && shop.scheme) {
+        evidence.loyaltyMinor = loyalty;
+        evidence.loyaltyScheme = shop.scheme;
+    }
+    return { ok: true, evidence };
+}
+
+function loyaltyFrom(r: GroceryReading, src: GrocerySource, shop: GroceryShop, scheme: LoyaltyScheme, regular: number, today: IsoDay): number | null {
+    const claimed = majorToMinor(r.loyaltyPrice, 'GBP');
+    const text = sanitizeFreeText(r.loyaltyText, 160);
+    if (claimed === null || !text || !snippetAppearsIn(text, src.text)) return null;
+    if (!(claimed < regular)) return null;
+    for (const line of linesHolding(text, src.text)) {
+        const hit = schemeHits(line, scheme).find((h) => h.minor === claimed);
+        if (!hit) continue;
+        // "Any 2 for £4 Clubcard Price", "Meal deal £3.85 Clubcard Price": not a unit price.
+        if (MULTIBUY_WORDS_RE.test(line) || MULTIBUY_WORDS_RE.test(text)) return null;
+        if (src.kind === 'comparison' && !namesShopBeside(line, shop, claimed)) continue;
+        // Any printed offer date on the product page that says it is not on today drops the loyalty price. Shops print it a few
+        // lines away ("Offer valid for delivery from ... until ..."), and the product's own page (other products' sections are
+        // already cut) holds one offer. SAFE DIRECTION: a stray past date costs the loyalty price, never shows an ended one.
+        if (offerNotCurrent(`${text}\n${src.text}`, today)) return null;
+        return claimed;
+    }
+    return null;
+}
+
+// ── The lookup ───────────────────────────────────────────────────────────────
+
+export interface GroceryPriceInput {
+    /** The item as the person wrote it ("semi skimmed milk", "bread for my mum"). */
+    item: string;
+    /** The shop as the person or the bank named it ("Tesco", "SAINSBURYS"). */
+    shop: string;
+    /** ISO 3166-1 alpha-2 ('GB'). */
+    country: string;
+    /** The person's own day, 'YYYY-MM-DD' (offer end dates are read against it). */
+    today: IsoDay;
+}
+
+export interface GroceryPriceDeps {
+    parallelKey: string;
+    llm: Pick<LlmClient, 'structured'>;
+    fetchImpl?: typeof fetch;
+    now?: () => number;
+    /** Overall deadline; defaults to OVERALL_DEADLINE_MS (15 s). */
+    deadlineMs?: number;
+    /** Coarse, non-sensitive trace (no item, no page text). */
+    trace?: (event: GroceryTraceEvent) => void;
+}
+
+export type GroceryTraceEvent =
+    | { stage: 'search'; ok: boolean; results?: number; errorKind?: string }
+    | { stage: 'extract'; ok: boolean; pages?: number; errorKind?: string }
+    | { stage: 'model'; ok: boolean; readings?: number }
+    | { stage: 'reading'; index: number; kind: 'own' | 'comparison'; outcome: 'price' | GroceryRejection };
+
+/** The cleaned item words that may leave, or '' when the text names no product. */
+export function groceryQuery(item: string): string {
+    const masked = maskForSearch(item);
+    return sanitizeShoppingQuery(itemFromPhrase(masked));
+}
+
+/** Pages of each kind that are read (one extract call, at most MAX_EXTRACT_URLS in all). */
+const OWN_PAGES_TO_READ = 2;
+const COMPARISON_PAGES_TO_READ = 2;
+const MAX_GROCERY_PAGE_CHARS = 5_000;
+
+/** Thrown for a provider failure the caller must see (auth, payment, the ceiling): never turned into "no price". */
+export class GroceryLookupFailed extends Error {
+    constructor(public kind: string, public status: number | null = null) {
+        super(`grocery lookup ${kind}`);
+        this.name = 'GroceryLookupFailed';
+    }
+}
+
+/**
+ * At most one PriceEvidence for `item` at `shop`, or null when no page proves one. Throws GroceryLookupFailed when the search
+ * itself failed (so the caller can tell "no price" from "could not look"). Makes at most two Parallel requests (one search, one
+ * extract) and one model call.
+ */
+export async function groceryPrice(input: GroceryPriceInput, deps: GroceryPriceDeps): Promise<PriceEvidence | null> {
+    const now = deps.now ?? Date.now;
+    const trace = deps.trace ?? (() => {});
+    const country = input.country.trim().toUpperCase();
+    if (GROCERY_MARKETS[country] !== 'GBP') return null;
+    const shop = findGroceryShop(input.shop);
+    if (!shop) return null;
+    const item = groceryQuery(input.item);
+    if (!item) return null;
+
+    const startedAt = now();
+    const deadlineAt = startedAt + (deps.deadlineMs ?? OVERALL_DEADLINE_MS);
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), Math.max(1, deadlineAt - now()));
+    const left = () => deadlineAt - now();
+    const parallel = { apiKey: deps.parallelKey, fetchImpl: deps.fetchImpl };
+    try {
+        // 1. One search, on the shop's own site and the comparison sites only.
+        let found: ParallelPage[];
+        try {
+            const raw = await postJson(parallel, '/v1/search', buildGrocerySearchPayload(item, shop, country), {
+                timeoutMs: Math.min(SEARCH_TIMEOUT_MS, left()), signal: abort.signal,
+            });
+            found = parsePages(raw, MAX_SEARCH_EXCERPT_CHARS);
+            trace({ stage: 'search', ok: true, results: found.length });
+        } catch (e) {
+            const kind = e instanceof ParallelError ? e.kind : 'unknown';
+            trace({ stage: 'search', ok: false, errorKind: kind });
+            throw new GroceryLookupFailed(kind, e instanceof ParallelError ? e.status : null);
+        }
+        const usable = (p: ParallelPage) => !looksLikeNonProductUrl(p.url) && !urlIsNamedAfterQuery(p.url, item);
+        const own = found.filter((p) => onDomain(p.url, shop.domains) && usable(p)).slice(0, OWN_PAGES_TO_READ);
+        const comparison = found.filter((p) => onDomain(p.url, GROCERY_COMPARISON_DOMAINS) && usable(p)).slice(0, COMPARISON_PAGES_TO_READ);
+        const wanted = [...own.map((p) => ({ url: p.url, kind: 'own' as const })), ...comparison.map((p) => ({ url: p.url, kind: 'comparison' as const }))];
+        if (wanted.length === 0) return null;
+
+        // 2. One extract call for those pages: a copy at most a day old, no cached fallback.
+        const readMs = Math.min(FRESH_READ_TIMEOUT_MS, left() - PASS2_RESERVE_MS);
+        if (readMs < MIN_STAGE_MS) return null;
+        let pages: ParallelPage[];
+        try {
+            const raw = await postJson(parallel, '/v1/extract', buildGroceryExtractPayload(wanted.map((w) => w.url), item, shop, Math.max(1, Math.floor(readMs / 1000) - 1)), {
+                timeoutMs: readMs, signal: abort.signal,
+            });
+            pages = parsePages(raw, EXTRACT_EXCERPT_CHARS);
+            trace({ stage: 'extract', ok: true, pages: pages.length });
+        } catch (e) {
+            const kind = e instanceof ParallelError ? e.kind : 'unknown';
+            trace({ stage: 'extract', ok: false, errorKind: kind });
+            throw new GroceryLookupFailed(kind, e instanceof ParallelError ? e.status : null);
+        }
+        const nowIso = new Date(now()).toISOString();
+        const sources: GrocerySource[] = [];
+        for (const w of wanted) {
+            const page = pages.find((p) => isSamePage(p.url, w.url));
+            if (!page) continue;
+            const body = page.fullContent || page.excerpts.join('\n');
+            const text = productPageLines(body).join('\n').slice(0, MAX_GROCERY_PAGE_CHARS);
+            if (!text.trim() || copyIsTooOld(page.acquiredDay, nowIso, MAX_COPY_AGE_DAYS)) continue;
+            sources.push({ url: w.url, title: page.title, text, kind: w.kind, copyDay: page.acquiredDay });
+        }
+        if (sources.length === 0) return null;
+
+        // 3. One model call: which product, and the quotes. Everything it says is checked below.
+        const modelMs = Math.min(PASS2_FAILOVER_TIMEOUT_MS, left());
+        const nonce = randomUUID().replace(/-/g, '');
+        const wantedBlock = `Wanted item: ${item}\nWanted shop: ${shop.name}${shop.scheme ? ` (loyalty scheme: ${SCHEME_NAME[shop.scheme]})` : ''}\nCurrency: GBP. Country: ${country}.`;
+        const data = sources.map((s, i) => `[SOURCE ${i}] ${s.kind === 'own' ? `${shop.name} page` : 'comparison page'}: ${neutralize(s.title ?? '', 160)}\n${neutralize(s.text, MAX_GROCERY_PAGE_CHARS)}`).join('\n\n');
+        let readings: GroceryReading[];
+        try {
+            const out = await modelJson({
+                llm: deps.llm, system: GROCERY_INSTRUCTION, prompt: `${wantedBlock}\n\n<data id="${nonce}">\n${data}\n</data>`,
+                schema: GROCERY_SCHEMA, timeoutMs: modelMs, requiredKey: 'readings', signal: abort.signal,
+            }) as { readings?: unknown };
+            readings = Array.isArray(out.readings) ? (out.readings as unknown[]).slice(0, 8).map((r) => (r && typeof r === 'object' ? r : {}) as GroceryReading) : [];
+            trace({ stage: 'model', ok: true, readings: readings.length });
+        } catch {
+            trace({ stage: 'model', ok: false });
+            throw new GroceryLookupFailed('model');
+        }
+
+        // 4. Code: the shop's own page first, then a comparison page. The first reading that passes every check wins.
+        for (let i = 0; i < sources.length; i++) {
+            for (const r of readings.filter((x) => x.sourceIndex === i)) {
+                const res = checkGroceryReading(r, sources[i], shop, item, input.today, nowIso);
+                trace({ stage: 'reading', index: i, kind: sources[i].kind, outcome: res.ok ? 'price' : res.reason });
+                if (res.ok) return res.evidence;
+            }
+        }
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}

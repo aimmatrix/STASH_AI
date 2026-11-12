@@ -34,6 +34,8 @@
 //   brain/billingText.ts  CANCEL / BILLING: the portal could not be opened                 error name + HTTP status words (stripeWhy)
 //   server/waitlist.ts, store/store.ts  onWarn                                              a file path only
 //   analytics.ts          an event could not be saved                                       the error's name only
+//   search/quota.ts       Parallel answered 401/402/403: search off for an hour (OPERATOR)  the HTTP status and fixed words only; never
+//                                                                                          a query, item, shop, person or key
 //   scripts/demo.ts       one line per demo persona; guard.log (rejected demo replies)      synthetic personas only (simulator artefact)
 //   scripts/*.ts          owner CLI tools (report to the terminal, not a log)               not server logs
 export const MASK = '•••';
