@@ -188,6 +188,22 @@ function openAbout(state: UserState, splitId: string, ref: string): boolean {
   return splitQuestions(state).some(({ q, a }) => isOpen(q) && a.s === splitId && a.r === ref);
 }
 
+/**
+ * Run 7 tester defect 2: a credit that may be this share's money supersedes a nudge ("Has Jay paid the £20 for dinner?") or a claim
+ * ("Jay says they've paid the £20. Has it arrived?") still waiting about the same share. The question about the credit itself replaces
+ * it, so the credit is held and asked about ONCE as a possible repayment (never also as money in from a person), and the nudge never
+ * goes later. Not yet asked: closed unasked (no ledger entry, no nudge counted, so a "no" to the credit lets it come back on its own
+ * timing). Already asked: closed too (its reply would now be answering the wrong thing); a nudge's ledger entry is closed as answered
+ * (its count has already moved on), a claim's is left to lapse, so a "no" to the credit lets "Has it arrived?" be asked again later.
+ */
+function supersede(state: UserState, q: Question, a: SplitAsk, now: Date): void {
+  const wasAsked = q.status === 'asked';
+  q.status = 'skipped';
+  q.answeredAt = now.toISOString();
+  if (wasAsked && a.t === 'nudge' && (state.asked ?? []).some((e) => e.key.toLowerCase() === a.key && !e.outcome)) settleAsk(state, a.key, 'answered', now);
+  if (state.flow?.type === 'free_text_answer' && state.flow.questionId === q.id) state.flow = undefined;
+}
+
 /** Step 3: each new credit from the last SPLIT_MATCH_DAYS that no share or question holds yet. */
 function matchCredits(state: UserState, now: Date): void {
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
@@ -211,10 +227,13 @@ function matchCredits(state: UserState, now: Date): void {
       person.paidTxnId = t.id;
       continue;
     }
-    // Not sure: one question, about this one credit, and only one question about a share at a time (a second credit waits for it).
-    if (openAbout(state, split.id, person.ref)) continue;
+    // Not sure: one question, about this one credit, and only one question about a credit for a share at a time (a second credit
+    // waits for it). A waiting nudge or claim about the share does not stop it: the credit's own question replaces it (supersede).
+    const open = splitQuestions(state).filter(({ q, a }) => isOpen(q) && a.s === split.id && a.r === person.ref);
+    if (open.some(({ a }) => a.t === 'match')) continue;
     const key = matchKey(t.id);
     if (!shouldAsk(state, key, now)) continue;
+    for (const { q, a } of open) supersede(state, q, a, now);
     const left = leftToPay(person);
     const net = t.amount <= left && spendOf(state, split) !== undefined;
     const a: SplitAsk = { t: 'match', key, ...base(split, person), c: t.id, amt: t.amount, payer, why: m.why, net };

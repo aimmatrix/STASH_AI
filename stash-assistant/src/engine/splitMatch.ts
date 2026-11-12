@@ -5,12 +5,15 @@
 //
 // Which share a credit pays, as rules only. FAIL-SAFE (money in, PLAN.md rule 1): a credit is SURE to be a share only when
 //   - its bank text carries that share's own reference ('STASH-AB12') AND the amount is exactly what is left to pay, or
-//   - exactly one open share has that exact amount left AND the payer's bank name has the share's first name in it ('JAY OKAFOR' for Jay);
+//   - exactly one open share has that exact amount left AND the payer's bank name is shaped like a person's (two or three words, no
+//     company or shop word) and STARTS with the share's first name ('JAY OKAFOR' for Jay; run 7 tester defect 1: 'BLUE JAY CAFE' and
+//     'JAY BEE REFUNDS LTD' are not Jay, and 'OKAFOR JAY' or a bare 'JAY' only asks);
 // and in both cases only when the spend the share belongs to can still be found (or the split never had one). Everything else that
 // could be a share (two shares of that amount, a name that does not agree, only an initial, a part amount, a reference with another
 // amount, a spend that cannot be found) is NOT SURE and asks one question. Anything further off is not a share at all, and the credit
-// goes to the normal money-in rules. An amount alone never marks anything paid: telling someone they were paid when they were not is the
-// unsafe direction.
+// goes to the normal money-in rules. A payer shaped like a business (a company, shop or refund word) is never a share by name or amount
+// (only its own reference can make it one): its credit goes to the normal money-in rules, which hold it and ask. An amount alone never
+// marks anything paid: telling someone they were paid when they were not is the unsafe direction.
 import type { IsoDay, Pence } from '../types';
 import { addDays } from '../clock';
 
@@ -77,7 +80,8 @@ const tokens = (s: string): string[] => s.toUpperCase().split(/[^\p{L}]+/u).filt
 
 /**
  * Does the payer's bank name agree with the share's first name? 'full': the whole first name is one of its words ('JAY OKAFOR', 'OKAFOR
- * JAY'); 'initial': only its first letter stands alone ('J OKAFOR'), which is not enough to be sure; 'none' otherwise.
+ * JAY'); 'initial': only its first letter stands alone ('J OKAFOR'), which is not enough to be sure; 'none' otherwise. This only says
+ * the name COULD be theirs (it picks which share a question is about, and lets a part amount ask): a SURE match needs surelyNamed.
  */
 export function nameAgreement(payer: string, firstName: string): 'full' | 'initial' | 'none' {
   const name = tokens(firstName)[0];
@@ -86,6 +90,48 @@ export function nameAgreement(payer: string, firstName: string): 'full' | 'initi
   if (words.includes(name)) return 'full';
   if (words.includes(name.charAt(0))) return 'initial';
   return 'none';
+}
+
+/**
+ * Words that make a payer a business, not a person: legal forms, shops and places that sell, and refund wording. FAIL-SAFE (money in):
+ * a word here wrongly on a person's name ('JAY BAR') only means the credit is not matched by name and goes to the normal money-in rules
+ * (held and asked); a business word missing from here can at most make an ask, because a SURE match also needs a person-shaped name.
+ */
+const BUSINESS_WORDS = new Set([
+  'LTD', 'LIMITED', 'PLC', 'LLP', 'LLC', 'INC', 'CORP', 'CIC', 'COMPANY', 'GROUP', 'HOLDINGS', 'SERVICES', 'SOLUTIONS', 'TRADING',
+  'TRADERS', 'ENTERPRISES', 'ENTERPRISE', 'INTERNATIONAL', 'GLOBAL', 'VENTURES', 'PARTNERS', 'AGENCY', 'CONSULTING', 'LOGISTICS', 'SONS',
+  'BROS', 'SHOP', 'SHOPS', 'STORE', 'STORES', 'CAFE', 'COFFEE', 'RESTAURANT', 'BAR', 'PUB', 'KITCHEN', 'BAKERY', 'DELI', 'GRILL', 'PIZZA',
+  'FOODS', 'HOTEL', 'HOTELS', 'SUPERMARKET', 'MARKET', 'MARKETS', 'SALON', 'BARBERS', 'STUDIO', 'STUDIOS', 'GARAGE', 'MOTORS', 'CENTRE',
+  'CENTER', 'CLUB', 'GYM', 'FITNESS', 'BANK', 'INSURANCE', 'FINANCE', 'ENERGY', 'TRAVEL', 'LETTINGS', 'ESTATES', 'PROPERTIES', 'COUNCIL',
+  'SCHOOL', 'COLLEGE', 'UNIVERSITY', 'CHARITY', 'HMRC', 'DWP', 'NHS', 'GOV', 'GOVUK', 'ORG', 'REFUND', 'REFUNDS', 'REFUNDED', 'REVERSAL',
+  'REVERSED', 'RETURN', 'RETURNS', 'CHARGEBACK', 'CASHBACK', 'REWARD', 'REWARDS',
+]);
+const TITLES = new Set(['MR', 'MRS', 'MS', 'MISS', 'DR', 'MX']);
+
+/**
+ * The payer's bank name as a shape: 'business' (any business word: 'BLUE JAY CAFE', 'JAY BEE REFUNDS LTD'), 'person' (after a title,
+ * two or three words of letters whose last is a surname of 2+ letters, or all initials: 'JAY OKAFOR', 'MR JAY OKAFOR', 'J OKAFOR'), or
+ * 'other' (one word, four or more, a lone-letter surname: 'JAY', 'MR JAY O').
+ */
+export function payerShape(payer: string): 'person' | 'business' | 'other' {
+  if (tokens(payer).some((t) => BUSINESS_WORDS.has(t))) return 'business';
+  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const words = raw.length > 0 && TITLES.has(raw[0]) ? raw.slice(1) : raw;
+  if (words.length < 2 || words.length > 3 || !words.every((w) => /^\p{L}[\p{L}'-]*$/u.test(w))) return 'other';
+  return words[words.length - 1].length >= 2 || words.every((w) => w.length === 1) ? 'person' : 'other';
+}
+
+/**
+ * Is the payer surely the share's person by name? Only when the bank name is person-shaped and its FIRST word (after a title) is the
+ * whole first name: 'JAY OKAFOR' / 'MR JAY OKAFOR' for Jay. 'OKAFOR JAY', 'J OKAFOR', 'BLUE JAY CAFE', 'JAY' are not sure (FAIL-SAFE:
+ * a name that is only somewhere in the payer's words could be another person or a shop; then it asks or does not match).
+ */
+export function surelyNamed(payer: string, firstName: string): boolean {
+  const name = tokens(firstName)[0];
+  if (!name || name.length < 2 || payerShape(payer) !== 'person') return false;
+  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const words = TITLES.has(raw[0]) ? raw.slice(1) : raw;
+  return words[0] === name;
 }
 
 const RANK = { full: 0, initial: 1, none: 2 } as const;
@@ -116,12 +162,15 @@ export function matchCredit(credit: CreditIn, all: readonly OpenShare[]): Credit
     return share.spendKnown ? { kind: 'sure', share } : { kind: 'ask', share, why: 'spend_lost' };
   }
 
+  // A business-shaped payer is never a share by amount or name (run 7 tester defect 1): the normal money-in rules hold it and ask.
+  if (payerShape(credit.payer) === 'business') return { kind: 'none' };
+
   // 2. The exact amount left on a share.
   const exact = shares.filter((s) => s.leftMinor === credit.amount);
   if (exact.length > 1) return { kind: 'ask', share: best(credit, exact), why: 'two' };
   if (exact.length === 1) {
     const share = exact[0];
-    if (nameAgreement(credit.payer, share.name) !== 'full') return { kind: 'ask', share, why: 'name' };
+    if (!surelyNamed(credit.payer, share.name)) return { kind: 'ask', share, why: 'name' };
     return share.spendKnown ? { kind: 'sure', share } : { kind: 'ask', share, why: 'spend_lost' };
   }
 
