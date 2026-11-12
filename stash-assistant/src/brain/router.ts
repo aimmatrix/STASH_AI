@@ -30,6 +30,7 @@ import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { memoryTurn, touchesMemory } from './memoryTurn';
+import { findOfferFor, findTurn, withFindOffer } from './findTurn';
 import { knowledgeOn } from './knowledge';
 import { handleOptOut } from './stop';
 import { guardReply } from './guard';
@@ -308,6 +309,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
     }
   }
 
+  // 2a. Atlas search (task 10.1): a find sentence, or a yes to "Want me to find some?". SEARCH_ENABLED=1 only: unset, findTurn returns
+  //     false before reading anything.
+  if (await findTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: rr.intent.type, say: (kind, text) => say(c, kind, text) })) return;
+
   // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
   //    was about memory itself or just told Stash about a plan.
   const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type, knowledge: knowledgeOn() });
@@ -443,7 +448,9 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
       ...tagged(perDay, 'left'),
       ...tagged(Math.max(0, remaining), 'left'),
     ];
-    return llmOrTemplate(c, raw, snap, extra, template, 'afford');
+    // Task 10.1 (SEARCH_ENABLED=1 only): an item that fits may get "Want me to find some?" on the end, asked once per item.
+    const findKey = findOfferFor(c.state, topic, { deps: c.deps, snap, now: c.now });
+    return llmOrTemplate(c, raw, snap, extra, template, 'afford', findKey ? (text) => withFindOffer(c.state, findKey, text, c.now) : undefined);
   }
 
   // Any other open question: the LLM may answer from the context, otherwise what we know.
@@ -451,14 +458,16 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
 }
 
 /** Ask the LLM (guarded). A missing, failed or rejected reply falls back to the deterministic template. */
-async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string, topic: 'afford' | 'open'): Promise<void> {
+async function llmOrTemplate(
+  c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string, topic: 'afford' | 'open', finish: (text: string) => string = (text) => text,
+): Promise<void> {
   const { deps, state } = c;
   if (deps.llm) {
     const ctx = buildChatContext(state, snap, extra, topic);
     const reply = await deps.llm.reply(raw, ctx);
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);
-      if (verdict.ok) return say(c, 'reply', verdict.text);
+      if (verdict.ok) return say(c, 'reply', finish(verdict.text));
       const at = nowIso(c);
       state.guardLog.push({ at, reply, reason: verdict.reason });
       // The rejected reply is model text: a live server must not keep it. Whoever builds `deps` decides where it may go: `guardLog`
@@ -467,7 +476,7 @@ async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[
       else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
     }
   }
-  return say(c, 'reply', template);
+  return say(c, 'reply', finish(template));
 }
 
 // ---------------------------------------------------------------------------

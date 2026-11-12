@@ -1,0 +1,187 @@
+// npm run eval:search
+// Task 10.5's live check, the find half (built in task 10.1; the grocery half is task 10.4's). Run by the orchestrator only, once,
+// by hand. It reads 12 fixed find sentences through the chat's own reader (brain/findTurn.ts readFindSentence) and, per case,
+// prints: found or not, shop, price, loyalty price, the page date, seconds.
+//
+//   - No PARALLEL_API_KEY in the environment: NO call of any kind. It prints the cases and "not run", and exits 0.
+//   - PARALLEL_API_KEY and a model key (OPENAI_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY; LLM_PROVIDERS picks as usual): each case
+//     runs the real find (search/service.ts findOptions: search, page read, the model's extraction, every price check), so a price
+//     printed here passed the same checks the chat uses.
+//   - PARALLEL_API_KEY only: the Parallel-only half, one search and one page read per case (the first result), reported with the
+//     page's host and date; the extraction is reported as "not run" (no model to read the page).
+// Hard cap: at most EVAL_SEARCH_MAX_REQUESTS Parallel requests in all (default 60, never above 150, the run's whole cap); a case
+// that would pass it is skipped and reported. The total used is printed at the end. Nothing is stored: the store is in memory and
+// is thrown away. Never prints a key.
+import { fileURLToPath } from 'node:url';
+import { createLlm } from '../src/brain/llm';
+import { readFindSentence } from '../src/brain/findTurn';
+import { createStore, newUserState } from '../src/store/store';
+import { findOptions } from '../src/search/service';
+import { parallelExtract, parallelSearch, type ParallelQueryInput } from '../src/search/parallel';
+import { formatIn } from '../src/money';
+import type { LlmClient, SearchMeta } from '../src/types';
+
+type Env = Record<string, string | undefined>;
+
+/** The 12 product finds, as a person would type them (GBP, GB). */
+export const EVAL_FINDS: readonly string[] = [
+  'find me running shoes under £60',
+  "where's cheapest for an air fryer",
+  'any good headphones up to £40',
+  'find me a kettle under £30',
+  'find a winter coat under £80',
+  'look for wireless earbuds under £50',
+  "I'm looking for a desk lamp under £25",
+  'find me a yoga mat under £20',
+  'find me a backpack under £40',
+  'any good electric toothbrushes under £50',
+  'find me a bluetooth speaker under £30',
+  'find a hair dryer under £35',
+];
+
+export const DEFAULT_MAX_REQUESTS = 60;
+export const HARD_MAX_REQUESTS = 150;
+
+export type EvalMode = 'off' | 'parallel_only' | 'full';
+
+export interface EvalRow {
+  text: string;
+  query: string;
+  found: 'yes' | 'no' | 'not run' | 'skipped';
+  shop: string;
+  price: string;
+  loyalty: string;
+  pageDate: string;
+  seconds: string;
+}
+
+/** Which half can run with the keys in `env`. No Parallel key = no call at all. */
+export function evalMode(env: Env, llm: LlmClient | null): EvalMode {
+  if (!env.PARALLEL_API_KEY?.trim()) return 'off';
+  return llm && typeof llm.structured === 'function' ? 'full' : 'parallel_only';
+}
+
+/** The request cap for this run: EVAL_SEARCH_MAX_REQUESTS when it is a whole number from 1 to HARD_MAX_REQUESTS, else the default. */
+export function maxRequests(env: Env): number {
+  const raw = env.EVAL_SEARCH_MAX_REQUESTS?.trim();
+  const n = raw && /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= HARD_MAX_REQUESTS ? n : DEFAULT_MAX_REQUESTS;
+}
+
+/** The table, one line per case, columns padded. */
+export function formatTable(rows: readonly EvalRow[]): string {
+  const head: EvalRow = { text: 'case', query: 'query', found: 'found' as EvalRow['found'], shop: 'shop', price: 'price', loyalty: 'loyalty', pageDate: 'page date', seconds: 'secs' };
+  const cols: (keyof EvalRow)[] = ['query', 'found', 'shop', 'price', 'loyalty', 'pageDate', 'seconds'];
+  const all = [head, ...rows];
+  const width = (k: keyof EvalRow) => Math.min(40, Math.max(...all.map((r) => String(r[k]).length)));
+  const cell = (r: EvalRow, k: keyof EvalRow) => String(r[k]).slice(0, 40).padEnd(width(k));
+  return all.map((r, i) => `${String(i === 0 ? '#' : i).padStart(2)}  ${cols.map((k) => cell(r, k)).join('  ')}`).join('\n');
+}
+
+const hostOf = (url: string): string => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return '?'; } };
+
+export interface EvalOptions {
+  env: Env;
+  llm: LlmClient | null;
+  fetchImpl?: typeof fetch;
+  print: (line: string) => void;
+}
+
+/** Runs the find half. Returns the rows and the Parallel requests used. With no Parallel key, no fetch is made. */
+export async function runEvalSearch(o: EvalOptions): Promise<{ mode: EvalMode; rows: EvalRow[]; requests: number }> {
+  const mode = evalMode(o.env, o.llm);
+  const cap = maxRequests(o.env);
+  const rows: EvalRow[] = [];
+  let requests = 0;
+  const base: typeof fetch = o.fetchImpl ?? ((input, init) => fetch(input, init));
+  // Counts every Parallel request this script makes, whichever half runs.
+  const counted = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    requests += 1;
+    return base(input, init);
+  }) as typeof fetch;
+
+  const store = createStore();
+  const state = newUserState({ userId: 'eval', name: 'Eval', phone: '+447700900000', personaId: 'eval', tz: 'Europe/London', dailyReminders: false, paused: false, consentAt: '', joinedAt: '' }, []);
+  store.put(state);
+  const today = new Date().toISOString().slice(0, 10);
+
+  for (const text of EVAL_FINDS) {
+    const reading = readFindSentence(text, { names: [], currency: 'GBP', country: 'GB' });
+    const blank: EvalRow = { text, query: '-', found: 'not run', shop: '-', price: '-', loyalty: '-', pageDate: '-', seconds: '-' };
+    if (!reading || reading.kind !== 'search') { rows.push({ ...blank, query: reading ? `(${reading.kind})` : '(not a find)', found: 'no' }); continue; }
+    const request = reading.request;
+    const row: EvalRow = { ...blank, query: request.query };
+    if (mode === 'off') { rows.push(row); continue; }
+    const t0 = Date.now();
+    if (mode === 'full') {
+      // findOptions makes at most a search per scope and up to MAX_EXTRACT_URLS reads: give it room under the cap or skip.
+      if (requests + 8 > cap) { rows.push({ ...row, found: 'skipped' }); continue; }
+      const env: Env = { ...o.env, SEARCH_ENABLED: '1', SEARCH_PER_PERSON_DAY: '1000', PARALLEL_DAILY_CEILING: String(cap - requests) };
+      store.setMeta({ search: { day: today, requests: 0 } as SearchMeta });
+      try {
+        const r = await findOptions('eval', request, today, { env, store, llm: o.llm, fetchImpl: counted, log: () => {} });
+        const best = [...r.offers, ...r.unconfirmedDelivery][0];
+        rows.push({
+          ...row,
+          found: best ? 'yes' : 'no',
+          shop: best ? `${best.merchant} (${hostOf(best.url)})` : `(${r.status})`,
+          price: best ? formatIn('GBP', best.itemPriceMinor) : '-',
+          loyalty: '-', // product finds carry no loyalty price (the grocery half does)
+          pageDate: best ? (best.evidence.copyDay ?? best.evidence.retrievedAt.slice(0, 10)) : '-',
+          seconds: ((Date.now() - t0) / 1000).toFixed(1),
+        });
+      } catch (e) {
+        rows.push({ ...row, found: 'no', shop: `(failed: ${e instanceof Error ? e.name : 'error'})`, seconds: ((Date.now() - t0) / 1000).toFixed(1) });
+      }
+      continue;
+    }
+    // Parallel only: one search, then one page read of the first result. The extraction needs a model: "not run".
+    if (requests + 2 > cap) { rows.push({ ...row, found: 'skipped' }); continue; }
+    const key = o.env.PARALLEL_API_KEY!.trim();
+    const input: ParallelQueryInput = {
+      query: request.query, mustHaves: request.mustHaves, condition: request.condition,
+      priceMin: request.budgetSource === 'stated' ? request.priceMin : null,
+      priceMax: request.budgetSource === 'stated' ? request.priceMax : null,
+      currency: request.currency, country: request.country,
+    };
+    try {
+      const pages = await parallelSearch({ apiKey: key, fetchImpl: counted }, input, { timeoutMs: 8000 });
+      const first = pages[0];
+      if (!first) { rows.push({ ...row, found: 'no', shop: '(no results)', seconds: ((Date.now() - t0) / 1000).toFixed(1) }); continue; }
+      const read = await parallelExtract({ apiKey: key, fetchImpl: counted }, [first.url], input, { timeoutMs: 10000 });
+      const page = read.pages[0];
+      rows.push({
+        ...row,
+        found: page ? 'yes' : 'no',
+        shop: `${hostOf(first.url)}${page ? '' : ' (page not read)'}`,
+        price: 'not run',
+        loyalty: 'not run',
+        pageDate: page?.acquiredDay ?? '-',
+        seconds: ((Date.now() - t0) / 1000).toFixed(1),
+      });
+    } catch (e) {
+      rows.push({ ...row, found: 'no', shop: `(failed: ${e instanceof Error ? e.name : 'error'})`, seconds: ((Date.now() - t0) / 1000).toFixed(1) });
+    }
+  }
+
+  o.print(`Find half: ${mode === 'off' ? 'not run (no PARALLEL_API_KEY: no call made)' : mode === 'full' ? 'full (search, page read, model extraction, price checks)' : 'Parallel only (search and page read; extraction not run, no model key)'}`);
+  o.print(formatTable(rows));
+  if (mode !== 'off') {
+    const found = rows.filter((r) => r.found === 'yes').length;
+    o.print(`Found ${found} of ${rows.length}. Parallel requests used: ${requests} (cap ${cap}).`);
+  }
+  o.print('Grocery half: task 10.4.');
+  return { mode, rows, requests };
+}
+
+async function main(): Promise<number> {
+  const env = process.env as Env;
+  // A model only when there is a Parallel key too: with no Parallel key nothing at all is called.
+  const llm = env.PARALLEL_API_KEY?.trim() ? createLlm(env) : null;
+  await runEvalSearch({ env, llm, print: (l) => console.log(l) });
+  return 0;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().then((code) => process.exit(code), (err) => { console.error(err instanceof Error ? err.name : 'eval failed'); process.exit(1); });
+}

@@ -55,6 +55,13 @@ export const CATEGORY_EMOJI: Record<Category, string> = {
 
 export const LIMITS = { welcome: 1000, weekly_review: 700, default: 600 } as const;
 
+/**
+ * Task 10.1: the length limit for the find result (up to 3 options with their links, then one line), the brief's `LIMITS.find`.
+ * Kept beside LIMITS rather than in it, so the existing exact check of LIMITS (test/copy.spec.ts) stays untouched; limitFor() is
+ * unchanged (every other reply keeps 600). Only copy/find.ts findResult reads it.
+ */
+export const FIND_LIMIT = 900;
+
 /** Shame and jargon. Whole-word, case-insensitive. */
 export const BANNED_WORDS: string[] = [
   'overspent', 'overspend', 'overspending', 'overspender',

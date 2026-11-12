@@ -6,6 +6,7 @@ import { MONEY_SOURCE, hasUnclearMoney, moneyMentions, parseMoney } from '../mon
 import type { MoneyMention } from '../money';
 import { guessCategory, intentKey } from './intents';
 import type { NotSpendKind } from '../copy/replies';
+import { RECIPIENT_WORDS } from '../search/contract';
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -1407,4 +1408,58 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
     return /^(?:sorry|my bad|i'?m sorry)$/.test(rest) ? { type: 'wrong' } : null;
   }
   return bodyCorrection(t, today);
+}
+
+// ---------------------------------------------------------------------------
+// Find sentences (task 10.1). Read only when SEARCH_ENABLED=1: the router's find hook (brain/findTurn.ts) is the only caller, and it
+// returns before calling this with the flag off.
+// ---------------------------------------------------------------------------
+
+/**
+ * Leads that ask Stash to look for something to buy: "find me running shoes under £60", "where's cheapest for an air fryer",
+ * "any good headphones up to £40". Matched on the text with its case kept (a capitalised name still reads as a name later), at the
+ * very start of the sentence after a greeting or "can you". Each lead is followed by the rest of the sentence, which is returned.
+ */
+const FIND_LEADS: RegExp[] = [
+  /^(?:find|search for|search|look for|shop for|track down|hunt down)\s+(?:(?:me|us)\s+)?(.+)$/i,
+  /^(?:i'?m\s+|i am\s+|im\s+)?(?:looking|searching|shopping) for\s+(.+)$/i,
+  /^where(?:'s|s| is)?\s+(?:the\s+)?cheapest(?:\s+(?:place|shop|website|site))?(?:\s+(?:for|to buy|to get))?\s+(.+)$/i,
+  /^where can i (?:buy|get|find)\s+(.+?\s+(?:cheap|cheaper|cheapest|for less)\b.*)$/i,
+  /^(?:what'?s|whats|what is)\s+(?:the\s+)?cheapest\s+(.+)$/i,
+  /^cheapest\s+(.+)$/i,
+  /^any good\s+(.+)$/i,
+  /^recommend\s+(?:(?:me|us)\s+)?(.+)$/i,
+  /^(?:the\s+)?best\s+(.+?\s+(?:under|below|up to|upto|for under|for less than)\s+.+)$/i,
+];
+
+/** Openers taken off the front before a lead is looked for ("hey, can you help me find…"). */
+const FIND_OPENER = /^(?:(?:hey|hi|hello|hiya|ok|okay|so|um|right|stash|please|pls)[,!.]?\s+|(?:can|could|would|will) you\s+(?:please\s+)?|help me(?: to)?\s+)/i;
+
+/** "find my receipt", "look for my keys": a possessive is only who it is for when a person follows it ("find my mum a scarf"). */
+const OWNER_WORD = /^(?:my|our|your|his|her|their)\s+(\S+)/i;
+
+/**
+ * The words after a find lead, case kept, or null when the sentence is not a find. FAIL-SAFE (a user's sentence): null whenever it is
+ * not plainly a request to look for something to buy; the cost is that the person words it again, never a search they did not ask for.
+ * Not finds: "find my receipt", "I can't find my card", "found £10", "where's my money gone", "find out what I spent", "search my
+ * spending". (Whether what follows names a product is decided after this, in findTurn.ts.)
+ */
+export function findPhrase(raw: string): string | null {
+  let t = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
+  for (let i = 0; i < 4; i++) {
+    const next = t.replace(FIND_OPENER, '');
+    if (next === t) break;
+    t = next;
+  }
+  for (const re of FIND_LEADS) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const rest = m[1].trim();
+    if (!rest) return null;
+    const owner = OWNER_WORD.exec(rest);
+    // "find my card" names the person's own thing, not one to buy. FAIL-SAFE: only a person word after it keeps it a find.
+    if (owner && !RECIPIENT_WORDS.has(owner[1].toLowerCase().replace(/['’]s$/, ''))) return null;
+    return rest;
+  }
+  return null;
 }

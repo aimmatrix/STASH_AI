@@ -17,6 +17,7 @@
     "backup": "bash scripts/run.sh scripts/backup.ts",
     "metrics": "bash scripts/run.sh scripts/metrics.ts",
     "eval:replies": "bash scripts/run.sh scripts/eval-replies.ts",
+    "eval:search": "bash scripts/run.sh scripts/eval-search.ts",
     "waitlist:welcome": "bash scripts/run.sh scripts/waitlist-welcome.ts",
     "tunnel": "cloudflared tunnel --url http://localhost:4400"
   },
