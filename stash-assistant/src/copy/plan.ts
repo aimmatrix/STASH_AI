@@ -122,21 +122,21 @@ function raiseAsk(s: SuggestionWords, subject: string): string {
 
 /**
  * The suggestion as one prompt (one '?'):
- *  - over_target: "Food has gone past its £52 target in most of the last 4 weeks. Raise it to £60, with £8 from Shopping?"
+ *  - over_target: "Food has gone past its £52 weekly target in most of the last 4 weeks. Raise it to £60, with £8 from Shopping?"
  *  - repeat_shop: "Your Tesco shop costs more than when I built your budget by category. Raise Food to £60, with £8 from everything else?"
- *  - under_target: "Food has come in well under its £52 target for 4 weeks. Lower it to £40, leaving £12 a week spare for Holiday?"
+ *  - under_target: "Food has come in well under its £52 weekly target for 4 weeks. Lower it to £40, leaving £12 a week spare for Holiday?"
  *  - income_or_bills_changed: "Your week is now £260, up from £230 when I built your budget by category. Rebuild it from your spending?"
  */
 export function suggestionPrompt(s: SuggestionWords): string {
   const name = s.category ?? 'Everything else';
   switch (s.reason) {
     case 'over_target':
-      return `${name} has gone past its ${money(s.oldTargetMinor)} target in most of the last ${plural(s.weeks, 'week', 'weeks')}. ${raiseAsk(s, 'it')}`;
+      return `${name} has gone past its ${money(s.oldTargetMinor)} weekly target in most of the last ${plural(s.weeks, 'week', 'weeks')}. ${raiseAsk(s, 'it')}`;
     case 'repeat_shop':
       return `Your ${s.shop ?? 'regular'} shop costs more than when I built your budget by category. ${raiseAsk(s, inLine(name))}`;
     case 'under_target': {
       const goal = s.goalName ? ` for ${s.goalName}` : '';
-      return `${name} has come in well under its ${money(s.oldTargetMinor)} target for ${plural(s.weeks, 'week', 'weeks')}. Lower it to ${money(s.newTargetMinor)}, leaving ${money(s.changeMinor)} a week spare${goal}?`;
+      return `${name} has come in well under its ${money(s.oldTargetMinor)} weekly target for ${plural(s.weeks, 'week', 'weeks')}. Lower it to ${money(s.newTargetMinor)}, leaving ${money(s.changeMinor)} a week spare${goal}?`;
     }
     case 'income_or_bills_changed': {
       const way = s.newTargetMinor > s.oldTargetMinor ? 'up' : 'down';
@@ -166,6 +166,14 @@ export function suggestionRebuilt(i: { from: Pence; to: Pence }): string {
 /** A no: nothing changes (suggestions rest for SUGGEST_SNOOZE_NO_DAYS). */
 export function suggestionKept(): string {
   return "Okay, I'll leave your budget by category as it is.";
+}
+
+/**
+ * Rework 12.3: "any suggestions" while a money question is still waiting for its answer. One open question at a time: no suggestion
+ * is offered (nothing could then take a bare "1" meant for that question), and nothing changes.
+ */
+export function suggestionAfterQuestion(): string {
+  return "Let's sort out the question above first, then ask me again.";
 }
 
 /** "any suggestions" with nothing worth changing. */

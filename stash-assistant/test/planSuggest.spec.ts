@@ -213,9 +213,9 @@ describe('the words', () => {
         planCopy.suggestionRebuilt({ from: 23_000, to: 19_000 }),
         planCopy.suggestionKept(), planCopy.suggestionNone(), planCopy.suggestionCannotRebuild(),
       ];
-      expect(texts[0]).toBe('Food has gone past its £52 target in most of the last 4 weeks. Raise it to £65, with £13 from Shopping?');
-      expect(texts[1]).toBe('Food has gone past its £52 target in most of the last 4 weeks. Raise it to £65, with £13 from everything else?');
-      expect(texts[3]).toBe('Food has come in well under its £52 target for 4 weeks. Lower it to £25, leaving £27 a week spare for Holiday?');
+      expect(texts[0]).toBe('Food has gone past its £52 weekly target in most of the last 4 weeks. Raise it to £65, with £13 from Shopping?');
+      expect(texts[1]).toBe('Food has gone past its £52 weekly target in most of the last 4 weeks. Raise it to £65, with £13 from everything else?');
+      expect(texts[3]).toBe('Food has come in well under its £52 weekly target for 4 weeks. Lower it to £25, leaving £27 a week spare for Holiday?');
       expect(texts[4]).toBe('Your week is now £190, down from £230 when I built your budget by category. Rebuild it from your spending?');
       expect(texts[5]).toBe('Done, Food goes from £52 to £65 a week, and Shopping from £26 to £13.');
       expect(texts[8]).toBe('Done, your budget by category now fits your £190 week (it was £230).');
@@ -321,7 +321,7 @@ describe('six simulated weeks through the Sunday review', () => {
     }
     const s = offeredOn(w, 3)!;
     expect(s).toMatchObject({ reason: 'over_target', category: 'Food', fromCategory: 'Shopping', oldTargetMinor: 5200, newTargetMinor: 6500, changeMinor: 1300 });
-    expect(reviews[3]!.endsWith('\n\nFood has gone past its £52 target in most of the last 4 weeks. Raise it to £65, with £13 from Shopping?')).toBe(true);
+    expect(reviews[3]!.endsWith('\n\nFood has gone past its £52 weekly target in most of the last 4 weeks. Raise it to £65, with £13 from Shopping?')).toBe(true);
     expect(w.s().categoryPlan!.lastSuggestWeek).toBe('2026-11-30');
     w.clock.set(londonAt('2026-12-06', '18:10').toISOString());
     const out = await w.say('yes');
@@ -388,11 +388,11 @@ describe('six simulated weeks through the Sunday review', () => {
     const { offers, reviews } = await sixWeeks(w, () => ({ ...SAM_STEADY, Food: 2500 }));
     expect(reviews[2]).toContain('Move the');
     expect(offers[3]).toMatchObject({ reason: 'under_target', category: 'Food', goalId: 'g1', oldTargetMinor: 5200, newTargetMinor: 2500, changeMinor: 2700 });
-    expect(reviews[3]).toContain('Food has come in well under its £52 target for 4 weeks. Lower it to £25, leaving £27 a week spare for Holiday?');
+    expect(reviews[3]).toContain('Food has come in well under its £52 weekly target for 4 weeks. Lower it to £25, leaving £27 a week spare for Holiday?');
     expect(reviews[3]).not.toContain('Move the');
     expect(w.s().flow?.type).toBe('plan_suggest');
     w.clock.set(londonAt('2026-12-20', '18:10').toISOString());
-    const out = await w.say('1');
+    const out = await w.say('yes');
     expect(out[0].text).toBe(gbp(() => planCopy.suggestionLowered({ category: 'Food', from: 5200, to: 2500, change: 2700 })));
     const plan = w.s().categoryPlan!;
     expect(planLimit(plan, 'Food')).toBe(2500);
@@ -542,6 +542,46 @@ describe('"any suggestions" in the chat', () => {
     expect(w.s().flow).toBeUndefined();
     await w.say('yes');
     expect(w.s().categoryPlan!.targets).toEqual(plan.targets);
+  });
+
+  it('rework: "any suggestions" while a numbered money question waits opens nothing; "1" then answers that question, the plan unchanged', async () => {
+    const w = await world();
+    const over = { ...SAM_STEADY, Food: 6500, Shopping: 1200 };
+    for (let k = 0; k < 4; k++) await w.week(k, over);
+    w.edit((st) => { st.flow = undefined; }); // the Sunday offer was let go
+    const plan = structuredClone(w.s().categoryPlan!);
+    w.clock.set(londonAt('2026-12-07', '10:00').toISOString());
+    const qid = w.s().questions.find((q) => q.options.length >= 2)!.id;
+    w.edit((st) => { const q = st.questions.find((x) => x.id === qid)!; q.status = 'asked'; q.askedAt = w.clock.now().toISOString(); });
+    w.clock.set(londonAt('2026-12-07', '10:05').toISOString());
+    const out = await w.say('any suggestions');
+    expect(out.map((m) => m.text)).toEqual([planCopy.suggestionAfterQuestion()]);
+    expect(w.s().flow?.type).not.toBe('plan_suggest');
+    await w.say('1');
+    const q = w.s().questions.find((x) => x.id === qid)!;
+    expect(q.status).toBe('answered');
+    expect(w.s().categoryPlan).toEqual(plan);
+    // With the question answered, the same sentence gets a suggestion (here a rebuild: the answer "part of my income" raised the week).
+    const again = await w.say('any suggestions');
+    expect(again[0].kind).toBe('question');
+    expect(again[0].text).toMatch(/Rebuild it from your spending\?$|Raise it to/);
+    expect(w.s().flow?.type).toBe('plan_suggest');
+  });
+
+  it('rework: a bare "1" or "2" never answers a suggestion (it shows no numbered options): the flow is dropped and nothing changes', async () => {
+    for (const reply of ['1', '2']) {
+      const w = await world();
+      const over = { ...SAM_STEADY, Food: 6500, Shopping: 1200 };
+      for (let k = 0; k < 4; k++) await w.week(k, over);
+      expect(offered(w)?.reason).toBe('over_target');
+      const plan = structuredClone(w.s().categoryPlan!);
+      w.clock.set(londonAt('2026-12-06', '18:10').toISOString());
+      const out = await w.say(reply);
+      expect(out.map((m) => m.text)).not.toContain(planCopy.suggestionKept());
+      expect(out.some((m) => m.text.startsWith('Done'))).toBe(false);
+      expect(w.s().flow?.type).not.toBe('plan_suggest');
+      expect(w.s().categoryPlan).toEqual(plan);
+    }
   });
 
   it('a yes on a plan changed since the offer leaves it as it is', async () => {

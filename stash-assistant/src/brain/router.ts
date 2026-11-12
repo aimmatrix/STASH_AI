@@ -983,8 +983,9 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     case 'plan_suggest':
       // Task 12.3: a plan suggestion (the Sunday review's one prompt, or the answer to "any suggestions"). Yes applies it (one undo
       // entry); no changes nothing and rests suggestions; anything else drops the flow and the text is read fresh (FAIL-SAFE, a user's
-      // sentence: nothing changed). Flag unset: dropped, as before.
-      return planSuggestFlowTurn(state, flow, yes || optionKey === '1' ? 'yes' : no || optionKey === '2' ? 'no' : 'other', {
+      // sentence: nothing changed). Flag unset: dropped, as before. Rework 12.3: only yes / no WORDS answer it; the suggestion shows no
+      // numbered options, so a bare "1" or "2" is never read as its answer (it is read fresh: it may be meant for a money question).
+      return planSuggestFlowTurn(state, flow, yes ? 'yes' : no ? 'no' : 'other', {
         snap, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change),
       });
 

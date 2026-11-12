@@ -377,6 +377,17 @@ export function suggestionOffered(state: UserState, s: PlanSuggestion, now: Date
   state.flow = { type: 'plan_suggest', suggestion: structuredClone(s), at: now.toISOString() };
 }
 
+/** A money question older than this is let go before a new one is asked (brain/context.ts releaseStaleQuestion's 24 hours). */
+const QUESTION_OPEN_MS = 24 * 3_600_000;
+
+/**
+ * Rework 12.3: a money question Stash asked is still waiting for its answer (no askedAt, or asked within 24 hours: the same rule the
+ * Sunday review's prompt uses, scheduler.ts moneyQuestionWaiting). Reads only.
+ */
+export function moneyQuestionOpen(state: UserState, now: Date): boolean {
+  return state.questions.some((q) => q.status === 'asked' && (!q.askedAt || now.getTime() - Date.parse(q.askedAt) <= QUESTION_OPEN_MS));
+}
+
 /** "any suggestions", "do you have any suggestions for my budget", "how can I improve my budget". */
 const SUGGEST_SHAPES: RegExp[] = [
   /^(?:(?:do\s+you\s+have|have\s+you\s+got|got)\s+)?any\s+suggestions?(?:\s+(?:for|about|on)\s+(?:my|the)\s+(?:budget|plan|spending|categories)(?:\s+by\s+category)?)?$/,
@@ -407,6 +418,9 @@ export async function planSuggestTurn(state: UserState, raw: string, ctx: PlanTu
   if (!planOn() || !readSuggestSentence(raw)) return false;
   const plan = reviewPlanOf(state);
   if (!plan) return false;
+  // Rework 12.3: one open question at a time. With a money question still waiting, no suggestion is offered and no flow is opened, so a
+  // bare "1" or "yes" that follows still answers that question (FAIL-SAFE: the plan is never changed by an answer meant for another).
+  if (moneyQuestionOpen(state, ctx.now)) { await ctx.say('reply', planCopy.suggestionAfterQuestion()); return true; }
   const suggestion = findSuggestion(state, plan, ctx.snap, ctx.now);
   const text = suggestion ? suggestionText(state, suggestion) : undefined;
   if (!suggestion || !text) { await ctx.say('reply', planCopy.suggestionNone()); return true; }
