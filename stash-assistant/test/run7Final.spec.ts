@@ -17,6 +17,7 @@ import { buildClassifySystemPrompt, buildReplySystemPrompt, maskForModel, scrubF
 import { trialPhase } from '../src/brain/trial';
 import { receiveInbound, photosRead } from '../src/server/inbound';
 import type { MediaFetchResult } from '../src/media/fetch';
+import { PHOTO_DURING_SIGNUP_LINE } from '../src/copy/receipt';
 import { signUp } from './support/signUp';
 import type { Deps, OutboundMessage, Txn } from '../src/types';
 
@@ -159,29 +160,59 @@ describe('finding 3: the split page link and payment references never reach a mo
     expect(scrubForModel('spent £12 on lunch at 1/2 price')).toBe('spent £12 on lunch at 1/2 price');
     // A token's own digits never leave part of it behind, and never make the message look like bank details.
     expect(scrubForModel('https://stash.example/s/AB12345678901234567890')).toBe('[split link]');
+    // Any case, and a bare 's/<token>' with nothing before it.
+    expect(scrubForModel('HTTPS://STASH.EXAMPLE/S/l6c2RuHVXNN6sFwLK1WQfg')).toBe('[split link]');
+    expect(scrubForModel('go to s/l6c2RuHVXNN6sFwLK1WQfg/STASH-7KQX now')).toBe('go to [split link] now');
+    expect(scrubForModel('S/l6c2RuHVXNN6sFwLK1WQfg')).toBe('[split link]');
+    expect(maskForModel('ref stash-7kqx')).toBe('ref [reference]');
+    // Not split links or references: a short path, a word, the product's own name.
+    expect(scrubForModel('the menu is at pret.com/s/menu')).toBe('the menu is at pret.com/s/menu');
+    expect(scrubForModel('I STASHED £20 away')).toBe('I STASHED £20 away');
+    expect(scrubForModel('the stash-assistant is great')).toBe('the stash-assistant is great');
+    expect(scrubForModel('bus/s/train')).toBe('bus/s/train');
   });
 });
 
 describe('finding 4: a photo is not fetched when the text would not be acted on', () => {
-  async function send(o: { paused?: boolean; ended?: boolean; stopped?: boolean; text?: string }) {
+  async function sendWith(o: { paused?: boolean; ended?: boolean; stopped?: boolean; signingUp?: boolean; text?: string; images?: boolean }) {
     vi.stubEnv('MEDIA_ENABLED', '1');
     const w = await makeWorld({});
     const st = w.s();
     if (o.paused) st.profile.paused = true;
     if (o.stopped) { st.profile.stopped = true; st.profile.paused = true; }
     if (o.ended) st.profile.trialEndsAt = '2026-10-20T12:00:00Z';
+    if (o.signingUp) st.onboarding = { step: 'link', linkToken: 'tok', linkTokenAt: w.clock.now().toISOString(), linkAttempts: 0 } as typeof st.onboarding;
     w.store.put(st);
     if (o.ended) expect(trialPhase(w.s().profile, w.clock.now())).toBe('ended');
     let calls = 0;
-    const loadImages = async (): Promise<MediaFetchResult> => { calls += 1; return { images: [], refused: [] }; };
+    const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+    const loadImages = async (): Promise<MediaFetchResult> => { calls += 1; return { images: o.images ? [{ bytes: JPEG, contentType: 'image/jpeg' }] : [], refused: [] }; };
+    const before = w.s().outbox.length;
     await receiveInbound(w.deps, { flushHeld: async () => 0 }, { userId: w.userId, text: o.text ?? 'what is this', channel: 'simulator', photos: { media: [{ url: 'simulator:0', contentType: 'image/jpeg' }], loadImages } });
-    return calls;
+    return { calls, out: w.s().outbox.slice(before).map((m) => ({ kind: m.kind, text: m.text })) };
   }
+  const send = async (o: Parameters<typeof sendWith>[0]) => (await sendWith(o)).calls;
   it('paused: 0 fetches', async () => { expect(await send({ paused: true })).toBe(0); });
   it('free week ended: 0 fetches', async () => { expect(await send({ ended: true })).toBe(0); });
   it('stopped: 0 fetches (as before)', async () => { expect(await send({ stopped: true })).toBe(0); });
   it('a STOP text with a picture: 0 fetches', async () => { expect(await send({ text: 'STOP' })).toBe(0); });
   it('an active person: fetched once, as before', async () => { expect(await send({})).toBe(1); });
+  it('free week ended, a picture-only message: not fetched, and still answered with the pay link (as when it was fetched, round 1)', async () => {
+    const r = await sendWith({ ended: true, text: '' });
+    expect(r.calls).toBe(0);
+    expect(r.out).toHaveLength(1);
+    expect(r.out[0].kind).toBe('trial');
+    expect(r.out[0].text).toMatch(/https?:\/\//);
+  });
+  it('still signing up, a picture-only message: not fetched; the reply is unchanged ("I\'ll read photos once you\'re set up.")', async () => {
+    const r = await sendWith({ signingUp: true, text: '' });
+    expect(r.calls).toBe(0);
+    expect(r.out).toEqual([{ kind: 'reply', text: PHOTO_DURING_SIGNUP_LINE }]);
+  });
+  it('an active person, a picture-only message that is read: fetched once, as before', async () => {
+    const r = await sendWith({ text: '', images: true });
+    expect(r.calls).toBe(1);
+  });
   it('photosRead mirrors the router\'s early exits', async () => {
     const w = await makeWorld({});
     expect(photosRead(w.s(), 'hi', w.clock.now())).toBe(true);

@@ -71,6 +71,8 @@ interface Ctx {
   removed?: boolean;
   /** Task 10.3: the message's pictures, in memory only (MEDIA_ENABLED=1; never saved). Absent for a message without any. */
   images?: VisionImage[];
+  /** Run 7 final review: the message had pictures that were not fetched (server/inbound.ts photosRead); a picture-only one is still answered. */
+  unreadPhotos?: boolean;
 }
 
 /**
@@ -105,6 +107,12 @@ export async function handleInbound(
     userId?: string; phone?: string; text: string; channel: InboundMessage['channel']; /** receiveInbound already put it in the thread. */ alreadyRecorded?: boolean;
     /** Task 9.4 / 10.3: the pictures, in memory (server/inbound.ts hands them over only with MEDIA_ENABLED=1). Never recorded or saved. */
     images?: VisionImage[];
+    /**
+     * Run 7 final review: the message had pictures that server/inbound.ts did not fetch because they would not be read (a free week
+     * that has ended, someone still signing up). A picture-only message then still gets the reply it got when they were fetched
+     * (the pay link, or "I'll read photos once you're set up.").
+     */
+    unreadPhotos?: boolean;
   },
 ): Promise<OutboundMessage[]> {
   const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
@@ -113,7 +121,8 @@ export async function handleInbound(
   if (!i.alreadyRecorded) recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
   const state = deps.store.require(userId);
   // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
-  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}) };
+  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
+    ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
   try {
     // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
     // reply, pause, undo, questions and memory. A stopped person's other texts end here too, with no reply.
@@ -137,7 +146,9 @@ export async function handleInbound(
  * reminder switch. After it: a goal set during linking hands back to linking.
  */
 async function routeAll(c: Ctx, raw: string): Promise<void> {
-  if (!raw && !c.images) return;
+  // A picture-only message whose pictures were not fetched (unreadPhotos) goes on to the ended-trial reply and the signing-up line
+  // below, and stops there (the guard after the signing-up line): nothing else reads an empty text.
+  if (!raw && !c.images && !c.unreadPhotos) return;
   const { deps, state } = c;
   const sayIt: Say = (kind, text) => say(c, kind, text);
   // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
@@ -158,6 +169,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (foreign) return sayIt('reply', afford.currencyMismatch({ typed: foreign.currency, mine, amount: foreign.pence }));
   // Task 10.3: a picture with no words while signing up is not read (one line); with words, linking reads the words as before.
   if (!raw && isLinking(state)) return receiptsOn() ? sayIt('reply', receiptCopy.PHOTO_DURING_SIGNUP_LINE) : undefined;
+  if (!raw && !c.images) return;
   if (isLinking(state)) {
     const used = await linkingReply(deps, state, raw, c.now, {
       say: sayIt,

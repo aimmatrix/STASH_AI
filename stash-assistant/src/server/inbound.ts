@@ -16,6 +16,7 @@ import type { MediaFetchResult } from '../media/fetch';
 import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/lines';
 import { canReadImages } from '../media/read';
 import { trialPhase } from '../brain/trial';
+import { isLinking } from '../brain/linking';
 import { priceForUser } from '../billing/price';
 
 /**
@@ -167,14 +168,34 @@ async function handleOne(
 export function photosRead(state: Parameters<typeof isOptOutInput>[0], text: string, now: Date): boolean {
   const p = state.profile;
   if (p.stopped || p.paused || isStopText(text) || isDeleteAskText(text)) return false;
-  return !(trialPhase(p, now) === 'ended' && priceForUser(p));
+  return !trialEnded(state, now) && !signingUpPhotoOnly(state, text);
+}
+
+/** The free week or paid time has ended with a price to restart with: trialReply answers every text with the pay link. */
+function trialEnded(state: Parameters<typeof isOptOutInput>[0], now: Date): boolean {
+  return trialPhase(state.profile, now) === 'ended' && !!priceForUser(state.profile);
+}
+
+/**
+ * Still signing up and the message is pictures only: the router answers "I'll read photos once you're set up." without reading them
+ * (router.ts routeAll, PHOTO_DURING_SIGNUP_LINE). With words, linking reads the words and the pictures may still be read, as before.
+ */
+function signingUpPhotoOnly(state: Parameters<typeof isOptOutInput>[0], text: string): boolean {
+  return isLinking(state) && String(text ?? '').trim() === '';
 }
 
 async function toBrain(deps: Deps, message: Parameters<typeof handleInbound>[1], photos: InboundPhotos | undefined): Promise<void> {
   if (!photos) { await handleInbound(deps, message); return; }
   // The pictures are not even fetched when the brain would not read them (the brain gets the text exactly as before): photosRead.
   const who = message.userId ? deps.store.get(message.userId) : message.phone ? deps.store.findByPhone(message.phone) : undefined;
-  if (!who || !photosRead(who, message.text, deps.clock.now())) { await handleInbound(deps, message); return; }
+  if (!who) { await handleInbound(deps, message); return; }
+  if (!photosRead(who, message.text, deps.clock.now())) {
+    // Not fetched. A picture-only message from someone whose free week ended, or who is still signing up, still gets the reply it got
+    // when the pictures were fetched (the pay link; the signing-up line): the router is told pictures came (unreadPhotos).
+    const answered = trialEnded(who, deps.clock.now()) || signingUpPhotoOnly(who, message.text);
+    await handleInbound(deps, answered ? { ...message, unreadPhotos: true } : message);
+    return;
+  }
   let loaded: MediaFetchResult;
   try { loaded = await photos.loadImages(); } catch { loaded = { images: [], refused: photos.media.map((_m, index) => ({ index, why: 'failed' as const })) }; }
   if (loaded.refused.length > 0) deps.log?.(`media: ${loaded.refused.length} of ${photos.media.length} picture(s) not read (${[...new Set(loaded.refused.map((r) => r.why))].join(', ')})`);

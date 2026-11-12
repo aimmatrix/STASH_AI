@@ -93,18 +93,20 @@ export const SPLIT_LINK_STAND_IN = '[split link]';
 export const SPLIT_REF_STAND_IN = '[reference]';
 /**
  * A split request page link: '<base>/s/<token>' or '<base>/s/<token>/<ref>' (split/token.ts: the token is 22 url-safe characters),
- * with or without the scheme. The token is the key to a page that shows the person's bank details.
+ * with or without the scheme, in any case ('HTTPS://…/S/<token>'). 'pret.com/s/menu' is not one (too short a token). The token is the key to a page that shows the person's bank details.
  */
-const SPLIT_LINK = /(?:https?:\/\/)?[^\s"'<>()[\]]*\/s\/[A-Za-z0-9_-]{16,}(?:\/[A-Za-z0-9_-]+)?/g;
-/** A payment reference (split/rails.ts paymentReference): 'STASH-' and four letters or digits. */
-const SPLIT_REF = /\bSTASH-[A-Z0-9]{4,}\b/gi;
+const SPLIT_LINK = /(?:https?:\/\/)?[^\s"'<>()[\]]*\/s\/[A-Za-z0-9_-]{16,}(?:\/[A-Za-z0-9_-]+)?/gi;
+/** A bare 's/<token>' with no slash or host before it (split/token.ts: exactly 22 url-safe characters), with an optional '/<ref>'. */
+const BARE_SPLIT_LINK = /(?<![\p{L}\p{N}_./-])s\/[A-Za-z0-9_-]{22}(?![A-Za-z0-9_-])(?:\/[A-Za-z0-9_-]+)?/giu;
+/** A payment reference (split/rails.ts paymentReference): 'STASH-' and exactly four letters or digits ('STASHED' is a word). */
+const SPLIT_REF = /\bSTASH-[A-Z0-9]{4}\b/gi;
 
 /**
  * SPLIT_LINK_PRIVACY (run 7 final review, finding 3): every split page link and payment reference masked. Done FIRST, before the
  * digit patterns, so a token's own digits can never leave part of it showing.
  */
 export function maskSplitLinks(text: string): string {
-  return String(text ?? '').replace(SPLIT_LINK, SPLIT_LINK_STAND_IN).replace(SPLIT_REF, SPLIT_REF_STAND_IN);
+  return String(text ?? '').replace(SPLIT_LINK, SPLIT_LINK_STAND_IN).replace(BARE_SPLIT_LINK, SPLIT_LINK_STAND_IN).replace(SPLIT_REF, SPLIT_REF_STAND_IN);
 }
 
 /**
