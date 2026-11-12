@@ -318,9 +318,24 @@ export function basketSpendCheck(
   if (!latest || latest.kind !== 'basket' || !latest.basket || !latest.askedAt) return null;
   const age = now.getTime() - Date.parse(latest.askedAt);
   if (!(age >= 0 && age <= BASKET_SPEND_WINDOW_MS)) return null;
+  const how = basketSpendReading(latest.basket, raw, rr);
+  if (!how || how === 'other') return null;
+  return { q: latest, how };
+}
+
+/**
+ * How a text that may be a spend reads against one basket question's visit (the rule basketSpendCheck uses; task 10.4 also runs it on
+ * the basket question's own free-text flow, reviewer note b). null: no spend amount in it (the words are the list). 'other': more than
+ * the visit AND not naming its shop ("spent £40 on a taxi"): a spend of its own, logged as usual, never kept as the list. Otherwise
+ * 'answer' for a priced list, 'ask' for anything else ("Is that part of the £15.20 at Tesco?").
+ * FAIL-SAFE (a user's sentence): only 'other' logs; a spend that may be the same shopping is asked about, never logged on top.
+ */
+export function basketSpendReading(
+  b: NonNullable<Question['basket']>, raw: string, rr: { intent: Intent; alternatives?: Intent[] },
+): 'answer' | 'ask' | 'other' | null {
   const amounts = [rr.intent, ...(rr.alternatives ?? [])].flatMap((i) => (i.type === 'log_spend' ? [i.amount] : []));
   if (amounts.length === 0) return null;
   const total = Math.max(...amounts);
-  if (total > latest.basket.amountMinor && !namesShop(raw, latest.basket)) return null;
-  return { q: latest, how: isPricedList(raw) ? 'answer' : 'ask' };
+  if (total > b.amountMinor && !namesShop(raw, b)) return 'other';
+  return isPricedList(raw) ? 'answer' : 'ask';
 }

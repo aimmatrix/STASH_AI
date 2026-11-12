@@ -13,7 +13,7 @@
 import type { Basket, BasketItem, CurrencyCode, IsoDay, LoyaltyScheme, Pence } from '../types';
 import type { ReceiptLine, ReceiptRead } from '../media/read';
 import { addDays } from '../clock';
-import { itemKeyOf, tidyLabel } from '../prices/book';
+import { itemKeyOf, tidyOwnLabel } from '../prices/book';
 
 // ---- the app's tax rules (lib/receiptScan.ts at 1b789c56) ---------------------------------------------------------------------
 
@@ -216,14 +216,15 @@ export interface ProductLine {
 }
 
 /**
- * The lines that are products: a product name the book's label rules accept, with an item key. FAIL-SAFE: a name the book refuses (a
- * phone, an email, a postcode, a card-like number) is left out of the basket and the book alike.
+ * The lines that are products: a product name the person's own basket accepts (book.ts tidyOwnLabel), with an item key. FAIL-SAFE: a
+ * phone, an email, a postcode, a card-like number or a line about a person is left out of the basket and the book alike. A two-word
+ * brand shaped like a name ('Warburtons Toastie', task 10.4) is kept in the basket; the book's own add() still refuses it (tidyLabel).
  */
 export function productLines(r: ReceiptRead): ProductLine[] {
   const out: ProductLine[] = [];
   for (const l of r.lines) {
     if (!isProductLine(l.name)) continue;
-    const label = tidyLabel(l.name);
+    const label = tidyOwnLabel(l.name);
     const itemKey = label ? itemKeyOf(label) : null;
     if (!label || !itemKey) continue;
     // A unit price the receipt printed is used only when it agrees with the line (qty × unit = line, to the penny); else the line divided.

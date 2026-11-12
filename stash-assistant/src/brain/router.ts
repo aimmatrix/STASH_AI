@@ -33,6 +33,7 @@ import { memoryTurn, touchesMemory } from './memoryTurn';
 import { findOfferFor, findTurn, withFindOffer } from './findTurn';
 import { knowledgeOn } from './knowledge';
 import { basketSpendCheck, type BasketSpendCheck } from './basketAsk';
+import { basketFlowSpend, basketLoyaltyAnswer, isBareBasketReply, startBasketPricing } from './basketTurn';
 import * as basketCopy from '../copy/basket';
 import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
 import * as receiptCopy from '../copy/receipt';
@@ -602,6 +603,13 @@ async function answerPending(
     state.flow = undefined;
     return say(c, 'reply', afford.noted());
   }
+  // Task 10.4 (10.2 reviewer note a): a bare "1" or "yes" to the open "What did you get?" (no options) is asked once more plainly,
+  // with its one '?', then let go. Only a basket question can be one (BASKETS_ENABLED=1).
+  if (isBareBasketReply(q, input)) {
+    if (mode.attempts >= 1) return skipPending(c, q);
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
+    return say(c, 'question', basketCopy.basketWhatAgain({ photos: receiptsOn() }));
+  }
   const rulesBefore = state.rules.map((x) => ({ ...x }));
   const r = applyAnswer({ analysis, questionId: q.id, optionKey: input.optionKey, freeText: input.freeText, at: nowIso(c) });
 
@@ -629,6 +637,8 @@ async function answerPending(
     track(c.deps, state, 'question_answered', { kind: q.kind }, q.id);
     const change = recomputePlan(state, c.now);
     await say(c, 'answer_ack', copy.answerAck({ before: change.before, after: change.after, note: r.note }));
+    // Task 10.4 (BASKETS_ENABLED=1): a basket answer with words is priced after this turn, and the priced lines follow as one reply.
+    if (r.question.kind === 'basket') startBasketPricing(state, r.question, { deps: c.deps, userId: c.userId });
     return askNextDuringOnboarding(c);
   }
 
@@ -786,6 +796,15 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       if (side) return false;
       const skip = !optionKey && rr.intent.type === 'answer' && /^skip$/i.test((rr.intent.freeText ?? '').trim());
       if (skip) { await skipPending(c, q); return true; }
+      // Task 10.4 (10.2 reviewer note b): in a basket question's own free-text flow, a spend that is clearly something else ("spent
+      // £40 on a taxi") is logged as usual, never kept as the list; one that may be the same shopping is asked about first.
+      const spend = q.kind === 'basket' ? basketFlowSpend(q, raw, snap.today) : null;
+      if (spend === 'other') {
+        state.flow = undefined;
+        await dispatch(c, raw, parseRules(raw, { today: snap.today }), snap);
+        return true;
+      }
+      if (spend === 'ask') { state.flow = undefined; await basketSpendTurn(c, raw, { q, how: 'ask' }); return true; }
       const input = yes ? { freeText: 'yes' } : no ? { freeText: 'no' } : { optionKey, freeText: optionKey ? undefined : raw };
       await answerPending(c, q, input, { attempts: flow.attempts, amountAsked: flow.attempts === 0 });
       return true;
@@ -795,6 +814,15 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       // Task 10.2: "Is that part of the £15.20 at Tesco?". Yes: the words answer the basket question (nothing logged). No: they are
       // read again as a spend and logged as usual. Anything else, or any other basket flow: dropped, the message is read fresh, and the
       // earlier words are not logged (FAIL-SAFE, a user's sentence).
+      // Task 10.4: "Do you have a Clubcard?" (the priced reply's one question): a yes or a no is saved as knowledge; anything else
+      // drops the flow and the text is read fresh (nothing saved).
+      if (flow.awaiting === 'loyalty') {
+        state.flow = undefined;
+        const line = basketLoyaltyAnswer(state, flow, raw, rr.intent.type, c.now);
+        if (!line) return false;
+        await say(c, 'reply', line);
+        return true;
+      }
       const text = flow.awaiting === 'part_of' ? flow.text : undefined;
       if (text !== undefined && (yes || optionKey === '1')) {
         state.flow = undefined;

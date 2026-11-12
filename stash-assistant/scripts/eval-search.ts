@@ -1,7 +1,8 @@
 // npm run eval:search
-// Task 10.5's live check, the find half (built in task 10.1; the grocery half is task 10.4's). Run by the orchestrator only, once,
-// by hand. It reads 12 fixed find sentences through the chat's own reader (brain/findTurn.ts readFindSentence) and, per case,
-// prints: found or not, shop, price, loyalty price, the page date, seconds.
+// Task 10.5's live check: the find half (task 10.1) and the grocery half (task 10.4). Run by the orchestrator only, once, by hand.
+// The find half reads 12 fixed find sentences through the chat's own reader (brain/findTurn.ts readFindSentence); the grocery half
+// looks up 20 fixed grocery items (10 with a known Clubcard offer) through the basket's Parallel rung (search/grocery.ts
+// groceryPrice, every check the chat uses). Per case it prints: found or not, shop, price, loyalty price, the page date, seconds.
 //
 //   - No PARALLEL_API_KEY in the environment: NO call of any kind. It prints the cases and "not run", and exits 0.
 //   - PARALLEL_API_KEY and a model key (OPENAI_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY; LLM_PROVIDERS picks as usual): each case
@@ -9,8 +10,8 @@
 //     printed here passed the same checks the chat uses.
 //   - PARALLEL_API_KEY only: the Parallel-only half, one search and one page read per case (the first result), reported with the
 //     page's host and date; the extraction is reported as "not run" (no model to read the page).
-// Hard cap: at most EVAL_SEARCH_MAX_REQUESTS Parallel requests in all (default 60, never above 150, the run's whole cap); a case
-// that would pass it is skipped and reported. The total used is printed at the end. Nothing is stored: the store is in memory and
+// Hard cap: at most EVAL_SEARCH_MAX_REQUESTS Parallel requests in all, both halves together (default 60, never above 150, the run's
+// whole cap); a case that would pass it is skipped and reported. A grocery case is at most 2 requests (one search, one page read). The total used is printed at the end. Nothing is stored: the store is in memory and
 // is thrown away. Never prints a key.
 import { fileURLToPath } from 'node:url';
 import { createLlm } from '../src/brain/llm';
@@ -18,6 +19,7 @@ import { readFindSentence } from '../src/brain/findTurn';
 import { createStore, newUserState } from '../src/store/store';
 import { findOptions } from '../src/search/service';
 import { parallelExtract, parallelSearch, type ParallelQueryInput } from '../src/search/parallel';
+import { groceryPrice, type GroceryTraceEvent } from '../src/search/grocery';
 import { formatIn } from '../src/money';
 import type { LlmClient, SearchMeta } from '../src/types';
 
@@ -170,7 +172,93 @@ export async function runEvalSearch(o: EvalOptions): Promise<{ mode: EvalMode; r
     const found = rows.filter((r) => r.found === 'yes').length;
     o.print(`Found ${found} of ${rows.length}. Parallel requests used: ${requests} (cap ${cap}).`);
   }
-  o.print('Grocery half: task 10.4.');
+  return { mode, rows, requests };
+}
+
+/** The 20 grocery items (GB): 10 Tesco products with a known Clubcard offer when this list was made (12 Nov 2026), 10 without. */
+export const EVAL_GROCERIES: readonly { item: string; shop: string; clubcard: boolean }[] = [
+  { item: 'Warburtons medium sliced white bread 800g', shop: 'Tesco', clubcard: true },
+  { item: 'Heinz baked beans 4 x 415g', shop: 'Tesco', clubcard: true },
+  { item: 'Lurpak spreadable slightly salted 500g', shop: 'Tesco', clubcard: true },
+  { item: 'Coca-Cola zero sugar 8 x 330ml', shop: 'Tesco', clubcard: true },
+  { item: 'Cathedral City mature cheddar 350g', shop: 'Tesco', clubcard: true },
+  { item: 'Yeo Valley natural yogurt 950g', shop: 'Tesco', clubcard: true },
+  { item: "McVitie's digestives 400g", shop: 'Tesco', clubcard: true },
+  { item: 'Pringles original 185g', shop: 'Tesco', clubcard: true },
+  { item: 'PG Tips 160 tea bags', shop: 'Tesco', clubcard: true },
+  { item: 'Kenco smooth instant coffee 100g', shop: 'Tesco', clubcard: true },
+  { item: 'semi skimmed milk 2.272l', shop: 'Tesco', clubcard: false },
+  { item: 'free range eggs 12 pack', shop: 'Tesco', clubcard: false },
+  { item: 'bananas loose', shop: 'Tesco', clubcard: false },
+  { item: 'semi skimmed milk 2.272l', shop: "Sainsbury's", clubcard: false },
+  { item: 'Hovis soft white medium bread 800g', shop: "Sainsbury's", clubcard: false },
+  { item: 'chicken breast fillets 650g', shop: 'Asda', clubcard: false },
+  { item: 'mature cheddar 400g', shop: 'Morrisons', clubcard: false },
+  { item: 'whole milk 2 pints', shop: 'Aldi', clubcard: false },
+  { item: 'free range eggs 6 pack', shop: 'Lidl', clubcard: false },
+  { item: 'sourdough loaf', shop: 'Waitrose', clubcard: false },
+];
+
+/**
+ * Runs the grocery half. `used`: Parallel requests the find half already used (the cap is for both halves together). With no
+ * Parallel key, no fetch is made. Full (a model key too): groceryPrice with every check, as the basket's Parallel rung runs it.
+ * Parallel only: the same search and page read, with the extraction "not run" (no model to read the page).
+ */
+export async function runEvalGrocery(o: EvalOptions & { used?: number }): Promise<{ mode: EvalMode; rows: EvalRow[]; requests: number }> {
+  const mode = evalMode(o.env, o.llm);
+  const cap = Math.max(0, maxRequests(o.env) - (o.used ?? 0));
+  const rows: EvalRow[] = [];
+  let requests = 0;
+  const base: typeof fetch = o.fetchImpl ?? ((input, init) => fetch(input, init));
+  const counted = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    requests += 1;
+    return base(input, init);
+  }) as typeof fetch;
+  const today = new Date().toISOString().slice(0, 10);
+  // Parallel only: a "model" that reads nothing, so the search and the page read run and the extraction is reported as not run.
+  const noModel = { structured: async () => ({}) };
+
+  for (const g of EVAL_GROCERIES) {
+    const row: EvalRow = { text: `${g.item} @ ${g.shop}`, query: `${g.item} (${g.shop})${g.clubcard ? ' [CC]' : ''}`, found: 'not run', shop: '-', price: '-', loyalty: '-', pageDate: '-', seconds: '-' };
+    if (mode === 'off') { rows.push(row); continue; }
+    if (requests + 2 > cap) { rows.push({ ...row, found: 'skipped' }); continue; }
+    const t0 = Date.now();
+    const events: GroceryTraceEvent[] = [];
+    try {
+      const e = await groceryPrice({ item: g.item, shop: g.shop, country: 'GB', today }, {
+        parallelKey: o.env.PARALLEL_API_KEY!.trim(), llm: mode === 'full' && o.llm ? o.llm : noModel,
+        fetchImpl: counted, trace: (ev) => events.push(ev),
+      });
+      rows.push({
+        ...row,
+        found: e ? 'yes' : 'no',
+        shop: e ? `${e.shop}${e.url ? ` (${hostOf(e.url)})` : ''}` : '-',
+        price: e ? formatIn('GBP', e.amountMinor) : '-',
+        loyalty: e?.loyaltyMinor !== undefined ? `${formatIn('GBP', e.loyaltyMinor)} ${e.loyaltyScheme}` : '-',
+        pageDate: e?.seenDay ?? '-',
+        seconds: ((Date.now() - t0) / 1000).toFixed(1),
+      });
+    } catch (err) {
+      const pages = events.find((ev) => ev.stage === 'extract' && ev.ok);
+      const modelNotRun = mode === 'parallel_only' && err instanceof Error && /model/.test(err.message);
+      rows.push({
+        ...row,
+        found: modelNotRun ? (pages && pages.stage === 'extract' && (pages.pages ?? 0) > 0 ? 'yes' : 'no') : 'no',
+        shop: modelNotRun ? `(pages read: ${pages && pages.stage === 'extract' ? pages.pages ?? 0 : 0})` : `(failed: ${err instanceof Error ? err.name : 'error'})`,
+        price: modelNotRun ? 'not run' : '-',
+        loyalty: modelNotRun ? 'not run' : '-',
+        seconds: ((Date.now() - t0) / 1000).toFixed(1),
+      });
+    }
+  }
+
+  o.print(`Grocery half: ${mode === 'off' ? 'not run (no PARALLEL_API_KEY: no call made)' : mode === 'full' ? 'full (search, page read, model extraction, price checks)' : 'Parallel only (search and page read; extraction not run, no model key)'}`);
+  o.print(formatTable(rows));
+  if (mode !== 'off') {
+    const found = rows.filter((r) => r.found === 'yes').length;
+    const withCard = rows.filter((r, i) => EVAL_GROCERIES[i].clubcard && r.loyalty !== '-' && r.loyalty !== 'not run').length;
+    o.print(`Found ${found} of ${rows.length}; Clubcard price shown for ${withCard} of ${EVAL_GROCERIES.filter((g) => g.clubcard).length} known offers. Parallel requests used: ${requests} (cap left ${cap}).`);
+  }
   return { mode, rows, requests };
 }
 
@@ -178,7 +266,9 @@ async function main(): Promise<number> {
   const env = process.env as Env;
   // A model only when there is a Parallel key too: with no Parallel key nothing at all is called.
   const llm = env.PARALLEL_API_KEY?.trim() ? createLlm(env) : null;
-  await runEvalSearch({ env, llm, print: (l) => console.log(l) });
+  const finds = await runEvalSearch({ env, llm, print: (l) => console.log(l) });
+  const groceries = await runEvalGrocery({ env, llm, print: (l) => console.log(l), used: finds.requests });
+  if (finds.mode !== 'off') console.log(`Parallel requests used in all: ${finds.requests + groceries.requests} (cap ${maxRequests(env)}).`);
   return 0;
 }
 

@@ -333,15 +333,53 @@ function personShapedLabel(s: string): boolean {
   return looksLikePerson({ description: s.toUpperCase() });
 }
 
-/** The label as kept: one line, single spaces, at most PRICE_LABEL_MAX characters of plain product text. null when refused. */
-export function tidyLabel(label: string): string | null {
+/**
+ * Common given names (lower case). Task 10.4: in the person's OWN basket a two- or three-word name-shaped label is refused only when
+ * it starts with one of these ('Sarah Jones' printed on a receipt), so real two-word products ('Warburtons Toastie', 'Pepsi Max') are
+ * kept. The shared book keeps the stricter rule (tidyLabel: every name-shaped label without a product word is refused).
+ */
+const GIVEN_NAMES = new Set([
+  'adam', 'adebayo', 'ade', 'aisha', 'alex', 'alice', 'amaka', 'amelia', 'ammad', 'amy', 'andrew', 'anna', 'ben', 'bola', 'charlie', 'chidi',
+  'chinedu', 'chloe', 'chris', 'daniel', 'dave', 'david', 'ella', 'emeka', 'emily', 'emma', 'fatima', 'funmi', 'george', 'grace', 'hannah',
+  'harry', 'ibrahim', 'isla', 'jack', 'jacob', 'james', 'jane', 'jay', 'jessica', 'joe', 'john', 'jordan', 'joseph', 'josh', 'kate', 'kemi',
+  'laura', 'leo', 'liam', 'lily', 'lucy', 'mark', 'mary', 'matt', 'mia', 'michael', 'mike', 'mohammed', 'muhammad', 'ngozi', 'noah', 'olivia',
+  'oliver', 'paul', 'peter', 'priya', 'rachel', 'rebecca', 'richard', 'rob', 'robert', 'ryan', 'sam', 'samuel', 'sara', 'sarah', 'sophie',
+  'steve', 'tayo', 'thomas', 'tom', 'tunde', 'william', 'yusuf', 'zara', 'zainab',
+]);
+
+function cleanLabel(label: string): string | null {
   const s = String(label ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s || s.length > PRICE_LABEL_MAX) return null;
-  // The label is the one piece of text other people read. Plain product words only: no email, phone, account-like number or link.
+  // Plain product words only: no email, phone, account-like number, link or postcode, anywhere (the book and the person's own basket).
   if (hasAccountLikeText(s) || /@|https?:|www\.|\.(?:com|co\.uk|ng)\b/i.test(s) || UK_POSTCODE.test(s)) return null;
   if (!/^[\p{L}\p{N} &.,'’%()\/+-]+$/u.test(s)) return null;
-  // Task 10.3 rework: a masked card number, a line about a person or the sale, or a label that is just a person's name.
-  if (MASKED_DIGITS.test(s) || PERSONAL_LINE.test(s) || personShapedLabel(s)) return null;
+  // Task 10.3 rework: a masked card number, or a line about a person or the sale ('Customer …', 'Served by …', 'Ref 4821').
+  if (MASKED_DIGITS.test(s) || PERSONAL_LINE.test(s)) return null;
+  return s;
+}
+
+/**
+ * The label as the SHARED BOOK keeps it: one line, single spaces, at most PRICE_LABEL_MAX characters of plain product text. null when
+ * refused. The label is the one piece of text other people read, so a label shaped like a person's name is refused too (task 10.3
+ * rework; FAIL-SAFE for the shared book: an unusual two-word product costs one shared price).
+ */
+export function tidyLabel(label: string): string | null {
+  const s = cleanLabel(label);
+  if (!s || personShapedLabel(s)) return null;
+  return s;
+}
+
+/**
+ * The label as the person's OWN basket keeps it (task 10.4, the 10.3 reviewer's limit): every refusal of tidyLabel except the
+ * name-shaped one, which here refuses only a label led by a common given name (GIVEN_NAMES). So 'Warburtons Toastie' and 'Pepsi Max'
+ * stay in the person's own basket (and are priced) while the shared book still refuses them. FAIL-SAFE (the person's own, sealed
+ * state, never shared): a product kept is worth more than a rare unknown name kept; a phone, email, card number or postcode is still
+ * refused everywhere.
+ */
+export function tidyOwnLabel(label: string): string | null {
+  const s = cleanLabel(label);
+  if (!s) return null;
+  if (personShapedLabel(s) && GIVEN_NAMES.has(s.split(' ')[0].toLowerCase().replace(/['’]/g, ''))) return null;
   return s;
 }
 
