@@ -42,6 +42,16 @@ export function basketPartOf(i: { shop: string; amount: Pence }): string {
   return `Is that part of the ${formatExact(i.amount)} at ${i.shop}?`;
 }
 
+/** Run 7 final review, finding 1: the yes to "Is that part of…?" after the spend was logged: it is taken back out. No question. */
+export function basketPartOfTakenOut(i: { amount: Pence }): string {
+  return `Okay, I've taken the ${formatExact(i.amount)} back out.`;
+}
+
+/** The no to "Is that part of…?" after the spend was logged: it stays counted. No question. */
+export function basketPartOfKept(i: { amount: Pence }): string {
+  return `Okay, the ${formatExact(i.amount)} stays as its own spend.`;
+}
+
 // ---- task 10.4 --------------------------------------------------------------------------------------------------------------------
 
 /**

@@ -88,12 +88,33 @@ export function hasBankDetails(text: string): boolean {
   return runs.filter((n) => n >= 6).reduce((sum, n) => sum + n, 0) >= 14;
 }
 
+/** What a split request page link becomes on its way to a model, and what a payment reference ('STASH-7KQX') becomes. */
+export const SPLIT_LINK_STAND_IN = '[split link]';
+export const SPLIT_REF_STAND_IN = '[reference]';
 /**
- * A message as a model may see it: a message holding bank details (hasBankDetails) is replaced WHOLE by BANK_DETAILS_STAND_IN, so
- * the account name typed beside the numbers goes with them; any other text has its account-like numbers masked (maskAccountLike).
+ * A split request page link: '<base>/s/<token>' or '<base>/s/<token>/<ref>' (split/token.ts: the token is 22 url-safe characters),
+ * with or without the scheme. The token is the key to a page that shows the person's bank details.
+ */
+const SPLIT_LINK = /(?:https?:\/\/)?[^\s"'<>()[\]]*\/s\/[A-Za-z0-9_-]{16,}(?:\/[A-Za-z0-9_-]+)?/g;
+/** A payment reference (split/rails.ts paymentReference): 'STASH-' and four letters or digits. */
+const SPLIT_REF = /\bSTASH-[A-Z0-9]{4,}\b/gi;
+
+/**
+ * SPLIT_LINK_PRIVACY (run 7 final review, finding 3): every split page link and payment reference masked. Done FIRST, before the
+ * digit patterns, so a token's own digits can never leave part of it showing.
+ */
+export function maskSplitLinks(text: string): string {
+  return String(text ?? '').replace(SPLIT_LINK, SPLIT_LINK_STAND_IN).replace(SPLIT_REF, SPLIT_REF_STAND_IN);
+}
+
+/**
+ * A message as a model may see it: split page links and payment references masked (maskSplitLinks); then a message holding bank
+ * details (hasBankDetails) is replaced WHOLE by BANK_DETAILS_STAND_IN, so the account name typed beside the numbers goes with them;
+ * any other text has its account-like numbers masked (maskAccountLike).
  */
 export function scrubForModel(text: string): string {
-  return hasBankDetails(text) ? BANK_DETAILS_STAND_IN : maskAccountLike(text);
+  const t = maskSplitLinks(text);
+  return hasBankDetails(t) ? BANK_DETAILS_STAND_IN : maskAccountLike(t);
 }
 
 /**
@@ -174,7 +195,7 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   const w = ctx.week;
   const head: Record<string, unknown> = {
     name: firstNameOf(ctx.profile.name),
-    knownAboutUser: ctx.memory ?? [],
+    knownAboutUser: (ctx.memory ?? []).map(mask),
     ...(ctx.goals.length > 0 ? {
       goals: ctx.goals.map((g) => ({
         name: mask(g.name),
@@ -245,7 +266,7 @@ export function classifyContextForPrompt(ctx: ChatContext): Record<string, unkno
   const goals = ctx.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => mask(g.name));
   const question = questionForPrompt(ctx, mask);
   return {
-    knownAboutUser: ctx.memory ?? [],
+    knownAboutUser: (ctx.memory ?? []).map(mask),
     ...(goals.length > 0 ? { goalNames: goals } : {}),
     today: ctx.day.date,
     ...(question ? { pendingQuestion: question } : {}),

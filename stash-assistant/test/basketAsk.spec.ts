@@ -469,19 +469,69 @@ describe('a typed spend while the basket question waits (rework round 1, finding
     return { w, spent, txns: () => w.state.txns.length, last: () => w.state.outbox[w.state.outbox.length - 1] };
   }
 
-  it('"got milk and bread for £5": nothing logged; one short question; a yes keeps it as the answer', async () => {
+  // Updated by the run 7 final review (finding 1, count then ask; ASK_PART_OF_ANY_SMALLER_SPEND on): a spend no more than the visit
+  // is counted at once and asked about in the same reply; a yes takes exactly it back out and keeps the words as the answer.
+  it('"got milk and bread for £5": counted at once (money out) and asked in the same reply; a yes takes it out and keeps it as the answer', async () => {
     const { w, spent, txns, last } = await asked();
     const n = txns();
     await w.say('got milk and bread for £5');
-    expect(txns()).toBe(n);
-    expect(spent()).toBe(3520);
-    expect(last().text).toBe('Is that part of the £15.20 at Tesco?');
+    expect(txns()).toBe(n + 1);
+    expect(spent()).toBe(4020);
+    expect(last().kind).toBe('question');
+    expect(last().text).toMatch(/Is that part of the £15\.20 at Tesco\?$/);
+    expect((last().text.match(/\?/g) ?? []).length).toBe(1);
     clean([last()]);
     await w.say('yes');
     expect(txns()).toBe(n);
     expect(spent()).toBe(3520);
     expect(last().kind).toBe('answer_ack');
     expect(w.baskets()[0]).toMatchObject({ status: 'answered', answerText: 'got milk and bread for £5' });
+  });
+
+  it('"got milk and bread at tesco for £5": counted, then asked in the same reply; a yes takes exactly that £5 back out and keeps the words as the answer', async () => {
+    const { w, spent, txns, last } = await asked();
+    const n = txns();
+    const undoBefore = w.state.undo?.length ?? 0;
+    await w.say('got milk and bread at tesco for £5');
+    expect(txns()).toBe(n + 1);
+    expect(spent()).toBe(4020);
+    expect(last().kind).toBe('question');
+    expect(last().text).toMatch(/^Got it, £5 .*Is that part of the £15\.20 at Tesco\?$/s);
+    expect((last().text.match(/\?/g) ?? []).length).toBe(1);
+    clean([last()]);
+    await w.say('yes');
+    expect(txns()).toBe(n);
+    expect(spent()).toBe(3520);
+    expect(last().kind).toBe('answer_ack');
+    expect(last().text).toMatch(/^Okay, I've taken the £5 back out\. Got it, I've noted what you got at Tesco\./);
+    expect(w.baskets()[0]).toMatchObject({ status: 'answered', answerText: 'got milk and bread at tesco for £5' });
+    // The removed spend left no undo entry behind (only the answer's own).
+    expect((w.state.undo ?? []).filter((r) => r.change.kind === 'spend').length).toBe(0);
+    expect((w.state.undo ?? []).length).toBe(undoBefore + 1);
+  });
+
+  it('"spent £5 at tesco" then "no", or no answer at all: the £5 stays counted', async () => {
+    const a = await asked();
+    await a.w.say('spent £5 at tesco');
+    expect(a.spent()).toBe(4020);
+    expect((await a.w.say('no')).map((m) => m.text)).toEqual(['Okay, the £5 stays as its own spend.']);
+    expect(a.spent()).toBe(4020);
+    const b = await asked();
+    await b.w.say('spent £5 at tesco');
+    await b.w.say("what's my week looking like?");
+    expect(b.w.state.flow).toBeUndefined();
+    expect(b.spent()).toBe(4020);
+  });
+
+  it('"spent 15.20 at tesco" (the visit itself) is never counted twice: asked, nothing logged; ignored, still only the bank\'s £15.20', async () => {
+    const { w, spent, txns, last } = await asked();
+    const n = txns();
+    await w.say('spent 15.20 at tesco');
+    expect(txns()).toBe(n);
+    expect(spent()).toBe(3520);
+    expect(last().text).toBe('Is that part of the £15.20 at Tesco?');
+    await w.say("what's my week looking like?");
+    expect(spent()).toBe(3520);
   });
 
   it('"spent £15 at tesco": nothing logged; asked first; a no logs it as a spend as usual', async () => {

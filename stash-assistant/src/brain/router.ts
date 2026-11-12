@@ -33,8 +33,8 @@ import { normaliseKey, slugKey } from '../engine/normalise';
 import { memoryTurn, touchesMemory } from './memoryTurn';
 import { findOfferFor, findTurn, withFindOffer } from './findTurn';
 import { knowledgeOn } from './knowledge';
-import { basketSpendCheck, type BasketSpendCheck } from './basketAsk';
-import { basketFlowSpend, basketLoyaltyAnswer, isBareBasketReply, startBasketPricing } from './basketTurn';
+import { basketSpendCheck, basketSpendPlan, type BasketSpendCheck } from './basketAsk';
+import { basketLoyaltyAnswer, isBareBasketReply, startBasketPricing } from './basketTurn';
 import * as basketCopy from '../copy/basket';
 import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
 import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, screenshotYes, undoScreenshotBatch } from './screenshotTurn';
@@ -365,8 +365,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (await findTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: rr.intent.type, say: (kind, text) => say(c, kind, text) })) return;
 
   // 2b. A typed spend while a basket question waits (task 10.2, BASKETS_ENABLED=1 only): never logged on top of the bank payment.
+  //     Run 7 final review, finding 1: count, then ask. A spend naming the visit's shop is logged first (only a sure log_spend reading;
+  //     an unsure one is routed as usual and the "did you mean" menu logs it); only the visit's own amount is asked about unlogged.
   const basketSpend = basketSpendCheck(state, raw, rr, c.now);
-  if (basketSpend) return basketSpendTurn(c, raw, basketSpend);
+  if (basketSpend && (basketSpend.how !== 'log_ask' || sureSpend(rr))) return basketSpendTurn(c, raw, basketSpend, rr);
 
   // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
   //    was about memory itself or just told Stash about a plan.
@@ -641,7 +643,9 @@ async function skipPending(c: Ctx, q: Question): Promise<void> {
 }
 
 async function answerPending(
-  c: Ctx, q: Question, input: { optionKey?: string; freeText?: string }, mode: { attempts: number; amountAsked: boolean },
+  c: Ctx, q: Question, input: { optionKey?: string; freeText?: string },
+  /** `lead`: a line put before the acknowledgement (run 7 final review: "Okay, I've taken the £5 back out."). */
+  mode: { attempts: number; amountAsked: boolean; lead?: string },
 ): Promise<void> {
   const { state } = c;
   const analysis = state.analysis;
@@ -682,7 +686,8 @@ async function answerPending(
     // Once per question (its id is the key): only the kind of question is kept, never what it was about. A skipped question is not counted.
     track(c.deps, state, 'question_answered', { kind: q.kind }, q.id);
     const change = recomputePlan(state, c.now);
-    await say(c, 'answer_ack', copy.answerAck({ before: change.before, after: change.after, note: r.note }));
+    const ack = copy.answerAck({ before: change.before, after: change.after, note: r.note });
+    await say(c, 'answer_ack', mode.lead ? `${mode.lead} ${ack}` : ack);
     // Task 10.4 (BASKETS_ENABLED=1): a basket answer with words is priced after this turn, and the priced lines follow as one reply.
     if (r.question.kind === 'basket') startBasketPricing(state, r.question, { deps: c.deps, userId: c.userId });
     return askNextDuringOnboarding(c);
@@ -728,15 +733,48 @@ async function splitPaidReplyTurn(c: Ctx, q: Question, read: SplitPaidReply): Pr
   return say(c, 'reply', splitCopy.paidPart({ name: a.name, amount: read.amount, left: splitLeft(done.person), label, currency: a.cur }));
 }
 
+/** A log_spend the rules are sure enough of to act on (execute's own bar). */
+function sureSpend(rr: { intent: Intent; confidence: number }): boolean {
+  return rr.intent.type === 'log_spend' && rr.confidence >= ACT_ABOVE;
+}
+
 /**
- * Task 10.2: a typed spend that may be the basket's own shopping (basketAsk.ts basketSpendCheck). A priced list answers the basket
- * question (kept with its prices for task 10.4, nothing logged); anything else asks once "Is that part of the £15.20 at Tesco?".
+ * Task 10.2, reworked by the run 7 final review (finding 1: count, then ask; basketAsk.ts basketSpendPlan). A typed spend while the
+ * basket question waits:
+ *  - 'answer': a priced list answers the basket question (kept with its prices for task 10.4, nothing logged);
+ *  - 'ask': the visit's own amount ("spent 15.20 at tesco"): the bank's payment already counts it, so nothing is logged (never a
+ *    double count); "Is that part of the £15.20 at Tesco?", and a no logs it;
+ *  - 'log_ask': logged now like any typed spend, with "Is that part of the £15.20 at Tesco?" on the end of that one reply. A yes
+ *    takes exactly that log back out (basketLoggedSpend) and keeps the words as the answer; a no, or no answer, leaves it counted.
  */
-async function basketSpendTurn(c: Ctx, raw: string, check: BasketSpendCheck): Promise<void> {
+async function basketSpendTurn(c: Ctx, raw: string, check: BasketSpendCheck, rr?: Rules): Promise<void> {
   if (check.how === 'answer') return answerPending(c, check.q, { freeText: raw }, { attempts: 0, amountAsked: false });
   const b = check.q.basket!;
-  c.state.flow = { type: 'basket', awaiting: 'part_of', shop: b.shop, shopKey: b.shopKey, questionId: check.q.id, txnId: b.txnId, text: raw, at: nowIso(c) };
-  return say(c, 'question', withCurrency(b.currency, () => basketCopy.basketPartOf({ shop: b.shop, amount: b.amountMinor })));
+  const flow = (): FlowState => ({ type: 'basket', awaiting: 'part_of', shop: b.shop, shopKey: b.shopKey, questionId: check.q.id, txnId: b.txnId, text: raw, at: nowIso(c) });
+  const partOf = () => withCurrency(b.currency, () => basketCopy.basketPartOf({ shop: b.shop, amount: b.amountMinor }));
+  if (check.how === 'log_ask' && rr && rr.intent.type === 'log_spend') {
+    let asked = false;
+    // FAIL-SAFE (money out): counted first. The question rides the log's own reply (one message, one question); a reply that already
+    // asks something else (the same-payment question) gets no second one and no flow.
+    await logSpend(c, rr.intent, raw, { tail: (asking) => (asking ? { text: '', asks: false } : (asked = true, { text: partOf(), asks: true })) });
+    if (asked && basketLoggedSpend(c.state, nowIso(c))) c.state.flow = flow();
+    return;
+  }
+  c.state.flow = flow();
+  return say(c, 'question', partOf());
+}
+
+/** The spend logged by basketSpendTurn at `at` (its undo record has the same time), while it is still in the spending. */
+function basketLoggedSpend(state: UserState, at: string): { txn: Txn; index: number } | undefined {
+  const list = state.undo ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const rec = list[i];
+    if (rec.at !== at || rec.change.kind !== 'spend') continue;
+    const id = rec.change.txn.id;
+    const txn = state.txns.find((t) => t.id === id);
+    return txn ? { txn, index: i } : undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -925,13 +963,15 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       if (skip) { await skipPending(c, q); return true; }
       // Task 10.4 (10.2 reviewer note b): in a basket question's own free-text flow, a spend that is clearly something else ("spent
       // £40 on a taxi") is logged as usual, never kept as the list; one that may be the same shopping is asked about first.
-      const spend = q.kind === 'basket' ? basketFlowSpend(q, raw, snap.today) : null;
-      if (spend === 'other') {
+      // Run 7 final review, finding 1: the same count-then-ask plan as a typed spend outside the flow (basketAsk.ts basketSpendPlan).
+      const read = q.kind === 'basket' && q.basket ? parseRules(raw, { today: snap.today }) : null;
+      const spend = read && q.basket ? basketSpendPlan(q.basket, raw, read) : null;
+      if (read && (spend === 'log' || (spend === 'log_ask' && !sureSpend(read)))) {
         state.flow = undefined;
-        await dispatch(c, raw, parseRules(raw, { today: snap.today }), snap);
+        await dispatch(c, raw, read, snap);
         return true;
       }
-      if (spend === 'ask') { state.flow = undefined; await basketSpendTurn(c, raw, { q, how: 'ask' }); return true; }
+      if (read && (spend === 'ask' || spend === 'log_ask')) { state.flow = undefined; await basketSpendTurn(c, raw, { q, how: spend }, read); return true; }
       const input = yes ? { freeText: 'yes' } : no ? { freeText: 'no' } : { optionKey, freeText: optionKey ? undefined : raw };
       await answerPending(c, q, input, { attempts: flow.attempts, amountAsked: flow.attempts === 0 });
       return true;
@@ -951,15 +991,25 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         return true;
       }
       const text = flow.awaiting === 'part_of' ? flow.text : undefined;
+      // Run 7 final review, finding 1: when the words were logged first (count, then ask), a yes takes exactly that log back out (and
+      // its undo entry, so "undo" cannot act on a spend that is gone) and a no keeps it counted.
+      const logged = text !== undefined ? basketLoggedSpend(state, flow.at) : undefined;
       if (text !== undefined && (yes || optionKey === '1')) {
         state.flow = undefined;
+        let lead: string | undefined;
+        if (logged) {
+          state.txns = state.txns.filter((t) => t.id !== logged.txn.id);
+          state.undo!.splice(logged.index, 1);
+          lead = basketCopy.basketPartOfTakenOut({ amount: -logged.txn.amount });
+        }
         const q = state.questions.find((x) => x.id === flow.questionId && x.status === 'asked');
-        if (!q) { await say(c, 'reply', afford.noted()); return true; }
-        await answerPending(c, q, { freeText: text }, { attempts: 0, amountAsked: false });
+        if (!q) { await say(c, 'reply', lead ? `${lead} ${afford.noted()}` : afford.noted()); return true; }
+        await answerPending(c, q, { freeText: text }, { attempts: 0, amountAsked: false, ...(lead ? { lead } : {}) });
         return true;
       }
       if (text !== undefined && (no || optionKey === '2')) {
         state.flow = undefined;
+        if (logged) { await say(c, 'reply', basketCopy.basketPartOfKept({ amount: -logged.txn.amount })); return true; }
         await dispatch(c, text, parseRules(text, { today: snap.today }), snap);
         return true;
       }

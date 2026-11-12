@@ -284,9 +284,53 @@ export const BASKET_SPEND_WINDOW_MS = ASK_IGNORED_AFTER_MS;
 export interface BasketSpendCheck {
   /** The waiting basket question. */
   q: Question;
-  /** 'answer': a list of items with prices, kept as the answer; 'ask': "Is that part of the £15.20 at Tesco?" first. */
-  how: 'answer' | 'ask';
+  /**
+   * 'answer': a list of items with prices, kept as the answer (nothing logged); 'ask': the visit's own amount, "Is that part of the
+   * £15.20 at Tesco?" first and nothing logged (the bank's payment already counts it); 'log_ask': logged now, then the same question
+   * (a yes takes that log back out and keeps the words as the answer). See basketSpendPlan.
+   */
+  how: 'answer' | 'ask' | 'log_ask';
 }
+
+/**
+ * The plan for a typed spend while a basket question waits (run 7 final review, finding 1: COUNT, THEN ASK). FAIL-SAFE (money out):
+ * a typed spend is counted unless it is surely the visit's own payment, which the bank already counts.
+ *  - null: no spend amount in it (the words are the list, or something else: routed as usual);
+ *  - 'answer': a priced list ("milk £2 and bread £1.50"), no more than the visit or naming its shop: clearly the basket, kept as the
+ *    answer, nothing logged (BASKET_SPEND_ASKS lists what may be asked);
+ *  - 'ask': the visit's own amount (within SAME_VISIT_TOLERANCE_MINOR, or within one whole pound or naira when it names the visit's
+ *    shop: "spent 15.20 at tesco", "spent £15 at tesco"): the bank's payment already counts it, so it is NOT logged (never a double
+ *    count); "Is that part of the £15.20 at Tesco?", and a no logs it;
+ *  - 'log_ask': it names the visit's shop with another amount ("spent £5 at tesco"): logged now, then asked; a yes takes it out;
+ *  - 'log_ask' too for any other spend no more than the visit ("spent 5 on coffee") while ASK_PART_OF_ANY_SMALLER_SPEND is on;
+ *  - 'log': anything else ("spent £40 on a taxi"): logged as usual, nothing asked.
+ */
+export function basketSpendPlan(
+  b: NonNullable<Question['basket']>, raw: string, rr: { intent: Intent; alternatives?: Intent[] },
+): 'answer' | 'ask' | 'log_ask' | 'log' | null {
+  const amounts = [rr.intent, ...(rr.alternatives ?? [])].flatMap((i) => (i.type === 'log_spend' ? [i.amount] : []));
+  if (amounts.length === 0) return null;
+  const total = Math.max(...amounts);
+  const shop = namesShop(raw, b);
+  if (total > b.amountMinor && !shop) return 'log';
+  if (isPricedList(raw)) return 'answer';
+  const diff = Math.abs(total - b.amountMinor);
+  if (diff <= SAME_VISIT_TOLERANCE_MINOR || (shop && diff < WHOLE_UNIT_MINOR)) return 'ask';
+  if (shop || (ASK_PART_OF_ANY_SMALLER_SPEND && total <= b.amountMinor)) return 'log_ask';
+  return 'log';
+}
+
+/** The visit's own amount, give or take this (1p / 1 kobo): a typed spend this close is the bank's payment, never logged on top. */
+export const SAME_VISIT_TOLERANCE_MINOR = 1;
+/** One whole pound or naira: a typed spend naming the visit's shop this close ("£15" for £15.20) is the visit rounded. */
+const WHOLE_UNIT_MINOR = 100;
+/**
+ * Run 7 final review, finding 1 (orchestrator decision, 12 Nov): "Is that part of the £15.20 at Tesco?" is asked after EVERY logged
+ * spend no more than the visit ("got milk and bread for £5", "spent 5 on coffee"), within the 24 hours the basket question waits.
+ * A double count left unasked is the unsafe direction; counting, then asking covers both directions at the cost of one question.
+ * Off: only a spend naming the visit's shop is asked about (a part of the shopping typed without the shop's name counts twice).
+ */
+export const ASK_PART_OF_ANY_SMALLER_SPEND = true;
 
 const shopWords = (s: string): string => ` ${s.toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}&]+/gu, ' ').trim()} `;
 
@@ -304,10 +348,8 @@ export function isPricedList(raw: string): boolean {
 
 /**
  * A typed spend while a recent basket question is waiting (the latest question Stash asked, asked within BASKET_SPEND_WINDOW_MS, no
- * flow open). FAIL-SAFE (a user's sentence): the question invites a priced list, so a spend that may be the same shopping is NOT
- * logged on top of the bank's payment: a priced list is kept as the answer, anything else gets one short question first. Only a
- * spend that is clearly something else (more than the visit AND not naming its shop, "spent £40 on a taxi") logs as usual (null).
- * `rr` is the rules' reading: its log_spend amount, or the largest log_spend among its alternatives (the sum of a priced list).
+ * flow open): basketSpendPlan says what to do. null: routed (and so logged) as usual. `rr` is the rules' reading: its log_spend
+ * amount, or the largest log_spend among its alternatives (the sum of a priced list).
  */
 export function basketSpendCheck(
   state: UserState, raw: string, rr: { intent: Intent; alternatives?: Intent[] }, now: Date, env: Env = process.env,
@@ -318,8 +360,8 @@ export function basketSpendCheck(
   if (!latest || latest.kind !== 'basket' || !latest.basket || !latest.askedAt) return null;
   const age = now.getTime() - Date.parse(latest.askedAt);
   if (!(age >= 0 && age <= BASKET_SPEND_WINDOW_MS)) return null;
-  const how = basketSpendReading(latest.basket, raw, rr);
-  if (!how || how === 'other') return null;
+  const how = basketSpendPlan(latest.basket, raw, rr);
+  if (!how || how === 'log') return null;
   return { q: latest, how };
 }
 

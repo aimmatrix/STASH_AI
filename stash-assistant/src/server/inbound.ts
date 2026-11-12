@@ -15,6 +15,8 @@ import { waitlistMode } from '../waitlist/holding';
 import type { MediaFetchResult } from '../media/fetch';
 import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/lines';
 import { canReadImages } from '../media/read';
+import { trialPhase } from '../brain/trial';
+import { priceForUser } from '../billing/price';
 
 /**
  * Task 9.4 (MEDIA_ENABLED=1 only: with the flag off the routes never set it, and a message is exactly what it was before).
@@ -155,12 +157,24 @@ async function handleOne(
  * FAIL-SAFE: a stopped or paused person, or one removed this turn, gets no line; a message with words is answered by the brain alone
  * (one reply per message, never a second line beside it).
  */
+/**
+ * Would the brain act on this person's message, so a picture with it is worth fetching? It mirrors the router's early exits (run 7
+ * final review, finding 4): no for a stopped person (only STOP / START / HELP get through), a STOP / START / "delete my data" text
+ * (brain/stop.ts reads the words alone), a paused person (only RESUME gets through, router.ts route step 1) and one whose free week
+ * or paid time has ended with a price to restart with (brain/trial.ts trialReply answers every text with the pay link). An unknown
+ * number never gets here (toBrain checks first). PRIVACY: a picture that will not be read is never downloaded.
+ */
+export function photosRead(state: Parameters<typeof isOptOutInput>[0], text: string, now: Date): boolean {
+  const p = state.profile;
+  if (p.stopped || p.paused || isStopText(text) || isDeleteAskText(text)) return false;
+  return !(trialPhase(p, now) === 'ended' && priceForUser(p));
+}
+
 async function toBrain(deps: Deps, message: Parameters<typeof handleInbound>[1], photos: InboundPhotos | undefined): Promise<void> {
   if (!photos) { await handleInbound(deps, message); return; }
-  // No account, or a stopped one: the pictures are not even fetched (the brain gets the text exactly as before, and a stopped person
-  // gets no reply but what STOP / START / HELP allow).
+  // The pictures are not even fetched when the brain would not read them (the brain gets the text exactly as before): photosRead.
   const who = message.userId ? deps.store.get(message.userId) : message.phone ? deps.store.findByPhone(message.phone) : undefined;
-  if (!who || who.profile.stopped) { await handleInbound(deps, message); return; }
+  if (!who || !photosRead(who, message.text, deps.clock.now())) { await handleInbound(deps, message); return; }
   let loaded: MediaFetchResult;
   try { loaded = await photos.loadImages(); } catch { loaded = { images: [], refused: photos.media.map((_m, index) => ({ index, why: 'failed' as const })) }; }
   if (loaded.refused.length > 0) deps.log?.(`media: ${loaded.refused.length} of ${photos.media.length} picture(s) not read (${[...new Set(loaded.refused.map((r) => r.why))].join(', ')})`);
