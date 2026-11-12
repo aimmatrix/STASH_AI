@@ -24,6 +24,7 @@ import { featureOn, searchLimits } from '../features';
 import { currentCurrency } from '../money';
 import { withinBounds, type ShoppingOfferV1, type ShoppingRequestV1 } from '../search/contract';
 import { buildShoppingRequest, findRequestFromText, itemFromPhrase, maskForSearch, type ShoppingIntentResult } from '../search/intent';
+import { BLOCKED_FIND_RE } from '../search/blocked';
 import { isSupportedMarket, priceTextSupports } from '../search/offers';
 import { globalLeft, personLeft, searchKey, searchPaused } from '../search/quota';
 import { findOptions, type FindResult } from '../search/service';
@@ -41,12 +42,13 @@ export function findOn(env: Env = process.env): boolean {
 }
 
 /**
- * Items Stash never searches for, whatever was asked (the search core also rejects adult products on the page: offers.ts
- * ADULT_PRODUCT_RE). Advice (investing, loans, credit cards, tax...) is not here: it never reaches this file's search, it gets the
- * usual "can't advise" line (rules.ts isAdviceRequest). OWNER QUESTION: this list is the build default; anything else (weapons,
- * vapes, alcohol, gambling) is searched like any product.
+ * Items Stash never searches for, whatever was asked: adult products, and (task 15.2, owner question 130) weapons, vapes and tobacco,
+ * alcohol and gambling products, with near-misses (kitchen knives, "wine glass") still searched. The list lives in search/blocked.ts
+ * so the grocery lookup can refuse the same lines; it keeps its name here. The search core also rejects adult products on the page
+ * (offers.ts ADULT_PRODUCT_RE). Advice (investing, loans, credit cards, tax...) is not here: it never reaches this file's search, it
+ * gets the usual "can't advise" line (rules.ts isAdviceRequest).
  */
-export const BLOCKED_FIND_RE = /\b(?:blow[- ]?up[- ]?dolls?|sex(?:[- ]?(?:dolls?|toys?))?|adult[- ](?:toys?|novelt\w+|films?|videos?)|vibrators?|dildos?|fleshlights?|bondage|fetish\w*|butt[- ]?plugs?|cock[- ]?rings?|strap[- ]?ons?|porn\w*|xxx|erotic\w*)\b/i;
+export { BLOCKED_FIND_RE } from '../search/blocked';
 
 /**
  * The last word of an item that is the person's own money or records, not something to buy: "find the payment from Tesco", "find out
@@ -196,7 +198,8 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
     recordAsk(state, offer.key, 'answered', ctx.now);
     const request = offerRequest(state, offer);
     if (!request) return false;
-    await runFind(state, request, ctx, env);
+    // The afford price is the item's price, not a cap the person typed for a search: it is enforced, never sent (typedCap false).
+    await runFind(state, request, ctx, env, false);
     return true;
   }
 
@@ -207,7 +210,9 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
     await ctx.say('reply', reading.reason === 'no_query' ? copy.findWhat() : reading.reason === 'unsupported_market' ? copy.findOnlyUk() : copy.findUnclearAmount());
     return true;
   }
-  await runFind(state, reading.request, ctx, env);
+  // A cap in the person's own find sentence ("under £50", "around £50"): it may be sent to the search (search/pipeline.ts
+  // SEND_CAP_TO_SEARCH, task 15.2).
+  await runFind(state, reading.request, ctx, env, true);
   return true;
 }
 
@@ -229,7 +234,7 @@ export async function findsSettled(): Promise<void> {
  * the person is still there, not stopped and not paused: a STOP, a pause or a delete while it ran means no second message. The
  * sender itself also refuses a stopped number.
  */
-async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCtx, env: Env): Promise<void> {
+async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCtx, env: Env, typedCap: boolean): Promise<void> {
   const { deps, userId } = ctx;
   const today = ctx.snap.today;
   const g = gate(state, deps, today, env, { country: request.country, currency: request.currency });
@@ -241,7 +246,7 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
   const job = (async () => {
     let result: FindResult | null;
     try {
-      result = await findOptions(userId, request, today, { env, store: deps.store, llm: deps.llm, log: deps.log ?? (() => {}) });
+      result = await findOptions(userId, request, today, { env, store: deps.store, llm: deps.llm, log: deps.log ?? (() => {}) }, { typedCap });
     } catch {
       result = null;
     }
@@ -323,7 +328,8 @@ export function findOfferFor(state: UserState, topic: { amount: Pence; label?: s
   if (state.flow || state.questions.some((q) => q.status === 'asked')) return null;
   if (gate(state, o.deps, o.snap.today, env, marketOf(state)) !== 'ok') return null;
   const item = itemFromPhrase(maskForSearch(withoutNames(topic.label, ownNames(state))));
-  if (!item || NOT_AN_ITEM.has(headWord(item)) || BLOCKED_FIND_RE.test(item) || isAdviceRequest(item)) return null;
+  // The whole label too: "a £20 bottle of vodka" names a "bottle" as its item (task 15.2).
+  if (!item || NOT_AN_ITEM.has(headWord(item)) || BLOCKED_FIND_RE.test(item) || BLOCKED_FIND_RE.test(topic.label) || isAdviceRequest(item)) return null;
   const key = findKey(item);
   return shouldAsk(state, key, o.now) ? key : null;
 }

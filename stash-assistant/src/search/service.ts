@@ -16,7 +16,8 @@ import type { IsoDay, LlmClient, PriceEvidence } from '../types';
 import { isSearchableQuery, type ShoppingOfferV1, type ShoppingRequestV1, type ShoppingStatus } from './contract';
 import { GroceryLookupFailed, findGroceryShop, groceryPrice, groceryQuery, type GroceryPriceInput } from './grocery';
 import { isSupportedMarket, sanitizeShoppingRequest } from './offers';
-import { runShoppingPipeline } from './pipeline';
+import { isBlockedFind } from './blocked';
+import { FIND_DEADLINE_MS, FIND_OPTIONS_RESPONSE_MS, FIND_PAGE_READ_TIMEOUT_MS, runShoppingPipeline } from './pipeline';
 import {
     countingFetch,
     globalLeft,
@@ -87,8 +88,19 @@ function modelReads(llm: LlmClient | null): llm is LlmClient & { structured: Non
     return !!llm && typeof llm.structured === 'function';
 }
 
-/** The person's find, end to end. `today` is the person's own day (their daily count). */
-export async function findOptions(userId: string, raw: ShoppingRequestV1, today: IsoDay, deps: SearchDeps): Promise<FindResult> {
+/** How a find's cap may be sent (task 15.2): see pipeline.ts SEND_CAP_TO_SEARCH and capsForSearch. */
+export interface FindOptions {
+    /** The request's 'suggested' cap is one the person typed in their find sentence ("around £50"). Default false. */
+    typedCap?: boolean;
+    /** Override SEND_CAP_TO_SEARCH (the 19.2 live check measures with and without). */
+    sendCap?: boolean;
+}
+
+/**
+ * The person's find, end to end. `today` is the person's own day (their daily count). A find waits longer than the pipeline's
+ * defaults (task 15.2): FIND_PAGE_READ_TIMEOUT_MS a page, FIND_DEADLINE_MS in all; the answer is a second message anyway.
+ */
+export async function findOptions(userId: string, raw: ShoppingRequestV1, today: IsoDay, deps: SearchDeps, opts: FindOptions = {}): Promise<FindResult> {
     const none = (status: ShoppingStatus, request: ShoppingRequestV1 | null = null): FindResult => ({ status, offers: [], unconfirmedDelivery: [], request });
     const now = deps.now ?? Date.now;
     const key = searchKey(deps.env);
@@ -100,6 +112,8 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     if (!isSupportedMarket(request.country, request.currency)) return none('unsupported_market', request);
     // "girlfriend" or "a gift" names no product: searching it can only find nonsense, so spend nothing.
     if (!isSearchableQuery(request.query)) return none('empty', request);
+    // Belt and braces behind the find hook's own refusal (task 15.2): a blocked item is never searched, nothing is spent.
+    if (isBlockedFind(request.query)) return none('empty', request);
     if (mayReuse()) {
         const kept = deps.earlier?.find?.(userId, request);
         if (kept) return kept;
@@ -116,7 +130,11 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     const counting = countingFetch(deps.fetchImpl ?? globalFetch, deps.store, now, limits, deps.log);
     let result;
     try {
-        result = await runShoppingPipeline(request, { parallelKey: key, llm: deps.llm, fetchImpl: counting.fetch, now });
+        result = await runShoppingPipeline(request, {
+            parallelKey: key, llm: deps.llm, fetchImpl: counting.fetch, now,
+            deadlineMs: FIND_DEADLINE_MS, pageReadMs: FIND_PAGE_READ_TIMEOUT_MS, optionsResponseMs: FIND_OPTIONS_RESPONSE_MS,
+            typedCap: opts.typedCap === true, sendCap: opts.sendCap,
+        });
     } catch (e) {
         refundPerson(deps.store, userId, today, 'finds', 1);
         throw e;
@@ -134,6 +152,9 @@ export async function lookupGroceryPrice(userId: string, input: GroceryPriceInpu
     if (!key || !modelReads(deps.llm) || searchPaused(deps.store, now())) return none('disabled');
     if (input.country.trim().toUpperCase() !== 'GB') return none('unsupported_market');
     if (!findGroceryShop(input.shop) || !groceryQuery(input.item)) return none('empty');
+    // Task 15.2 (owner question 130): alcohol, a vape, tobacco or anything else Stash never searches. The basket line is kept and
+    // shown ("No price yet"); nothing is spent and nothing is fetched.
+    if (isBlockedFind(input.item)) return none('empty');
     if (mayReuse()) {
         const kept = deps.earlier?.grocery?.(userId, input);
         if (kept) return kept;

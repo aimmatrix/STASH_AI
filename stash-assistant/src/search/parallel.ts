@@ -180,11 +180,18 @@ function minorToText(minor: number, currency: string): string {
     return formatMoney(minor / minorUnitFactor(currency), currency) || `${(minor / minorUnitFactor(currency)).toFixed(currencyDecimals(currency))} ${currency}`;
 }
 
-function rangeText(i: CleanInput): string {
+function rangeText(i: Pick<CleanInput, 'priceMin' | 'priceMax' | 'currency'>): string {
     const parts: string[] = [];
     if (i.priceMin) parts.push(`${i.priceMin.inclusive ? 'at least' : 'more than'} ${minorToText(i.priceMin.minor, i.currency)}`);
     if (i.priceMax) parts.push(`${i.priceMax.inclusive ? 'up to' : 'under'} ${minorToText(i.priceMax.minor, i.currency)}`);
     return parts.join(' and ');
+}
+
+/** The cap words a search's objective carries ("under £50", "at least £20 and up to £60"), '' for none. Built from the amounts
+ *  alone, exactly as buildSearchPayload builds them (task 15.2: the pipeline checks these words before a cap is sent). */
+export function capPhrase(input: Pick<ParallelQueryInput, 'priceMin' | 'priceMax' | 'currency'>): string {
+    const currency = typeof input.currency === 'string' ? input.currency.trim().toUpperCase() : '';
+    return rangeText({ priceMin: cleanBound(input.priceMin), priceMax: cleanBound(input.priceMax), currency: /^[A-Z]{3}$/.test(currency) ? currency : '' });
 }
 
 const CONDITION_WORDS: Record<ConditionPreference, string> = {

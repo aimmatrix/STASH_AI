@@ -16,7 +16,10 @@ export function lookingNow(): string {
   return 'Looking now.';
 }
 
-/** An item Stash will not search for (adult products). Advice never gets here: it gets the usual "can't advise" line. */
+/**
+ * An item Stash will not search for: adult products, weapons, vapes and tobacco, alcohol, gambling products (search/blocked.ts; one
+ * line for all of them, task 15.2). Advice never gets here: it gets the usual "can't advise" line.
+ */
 export function findBlocked(): string {
   return "That's not something I can look for, sorry.";
 }

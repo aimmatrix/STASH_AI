@@ -71,6 +71,7 @@ import { maskForSearch, withoutPeople } from './intent';
 import { scopesForQuery } from './keywords';
 import {
     ParallelError,
+    capPhrase,
     parallelExtract,
     parallelSearch,
     type ParallelPage,
@@ -164,6 +165,27 @@ export const MIN_PICKS_WITHOUT_LISTINGS = 3;
 /** Reads in all, once harvested links have joined the search's own candidates. */
 export const MAX_TOTAL_READS = 14;
 
+// ── A find in the chat waits longer (task 15.2, owner question 136, 12 Nov 2026) ──
+// The run 7 live check lost 9 of 12 product pages to the read limit. A find's answer already comes as a second message, so a find
+// (search/service.ts findOptions) runs with the three limits below. The defaults above stay for every other caller, and a grocery
+// lookup (grocery.ts) keeps OVERALL_DEADLINE_MS and FRESH_READ_TIMEOUT_MS exactly as before.
+
+/** Longest one product page read may take in a find (Parallel is told a second less). Still capped by the deadline. */
+export const FIND_PAGE_READ_TIMEOUT_MS = 25_000;
+/** A find's whole deadline. At it, whatever is verified so far returns as 'partial'. */
+export const FIND_DEADLINE_MS = 40_000;
+/** With an offer in hand but not yet a choice, a find stops waiting here (OPTIONS_RESPONSE_MS for a find): long enough for a page
+ *  picked a few seconds in to finish its 25 s read, and still inside FIND_DEADLINE_MS. */
+export const FIND_OPTIONS_RESPONSE_MS = 32_000;
+
+/**
+ * Task 15.2 (owner question 127): a cap the person typed goes to Parallel as part of the search's objective ("under £50"). This
+ * covers "under £50" / "up to £50" (budgetSource 'stated', sent since run 7) and now "around £50" typed in a find sentence (sent as
+ * "under £50"; the caller says it was typed: ShoppingPipelineDeps.typedCap). False: no cap is sent at all. Either way the cap is
+ * enforced in code on the results (withinBounds). Never a plan figure or an afford price: those are 'suggested' without typedCap.
+ */
+export const SEND_CAP_TO_SEARCH = true;
+
 const MAX_SOURCES_FOR_MODEL = 24;
 const MAX_SOURCE_CHARS = 1_000;
 const MAX_PAGE_CHARS = 6_000;
@@ -199,6 +221,37 @@ export interface ShoppingPipelineDeps {
     optionsResponseMs?: number;
     /** Override how long a slow read holds its slot (tests). */
     slotReleaseMs?: number;
+    /** Longest one product page read may take; defaults to FRESH_READ_TIMEOUT_MS (a find passes FIND_PAGE_READ_TIMEOUT_MS). */
+    pageReadMs?: number;
+    /**
+     * The request's 'suggested' cap was typed by the person in their own find sentence ("around £50"), so it may go to Parallel as
+     * "under £50" (SEND_CAP_TO_SEARCH). Default false: a 'suggested' cap (an afford price, anything not typed as a cap) never leaves.
+     */
+    typedCap?: boolean;
+    /** Override SEND_CAP_TO_SEARCH (the 19.2 live check measures with and without). */
+    sendCap?: boolean;
+}
+
+/**
+ * The price range that may leave for Parallel (task 15.2), or nulls. Only a cap the person typed: 'stated', or 'suggested' with
+ * typedCap (sent as "under £X", exclusive). Nothing when sending is off. The text Parallel sees is built from the amount alone
+ * (parallel.ts rangeText); an amount whose words would be masked as account-like (maskForSearch) is not sent. FAIL-SAFE: when
+ * unsure, nothing is sent; the cap is enforced on the results either way.
+ */
+export function capsForSearch(
+    request: Pick<ShoppingRequestV1, 'budgetSource' | 'priceMin' | 'priceMax' | 'currency'>,
+    o: { typedCap?: boolean; sendCap?: boolean } = {},
+): { priceMin: ShoppingRequestV1['priceMin']; priceMax: ShoppingRequestV1['priceMax'] } {
+    const none = { priceMin: null, priceMax: null };
+    if (!(o.sendCap ?? SEND_CAP_TO_SEARCH)) return none;
+    let out: { priceMin: ShoppingRequestV1['priceMin']; priceMax: ShoppingRequestV1['priceMax'] } = none;
+    if (request.budgetSource === 'stated') out = { priceMin: request.priceMin, priceMax: request.priceMax };
+    else if (request.budgetSource === 'suggested' && o.typedCap === true && request.priceMax) {
+        out = { priceMin: request.priceMin, priceMax: { minor: request.priceMax.minor, inclusive: false } };
+    }
+    // The words Parallel would see, through the same masking as the query: anything account- or phone-shaped means no cap is sent.
+    const words = capPhrase({ ...out, currency: request.currency });
+    return words && maskForSearch(words) === words ? out : none;
 }
 
 /** The copy age a read may use: the caller's, but never older than PRICE_MAX_AGE_SECONDS (rule A). */
@@ -529,7 +582,7 @@ async function verifyPage(
 
     if (isReadBlockedHost(url)) throw new UnreadablePage('skipped_blocked_host');
     // Leave room for pass 2 after the read. With an age limit on the copy, the read needs the live page.
-    const extractBudget = Math.min(FRESH_READ_TIMEOUT_MS, deadlineAt - now() - PASS2_RESERVE_MS);
+    const extractBudget = Math.min(deps.pageReadMs ?? FRESH_READ_TIMEOUT_MS, deadlineAt - now() - PASS2_RESERVE_MS);
     if (extractBudget < MIN_STAGE_MS) throw new Error('no_time');
     const t0 = now();
     let extracted;
@@ -667,10 +720,9 @@ export async function runShoppingPipeline(
         query: request.query,
         mustHaves: request.mustHaves,
         condition: request.condition,
-        // A limit the user did not state comes from their spending ceiling, so it
-        // never leaves the server. It is still enforced below by withinBounds().
-        priceMin: request.budgetSource === 'stated' ? request.priceMin : null,
-        priceMax: request.budgetSource === 'stated' ? request.priceMax : null,
+        // Only a cap the person typed may leave (capsForSearch, task 15.2). A limit they did not type
+        // never leaves the server. Any limit is still enforced below by withinBounds().
+        ...capsForSearch(request, { typedCap: deps.typedCap, sendCap: deps.sendCap }),
         currency: request.currency,
         country: request.country,
     };
