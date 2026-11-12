@@ -15,7 +15,7 @@ import { refresh } from '../src/brain/context';
 import { handleInbound } from '../src/brain/router';
 import { afterNewTxns } from '../src/brain/events';
 import { advanceTo } from '../src/scheduler/scheduler';
-import { decodeSplitAsk, matchCredit, nameAgreement, payerShape, type CreditIn, type OpenShare } from '../src/engine/splitMatch';
+import { decodeSplitAsk, matchCredit, nameAgreement, payerAgrees, payerShape, type CreditIn, type OpenShare } from '../src/engine/splitMatch';
 import { newSplitToken } from '../src/split/token';
 import { signUp } from './support/signUp';
 import type { Deps, OutboundMessage, Question, SplitBill, Txn, UserState } from '../src/types';
@@ -51,6 +51,12 @@ describe('D1 / N3: a business is never a share by name; a name alone is never SU
       expect(matchCredit(credit(p), [share(), priya()]), p).toEqual({ kind: 'none' });
       expect(matchCredit(credit(p, { amount: 1000 }), [share()]), p).toEqual({ kind: 'none' });
     }
+  });
+
+  it('final review finding 2: which payers point at Jay enough to be held on a question about him', () => {
+    for (const p of ['JAY OKAFOR', 'MR JAY OKAFOR', 'J OKAFOR', 'MR J OKAFOR', 'jay okafor']) expect(payerAgrees(p, 'Jay'), p).toBe(true);
+    for (const p of ['DAVID SMITH', 'UBER BV', 'OKAFOR JAY', 'BLUE JAY CAFE', 'JAY', 'JAYDEN OKAFOR', 'K OKAFOR', 'MUM', '']) expect(payerAgrees(p, 'Jay'), p).toBe(false);
+    expect(payerAgrees('JAY OKAFOR', '')).toBe(false);
   });
 
   it('a business payer that quotes the share\'s own reference with the exact amount is still sure (the reference is the share\'s own)', () => {
@@ -274,6 +280,26 @@ describe('D2 / N2: a credit that may be Jay\'s replaces a QUEUED nudge, and is h
       expect(w.waiting().map((q) => [q.status, q.prompt])).toEqual([['queued', `£20 came in from ${payer}. Is that Jay's £20 for dinner?`]]);
       expect(incomeHas(w.s(), 'jn')).toBe(false);
       expect(moneyInQuestions(w.s())).toEqual([]);
+    });
+  });
+
+  describe.each(['DAVID SMITH', 'UBER BV'])('final review finding 2: a £20 credit from %s while "Has Jay paid?" is asked', (payer) => {
+    it('is not held on the nudge; a "yes" marks Jay paid WITHOUT netting it (week unchanged), and the credit gets its own question', async () => {
+      const { w, nudge, day } = await nudgeSeen();
+      const before = w.week();
+      await w.land(fp('ds', payer, { date: day }));
+      expect(w.s().questions.find((q) => q.id === nudge.id)?.status).toBe('asked');
+      expect(decodeSplitAsk(w.s().questions.find((q) => q.id === nudge.id)!.subjectId)?.h).toBeUndefined();
+      w.set(day, '08:45');
+      const reply = await w.say('yes');
+      expect(reply[0].text).toContain("I've marked Jay's £20 for dinner as paid.");
+      expect(reply[0].text).not.toMatch(/comes off your spending/);
+      expect(w.person(JAY)).toMatchObject({ status: 'paid', paidMinor: 2000 });
+      expect(w.person(JAY).paidTxnId).toBeUndefined();
+      expect(w.week()).toBe(before); // nothing netted
+      expect(w.s().analysis!.txns.find((t) => t.id === 'ds')?.type).not.toBe('refund');
+      // Its own question, by the normal money-in rules (DAVID SMITH: money in from a person; UBER BV: gig pay), waiting to ride a message.
+      expect(w.s().questions.filter((q) => q.kind !== 'split_paid' && q.subjectId === payer && q.status === 'queued')).toHaveLength(1);
     });
   });
 

@@ -31,7 +31,7 @@ import { bankName } from '../engine/questions';
 import { categorise } from '../engine/categorise';
 import { slugKey } from '../engine/normalise';
 import {
-  decodeSplitAsk, encodeSplitAsk, heldFit, matchCredit, MAX_NUDGES, nudgeDue, SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS,
+  decodeSplitAsk, encodeSplitAsk, heldFit, matchCredit, payerAgrees, refInText, MAX_NUDGES, nudgeDue, SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS,
   type NudgeShare, type OpenShare, type SplitAsk,
 } from '../engine/splitMatch';
 import { leftToPay, personByRef, splitLinkLive, splitPersonLinkFor } from '../split/token';
@@ -220,7 +220,8 @@ function matchCredits(state: UserState, now: Date): void {
     .sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
   for (const t of credits) {
     const payer = bankName(t);
-    const m = matchCredit({ amount: t.amount, date: t.date, text: `${t.description} ${t.counterparty ?? ''}`, payer }, openShares(state));
+    const text = `${t.description} ${t.counterparty ?? ''}`;
+    const m = matchCredit({ amount: t.amount, date: t.date, text, payer }, openShares(state));
     if (m.kind === 'none') continue;
     const hit = shareOf(state, { s: m.share.splitId, r: m.share.ref });
     if (!hit) continue;
@@ -240,6 +241,11 @@ function matchCredits(state: UserState, now: Date): void {
     if (open.some(({ a }) => a.t === 'match')) continue;
     const seen = open.find(({ q }) => q.status === 'asked');
     if (seen) {
+      // Held on it only when the credit points at this person: their reference, or a payer name that agrees (payerAgrees: 'JAY
+      // OKAFOR', 'J OKAFOR'). Run 7 final review finding 2, FAIL-SAFE (money in): any other credit ('DAVID SMITH', 'UBER BV') of the
+      // same amount is NOT held here, so a yes to "Has Jay paid?" never nets it; it goes to the normal money-in rules (held as
+      // income-uncertain and asked about on its own), and once the nudge is answered "no" it may be asked about as Jay's share.
+      if (!refInText(text, person.ref) && !payerAgrees(payer, person.name)) continue;
       const spend = spendOf(state, split);
       const h = { c: t.id, amt: t.amount, payer, net: spend !== undefined && spend !== 'none' }; // net: a spend it would come off
       seen.q.subjectId = encodeSplitAsk({ ...seen.a, h: [...(seen.a.h ?? []), h] });

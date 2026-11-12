@@ -120,6 +120,21 @@ export function payerShape(payer: string): 'person' | 'business' | 'other' {
   return words[words.length - 1].length >= 2 || words.every((w) => w.length === 1) ? 'person' : 'other';
 }
 
+/**
+ * Does the payer's bank name point at the share's person, enough to hold a credit on a question about them that the person can already
+ * see ("Has Jay paid the £20 for dinner?", run 7 final review finding 2)? Only a person-shaped name whose first word (after a title) is
+ * the whole first name or its initial: 'JAY OKAFOR', 'MR JAY OKAFOR', 'J OKAFOR'. FAIL-SAFE (money in): anything else ('DAVID SMITH',
+ * 'UBER BV', 'OKAFOR JAY', 'BLUE JAY CAFE', 'JAY') is not held there, so a yes to the question can never net a stranger's money; it goes
+ * to the normal money-in rules, which hold it and ask.
+ */
+export function payerAgrees(payer: string, firstName: string): boolean {
+  const name = tokens(firstName)[0];
+  if (!name || payerShape(payer) !== 'person') return false;
+  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const first = (TITLES.has(raw[0]) ? raw[1] : raw[0]) ?? '';
+  return first === name || (first.length === 1 && first === name.charAt(0));
+}
+
 const RANK = { full: 0, initial: 1, none: 2 } as const;
 
 /** The share a question asks about: the name that agrees best, then the oldest split, then the reference (stable). */
