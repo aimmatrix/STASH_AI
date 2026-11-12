@@ -114,7 +114,10 @@ export interface CategorySpend {
 
 export type QuestionKind = 'p2p_in' | 'p2p_out' | 'amount_changed' | 'maybe_refund'
   | 'variable_income' | 'few_sightings' | 'missing_payment' | 'duplicate_sub'
-  | 'unknown_merchant' | 'large_one_off' | 'own_or_spend';
+  | 'unknown_merchant' | 'large_one_off' | 'own_or_spend'
+  // Run 7 (task 9.1): declared only, no code raises them yet. basket: "You were at Tesco again, £15.20. What did you get?" (task 10.2);
+  // split_paid: "£20 came in from J OKAFOR. Is that Jay's £20 for dinner?" (task 11.4).
+  | 'basket' | 'split_paid';
 
 export type AnswerEffect =
   | { type: 'set_income_status'; streamId: string; status: ItemStatus; counted: boolean }
@@ -350,7 +353,11 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
   | 'intro' | 'link' | 'bank_linked' | 'digest' | 'budget' | 'subscriptions' | 'sub_reminder' | 'trial'
   | 'billing'              // a payment that did not go through, a subscription that ended, the answer to CANCEL / BILLING (task 5.2)
   | 'event_eve'            // 18:00 the day before a plan they told Stash about (brain/memory.ts)
-  | 'optout';              // the answer to STOP, START, HELP-while-stopped and DELETE: the only kind a stopped number is ever sent (brain/stop.ts)
+  | 'optout'               // the answer to STOP, START, HELP-while-stopped and DELETE: the only kind a stopped number is ever sent (brain/stop.ts)
+  // Run 7 (task 9.1): declared only, nothing sends them yet. Each is window only (transport/templates.ts KIND_RULES).
+  | 'basket_ask'           // the repeat-shop basket question riding a message (task 10.2)
+  | 'split_nudge'          // "Has Jay paid the £20 for dinner?" riding a message (task 11.4)
+  | 'plan_suggest';        // a category-plan suggestion as the Sunday review's one prompt (task 12.3)
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -377,7 +384,15 @@ export interface OutboundMessage {
 
 export interface InboundMessage {
   id: string; userId: string; text: string; at: IsoTime; channel: Channel | 'simulator';
+  /**
+   * Run 7 (task 9.1, filled by task 9.4 behind MEDIA_ENABLED): the pictures that came with the message, as the provider gave them.
+   * Where they are, never the bytes: image bytes are never written to the store, the outbox or a log (BUILD-LOOP-RESUME-4 privacy lines).
+   */
+  media?: InboundMedia[];
 }
+
+/** One picture (or other file) attached to an inbound message: the provider's URL and the content type it declared. */
+export interface InboundMedia { url: string; contentType: string }
 
 export type Intent =
   | { type: 'answer'; questionId?: string; optionKey?: string; freeText?: string }
@@ -387,7 +402,34 @@ export type Intent =
   | { type: 'confirm' } | { type: 'decline' }
   | { type: 'goals_list' } | { type: 'goal_add_money'; goalName?: string; amount: Pence }
   | { type: 'daily_on' } | { type: 'daily_off' } | { type: 'pause' } | { type: 'resume' }
-  | { type: 'explain' } | { type: 'help' } | { type: 'smalltalk' } | { type: 'unknown' };
+  | { type: 'explain' } | { type: 'help' } | { type: 'smalltalk' } | { type: 'unknown' }
+  // Run 7 (task 9.1): declared only. Neither the rules (brain/rules.ts) nor a model (brain/intents.ts IntentSchema) produce these yet;
+  // the router treats one exactly as 'unknown' until the task that owns it wires it in. Every amount and day here is read by the rules
+  // from the person's own words, never by a model (rule 9: no model produces a figure).
+  | IntentRun7;
+
+/** The intents run 7 adds (task 9.1). Each names the task that will produce it. */
+export type IntentRun7 =
+  /** 10.1: "find me running shoes under £60". `query` is the item words only; `maxMinor` only a cap the person typed. */
+  | { type: 'find'; query?: string; maxMinor?: Pence }
+  /** 10.4: a typed basket list ("milk, bread, 2 pizzas"), answering a basket question or on its own. */
+  | { type: 'basket_items'; text?: string }
+  /** 11.1: "split £60 dinner with Jay and Priya". `names` are first names as typed; the person is always one of the shares. */
+  | { type: 'split_new'; totalMinor?: Pence; names?: string[]; label?: string }
+  /** 11.1: "who owes me". */
+  | { type: 'split_list' }
+  /** 11.1: "Jay paid me" / "Jay paid 10" (a part payment). */
+  | { type: 'split_paid'; name?: string; amountMinor?: Pence }
+  /** 11.1: "cancel the dinner split". */
+  | { type: 'split_cancel'; label?: string }
+  /** 12.2: "build my budget from my spending". */
+  | { type: 'plan_build' }
+  /** 12.2: "how's food", "what's left for going out". */
+  | { type: 'category_status'; category?: Category }
+  /** 12.3: "any suggestions". */
+  | { type: 'suggestions' }
+  /** 13.2: "I've got £120 until the 15th". An answer only: it never replaces the week. */
+  | { type: 'runway'; amountMinor?: Pence; until?: IsoDay };
 
 export interface IntentResult { intent: Intent; confidence: number; source: 'rules' | 'llm' }
 
@@ -398,7 +440,20 @@ export interface LlmClient {
   reply(text: string, ctx: ChatContext): Promise<string | null>; // free-form answers, guarded
   /** Categorises bank descriptions the rules and the library don't know. Null on any failure. */
   categorise?(items: CategoriseItem[]): Promise<CategoriseResult[] | null>;
+  /**
+   * Run 7 (declared in task 9.1, implemented in task 9.4): one JSON-out call with a system prompt and a user message. Returns the parsed
+   * JSON (the caller validates it) or null on any failure. Never the source of a figure the engine uses.
+   */
+  structured?(system: string, user: string): Promise<unknown | null>;
+  /**
+   * Run 7 (declared in task 9.1, implemented in task 9.4): one JSON-out call over images (bytes as received, never stored). Called only when
+   * MEDIA_ENABLED=1. Returns the parsed JSON (the caller validates it) or null on any failure.
+   */
+  vision?(images: VisionImage[], system: string): Promise<unknown | null>;
 }
+
+/** One image for LlmClient.vision: the bytes as received and their content type (image/jpeg, image/png or image/webp). In memory only. */
+export interface VisionImage { bytes: Uint8Array; contentType: string }
 
 export interface CategoriseItem { key: string; example: string; direction: 'in' | 'out'; country: CountryCode }
 export type DescriptionKind = 'merchant' | 'person' | 'own_transfer' | 'fee' | 'cash' | 'other';
@@ -469,6 +524,11 @@ export const QUESTION_OPTION_KEYS: Record<QuestionKind, { key: string; meaning: 
   unknown_merchant:[{ key: '1', meaning: 'Food' }, { key: '2', meaning: 'Shopping' }, { key: '3', meaning: 'Bills' }, { key: '4', meaning: 'Other' }],
   large_one_off:   [{ key: '1', meaning: 'one_off' }, { key: '2', meaning: 'regular' }],
   own_or_spend:    [{ key: '1', meaning: 'own' }, { key: '2', meaning: 'spending' }],
+  // Run 7 (task 9.1): placeholders for kinds nothing raises yet; the tasks that raise them (10.2, 11.4) may refine the meanings.
+  // basket is answered mostly by free text (a list or a receipt photo); '1' is the "same as usual" yes once a usual basket is known.
+  basket:          [{ key: '1', meaning: 'same_as_usual' }, { key: '2', meaning: 'something_else' }],
+  // split_paid: FAIL-SAFE, a yes marks the share paid, anything unclear leaves it open (amount alone never marks a share paid).
+  split_paid:      [{ key: '1', meaning: 'repayment' }, { key: '2', meaning: 'not_repayment' }],
 };
 
 export type PersonaId = 'sam' | 'priya' | 'jay' | 'alex';
@@ -516,7 +576,22 @@ export type FlowState =
    * reply is not an answer or comes too late: the item stays as it is now.
    */
   | { type: 'redo'; at: IsoTime; left: string; /** The amount that was taken back: "it was £15 not £12" names it. */ was: Pence;
-      item: { kind: 'spend'; label?: string; category?: Category; /** the day the spend was on, when it was not today */ day?: IsoDay } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence } };
+      item: { kind: 'spend'; label?: string; category?: Category; /** the day the spend was on, when it was not today */ day?: IsoDay } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence } }
+  // Run 7 (task 9.1): declared only, nothing starts these flows yet (the router drops one it finds, as it does any flow it does not handle).
+  /** 10.2 / 10.4: a basket question is open ("What did you get?", "Same as usual?", "Do you have a Clubcard?"). */
+  | { type: 'basket'; awaiting: 'items' | 'same_as_usual' | 'loyalty'; shop: string; shopKey: string; questionId?: string; basketId?: string; txnId?: string; at: IsoTime }
+  /** 11.1: a split read back and waiting for a yes ("£20 each: you, Jay and Priya. Right?"). */
+  | { type: 'split'; awaiting: 'confirm'; draft: SplitDraft; at: IsoTime }
+  /** 11.2: asking how the person wants to be paid, or reading their details back masked for a yes. Never sent to a model. */
+  | { type: 'payee'; awaiting: 'choice' | 'use_bank' | 'details' | 'confirm'; splitId?: string; draft?: PayeeDetails; at: IsoTime }
+  /** 12.2: a category plan read back, waiting for "Use this?". */
+  | { type: 'plan_build'; proposal: CategoryPlan; at: IsoTime }
+  /** 12.3: a suggestion offered as the review's one prompt, waiting for a yes or a no. */
+  | { type: 'plan_suggest'; suggestion: PlanSuggestion; at: IsoTime }
+  /** 10.3: a reconciled receipt with no matching payment: "Add this £15.20 to today's spending?". Nothing is logged without the yes. */
+  | { type: 'receipt_log'; basketId: string; amountMinor: Pence; currency: CurrencyCode; day: IsoDay; label: string; at: IsoTime }
+  /** 13.1: payments read from a bank-app screenshot, waiting for "Add them?". `skipped` = rows left out as already logged. Money in is never a row. */
+  | { type: 'screenshot'; rows: ScreenshotRow[]; skipped: number; currency: CurrencyCode; at: IsoTime };
 
 /**
  * One thing Stash changed because of the user's own message, kept so "undo" and "that's wrong" can put it back (task 4.2). Only
@@ -622,6 +697,233 @@ export interface UserState {
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
   bank?: BankSync;
+  // Run 7 (task 9.1): declared only. Each is absent on every save until the task that owns it writes it; delete removes them all.
+  /** Task 9.3: loyalty cards, usual shops and baskets, contacts, "stop asking about", household. */
+  knowledge?: KnowledgeItem[];
+  /** Task 9.3: the ask-once ledger. Every new question in run 7 goes through it. */
+  asked?: AskedEntry[];
+  /** Task 10.3 / 10.4: reconciled receipts and typed lists, newest last (MAX_BASKETS_KEPT). Searched prices live only here (rule B). */
+  baskets?: Basket[];
+  /** Task 11.1: bills the person split. */
+  splits?: SplitBill[];
+  /** Task 11.2: how the person wants to be paid. Never sent to a model, never logged. */
+  payee?: PayeeDetails;
+  /** Task 12.2: the per-category plan the person said yes to. */
+  categoryPlan?: CategoryPlan;
+  /** Task 9.5: today's search and price-lookup counts (quota.ts). */
+  searchUse?: SearchUse;
+}
+
+// ===========================================================================
+// Run 7 contracts (task 9.1). Declared only: nothing in the service reads or writes them until the task named on each.
+// Money is integer minor units (pence / kobo) with its currency beside it; days are 'YYYY-MM-DD' in the person's own zone.
+// ===========================================================================
+
+/** The loyalty schemes Stash knows (task 9.3). */
+export type LoyaltyScheme = 'clubcard' | 'nectar' | 'more' | 'lidl_plus' | 'asda_rewards';
+
+export type KnowledgeKind = 'loyalty' | 'usual_shop' | 'usual_basket' | 'contact' | 'no_ask' | 'household';
+
+/**
+ * One thing Stash knows about the person (task 9.3), from rules only. Examples by kind:
+ * loyalty: key 'clubcard', value 'has' | 'has_not'; usual_shop: key shop key, value the shop's name; usual_basket: key shop key, value the
+ * items comma separated; contact: key a first name lower-cased, value the id of the last split with them; no_ask: key a shop key or topic,
+ * value ''; household: key 'household', value 'just_me' | 'two' | 'family' and the like. Nothing about health, religion, diet or relationships.
+ */
+export interface KnowledgeItem {
+  id: string;
+  kind: KnowledgeKind;
+  key: string;
+  value: string;
+  source: 'said' | 'answer' | 'receipt' | 'bank';
+  at: IsoTime;
+  /** As MemoryItem: 'forgotten' after "forget my Clubcard"; a forgotten item is never shown or used. */
+  status: 'active' | 'forgotten';
+}
+
+/** One entry in the ask-once ledger (task 9.3): a question key ('basket:tesco', 'loyalty:clubcard', 'find:air fryer') and how it went. */
+export interface AskedEntry {
+  key: string;
+  at: IsoTime;
+  /** Absent while the question is still waiting. Answered or declined: never asked again. Ignored IGNORES_TO_STOP times: stops. */
+  outcome?: 'answered' | 'declined' | 'ignored';
+}
+
+/** Where a shown price came from (rule A). Only 'receipt' and 'typed' may enter the shared price book; 'search' stays with the person. */
+export type PriceSource = 'receipt' | 'typed' | 'book' | 'search';
+
+/** One price Stash can show for one item at one shop (rule A: evidence, never a plan figure). */
+export interface PriceEvidence {
+  /** The regular price, for one unit, in minor units of `currency`. */
+  amountMinor: Pence;
+  currency: CurrencyCode;
+  /** The loyalty price ("£2.00 Clubcard Price"), apart from the regular one. Absent when none was shown. */
+  loyaltyMinor?: Pence;
+  loyaltyScheme?: LoyaltyScheme;
+  source: PriceSource;
+  /** The day the price was seen (the receipt's day, the day it was typed, the page's date). */
+  seenDay: IsoDay;
+  /** The shop's name as shown ('Tesco'). */
+  shop: string;
+  /** Search only: the page it was read from. */
+  url?: string;
+  /** Book only: older than PRICE_FRESH_DAYS, shown only as "last seen". */
+  stale?: true;
+}
+
+/** One line of a basket: an item the person bought. */
+export interface BasketItem {
+  /** As the receipt or the person wrote it, tidied ('Semi skimmed milk 1.13L'). */
+  name: string;
+  /** The price-book key (task 9.2: lower-cased words with the size kept). Absent until worked out. */
+  itemKey?: string;
+  quantity: number;
+  /** What this line cost in total (the receipt's line, or a price the person typed), in minor units of the basket's currency. */
+  lineMinor?: Pence;
+  /** The receipt's loyalty saving on this line, as a positive amount. */
+  loyaltySavingMinor?: Pence;
+  /** The price shown for it when it was not on a receipt (task 10.4). Absent = unknown, never estimated. */
+  evidence?: PriceEvidence;
+}
+
+/** One shop's basket (task 10.3 / 10.4): a reconciled receipt or a typed list. Kept in the person's own state only. */
+export interface Basket {
+  id: string;
+  shop: string;
+  shopKey: string;
+  day: IsoDay;
+  currency: CurrencyCode;
+  source: 'receipt' | 'typed';
+  /** The receipt's printed total, when there is a receipt. The bank's amount stays the truth for what was spent. */
+  totalMinor?: Pence;
+  items: BasketItem[];
+  /** The bank payment or cash log it belongs to, once linked. */
+  txnId?: string;
+  /** The basket question it answered. */
+  questionId?: string;
+  at: IsoTime;
+}
+
+export type SplitStatus = 'open' | 'claimed' | 'paid' | 'cancelled';
+
+/** One person who owes a share of a split (task 11.1). First name only, as typed. */
+export interface SplitPerson {
+  name: string;
+  owedMinor: Pence;
+  /** Part payments seen so far ("Jay paid 10"). */
+  paidMinor?: Pence;
+  status: SplitStatus;
+  /** Their payment reference ('STASH-XXXX'), unique within the person's splits. */
+  ref: string;
+  claimedAt?: IsoTime;
+  paidAt?: IsoTime;
+  /** The credit that paid it, when matched from the bank (task 11.4). */
+  paidTxnId?: string;
+  /** How many "Has Jay paid?" nudges have gone (at most 3) and when the last went. */
+  nudges?: number;
+  lastNudgeAt?: IsoTime;
+}
+
+/** One bill the person split (task 11.1). The person's own share is their spending; the bank payment stays counted until money comes back. */
+export interface SplitBill {
+  id: string;
+  /** What it was for, as typed ('dinner'). */
+  label: string;
+  currency: CurrencyCode;
+  totalMinor: Pence;
+  /** The person's own share (it keeps the odd penny). */
+  ownShareMinor: Pence;
+  people: SplitPerson[];
+  /** The request page token (/s/<token>, task 11.3): 128-bit, unguessable. */
+  token: string;
+  tokenAt: IsoTime;
+  createdDay: IsoDay;
+  createdAt: IsoTime;
+  /** The spend it belongs to, when known (a logged spend or a bank payment). */
+  spendTxnId?: string;
+  cancelledAt?: IsoTime;
+}
+
+/** A split being read back for a yes (FlowState 'split'). */
+export interface SplitDraft {
+  label?: string;
+  currency: CurrencyCode;
+  totalMinor: Pence;
+  ownShareMinor: Pence;
+  people: { name: string; owedMinor: Pence }[];
+  spendTxnId?: string;
+}
+
+/**
+ * How the person wants to be paid back (task 11.2). Captured by rules only; never in a prompt, a log line, an analytics event or the guard log.
+ * Shown back only masked to the last four. Used only once `confirmedAt` is set (after their yes).
+ */
+export type PayeeDetails =
+  | { kind: 'gb_bank'; accountName: string; sortCode: string; accountNumber: string; source: 'typed' | 'bank'; savedAt: IsoTime; confirmedAt?: IsoTime }
+  | { kind: 'ng_bank'; accountName: string; bankName: string; nuban: string; source: 'typed' | 'bank'; savedAt: IsoTime; confirmedAt?: IsoTime }
+  | { kind: 'link'; url: string; savedAt: IsoTime; confirmedAt?: IsoTime };
+
+/** A category in a category plan: one of the engine's categories, or the catch-all for thin ones (task 12.1). */
+export type PlanCategory = Category | 'Everything else';
+
+export type CategoryPlanStatus = 'no_history' | 'need_more_history' | 'ready' | 'over';
+
+/** One category's weekly target in a category plan. */
+export interface CategoryTarget {
+  category: PlanCategory;
+  /** The target for one week, in minor units. Targets always sum to the plan's weeklyFigure exactly. */
+  weeklyMinor: Pence;
+  /** The weekly baseline it was built from (median of recent weeks). */
+  baselineMinor?: Pence;
+  method?: 'level' | 'trend' | 'seasonal';
+}
+
+/** A budget per category built from real spending (task 12.1), saved after a yes (task 12.2). It never changes the weekly figure. */
+export interface CategoryPlan {
+  status: CategoryPlanStatus;
+  currency: CurrencyCode;
+  /** The engine's weekly figure the targets were fitted to. */
+  weeklyFigure: Pence;
+  targets: CategoryTarget[];
+  /** What is left unassigned under the weekly figure (named, not hidden). */
+  spareMinor?: Pence;
+  builtDay: IsoDay;
+  /** The weeks it was built from. */
+  basis: { weeks: number; fromDay: IsoDay; toDay: IsoDay };
+  /** Task 12.3: no suggestion is offered before this day (a no snoozes 14 days, a yes 28). */
+  suggestSnoozedUntil?: IsoDay;
+  /** Task 12.3: the Monday of the week the last suggestion was offered (one a week at most). */
+  lastSuggestWeek?: IsoDay;
+}
+
+/** One automatic change offered to the category plan (task 12.3). Stash never applies it without a yes. */
+export interface PlanSuggestion {
+  id: string;
+  reason: 'over_target' | 'under_target' | 'income_or_bills_changed' | 'repeat_shop';
+  category?: PlanCategory;
+  /** A raise: the category that has run under and pays for it (absent: it comes out of everything else). */
+  fromCategory?: PlanCategory;
+  /** A lowered target: the goal the spare is offered to. */
+  goalId?: string;
+  oldTargetMinor?: Pence;
+  newTargetMinor?: Pence;
+  /** The size of the change, positive. */
+  changeMinor: Pence;
+  currency: CurrencyCode;
+  weekStart: IsoDay;
+  at: IsoTime;
+}
+
+/** One payment read from a bank-app screenshot (task 13.1). Money out only, as a positive amount. */
+export interface ScreenshotRow { day: IsoDay; amountMinor: Pence; label: string }
+
+/** Today's search use for one person (task 9.5 quota.ts). Counts reset when `day` is not today. */
+export interface SearchUse {
+  day: IsoDay;
+  /** Product finds today (SEARCH_PER_PERSON_DAY). */
+  finds: number;
+  /** Grocery price lookups today (PRICE_LOOKUPS_PER_PERSON_DAY). */
+  priceLookups: number;
 }
 
 export interface StoreMeta {

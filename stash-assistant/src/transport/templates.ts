@@ -302,6 +302,10 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   },
   event_eve: { outside: 'template', templates: ['stash_plan_tomorrow', 'stash_plan_today'], fill: 'planTemplate (EventRoom figures only, never the label)' },
   optout: only('every one answers a STOP, START, HELP or DELETE text'),
+  // Run 7 (task 9.1): declared, nothing sends these yet. Window only until a template is approved (task 14.1 writes the texts, unsubmitted).
+  basket_ask: only('the basket question rides a reply or that day\'s message; never its own template'),
+  split_nudge: only('a "has Jay paid?" nudge rides a message under the daily rules; never its own template'),
+  plan_suggest: only('a plan suggestion is the Sunday review\'s one prompt; it waits for the window with the full review'),
 };
 
 // ---------------------------------------------------------------------------

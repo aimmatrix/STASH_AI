@@ -524,6 +524,10 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return answerOrStray(c, intent);
     case 'unknown':
       return clarify(c, raw, { intent, confidence: 0, source: 'rules' });
+    // Run 7 (task 9.1): declared, never produced yet. Until the task that owns one wires it in, it is answered exactly as 'unknown'.
+    case 'find': case 'basket_items': case 'split_new': case 'split_list': case 'split_paid': case 'split_cancel':
+    case 'plan_build': case 'category_status': case 'suggestions': case 'runway':
+      return clarify(c, raw, { intent: { type: 'unknown' }, confidence: 0, source: 'rules' });
   }
 }
 
@@ -720,6 +724,12 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       await answerPending(c, q, input, { attempts: flow.attempts, amountAsked: flow.attempts === 0 });
       return true;
     }
+
+    // Run 7 (task 9.1): declared, nothing starts these yet. FAIL-SAFE: one found is dropped and the message is read as a fresh one
+    // (nothing saved, nothing logged); the task that owns each flow replaces its line here.
+    case 'basket': case 'split': case 'payee': case 'plan_build': case 'plan_suggest': case 'receipt_log': case 'screenshot':
+      state.flow = undefined;
+      return false;
   }
 }
 

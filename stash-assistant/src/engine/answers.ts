@@ -338,6 +338,12 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
         ? { rules: [rule('one_off', { txnIds: oneOffIds(q, big) })], note: `I'll leave ${what} out of your usual spending.` }
         : { rules: [], note: `I'll treat ${big ? bankName(big) : key} as part of your usual spending.` };
     }
+
+    // Run 7 (task 9.1): declared kinds nothing raises yet. FAIL-SAFE: an answer adds no rule (no money counted, no share marked paid);
+    // tasks 10.2 and 11.4 give them their own handling.
+    case 'basket':
+    case 'split_paid':
+      return { rules: [], note: '' };
   }
 }
 

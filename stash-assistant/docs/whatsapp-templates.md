@@ -80,6 +80,9 @@ waits until the person next texts.
 | `billing` | `stash_payment_failed`, `stash_subscription_ended`, `stash_refund_ended`, `stash_refund_ended_no_restart` | Template for the notes Stash sends by itself (a refund with no restart allowed has no pay button); the answers to CANCEL and BILLING are only inside the window |
 | `event_eve` | `stash_plan_tomorrow`, `stash_plan_today` | Template with the figures only (a plan's name can come from a model, so it is never a variable); no figures, no template |
 | `optout` | none | Only inside the 24-hour window (every one answers a STOP, START, HELP or DELETE text) |
+| `basket_ask` | none | Only inside the 24-hour window (run 7, not sent by anything yet: the basket question rides a reply or that day's message) |
+| `split_nudge` | none | Only inside the 24-hour window (run 7, not sent by anything yet: a "has Jay paid?" nudge rides a message under the daily rules) |
+| `plan_suggest` | none | Only inside the 24-hour window (run 7, not sent by anything yet: the Sunday review's one prompt, which waits with the full review) |
 
 ## 4. The templates
 

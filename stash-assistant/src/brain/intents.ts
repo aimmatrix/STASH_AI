@@ -16,6 +16,9 @@ const optText = z.string().nullish().transform((v) => v ?? undefined);
 const pence = z.number().int().positive().refine((n) => n <= threshold('amount_cap', currentCurrency()), 'too large');
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+// The run 7 intents (types.ts IntentRun7: find, basket_items, split_*, plan_build, category_status, suggestions, runway) are deliberately
+// NOT listed here: a model answer naming one fails parseIntent and counts as "the model gave nothing", the same as 'unknown' today.
+// The task that wires each intent adds it here, with its own checks.
 export const IntentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('answer'), questionId: optText, optionKey: optText, freeText: optText }),
   z.object({ type: z.literal('spend_today') }),
@@ -106,6 +109,11 @@ export function intentLabel(intent: Intent): string {
     case 'smalltalk': return 'Just saying hi';
     case 'answer': return 'Answer my last question';
     case 'unknown': return 'Something else';
+    // Run 7 (task 9.1): declared, never produced yet (not in IntentSchema, not read by the rules). Labelled as 'unknown' until the task
+    // that produces one gives it its own words.
+    case 'find': case 'basket_items': case 'split_new': case 'split_list': case 'split_paid': case 'split_cancel':
+    case 'plan_build': case 'category_status': case 'suggestions': case 'runway':
+      return 'Something else';
   }
 }
 
