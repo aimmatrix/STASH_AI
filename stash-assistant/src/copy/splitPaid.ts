@@ -66,3 +66,13 @@ export function answerNote(a: SplitAsk, yes: boolean): string {
     ? `I'll keep it open. To remind ${a.name}, forward this: ${a.fwd}`
     : `I'll keep ${a.name}'s ${amt(a.left, a.cur)}${forLabel(a.label)} open.`;
 }
+
+/** Asked once when a yes carries a part word and no amount ("yes half of it"): "How much did Jay pay?" ("How much of the £20 was Jay's?"). */
+export function howMuch(a: Pick<SplitAsk, 't' | 'name' | 'amt' | 'cur'>): string {
+  return a.t === 'match' && a.amt ? `How much of the ${amt(a.amt, a.cur)} was ${a.name}'s?` : `How much did ${a.name} pay?`;
+}
+
+/** The reply to "How much did Jay pay?" did not say: nothing changes. */
+export function leftAsIs(a: Pick<SplitAsk, 'name' | 'owed' | 'label' | 'cur'>): string {
+  return `OK, I've left ${share(a)} as it is.`;
+}

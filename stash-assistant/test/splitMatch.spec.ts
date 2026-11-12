@@ -151,6 +151,8 @@ describe('reading the answer', () => {
     for (const t of ['yes', 'yep', 'yes they did', 'paid', 'it has', "it's arrived", 'came in', "they've paid", '1']) expect(matchFreeText(q(), t), t).toEqual({ optionKey: '1' });
     for (const t of ['no', 'nope', 'not yet', "hasn't", "they haven't paid", 'not paid', 'something else', 'still waiting', '2']) expect(matchFreeText(q(), t), t).toEqual({ optionKey: '2' });
     for (const t of ['maybe', 'what?', 'jay', 'I think so possibly']) expect(matchFreeText(q(), t), t).toBeNull();
+    // Rework round 1: a yes with a part word or an amount is not a plain yes.
+    for (const t of ['yes some of it', 'yes partly', 'yes 10', 'yes half of it', 'yeah most of it', 'yes, he paid me back half', 'yes but not all']) expect(matchFreeText(q(), t), t).toBeNull();
   });
   it('is never picked as a question on its own, only to ride a message (carry)', () => {
     const waiting = { ...q(), status: 'queued' as const };

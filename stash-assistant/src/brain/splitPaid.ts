@@ -26,7 +26,7 @@ import type { CurrencyCode, Deps, Question, SplitBill, SplitPerson, Txn, TxnType
 import { QUESTION_OPTION_KEYS } from '../types';
 import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
-import { currentCurrency } from '../money';
+import { currentCurrency, hasUnclearMoney } from '../money';
 import { bankName } from '../engine/questions';
 import { categorise } from '../engine/categorise';
 import { slugKey } from '../engine/normalise';
@@ -378,4 +378,109 @@ export function splitClaimedHook(deps: Pick<Deps, 'store' | 'clock'>): (state: U
     settleSplits(state, deps.clock.now());
     deps.store.put(state);
   };
+}
+
+// ---------------------------------------------------------------------------
+// Reading a reply to a waiting split_paid question (rework round 1)
+// ---------------------------------------------------------------------------
+//
+// FAIL-SAFE (a user's sentence, and money in): only a PLAIN yes ("yes", "he paid me back", "it's arrived") closes the whole share. A yes
+// that carries a part word ("yes half of it", "yeah most of it", "yes partly") is not a plain yes: Stash asks once "How much did Jay
+// pay?". A reply with one amount ("yes 10", "paid 10", "he's paid 10", "Jay paid £10") records that part (the share stays open and the
+// reply says what is left), as "Jay paid 10" does in the chat (task 11.1), and is never logged as a spend. Anything else (a word that is
+// not about this payment, another name, two amounts, an amount that cannot be read whole) is not read here: the usual routing reads it.
+
+export type SplitPaidReply = { kind: 'yes' } | { kind: 'part'; amount: number } | { kind: 'too_much' } | { kind: 'how_much' } | { kind: 'let_go' };
+
+const PART_RE = /\b(?:half|some|part|partly|partially|most|bit|little|only)\b|\bnot all\b/;
+const NEGATION_RE = /\b(?:no|nope|nah|not|hasn't|hasnt|haven't|havent|didn't|didnt|isn't|isnt|wasn't|wasnt|yet|nothing|never)\b/;
+const PAY_RE = /\b(?:paid|pay|payed|sent|transferred|gave|given|got|received|arrived|came|back)\b/;
+const YES_RE = /\b(?:yes|yeah|yep|yup|ya|yea|aye|ok|okay|sure|correct|right)\b/;
+/** One amount: '10', '£10', '10.50', '1,000', '10 quid', '₦5,000'. A pence ('50p') or scale ('2k') suffix is not read here. */
+const AMOUNT_RE = /(?:£|₦)?\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?(?![\d.,]*\s?(?:p|k|m|bn)\b)(?:\s?(?:quid|pounds?|naira))?/g;
+/** The only other words a reply about this payment may hold (anything else and it is not read here). */
+const ALLOWED = new Set([
+  'yes', 'yeah', 'yep', 'yup', 'ya', 'yea', 'aye', 'ok', 'okay', 'sure', 'correct', 'right', 'so',
+  'he', 'she', 'they', "he's", "she's", "they've", "they're", 'hes', 'shes', 'theyve', 'him', 'her', 'them', 'it', 'its', "it's", 'that', "that's", 'thats',
+  'i', "i've", 'ive', 'me', 'my', 'has', 'have', 'had', 'did', 'done', 'paid', 'pay', 'payed', 'sent', 'transferred', 'gave', 'given', 'got',
+  'received', 'arrived', 'came', 'in', 'back', 'far', 'already', 'just', 'only', 'about', 'around', 'of', 'the', 'a', 'an', 'bit', 'little',
+  'half', 'some', 'part', 'partly', 'partially', 'most', 'all', 'not', 'but', 'and', 'still', 'rest', 'now', 'today', 'yesterday', 'earlier',
+  'no', 'nope', 'nah', 'yet', "hasn't", 'hasnt', "haven't", 'havent', "didn't", 'didnt', 'never', 'nothing',
+]);
+
+function amountsIn(t: string): { amounts: number[]; rest: string } {
+  const amounts: number[] = [];
+  const rest = t.replace(AMOUNT_RE, (_m, whole: string, frac?: string) => {
+    amounts.push(Number(whole.replace(/,/g, '')) * 100 + (frac ? Number(frac.padEnd(2, '0')) : 0));
+    return ' ';
+  });
+  return { amounts, rest };
+}
+
+/**
+ * How a reply answers the waiting split_paid question `q`, or null when it is not read here (see the FAIL-SAFE note above).
+ * `howMuchAsked`: Stash has just asked "How much did Jay pay?" for this question, so a bare amount is the answer and anything else lets it go.
+ */
+export function readSplitPaidReply(state: UserState, q: Question, raw: string, o: { howMuchAsked: boolean }): SplitPaidReply | null {
+  if (!live(state) || q.kind !== 'split_paid') return null;
+  const a = decodeSplitAsk(q.subjectId);
+  const hit = a ? shareOf(state, a) : undefined;
+  if (!a || !hit || !owing(hit.split, hit.person)) return null;
+  const t = raw.toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
+  if (!t || /^[12]\s*[.)]?$/.test(t)) return null; // an option number: the usual answer path
+  if (hasUnclearMoney(raw)) return o.howMuchAsked ? { kind: 'let_go' } : null;
+  const { amounts, rest } = amountsIn(t);
+  const name = hit.person.name.toLowerCase();
+  const words = rest.split(/[^a-z']+/).map((w) => w.replace(/^'+|'+$/g, '')).filter(Boolean).filter((w) => w !== name && w !== `${name}'s`);
+  if (words.some((w) => !ALLOWED.has(w))) return null;
+  const said = words.join(' ');
+  const part = PART_RE.test(said);
+  const negated = NEGATION_RE.test(said.replace(/\bnot all\b/g, ''));
+  const pays = PAY_RE.test(said);
+  if (amounts.length > 1) return o.howMuchAsked ? { kind: 'let_go' } : { kind: 'how_much' };
+  if (amounts.length === 1) {
+    const amount = amounts[0];
+    if (!(amount > 0)) return null;
+    if (words.length > 0 && !o.howMuchAsked && !pays && !part && !YES_RE.test(said)) return null;
+    if (negated && !pays) return null;
+    const left = leftToPay(hit.person);
+    if (amount > left) return { kind: 'too_much' };
+    return amount === left ? { kind: 'yes' } : { kind: 'part', amount };
+  }
+  if (o.howMuchAsked) return { kind: 'let_go' };
+  if (part) return { kind: 'how_much' };
+  if (negated) return null; // a no: the usual answer path
+  if (pays) return { kind: 'yes' };
+  return null; // a bare "yes": the usual answer path (it must be recent)
+}
+
+/**
+ * A part payment said in reply to the waiting question: recorded on the share (it stays open; never more than is left), and the question
+ * is answered as "not the whole share" (so a credit it was about is not netted: part of it may be something else, and it goes to the
+ * normal money-in rules). Returns what the router needs to say it and to undo it, or null when the share is gone or the amount does not fit.
+ */
+export function recordSplitPart(state: UserState, q: Question, amount: number, now: Date): { split: SplitBill; person: SplitPerson; before: SplitPerson } | null {
+  const a = decodeSplitAsk(q.subjectId);
+  const hit = a ? shareOf(state, a) : undefined;
+  if (!a || !hit || !owing(hit.split, hit.person) || !(amount > 0) || amount >= leftToPay(hit.person)) return null;
+  const before = structuredClone(hit.person);
+  hit.person.paidMinor = Math.max(0, hit.person.paidMinor ?? 0) + amount;
+  q.status = 'answered';
+  q.answer = '2';
+  q.answeredAt = now.toISOString();
+  settleSplits(state, now);
+  return { split: hit.split, person: hit.person, before };
+}
+
+/** "How much did Jay pay?" was asked and the reply did not say: the question is let go (never asked again), the share left as it is. */
+export function letSplitQuestionGo(state: UserState, q: Question, now: Date): void {
+  q.status = 'skipped';
+  q.answeredAt = now.toISOString();
+  const a = decodeSplitAsk(q.subjectId);
+  if (a && (state.asked ?? []).some((e) => e.key.toLowerCase() === a.key && !e.outcome)) settleAsk(state, a.key, 'ignored', now);
+}
+
+/** The record behind a split_paid question (for the router's words). */
+export function splitAskOf(q: Question): SplitAsk | null {
+  return q.kind === 'split_paid' ? decodeSplitAsk(q.subjectId) : null;
 }

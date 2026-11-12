@@ -40,6 +40,8 @@ import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
 import { createSplit, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
+import * as splitPaidCopy from '../copy/splitPaid';
+import { letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
@@ -313,6 +315,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
         return dispatch(c, text, rest, refresh(state, c.now));
       }
     }
+  }
+
+  // 1c. Task 11.4 (SPLIT_ENABLED=1, a split_paid question waiting): "yes half of it", "yes 10", "paid 10", "Jay paid £10" are read for
+  //     that one share first: a part is recorded (never logged as a spend), a part word with no amount asks once how much, a plain
+  //     "he paid me back" answers yes. Anything else returns null and is routed as usual. Unset, none waits, so nothing changes.
+  if (waiting?.kind === 'split_paid' && (!state.flow || state.flow.type === 'free_text_answer')) {
+    const howMuchAsked = state.flow?.type === 'free_text_answer' && state.flow.questionId === waiting.id && state.flow.attempts >= 1;
+    const read = readSplitPaidReply(state, waiting, raw, { howMuchAsked });
+    if (read) return splitPaidReplyTurn(c, waiting, read);
   }
 
   // 2. "Yes that works, and I want to…" (or "yes, going out friday"): answer the waiting question
@@ -666,6 +677,32 @@ async function answerPending(
     return say(c, 'question', mode.amountAsked || r.reason === 'need_amount' ? afford.amountAgain() : copy.askAgainSimpler(q));
   }
   return skipPending(c, q);
+}
+
+/** Task 11.4: a reply to a waiting split_paid question that brain/splitPaid.ts readSplitPaidReply read (see there). */
+async function splitPaidReplyTurn(c: Ctx, q: Question, read: SplitPaidReply): Promise<void> {
+  const { state } = c;
+  const a = splitAskOf(q);
+  if (!a) return say(c, 'reply', afford.noted());
+  if (read.kind === 'yes') return answerPending(c, q, { optionKey: '1' }, { attempts: 0, amountAsked: false });
+  if (read.kind === 'how_much') {
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
+    return say(c, 'question', splitPaidCopy.howMuch(a));
+  }
+  state.flow = undefined;
+  if (read.kind === 'let_go') {
+    letSplitQuestionGo(state, q, c.now);
+    return say(c, 'reply', splitPaidCopy.leftAsIs(a));
+  }
+  const person = state.splits?.find((s) => s.id === a.s)?.people.find((p) => p.ref === a.r);
+  const label = a.label || undefined;
+  if (read.kind === 'too_much' || !person) {
+    return say(c, 'reply', person ? splitCopy.paidTooMuch({ name: a.name, left: splitLeft(person), label, currency: a.cur }) : afford.noted());
+  }
+  const done = recordSplitPart(state, q, read.amount, c.now);
+  if (!done) return say(c, 'reply', splitCopy.paidTooMuch({ name: a.name, left: splitLeft(person), label, currency: a.cur }));
+  remember(c, { kind: 'split_paid', splitId: done.split.id, label: done.split.label, before: done.before });
+  return say(c, 'reply', splitCopy.paidPart({ name: a.name, amount: read.amount, left: splitLeft(done.person), label, currency: a.cur }));
 }
 
 /**

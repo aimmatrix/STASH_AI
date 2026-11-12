@@ -11,7 +11,7 @@ import { checkMessage } from '../src/copy/format';
 import { handleInbound } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
 import { afterNewTxns } from '../src/brain/events';
-import { settleSplits, splitAnalysisTxns, splitClaimedHook } from '../src/brain/splitPaid';
+import { readSplitPaidReply, settleSplits, splitAnalysisTxns, splitClaimedHook } from '../src/brain/splitPaid';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { decodeSplitAsk, MAX_NUDGES } from '../src/engine/splitMatch';
 import { markClaimed, newSplitToken } from '../src/split/token';
@@ -356,6 +356,111 @@ describe('nudges: after 3 days, then every 7, at most 3, riding messages', () =>
     expect(w.person(JAY)).toMatchObject({ status: 'paid', paidMinor: 2000 });
     w.clock.set(londonAt(MON, '12:00').toISOString());
     expect(w.week()).toBe(before);
+  });
+});
+
+describe('rework round 1: only a plain yes closes the whole share; a part is recorded, never logged as a spend', () => {
+  /** Jay's nudge, waiting (asked just now), three days after the dinner. */
+  async function nudged() {
+    const w = await world();
+    w.clock.set(londonAt('2026-11-12', '12:00').toISOString());
+    settleSplits(w.s(), w.clock.now());
+    const q = w.waiting()[0];
+    expect(q.prompt).toBe('Has Jay paid the £20 for dinner?');
+    q.status = 'asked';
+    q.askedAt = w.clock.now().toISOString();
+    w.store.put(w.s());
+    return w;
+  }
+  const spendCount = (s: UserState) => s.txns.filter((t) => t.amount < 0).length;
+
+  it.each(['yes some of it', 'yes partly', 'yes half of it', 'yeah most of it', 'yes, he paid me back half', 'yes but not all'])('"%s" never closes the share: it asks how much, once', async (reply) => {
+    const w = await nudged();
+    const out = await w.say(reply);
+    clean(out);
+    expect(out.map((m) => m.text)).toEqual(['How much did Jay pay?']);
+    expect(w.person(JAY)).toMatchObject({ status: 'open' });
+    expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+    // The amount answers it: that part is recorded and the share stays open.
+    const ack = await w.say('10');
+    expect(ack.map((m) => m.text)).toEqual(['Got it, Jay paid £10. £10 left for dinner.']);
+    expect(w.person(JAY)).toMatchObject({ status: 'open', paidMinor: 1000 });
+  });
+
+  it.each([['no', "OK, I've left Jay's £20 for dinner as it is."], ['yes', "OK, I've left Jay's £20 for dinner as it is."], ['not sure really', "No problem, I'll leave that out for now."]])(
+    'after "How much did Jay pay?", "%s" (no amount) lets it go once and changes nothing', async (reply, said) => {
+      const w = await nudged();
+      await w.say('yes half of it');
+      const out = await w.say(reply);
+      expect(out.map((m) => m.text)).toEqual([said]);
+      expect(w.person(JAY).status).toBe('open');
+      expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+      expect(w.waiting().filter((q) => q.status === 'asked')).toEqual([]);
+      expect(w.s().flow).toBeUndefined();
+    });
+
+  it.each(['yes 10', "he's paid 10", 'paid 10', 'yes £10', 'jay paid 10', 'Jay paid £10', 'no, he paid 10'])('"%s" records £10 paid, the share stays open, spending unchanged, nothing logged', async (reply) => {
+    const w = await nudged();
+    const before = w.week();
+    const spends = spendCount(w.s());
+    const out = await w.say(reply);
+    clean(out);
+    expect(out.map((m) => m.text)).toEqual(['Got it, Jay paid £10. £10 left for dinner.']);
+    expect(w.person(JAY)).toMatchObject({ status: 'open', paidMinor: 1000 });
+    expect(w.week()).toBe(before);
+    expect(spendCount(w.s())).toBe(spends);
+    expect(w.waiting().filter((q) => q.status === 'asked')).toEqual([]);
+  });
+
+  it('a part can be undone like "Jay paid 10" in the chat', async () => {
+    const w = await nudged();
+    await w.say('yes 10');
+    await w.say('undo');
+    expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+    expect(w.person(JAY).status).toBe('open');
+  });
+
+  it('the whole amount, or more than is left', async () => {
+    const w = await nudged();
+    expect((await w.say('yes 25')).map((m) => m.text)).toEqual(["Jay only owes £20 for dinner, so I haven't changed it."]);
+    expect(w.person(JAY).status).toBe('open');
+    await w.say('he paid 20');
+    expect(w.person(JAY)).toMatchObject({ status: 'paid', paidMinor: 2000 });
+  });
+
+  it.each(['yes', "it's arrived", 'he paid me back', 'yes he has paid'])('plain "%s" closes it', async (reply) => {
+    const w = await nudged();
+    const out = await w.say(reply);
+    expect(out[0].text).toMatch(/^Got it, I've marked Jay's £20 for dinner as paid\./);
+    expect(w.person(JAY)).toMatchObject({ status: 'paid', paidMinor: 2000 });
+  });
+
+  it('not read here: a spend, another name, or a no (the usual routing)', async () => {
+    const w = await nudged();
+    const q = w.waiting()[0];
+    for (const t of ['paid 10 for lunch', 'Priya paid 10', 'not yet', 'no', '1', '2', 'what is my budget']) expect(readSplitPaidReply(w.s(), q, t, { howMuchAsked: false }), t).toBeNull();
+    const spends = spendCount(w.s());
+    await w.say('paid 10 for lunch');
+    expect(spendCount(w.s())).toBe(spends + 1); // a spend is still a spend
+    expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+  });
+
+  it('a credit-match question answered "yes some of it": asks how much; the part is recorded and the credit is not netted', async () => {
+    const w = await world();
+    const before = w.week();
+    await w.land(credit({ id: 'cr_some', description: 'J OKAFOR', counterparty: 'J OKAFOR' }));
+    const q = w.waiting()[0];
+    q.status = 'asked';
+    q.askedAt = w.clock.now().toISOString();
+    expect((await w.say('yes some of it')).map((m) => m.text)).toEqual(["How much of the £20 was Jay's?"]);
+    expect(w.person(JAY).status).toBe('open');
+    expect(w.week()).toBe(before);
+    await w.say('10');
+    expect(w.person(JAY)).toMatchObject({ status: 'open', paidMinor: 1000 });
+    expect(w.person(JAY).paidTxnId).toBeUndefined();
+    expect(w.week()).toBe(before);
+    // Part of it may be something else: it goes to the normal money-in rules, not netted.
+    expect(w.s().analysis!.txns.find((t) => t.id === 'cr_some')?.type).toBe('faster_payment');
   });
 });
 
