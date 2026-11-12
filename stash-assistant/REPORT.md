@@ -1,6 +1,6 @@
 # Stash Assistant: report
 
-This file has three parts. **Where it stands now** and **Known limits now** are current at the commit that adds this text
+Run 7 (12 Nov 2026) added a block at the end of **Known limits now**; the rest of this file is as it was after Phase 8. This file has three parts. **Where it stands now** and **Known limits now** are current at the commit that adds this text
 (11 Nov 2026, after Phase 8; the code was last changed by task 8.6's final patch, on top of `245ca465`). **Open decisions and what's next** points to the current list. Everything under **History** is the
 report of the first prototype build on 8 Nov 2026, kept as it was written; a note says where later work changed it.
 How the product works now is in `PLAN.md`. The phase-by-phase record is in `reports/PHASE-0.md` to `PHASE-8.md` and
@@ -123,9 +123,22 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - Skipping the merged "your pay changes a lot" question skips every pay in it (they stay counted at their quieter-week estimates).
 - `npm audit` reported 3 moderate advisories in `glob` and `minimatch` through `@fastify/static` on 8 Nov (local only; the fix is a newer release once it is two weeks old). Not re-checked in this phase.
 
+**Run 7: photos, search, baskets, splitting, a budget by category** (12 Nov 2026; `PLAN.md` section 15; phase reports `reports/PHASE-9.md` to `PHASE-11.md`, and later ones as they are written). Every feature is behind a flag that is off by default, so none of these applies until the flag is on. Phase 12 and 13 limits are to be added from their reports; none is recorded here yet.
+*The 10.5 live check* (Parallel only, no model key, 60 of 150 requests): pages were found and read for 3 of 12 product finds (the other 9 hit the 10 s read limit) and 15 of 20 grocery items (2 skipped at the request cap); no price was extracted, so the price and Clubcard checks are proven only on fixture pages (`PLAN.md` 14.2 item 22, question 136, 137).
+- Nothing has met a real provider: Twilio's media host, LoopMessage's attachments, the three vision request shapes, TrueLayer and Mono account numbers and Monzo's link format are written from documents (`PLAN.md` 14.2 items 17 to 23).
+- Price book (9.2): Tesco Express and Extra share one shop key; two different Clubcard prices for one receipt item show the higher; personal words in a typed label are allowed (phones, emails, links, account numbers and postcodes are not); a typed price is shared only after two people type it (questions 118 to 120).
+- Knowledge (9.3): there is no "you can ask about Tesco again"; "forget everything" also removes saved bank details; ignores count across a question's family for good; "I have a clubcard but it's my mum's" saves has-Clubcard (121 to 124).
+- Photos (9.4): a photo that cannot be read, sent with words, gets only the words answered (128).
+- Search (9.5, 10.1): comparison prices only from `trolley.co.uk`; grocery prices UK only; a suggested cap ("around £50") is applied to results and never sent; a bare first name with no cue can still reach Parallel; adult items are blocked but weapons, vapes, alcohol and gambling are searched (125 to 127, 129, 130). Page reads time out at about 10 s, which lost most product-find pages in the live check (136).
+- Basket question and receipts (10.2 to 10.4): a basket question lives for the visit day and the next; a receipt short of its total by a tax-shaped gap is refused; typed prices show "(you said)"; at most 6 items are searched per basket (131 to 135).
+- Splitting (11.1 to 11.4): anyone holding the group link can tap "I've paid" for any name (a claim is never money in); request pages keep working after STOP; family words are not names; a person with no linked bank who says "Jay paid me" only marks the share paid; "I owe Jay £20" is not built; a "has it arrived?" question waits 24 hours with a linked bank and a "came in" note is dropped after 7 days; the bank's account number stays sealed until the person says yes; the read-back shows only the last four digits (138 to 150).
+- Split question data sits in `Question.subjectId`, including, after a nudge, the forward message with the page link; it is not sent to a model, but the chat thread (which a model may see, masked) can hold that message (`reports/PHASE-11.md`).
+- Late replies (find results, priced baskets) are sent outside the person's turn and re-read state first; `spendPerson` writes `searchUse` to the store directly, so a caller must re-read state after a search (`reports/PHASE-9.md`, `PHASE-10.md`).
+- `test/sqliteStore.spec.ts` "three processes opening at once" fails now and then under full-suite load and passes alone (seen in run 7, at tasks 9.1 and 9.2).
+
 ## Open decisions and what's next
 
-**Open decisions.** 98 questions for the owner are listed once, de-duplicated, in `PLAN.md` section 14.1 (numbers 1 to 117; the ones the owner has settled are left unused and listed in section 14.5, ten of them on 11 Nov 2026: 69, 70, 71, 72, 82, 85, 86, 105, 106 and 109; 111 to 117 are what building those decisions left open). Each has a built default, so nothing is
+**Open decisions.** 153 questions for the owner are listed once, de-duplicated, in `PLAN.md` section 14.1 (numbers 1 to 172; run 7 added 118 to 172, 12 Nov 2026, and the list is also in `reports/OWNER-QUESTIONS.md`; the ones the owner has settled are left unused and listed in section 14.5, ten of them on 11 Nov 2026: 69, 70, 71, 72, 82, 85, 86, 105, 106 and 109; 111 to 117 are what building those decisions left open). Each has a built default, so nothing is
 blocked on them. The ones that change what people see first: the daily-cap defaults (1), reply length (7), the WhatsApp template choices (75 to 79, 97), whether to email waitlist buyers an invite (74), whether to tell a founder their subscription is paused (111),
 the words of the new lines (114, 115, 117), and what is sent to a model (68).
 

@@ -1,11 +1,11 @@
 # Stash Assistant: every open owner question
 
-Updated 11 November 2026. Your confirmed decisions are already implemented: £4.99 / ₦6,000 monthly, phone-only founder matching, founder collection pause, and closed sign-up plus deletion handling in waitlist mode.
+Updated 12 November 2026 (run 7 added questions 118 to 172, at the end). Your confirmed decisions are already implemented: £4.99 / ₦6,000 monthly, phone-only founder matching, founder collection pause, and closed sign-up plus deletion handling in waitlist mode.
 
 All remaining questions and current defaults follow. You can answer by number; the existing defaults keep working meanwhile.
 
 
-Every open question, once. The numbers are stable because other files cite them: a question dropped as settled leaves its number unused (section 14.5), the questions found in Phase 8 are 69 to 107, the final review's are 108 to 110, and the ones raised by building the owner's decisions of 11 Nov 2026 are 111 to 117. The tag at the end says where it came from: P0, P1, P3, P4, P5, P6 are the question number in that phase's report; Phase 2 has three lists, P2a (run 1), P2b (run 2) and P2c (run 4, "new in run 4"); P8 is Phase 8 (run 5), with the task that raised it (8.1 to 8.9) or A to F for the assumptions built from the owner's nine answers (`docs/stash-assistant/BUILD-LOOP-RESUME-3.md`); D11 is the build of the owner's decisions of 11 Nov 2026. Defaults are what the code does today; each is one named constant or function, so a change is small.
+Every open question, once. The numbers are stable because other files cite them: a question dropped as settled leaves its number unused (section 14.5), the questions found in Phase 8 are 69 to 107, the final review's are 108 to 110, and the ones raised by building the owner's decisions of 11 Nov 2026 are 111 to 117, and run 7's (12 Nov 2026) are 118 onwards (R7 below is run 7, with the task that raised it). The tag at the end says where it came from: P0, P1, P3, P4, P5, P6 are the question number in that phase's report; Phase 2 has three lists, P2a (run 1), P2b (run 2) and P2c (run 4, "new in run 4"); P8 is Phase 8 (run 5), with the task that raised it (8.1 to 8.9) or A to F for the assumptions built from the owner's nine answers (`docs/stash-assistant/BUILD-LOOP-RESUME-3.md`); D11 is the build of the owner's decisions of 11 Nov 2026. Defaults are what the code does today; each is one named constant or function, so a change is small.
 
 **Messages and the daily rule**
 1. Daily-cap defaults (P0 4 to 7, P1 3): the free-week notice, the Sunday review, a promised event text and the subscription reminder share the day's one message as in 3.7 (the review carries the free-week line on Sundays; a promised event line rides on that evening's message, or goes first thing next morning). Confirm?
@@ -135,4 +135,67 @@ Every open question, once. The numbers are stable because other files cite them:
 116. D11: a delete OUTSIDE holding mode leaves the number's holding-ledger entry (10.4), and no delete touches `data/waitlist.json` or the buyers list (question 47). Cut the ledger entry down there too?
 117. D11: the founder's first-message line (`introFounderLine`: "You have early access, so Stash is free until three months after launch, no card needed." / "…free until 15 April 2027…"), and that a founder whose own free week ends on or after the founder end gets the normal "7 days free" line (`founderIntro`). Right words?
 
-That is 98 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 30 from Phase 8 (73 to 107, less 82, 85, 86, 105 and 106), 2 from the final review (108 and 110) and 7 from building the owner's decisions of 11 Nov 2026 (111 to 117). Ten questions (69, 70, 71, 72, 82, 85, 86, 105, 106 and 109) were settled by the owner on 11 Nov 2026, nine from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's earlier answers, and eleven earlier ones before that (section 14.5).
+**Run 7 (12 Nov 2026), Phase 9: foundations** (R7 is run 7; the number after it is the task; each default is one named constant or function)
+118. R7 9.2: Tesco Express and Tesco Extra share one shop key (`TESCO`). Separate keys?
+119. R7 9.2: Two different receipt Clubcard prices for one item: the higher is shown, so a saving is never overstated. Right?
+120. R7 9.2: Personal words in a typed item label ("Milk for Sarah") are allowed (phones, emails, links, account numbers and postcodes are refused); a typed label is only shared once two people type the same key. Tighter?
+121. R7 9.3: "forget Tesco" and "forget everything" keep "stop asking about Tesco"; there is no "you can ask about Tesco again". Add one?
+122. R7 9.3: "forget everything" also removes saved bank details. Right?
+123. R7 9.3: Ignores count across a question's family for good (two ever). Reset after an answer?
+124. R7 9.3: "I have a clubcard but it's my mum's" saves has-Clubcard. Acceptable?
+125. R7 9.5: Comparison sites for grocery prices: only trolley.co.uk (`GROCERY_COMPARISON_DOMAINS`). Others?
+126. R7 9.5: Grocery prices are UK only (11 grocers, `GROCERY_SHOPS`). A Nigerian grocer list?
+127. R7 9.5: "around £50" is a suggested cap: enforced on results, never sent to Parallel. Send it?
+128. R7 9.4: When a photo cannot be read but the message has words, only the words get a reply. Add a note about the photo?
+129. R7 9.5: A bare first name with no cue ("find jake headphones") can still reach Parallel; the person's own and their contacts' first names are removed from the query. Enough?
+
+**Run 7, Phase 10: search, the basket question, receipts**
+130. R7 10.1: Find results: adult items are blocked; weapons, vapes, alcohol and gambling products are searched like any other. Block more?
+131. R7 10.2: The basket question lives for the visit day and the next (`BASKET_QUEUE_DAYS` 2); the naira habit floor is ₦16,000. Right?
+132. R7 10.3: A receipt whose lines fall short of the total by a tax-shaped gap is refused; the app offered "add as tax". Same here?
+133. R7 10.3: Receipts need only `MEDIA_ENABLED`; reconciled receipt prices are shared at once. Right?
+134. R7 10.4: A typed price shows "(you said)" rather than "about". Right?
+135. R7 10.4: Up to 6 items searched per basket (`BASKET_SEARCH_MAX`); "cheaper elsewhere" needs £1 / ₦2,000 and 15%. Right?
+136. R7 10.5: Find page reads time out at about 10 s, which lost 9 of 12 live product pages. Allow longer (the reply already comes as a second message)?
+137. R7 10.5: Add a model key for the assistant so the live price check can run in full (about 60 Parallel requests)?
+
+**Run 7, Phase 11: split a bill**
+138. R7 11.3: Anyone holding the group link can tap "I've paid" for any name; a claim is never money in. Keep?
+139. R7 11.3: If the person texts STOP, should their open request pages stop working? Today they keep working until cancel, 60 days, or all paid.
+140. R7 11.3: `SPLIT_PAGE_PER_IP` 30 a minute. Right?
+141. R7 11.3: Should Cash App (a dollar rail) be on the allow-list for pound and naira users?
+142. R7 11.1: The 10-person limit includes the person; friends' shares round down, the person carries up to n-1 pence; naira splits in whole naira. Right?
+143. R7 11.1: Family words ("split £60 with mum") are never read as names, so such a split is not saved. Right?
+144. R7 11.1, 11.4: For a person with no linked bank, "Jay paid me" only marks the share paid; their spending is unchanged. Right?
+145. R7 11.1: "I owe Jay £20" (money the person owes) is not built. Wanted?
+146. R7 11.4: With a linked bank, Stash waits 24 hours after "I've paid" before asking "Has it arrived?" (`SPLIT_CLAIM_WAIT_HOURS`). Right?
+147. R7 11.4: A "came in" note waits at most 7 days for a message going out anyway, then is dropped (`SPLIT_NOTE_DAYS`). Right?
+148. R7 11.2: The bank's full account number is kept sealed from link time until the person says yes to using it. Acceptable?
+149. R7 11.2: The read-back shows only "the account ending 4821", not the account name. Show the name too?
+150. R7 11.2: After a "no" to using the bank's account, a re-link offers it again. Right?
+
+**Run 7: the defaults the brief fixed, and what the code comments marked as owner questions** (151 onwards; Phase 12 and 13 reports may add more)
+151. R7 brief: May searched (Parallel) prices be shared or reused? Parallel's Customer Terms 2(b)(i) say no. Default: no (`SHARE_SEARCH_PRICES` = `false`, `SEARCH_REUSE` = `'off'`); receipts and typed prices are shared. Ask Parallel in writing, with the data agreement and UK addendum still owed.
+152. R7 9.2: Should a deleted person's receipt prices leave the shared book? Default: their key is removed from every row, a loyalty price is rebuilt from who is left, and a row with no contributor left is deleted (`forgetUser`).
+153. R7 9.2: How many people must agree before a typed price is shared, and how long is a price current? Default: 2 (`TYPED_PRICE_MIN_PEOPLE`), 30 days (`PRICE_FRESH_DAYS`; older shows as "last seen"); a reconciled receipt is shared at once; a searched page copy counts only if at most 1 day old (`MAX_COPY_AGE_DAYS`).
+154. R7 10.2: How often may Stash ask what was bought? Default: one basket question a week for all shops (`BASKET_ASKS_PER_WEEK`), the same shop at most every 14 days (`BASKET_ASK_GAP_DAYS`), stopped after 2 ignored asks.
+155. R7 10.2: What makes a repeat shop "hurting the budget"? Default (`habitMatters`): its weekly cost is at least 10% of the week (`HABIT_SHARE_MIN`), or the visit took the day over, or the week is over or tight. "Its category is over target" is built but not yet passed in by the question's caller.
+156. R7 9.4: Keep receipt photos? Default: no. Only the shop, day, total and items are kept; bytes live in memory for one call.
+157. R7 9.4: Is sending receipt and bank-screenshot photos to the AI provider acceptable under the privacy policy? Built, flag off (`MEDIA_ENABLED`); the policy needs updating before it is switched on.
+158. R7 9.5: Search limits. Default: 5 finds and 20 item lookups a person a day, 500 Parallel requests a day in all (`SEARCH_PER_PERSON_DAY`, `PRICE_LOOKUPS_PER_PERSON_DAY`, `PARALLEL_DAILY_CEILING`).
+159. R7 10.1: Affiliate links on search results? Default: none.
+160. R7 10.1: Search results longer than 600 characters? Default: yes, up to 900 for a find only (`FIND_LIMIT`).
+161. R7 11.2: A real pay-by-bank link (money moved by a provider)? Not built: the link is a page that shows how to pay. A true payment link needs a regulated provider and an owner decision.
+162. R7 11.2: Which pay links are allowed? Default: the seven hosts in `PAY_LINK_HOSTS` (`monzo.me`, `paypal.me`, `revolut.me`, `wise.com/pay`, `cash.app`, `paystack.com/pay`, `flutterwave.com/pay`).
+163. R7 11.1: Split limits. Default: 5 a day, 10 people, £2,000 / ₦2,000,000 (`SPLITS_PER_DAY`, `SPLIT_MAX_PEOPLE`, `SPLIT_MAX_MINOR`).
+164. R7 11.1: Splitting a receipt item by item on the page? Not built: equal or typed amounts only (the maths is ported).
+165. R7 12.3: May Stash change the plan by itself for small changes? Default: no, every change needs a yes.
+166. R7 12.3: Which goes first in the Sunday review: money question, suggestion, leftover offer? Default: in that order.
+167. R7 13.2: Should "£120 until the 15th" become the budget? Default: no, an answer only (`runwayTurn` stores nothing). It runs under `CATEGORY_PLAN_ENABLED` and has no flag of its own; should it?
+168. R7 13.2: "Until the 5th" said on the 10th means the 5th of next month (`ROLL_PAST_ORDINAL_TO_NEXT_MONTH`), and a month and day within 92 days is next year (`NEXT_YEAR_WITHIN_DAYS`). Confirm, or ask?
+169. R7 12.1: A budget by category needs 4 full weeks of history (`PLAN_MIN_WEEKS`; the brief said 8 to 12 weeks) and reads the latest 12 (`PLAN_WEEKS`). 4 or 8 as the minimum?
+170. R7 12.2: The words read as categories ("going out", "groceries", "takeaway", "fuel"; `CATEGORY_WORDS`). Add drinks, gym?
+171. R7 13.1: A screenshot row is added only at confidence 0.5 or more (`MIN_ROW_CONFIDENCE`), and a bill, subscription, rent or savings row is left out (the plan already sets bills aside). Right?
+172. R7 doc: Should `basket_ask`, `split_nudge` or `plan_suggest` ever go outside the 24-hour window as WhatsApp templates? Default: no, inside the window only (`KIND_RULES`); draft texts are in `docs/whatsapp-templates.md` section 7.
+
+That is 153 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 30 from Phase 8 (73 to 107, less 82, 85, 86, 105 and 106), 2 from the final review (108 and 110), 7 from building the owner's decisions of 11 Nov 2026 (111 to 117) and 55 from run 7 (118 to 172). Ten questions (69, 70, 71, 72, 82, 85, 86, 105, 106 and 109) were settled by the owner on 11 Nov 2026, nine from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's earlier answers, and eleven earlier ones before that (section 14.5).

@@ -6,7 +6,7 @@ There are **34 templates** (33 the sender uses, plus `waitlist_welcome` for the 
 (`en_GB` and `en`): **68 submissions and 68 SIDs** (`.env.example` lists every one). 7 are MARKETING (their button opens the pay page) and
 27 are UTILITY.
 Written 10 Nov 2026 from what Stash sends (`src/types.ts` `OutboundKind`, `src/scheduler`, `src/brain`, `src/copy`); updated 11 Nov 2026
-for tasks 8.1 (the window and the sender), 8.3 (founders), 8.5 (the important reminder) and 8.9 (the waitlist welcome), and made final in task 8.8. **This document and `src/transport/templates.ts` must agree**: `test/whatsappWindow.spec.ts` compares every kind's
+for tasks 8.1 (the window and the sender), 8.3 (founders), 8.5 (the important reminder) and 8.9 (the waitlist welcome), and made final in task 8.8. Run 7 (12 Nov 2026) adds three kinds that go only inside the window; their draft texts are in section 7 and are not templates. **This document and `src/transport/templates.ts` must agree**: `test/whatsappWindow.spec.ts` compares every kind's
 template names, every body word for word, every category, every variable count and every env name.
 Rules about WhatsApp itself come from memory of Meta's policy, not from a live check. Every rule marked
 **[check]** must be checked against Meta's current policy before anything is submitted.
@@ -394,3 +394,30 @@ These are also questions 75 to 79 and 97 in `PLAN.md` section 14.1.
    template per reason instead?
 6. A template send that times out uses the day's template and the day's message (it may have gone); only a provider's no gives them back.
    Keep?
+
+## 7. Drafts for the run 7 kinds (not templates, not submitted)
+
+Run 7 added three `OutboundKind`s, `basket_ask`, `split_nudge` and `plan_suggest`. In the code each is "only inside the 24-hour window" (`KIND_RULES` in `src/transport/templates.ts`, and the three rows of the table in section 3), and nothing sends them yet: the basket question, a split nudge and a plan suggestion are queued questions that ride a message going out anyway. So **there is no template for them and none of the texts below is used by the code**. They are here so the wording is ready if the owner decides one should be able to go outside the window (`PLAN.md` question 172). Adding one later means a `TEMPLATES` entry and a `KIND_RULES` change in `templates.ts`, its two env names in `.env.example`, and a `#### stash_…` entry in section 4 that the tests compare word for word; the headings below start `draft_` on purpose so those tests do not read them.
+
+Same rules as section 2. Variables are engine figures and names only: the person's name as stored, a shop label the engine read from the bank, a friend's first name as the person typed it, an amount, a category name from the fixed list. No item, split label, plan label, phone or link goes in a variable. **[check]** every category below against Meta's current policy; each asks about the person's own money, which fits UTILITY, but Meta may move any of them to MARKETING.
+
+#### draft_basket_ask
+- **Category:** UTILITY (a question about a payment the person made).
+- **Body:** `Hi {{1}}, I noticed another {{2}} payment of {{3}}. What did you get? Reply with a quick list or a photo of the receipt and I'll price it up for you.`
+- **Variables:** 1 their name as stored, e.g. `Sam`; 2 the shop label the engine read, e.g. `Tesco`; 3 the payment, e.g. `£15.20`
+- **Footer:** `Text STOP to stop these messages`
+- **Replaces in the code:** the queued question of kind `basket` (`src/brain/basketAsk.ts`), which is asked at most once a week and never as a message of its own.
+
+#### draft_split_nudge
+- **Category:** UTILITY (a reminder about money someone owes the person, on a split they made).
+- **Body:** `Hi {{1}}, {{2}} still owes you {{3}} from a bill you split. Has it arrived? Reply here and I'll update your list.`
+- **Variables:** 1 their name as stored, e.g. `Sam`; 2 the friend's first name, e.g. `Jay`; 3 what is left to pay, e.g. `£20`
+- **Footer:** `Text STOP to stop these messages`
+- **Replaces in the code:** the queued nudge of kind `split_paid` (`src/brain/splitPaid.ts`), sent 3 days after a split and then every 7, at most 3 times. The code's own wording names the split's label ("Has Jay paid the £20 for dinner?"); the template leaves the label out because it is the person's own free text.
+
+#### draft_plan_suggest
+- **Category:** UTILITY (about the person's own budget, which they set up; no offer).
+- **Body:** `Hi {{1}}, your {{2}} spending has run over its weekly target most weeks lately. Want me to raise that target from {{3}} to {{4}} a week? Reply yes or no. I only change it if you say yes.`
+- **Variables:** 1 their name as stored, e.g. `Sam`; 2 a category from the fixed list, e.g. `Food`; 3 the current weekly target, e.g. `£60`; 4 the suggested weekly target, e.g. `£70`
+- **Footer:** `Text STOP to stop these messages`
+- **Replaces in the code:** the Sunday review's one prompt when it is a plan suggestion (task 12.3, being built in run 7; see PHASE-12.md). This draft covers the "over its target" reason only; the other reasons (a category under its target, income or bills changed, a repeat shop costing more) need their own wording once 12.3 is final.
