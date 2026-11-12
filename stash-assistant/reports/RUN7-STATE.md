@@ -19,5 +19,8 @@ test/sqliteStore.spec.ts "three processes opening at once" fails under full-suit
 | 9.1 contracts and flags | PASS | 2a1d56e9 | 4,696 | 0 | |
 | 9.2 price book | PASS | 4eb210cb, rework b915e997 | 4,811 | 1 | |
 | 9.4 photos in | PASS | da2117a9 | 4,789 | 0 | |
-| 9.3 knowledge + ask-once ledger | built, in review | (this commit) | 4,934 | | review |
-| 9.5 Parallel client + search core | building | | | | |
+| 9.3 knowledge + ask-once ledger | PASS | a8fb1d8f, rework c2b6b741 | 5,474 | 1 | |
+| 9.5 Parallel client + search core | PASS | 72999fa2, rework 318f3612 | 5,504 | 1 | |
+| Phase 9 report | done | reports/PHASE-9.md | | | |
+| 10.2 repeat shop + basket question | building | | | | |
+| 10.1 Atlas search in chat | building | | | | |
