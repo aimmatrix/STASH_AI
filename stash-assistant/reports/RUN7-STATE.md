@@ -7,10 +7,17 @@ Base: ed0e0ec5 (feat/stash-assistant-product, local only).
 ## Baseline gates (12 Nov, keys unset)
 typecheck exit 0; vitest exit 0, 86 files, 4,654 passed, 1 skipped; e2e exit 0 (sam/priya/jay/alex 0 problems, guard.log 4 rejected).
 
+## Known flake
+test/sqliteStore.spec.ts "three processes opening at once" fails under full-suite load now and then (seen at 9.1 before any store change, and at 9.2 rework); passes alone every time. Not a regression; re-run alone.
+
 ## Parallel requests used
 0 of 150.
 
 ## Tasks
-| Task | State | Commit | Tests passed | Round | Next |
+| Task | State | Commit | Tests passed (full) | Rounds | Next |
 |---|---|---|---|---|---|
-| 9.1 contracts and flags | building | | | | |
+| 9.1 contracts and flags | PASS | 2a1d56e9 | 4,696 | 0 | |
+| 9.2 price book | PASS | 4eb210cb, rework b915e997 | 4,811 | 1 | |
+| 9.4 photos in | PASS | da2117a9 | 4,789 | 0 | |
+| 9.3 knowledge + ask-once ledger | built, in review | (this commit) | 4,934 | | review |
+| 9.5 Parallel client + search core | building | | | | |

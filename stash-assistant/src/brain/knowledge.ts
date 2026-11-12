@@ -1,0 +1,596 @@
+// What Stash knows about the person beyond plans and facts (task 9.3): loyalty cards, the shops they usually use, their usual
+// basket at a shop, the people they split with, what they told Stash to stop asking about, and who is at home. Plus the ask-once
+// ledger every new question of run 7 goes through.
+//
+//   "I've got a Clubcard"          -> loyalty clubcard: has
+//   "I don't have a Nectar card"   -> loyalty nectar: has_not
+//   "I usually shop at Aldi"       -> usual_shop ALDI
+//   "stop asking about Tesco"      -> no_ask TESCO (and any waiting Tesco question is closed as declined)
+//   "it's just me"                 -> household just_me
+//
+// Deterministic on purpose, the same style as memory.ts: rules only, no model call, and it can only ever store what these
+// patterns name. Each pattern matches a WHOLE clause, so any extra word (a hedge, someone else, the past, a question) means
+// nothing is saved. There is no pattern for health, religion, diet or relationships (PLAN.md 8.4), and none can be added through
+// this file's capture: `usual_basket` and `contact` are written only by later tasks through their setters (10.x, 11.x).
+//
+// FAIL-SAFE (a user's sentence): when a clause is not exactly one of the statements below, save nothing. A missed statement
+// costs one question later (asked once, through the ledger); a wrong one would show the wrong price or skip a question for good.
+//
+// Gate: everything here runs only when `knowledgeOn()` (BASKETS_ENABLED or SPLIT_ENABLED is '1'). With every flag unset the
+// router never calls into this file, so the service is byte-identical to before the task.
+import type { IsoTime, KnowledgeItem, KnowledgeKind, LoyaltyScheme, PayeeDetails, UserState } from '../types';
+import { featureOn } from '../features';
+import { shopKeyOf, shopLabel } from '../prices/book';
+import { normaliseText } from './rules';
+
+type Env = Record<string, string | undefined>;
+
+/** Knowledge and the ledger are on when either feature that needs them is on. Off unless a value is exactly '1'. */
+export function knowledgeOn(env: Env = process.env): boolean {
+  return featureOn(env, 'BASKETS_ENABLED') || featureOn(env, 'SPLIT_ENABLED');
+}
+
+// ---------------------------------------------------------------------------
+// Store
+// ---------------------------------------------------------------------------
+
+export function knowledgeOf(state: UserState): KnowledgeItem[] {
+  if (!Array.isArray(state.knowledge)) state.knowledge = [];
+  return state.knowledge;
+}
+
+/** Active items, oldest first, optionally of one kind. A forgotten item is never shown or used. */
+export function activeKnowledge(state: UserState, kind?: KnowledgeKind): KnowledgeItem[] {
+  return (state.knowledge ?? []).filter((k) => k.status === 'active' && (kind === undefined || k.kind === kind));
+}
+
+/** The active item of this kind and key, if any. Keys compare without case ('TESCO' is 'tesco'). */
+export function getKnowledge(state: UserState, kind: KnowledgeKind, key: string): KnowledgeItem | undefined {
+  const k = key.toLowerCase();
+  return activeKnowledge(state, kind).find((x) => x.key.toLowerCase() === k);
+}
+
+let seq = 0;
+function newId(now: Date): string {
+  seq = (seq + 1) % 1_000_000;
+  return `k_${now.getTime().toString(36)}_${seq.toString(36)}`;
+}
+
+/**
+ * Saves one item: the active item with the same kind and key is replaced in place (its value, source and time), so there is never
+ * more than one active item per kind and key. Returns the active item.
+ */
+export function setKnowledge(
+  state: UserState, item: { kind: KnowledgeKind; key: string; value: string; source: KnowledgeItem['source'] }, now: Date,
+): KnowledgeItem {
+  const list = knowledgeOf(state);
+  const at: IsoTime = now.toISOString();
+  const existing = getKnowledge(state, item.kind, item.key);
+  if (existing) {
+    existing.value = item.value;
+    existing.source = item.source;
+    existing.at = at;
+    return existing;
+  }
+  const saved: KnowledgeItem = { id: newId(now), kind: item.kind, key: item.key, value: item.value, source: item.source, at, status: 'active' };
+  list.push(saved);
+  return saved;
+}
+
+/** Marks the active item forgotten. True when there was one. */
+export function forgetKnowledge(state: UserState, kind: KnowledgeKind, key: string, now: Date): boolean {
+  const hit = getKnowledge(state, kind, key);
+  if (!hit) return false;
+  hit.status = 'forgotten';
+  hit.at = now.toISOString();
+  return true;
+}
+
+// ---- loyalty -------------------------------------------------------------------------------------------------------------------
+
+export const LOYALTY_SCHEMES: readonly LoyaltyScheme[] = ['clubcard', 'nectar', 'more', 'lidl_plus', 'asda_rewards'];
+
+/** How each scheme reads in a reply. */
+export const LOYALTY_NAME: Record<LoyaltyScheme, string> = {
+  clubcard: 'Clubcard', nectar: 'Nectar card', more: 'More card', lidl_plus: 'Lidl Plus', asda_rewards: 'Asda Rewards',
+};
+
+/** The shop each scheme belongs to, as its price-book shop key ("stop asking about Tesco" also stops "Do you have a Clubcard?"). */
+export const LOYALTY_SHOP: Record<LoyaltyScheme, string> = {
+  clubcard: 'TESCO', nectar: 'SAINSBURYS', more: 'MORRISONS', lidl_plus: 'LIDL', asda_rewards: 'ASDA',
+};
+
+export type LoyaltyValue = 'has' | 'has_not';
+
+/** 'has', 'has_not', or undefined when Stash does not know (then the one question may be asked, through the ledger). */
+export function loyaltyOf(state: UserState, scheme: LoyaltyScheme): LoyaltyValue | undefined {
+  const v = getKnowledge(state, 'loyalty', scheme)?.value;
+  return v === 'has' || v === 'has_not' ? v : undefined;
+}
+
+export function setLoyalty(state: UserState, scheme: LoyaltyScheme, value: LoyaltyValue, source: KnowledgeItem['source'], now: Date): KnowledgeItem {
+  return setKnowledge(state, { kind: 'loyalty', key: scheme, value, source }, now);
+}
+
+// ---- usual shops and baskets -----------------------------------------------------------------------------------------------------
+
+/** The shop keys the person said they usually use, oldest first. */
+export function usualShops(state: UserState): string[] {
+  return activeKnowledge(state, 'usual_shop').map((k) => k.key);
+}
+
+/** Saved by task 10.x from the person's baskets. `items` are short item words; kept comma separated, at most USUAL_BASKET_MAX. */
+export const USUAL_BASKET_MAX = 12;
+export function setUsualBasket(state: UserState, shopKey: string, items: string[], source: KnowledgeItem['source'], now: Date): KnowledgeItem | null {
+  const clean = items.map((i) => i.replace(/[,\n]+/g, ' ').replace(/\s+/g, ' ').trim()).filter((i) => i.length > 0 && i.length <= 40).slice(0, USUAL_BASKET_MAX);
+  if (clean.length === 0) return null;
+  return setKnowledge(state, { kind: 'usual_basket', key: shopKey, value: clean.join(', '), source }, now);
+}
+export function usualBasket(state: UserState, shopKey: string): string[] | null {
+  const v = getKnowledge(state, 'usual_basket', shopKey)?.value;
+  return v ? v.split(', ').filter(Boolean) : null;
+}
+
+// ---- contacts (task 11.x writes them) ------------------------------------------------------------------------------------------
+
+/**
+ * A person the user split with: key their FIRST name lower-cased (never a surname), value the id of the last split with them.
+ * Never sent to a model (knowledgeLinesForPrompt leaves contacts out). A name with anything but letters, an apostrophe or a hyphen
+ * is refused (null).
+ */
+export function setContact(state: UserState, firstName: string, splitId: string, now: Date): KnowledgeItem | null {
+  const first = firstName.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  if (!/^\p{L}[\p{L}'-]{0,29}$/u.test(first)) return null;
+  return setKnowledge(state, { kind: 'contact', key: first, value: splitId, source: 'said' }, now);
+}
+export function contactSplit(state: UserState, firstName: string): string | null {
+  const first = firstName.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  return getKnowledge(state, 'contact', first)?.value ?? null;
+}
+
+// ---- no_ask and household ------------------------------------------------------------------------------------------------------
+
+/** "Stop asking about …": key a shop key ('TESCO'), a loyalty scheme ('clubcard') or a topic ('basket', 'loyalty'). */
+export function setNoAsk(state: UserState, key: string, now: Date): KnowledgeItem {
+  return setKnowledge(state, { kind: 'no_ask', key, value: '', source: 'said' }, now);
+}
+
+export type Household = 'just_me' | 'two' | 'three' | 'four' | 'five' | 'six';
+export function householdOf(state: UserState): Household | undefined {
+  return getKnowledge(state, 'household', 'household')?.value as Household | undefined;
+}
+
+// ---------------------------------------------------------------------------
+// The ask-once ledger
+// ---------------------------------------------------------------------------
+//
+// Every new question in run 7 goes through it. A key names one question: 'loyalty:clubcard', 'basket:tesco:2026-11-12',
+// 'find:air fryer'. Keys are lower case; segments are split by ':'. A later task:
+//   1. before asking:   shouldAsk(state, key, now, { family })   (family: the prefix ignores and declines are counted under,
+//                       e.g. 'basket:tesco' for every Tesco basket question; default the key itself)
+//   2. when it asks:    recordAsk(state, key, 'asked', now)
+//   3. when it closes:  settleAsk(state, key, 'answered' | 'declined' | 'ignored', now)
+// An entry still waiting after ASK_IGNORED_AFTER_MS counts as ignored without anyone settling it.
+
+/** A question ignored this many times (in its family) is never asked again. */
+export const IGNORES_TO_STOP = 2;
+/** A question still waiting this long counts as ignored (the same 24 hours after which context.ts skips an old question). */
+export const ASK_IGNORED_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export type AskOutcome = 'answered' | 'declined' | 'ignored';
+
+const lowerKey = (k: string): string => k.trim().toLowerCase();
+const inFamily = (key: string, family: string): boolean => key === family || key.startsWith(`${family}:`);
+
+function askedOf(state: UserState): NonNullable<UserState['asked']> {
+  if (!Array.isArray(state.asked)) state.asked = [];
+  return state.asked;
+}
+
+/** An entry's outcome as of `now`: a waiting entry older than ASK_IGNORED_AFTER_MS is 'ignored'; a younger one is 'waiting'. */
+function outcomeAt(e: { at: IsoTime; outcome?: AskOutcome }, now: Date): AskOutcome | 'waiting' {
+  if (e.outcome) return e.outcome;
+  const t = Date.parse(e.at);
+  return Number.isFinite(t) && now.getTime() - t > ASK_IGNORED_AFTER_MS ? 'ignored' : 'waiting';
+}
+
+/**
+ * The ledger key's segments the person told Stash to stop asking about: the whole key, its topic ('basket'), any later segment
+ * ('tesco'), and for a loyalty scheme its shop ('loyalty:clubcard' -> 'tesco').
+ */
+function stopWordsFor(key: string): Set<string> {
+  const parts = key.split(':').filter(Boolean);
+  const out = new Set<string>([key, ...parts]);
+  if (parts[0] === 'loyalty' && parts[1] && (LOYALTY_SCHEMES as readonly string[]).includes(parts[1])) {
+    out.add(LOYALTY_SHOP[parts[1] as LoyaltyScheme].toLowerCase());
+  }
+  return out;
+}
+
+/** True when an active no_ask item covers this key ("stop asking about Tesco" covers 'basket:tesco:…' and 'loyalty:clubcard'). */
+export function isNoAsk(state: UserState, key: string): boolean {
+  const words = stopWordsFor(lowerKey(key));
+  return activeKnowledge(state, 'no_ask').some((k) => words.has(k.key.toLowerCase()));
+}
+
+/**
+ * May Stash ask this question now? FAIL-SAFE (a question): false whenever any of these holds, so a doubt costs a question not
+ * asked, never a question asked twice:
+ *  - a no_ask covers it;
+ *  - this exact key was answered or declined (never asked again);
+ *  - anything in its family was declined;
+ *  - its family was ignored IGNORES_TO_STOP times (a waiting entry older than ASK_IGNORED_AFTER_MS counts as ignored);
+ *  - it is waiting for an answer right now;
+ *  - `minGapMs` is set and the family was asked less than that long ago (a later task's own spacing, e.g. 14 days a shop).
+ */
+export function shouldAsk(state: UserState, key: string, now: Date, o: { family?: string; minGapMs?: number } = {}): boolean {
+  const k = lowerKey(key);
+  if (!k) return false;
+  const family = lowerKey(o.family ?? k);
+  if (isNoAsk(state, k)) return false;
+  let ignored = 0;
+  let lastAt = -Infinity;
+  for (const e of state.asked ?? []) {
+    const ek = lowerKey(e.key);
+    const outcome = outcomeAt(e, now);
+    if (ek === k && (outcome === 'answered' || outcome === 'declined' || outcome === 'waiting')) return false;
+    if (!inFamily(ek, family)) continue;
+    if (outcome === 'declined') return false;
+    if (outcome === 'ignored') ignored += 1;
+    const t = Date.parse(e.at);
+    if (Number.isFinite(t) && t > lastAt) lastAt = t;
+  }
+  if (ignored >= IGNORES_TO_STOP) return false;
+  if (o.minGapMs !== undefined && now.getTime() - lastAt < o.minGapMs) return false;
+  return true;
+}
+
+/**
+ * Records a question. 'asked': Stash has just asked it (a waiting entry is added; one already waiting for the key is left as it is).
+ * An outcome: the waiting entry for the key is closed with it, or, when none is waiting, a closed entry is added (an answer that came
+ * another way, say a receipt answering a basket question, still counts).
+ */
+export function recordAsk(state: UserState, key: string, outcome: AskOutcome | 'asked', now: Date): void {
+  const k = lowerKey(key);
+  if (!k) return;
+  const list = askedOf(state);
+  const at = now.toISOString();
+  const waiting = [...list].reverse().find((e) => lowerKey(e.key) === k && !e.outcome);
+  if (outcome === 'asked') {
+    if (waiting && outcomeAt(waiting, now) === 'waiting') return;
+    if (waiting) waiting.outcome = 'ignored'; // the old one ran out unanswered: it stays counted
+    list.push({ key: k, at });
+    return;
+  }
+  if (waiting) {
+    waiting.outcome = outcome;
+    return;
+  }
+  list.push({ key: k, at, outcome });
+}
+
+/** The helper later tasks call when a question they asked was answered, declined or ignored. Same as recordAsk with an outcome. */
+export function settleAsk(state: UserState, key: string, outcome: AskOutcome, now: Date): void {
+  recordAsk(state, key, outcome, now);
+}
+
+/** Closes every waiting question a no_ask now covers, as declined (the person said stop). */
+function declineCovered(state: UserState): void {
+  for (const e of state.asked ?? []) if (!e.outcome && isNoAsk(state, e.key)) e.outcome = 'declined';
+}
+
+// ---------------------------------------------------------------------------
+// Capture (rules only)
+// ---------------------------------------------------------------------------
+
+/** Shops a person may name, spoken forms first, each with the canonical name the price book keys it from (prices/book.ts shopKeyOf). */
+const SHOP_WORDS: { re: string; name: string }[] = [
+  { re: "tesco(?:'?s)?", name: 'Tesco' },
+  { re: "sainsbury(?:'?s)?|sainsburies", name: "Sainsbury's" },
+  { re: 'asda', name: 'Asda' },
+  { re: 'aldi', name: 'Aldi' },
+  { re: 'lidl', name: 'Lidl' },
+  { re: "morrisons?|morrison's", name: 'Morrisons' },
+  { re: 'waitrose', name: 'Waitrose' },
+  { re: 'co-?op|the co-?op', name: 'Co-op' },
+  { re: 'iceland', name: 'Iceland' },
+  { re: 'm&s|m & s|marks and spencer|marks & spencer|marks', name: 'M&S' },
+  { re: 'ocado', name: 'Ocado' },
+  { re: 'shoprite', name: 'Shoprite' },
+  { re: 'spar', name: 'Spar' },
+  { re: 'justrite', name: 'Justrite' },
+  { re: 'ebeano', name: 'Ebeano' },
+  { re: 'market square', name: 'Market Square' },
+];
+const SHOP_RE = `(?:${SHOP_WORDS.map((s) => s.re).join('|')})`;
+
+/** The price-book shop key for a spoken shop word, or null when it is not one of SHOP_WORDS. */
+export function shopKeyFromWords(words: string): string | null {
+  const w = words.trim().replace(/^the\s+/, '');
+  for (const s of SHOP_WORDS) {
+    if (new RegExp(`^(?:${s.re})$`).test(w)) return shopKeyOf(s.name);
+  }
+  return null;
+}
+
+const SCHEME_WORDS: { re: string; scheme: LoyaltyScheme }[] = [
+  { re: '(?:tesco(?:\'?s)? )?club ?card', scheme: 'clubcard' },
+  { re: '(?:sainsbury(?:\'?s)? )?nectar(?: card| points| app)?', scheme: 'nectar' },
+  { re: "(?:morrisons? )?more card|morrisons more|my morrisons(?: card)?", scheme: 'more' },
+  { re: 'lidl plus(?: app)?', scheme: 'lidl_plus' },
+  { re: 'asda rewards?(?: app)?', scheme: 'asda_rewards' },
+];
+const SCHEME_RE = `(?:${SCHEME_WORDS.map((s) => s.re).join('|')})`;
+
+function schemeFromWords(words: string): LoyaltyScheme | null {
+  const w = words.trim();
+  for (const s of SCHEME_WORDS) if (new RegExp(`^(?:${s.re})(?: card| app)?$`).test(w)) return s.scheme;
+  return null;
+}
+
+const ARTICLE = '(?:a |an |the |my |one |any )?';
+const TAIL = '(?: (?:too|as well|btw|fyi|now|already|yeah|thanks|thank you|mate|ta))*';
+/** "I've got a Clubcard", "I have a Nectar card", "got a Clubcard", "I use Lidl Plus", "yes I've got a Clubcard". */
+const HAS_RE = new RegExp(
+  `^(?:(?:yes|yeah|yep|yup|ya|ye|ah|oh|btw|fyi|also) )*(?:i(?:'ve| have)? got|ive got|i have|i do have|got|i use|i've|ive|i'm on|im on|i'm with|im with)`
+  + ` ${ARTICLE}(${SCHEME_RE}(?: card| app)?)${TAIL}$`,
+);
+/** "I don't have a Nectar card", "I haven't got a Clubcard", "no Clubcard", "I'm not on Lidl Plus". */
+const HAS_NOT_RE = new RegExp(
+  `^(?:(?:no|nope|nah|btw|fyi|also) )*(?:i (?:don't|dont|do not) (?:have|use|own|got)|i (?:haven't|havent|have not) got|i've not got|ive not got|i've never had|ive never had`
+  + `|i (?:have|got) no|i've got no|ive got no|i'm not on|im not on|i'm not with|im not with|no) ${ARTICLE}(${SCHEME_RE}(?: card| app)?)${TAIL}$`,
+);
+/** "I usually shop at Aldi", "I mostly go to Lidl", "I do my weekly shop at Tesco", "Aldi is my usual shop". */
+const SHOP_LIST = `(${SHOP_RE}(?:(?:,| and| or|, and) ${SHOP_RE})*)`;
+const USUAL_RE = [
+  new RegExp(`^(?:i )?(?:usually|normally|mostly|always|generally|tend to|mainly) (?:shop|go|do (?:my|the) (?:\\w+ )?(?:shop|shopping)|get (?:my|the) (?:\\w+ )?(?:shop|shopping)) (?:at|in|to|from) ${SHOP_LIST}${TAIL}$`),
+  new RegExp(`^(?:i )?do (?:my|the|our) (?:weekly |big |food |main |grocery )?(?:shop|shopping|food shop) (?:at|in) ${SHOP_LIST}${TAIL}$`),
+  new RegExp(`^(?:my )?(?:usual|regular|main|go-to) (?:shop|supermarket) is ${SHOP_LIST}${TAIL}$`),
+  new RegExp(`^${SHOP_LIST} (?:is|are) my (?:usual|regular|main|go-to) (?:shop|shops|supermarket|supermarkets)${TAIL}$`),
+];
+/** "stop asking about Tesco", "don't ask me about my shopping", "no more questions about Clubcard". */
+const NO_ASK_RE = /^(?:(?:please|pls|plz|ok|okay|can you|could you) )*(?:stop|quit|don't|dont|do not|never) (?:asking|ask) (?:me )?(?:about|re) (?:my |the )?(.+?)(?: (?:anymore|any more|again|please|pls|plz|thanks|thank you|ta|mate))*$|^no more questions (?:about|on) (?:my |the )?(.+?)(?: (?:please|pls|thanks))*$/;
+const BASKET_TOPIC = /^(?:shopping|shop|food shop|weekly shop|groceries|grocery|food shopping|baskets?|what i buy|what i bought|what i get|receipts?)$/;
+const LOYALTY_TOPIC = /^(?:loyalty cards?|loyalty|cards?|points cards?|reward cards?|rewards cards?)$/;
+/** "it's just me", "I live alone", "it's just the two of us", "we're a family of four". */
+const NUMBER_WORD: Record<string, Exclude<Household, 'just_me'>> = {
+  two: 'two', '2': 'two', three: 'three', '3': 'three', four: 'four', '4': 'four', five: 'five', '5': 'five', six: 'six', '6': 'six',
+};
+const HOUSEHOLD_ALONE = /^(?:(?:it's|its|it is) (?:just|only) me(?: at home| here| in the house| in my house| in my flat)?|i live (?:alone|on my own|by myself)|just me at home|i'm on my own at home|im on my own at home)$/;
+const HOUSEHOLD_COUNT = /^(?:(?:it's|its|it is) (?:just )?the (two|three|four|five|six|2|3|4|5|6) of us(?: at home)?|there(?:'s| is| are|'re) (two|three|four|five|six|2|3|4|5|6) of us(?: at home)?|(?:we're|were|we are) a (?:family|household) of (two|three|four|five|six|2|3|4|5|6)|(?:a )?(?:family|household) of (two|three|four|five|six|2|3|4|5|6)|we're a (two|three|four|five|six|2|3|4|5|6) person household)$/;
+
+/** Filler a clause may be on its own without stopping a text from being "only knowledge". */
+const FILLER = /^(?:btw|fyi|ok|okay|also|oh|ah|and|so|yes|yeah|yep|thanks|thank you|ta|cheers|just so you know|for info)?$/;
+
+export type KnowledgeFind =
+  | { kind: 'loyalty'; scheme: LoyaltyScheme; value: LoyaltyValue }
+  | { kind: 'usual_shop'; shopKey: string }
+  | { kind: 'no_ask'; key: string; label: string }
+  | { kind: 'household'; value: Household };
+
+/**
+ * The clauses of a text: sentences (split at . ? ! ; and new lines), each split again at commas and at "but", "though", "then", and
+ * at "and" unless a shop name follows ("Aldi and Lidl" stays one list). A clause from a sentence that ended in '?' is a question
+ * (normaliseText drops the mark). `whole`: the clause is its whole sentence (nothing joined to it by a comma or a connector).
+ */
+function clausesOf(raw: string): { text: string; question: boolean; whole: boolean }[] {
+  const typed = String(raw ?? '').slice(0, 400).replace(/lidl\s*\+/gi, 'lidl plus');
+  const out: { text: string; question: boolean; whole: boolean }[] = [];
+  for (const sentence of typed.match(/[^.?!;\n]+[.?!;\n]*/g) ?? []) {
+    const question = /\?/.test(sentence);
+    const parts = sentence.split(',').flatMap((piece) => normaliseText(piece)
+      .split(new RegExp(`\\s+(?:but|though|although|then|and then)\\s+|\\s+and\\s+(?!(?:${SHOP_RE}|spencer)\\b)`)))
+      .map((p) => p.trim()).filter((p) => p && !FILLER.test(p));
+    for (const text of parts) out.push({ text, question, whole: parts.length === 1 });
+  }
+  return out;
+}
+
+/** Every find in one clause (a shop list gives one find per shop), or [] when the clause is not exactly one statement. */
+function findAllIn(clause: string, whole: boolean): KnowledgeFind[] {
+  let m = clause.match(HAS_RE);
+  if (m) { const s = schemeFromWords(m[1]); if (s) return [{ kind: 'loyalty', scheme: s, value: 'has' }]; }
+  m = clause.match(HAS_NOT_RE);
+  if (m) { const s = schemeFromWords(m[1]); if (s) return [{ kind: 'loyalty', scheme: s, value: 'has_not' }]; }
+  for (const re of USUAL_RE) {
+    m = clause.match(re);
+    if (!m) continue;
+    // The list is shop names joined by "and" / "or" (the pattern allows nothing else); each name is read whole ("marks and spencer").
+    const keys = (m[1].match(new RegExp(`\\b${SHOP_RE}(?=\\s|$)`, 'g')) ?? []).map(shopKeyFromWords);
+    // FAIL-SAFE: every name in the list must be a known shop, or nothing is saved.
+    if (keys.length === 0 || keys.some((k) => k === null)) return [];
+    return [...new Set(keys as string[])].map((shopKey) => ({ kind: 'usual_shop' as const, shopKey }));
+  }
+  m = clause.match(NO_ASK_RE);
+  if (m) {
+    const target = (m[1] ?? m[2] ?? '').trim();
+    const shop = shopKeyFromWords(target);
+    if (shop) return [{ kind: 'no_ask', key: shop, label: shopLabel(shop) }];
+    const scheme = schemeFromWords(target);
+    if (scheme) return [{ kind: 'no_ask', key: scheme, label: LOYALTY_NAME[scheme] }];
+    if (BASKET_TOPIC.test(target)) return [{ kind: 'no_ask', key: 'basket', label: 'your shopping' }];
+    if (LOYALTY_TOPIC.test(target)) return [{ kind: 'no_ask', key: 'loyalty', label: 'loyalty cards' }];
+    return []; // FAIL-SAFE: a target Stash does not know saves nothing
+  }
+  // FAIL-SAFE: who lives with them only from a sentence that says nothing else ("it's just me, my partner and the kids" is not "just me").
+  if (!whole) return [];
+  if (HOUSEHOLD_ALONE.test(clause)) return [{ kind: 'household', value: 'just_me' }];
+  m = clause.match(HOUSEHOLD_COUNT);
+  if (m) {
+    const n = m.slice(1).find(Boolean);
+    const v = n ? NUMBER_WORD[n] : undefined;
+    if (v) return [{ kind: 'household', value: v }];
+  }
+  return [];
+}
+
+export interface KnowledgeRead {
+  finds: KnowledgeFind[];
+  /** Every clause of the text was a knowledge statement or filler: nothing else in it to answer. */
+  only: boolean;
+}
+
+/**
+ * Reads a text for knowledge without saving anything. A question clause, and any clause that is not exactly one of the patterns,
+ * gives nothing. Pure.
+ */
+export function readKnowledge(raw: string): KnowledgeRead {
+  const finds: KnowledgeFind[] = [];
+  let only = true;
+  let any = false;
+  for (const c of clausesOf(raw)) {
+    any = true;
+    const got = c.question ? [] : findAllIn(c.text, c.whole);
+    if (got.length === 0) { only = false; continue; }
+    finds.push(...got);
+  }
+  return { finds, only: any && only && finds.length > 0 };
+}
+
+/**
+ * Reads a text and saves what it states. `answeringSomething`: a flow or a question is waiting, so the text is most likely that
+ * answer; FAIL-SAFE (a user's sentence): then only "stop asking about …" is saved (it can only make Stash ask less).
+ */
+export function captureKnowledge(state: UserState, raw: string, now: Date, o: { answeringSomething: boolean }): KnowledgeRead {
+  const read = readKnowledge(raw);
+  const saved: KnowledgeFind[] = [];
+  for (const f of read.finds) {
+    if (o.answeringSomething && f.kind !== 'no_ask') continue;
+    if (f.kind === 'loyalty') setLoyalty(state, f.scheme, f.value, 'said', now);
+    else if (f.kind === 'usual_shop') setKnowledge(state, { kind: 'usual_shop', key: f.shopKey, value: shopLabel(f.shopKey), source: 'said' }, now);
+    else if (f.kind === 'no_ask') { setNoAsk(state, f.key, now); declineCovered(state); }
+    else setKnowledge(state, { kind: 'household', key: 'household', value: f.value, source: 'said' }, now);
+    saved.push(f);
+  }
+  return { finds: saved, only: read.only && saved.length === read.finds.length };
+}
+
+// ---------------------------------------------------------------------------
+// Forget
+// ---------------------------------------------------------------------------
+
+const BANK_DETAILS_RE = /\b(?:bank details|bank account(?: details)?|account details|sort code|account number|pay(?:ment)? link|payment details|bank info|nuban)\b/;
+
+/** The words a person may use to name an item in "forget …". */
+function termsFor(k: KnowledgeItem): string[] {
+  if (k.kind === 'loyalty') {
+    const s = k.key as LoyaltyScheme;
+    return ({
+      clubcard: ['clubcard', 'club card', 'tesco clubcard'], nectar: ['nectar', 'nectar card'], more: ['more card', 'morrisons more'],
+      lidl_plus: ['lidl plus'], asda_rewards: ['asda rewards', 'asda reward'],
+    } as Record<LoyaltyScheme, string[]>)[s] ?? [];
+  }
+  if (k.kind === 'usual_shop' || k.kind === 'usual_basket') {
+    const entry = SHOP_WORDS.find((s) => shopKeyOf(s.name) === k.key);
+    return entry ? [entry.re] : [k.key.toLowerCase()];
+  }
+  if (k.kind === 'household') return ['household', 'just me', 'who lives with me', 'who i live with', 'how many of us', 'family'];
+  if (k.kind === 'contact') return [k.key];
+  return []; // no_ask: an instruction to ask less is never taken away by "forget" (only a later "you can ask about … again" would)
+}
+
+export interface KnowledgeForget {
+  /** Items marked forgotten. */
+  items: KnowledgeItem[];
+  /** The bank details or pay link were removed. */
+  payee: boolean;
+  /** The text named bank details (removed or not). */
+  namedPayee: boolean;
+}
+
+/**
+ * "forget my Clubcard", "forget Tesco", "forget my bank details", "forget everything". `what` is the text after the forget word,
+ * with the, my, about and the like already taken out (memoryTurn reads it the same way as memory.ts forgetRequest).
+ * "forget everything" removes every item but no_ask, and the payee details. Returns null when the text names nothing Stash keeps.
+ */
+export function forgetKnowledgeRequest(state: UserState, raw: string, now: Date): KnowledgeForget | null {
+  const t = normaliseText(raw);
+  const m = t.match(/^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering|remove)\s+(.*)$/);
+  if (!m) return null;
+  const everything = /\b(?:everything|all|all of it)\b/.test(m[1]);
+  const what = ` ${m[1].replace(/\b(?:about|the|my|that|it|this|please|pls|i|have|a|an|usually|shop|at|go|to)\b/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  const namedPayee = BANK_DETAILS_RE.test(m[1]);
+  const items: KnowledgeItem[] = [];
+  for (const k of activeKnowledge(state)) {
+    if (k.kind === 'no_ask') continue;
+    if (everything || termsFor(k).some((term) => new RegExp(`\\s(?:${term})\\s`).test(what))) items.push(k);
+  }
+  const at = now.toISOString();
+  for (const k of items) { k.status = 'forgotten'; k.at = at; }
+  let payee = false;
+  if ((everything || namedPayee) && state.payee) {
+    delete state.payee;
+    payee = true;
+  }
+  if (!everything && !namedPayee && items.length === 0) return null;
+  return { items, payee, namedPayee };
+}
+
+// ---------------------------------------------------------------------------
+// What is shown and what a model sees
+// ---------------------------------------------------------------------------
+
+const HOUSEHOLD_SHOWN: Record<Household, string> = {
+  just_me: 'Just you at home', two: 'Two of you at home', three: 'Three of you at home', four: 'Four of you at home',
+  five: 'Five of you at home', six: 'Six of you at home',
+};
+
+/** One short line per active item for "what do you remember", in the order loyalty, shops, baskets, household, contacts, no_ask. */
+export function knowledgeLinesShown(state: UserState): string[] {
+  const order: KnowledgeKind[] = ['loyalty', 'usual_shop', 'usual_basket', 'household', 'contact', 'no_ask'];
+  const out: string[] = [];
+  for (const kind of order) {
+    for (const k of activeKnowledge(state, kind)) {
+      if (k.kind === 'loyalty') {
+        const name = LOYALTY_NAME[k.key as LoyaltyScheme];
+        if (!name) continue;
+        out.push(k.value === 'has' ? `Has a ${name}` : `No ${name}`);
+      } else if (k.kind === 'usual_shop') out.push(`Shops at ${shopLabel(k.key)}`);
+      else if (k.kind === 'usual_basket') out.push(`Usual ${shopLabel(k.key)} shop`);
+      else if (k.kind === 'household') { const h = HOUSEHOLD_SHOWN[k.value as Household]; if (h) out.push(h); }
+      else if (k.kind === 'contact') out.push(`Splits with ${k.key.charAt(0).toUpperCase()}${k.key.slice(1)}`);
+      else if (k.kind === 'no_ask') out.push(`Not asking about ${noAskLabel(k.key)}`);
+    }
+  }
+  return out;
+}
+
+function noAskLabel(key: string): string {
+  if (key === 'basket') return 'your shopping';
+  if (key === 'loyalty') return 'loyalty cards';
+  if ((LOYALTY_SCHEMES as readonly string[]).includes(key)) return LOYALTY_NAME[key as LoyaltyScheme];
+  return shopLabel(key);
+}
+
+/**
+ * PAYEE_SHOWN_HOOK (task 11.2 fills UserState.payee): the one line "what do you remember" shows for saved, confirmed payee details,
+ * masked to the last four ("your bank details ending 4821"), or null. An unconfirmed draft is not shown.
+ */
+export function payeeLineShown(payee: PayeeDetails | undefined): string | null {
+  if (!payee || !payee.confirmedAt) return null;
+  if (payee.kind === 'gb_bank') return `your bank details ending ${last4(payee.accountNumber)}`;
+  if (payee.kind === 'ng_bank') return `your bank details ending ${last4(payee.nuban)}`;
+  return 'your pay link';
+}
+const last4 = (digits: string): string => String(digits ?? '').replace(/\D/g, '').slice(-4);
+
+const HOUSEHOLD_PROMPT: Record<Household, string> = {
+  just_me: 'Lives alone', two: 'Household of two', three: 'Household of three', four: 'Household of four', five: 'Household of five',
+  six: 'Household of six',
+};
+
+/**
+ * What a model may see (knownAboutUser): loyalty schemes, usual shops and household only. NEVER a contact, the payee details, a
+ * no_ask or a usual basket (PRIVACY: a contact is another person; payee details are bank details).
+ */
+export function knowledgeLinesForPrompt(state: UserState): string[] {
+  const out: string[] = [];
+  for (const k of activeKnowledge(state)) {
+    if (k.kind === 'loyalty') {
+      const name = LOYALTY_NAME[k.key as LoyaltyScheme];
+      if (name) out.push(k.value === 'has' ? `Has a ${name}` : `No ${name}`);
+    } else if (k.kind === 'usual_shop') out.push(`Usually shops at ${shopLabel(k.key)}`);
+    else if (k.kind === 'household') { const h = HOUSEHOLD_PROMPT[k.value as Household]; if (h) out.push(h); }
+  }
+  return out;
+}

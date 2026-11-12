@@ -1,0 +1,54 @@
+// Copy for what Stash knows about the person (brain/knowledge.ts, task 9.3). One short line each, no question, no figure.
+// Pure functions.
+import type { KnowledgeFind } from '../brain/knowledge';
+import { LOYALTY_NAME } from '../brain/knowledge';
+import { shopLabel } from '../prices/book';
+import { LIMITS } from './format';
+
+const COUNT_WORD: Record<string, string> = { two: 'two', three: 'three', four: 'four', five: 'five', six: 'six' };
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** The reply to a text that only told Stash something it keeps ("I've got a Clubcard"). */
+export function knowledgeNoted(finds: KnowledgeFind[]): string {
+  const shops = finds.filter((f): f is Extract<KnowledgeFind, { kind: 'usual_shop' }> => f.kind === 'usual_shop');
+  if (shops.length > 0 && shops.length === finds.length) return `Got it, you usually shop at ${joinNames(shops.map((s) => shopLabel(s.shopKey)))}.`;
+  const stops = finds.filter((f): f is Extract<KnowledgeFind, { kind: 'no_ask' }> => f.kind === 'no_ask');
+  if (stops.length > 0 && stops.length === finds.length) return `Okay, I won't ask about ${joinNames(stops.map((s) => s.label))} again.`;
+  if (finds.length !== 1) return `Got it, noted.`;
+  const f = finds[0];
+  if (f.kind === 'loyalty') return f.value === 'has' ? `Got it, you've got a ${LOYALTY_NAME[f.scheme]}.` : `Got it, no ${LOYALTY_NAME[f.scheme]}.`;
+  if (f.kind === 'household') return f.value === 'just_me' ? `Got it, just you.` : `Got it, ${COUNT_WORD[f.value] ?? 'a few'} of you.`;
+  return `Got it, noted.`;
+}
+
+/** "forget my bank details" with none saved, or any forget that named something Stash keeps. */
+export function knowledgeForgotten(o: { removed: number; namedPayee: boolean; payeeRemoved: boolean }): string {
+  if (o.namedPayee && o.payeeRemoved && o.removed === 0) return `Done, I've removed your bank details.`;
+  return o.removed > 0 || o.payeeRemoved ? `Done, forgotten.` : `I don't have that saved.`;
+}
+
+const ENDING = ` To remove one, say forget and what it is.`;
+
+/**
+ * "what do you remember", with knowledge on: plans and facts first (as before), then what Stash knows, then the payee line. Always
+ * inside the 600-character reply limit: items that do not fit are left off and the line says how many more there are.
+ */
+export function rememberedAll(parts: string[]): string {
+  if (parts.length === 0) return `Nothing yet. I only keep things that help with your money, like plans coming up.`;
+  const limit = LIMITS.default;
+  const shown: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const next = [...shown, parts[i]];
+    const left = parts.length - next.length;
+    const more = left > 0 ? ` (and ${left} more)` : '';
+    const text = `I know: ${next.join(' · ')}${more}.${ENDING}`;
+    if (text.length > limit) break;
+    shown.push(parts[i]);
+  }
+  const left = parts.length - shown.length;
+  return `I know: ${shown.join(' · ')}${left > 0 ? ` (and ${left} more)` : ''}.${ENDING}`;
+}

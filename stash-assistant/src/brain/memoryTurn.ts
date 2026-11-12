@@ -8,6 +8,8 @@ import { timeZoneFor } from '../bank/countries';
 import { normaliseText } from './rules';
 import * as copy from '../copy/memory';
 import { activeMemories, asksWhatIRemember, captureMemories, eventRoom, forgetRequest, isNeverMind, type Captured, type EventRoom, type MemoryItem } from './memory';
+import * as knowledgeCopy from '../copy/knowledge';
+import { captureKnowledge, forgetKnowledgeRequest, knowledgeLinesShown, payeeLineShown, type KnowledgeRead } from './knowledge';
 
 /** The evening-before text goes at 18:00 London; after that a plan for tomorrow gets its figures straight away. */
 export const EVE_HOUR = 18;
@@ -44,7 +46,12 @@ const OVERRIDABLE = new Set(['upcoming_bills', 'week_status', 'spend_today', 'sm
  * request (a spend, a goal), a plan in the text is remembered without its own reply.
  */
 export function memoryTurn(
-  state: UserState, raw: string, o: { snap: Snapshot; now: Date; flowActive: boolean; rulesSure: boolean; intent: string },
+  state: UserState, raw: string,
+  o: {
+    snap: Snapshot; now: Date; flowActive: boolean; rulesSure: boolean; intent: string;
+    /** Task 9.3: also read and answer about knowledge (brain/knowledge.ts). The router passes knowledgeOn(); unset = exactly as before. */
+    knowledge?: boolean;
+  },
 ): string | null {
   const memories = memoriesOf(state);
   const today = o.snap.today;
@@ -55,9 +62,25 @@ export function memoryTurn(
     // A bare "forget it" is "never mind": nothing is deleted (with a flow open, the gate above keeps it for the flow).
     if (isNeverMind(raw)) return copy.neverMind();
     const forgot = forgetRequest(memories, raw, o.now);
-    if (forgot !== null) return copy.forgotten(forgot);
+    if (o.knowledge) {
+      // "forget my Clubcard", "forget Tesco", "forget my bank details", and "forget everything" across memories and knowledge.
+      const known = forgetKnowledgeRequest(state, raw, o.now);
+      if (forgot !== null || known !== null) {
+        return knowledgeCopy.knowledgeForgotten({
+          removed: (forgot ?? 0) + (known?.items.length ?? 0), namedPayee: known?.namedPayee ?? false, payeeRemoved: known?.payee ?? false,
+        });
+      }
+    } else if (forgot !== null) return copy.forgotten(forgot);
   }
-  if (asksWhatIRemember(raw)) return copy.remembered(activeMemories(memories, today), today);
+  if (asksWhatIRemember(raw)) {
+    if (!o.knowledge) return copy.remembered(activeMemories(memories, today), today);
+    const payee = payeeLineShown(state.payee);
+    return knowledgeCopy.rememberedAll([
+      ...copy.rememberedParts(activeMemories(memories, today), today),
+      ...knowledgeLinesShown(state),
+      ...(payee ? [payee.charAt(0).toUpperCase() + payee.slice(1)] : []),
+    ]);
+  }
 
   // FAIL-SAFE (a user's sentence): while a flow is waiting for its answer ("What's it for?"), the text IS that answer, so nothing
   // in it is saved as a plan or a fact ("party on saturday" names the goal; it is not a Saturday plan). A call-off still applies
@@ -65,9 +88,17 @@ export function memoryTurn(
   // not an answer (it only offers picks), so a new sentence is still read in full.
   const answeringAFlow = o.flowActive && state.flow?.type !== 'clarify';
   const got: Captured = captureMemories(memories, raw, today, o.now, { cancelOnly: answeringAFlow });
+  // Task 9.3: loyalty cards, usual shops, "stop asking about", household. FAIL-SAFE (a user's sentence): while a flow or a question
+  // is waiting, the text is most likely its answer, so only a "stop asking about ..." is kept. Saving never ends the turn on its own:
+  // "got a clubcard, spent £12 at tesco" saves the card quietly and the spend is read as usual.
+  const known: KnowledgeRead | null = o.knowledge
+    ? captureKnowledge(state, raw, o.now, { answeringSomething: o.flowActive || state.questions.some((q) => q.status === 'asked') })
+    : null;
   if (o.flowActive) return null;
   const mayAnswer = !o.rulesSure || OVERRIDABLE.has(o.intent);
   if (got.cancelled.length > 0) return mayAnswer ? copy.eventOff() : null;
+  // The text only told Stash something it keeps: one short line. Anything else in it (a spend, a question) and routing carries on.
+  if (known && known.only && mayAnswer) return knowledgeCopy.knowledgeNoted(known.finds);
   const ev = got.saved.find((m) => m.kind === 'event' && m.day);
   if (!ev || !ev.day || !got.eventOnly || !mayAnswer) return null;
 

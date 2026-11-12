@@ -30,6 +30,7 @@ import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { memoryTurn, touchesMemory } from './memoryTurn';
+import { knowledgeOn } from './knowledge';
 import { handleOptOut } from './stop';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
@@ -297,7 +298,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
       await answerOrStray(c, { type: split.reply });
       c.holdNextQuestion = false;
       const after = refresh(state, c.now);
-      const remembered = memoryTurn(state, split.rest, { snap: after, now: c.now, flowActive: !!state.flow, rulesSure: rest.confidence >= RULES_SURE, intent: rest.intent.type });
+      const remembered = memoryTurn(state, split.rest, { snap: after, now: c.now, flowActive: !!state.flow, rulesSure: rest.confidence >= RULES_SURE, intent: rest.intent.type, knowledge: knowledgeOn() });
       if (remembered) return say(c, 'reply', remembered);
       // Memory had nothing to say: a request or a question in the rest ("can I afford drinks
       // tomorrow?") still gets its normal answer. A rest that only told Stash something ("I'm at
@@ -309,7 +310,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
   //    was about memory itself or just told Stash about a plan.
-  const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type });
+  const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type, knowledge: knowledgeOn() });
   if (remembered) return say(c, 'reply', remembered);
 
   // 4. An active flow gets first go.

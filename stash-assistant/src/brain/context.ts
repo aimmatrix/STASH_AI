@@ -10,6 +10,7 @@ import { addDays, diffDays, formatDayShort, toLocalIsoDay, weekStartOf } from '.
 import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
 import { activeMemories, type MemoryItem } from './memory';
+import { knowledgeLinesForPrompt, knowledgeOn } from './knowledge';
 import { splitMeaning } from './guard';
 import { firstNameOf, PERSON_STAND_IN, type AiChatContext, type PromptTopic } from './prompt';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
@@ -149,9 +150,14 @@ export function dayWords(day: IsoDay, today: IsoDay): string {
 }
 
 /** One line per memory for the model: what they told Stash, never figures, and a day in words ('Night out on Fri'). */
-export function memoryLinesForPrompt(memories: MemoryItem[], today: IsoDay): string[] {
-  return activeMemories(memories, today).slice(0, 8).map((m) => (m.kind === 'event' && m.day ? `${m.label} on ${dayWords(m.day, today)}` : m.label));
+export function memoryLinesForPrompt(memories: MemoryItem[], today: IsoDay, knowledge: string[] = []): string[] {
+  const lines = activeMemories(memories, today).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day ? `${m.label} on ${dayWords(m.day, today)}` : m.label));
+  // Task 9.3: then what Stash knows (loyalty schemes, usual shops, household only: knowledge.ts knowledgeLinesForPrompt), inside the same cap.
+  return [...lines, ...knowledge].slice(0, MEMORY_LINES_MAX);
 }
+
+/** The most lines of what the person told Stash (knownAboutUser) a model sees: plans and facts first, then knowledge. */
+export const MEMORY_LINES_MAX = 8;
 
 /**
  * Every date, day and time of day a reply may use, as words. The days are the ones the engine itself talks about: today, this
@@ -230,7 +236,7 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     figureMeanings: figureMeanings(snap, state.goals, extraNumbers),
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
     recent: recentTurns(state),
-    memory: memoryLinesForPrompt(state.memories ?? [], snap.today),
+    memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
     ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers },
   };
 }

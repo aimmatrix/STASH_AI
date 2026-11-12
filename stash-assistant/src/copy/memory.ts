@@ -71,6 +71,11 @@ export function neverMind(): string {
 /** 'what do you remember about me?' */
 export function remembered(items: MemoryItem[], today: IsoDay): string {
   if (items.length === 0) return `Nothing yet. I only keep things that help with your money, like plans coming up.`;
-  const parts = items.slice(0, 6).map((m) => (m.kind === 'event' && m.day ? `${m.label} ${when(m.day, today)}` : m.label));
+  const parts = rememberedParts(items, today);
   return `I know: ${parts.join(' · ')}. To remove one, say forget and what it is.`;
+}
+
+/** The plans and facts "what do you remember" lists (at most 6), each as shown: 'Night out on Fri', 'Student'. */
+export function rememberedParts(items: MemoryItem[], today: IsoDay): string[] {
+  return items.slice(0, 6).map((m) => (m.kind === 'event' && m.day ? `${m.label} ${when(m.day, today)}` : m.label));
 }
