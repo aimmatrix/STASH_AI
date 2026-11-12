@@ -357,7 +357,18 @@ const NUMBER_WORD: Record<string, Exclude<Household, 'just_me'>> = {
   two: 'two', '2': 'two', three: 'three', '3': 'three', four: 'four', '4': 'four', five: 'five', '5': 'five', six: 'six', '6': 'six',
 };
 const HOUSEHOLD_ALONE = /^(?:(?:it's|its|it is) (?:just|only) me(?: at home| here| in the house| in my house| in my flat)?|i live (?:alone|on my own|by myself)|just me at home|i'm on my own at home|im on my own at home)$/;
-const HOUSEHOLD_COUNT = /^(?:(?:it's|its|it is) (?:just )?the (two|three|four|five|six|2|3|4|5|6) of us(?: at home)?|there(?:'s| is| are|'re) (two|three|four|five|six|2|3|4|5|6) of us(?: at home)?|(?:we're|were|we are) a (?:family|household) of (two|three|four|five|six|2|3|4|5|6)|(?:a )?(?:family|household) of (two|three|four|five|six|2|3|4|5|6)|we're a (two|three|four|five|six|2|3|4|5|6) person household)$/;
+/** "it's (just) the four of us", "there are two of us" (optionally "at home"): read only when the text has no amount (readKnowledge). */
+const HOUSEHOLD_OF_US = /^(?:(?:it's|its|it is) (?:just )?the (two|three|four|five|six|2|3|4|5|6) of us|there(?:'s| is| are|'re) (two|three|four|five|six|2|3|4|5|6) of us)( at home)?$/;
+/** "we're a family of four", "household of 3", "we're a two person household". */
+const HOUSEHOLD_FAMILY = /^(?:(?:we're|were|we are) a (?:family|household) of (two|three|four|five|six|2|3|4|5|6)|(?:a )?(?:family|household) of (two|three|four|five|six|2|3|4|5|6)|we're a (two|three|four|five|six|2|3|4|5|6) person household)$/;
+/**
+ * Money or another number anywhere in the text, apart from the household count itself. FAIL-SAFE (a user's sentence): "there are 4 of
+ * us. dinner was 80" is most likely about the bill, so "N of us" saves nothing then, unless it says "at home".
+ */
+function moneyInText(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/\b[2-6] of us\b/g, ' ');
+  return /\d|[£₦$€]|\b(?:quid|pounds?|naira|bucks|grand)\b/.test(t);
+}
 
 /** Filler a clause may be on its own without stopping a text from being "only knowledge". */
 const FILLER = /^(?:btw|fyi|ok|okay|also|oh|ah|and|so|yes|yeah|yep|thanks|thank you|ta|cheers|just so you know|for info)?$/;
@@ -387,7 +398,7 @@ function clausesOf(raw: string): { text: string; question: boolean; whole: boole
 }
 
 /** Every find in one clause (a shop list gives one find per shop), or [] when the clause is not exactly one statement. */
-function findAllIn(clause: string, whole: boolean): KnowledgeFind[] {
+function findAllIn(clause: string, whole: boolean, money: boolean): KnowledgeFind[] {
   let m = clause.match(HAS_RE);
   if (m) { const s = schemeFromWords(m[1]); if (s) return [{ kind: 'loyalty', scheme: s, value: 'has' }]; }
   m = clause.match(HAS_NOT_RE);
@@ -415,7 +426,13 @@ function findAllIn(clause: string, whole: boolean): KnowledgeFind[] {
   // FAIL-SAFE: who lives with them only from a sentence that says nothing else ("it's just me, my partner and the kids" is not "just me").
   if (!whole) return [];
   if (HOUSEHOLD_ALONE.test(clause)) return [{ kind: 'household', value: 'just_me' }];
-  m = clause.match(HOUSEHOLD_COUNT);
+  m = clause.match(HOUSEHOLD_OF_US);
+  if (m && (m[3] || !money)) {
+    const n = m[1] ?? m[2];
+    const v = n ? NUMBER_WORD[n] : undefined;
+    if (v) return [{ kind: 'household', value: v }];
+  }
+  m = clause.match(HOUSEHOLD_FAMILY);
   if (m) {
     const n = m.slice(1).find(Boolean);
     const v = n ? NUMBER_WORD[n] : undefined;
@@ -438,9 +455,10 @@ export function readKnowledge(raw: string): KnowledgeRead {
   const finds: KnowledgeFind[] = [];
   let only = true;
   let any = false;
+  const money = moneyInText(raw);
   for (const c of clausesOf(raw)) {
     any = true;
-    const got = c.question ? [] : findAllIn(c.text, c.whole);
+    const got = c.question ? [] : findAllIn(c.text, c.whole, money);
     if (got.length === 0) { only = false; continue; }
     finds.push(...got);
   }
@@ -469,22 +487,30 @@ export function captureKnowledge(state: UserState, raw: string, now: Date, o: { 
 // Forget
 // ---------------------------------------------------------------------------
 
-const BANK_DETAILS_RE = /\b(?:bank details|bank account(?: details)?|account details|sort code|account number|pay(?:ment)? link|payment details|bank info|nuban)\b/;
+/** The bank details, named as the WHOLE target of a forget ("forget my bank details"), after FORGET_FILLER is taken out. */
+const BANK_DETAILS_RE = /^(?:bank details|bank account(?: details)?|account details|sort code(?: and account number)?|account number|pay(?:ment)? link|payment details|bank info|nuban|payee details)$/;
+/** "forget everything", "forget it all", "forget all of it" (optionally "about me" / "you know"), as the WHOLE target. */
+const EVERYTHING_RE = /^(?:everything|it all|all of it)(?: (?:about me|you know(?: about me)?))?$/;
+/** Words taken out of a forget target before it is compared whole ("forget that I usually shop at Tesco" -> "tesco"). */
+const FORGET_FILLER = /\b(?:about|the|my|our|that|this|please|pls|plz|thanks|thank you|now|i|i'm|im|i've|ive|it's|its|have|has|had|a|an|usually|normally|usual|shop|shops|shopping|at|go|to|got|use|stuff|details? about)\b/g;
 
-/** The words a person may use to name an item in "forget …". */
+/**
+ * The words a person may use to name an item in "forget …", as regex sources compared against the WHOLE target (FORGET_FILLER out).
+ * "family" is not one of them: "forget the family dinner" is a plan, not who lives at home.
+ */
 function termsFor(k: KnowledgeItem): string[] {
   if (k.kind === 'loyalty') {
     const s = k.key as LoyaltyScheme;
     return ({
-      clubcard: ['clubcard', 'club card', 'tesco clubcard'], nectar: ['nectar', 'nectar card'], more: ['more card', 'morrisons more'],
-      lidl_plus: ['lidl plus'], asda_rewards: ['asda rewards', 'asda reward'],
+      clubcard: ["(?:tesco(?:'?s)? )?club ?card"], nectar: ["(?:sainsbury(?:'?s)? )?nectar(?: card| points| app)?"],
+      more: ['(?:morrisons? )?more card', 'morrisons more(?: card)?'], lidl_plus: ['lidl plus(?: app)?'], asda_rewards: ['asda rewards?(?: card| app)?'],
     } as Record<LoyaltyScheme, string[]>)[s] ?? [];
   }
   if (k.kind === 'usual_shop' || k.kind === 'usual_basket') {
-    const entry = SHOP_WORDS.find((s) => shopKeyOf(s.name) === k.key);
-    return entry ? [entry.re] : [k.key.toLowerCase()];
+    const entry = SHOP_WORDS.find((x) => shopKeyOf(x.name) === k.key);
+    return entry ? [entry.re] : [k.key.toLowerCase().replace(/[^a-z0-9 ]/g, '')];
   }
-  if (k.kind === 'household') return ['household', 'just me', 'who lives with me', 'who i live with', 'how many of us', 'family'];
+  if (k.kind === 'household') return ['household', 'just me', 'who lives with me', 'who live with', 'how many of us'];
   if (k.kind === 'contact') return [k.key];
   return []; // no_ask: an instruction to ask less is never taken away by "forget" (only a later "you can ask about … again" would)
 }
@@ -499,21 +525,27 @@ export interface KnowledgeForget {
 }
 
 /**
- * "forget my Clubcard", "forget Tesco", "forget my bank details", "forget everything". `what` is the text after the forget word,
- * with the, my, about and the like already taken out (memoryTurn reads it the same way as memory.ts forgetRequest).
- * "forget everything" removes every item but no_ask, and the payee details. Returns null when the text names nothing Stash keeps.
+ * "forget my Clubcard", "forget Tesco", "forget my bank details", "forget everything / it all / all of it".
+ * FAIL-SAFE (a user's sentence): the forget target must be the WHOLE rest of the text, read exactly: one kept item's name, the bank
+ * details, or "everything" as a whole phrase. Anything more ("forget all that, I spent £10 on lunch", "forget tesco, spent £20 at
+ * aldi", "forget all my plans") removes nothing here and returns null, so the turn carries on exactly as with the flags off (memory.ts
+ * forgetRequest still does what it always did with it). Also null when the text named something but nothing was removed, except
+ * the bank details (then the reply says none are saved). "Everything" removes every item but no_ask, and the payee details.
  */
 export function forgetKnowledgeRequest(state: UserState, raw: string, now: Date): KnowledgeForget | null {
   const t = normaliseText(raw);
   const m = t.match(/^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering|remove)\s+(.*)$/);
   if (!m) return null;
-  const everything = /\b(?:everything|all|all of it)\b/.test(m[1]);
-  const what = ` ${m[1].replace(/\b(?:about|the|my|that|it|this|please|pls|i|have|a|an|usually|shop|at|go|to)\b/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const namedPayee = BANK_DETAILS_RE.test(m[1]);
+  const target = m[1].replace(/(?:\s+(?:please|pls|plz|thanks|thank you|now|ta|mate))+$/, '').trim();
+  const everything = EVERYTHING_RE.test(target);
+  const what = target.replace(FORGET_FILLER, ' ').replace(/\s+/g, ' ').trim();
+  const namedPayee = !everything && BANK_DETAILS_RE.test(what);
   const items: KnowledgeItem[] = [];
-  for (const k of activeKnowledge(state)) {
-    if (k.kind === 'no_ask') continue;
-    if (everything || termsFor(k).some((term) => new RegExp(`\\s(?:${term})\\s`).test(what))) items.push(k);
+  if (!namedPayee && what) {
+    for (const k of activeKnowledge(state)) {
+      if (k.kind === 'no_ask') continue;
+      if (everything || termsFor(k).some((term) => new RegExp(`^(?:${term})$`).test(what))) items.push(k);
+    }
   }
   const at = now.toISOString();
   for (const k of items) { k.status = 'forgotten'; k.at = at; }
@@ -522,7 +554,7 @@ export function forgetKnowledgeRequest(state: UserState, raw: string, now: Date)
     delete state.payee;
     payee = true;
   }
-  if (!everything && !namedPayee && items.length === 0) return null;
+  if (items.length === 0 && !payee && !namedPayee) return null;
   return { items, payee, namedPayee };
 }
 

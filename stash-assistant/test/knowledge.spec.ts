@@ -22,16 +22,23 @@ import type { Deps, LlmClient, PayeeDetails, UserState } from '../src/types';
 const NOW = '2026-11-09T10:00:00Z';
 
 async function setup(o: { flags?: Record<string, string>; llm?: LlmClient | null } = {}) {
-  vi.unstubAllEnvs();
-  for (const [k, v] of Object.entries(o.flags ?? { BASKETS_ENABLED: '1' })) vi.stubEnv(k, v);
+  // The flags are process-wide: each world puts its own back before every text, so two worlds in one test never share them.
+  const useFlags = () => {
+    vi.unstubAllEnvs();
+    for (const [k, v] of Object.entries(o.flags ?? { BASKETS_ENABLED: '1' })) vi.stubEnv(k, v);
+  };
+  useFlags();
   const store = createStore();
   const clock = createClock(NOW);
   const deps: Deps = { store, clock, llm: o.llm ?? null, send: createRecordingSender(store, clock) };
   const { userId } = await signUp(deps, { name: 'Sam Smith', phone: '+447700900123', personaId: 'sam', consent: true });
   const state = store.require(userId);
   for (const q of state.questions) q.status = 'skipped';
-  const say = async (text: string) => (await handleInbound(deps, { userId, text, channel: 'simulator' })).map((m) => m.text).join('\n');
-  return { deps, store, clock, userId, state: () => store.require(userId), say };
+  const say = async (text: string) => {
+    useFlags();
+    return (await handleInbound(deps, { userId, text, channel: 'simulator' })).map((m) => m.text).join('\n');
+  };
+  return { deps, store, clock, userId, state: () => store.require(userId), say, useFlags };
 }
 
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -395,6 +402,92 @@ describe('"what do you remember" and "forget", with BASKETS_ENABLED=1', () => {
     await w.say("I've got a Clubcard");
     expect(await w.say('forget it')).toBe("No problem, I've left everything as it is.");
     expect(loyaltyOf(w.state(), 'clubcard')).toBe('has');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Rework round 1: a forget never swallows a spend or a question
+// ---------------------------------------------------------------------------
+
+describe('a forget with anything else in it carries on exactly as with the flags off', () => {
+  const MIXED = ['forget all that, I spent £10 on lunch', 'forget all that. spent £10 on lunch', 'forget all that, what can I spend today'];
+
+  it.each(MIXED.map((t) => [t]))('fresh person, nothing saved: %s', async (text) => {
+    const off = await setup({ flags: {} });
+    const offBefore = off.state().txns.length;
+    const offReply = await off.say(text);
+    const offAdded = off.state().txns.slice(offBefore).map((t) => t.amount);
+    const on = await setup();
+    const before = on.state().txns.length;
+    const reply = await on.say(text);
+    expect(reply).toBe(offReply);
+    expect(reply).not.toBe("I don't have that saved.");
+    expect(on.state().txns.slice(before).map((t) => t.amount)).toEqual(offAdded);
+  });
+
+  it('"forget all that, I spent £10 on lunch" logs -1000 with the flag on', async () => {
+    const w = await setup();
+    const before = w.state().txns.length;
+    await w.say('forget all that, I spent £10 on lunch');
+    expect(w.state().txns.slice(before).map((t) => t.amount)).toEqual([-1000]);
+  });
+
+  it('"forget tesco, spent £20 at aldi" with Tesco saved logs -2000 and keeps Tesco', async () => {
+    const w = await setup();
+    await w.say('I usually shop at Tesco');
+    const before = w.state().txns.length;
+    const reply = await w.say('forget tesco, spent £20 at aldi');
+    expect(reply).toMatch(/£20/);
+    expect(w.state().txns.slice(before).map((t) => t.amount)).toEqual([-2000]);
+    expect(usualShops(w.state())).toEqual(['TESCO']);
+  });
+
+  it('"forget all my plans" leaves the loyalty card and the bank details (memory forgets its plans as before)', async () => {
+    const w = await setup();
+    await w.say('going out for drinks on Friday');
+    await w.say("I've got a Clubcard");
+    w.state().payee = confirmedPayee;
+    const off = await setup({ flags: {} });
+    await off.say('going out for drinks on Friday');
+    const offReply = await off.say('forget all my plans');
+    expect(await w.say('forget all my plans')).toBe(offReply);
+    expect(loyaltyOf(w.state(), 'clubcard')).toBe('has');
+    expect(w.state().payee).toEqual(confirmedPayee);
+    expect((w.state().memories ?? []).filter((m) => m.status === 'active')).toEqual([]);
+  });
+
+  it('only the whole phrases "forget everything", "forget it all", "forget all of it" mean everything', async () => {
+    for (const text of ['forget everything', 'forget it all', 'forget all of it']) {
+      const w = await setup();
+      await w.say("I've got a Clubcard");
+      w.state().payee = confirmedPayee;
+      expect(await w.say(text)).toBe('Done, forgotten.');
+      expect(loyaltyOf(w.state(), 'clubcard')).toBeUndefined();
+      expect(w.state().payee).toBeUndefined();
+    }
+  });
+
+  it('a forget that removes nothing is not answered by knowledge (routing carries on)', async () => {
+    const w = await setup();
+    const off = await setup({ flags: {} });
+    for (const text of ['forget everything', 'forget my clubcard', 'forget tesco']) expect(await w.say(text)).toBe(await off.say(text));
+  });
+
+  it('"forget the family dinner" does not delete who lives at home', async () => {
+    const w = await setup();
+    await w.say("we're a family of four");
+    await w.say('forget the family dinner');
+    expect(householdOf(w.state())).toBe('four');
+    expect(await w.say('forget the household')).toBe('Done, forgotten.');
+    expect(householdOf(w.state())).toBeUndefined();
+  });
+
+  it('"there are N of us" is who lives at home only when the text has no amount, or says "at home"', () => {
+    expect(readKnowledge('there are 4 of us. dinner was 80').finds).toEqual([]);
+    expect(readKnowledge("there's two of us. spent £30 on dinner").finds).toEqual([]);
+    expect(readKnowledge("it's the three of us. the bill was 45 quid").finds).toEqual([]);
+    expect(readKnowledge('there are 4 of us at home. spent £30 on dinner').finds).toEqual([{ kind: 'household', value: 'four' }]);
+    expect(readKnowledge('there are 4 of us').finds).toEqual([{ kind: 'household', value: 'four' }]);
   });
 });
 
