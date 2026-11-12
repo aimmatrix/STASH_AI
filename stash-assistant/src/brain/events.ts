@@ -136,9 +136,10 @@ export async function afterNewTxns(
     }
   }
 
-  // 3. Something new worth asking about: one question, one message. (A basket question, task 10.2, is never sent on its own: it only
-  // rides a message going out anyway, so it is not one of these.)
-  const fresh = state.questions.filter((q) => q.status === 'queued' && !priorQuestionIds.has(q.id) && q.kind !== 'basket');
+  // 3. Something new worth asking about: one question, one message. (A basket question, task 10.2, and a split_paid question, task 11.4,
+  // are never sent on their own: they only ride a message going out anyway, so they are not one of these. A credit that may be a share
+  // was already held and queued as its one question by brain/splitPaid.ts when the figures were worked out above.)
+  const fresh = state.questions.filter((q) => q.status === 'queued' && !priorQuestionIds.has(q.id) && q.kind !== 'basket' && q.kind !== 'split_paid');
   if (fresh.length > 0) releaseStaleQuestion(state, now);
   if (!silent && !quiet && !overSent && !incomeSent && fresh.length > 0
     && flags.lastQueuedQuestionDay !== today && !state.questions.some((q) => q.status === 'asked')

@@ -9,6 +9,8 @@ import { normaliseKey, slugKey } from './normalise';
 import { transferKey } from './moves';
 import { bankName, joinList } from './questions';
 import { basketNoted } from '../copy/basket';
+import { answerNote as splitAnswerNote } from '../copy/splitPaid';
+import { decodeSplitAsk } from './splitMatch';
 
 export type AnswerResult =
   | { ok: true; question: Question; rules: AnswerRule[]; note: string }   // rules = FULL new rule list (old + new)
@@ -23,6 +25,8 @@ const GENERIC_NO = /^(?:no|nope|nah|n|not really|not quite|negative)\b/;
 /** Kinds whose prompt is a yes/no question (the open "what is it?" ones are not). */
 export const YES_NO_KINDS = new Set<QuestionKind>([
   'amount_changed', 'maybe_refund', 'variable_income', 'few_sightings', 'missing_payment', 'duplicate_sub', 'large_one_off',
+  // Task 11.4 ("Is that Jay's £20 for dinner?", "Has Jay paid the £20?"): none exists with SPLIT_ENABLED unset.
+  'split_paid',
 ]);
 
 function keyFor(kind: QuestionKind, meaning: string): string | undefined {
@@ -156,6 +160,13 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
         if (no || has(/\b(?:different|something else|not (?:the )?same|not (?:the )?usual|other stuff)\b/)) return pick('something_else');
         if (yes || has(/\b(?:same|usual|as always|the lot|everything)\b/)) return { optionKey: usualKey };
       }
+      return null;
+    }
+    case 'split_paid': {
+      // FAIL-SAFE (a user's sentence, and money in): only a plain yes marks a share paid. A no, "not yet", "hasn't", "something else"
+      // leaves it open; anything else is not understood (asked once more, then let go), so it never marks anything paid.
+      if (no || has(/\b(?:not yet|not (?:that|them|him|her|it|paid|arrived|in)|hasn'?t|haven'?t|didn'?t|isn'?t|wasn'?t|nothing|someone else|something else|no sign|still waiting)\b/)) return pick('not_repayment');
+      if (yes || has(/^(?:it has|they have|(?:he|she|they)(?:'s|'ve| has| have) paid|paid|it'?s (?:arrived|in|there)|arrived|came in|yes it is|that'?s (?:them|him|her|it))\b/)) return pick('repayment');
       return null;
     }
     case 'large_one_off': {
@@ -386,10 +397,13 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       return { rules: [], note: basketNoted({ shop, how }) };
     }
 
-    // Run 7 (task 9.1): declared, nothing raises it yet. FAIL-SAFE: an answer adds no rule (no share marked paid); task 11.4 gives it
-    // its own handling.
-    case 'split_paid':
-      return { rules: [], note: '' };
+    // Task 11.4: the answer is kept on the question itself, for that one credit (or claim, or nudge): it adds NO rule, so it never
+    // applies to another credit from the same payer. brain/splitPaid.ts settleSplits applies it to the share (and the figures) when the
+    // plan is worked out again straight after this answer. A question whose record cannot be read marks nothing.
+    case 'split_paid': {
+      const ask = decodeSplitAsk(q.subjectId);
+      return { rules: [], note: ask ? splitAnswerNote(ask, meaning === 'repayment') : '' };
+    }
   }
 }
 

@@ -18,6 +18,7 @@ import { categorise } from './categorise';
 import { isDiscretionarySpend } from './filters';
 import { isCardCompanyPayment, transferKey } from './moves';
 import { isPersonToPerson, normaliseKey, slugKey, titleCaseKey } from './normalise';
+import { decodeSplitAsk } from './splitMatch';
 
 export interface BuildQuestionsInput {
   txns: Txn[];
@@ -55,7 +56,15 @@ const STATUS_ORDER: Record<Question['status'], number> = { queued: 0, asked: 0, 
  * every money question, whatever their impact (money questions rank first). With BASKETS_ENABLED unset none exists, so the order
  * of every other question is exactly as before.
  */
-const rankOf = (q: Question): number => (q.kind === 'basket' ? 1 : 0);
+const rankOf = (q: Question): number => (q.kind === 'basket' ? 1 : q.kind === 'split_paid' ? splitRank(q) : 0);
+
+/**
+ * Task 11.4: a split_paid question about a credit (money held until it is answered) ranks with the money questions; a nudge or a
+ * "Jay says they've paid" question moves no figure, so it ranks after them (and before a basket question).
+ */
+function splitRank(q: Question): number {
+  return decodeSplitAsk(q.subjectId)?.t === 'match' ? 0 : 0.5;
+}
 
 function byImpact(a: Question, b: Question): number {
   return rankOf(a) - rankOf(b) || b.impactWeekly - a.impactWeekly || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
@@ -67,11 +76,17 @@ function byImpact(a: Question, b: Question): number {
  */
 export const BASKET_QUEUE_DAYS = 2;
 
-/** The highest-impact question still waiting to be asked. */
-export function nextQuestion(questions: Question[]): Question | undefined {
+/**
+ * The highest-impact question still waiting to be asked. Task 11.4: a split_paid question ("Has Jay paid the £20 for dinner?") only
+ * ever rides a message going out anyway, so it is returned only to the one caller that adds a question to such a message
+ * (scheduler.ts withQuestion, `carry: true`); every other caller (a question as its own message, the first chat) never sees one.
+ * With SPLIT_ENABLED unset none exists, so every caller gets exactly what it got before.
+ */
+export function nextQuestion(questions: Question[], o: { carry?: boolean } = {}): Question | undefined {
   let best: Question | undefined;
   for (const q of questions) {
     if (q.status !== 'queued') continue;
+    if (q.kind === 'split_paid' && !o.carry) continue;
     if (!best || byImpact(q, best) < 0) best = q;
   }
   return best;
@@ -472,6 +487,9 @@ function merge(generated: Question[], prior: Question[], asOf: IsoDay): Question
   // (none exists with BASKETS_ENABLED unset). A queued one older than BASKET_QUEUE_DAYS is dropped unasked.
   const stale: Question[] = [];
   for (const p of prior) {
+    // Task 11.4: a split_paid question is raised by brain/splitPaid.ts, not from the history, so a waiting one is carried over as it is
+    // (none exists with SPLIT_ENABLED unset); splitPaid.ts closes it when its share is settled another way.
+    if (p.kind === 'split_paid' && (p.status === 'queued' || p.status === 'asked') && !live.has(p.id)) { live.set(p.id, p); continue; }
     if (p.kind !== 'basket' || (p.status !== 'queued' && p.status !== 'asked') || live.has(p.id)) continue;
     const day = p.basket?.day;
     if (p.status === 'queued' && (!day || diffDays(day, asOf) >= BASKET_QUEUE_DAYS)) stale.push({ ...p, status: 'skipped' });

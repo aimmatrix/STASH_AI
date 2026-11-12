@@ -27,6 +27,7 @@ import { handleStripeEvent } from '../billing/stripeEvents';
 import { createBilling } from '../billing/portal';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
 import { registerLinkRoutes } from './linkRoutes';
+import { splitClaimedHook } from '../brain/splitPaid';
 import { FOUNDERS_REFRESH_MS, startFoundersRefresh } from './foundersRefresh';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
@@ -150,7 +151,8 @@ const packageVersion = (() => { try { return String((JSON.parse(readFileSync(joi
 const app = await buildServer({
   store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
   health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured } },
-  register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log }),
+  // Task 11.4: the request page's first "I've paid" queues "Jay says they've paid the £20. Has it arrived?" (SPLIT_ENABLED=1 only).
+  register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log, onSplitClaimed: splitClaimedHook(deps) }),
   // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).
   onStripeEvent: (event) => handleStripeEvent(deps, env, event),
 });

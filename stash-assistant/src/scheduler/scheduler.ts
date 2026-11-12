@@ -29,6 +29,8 @@ import { addToGoal } from '../engine/goals';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
 import { noAskCoversQuestion } from '../brain/knowledge';
+import { settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked } from '../brain/splitPaid';
+import { splitOn } from '../brain/splitTurn';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
 import { getPersona } from '../fixtures/personas';
@@ -356,7 +358,7 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
     for (const p of parts) p.unsent?.();
     return false;
   }
-  let text = composed.text;
+  let text = withSplitNotes(c, composed.kind, composed.text);
   if (MAY_CARRY_QUESTION.has(composed.lead.kind) && !composed.lead.noQueuedQuestion) text = withQuestion(c, composed.kind, text);
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
@@ -746,15 +748,36 @@ function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
   releaseStaleQuestion(state, c.at);
   if (state.questions.some((q) => q.status === 'asked')) return text;
   if (text.includes('?')) return text;
+  // Task 11.4: what a split is waiting on is brought up to date first (a nudge that has come due is queued, one settled is closed).
+  if (splitOn()) settleSplits(state, c.at);
   // Task 10.2: a basket question "stop asking about …" covers is never carried (knowledge.ts also closes it when the stop is saved).
-  const q = nextQuestion(state.questions.filter((x) => !noAskCoversQuestion(state, x)));
+  // Task 11.4: this is the one place a split_paid question may be picked (`carry`): it only ever rides a message going out anyway.
+  const q = nextQuestion(state.questions.filter((x) => !noAskCoversQuestion(state, x)), { carry: true });
   if (!q) return text;
   const withIt = copy.appendQuestion(text, q);
   if (checkMessage(withIt, kind).length > 0) return text;
   q.status = 'asked';
   q.askedAt = c.at.toISOString();
   state.flags.lastQueuedQuestionDay = c.day;
+  if (q.kind === 'split_paid') splitQuestionAsked(state, q, c.at, c.deps);
   return withIt;
+}
+
+/**
+ * Task 11.4 (SPLIT_ENABLED=1): "Jay's £20 for dinner came in." for each share a credit was sure to pay, riding the day's message (at most
+ * two, and only while the message stays within its limits). Each note is marked told before the send, so it never goes twice (as a
+ * part's `done`). With the flag unset, or nothing owed, the text is returned as it is.
+ */
+function withSplitNotes(c: Ctx, kind: OutboundKind, text: string): string {
+  if (!splitOn()) return text;
+  let out = text;
+  for (const n of splitNotesDue(c.state, c.at).slice(0, 2)) {
+    const next = `${out}\n\n${n.text}`;
+    if (checkMessage(next, kind).length > 0) break;
+    out = next;
+    splitNoteTold(c.state, n.key, c.at);
+  }
+  return out;
 }
 
 interface HeadsUp { key: string; label: string; amount: Pence; due: IsoDay }

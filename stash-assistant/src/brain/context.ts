@@ -12,6 +12,7 @@ import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency }
 import { activeMemories, type MemoryItem } from './memory';
 import { knowledgeLinesForPrompt, knowledgeOn } from './knowledge';
 import { splitMeaning } from './guard';
+import { settleSplits, splitAnalysisTxns } from './splitPaid';
 import { firstNameOf, PERSON_STAND_IN, type AiChatContext, type PromptTopic } from './prompt';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
 
@@ -21,7 +22,11 @@ function build(state: UserState, now: Date, replan: boolean): Snapshot {
   // The questions' wording (the own-account question's amount, the price-rise line) is written here, so it is written in THIS user's
   // currency whoever is calling (a panel view, a re-link and a sync run outside any withCurrency): a naira user's question says
   // ₦150,000, never £150,000 (task 2.4).
-  const analysis = withCurrency(state.profile.currency ?? currentCurrency(), () => analyse({ txns: state.txns, asOf: today, rules: state.rules, prior: state.questions, mergeVariableIncome: true }));
+  // Task 11.4 (SPLIT_ENABLED=1 with a split saved; otherwise both lines leave everything exactly as before): splits brought up to date
+  // first (an answer, an undo, a credit that pays a share), then the figures are made from the payments with a repaid share netted
+  // against its spend and a credit still being asked about held (brain/splitPaid.ts). The stored payments are never changed.
+  settleSplits(state, now);
+  const analysis = withCurrency(state.profile.currency ?? currentCurrency(), () => analyse({ txns: splitAnalysisTxns(state), asOf: today, rules: state.rules, prior: state.questions, mergeVariableIncome: true }));
   state.analysis = analysis;
   state.questions = analysis.questions;
   const usualWeek = usualWeekOf(analysis);

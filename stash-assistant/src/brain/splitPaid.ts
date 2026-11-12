@@ -1,0 +1,381 @@
+// Did they pay? (task 11.4), the person's side: SPLIT_ENABLED=1 only. With the flag unset, or with no split saved, every function
+// here returns at once and changes nothing, so the service is exactly as before.
+//
+// What it does, each time the person's figures are worked out (brain/context.ts build calls settleSplits, then reads
+// splitAnalysisTxns):
+//   - a credit SURE to be a share (engine/splitMatch.ts matchCredit) marks the share paid, and "Jay's £20 for dinner came in." rides the
+//     next message going out anyway (scheduler.ts withSplitNotes);
+//   - a credit that MAY be a share queues ONE split_paid question ("£20 came in from J OKAFOR. Is that Jay's £20 for dinner?");
+//   - "I've paid" on the request page queues "Jay says they've paid the £20. Has it arrived?" (at once with no linked bank, after
+//     SPLIT_CLAIM_WAIT_HOURS with one and no matching credit);
+//   - an open share gets "Has Jay paid the £20 for dinner?" after 3 days, then every 7, at most 3 times (ported from
+//     _shared/splitReminderLogic.ts at 1b789c56, see splitMatch.ts);
+//   - an answer is applied to that one share (and undone exactly when "undo my answer" opens the question again).
+// None of these questions is ever its own message: they wait in the queue and ride a message going out anyway, one a day, never in
+// quiet hours (scheduler.ts withQuestion; engine/questions.ts nextQuestion leaves them out everywhere else). Every one goes through
+// the ask-once ledger (knowledge.ts shouldAsk / recordAsk / settleAsk).
+//
+// Money (PLAN.md rule 1). FAIL-SAFE (money in): while a question about a credit waits, the credit is HELD: it is left out of the
+// figures altogether (not income, not spending) and is not also asked about as money in from a person (p2p_in): one question about one
+// credit. A credit marked as a share is never income: it comes off the spend the split belongs to, the way a refund does
+// (engine/filters.ts REFUND_RULE: in the week it lands, never below £0), and only once. With no spend to take it off (a split with no
+// spend, or a spend Stash can no longer find) it is simply not counted. A "no" leaves the share open and the credit to the normal
+// money-in rules. An answer is kept on its question, for that one credit: never a rule about the payer ("credits from J OKAFOR are
+// repayments" would be too broad: the unsafe direction).
+import type { CurrencyCode, Deps, Question, SplitBill, SplitPerson, Txn, TxnType, UserState } from '../types';
+import { QUESTION_OPTION_KEYS } from '../types';
+import { addDays, toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
+import { currentCurrency } from '../money';
+import { bankName } from '../engine/questions';
+import { categorise } from '../engine/categorise';
+import { slugKey } from '../engine/normalise';
+import {
+  decodeSplitAsk, encodeSplitAsk, matchCredit, MAX_NUDGES, nudgeDue, SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS,
+  type NudgeShare, type OpenShare, type SplitAsk,
+} from '../engine/splitMatch';
+import { leftToPay, personByRef, splitLinkLive, splitPersonLinkFor } from '../split/token';
+import * as copy from '../copy/splitPaid';
+import { recordAsk, settleAsk, shouldAsk } from './knowledge';
+import { splitOn, splitTxn } from './splitTurn';
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** Money in a person sends from their bank. Card credits are shop refunds, own moves are not money from someone else. */
+const CREDIT_TYPES = new Set<TxnType>(['faster_payment', 'bacs', 'standing_order']);
+
+const currencyOf = (state: UserState): CurrencyCode => state.profile.currency ?? currentCurrency();
+const live = (state: UserState): boolean => splitOn() && (state.splits?.length ?? 0) > 0;
+const isOpen = (q: Question): boolean => q.status === 'queued' || q.status === 'asked';
+const owing = (split: SplitBill, p: SplitPerson): boolean => !split.cancelledAt && (p.status === 'open' || p.status === 'claimed') && leftToPay(p) > 0;
+
+/** The ledger keys (lower case, ':'-separated, as knowledge.ts wants them). */
+const matchKey = (creditId: string): string => `split_paid:match:${creditId}`.toLowerCase();
+const claimKey = (split: SplitBill, p: SplitPerson, claimedMs: number): string => `split_paid:claim:${split.id}:${p.ref}:${claimedMs}`.toLowerCase();
+const nudgeFamily = (split: SplitBill, p: SplitPerson): string => `split_paid:nudge:${split.id}:${p.ref}`.toLowerCase();
+const toldKey = (split: SplitBill, p: SplitPerson): string => `split_told:${split.id}:${p.ref}`.toLowerCase();
+
+interface Asked { q: Question; a: SplitAsk }
+
+/** Every split_paid question with its record (one whose record cannot be read is left alone: it marks nothing). */
+function splitQuestions(state: UserState): Asked[] {
+  const out: Asked[] = [];
+  for (const q of state.questions ?? []) {
+    if (q.kind !== 'split_paid') continue;
+    const a = decodeSplitAsk(q.subjectId);
+    if (a) out.push({ q, a });
+  }
+  return out;
+}
+
+/** The ledger's newest entry for a key closed as answered: the question's answer has been applied to the share. */
+function applied(state: UserState, key: string): boolean {
+  const list = state.asked ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) if (list[i].key.toLowerCase() === key) return list[i].outcome === 'answered';
+  return false;
+}
+
+function shareOf(state: UserState, a: Pick<SplitAsk, 's' | 'r'>): { split: SplitBill; person: SplitPerson } | undefined {
+  const split = (state.splits ?? []).find((s) => s.id === a.s);
+  const person = split ? personByRef(split, a.r) : undefined;
+  return split && person ? { split, person } : undefined;
+}
+
+/**
+ * The payment a split belongs to: 'none' when it never had one ("Jay owes me 25"); the payment (brain/splitTurn.ts splitTxn, which
+ * follows a text log merged into its bank payment, and here also a pending payment booked under a new id); undefined when it had one
+ * that can no longer be found (FAIL-SAFE: then nothing is netted and no credit is ever SURE for it).
+ */
+function spendOf(state: UserState, split: SplitBill): Txn | 'none' | undefined {
+  if (!split.spendTxnId) return 'none';
+  const id = split.spendTxnId;
+  const t = splitTxn(state, split) ?? state.txns.find((x) => x.supersedes?.includes(id));
+  return t && t.amount < 0 ? t : undefined;
+}
+
+function question(a: SplitAsk, prompt: string, impact: number): Question {
+  const labels = copy.optionLabels(a);
+  return {
+    id: `q_split_paid_${slugKey(a.key)}`,
+    kind: 'split_paid',
+    subjectId: encodeSplitAsk(a),
+    prompt,
+    options: QUESTION_OPTION_KEYS.split_paid.map((k, i) => ({ key: k.key, label: labels[i], effect: { type: 'none' } })),
+    allowFreeText: true,
+    impactWeekly: Math.max(0, Math.round(impact)),
+    status: 'queued',
+  };
+}
+
+function base(split: SplitBill, p: SplitPerson): Omit<SplitAsk, 't' | 'key'> {
+  return { s: split.id, r: p.ref, name: p.name, ...(split.label ? { label: split.label } : {}), cur: split.currency, owed: p.owedMinor, left: leftToPay(p) };
+}
+
+/** Is a question still about something that can be answered (the share still owed, the credit still there)? */
+function stillAbout(state: UserState, a: SplitAsk): boolean {
+  const hit = shareOf(state, a);
+  if (!hit || !owing(hit.split, hit.person)) return false;
+  if (a.t === 'match') return state.txns.some((t) => t.id === a.c);
+  if (a.t === 'claim') return hit.person.status === 'claimed';
+  return hit.person.status === 'open';
+}
+
+/** A yes (or a claim's no) applied to the share. Everything else changes nothing on the share. */
+function apply(state: UserState, q: Question, a: SplitAsk, now: Date): void {
+  const hit = shareOf(state, a);
+  if (!hit) return;
+  const { split, person } = hit;
+  const yes = q.answer === '1';
+  if (a.t === 'claim' && !yes) {
+    // "Not yet": the claim is taken back, so the share is open again (nudges and the page's "I've paid" work again).
+    if (person.status === 'claimed') person.status = 'open';
+    return;
+  }
+  if (!yes || !owing(split, person)) return;
+  const at = q.answeredAt ?? now.toISOString();
+  if (a.t === 'match') {
+    const credit = state.txns.find((t) => t.id === a.c);
+    if (!credit) return;
+    const left = leftToPay(person);
+    person.paidMinor = Math.max(0, person.paidMinor ?? 0) + Math.min(credit.amount, left);
+    if (a.net && credit.amount <= left) person.paidTxnId = credit.id;
+  } else {
+    person.paidMinor = person.owedMinor;
+  }
+  if (leftToPay(person) === 0) { person.status = 'paid'; person.paidAt = at; }
+  // The answer itself told them: no "came in" note for it.
+  recordAsk(state, toldKey(split, person), 'answered', now);
+}
+
+/** "undo my answer" opened the question again: the share goes back to how it stood when the question was asked. */
+function revert(state: UserState, a: SplitAsk): void {
+  const hit = shareOf(state, a);
+  if (!hit) return;
+  const { split, person } = hit;
+  const was = Math.max(0, a.owed - a.left);
+  const changed = person.status === 'paid' || (a.t === 'match' && person.paidTxnId === a.c) || Math.max(0, person.paidMinor ?? 0) > was;
+  if (a.t === 'claim' && !changed) {
+    if (person.status === 'open' && person.claimedAt) person.status = 'claimed'; // a "Not yet" taken back
+    return;
+  }
+  if (!changed) return;
+  if (was > 0) person.paidMinor = was; else delete person.paidMinor;
+  if (a.t === 'match' && person.paidTxnId === a.c) delete person.paidTxnId;
+  delete person.paidAt;
+  person.status = split.cancelledAt ? 'cancelled' : person.claimedAt ? 'claimed' : 'open';
+}
+
+/** The shares a credit could pay, as the matcher sees them. */
+function openShares(state: UserState): OpenShare[] {
+  const cur = currencyOf(state);
+  const out: OpenShare[] = [];
+  for (const split of state.splits ?? []) {
+    if (split.currency !== cur) continue;
+    const spend = spendOf(state, split);
+    for (const p of split.people) {
+      if (!owing(split, p)) continue;
+      out.push({
+        splitId: split.id, ref: p.ref, name: p.name, owedMinor: p.owedMinor, leftMinor: leftToPay(p),
+        createdDay: split.createdDay, createdAt: split.createdAt, spendKnown: spend !== undefined,
+      });
+    }
+  }
+  return out;
+}
+
+function openAbout(state: UserState, splitId: string, ref: string): boolean {
+  return splitQuestions(state).some(({ q, a }) => isOpen(q) && a.s === splitId && a.r === ref);
+}
+
+/** Step 3: each new credit from the last SPLIT_MATCH_DAYS that no share or question holds yet. */
+function matchCredits(state: UserState, now: Date): void {
+  const today = toLocalIsoDay(now, timeZoneFor(state.profile));
+  const held = new Set<string>();
+  for (const s of state.splits ?? []) for (const p of s.people) if (p.paidTxnId) held.add(p.paidTxnId);
+  for (const { a } of splitQuestions(state)) if (a.c) held.add(a.c);
+  const credits = state.txns
+    .filter((t) => t.amount > 0 && !t.pending && CREDIT_TYPES.has(t.type) && t.date <= today && t.date > addDays(today, -SPLIT_MATCH_DAYS) && !held.has(t.id))
+    .sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
+  for (const t of credits) {
+    const payer = bankName(t);
+    const m = matchCredit({ amount: t.amount, date: t.date, text: `${t.description} ${t.counterparty ?? ''}`, payer }, openShares(state));
+    if (m.kind === 'none') continue;
+    const hit = shareOf(state, { s: m.share.splitId, r: m.share.ref });
+    if (!hit) continue;
+    const { split, person } = hit;
+    if (m.kind === 'sure') {
+      person.paidMinor = person.owedMinor;
+      person.status = 'paid';
+      person.paidAt = now.toISOString();
+      person.paidTxnId = t.id;
+      continue;
+    }
+    // Not sure: one question, about this one credit, and only one question about a share at a time (a second credit waits for it).
+    if (openAbout(state, split.id, person.ref)) continue;
+    const key = matchKey(t.id);
+    if (!shouldAsk(state, key, now)) continue;
+    const left = leftToPay(person);
+    const net = t.amount <= left && spendOf(state, split) !== undefined;
+    const a: SplitAsk = { t: 'match', key, ...base(split, person), c: t.id, amt: t.amount, payer, why: m.why, net };
+    state.questions.push(question(a, copy.matchPrompt(a), t.amount / 52));
+  }
+}
+
+/** Step 5: "Jay says they've paid the £20. Has it arrived?" */
+function queueClaims(state: UserState, now: Date): void {
+  const cur = currencyOf(state);
+  for (const split of state.splits ?? []) {
+    if (split.currency !== cur) continue;
+    for (const p of split.people) {
+      if (p.status !== 'claimed' || !owing(split, p) || openAbout(state, split.id, p.ref)) continue;
+      const ms = p.claimedAt ? Date.parse(p.claimedAt) : NaN;
+      if (!Number.isFinite(ms)) continue;
+      // With a linked bank the money may simply not have landed yet: it gets a day to show up first.
+      if (state.bank && now.getTime() - ms < SPLIT_CLAIM_WAIT_HOURS * HOUR_MS) continue;
+      const key = claimKey(split, p, ms);
+      if (!shouldAsk(state, key, now)) continue;
+      const a: SplitAsk = { t: 'claim', key, ...base(split, p) };
+      state.questions.push(question(a, copy.claimPrompt(a), 0));
+    }
+  }
+}
+
+/** Step 6: at most one nudge waiting at a time, the oldest bill first. */
+function queueNudge(state: UserState, now: Date): void {
+  if (splitQuestions(state).some(({ q, a }) => isOpen(q) && a.t === 'nudge')) return;
+  const cur = currencyOf(state);
+  const ready: (NudgeShare & { split: SplitBill; person: SplitPerson })[] = [];
+  for (const split of state.splits ?? []) {
+    if (split.currency !== cur || !splitLinkLive(split, now)) continue;
+    for (const p of split.people) {
+      const sent = p.nudges ?? 0;
+      if (p.status !== 'open' || !owing(split, p) || sent >= MAX_NUDGES || openAbout(state, split.id, p.ref)) continue;
+      if (!shouldAsk(state, `${nudgeFamily(split, p)}:${sent + 1}`, now, { family: nudgeFamily(split, p) })) continue;
+      ready.push({ splitId: split.id, ref: p.ref, createdAt: split.createdAt, nudges: sent, ...(p.lastNudgeAt ? { lastNudgeAt: p.lastNudgeAt } : {}), split, person: p });
+    }
+  }
+  const due = nudgeDue(ready, now.getTime());
+  if (!due) return;
+  const pick = ready.find((r) => r.splitId === due.splitId && r.ref === due.ref)!;
+  const n = pick.nudges + 1;
+  const a: SplitAsk = { t: 'nudge', key: `${nudgeFamily(pick.split, pick.person)}:${n}`, ...base(pick.split, pick.person), n };
+  state.questions.push(question(a, copy.nudgePrompt(a), 0));
+}
+
+/**
+ * Brings the splits and their questions up to date at `now` (see the top). Called by brain/context.ts before the figures are worked out,
+ * so an answer, an undo, a new credit or a page tap shows in the very same turn. Idempotent: run twice, the second run changes nothing.
+ */
+export function settleSplits(state: UserState, now: Date): void {
+  if (!live(state)) return;
+  if (!Array.isArray(state.questions)) state.questions = [];
+  // 1. Answers: applied once (the ledger entry closed as answered says so), taken back when an undo opened the question again.
+  for (const { q, a } of splitQuestions(state)) {
+    const done = applied(state, a.key);
+    if (isOpen(q) && done) { revert(state, a); recordAsk(state, a.key, 'asked', now); continue; }
+    if (q.status === 'answered' && !done) { apply(state, q, a, now); settleAsk(state, a.key, 'answered', now); }
+  }
+  // 2. New credits.
+  matchCredits(state, now);
+  // 3. A waiting question whose share was settled another way ("Jay paid me", a sure credit, a cancel) is closed, never asked.
+  for (const { q, a } of splitQuestions(state)) {
+    if (!isOpen(q) || stillAbout(state, a)) continue;
+    q.status = 'skipped';
+    q.answeredAt = now.toISOString();
+    if ((state.asked ?? []).some((e) => e.key.toLowerCase() === a.key && !e.outcome)) settleAsk(state, a.key, 'answered', now);
+    if (state.flow?.type === 'free_text_answer' && state.flow.questionId === q.id) state.flow = undefined;
+  }
+  // 4. Claims and nudges.
+  queueClaims(state, now);
+  queueNudge(state, now);
+}
+
+/**
+ * The transactions the figures are worked out from (brain/context.ts passes them to analyse). The stored payments are never changed:
+ * this is a copy, and with nothing to hold or net it is the stored list itself.
+ *  - a credit a question is waiting on: left out (held: not income, not spending);
+ *  - a credit marked as a share, whose split's spend is found: read as a refund of that spend (REFUND_RULE), in the spend's category;
+ *  - a credit marked as a share with no spend to take it off: left out (not income);
+ *  - a yes to a credit for MORE than was left: the share is paid, but the credit is not netted (part of it may be something else), so it
+ *    stays with the normal money-in rules.
+ */
+export function splitAnalysisTxns(state: UserState): Txn[] {
+  if (!live(state)) return state.txns;
+  const net = new Map<string, SplitBill>(); // credit id -> the split whose spend it comes off
+  const hold = new Set<string>();
+  for (const split of state.splits ?? []) for (const p of split.people) if (p.paidTxnId) net.set(p.paidTxnId, split);
+  for (const { q, a } of splitQuestions(state)) {
+    if (a.t !== 'match' || !a.c) continue;
+    if (isOpen(q)) { hold.add(a.c); continue; }
+    if (q.status !== 'answered' || q.answer !== '1') continue;
+    const hit = shareOf(state, a);
+    if (!hit) continue;
+    if (a.net) net.set(a.c, hit.split);
+    else if ((a.amt ?? 0) <= a.left) hold.add(a.c); // a yes with no spend to net: not income, nothing comes off
+  }
+  if (net.size === 0 && hold.size === 0) return state.txns;
+  const out: Txn[] = [];
+  for (const t of state.txns) {
+    if (t.amount <= 0) { out.push(t); continue; }
+    if (hold.has(t.id) && !net.has(t.id)) continue;
+    const split = net.get(t.id);
+    if (!split) { out.push(t); continue; }
+    const spend = spendOf(state, split);
+    if (!spend || spend === 'none') continue; // nothing to take it off: simply not counted
+    const category = spend.category ?? categorise(spend, state.rules).category;
+    out.push({ ...t, type: 'refund', refundOf: spend.id, category });
+  }
+  return out;
+}
+
+/**
+ * scheduler.ts withQuestion has just put a split_paid question on a message: the ledger records it, and a nudge is counted (never past
+ * MAX_NUDGES) and gets its ready-to-forward reminder for a "Not yet".
+ */
+export function splitQuestionAsked(state: UserState, q: Question, now: Date, deps: Pick<Deps, 'baseUrl'>): void {
+  if (q.kind !== 'split_paid') return;
+  const a = decodeSplitAsk(q.subjectId);
+  if (!a) return;
+  recordAsk(state, a.key, 'asked', now);
+  if (a.t !== 'nudge') return;
+  const hit = shareOf(state, a);
+  if (!hit) return;
+  hit.person.nudges = Math.min(MAX_NUDGES, (hit.person.nudges ?? 0) + 1);
+  hit.person.lastNudgeAt = now.toISOString();
+  const link = splitPersonLinkFor(deps.baseUrl ?? 'http://localhost:4400', hit.split.token, hit.person.ref);
+  q.subjectId = encodeSplitAsk({ ...a, fwd: copy.reminderText({ ...(hit.split.label ? { label: hit.split.label } : {}), left: a.left, currency: a.cur, link }) });
+}
+
+/** The "came in" notes still owed: a share a credit was SURE to pay, in the last SPLIT_NOTE_DAYS, not told yet. Oldest first. */
+export function splitNotesDue(state: UserState, now: Date): { key: string; text: string }[] {
+  if (!live(state)) return [];
+  const out: { key: string; text: string; at: string }[] = [];
+  for (const split of state.splits ?? []) {
+    for (const p of split.people) {
+      if (p.status !== 'paid' || !p.paidTxnId || !p.paidAt) continue;
+      const at = Date.parse(p.paidAt);
+      if (!Number.isFinite(at) || now.getTime() - at > SPLIT_NOTE_DAYS * DAY_MS) continue;
+      const key = toldKey(split, p);
+      if ((state.asked ?? []).some((e) => e.key.toLowerCase() === key)) continue;
+      const credit = state.txns.find((t) => t.id === p.paidTxnId);
+      if (!credit) continue;
+      out.push({ key, at: p.paidAt, text: copy.cameIn({ name: p.name, amount: credit.amount, ...(split.label ? { label: split.label } : {}), currency: split.currency }) });
+    }
+  }
+  return out.sort((x, y) => x.at.localeCompare(y.at)).map(({ key, text }) => ({ key, text }));
+}
+
+/** A note went out on a message: never again. */
+export function splitNoteTold(state: UserState, key: string, now: Date): void {
+  recordAsk(state, key, 'answered', now);
+}
+
+/** The request page's first "I've paid" (server/splitRoutes.ts onClaimed): the claim question is queued now when it is due. */
+export function splitClaimedHook(deps: Pick<Deps, 'store' | 'clock'>): (state: UserState, split: SplitBill, person: SplitPerson) => void {
+  return (state) => {
+    if (!live(state)) return;
+    settleSplits(state, deps.clock.now());
+    deps.store.put(state);
+  };
+}

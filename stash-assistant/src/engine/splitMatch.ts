@@ -1,0 +1,199 @@
+// Did they pay? (task 11.4). Pure: no I/O, no clock reads (every time is passed in).
+//
+// The nudge timing is ported from supabase/functions/_shared/splitReminderLogic.ts at 1b789c56 (isNudgeDue: first nudge 3 days after
+// the bill was made, then every 7 days, at most 3; one share at a time, the oldest bill first, as planSends sends one per person).
+//
+// Which share a credit pays, as rules only. FAIL-SAFE (money in, PLAN.md rule 1): a credit is SURE to be a share only when
+//   - its bank text carries that share's own reference ('STASH-AB12') AND the amount is exactly what is left to pay, or
+//   - exactly one open share has that exact amount left AND the payer's bank name has the share's first name in it ('JAY OKAFOR' for Jay);
+// and in both cases only when the spend the share belongs to can still be found (or the split never had one). Everything else that
+// could be a share (two shares of that amount, a name that does not agree, only an initial, a part amount, a reference with another
+// amount, a spend that cannot be found) is NOT SURE and asks one question. Anything further off is not a share at all, and the credit
+// goes to the normal money-in rules. An amount alone never marks anything paid: telling someone they were paid when they were not is the
+// unsafe direction.
+import type { IsoDay, Pence } from '../types';
+import { addDays } from '../clock';
+
+/** A credit is only matched to shares made in the last this many days. */
+export const SPLIT_MATCH_DAYS = 30;
+/** Ported from splitReminderLogic.ts FIRST_REMINDER_AFTER_DAYS / REPEAT_REMINDER_AFTER_DAYS / MAX_REMINDERS. */
+export const FIRST_NUDGE_AFTER_DAYS = 3;
+export const REPEAT_NUDGE_AFTER_DAYS = 7;
+export const MAX_NUDGES = 3;
+/**
+ * OWNER QUESTION: after "I've paid" on the page, a person WITH a linked bank is asked "Has it arrived?" only once this long has passed
+ * with no matching credit (the money may simply not have landed yet). With no linked bank it is asked at once.
+ */
+export const SPLIT_CLAIM_WAIT_HOURS = 24;
+/** A "Jay's £20 for dinner came in." note waits for a message going out anyway for at most this long, then is dropped. */
+export const SPLIT_NOTE_DAYS = 7;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Ported from splitReminderLogic.ts isNudgeDue (times as ISO strings, now as ms). */
+export function isNudgeDue(i: { now: number; createdAt: string; lastSentAt: string | null | undefined; sentCount: number }): boolean {
+  if (i.sentCount >= MAX_NUDGES) return false;
+  const last = i.lastSentAt ? Date.parse(i.lastSentAt) : NaN;
+  if (Number.isFinite(last)) return i.now - last >= REPEAT_NUDGE_AFTER_DAYS * DAY_MS;
+  const created = Date.parse(i.createdAt);
+  if (!Number.isFinite(created)) return false;
+  return i.now - created >= FIRST_NUDGE_AFTER_DAYS * DAY_MS;
+}
+
+/** One share someone still owes, as the matcher sees it. */
+export interface OpenShare {
+  splitId: string;
+  ref: string;
+  /** First name as typed ('Jay'). */
+  name: string;
+  owedMinor: Pence;
+  leftMinor: Pence;
+  createdDay: IsoDay;
+  createdAt: string;
+  /** False when the split has a spend id but that payment can no longer be found (it cannot be netted, so it is never sure). */
+  spendKnown: boolean;
+}
+
+export interface CreditIn {
+  amount: Pence;
+  date: IsoDay;
+  /** The credit's bank text (description and counterparty), read for a reference. */
+  text: string;
+  /** The payer as the bank shows it ('J OKAFOR'), read for the first name. */
+  payer: string;
+}
+
+export type AskWhy = 'two' | 'name' | 'part' | 'ref_amount' | 'spend_lost';
+export type CreditMatch = { kind: 'sure'; share: OpenShare } | { kind: 'ask'; share: OpenShare; why: AskWhy } | { kind: 'none' };
+
+/** The reference's own code, with or without the dash or a space ('STASH-AB12', 'STASH AB12', 'STASHAB12'), as a whole word. */
+export function refInText(text: string, ref: string): boolean {
+  const code = /^STASH-([A-Z0-9]{4})$/i.exec(ref.trim())?.[1];
+  if (!code) return false;
+  return new RegExp(`(?<![A-Z0-9])STASH[\\s-]?${code}(?![A-Z0-9])`, 'i').test(text);
+}
+
+const tokens = (s: string): string[] => s.toUpperCase().split(/[^\p{L}]+/u).filter(Boolean);
+
+/**
+ * Does the payer's bank name agree with the share's first name? 'full': the whole first name is one of its words ('JAY OKAFOR', 'OKAFOR
+ * JAY'); 'initial': only its first letter stands alone ('J OKAFOR'), which is not enough to be sure; 'none' otherwise.
+ */
+export function nameAgreement(payer: string, firstName: string): 'full' | 'initial' | 'none' {
+  const name = tokens(firstName)[0];
+  if (!name) return 'none';
+  const words = tokens(payer);
+  if (words.includes(name)) return 'full';
+  if (words.includes(name.charAt(0))) return 'initial';
+  return 'none';
+}
+
+const RANK = { full: 0, initial: 1, none: 2 } as const;
+
+/** The share a question asks about: the name that agrees best, then the oldest split, then the reference (stable). */
+function best(credit: CreditIn, list: OpenShare[]): OpenShare {
+  return [...list].sort((a, b) => RANK[nameAgreement(credit.payer, a.name)] - RANK[nameAgreement(credit.payer, b.name)]
+    || a.createdAt.localeCompare(b.createdAt) || a.ref.localeCompare(b.ref))[0];
+}
+
+/** Shares a credit on `date` can pay: made on or before that day and at most SPLIT_MATCH_DAYS before it, with something left. */
+export function sharesFor(date: IsoDay, shares: readonly OpenShare[]): OpenShare[] {
+  const from = addDays(date, -SPLIT_MATCH_DAYS);
+  return shares.filter((s) => s.leftMinor > 0 && s.createdDay <= date && s.createdDay >= from);
+}
+
+/** Which share (if any) one credit pays. See the FAIL-SAFE note at the top. */
+export function matchCredit(credit: CreditIn, all: readonly OpenShare[]): CreditMatch {
+  if (!(credit.amount > 0)) return { kind: 'none' };
+  const shares = sharesFor(credit.date, all);
+  if (shares.length === 0) return { kind: 'none' };
+
+  // 1. Its own reference.
+  const byRef = shares.filter((s) => refInText(credit.text, s.ref));
+  if (byRef.length > 0) {
+    const share = best(credit, byRef);
+    if (byRef.length > 1 || credit.amount !== share.leftMinor) return { kind: 'ask', share, why: 'ref_amount' };
+    return share.spendKnown ? { kind: 'sure', share } : { kind: 'ask', share, why: 'spend_lost' };
+  }
+
+  // 2. The exact amount left on a share.
+  const exact = shares.filter((s) => s.leftMinor === credit.amount);
+  if (exact.length > 1) return { kind: 'ask', share: best(credit, exact), why: 'two' };
+  if (exact.length === 1) {
+    const share = exact[0];
+    if (nameAgreement(credit.payer, share.name) !== 'full') return { kind: 'ask', share, why: 'name' };
+    return share.spendKnown ? { kind: 'sure', share } : { kind: 'ask', share, why: 'spend_lost' };
+  }
+
+  // 3. Part of a share, from someone whose name at least starts the same (a part amount from anyone at all would be any small credit).
+  const part = shares.filter((s) => credit.amount < s.leftMinor && nameAgreement(credit.payer, s.name) !== 'none');
+  if (part.length > 0) return { kind: 'ask', share: best(credit, part), why: 'part' };
+  return { kind: 'none' };
+}
+
+/** One share that can be nudged ("Has Jay paid the £20 for dinner?"). */
+export interface NudgeShare { splitId: string; ref: string; createdAt: string; nudges: number; lastNudgeAt?: string }
+
+/**
+ * The one share to nudge now, or undefined: the oldest bill first, as splitReminderLogic.ts planSends (one send at a time per person).
+ * The caller passes only shares that may be nudged (open, something left, not claimed, no question about them waiting).
+ */
+export function nudgeDue(shares: readonly NudgeShare[], now: number): NudgeShare | undefined {
+  return [...shares]
+    .filter((s) => isNudgeDue({ now, createdAt: s.createdAt, lastSentAt: s.lastNudgeAt ?? null, sentCount: s.nudges }))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.ref.localeCompare(b.ref))[0];
+}
+
+// ---------------------------------------------------------------------------
+// The split_paid question's own record
+// ---------------------------------------------------------------------------
+//
+// A split_paid question carries what it is about in its subjectId (`split:` + JSON), because the answer (engine/answers.ts) is read
+// with no access to the person's splits: which split and share, which credit, and the figures its words used. The question IS the
+// memory of the answer: a yes is for that one credit (or that one claim, or that one nudge), never a rule about a payer.
+
+export type SplitAskType = 'match' | 'claim' | 'nudge';
+
+export interface SplitAsk {
+  t: SplitAskType;
+  /** Split id and the share's reference. */
+  s: string;
+  r: string;
+  name: string;
+  label?: string;
+  cur: 'GBP' | 'NGN';
+  owed: Pence;
+  /** What was left to pay when it was asked (an undo puts the share back to this). */
+  left: Pence;
+  /** The ask-once ledger key (brain/knowledge.ts). */
+  key: string;
+  /** match: the credit, its amount, the payer as the bank shows it, why it was not sure, and whether a yes nets it against the spend. */
+  c?: string;
+  amt?: Pence;
+  payer?: string;
+  why?: AskWhy;
+  net?: boolean;
+  /** nudge: which nudge this is (1 to MAX_NUDGES), and the ready-to-forward reminder (filled in when it is asked). */
+  n?: number;
+  fwd?: string;
+}
+
+const PREFIX = 'split:';
+
+export function encodeSplitAsk(a: SplitAsk): string {
+  return PREFIX + JSON.stringify(a);
+}
+
+/** The record behind a split_paid question, or null when the subject is not one (FAIL-SAFE: then nothing is marked paid). */
+export function decodeSplitAsk(subjectId: string): SplitAsk | null {
+  if (!subjectId.startsWith(PREFIX)) return null;
+  try {
+    const a = JSON.parse(subjectId.slice(PREFIX.length)) as SplitAsk;
+    if (!a || (a.t !== 'match' && a.t !== 'claim' && a.t !== 'nudge') || typeof a.s !== 'string' || typeof a.r !== 'string'
+      || typeof a.name !== 'string' || typeof a.key !== 'string' || !Number.isInteger(a.owed) || !Number.isInteger(a.left)) return null;
+    if (a.t === 'match' && (typeof a.c !== 'string' || !Number.isInteger(a.amt))) return null;
+    return a;
+  } catch {
+    return null;
+  }
+}
