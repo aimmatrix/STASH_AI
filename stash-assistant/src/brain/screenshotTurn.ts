@@ -1,0 +1,201 @@
+// A bank-app screenshot from a person with no linked bank (task 13.1). The photo arrives through receiptTurn (brain/receiptTurn.ts, the
+// one photo hook in the router), which made the ONE vision call (media/read.ts readImage) and hands a 'bank_screenshot' read here.
+//  - A linked bank (any `state.bank`): one line, their bank sends these already. Nothing is read further or added.
+//  - A screen in another currency: refused with the existing currency line (or the other-currency line for a code Stash does not keep).
+//  - Otherwise the rows are sorted (receipts/screenshot.ts screenRows, matchCounted) and ONE line asks: "I read 6 payments, £84.20,
+//    yesterday and today. I left out 2 already counted. Add them?" (flow 'screenshot'). Nothing is added without the yes.
+//  - The yes (screenshotFlowTurn): the rows are checked again against what is counted NOW, then logged as the person's own spends
+//    (type 'cash_manual', the same shape and ids as the router's logSpend), through events.ts afterNewTxns like any typed spend, and ONE
+//    undo record holds the whole batch: one "undo" takes every row of it back out (undoScreenshotBatch).
+// The same-payment question of logSpend is for a linked bank only; with no bank a later link merges these logs into the bank's own
+// payments by the existing manual-vs-bank rule (bank/sync.ts, MANUAL_MERGE_WINDOW_DAYS).
+//
+// FAIL-SAFE (bank text read by a model): money in is held (never added); a row whose direction, day or amount is not clear is left out;
+// rows already counted are left out (a double count is the unsafe side); every row left out is counted in the line, never dropped silently.
+// FAIL-SAFE (a user's sentence): only a yes adds; anything else drops the flow and adds nothing. Words beside the screenshot are not read
+// for a spend; an amount in them that is not on the screen is named back in one line.
+// PRIVACY: the image bytes are never seen here. What is kept is the offered rows (day, amount, the person's own tidy label) in the flow,
+// and the logged spends after a yes.
+// GATE: SCREENSHOT_ENABLED=1 and MEDIA_ENABLED=1 (screenshotsOn). Unset, receiptTurn keeps its one "not yet" line, byte for byte.
+import type { CurrencyCode, Deps, FlowState, IsoDay, OutboundKind, Pence, ScreenshotRow, Snapshot, Txn, UserState } from '../types';
+import type { ScreenshotRead } from '../media/read';
+import { featureOn } from '../features';
+import { currentCurrency, formatExact, threshold } from '../money';
+import { tomorrowDaily } from '../engine/day';
+import { refresh } from './context';
+import { afterNewTxns } from './events';
+import { guessCategory } from './intents';
+import { matchCounted, screenCurrency, screenRows } from '../receipts/screenshot';
+import { currencyMismatch } from '../copy/afford';
+import { spendFigure, todayLine } from '../copy/replies';
+import * as copy from '../copy/screenshot';
+
+type Env = Record<string, string | undefined>;
+type ScreenshotFlow = Extract<FlowState, { type: 'screenshot' }>;
+
+/** Bank screenshots are read only when both are on: photos arrive (MEDIA_ENABLED=1) and this feature is on (SCREENSHOT_ENABLED=1). */
+export function screenshotsOn(env: Env = process.env): boolean {
+  return featureOn(env, 'MEDIA_ENABLED') && featureOn(env, 'SCREENSHOT_ENABLED');
+}
+
+/**
+ * The one undo record a yes leaves: every spend the batch added. One "undo" removes them all (undoScreenshotBatch).
+ * The router's UndoChange union carries the same shape (types.ts), so this is assignable to it.
+ */
+export interface ScreenshotBatchChange {
+  kind: 'screenshot_batch';
+  /** Exact copies of the spends as added. */
+  txns: Txn[];
+  totalMinor: Pence;
+}
+
+/** Any bank record counts as linked: its payments come from the bank (now, or again once the person re-links). */
+export function hasLinkedBank(state: UserState): boolean {
+  return !!state.bank;
+}
+
+function linkedLine(state: UserState): string {
+  return state.bank?.status === 'needs_relink' ? copy.SCREENSHOT_RELINK_LINE : copy.SCREENSHOT_LINKED_LINE;
+}
+
+/** The currency refusal: the existing line for GBP against NGN (afford.ts), the other-currency line for a code Stash does not keep. */
+function currencyLine(code: string, mine: CurrencyCode, amountMinor: Pence): string {
+  return code === 'GBP' || code === 'NGN' ? currencyMismatch({ typed: code, mine, amount: amountMinor }) : copy.screenshotOtherCurrency({ code, mine });
+}
+
+export interface ScreenshotPhotoCtx {
+  snap: Snapshot;
+  now: Date;
+  /** How many pictures the message held (an exact repeat across overlapping pictures is one payment). */
+  pictures: number;
+  say: (kind: OutboundKind, text: string) => Promise<void>;
+  /** The router's dated-spend rule: today, or yesterday when it is a counted day of this week. */
+  canLogOn: (day: IsoDay) => boolean;
+  /** Amounts in the words beside the photo that are a spend (receiptTurn.ts captionSpends); [] for none. */
+  captionAmounts: readonly Pence[];
+}
+
+/**
+ * A 'bank_screenshot' read (receiptTurn's branch, with screenshotsOn). Returns true when the message was answered here; false when it
+ * must be routed as usual (a linked person's photo with words: the words are answered as before this task).
+ */
+export async function screenshotTurn(state: UserState, raw: string, read: ScreenshotRead, c: ScreenshotPhotoCtx): Promise<boolean> {
+  const words = raw.trim() !== '';
+  if (hasLinkedBank(state)) {
+    if (words) return false;
+    await c.say('reply', linkedLine(state));
+    return true;
+  }
+  const mine: CurrencyCode = state.profile.currency ?? currentCurrency();
+  const other = screenCurrency(read, mine);
+  if (other) { await c.say('reply', currencyLine(other.code, mine, other.amountMinor)); return true; }
+
+  const today = c.snap.today;
+  const sorted = screenRows(read, { today, capMinor: threshold('amount_cap', mine), pictures: c.pictures, canLogOn: c.canLogOn });
+  const matches = matchCounted(sorted.offer, state.txns);
+  const offer = sorted.offer.filter((_, i) => matches[i] === null);
+  const counted = matches.filter((m) => m !== null).length;
+  const maybe = matches.filter((m) => m === 'maybe').length;
+  const leftOut = copy.leftOutWords({ counted, maybe, left: sorted.left, savings: sorted.savings });
+
+  // Words beside the photo: an amount that is not on the screen is named back, never logged (FAIL-SAFE, a user's sentence).
+  const onScreen = new Set(read.rows.map((r) => r.amountMinor));
+  const offeredTotal = offer.reduce((s, r) => s + r.amountMinor, 0);
+  const extra = c.captionAmounts.filter((p) => !onScreen.has(p) && p !== offeredTotal);
+  const caption = extra.length ? copy.screenshotCaptionNotRead({ amounts: extra }) : null;
+
+  if (offer.length === 0) {
+    await c.say('reply', caption ? `${copy.screenshotNothingNew({ leftOut })} ${caption}` : copy.screenshotNothingNew({ leftOut }));
+    return true;
+  }
+  const rows: ScreenshotRow[] = offer.map((r) => ({ day: r.day, amountMinor: r.amountMinor, label: r.label }));
+  state.flow = { type: 'screenshot', rows, skipped: counted, currency: mine, at: c.now.toISOString() };
+  const ask = copy.screenshotAsk({ count: rows.length, total: offeredTotal, days: rows.map((r) => r.day), today, leftOut });
+  // The caption line goes before the closing question, so the question stays the last thing said.
+  const cut = ask.lastIndexOf('. ');
+  await c.say('question', caption ? `${ask.slice(0, cut + 1)} ${caption} ${ask.slice(cut + 2)}` : ask);
+  return true;
+}
+
+export interface ScreenshotFlowCtx {
+  deps: Deps;
+  userId: string;
+  state: UserState;
+  now: Date;
+  say: (kind: OutboundKind, text: string) => Promise<void>;
+  /** The router's dated-spend rule, as for the photo (the day may have turned since the question). */
+  canLogOn: (day: IsoDay) => boolean;
+  /** The router's `remember`: puts the batch on the undo list (and notes the turn for "undo"). */
+  remember: (change: ScreenshotBatchChange) => void;
+}
+
+/** A reply that carried the over-budget line counts as today's over alert (the router's overSaid, for the batch reply). */
+function overSaid(state: UserState, after: Snapshot): void {
+  if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
+  if (after.day.overToday) state.flags.overAlertDay = after.today;
+}
+
+/**
+ * The answer to "Add them?". The router has already closed the flow and read the yes or no (handleFlow, case 'screenshot').
+ *  - no: nothing added, one line.
+ *  - yes: a bank linked since → the linked line, nothing added; another currency since → the currency line. Otherwise each row is
+ *    checked again (its day still allowed, not counted since: a typed spend or the same screenshot sent twice), the rest are logged as
+ *    one batch with ONE undo record, and one reply says what was added and where today stands.
+ */
+export async function screenshotFlowTurn(c: ScreenshotFlowCtx, flow: ScreenshotFlow, yes: boolean): Promise<void> {
+  const { state } = c;
+  if (!yes) return c.say('reply', copy.SCREENSHOT_NOT_ADDED_LINE);
+  if (hasLinkedBank(state)) return c.say('reply', linkedLine(state));
+  const mine: CurrencyCode = state.profile.currency ?? currentCurrency();
+  const total0 = flow.rows.reduce((s, r) => s + r.amountMinor, 0);
+  if (flow.currency !== mine) return c.say('reply', currencyLine(flow.currency, mine, total0));
+
+  const allowed = flow.rows.filter((r) => r.amountMinor > 0 && c.canLogOn(r.day));
+  const matches = matchCounted(allowed.map((r) => ({ ...r, merchant: r.label })), state.txns);
+  const rows = allowed.filter((_, i) => matches[i] === null);
+  if (rows.length === 0) return c.say('reply', copy.SCREENSHOT_NOTHING_LEFT_LINE);
+
+  const base = `cash_${c.now.getTime().toString(36)}_`;
+  const txns: Txn[] = rows.map((r, i) => ({
+    id: `${base}${state.txns.length + i}`,
+    date: r.day,
+    amount: -Math.abs(r.amountMinor),
+    description: r.label.toUpperCase(),
+    type: 'cash_manual',
+    category: guessCategory(r.label),
+  }));
+  // Source 'cash': events sends no separate over alert; this reply says it (as for a typed spend).
+  await afterNewTxns(c.deps, c.userId, txns, { source: 'cash' });
+  const added = txns.filter((t) => state.txns.some((x) => x.id === t.id));
+  const total = added.reduce((s, t) => s - t.amount, 0);
+  c.remember({ kind: 'screenshot_batch', txns: added.map((t) => ({ ...t })), totalMinor: total });
+  const after = refresh(state, c.now);
+  const figure = spendFigure({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) });
+  await c.say('reply', copy.screenshotAdded({ count: added.length, total, alsoLeft: flow.rows.length - rows.length, figure }));
+  overSaid(state, after);
+}
+
+/** What the batch is called in "Do you mean …? Say "…"" and for a named undo ("undo the £84.20", "undo the £84.20 screenshot"). */
+export function describeScreenshotBatch(ch: ScreenshotBatchChange): { what: string; say: string; amount: Pence; text: string } {
+  const n = ch.txns.length;
+  return {
+    what: `the ${n === 1 ? 'payment' : `${n} payments`} from your screenshot`,
+    say: `undo the ${formatExact(ch.totalMinor)}`,
+    amount: ch.totalMinor,
+    text: `screenshot payments ${ch.txns.map((t) => t.description.toLowerCase()).join(' ')}`,
+  };
+}
+
+/**
+ * Undo of the whole batch: every spend it added that is still there is removed, and nothing else. Returns the one line, or null when
+ * none of them is there any more (the router then says "already gone").
+ */
+export function undoScreenshotBatch(state: UserState, ch: ScreenshotBatchChange, now: Date): string | null {
+  const ids = new Set(ch.txns.map((t) => t.id));
+  const here = state.txns.filter((t) => ids.has(t.id));
+  if (here.length === 0) return null;
+  state.txns = state.txns.filter((t) => !ids.has(t.id));
+  if (state.flow?.type === 'same_payment' && ids.has(state.flow.cashId)) state.flow = undefined;
+  const day = refresh(state, now).day;
+  return copy.screenshotUndone({ count: here.length, total: here.reduce((s, t) => s - t.amount, 0), figure: todayLine(day) });
+}

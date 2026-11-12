@@ -2,7 +2,7 @@
 // free week and pause). ONE vision call says what the picture is (media/read.ts readImage); then:
 //  - a receipt: kept only if it ADDS UP (receipts/receipt.ts checkReceipt); then it becomes a Basket in the person's state, each product
 //    line goes to the shared price book as 'receipt' (regular and loyalty price apart), and it is linked to its payment;
-//  - a banking app screen: one line for now. BRANCH POINT for task 13.1 (bank screenshots): `screenshotTurn` replaces that branch;
+//  - a banking app screen: with SCREENSHOT_ENABLED=1, brain/screenshotTurn.ts (task 13.1) reads its payments and asks once; unset, one line;
 //  - anything else, or nothing usable: one line.
 // Every photo-only message gets exactly one reply. A photo WITH words: a receipt is answered as a receipt and the words are not read for
 // a spend (FAIL-SAFE, a user's sentence: "spent £15 at Tesco" beside its receipt must not log twice; the receipt asks first); any other
@@ -40,6 +40,7 @@ import {
 import { knowledgeOn, loyaltyOf, setLoyalty } from './knowledge';
 import { currencyMismatch, noted } from '../copy/afford';
 import * as copy from '../copy/receipt';
+import { screenshotsOn, screenshotTurn } from './screenshotTurn';
 
 type Env = Record<string, string | undefined>;
 
@@ -230,7 +231,14 @@ export async function receiptTurn(state: UserState, raw: string, c: ReceiptTurnC
       await c.say('reply', copy.PHOTO_OTHER_LINE);
       return true;
     case 'bank_screenshot':
-      // BRANCH POINT, task 13.1: a banking app screen. Until 13.1 hooks screenshotTurn in here: one line, nothing added.
+      // Task 13.1 (SCREENSHOT_ENABLED=1 as well): a banking app screen from a person with no linked bank (brain/screenshotTurn.ts).
+      // Unset: one line, nothing added, exactly as before the task.
+      if (screenshotsOn(env)) {
+        return screenshotTurn(state, raw, read.screenshot, {
+          snap: c.snap, now: c.now, pictures: c.images.length, say: c.say, canLogOn: c.canLogOn,
+          captionAmounts: words ? captionSpends(raw, 0, c.snap.today, mine) : [],
+        });
+      }
       if (words) return false;
       await c.say('reply', copy.SCREENSHOT_NOT_YET_LINE);
       return true;

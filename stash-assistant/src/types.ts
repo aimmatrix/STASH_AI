@@ -648,7 +648,9 @@ export type UndoChange =
    * Task 12.2 (CATEGORY_PLAN_ENABLED=1 only): a plan by category saved by a yes. Undo puts `before` back (null: there was none, so the
    * plan is removed), and only while the plan is still exactly `saved` (a change since is not wiped by it).
    */
-  | { kind: 'category_plan'; before: CategoryPlan | null; saved: CategoryPlan };
+  | { kind: 'category_plan'; before: CategoryPlan | null; saved: CategoryPlan }
+  /** Task 13.1 (SCREENSHOT_ENABLED=1 only): the spends one yes added from a bank-app screenshot; undo removes them all (brain/screenshotTurn.ts). */
+  | { kind: 'screenshot_batch'; txns: Txn[]; totalMinor: Pence };
 
 export interface UndoRecord {
   at: IsoTime;

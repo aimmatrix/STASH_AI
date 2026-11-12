@@ -36,6 +36,7 @@ import { basketSpendCheck, type BasketSpendCheck } from './basketAsk';
 import { basketFlowSpend, basketLoyaltyAnswer, isBareBasketReply, startBasketPricing } from './basketTurn';
 import * as basketCopy from '../copy/basket';
 import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
+import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, undoScreenshotBatch } from './screenshotTurn';
 import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
 import { createSplit, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
@@ -978,9 +979,24 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
 
     // Run 7 (task 9.1): declared, nothing starts these yet. FAIL-SAFE: one found is dropped and the message is read as a fresh one
     // (nothing saved, nothing logged); the task that owns each flow replaces its line here.
-    case 'plan_suggest': case 'screenshot':
+    case 'plan_suggest':
       state.flow = undefined;
       return false;
+
+    case 'screenshot': {
+      // Task 13.1: "I read 6 payments, £84.20, … Add them?". Yes adds the rows as one batch (screenshotTurn.ts screenshotFlowTurn: checked
+      // again against what is counted now; one undo takes the whole batch back); no adds nothing. Anything else, or SCREENSHOT_ENABLED
+      // unset (a question saved while it was on): dropped and the message is read fresh; nothing is added (FAIL-SAFE, a user's sentence).
+      state.flow = undefined;
+      if (!screenshotsOn()) return false;
+      const answer = yes || optionKey === '1' ? true : no || optionKey === '2' ? false : null;
+      if (answer === null) return false;
+      await screenshotFlowTurn({
+        deps: c.deps, userId: c.userId, state, now: c.now, say: (kind, text) => say(c, kind, text), remember: (ch) => remember(c, ch),
+        canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
+      }, flow, answer);
+      return true;
+    }
   }
 }
 
@@ -1393,6 +1409,7 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
     case 'split_new': case 'split_cancel': return splitCopy.splitChangeName(ch.kind, ch.label);
     case 'split_paid': return splitCopy.splitChangeName(ch.kind, ch.label, ch.before.name);
     case 'category_plan': return { what: 'your budget by category', say: 'undo the budget by category', text: 'budget by category plan' };
+    case 'screenshot_batch': return describeScreenshotBatch(ch);
   }
 }
 
@@ -1550,6 +1567,11 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       const done = undoCategoryPlan(state, ch);
       if (done === 'changed') return { kind: 'reply', text: planCopy.planChangedSince(), blocked: true };
       return reply(planCopy.undonePlan(done === 'restored'));
+    }
+    // Task 13.1: the spends one yes added from a bank-app screenshot, all of them, and nothing else.
+    case 'screenshot_batch': {
+      const line = undoScreenshotBatch(state, ch, c.now);
+      return line ? reply(line) : { kind: 'reply', text: copy.alreadyGone() };
     }
   }
 }
