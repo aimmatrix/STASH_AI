@@ -888,7 +888,7 @@ export interface CategoryTarget {
   weeklyMinor: Pence;
   /** The weekly baseline it was built from (median of recent weeks). */
   baselineMinor?: Pence;
-  method?: 'level' | 'trend' | 'seasonal';
+  method?: 'level' | 'long' | 'trend' | 'seasonal';
 }
 
 /** A budget per category built from real spending (task 12.1), saved after a yes (task 12.2). It never changes the weekly figure. */
