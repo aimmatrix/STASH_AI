@@ -48,6 +48,10 @@ describe('detectHabits: the fortnightly Tesco shop', () => {
     expect(detect(tesco.map((t) => ({ ...t, type: 'transfer_own' as const })))).toEqual([]);
   });
 
+  it('an unproven card payment (cardProven false: may be a transfer to a person) is never a habit', () => {
+    expect(detect(tesco.map((t) => ({ ...t, cardProven: false as const })))).toEqual([]);
+  });
+
   it('a payment the engine set aside as a bill is never a habit', () => {
     expect(detect(tesco, { obligations: new Set(tesco.map((t) => t.id)) })).toEqual([]);
   });

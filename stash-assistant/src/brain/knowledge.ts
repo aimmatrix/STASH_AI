@@ -18,7 +18,7 @@
 //
 // Gate: everything here runs only when `knowledgeOn()` (BASKETS_ENABLED or SPLIT_ENABLED is '1'). With every flag unset the
 // router never calls into this file, so the service is byte-identical to before the task.
-import type { IsoTime, KnowledgeItem, KnowledgeKind, LoyaltyScheme, PayeeDetails, UserState } from '../types';
+import type { IsoTime, KnowledgeItem, KnowledgeKind, LoyaltyScheme, PayeeDetails, Question, UserState } from '../types';
 import { featureOn } from '../features';
 import { shopKeyOf, shopLabel } from '../prices/book';
 import { normaliseText } from './rules';
@@ -274,9 +274,31 @@ export function settleAsk(state: UserState, key: string, outcome: AskOutcome, no
   recordAsk(state, key, outcome, now);
 }
 
-/** Closes every waiting question a no_ask now covers, as declined (the person said stop). */
-function declineCovered(state: UserState): void {
+/**
+ * True when a basket question (task 10.2) is one a no_ask covers: its subject is its ledger key ('basket:tesco:2026-11-12'), so
+ * "stop asking about Tesco" and "stop asking about my shopping" both cover it. Any other kind of question: false.
+ */
+export function noAskCoversQuestion(state: UserState, q: Question): boolean {
+  return q.kind === 'basket' && isNoAsk(state, q.subjectId);
+}
+
+/**
+ * Closes every waiting question a no_ask now covers, as declined (the person said stop): its ledger entries, and (task 10.2) every
+ * queued or asked basket question it covers, which is marked skipped at once so no later message can carry it. A queued one keeps
+ * no askedAt (it was never asked); an asked one with no ledger entry yet gets a declined one, so it is never counted as ignored.
+ */
+function declineCovered(state: UserState, now: Date): void {
   for (const e of state.asked ?? []) if (!e.outcome && isNoAsk(state, e.key)) e.outcome = 'declined';
+  for (const q of state.questions ?? []) {
+    if ((q.status !== 'queued' && q.status !== 'asked') || !noAskCoversQuestion(state, q)) continue;
+    const key = lowerKey(q.subjectId);
+    if (q.status === 'asked' && q.askedAt && !askedOf(state).some((e) => lowerKey(e.key) === key)) {
+      askedOf(state).push({ key, at: q.askedAt, outcome: 'declined' });
+    }
+    q.status = 'skipped';
+    q.answeredAt = now.toISOString();
+    if (state.flow?.type === 'free_text_answer' && state.flow.questionId === q.id) state.flow = undefined;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -476,7 +498,7 @@ export function captureKnowledge(state: UserState, raw: string, now: Date, o: { 
     if (o.answeringSomething && f.kind !== 'no_ask') continue;
     if (f.kind === 'loyalty') setLoyalty(state, f.scheme, f.value, 'said', now);
     else if (f.kind === 'usual_shop') setKnowledge(state, { kind: 'usual_shop', key: f.shopKey, value: shopLabel(f.shopKey), source: 'said' }, now);
-    else if (f.kind === 'no_ask') { setNoAsk(state, f.key, now); declineCovered(state); }
+    else if (f.kind === 'no_ask') { setNoAsk(state, f.key, now); declineCovered(state, now); }
     else setKnowledge(state, { kind: 'household', key: 'household', value: f.value, source: 'said' }, now);
     saved.push(f);
   }

@@ -28,6 +28,7 @@ import { planWeek } from '../engine/budget';
 import { addToGoal } from '../engine/goals';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
+import { noAskCoversQuestion } from '../brain/knowledge';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
 import { getPersona } from '../fixtures/personas';
@@ -745,7 +746,8 @@ function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
   releaseStaleQuestion(state, c.at);
   if (state.questions.some((q) => q.status === 'asked')) return text;
   if (text.includes('?')) return text;
-  const q = nextQuestion(state.questions);
+  // Task 10.2: a basket question "stop asking about …" covers is never carried (knowledge.ts also closes it when the stop is saved).
+  const q = nextQuestion(state.questions.filter((x) => !noAskCoversQuestion(state, x)));
   if (!q) return text;
   const withIt = copy.appendQuestion(text, q);
   if (checkMessage(withIt, kind).length > 0) return text;

@@ -174,7 +174,8 @@ export interface DetectHabitsInput {
  * question not asked), never a bill or a transfer asked about as shopping.
  */
 function isHabitPayment(t: Txn, obligationIds: ReadonlySet<string>): boolean {
-  if (t.amount >= 0 || t.type !== 'card') return false;
+  // An unproven card payment (Mono's plain debit, Txn.cardProven false) may be a transfer to a person: never a shop habit.
+  if (t.amount >= 0 || t.type !== 'card' || t.cardProven === false) return false;
   if (obligationIds.has(t.id)) return false;
   if (t.category === 'Savings' || t.category === 'Bills' || t.category === 'Housing' || t.category === 'Subscriptions') return false;
   const info = lookupMerchant(t.counterparty?.trim() || t.description);

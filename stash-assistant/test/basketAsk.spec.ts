@@ -265,32 +265,54 @@ describe('limits, through the ask-once ledger', () => {
     expect((w.state.asked ?? []).filter((e) => e.key.startsWith('basket:tesco')).map((e) => e.outcome)).toEqual(['ignored', 'ignored']);
   });
 
-  it('"stop asking about Tesco" closes the waiting one and stops it for good', async () => {
+  it('"stop asking about Tesco" while it is waiting closes it at once (declined, never counted as ignored) and stops it for good', async () => {
     on();
     const w = await world();
     await w.overVisit('2026-11-09');
     await ride(w, '2026-11-09');
     await w.say('stop asking about Tesco');
-    // The router reads it as the waiting question's reply: it is closed with no list kept, and the stop is saved (knowledge.ts).
-    expect(w.state.outbox[w.state.outbox.length - 1].text).toMatch(/^Got it, I'll leave that one\./);
+    expect(w.baskets().map(mark)).toEqual(['basket:skipped']);
+    expect(w.baskets()[0].answerText).toBeUndefined();
+    expect((w.state.asked ?? []).filter((e) => e.key.startsWith('basket:tesco')).map((e) => e.outcome)).toEqual(['declined']);
     await w.overVisit('2026-11-23', 1500);
     expect(w.waiting()).toEqual([]);
-    expect(w.baskets().map(mark)).toEqual(['basket:answered']);
-    expect(w.baskets()[0].answerText).toBeUndefined();
     await w.overVisit('2026-12-21', 1500);
     expect(w.waiting()).toEqual([]);
   });
 
-  it('"stop asking about my shopping" said while one is only queued: the next landing closes it unasked', async () => {
+  // Rework round 1, finding 1: a queued question has no ledger entry, so the stop must close the question itself.
+  for (const [said, slot] of [['stop asking about Tesco', '20:30'], ["don't ask me about my shopping", '08:30']] as const) {
+    it(`"${said}" while one is only queued: closed unasked at once, and the ${slot} message carries no Tesco text`, async () => {
+      on();
+      const w = await world();
+      if (slot === '08:30') await w.say('daily on');
+      await w.overVisit('2026-11-09');
+      expect(w.waiting().map(mark)).toEqual(['basket:queued']);
+      w.clock.set(at('2026-11-09', '13:00').toISOString());
+      await w.say(said);
+      expect(w.state.outbox[w.state.outbox.length - 1].text).toMatch(/won't ask/i);
+      expect(w.baskets().map(mark)).toEqual(['basket:skipped']);
+      expect(w.baskets()[0].askedAt).toBeUndefined();
+      const sent = slot === '20:30'
+        ? await fireDue(w.deps, w.userId, at('2026-11-09', '20:30'))
+        : [...await fireDue(w.deps, w.userId, at('2026-11-09', '20:30')), ...await fireDue(w.deps, w.userId, at('2026-11-10', '08:30'))];
+      expect(sent.length).toBeGreaterThan(0);
+      for (const m of w.state.outbox) expect(m.text, m.text).not.toContain('You were at Tesco');
+      clean(sent);
+    });
+  }
+
+  it('belt and braces: a basket question a stop covers is never carried by a message, even if it is still queued', async () => {
     on();
     const w = await world();
     await w.overVisit('2026-11-09');
-    expect(w.waiting().map(mark)).toEqual(['basket:queued']);
-    await w.say('stop asking about my shopping');
-    w.clock.set(at('2026-11-09', '13:00').toISOString());
-    await afterNewTxns(w.deps, w.userId, [card(300, '2026-11-09', 'PRET A MANGER')]);
-    expect(w.baskets().map(mark)).toEqual(['basket:skipped']);
-    expect(w.baskets()[0].askedAt).toBeUndefined();
+    w.state.knowledge = [{ id: 'k1', kind: 'no_ask', key: 'TESCO', value: '', source: 'said', at: w.clock.now().toISOString(), status: 'active' }];
+    w.store.put(w.state);
+    expect(w.waiting().map(mark)).toEqual(['basket:queued']); // saved without the capture path: nothing closed it
+    const eod = await fireDue(w.deps, w.userId, at('2026-11-09', '20:30'));
+    expect(eod).toHaveLength(1);
+    expect(eod[0].text).not.toContain('Tesco');
+    expect(eod[0].text).not.toContain('Quick one');
   });
 
   it('nothing while the person is still in sign-up', async () => {
