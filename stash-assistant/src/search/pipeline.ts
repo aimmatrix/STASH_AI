@@ -67,7 +67,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { LlmClient } from '../types';
-import { maskForSearch } from './intent';
+import { maskForSearch, withoutPeople } from './intent';
 import { scopesForQuery } from './keywords';
 import {
     ParallelError,
@@ -647,7 +647,8 @@ export async function runShoppingPipeline(
     // Masked once more here, the last stop before Parallel and the model: an account number, phone or email never leaves.
     const request: ShoppingRequestV1 = {
         ...unmasked,
-        query: maskForSearch(unmasked.query),
+        // and who it is for is taken off the front (a name is never searched; nothing left = 'empty' below, no request).
+        query: withoutPeople(maskForSearch(unmasked.query)),
         mustHaves: unmasked.mustHaves.map(maskForSearch).filter(Boolean),
     };
     const now = deps.now ?? Date.now;

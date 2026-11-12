@@ -30,9 +30,19 @@ import {
 
 type Env = Record<string, string | undefined>;
 
-/** Rule B, as named constants (owner question: they change only after Parallel agrees in writing). */
-export const SHARE_SEARCH_PRICES = false as const;
-export const SEARCH_REUSE: 'off' | 'user' = 'off';
+/** Rule B. One source of truth: the price book's own switch (searched prices never enter the shared book). */
+export { SHARE_SEARCH_PRICES } from '../prices/book';
+/**
+ * Rule B. 'off': every find and every lookup searches afresh; nothing found earlier is read to skip a search, for anyone.
+ * 'user' (built, not on): the caller's `earlier` hook may hand back THAT person's own earlier result. Changes only after Parallel
+ * agrees in writing (owner question).
+ */
+export const SEARCH_REUSE = 'off' as 'off' | 'user';
+
+/** The one place reuse would happen: true only when SEARCH_REUSE is 'user'. */
+export function mayReuse(): boolean {
+    return SEARCH_REUSE === 'user';
+}
 
 export interface SearchDeps {
     env: Env;
@@ -46,6 +56,14 @@ export interface SearchDeps {
      * line on a 401/402/403: the status only, never a query, item, person or key. Required, so the line is never dropped.
      */
     log: (line: string) => void;
+    /**
+     * The person's own earlier results (their basket records), read only when mayReuse(). With SEARCH_REUSE 'off' it is never
+     * called. It is keyed by the person, so one person's result can never answer another's.
+     */
+    earlier?: {
+        find?(userId: string, request: ShoppingRequestV1): FindResult | undefined;
+        grocery?(userId: string, input: GroceryPriceInput): GroceryLookupResult | undefined;
+    };
 }
 
 export interface FindResult {
@@ -82,6 +100,10 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     if (!isSupportedMarket(request.country, request.currency)) return none('unsupported_market', request);
     // "girlfriend" or "a gift" names no product: searching it can only find nonsense, so spend nothing.
     if (!isSearchableQuery(request.query)) return none('empty', request);
+    if (mayReuse()) {
+        const kept = deps.earlier?.find?.(userId, request);
+        if (kept) return kept;
+    }
 
     const limits = searchLimits(deps.env);
     if (!spendPerson(deps.store, userId, today, 'finds', 1, limits)) return none('rate_limited', request);
@@ -112,6 +134,10 @@ export async function lookupGroceryPrice(userId: string, input: GroceryPriceInpu
     if (!key || !modelReads(deps.llm) || searchPaused(deps.store, now())) return none('disabled');
     if (input.country.trim().toUpperCase() !== 'GB') return none('unsupported_market');
     if (!findGroceryShop(input.shop) || !groceryQuery(input.item)) return none('empty');
+    if (mayReuse()) {
+        const kept = deps.earlier?.grocery?.(userId, input);
+        if (kept) return kept;
+    }
 
     const limits = searchLimits(deps.env);
     if (!spendPerson(deps.store, userId, input.today, 'priceLookups', 1, limits)) return none('rate_limited');

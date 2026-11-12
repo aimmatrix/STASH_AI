@@ -10,6 +10,7 @@ import {
     buildGrocerySearchPayload,
     findGroceryShop,
     groceryPrice,
+    groceryQuery,
     namesShopBeside,
     offerNotCurrent,
     plainShelfPrice,
@@ -18,7 +19,16 @@ import {
 } from '../src/search/grocery';
 import { OVERALL_DEADLINE_MS, PRICE_MAX_AGE_SECONDS } from '../src/search/pipeline';
 
-type PageKey = keyof typeof fixture.pages;
+type FixturePage = (typeof fixture.pages)['tesco-clubcard'];
+/** Pages made in a test from a fixture page (rework round 1), by name. */
+const extraPages: Record<string, FixturePage> = {};
+type PageKey = keyof typeof fixture.pages | `extra:${string}`;
+/** A Tesco milk page like the fixture, with its full text replaced. */
+function tescoMilk(name: string, fullContent: string): `extra:${string}` {
+    const base = fixture.pages['tesco-clubcard'];
+    extraPages[name] = { ...base, url: `${base.url}${Object.keys(extraPages).length + 1}`, full_content: fullContent, excerpts: [fullContent] };
+    return `extra:${name}`;
+}
 const TODAY = '2026-11-12';
 const NOW = Date.parse('2026-11-12T10:00:00Z');
 
@@ -40,7 +50,7 @@ function world(w: World) {
     const bodies: { url: string; body: Record<string, any> }[] = [];
     const modelCalls: { system: string; user: string }[] = [];
     const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as unknown as Response;
-    const page = (k: PageKey) => fixture.pages[k];
+    const page = (k: PageKey): FixturePage => (k.startsWith('extra:') ? extraPages[k.slice(6)] : fixture.pages[k as keyof typeof fixture.pages]);
     const fetchImpl = (async (input: string, init: RequestInit) => {
         const url = String(input);
         const body = JSON.parse(String(init.body));
@@ -347,3 +357,78 @@ describe('the code checks on their own', () => {
         expect(findGroceryShop('Pret')).toBeNull();
     });
 });
+
+describe('rework round 1: offer dates and where the loyalty line sits', () => {
+    const milkLines = (dateLine: string) => `# Tesco British Semi Skimmed Milk 2.272L, 4 Pints\n£2.00 Clubcard Price £2.50\n£0.88/litre\n${dateLine}\nAdd`;
+    const regularOnly = async (pageKey: PageKey) => {
+        const w = world({ found: [pageKey], readable: [pageKey], readings: () => [reading()] });
+        return w.run('semi skimmed milk', 'Tesco');
+    };
+
+    it('"from 15/10/2026 - 04/11/2026" reads 04/11/2026 as the end: ended on 12 Nov, so the regular £2.50 only', async () => {
+        const e = await regularOnly(tescoMilk('dash', milkLines('Offer valid for delivery from 15/10/2026 - 04/11/2026')));
+        expect(e?.amountMinor).toBe(250);
+        expect(e?.loyaltyMinor).toBeUndefined();
+        expect(e?.loyaltyScheme).toBeUndefined();
+    });
+
+    it('"Offer ends 04/11" (no year) is this year\'s 4 Nov: ended, regular £2.50 only', async () => {
+        const e = await regularOnly(tescoMilk('noyear', milkLines('Offer ends 04/11')));
+        expect(e?.amountMinor).toBe(250);
+        expect(e?.loyaltyMinor).toBeUndefined();
+    });
+
+    it('a date-like token on an offer line that cannot be read, or whose role is not clear, drops the loyalty price', async () => {
+        for (const line of ['Offer valid 31/02/2026', 'Offer valid for delivery 05/11/2026 25/11/2026', 'Clubcard Price offer 13/45']) {
+            const e = await regularOnly(tescoMilk(line, milkLines(line)));
+            expect(e?.amountMinor, line).toBe(250);
+            expect(e?.loyaltyMinor, line).toBeUndefined();
+        }
+    });
+
+    it('a current offer in each new form keeps the Clubcard price', async () => {
+        for (const line of ['Offer valid for delivery from 05/11/2026 - 25/11/2026', 'Offer ends 25/11', 'Offer valid until 25 Nov']) {
+            const e = await regularOnly(tescoMilk(`ok ${line}`, milkLines(line)));
+            expect(e?.loyaltyMinor, line).toBe(200);
+        }
+    });
+
+    it('a neighbour\'s "£1.20 Clubcard Price £1.45" further down the page never attaches to this product', async () => {
+        const page = tescoMilk('neighbour', [
+            '# Tesco British Semi Skimmed Milk 2.272L, 4 Pints', '£2.50', '£0.88/litre', 'Quantity', 'Add',
+            'Product description', 'Pasteurised semi skimmed milk.', 'Storage: keep refrigerated.', '£1.20 Clubcard Price £1.45',
+        ].join('\n'));
+        const w = world({ found: [page], readable: [page], readings: () => [reading({ loyaltyPrice: 1.2, loyaltyText: '£1.20 Clubcard Price' })] });
+        const e = await w.run('semi skimmed milk', 'Tesco');
+        expect(e?.amountMinor).toBe(250);
+        expect(e?.loyaltyMinor).toBeUndefined();
+    });
+
+    it('a copy dated after today is seen today, never on a future day', async () => {
+        const w = world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], acquiredAt: '2026-11-14T08:00:00Z', readings: () => [reading()] });
+        expect((await w.run('semi skimmed milk', 'Tesco'))?.seenDay).toBe(TODAY);
+    });
+
+    it('offerNotCurrent: ranges, no-year dates and unreadable dates', () => {
+        expect(offerNotCurrent('Offer valid for delivery from 15/10/2026 - 04/11/2026', TODAY)).toBe(true);
+        expect(offerNotCurrent('Offer valid 01/11/2026 to 30/11/2026', TODAY)).toBe(false);
+        expect(offerNotCurrent('Offer ends 04/11', TODAY)).toBe(true);
+        expect(offerNotCurrent('Offer ends 30/11', TODAY)).toBe(false);
+        expect(offerNotCurrent('Offer valid 31/02/2026', TODAY)).toBe(true);
+        expect(offerNotCurrent('Offer runs 20/11/2026', TODAY)).toBe(true); // a date with no clear role
+        expect(offerNotCurrent('£0.15/100g', TODAY)).toBe(false);
+        expect(offerNotCurrent('Best before 01/11/2026', TODAY)).toBe(false); // not an offer line
+    });
+});
+
+describe('rework round 1: a person\'s name never leaves', () => {
+    it('groceryQuery("Tom\'s yoghurts") searches "yoghurts", and no name reaches Parallel or the model', async () => {
+        expect(groceryQuery("Tom's yoghurts")).toBe('yoghurts');
+        const w = world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [] });
+        await w.run("Tom's yoghurts", 'Tesco');
+        const wire = [...w.bodies.map((b) => JSON.stringify(b.body)), ...w.modelCalls.map((c) => c.user)].join(' ');
+        expect(wire).toContain('yoghurts');
+        expect(wire).not.toMatch(/\bTom\b/);
+    });
+});
+

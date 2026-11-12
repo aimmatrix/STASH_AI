@@ -20,7 +20,9 @@ import {
     takeGlobalRequest,
     useFor,
 } from '../src/search/quota';
-import { SEARCH_REUSE, SHARE_SEARCH_PRICES, findOptions, lookupGroceryPrice, type SearchDeps } from '../src/search/service';
+import { SEARCH_REUSE, SHARE_SEARCH_PRICES, findOptions, lookupGroceryPrice, mayReuse, type SearchDeps } from '../src/search/service';
+import * as book from '../src/prices/book';
+import { findRequestFromText } from '../src/search/intent';
 import { searchLimits } from '../src/features';
 import fixture from './fixtures/search/grocery-pages.json';
 
@@ -364,3 +366,75 @@ describe('the pure counters', () => {
         expect(takeGlobalRequest(store, NOW, limits)).toBe(false);
     });
 });
+
+describe('rework round 1: names never leave, and nothing is reused', () => {
+    /** The model fake, recording every prompt it is shown. */
+    const recording = () => {
+        const m = model();
+        const prompts: string[] = [];
+        const inner = m.structured!.bind(m);
+        m.structured = async (system: string, user: string) => { prompts.push(user); return inner(system, user); };
+        return { m, prompts };
+    };
+
+    it.each([
+        ['find Sarah Jones a bag under £50', 'bag'],
+        ['get Tom a scarf up to £20', 'scarf'],
+        ['find Priya some trainers under £60', 'trainers'],
+    ])('%j sends %j and no name to Parallel or the model', async (text, query) => {
+        const built = findRequestFromText({ text, currency: 'GBP', country: 'GB' });
+        expect(built.kind).toBe('search');
+        if (built.kind !== 'search') return;
+        expect(built.request.query).toBe(query);
+        const p = parallel();
+        const { m, prompts } = recording();
+        await findOptions('u1', built.request, DAY, deps(store, { fetchImpl: p.impl, llm: m }));
+        expect(p.bodies.length).toBeGreaterThan(0);
+        const wire = [...p.bodies.map((b) => b.body), ...prompts].join(' ');
+        expect(wire).toContain(query);
+        expect(wire).not.toMatch(/Sarah|Jones|\bTom\b|Priya/);
+    });
+
+    it('"find Sarah a birthday present under £30" is skipped: nothing is sent', () => {
+        expect(findRequestFromText({ text: 'find Sarah a birthday present under £30', currency: 'GBP', country: 'GB' })).toEqual({ kind: 'skip', reason: 'no_query' });
+    });
+
+    it('a request that still carries a name in front is cut in the pipeline before anything leaves', async () => {
+        const p = parallel();
+        const { m, prompts } = recording();
+        await findOptions('u1', kettleRequest({ query: "Sarah's electric kettle" }), DAY, deps(store, { fetchImpl: p.impl, llm: m }));
+        const wire = [...p.bodies.map((b) => b.body), ...prompts].join(' ');
+        expect(wire).toContain('electric kettle');
+        expect(wire).not.toMatch(/Sarah/);
+        const none = parallel();
+        expect((await findOptions('u1', kettleRequest({ query: 'Tom a present' }), DAY, deps(store, { fetchImpl: none.impl }))).status).toBe('empty');
+        expect(none.bodies).toEqual([]);
+    });
+
+    it('a grocery item with a possessive in front sends only the item', async () => {
+        const p = parallel();
+        const { m, prompts } = recording();
+        await lookupGroceryPrice('u1', { ...milk, item: "Tom's semi skimmed milk" }, deps(store, { fetchImpl: p.impl, llm: m }));
+        const wire = [...p.bodies.map((b) => b.body), ...prompts].join(' ');
+        expect(wire).toContain('semi skimmed milk');
+        expect(wire).not.toMatch(/\bTom\b/);
+    });
+
+    it('SHARE_SEARCH_PRICES is the price book\'s own switch, and SEARCH_REUSE off means an earlier result is never read', async () => {
+        expect(SHARE_SEARCH_PRICES).toBe(book.SHARE_SEARCH_PRICES);
+        expect(mayReuse()).toBe(false);
+        const asked: string[] = [];
+        const earlier = {
+            find: () => { asked.push('find'); return { status: 'ok' as const, offers: [], unconfirmedDelivery: [], request: null }; },
+            grocery: () => { asked.push('grocery'); return { status: 'ok' as const, evidence: null }; },
+        };
+        const p = parallel();
+        const d = deps(store, { fetchImpl: p.impl, earlier });
+        expect((await findOptions('u1', kettleRequest(), DAY, d)).offers).toHaveLength(1);
+        expect((await lookupGroceryPrice('u1', milk, d)).evidence?.amountMinor).toBe(250);
+        expect(asked).toEqual([]);
+        expect(p.bodies.some((b) => b.url.endsWith('/v1/search'))).toBe(true);
+        expect(store.get('u1')?.searchUse).toEqual({ day: DAY, finds: 1, priceLookups: 1 });
+    });
+});
+

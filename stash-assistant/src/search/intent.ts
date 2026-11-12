@@ -195,7 +195,8 @@ export function buildShoppingRequest(input: BuildShoppingRequestInput): Shopping
     const currency = String(input.currencyCode ?? '').trim().toUpperCase();
     const country = String(input.country ?? '').trim().toUpperCase();
 
-    const query = sanitizeShoppingQuery(maskForSearch(a.item_query ?? ''), maskForSearch(a.item_label ?? ''));
+    // PRIVACY (rework 1): who it is for is taken off the front ("Sarah's bag" searches "bag"); nothing left = no search.
+    const query = withoutPeople(sanitizeShoppingQuery(maskForSearch(a.item_query ?? ''), maskForSearch(a.item_label ?? '')));
     if (!query || !isSearchableQuery(query)) return { kind: 'skip', reason: 'no_query' };
     if (!/^[A-Z]{3}$/.test(currency) || !/^[A-Z]{2}$/.test(country)) return { kind: 'skip', reason: 'unsupported_market' };
 
@@ -270,27 +271,110 @@ const ITEM_LEAD_SKIP = new Set([
 /** What follows a recipient when the item comes next: "my girlfriend a bag", "her some shoes". From the app. */
 const RECIPIENT_FOLLOWER = new Set(['a', 'an', 'some', 'the', 'new', 'this', 'that', 'these', 'those', 'one', 'another']);
 
+/** Words that, after a word or two, show those words were who it is for, whatever the case: the app's RECIPIENT_FOLLOWER plus
+ *  vague words ("get tom something nice"). Rework round 1. */
+const PERSON_FOLLOWER: ReadonlySet<string> = new Set([...RECIPIENT_FOLLOWER, 'something', 'anything', 'stuff']);
+/** Describing words that show it only after a Capitalised word ("find Sarah nice socks"); "headphones good for running" stays. */
+const DESCRIBING_FOLLOWER: ReadonlySet<string> = new Set(['nice', 'cheap', 'cheaper', 'good', 'decent', 'proper', 'fancy', 'little', 'lovely', 'brand']);
+
+function capitalised(word: string): boolean {
+    return /^\p{Lu}\p{Ll}/u.test(word);
+}
+
+/** Does the word at `k` end a name ("Sarah a", "Sarah nice")? */
+function followsName(tokens: readonly Token[], k: number, nameStart: number): boolean {
+    const w = tokens[k]?.word.toLowerCase();
+    if (!w) return false;
+    if (PERSON_FOLLOWER.has(w)) return true;
+    return DESCRIBING_FOLLOWER.has(w) && tokens.slice(nameStart, k).every((t) => capitalised(t.word));
+}
+
 /** Longest item name kept, in words (the app reads up to 4 after a cue). */
 const MAX_ITEM_WORDS = 5;
 
+/** Possessives that say who a product is MADE for, not whose it is: "women's bag" keeps "women's". Any other "X's" is a person. */
+const KIND_POSSESSIVES: ReadonlySet<string> = new Set(['women', 'men', 'kids', 'kid', 'children', 'girls', 'boys', 'ladies', 'gents', 'mens', 'womens', 'babies', 'baby']);
+
+/** Occasions: with only gift words beside them they name no product ("a birthday present"). */
+const OCCASION_WORDS: ReadonlySet<string> = new Set([
+    'birthday', 'christmas', 'xmas', 'anniversary', 'valentine', 'valentines', 'wedding', 'leaving', 'retirement', 'graduation',
+    'eid', 'diwali', 'easter', 'gift', 'gifts', 'present', 'presents', 'idea', 'ideas', 'something', 'thing', 'nice', 'little',
+]);
+
+/** True when the item names a product: not only people, occasions and gift words. */
+function namesProduct(item: string): boolean {
+    if (!isSearchableQuery(item)) return false;
+    const words = item.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return words.some((w) => !OCCASION_WORDS.has(w) && !RECIPIENT_WORDS.has(w));
+}
+
+interface Token { word: string; punctAfter: boolean }
+
 /**
- * The item named in a phrase, recipient-aware: "a bag for my girlfriend" → "bag", "my girlfriend a new bag" → "bag",
- * "running shoes" → "running shoes". Empty string when it names no product (only a person, "a gift").
- * FAIL-SAFE (a user's sentence): when unsure it returns less (a shorter name, or nothing), never a person's name or a figure.
+ * How many words at `i` name who the thing is for (0 = none): "my girlfriend a bag", "mum's present", and, for privacy (rework
+ * round 1), any leading possessive ("Tom's yoghurts") and a word or two before "a / some / the …" ("find Sarah Jones a bag").
  */
-export function itemFromPhrase(phrase: string): string {
-    const tokens = cleanText(phrase, 400).split(/\s+/).filter(Boolean).map((raw) => ({
+function personLead(tokens: readonly Token[], i: number): number {
+    const w = tokens[i].word.toLowerCase();
+    const next = tokens[i + 1]?.word.toLowerCase();
+    const after = tokens[i + 2]?.word.toLowerCase();
+    const person = w.replace(/['’]s$/, '');
+    if (RECIPIENT_WORDS.has(person) && next && (person !== w || RECIPIENT_FOLLOWER.has(next))) return 1;
+    if (personPossessive(tokens[i].word) && next) return 1;
+    const vague = (x: string | undefined) => !!x && (PERSON_FOLLOWER.has(x) || DESCRIBING_FOLLOWER.has(x));
+    if (next && followsName(tokens, i + 1, i) && !tokens[i].punctAfter && !vague(w)) return 1;
+    if (next && after && followsName(tokens, i + 2, i) && !vague(w) && !vague(next)
+        && !tokens[i].punctAfter && !tokens[i + 1].punctAfter) return 2;
+    return 0;
+}
+
+function tokenize(text: string): Token[] {
+    return cleanText(text, 400).split(/\s+/).filter(Boolean).map((raw) => ({
         word: raw.replace(/^[("'“‘]+/, '').replace(/[)"'”’.,;:!?]+$/, ''),
         punctAfter: /[.,;:!?]$/.test(raw),
     }));
+}
+
+/**
+ * A query with the people taken off its front, for text that did not come through itemFromPhrase (a model's item_query).
+ * '' when what is left names no product.
+ */
+export function withoutPeople(query: string): string {
+    const tokens = tokenize(query);
+    let i = 0;
+    for (;;) {
+        if (i >= tokens.length) break;
+        const w = tokens[i].word.toLowerCase();
+        if (w === 'my' || w === 'a' || w === 'an' || w === 'the' || w === 'some' || w === '') { i++; continue; }
+        const skip = personLead(tokens, i);
+        if (skip === 0) break;
+        i += skip;
+    }
+    const rest = tokens.slice(i).map((t) => t.word).join(' ').trim();
+    return rest && namesProduct(rest) ? rest : '';
+}
+
+/** The lead word is someone's possessive ("Tom's", "Sarah’s"), not a kind of product. */
+function personPossessive(word: string): boolean {
+    const m = /^([\p{L}-]+)['’]s?$/u.exec(word);
+    return !!m && /['’]/.test(word) && !KIND_POSSESSIVES.has(m[1].toLowerCase());
+}
+
+/**
+ * The item named in a phrase, recipient-aware: "a bag for my girlfriend" → "bag", "my girlfriend a new bag" → "bag",
+ * "running shoes" → "running shoes", "find Sarah a bag" → "bag", "Tom's yoghurts" → "yoghurts". Empty string when it names no
+ * product (only a person, an occasion, "a gift"). A word or two before "a / some / the …" is who it is for and is dropped, and so is
+ * a leading possessive (except "women's", "kids'" and the like): a person's name never reaches a search (rework round 1).
+ * FAIL-SAFE (a user's sentence): when unsure it returns less (a shorter name, or nothing), never a person's name or a figure.
+ */
+export function itemFromPhrase(phrase: string): string {
+    const tokens = tokenize(phrase);
     let i = 0;
     while (i < tokens.length) {
         const w = tokens[i].word.toLowerCase();
         if (ITEM_LEAD_SKIP.has(w) || w === '') { i++; continue; }
-        const next = tokens[i + 1]?.word.toLowerCase();
-        const person = w.replace(/['’]s$/, '');
-        // "my girlfriend a bag", "mum's birthday present": who it is for is not the item.
-        if (RECIPIENT_WORDS.has(person) && next && (person !== w || RECIPIENT_FOLLOWER.has(next))) { i++; continue; }
+        const skip = personLead(tokens, i);
+        if (skip > 0) { i += skip; continue; }
         break;
     }
     const words: string[] = [];
@@ -311,7 +395,8 @@ export function itemFromPhrase(phrase: string): string {
         if (tok.punctAfter) break;
     }
     const item = words.join(' ').slice(0, 60).trim();
-    return item && isSearchableQuery(item) ? item : '';
+    // FAIL-SAFE: what is left must name a product; otherwise nothing is searched (no fetch).
+    return item && namesProduct(item) ? item : '';
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

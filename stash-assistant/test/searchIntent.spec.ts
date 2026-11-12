@@ -13,6 +13,7 @@ import {
     maskForSearch,
     parseAffordabilityData,
     sanitizeShoppingQuery,
+    withoutPeople,
     type AtlasAffordabilityData,
 } from '../src/search/intent';
 
@@ -182,7 +183,7 @@ describe('itemFromPhrase: who it is for is not the item', () => {
         ['a bag for my girlfriend', 'bag'],
         ['my girlfriend a new bag', 'bag'],
         ['her some shoes', 'shoes'],
-        ["my mum's birthday present", 'birthday present'],
+        ["my mum's birthday present", ''],
         ['running shoes', 'running shoes'],
         ['an air fryer', 'air fryer'],
         ['headphones up to £70', 'headphones'],
@@ -261,5 +262,57 @@ describe('findRequestFromText: only a typed cap shapes the search', () => {
 
     it('maskForSearch drops account-like text instead of sending a "[number]" word', () => {
         expect(maskForSearch('milk 40-12-34 12345678')).toBe('milk');
+    });
+});
+
+describe('rework round 1: a person\'s name is never the item', () => {
+    const find = (text: string) => findRequestFromText({ text, currency: 'GBP', country: 'GB' });
+    it.each([
+        ['find Sarah Jones a bag under £50', 'bag'],
+        ['get Tom a scarf up to £20', 'scarf'],
+        ['find Priya some trainers under £60', 'trainers'],
+        ['find sarah jones a bag under £50', 'bag'],
+        ["find Tom's girlfriend a necklace", 'necklace'],
+        ["find Sarah's son some football boots", 'football boots'],
+    ])('%j searches %j', (text, query) => {
+        const r = find(text);
+        expect(r.kind === 'search' ? r.request.query : r).toBe(query);
+    });
+
+    it.each([
+        'find Sarah a birthday present under £30',
+        'get Tom something nice',
+        'find Sarah Jones a gift',
+        "find Priya's christmas present",
+    ])('%j names no product: skipped, nothing searched', (text) => {
+        expect(find(text)).toEqual({ kind: 'skip', reason: 'no_query' });
+    });
+
+    it('kinds of product keep their possessive; brand names stay whole', () => {
+        expect(itemFromPhrase("women's running shoes")).toBe("women's running shoes");
+        expect(itemFromPhrase("kids' wellies")).toBe('kids wellies');
+        expect(withoutPeople('New Balance trainers')).toBe('New Balance trainers');
+        expect(withoutPeople("Sarah's bag")).toBe('bag');
+        expect(withoutPeople('Sarah Jones a bag')).toBe('bag');
+    });
+
+    it('a model\'s item with a name in front of it is cut before a request is built', () => {
+        const r = build(atlas({ item_query: "Sarah's new laptop bag", item_label: null }));
+        expect(r.kind === 'search' ? r.request.query : r).toBe('new laptop bag');
+        expect(build(atlas({ item_query: 'Tom a present', item_label: null }))).toEqual({ kind: 'skip', reason: 'no_query' });
+    });
+});
+
+describe('rework round 1: a name before a describing word', () => {
+    it.each([['get Tom nice socks', 'socks'], ['find Sarah cheap headphones under £40', 'headphones']])('%j searches %j', (text, query) => {
+        const r = findRequestFromText({ text, currency: 'GBP', country: 'GB' });
+        expect(r.kind === 'search' ? r.request.query : r).toBe(query);
+    });
+});
+
+describe('rework round 1: describing words alone do not eat the item', () => {
+    it.each([['find headphones good enough for running', 'headphones good enough'], ['find running shoes cheap', 'running shoes']])('%j searches %j', (text, query) => {
+        const r = findRequestFromText({ text, currency: 'GBP', country: 'GB' });
+        expect(r.kind === 'search' ? r.request.query : r).toBe(query);
     });
 });

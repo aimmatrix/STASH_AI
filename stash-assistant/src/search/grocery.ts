@@ -268,20 +268,29 @@ function norm(s: string): string {
     return s.replace(/[*_`\\]/g, '').replace(/[’]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-/** The page lines (or two lines joined) that contain the quote. Empty when it cannot be placed: nothing is then read from it. */
-export function linesHolding(quote: string, pageText: string): string[] {
+/** The page lines (or two lines joined) that contain the quote, with where they sit. Empty when it cannot be placed. */
+export function placesHolding(quote: string, pageText: string): { line: string; index: number }[] {
     const needle = norm(quote);
     if (needle.length < 3) return [];
     const lines = pageText.split('\n').map((l) => l.trim()).filter(Boolean);
-    const one = lines.filter((l) => norm(l).includes(needle));
+    const one = lines.flatMap((l, index) => (norm(l).includes(needle) ? [{ line: l, index }] : []));
     if (one.length > 0) return one;
-    const two: string[] = [];
+    const two: { line: string; index: number }[] = [];
     for (let i = 0; i + 1 < lines.length; i++) {
         const joined = `${lines[i]} ${lines[i + 1]}`;
-        if (norm(joined).includes(needle)) two.push(joined);
+        if (norm(joined).includes(needle)) two.push({ line: joined, index: i });
     }
     return two;
 }
+
+/** The page lines (or two lines joined) that contain the quote. Empty when it cannot be placed: nothing is then read from it. */
+export function linesHolding(quote: string, pageText: string): string[] {
+    return placesHolding(quote, pageText).map((p) => p.line);
+}
+
+/** Most page lines between the chosen product's shelf price and its loyalty price (rework round 1): a neighbour's offer further
+ *  down the page never attaches to this product. */
+export const LOYALTY_LINE_GAP = 3;
 
 interface Segment { start: number; end: number }
 
@@ -373,36 +382,65 @@ export function namesShopBeside(line: string, shop: GroceryShop, minor: number):
 // ── Offer dates ──────────────────────────────────────────────────────────────
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const DATE_SRC = String.raw`(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})|(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+(\d{4}))?`;
-const END_RE = new RegExp(String.raw`\b(?:until|till|til|to|ends?|ending|expires?|expiring|end\s+date:?|offer\s+ends|valid\s+(?:until|till|to))\s+(?:on\s+)?(?:[a-z]+day,?\s+)?(?:${DATE_SRC})`, 'gi');
-const START_RE = new RegExp(String.raw`\b(?:from|starts?|starting)\s+(?:on\s+)?(?:[a-z]+day,?\s+)?(?:${DATE_SRC})`, 'gi');
+const MON = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?`;
+/**
+ * Anything date-shaped: "04/11/2026", "04/11/26", "04/11" (no year), "04-11-2026", "04.11.2026" (dots only with a year, so a
+ * price or a size is not a date), "4 Nov", "4th November 2026", "Nov 4". A slash after a decimal ("£0.15/100g") is not a date.
+ */
+const DATE_TOKEN_RE = new RegExp([
+    String.raw`(?<![\d£.,/])(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?![\d/]|[.,]\d)`,
+    String.raw`(?<![\d£.,])(\d{1,2})\.(\d{1,2})\.(\d{2,4})(?!\d)`,
+    String.raw`(?<![\d£.,])(\d{1,2})(?:st|nd|rd|th)?\s+${MON}(?:,?\s+(\d{4}))?`,
+    String.raw`\b${MON}\s+(\d{1,2})(?:st|nd|rd|th)?(?![\d:])(?:,?\s+(\d{4}))?`,
+].join('|'), 'gi');
+/** A line that speaks about an offer: its dates are read; dates on other lines (best before, delivery slots) are not. */
+const OFFER_LINE_RE = /\b(?:offers?|valid|ends?|ending|until|till|expires?|expiring|promotion|promo|deal)\b|\b(?:clubcard|nectar|more\s+card|lidl\s+plus|asda\s+rewards)\s+prices?\b/i;
+const END_BEFORE_RE = /\b(?:until|till|til|to|ends?|ending|expires?|expiring|end\s+date:?|valid\s+(?:until|till|to)|before|by)\s+(?:on\s+)?(?:[a-z]+day,?\s+)?(?:the\s+)?$/i;
+const START_BEFORE_RE = /\b(?:from|starts?|starting|begins?|valid\s+from)\s+(?:on\s+)?(?:[a-z]+day,?\s+)?(?:the\s+)?$/i;
+const RANGE_BETWEEN_RE = /^\s*(?:-|–|—|to|until|till|through|thru)\s*$/i;
 
+/** One date token → 'YYYY-MM-DD', or null when it cannot be read. dd/mm with no year is today's year. */
 function isoFrom(m: RegExpMatchArray, today: IsoDay): IsoDay | null {
     let d: number; let mo: number; let y: number;
-    if (m[1]) {
-        d = Number(m[1]); mo = Number(m[2]); y = Number(m[3]);
-        if (y < 100) y += 2000;
-    } else {
-        d = Number(m[4]); mo = MONTHS.indexOf(m[5].slice(0, 3).toLowerCase()) + 1; y = m[6] ? Number(m[6]) : Number(today.slice(0, 4));
-    }
+    const yearOr = (v: string | undefined) => (v ? Number(v) : Number(today.slice(0, 4)));
+    if (m[1]) { d = Number(m[1]); mo = Number(m[2]); y = yearOr(m[3]); }
+    else if (m[4]) { d = Number(m[4]); mo = Number(m[5]); y = Number(m[6]); }
+    else if (m[7]) { d = Number(m[7]); mo = MONTHS.indexOf(m[8].slice(0, 3).toLowerCase()) + 1; y = yearOr(m[9]); }
+    else { d = Number(m[11]); mo = MONTHS.indexOf(m[10].slice(0, 3).toLowerCase()) + 1; y = yearOr(m[12]); }
+    if (y < 100) y += 2000;
     if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && y >= 2000 && y < 2100)) return null;
     const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    return Number.isFinite(Date.parse(`${iso}T00:00:00Z`)) ? iso : null;
+    const t = Date.parse(`${iso}T00:00:00Z`);
+    // 31/02 parses to 3 March in some engines: the day must survive the round trip.
+    return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === iso ? iso : null;
 }
 
 /**
- * Does the offer text say this offer is not on `today`: a printed end date before it, or a start date after it? A date that cannot
- * be read is ignored; an end date with no year is read in today's year (an offer that ended "2 Jan" read on 30 Dec is then
- * taken as ended: the safe direction, the regular price stays).
+ * Does the offer text say this offer is not on `today`? Read line by line, on lines that speak about an offer:
+ *  - an END date (after "until / ends / to / expires", or the second of two dates joined by "-", "to", "until") before today;
+ *  - a START date (after "from / starts", or the first of such a pair) after today;
+ *  - FAIL-SAFE (rework round 1): a date-shaped token that cannot be read, or whose role (start or end) is not clear, also counts:
+ *    the loyalty price is dropped and the regular price stays. A date with no year is read in today's year (an offer that
+ *    ended "2 Jan" read on 30 Dec is then taken as ended: the same safe direction).
  */
 export function offerNotCurrent(text: string, today: IsoDay): boolean {
-    for (const m of text.matchAll(END_RE)) {
-        const end = isoFrom(m, today);
-        if (end && end < today) return true;
-    }
-    for (const m of text.matchAll(START_RE)) {
-        const start = isoFrom(m, today);
-        if (start && start > today) return true;
+    for (const line of text.split('\n')) {
+        if (!OFFER_LINE_RE.test(line)) continue;
+        const found = [...line.matchAll(DATE_TOKEN_RE)].map((m) => ({ m, start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
+        const role: ('start' | 'end' | null)[] = found.map(() => null);
+        found.forEach((t, k) => {
+            const prev = found[k - 1];
+            const before = line.slice(prev ? prev.end : 0, t.start);
+            if (prev && RANGE_BETWEEN_RE.test(before)) { role[k] = 'end'; if (role[k - 1] !== 'end') role[k - 1] = 'start'; }
+            else if (END_BEFORE_RE.test(line.slice(0, t.start))) role[k] = 'end';
+            else if (START_BEFORE_RE.test(line.slice(0, t.start))) role[k] = 'start';
+        });
+        for (let k = 0; k < found.length; k++) {
+            const iso = isoFrom(found[k].m, today);
+            if (!iso || role[k] === null) return true;
+            if (role[k] === 'end' && iso < today) return true;
+            if (role[k] === 'start' && iso > today) return true;
+        }
     }
     return false;
 }
@@ -459,22 +497,23 @@ export function checkGroceryReading(
     const priceText = sanitizeFreeText(r.priceText, 120);
     if (amountMinor === null || !priceText || !snippetAppearsIn(priceText, src.text)) return { ok: false, reason: 'missing_price' };
     if (priceTextSupports(priceText, amountMinor, 'GBP') !== 'ok') return { ok: false, reason: 'missing_price' };
-    const priceLines = linesHolding(priceText, src.text);
-    const shelfLine = priceLines.find((l) => plainShelfPrice(l, amountMinor, shop.scheme));
-    if (!shelfLine) return { ok: false, reason: 'missing_price' };
+    const shelf = placesHolding(priceText, src.text).find((p) => plainShelfPrice(p.line, amountMinor, shop.scheme));
+    if (!shelf) return { ok: false, reason: 'missing_price' };
+    const shelfLine = shelf.line;
     if (src.kind === 'comparison' && !namesShopBeside(shelfLine, shop, amountMinor)) return { ok: false, reason: 'not_beside_shop' };
 
     const evidence: PriceEvidence = {
         amountMinor,
         currency: 'GBP',
         source: 'search',
-        seenDay: src.copyDay ?? today,
+        // Never a day after the person's today, whatever date the provider reports (rework round 1).
+        seenDay: src.copyDay && src.copyDay < today ? src.copyDay : today,
         shop: shop.name,
         url: src.url,
     };
 
     // ── The loyalty price (dropped, never guessed, on any doubt) ─────────
-    const loyalty = shop.scheme ? loyaltyFrom(r, src, shop, shop.scheme, amountMinor, today) : null;
+    const loyalty = shop.scheme ? loyaltyFrom(r, src, shop, shop.scheme, amountMinor, today, shelf.index) : null;
     if (loyalty !== null && shop.scheme) {
         evidence.loyaltyMinor = loyalty;
         evidence.loyaltyScheme = shop.scheme;
@@ -482,12 +521,15 @@ export function checkGroceryReading(
     return { ok: true, evidence };
 }
 
-function loyaltyFrom(r: GroceryReading, src: GrocerySource, shop: GroceryShop, scheme: LoyaltyScheme, regular: number, today: IsoDay): number | null {
+function loyaltyFrom(
+    r: GroceryReading, src: GrocerySource, shop: GroceryShop, scheme: LoyaltyScheme, regular: number, today: IsoDay, shelfIndex: number,
+): number | null {
     const claimed = majorToMinor(r.loyaltyPrice, 'GBP');
     const text = sanitizeFreeText(r.loyaltyText, 160);
     if (claimed === null || !text || !snippetAppearsIn(text, src.text)) return null;
     if (!(claimed < regular)) return null;
-    for (const line of linesHolding(text, src.text)) {
+    for (const { line, index } of placesHolding(text, src.text)) {
+        if (Math.abs(index - shelfIndex) > LOYALTY_LINE_GAP) continue;
         const hit = schemeHits(line, scheme).find((h) => h.minor === claimed);
         if (!hit) continue;
         // "Any 2 for £4 Clubcard Price", "Meal deal £3.85 Clubcard Price": not a unit price.
