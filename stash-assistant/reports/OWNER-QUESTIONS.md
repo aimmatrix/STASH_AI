@@ -1,11 +1,11 @@
 # Stash Assistant: every open owner question
 
-Updated 12 November 2026 (run 7 added questions 118 to 172, at the end). Your confirmed decisions are already implemented: £4.99 / ₦6,000 monthly, phone-only founder matching, founder collection pause, and closed sign-up plus deletion handling in waitlist mode.
+Updated 12 November 2026 (run 7 added questions 118 to 183, at the end). Your confirmed decisions are already implemented: £4.99 / ₦6,000 monthly, phone-only founder matching, founder collection pause, and closed sign-up plus deletion handling in waitlist mode.
 
 All remaining questions and current defaults follow. You can answer by number; the existing defaults keep working meanwhile.
 
 
-Every open question, once. The numbers are stable because other files cite them: a question dropped as settled leaves its number unused (section 14.5), the questions found in Phase 8 are 69 to 107, the final review's are 108 to 110, and the ones raised by building the owner's decisions of 11 Nov 2026 are 111 to 117, and run 7's (12 Nov 2026) are 118 onwards (R7 below is run 7, with the task that raised it). The tag at the end says where it came from: P0, P1, P3, P4, P5, P6 are the question number in that phase's report; Phase 2 has three lists, P2a (run 1), P2b (run 2) and P2c (run 4, "new in run 4"); P8 is Phase 8 (run 5), with the task that raised it (8.1 to 8.9) or A to F for the assumptions built from the owner's nine answers (`docs/stash-assistant/BUILD-LOOP-RESUME-3.md`); D11 is the build of the owner's decisions of 11 Nov 2026. Defaults are what the code does today; each is one named constant or function, so a change is small.
+Every open question, once. The numbers are stable because other files cite them: a question dropped as settled leaves its number unused (section 14.5), the questions found in Phase 8 are 69 to 107, the final review's are 108 to 110, and the ones raised by building the owner's decisions of 11 Nov 2026 are 111 to 117, and run 7's (12 Nov 2026) are 118 to 183 (R7 below is run 7, with the task that raised it). The tag at the end says where it came from: P0, P1, P3, P4, P5, P6 are the question number in that phase's report; Phase 2 has three lists, P2a (run 1), P2b (run 2) and P2c (run 4, "new in run 4"); P8 is Phase 8 (run 5), with the task that raised it (8.1 to 8.9) or A to F for the assumptions built from the owner's nine answers (`docs/stash-assistant/BUILD-LOOP-RESUME-3.md`); D11 is the build of the owner's decisions of 11 Nov 2026. Defaults are what the code does today; each is one named constant or function, so a change is small.
 
 **Messages and the daily rule**
 1. Daily-cap defaults (P0 4 to 7, P1 3): the free-week notice, the Sunday review, a promised event text and the subscription reminder share the day's one message as in 3.7 (the review carries the free-week line on Sundays; a promised event line rides on that evening's message, or goes first thing next morning). Confirm?
@@ -174,7 +174,7 @@ Every open question, once. The numbers are stable because other files cite them:
 149. R7 11.2: The read-back shows only "the account ending 4821", not the account name. Show the name too?
 150. R7 11.2: After a "no" to using the bank's account, a re-link offers it again. Right?
 
-**Run 7: the defaults the brief fixed, and what the code comments marked as owner questions** (151 onwards; Phase 12 and 13 reports may add more)
+**Run 7: the defaults the brief fixed, and what the code comments marked as owner questions** (151 to 172 from the brief and the code comments; 173 to 183 are what the Phase 12 and 13 reports raised that was not already asked here, renumbered; questions the reports repeated are merged into 166 to 171)
 151. R7 brief: May searched (Parallel) prices be shared or reused? Parallel's Customer Terms 2(b)(i) say no. Default: no (`SHARE_SEARCH_PRICES` = `false`, `SEARCH_REUSE` = `'off'`); receipts and typed prices are shared. Ask Parallel in writing, with the data agreement and UK addendum still owed.
 152. R7 9.2: Should a deleted person's receipt prices leave the shared book? Default: their key is removed from every row, a loyalty price is rebuilt from who is left, and a row with no contributor left is deleted (`forgetUser`).
 153. R7 9.2: How many people must agree before a typed price is shared, and how long is a price current? Default: 2 (`TYPED_PRICE_MIN_PEOPLE`), 30 days (`PRICE_FRESH_DAYS`; older shows as "last seen"); a reconciled receipt is shared at once; a searched page copy counts only if at most 1 day old (`MAX_COPY_AGE_DAYS`).
@@ -190,12 +190,23 @@ Every open question, once. The numbers are stable because other files cite them:
 163. R7 11.1: Split limits. Default: 5 a day, 10 people, £2,000 / ₦2,000,000 (`SPLITS_PER_DAY`, `SPLIT_MAX_PEOPLE`, `SPLIT_MAX_MINOR`).
 164. R7 11.1: Splitting a receipt item by item on the page? Not built: equal or typed amounts only (the maths is ported).
 165. R7 12.3: May Stash change the plan by itself for small changes? Default: no, every change needs a yes.
-166. R7 12.3: Which goes first in the Sunday review: money question, suggestion, leftover offer? Default: in that order.
+166. R7 12.3: Which goes first in the Sunday review: money question, suggestion, leftover offer? Default: in that order. Should that order also hold when no suggestion is due? (12.3)
 167. R7 13.2: Should "£120 until the 15th" become the budget? Default: no, an answer only (`runwayTurn` stores nothing). It runs under `CATEGORY_PLAN_ENABLED` and has no flag of its own; should it?
 168. R7 13.2: "Until the 5th" said on the 10th means the 5th of next month (`ROLL_PAST_ORDINAL_TO_NEXT_MONTH`), and a month and day within 92 days is next year (`NEXT_YEAR_WITHIN_DAYS`). Confirm, or ask?
-169. R7 12.1: A budget by category needs 4 full weeks of history (`PLAN_MIN_WEEKS`; the brief said 8 to 12 weeks) and reads the latest 12 (`PLAN_WEEKS`). 4 or 8 as the minimum?
-170. R7 12.2: The words read as categories ("going out", "groceries", "takeaway", "fuel"; `CATEGORY_WORDS`). Add drinks, gym?
+169. R7 12.1: A budget by category needs 4 full weeks of history (`PLAN_MIN_WEEKS`; the brief said 8 to 12 weeks) and reads the latest 12 (`PLAN_WEEKS`). 4 or 8 as the minimum? (12.1)
+170. R7 12.2: The words read as categories ("going out", "groceries", "takeaway", "fuel"; `CATEGORY_WORDS`). Add drinks, gym? Is "drinks" Food or Entertainment, and where does "gym" go? (12.2)
 171. R7 13.1: A screenshot row is added only at confidence 0.5 or more (`MIN_ROW_CONFIDENCE`), and a bill, subscription, rent or savings row is left out (the plan already sets bills aside). Right?
 172. R7 doc: Should `basket_ask`, `split_nudge` or `plan_suggest` ever go outside the 24-hour window as WhatsApp templates? Default: no, inside the window only (`KIND_RULES`); draft texts are in `docs/whatsapp-templates.md` section 7.
+173. R7 12.1: Accuracy bar. Across 50 draws the category plan is at parity with the plain long-run average over 20 weeks (median ratio 1.00, range 0.85 to 1.13), and better for a lumpy shopper over the next 4 weeks and on a one-off spike; the original bar "never worse than naive over 4 weeks" was replaced because 4 weeks of synthetic data is noise. Is that the bar you want?
+174. R7 12.1: `EARN_MARGIN` 0.95: a noisier forecasting method must beat the steadier one by 5% to be used. Right?
+175. R7 12.2: With no plan saved, "how's food" is answered as before. Suggest building a plan instead?
+176. R7 12.2, 13.2: A bare "£120 until Wednesday" said on a Wednesday asks which Wednesday instead of logging a spend. OK?
+177. R7 12.3: Save income and bills with the plan, so a new goal does not trigger a rebuild suggestion (today the rebuild reason reads the weekly figure)?
+178. R7 12.3: The suggestion floor is £5 / ₦10,000 (`SUGGEST_MIN_CHANGE`), with 5% of the week (`MATTERS_SHARE`). Right?
+179. R7 12.3: Should an ignored suggestion be snoozed, rather than coming back every Sunday? (Only a no or a yes snoozes today.)
+180. R7 12.3: A gig worker whose weekly figure swings gets a rebuild suggestion most fortnights. Suppress it for variable income?
+181. R7 13.2: Runway counts the end day (a lower daily figure, so Stash never promises more than the money allows). Count to the day before instead?
+182. R7 13.1: Screenshots add only today's and yesterday's rows (yesterday when it is a counted day). Allow earlier counted days of this week?
+183. R7 13.1: A typed log of the same amount within 3 days that names no shop leaves a screenshot row out as "may already be counted", so a real second spend can be lost unless typed. Ask instead?
 
-That is 153 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 30 from Phase 8 (73 to 107, less 82, 85, 86, 105 and 106), 2 from the final review (108 and 110), 7 from building the owner's decisions of 11 Nov 2026 (111 to 117) and 55 from run 7 (118 to 172). Ten questions (69, 70, 71, 72, 82, 85, 86, 105, 106 and 109) were settled by the owner on 11 Nov 2026, nine from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's earlier answers, and eleven earlier ones before that (section 14.5).
+That is 164 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 30 from Phase 8 (73 to 107, less 82, 85, 86, 105 and 106), 2 from the final review (108 and 110), 7 from building the owner's decisions of 11 Nov 2026 (111 to 117) and 66 from run 7 (118 to 183). Ten questions (69, 70, 71, 72, 82, 85, 86, 105, 106 and 109) were settled by the owner on 11 Nov 2026, nine from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's earlier answers, and eleven earlier ones before that (section 14.5).

@@ -19,18 +19,18 @@ Across 50 draws (seeds and persona Mondays), over 20 weeks the category plan is 
 ## Dependency changes
 None. package.json gained the `eval:plan` script (runs `tsx` directly, loads no key).
 
-## Questions for the owner (continuing from 172)
+## Questions for the owner (renumbered 12 Nov 2026 to match `OWNER-QUESTIONS.md`: 173 to 183 are new; those repeating an earlier question carry its number, 166 to 171)
 173. Accuracy bar: parity with the long-run average over 20 weeks, better on lumpy weeks and spikes. Is that the bar you want? (12.1)
-174. `PLAN_MIN_WEEKS` 4 full weeks before a plan, or 8? (12.1)
-175. `EARN_MARGIN` 0.95: a noisier forecasting method must beat the steadier one by 5% to be used. Right? (12.1)
-176. With no plan saved, "how's food" is answered as before. Suggest building a plan instead? (12.2)
-177. Category words (`CATEGORY_WORDS`): is "drinks" Food or Entertainment; where does "gym" go? (12.2)
-178. A bare "£120 until Wednesday" said on a Wednesday asks which Wednesday instead of logging a spend. OK? (12.2)
-179. Save income and bills with the plan so a new goal does not trigger a rebuild suggestion? (12.3)
-180. The suggestion floor is £5 / ₦10,000 (`SUGGEST_MIN_CHANGE`). Right? (12.3)
-181. Should the full prompt order (money question, suggestion, leftover offer) apply even when no suggestion is due? (12.3)
-182. Should an ignored suggestion be snoozed, rather than coming back every Sunday? (12.3)
-183. A gig worker whose weekly figure swings gets a rebuild suggestion most fortnights. Suppress for variable income? (12.3)
+169. `PLAN_MIN_WEEKS` 4 full weeks before a plan, or 8? (12.1)
+174. `EARN_MARGIN` 0.95: a noisier forecasting method must beat the steadier one by 5% to be used. Right? (12.1)
+175. With no plan saved, "how's food" is answered as before. Suggest building a plan instead? (12.2)
+170. Category words (`CATEGORY_WORDS`): is "drinks" Food or Entertainment; where does "gym" go? (12.2)
+176. A bare "£120 until Wednesday" said on a Wednesday asks which Wednesday instead of logging a spend. OK? (12.2)
+177. Save income and bills with the plan so a new goal does not trigger a rebuild suggestion? (12.3)
+178. The suggestion floor is £5 / ₦10,000 (`SUGGEST_MIN_CHANGE`). Right? (12.3)
+166. Should the full prompt order (money question, suggestion, leftover offer) apply even when no suggestion is due? (12.3)
+179. Should an ignored suggestion be snoozed, rather than coming back every Sunday? (12.3)
+180. A gig worker whose weekly figure swings gets a rebuild suggestion most fortnights. Suppress for variable income? (12.3)
 
 ## Risks
 - The review can show a week-scaled target and the saved weekly target in one message ("weekly target" wording added).

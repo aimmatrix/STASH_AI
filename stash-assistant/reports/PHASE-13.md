@@ -11,10 +11,10 @@ Already in the assistant, so not ported: safe to spend, plan a bigger day, weekl
 | 13.1 bank-app screenshots | b939548b, cf29fe36 | 1 | PASS after rework. For people with no linked bank: "I read 6 payments, £84.20, Mon to Wed. Add them?"; a yes adds today's and yesterday's money-out rows as one batch with one undo; rows already counted, money in, unclear rows, bills and older days are left out and named. Rework: rows that turned into another day are named honestly; a caption spend is hidden only by an offered money-out row; "add them" / "go on" are yeses. |
 | 13.3 one pattern line in the review | — | — | Skipped (optional; the brief allows it when the night is short). |
 
-## Questions for the owner (continuing from 183)
-184. Runway: the end day is counted (lower daily figure). Count to the day before instead? (13.2)
-185. Runway: "until the 5th" said on the 10th rolls to next month. Ask instead? (13.2)
-186. Runway has no flag of its own (it runs under `CATEGORY_PLAN_ENABLED`). Separate `RUNWAY_ENABLED`? (13.2)
-187. Screenshots add only today's and yesterday's rows. Allow earlier counted days of this week? (13.1)
-188. Screenshot rows below 0.5 confidence (or with none) are left out as unclear. Right? (13.1)
-189. A typed log of the same amount within 3 days that names no shop leaves a screenshot row out as "may already be counted" (so a real second spend can be lost unless typed). Ask instead? (13.1)
+## Questions for the owner (renumbered 12 Nov 2026 to match `OWNER-QUESTIONS.md`: 181 to 183 are new; the others repeat an earlier question and carry its number, 166 to 171)
+181. Runway: the end day is counted (lower daily figure). Count to the day before instead? (13.2)
+168. Runway: "until the 5th" said on the 10th rolls to next month. Ask instead? (13.2)
+167. Runway has no flag of its own (it runs under `CATEGORY_PLAN_ENABLED`). Separate `RUNWAY_ENABLED`? (13.2)
+182. Screenshots add only today's and yesterday's rows. Allow earlier counted days of this week? (13.1)
+171. Screenshot rows below 0.5 confidence (or with none) are left out as unclear. Right? (13.1)
+183. A typed log of the same amount within 3 days that names no shop leaves a screenshot row out as "may already be counted" (so a real second spend can be lost unless typed). Ask instead? (13.1)
