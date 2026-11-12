@@ -33,6 +33,11 @@ test/sqliteStore.spec.ts "three processes opening at once" fails under full-suit
 | 13.2 runway module | PASS (not wired) | 8c3b88a0, rework c80a4999 | 5,988 | 1 | wire in 12.2 |
 | 11.1 split chat flow | PASS | 330c55d8, rework 1077397a | 5,991 | 1 | |
 | 11.4 did they pay | PASS | 11cabd5d, a3bb5f85, 4ecdb96e | 6,114 | 2 | |
-| 11.2 how to pay me | PASS | 8e6150e1, rework 806db1e3 | 6,093 | 1 | small follow-up running |
+| 11.2 how to pay me | PASS | 8e6150e1, rework 806db1e3, follow-up 320f39e7 | 6,093 | 1 | |
 | Phase 11 report | done | reports/PHASE-11.md | | | |
-| 12.2 plan in chat + runway hook | building | | | | |
+| 12.2 plan in chat + runway hook | PASS | 833ad6a9, rework a171fad3 | 6,278 | 1 | |
+| 13.1 bank-app screenshots | PASS | b939548b, rework cf29fe36 | 6,287 | 1 | |
+| 14.1 documents | committed, review at the end | d65290d7 | | | |
+| 12.3 plan suggestions | in review | 4e0e3cbc | 6,327 | | (builder hit the 5-hour limit at ~02:00; resumed 07:20) |
+| 13.3 pattern line | skipped (optional) | | | | |
+| Sonnet end-to-end test (owner's request) | running | | | | |
