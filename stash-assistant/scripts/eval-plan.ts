@@ -4,7 +4,10 @@
 // a lumpy fortnightly shopper, a gig worker in naira, a thin three-week history) it prints the plan built today and backtestPlan's
 // score over the last 4 and the last 20 full weeks: the median error per category-week and the share within 20%, beside the naive
 // "mean of all weeks" plan scored on the same category-weeks. Each build chooses its methods only on weeks before the window scored.
-// The 4-week score is shown but is noise on synthetic weeks (about 20 category-weeks); the 20-week score is the bar.
+// One table is one draw, and one draw is luck either way (task 12.1 review): so it also prints a multi-draw summary, the 20-week
+// engine / naive ratio over many draws of each fixture (the lumpy shopper and the gig worker with other seeds, the demo people on
+// seven Mondays), and for the lumpy shopper the two results that hold on every draw (the next 4 weeks, and Shopping, whose one-off
+// spike is set aside).
 import { fileURLToPath } from 'node:url';
 import { analyse, obligationTxnIds, usualWeekOf } from '../src/engine/analyse';
 import { planWeek } from '../src/engine/budget';
@@ -12,9 +15,10 @@ import {
   BACKTEST_LONG_WEEKS, BACKTEST_WEEKS, backtestPlan, buildCategoryPlan, type BacktestScore, type CategoryPlanBuild, type PlanBacktest,
 } from '../src/engine/categoryPlan';
 import { PERSONA_LIST } from '../src/fixtures/personas';
-import { PLAN_FIXTURES } from '../src/fixtures/planHistories';
+import { GIG_SEED, LUMPY_SEED, PLAN_FIXTURES, gigWorkerWith, lumpyShopperWith } from '../src/fixtures/planHistories';
 import { formatIn } from '../src/money';
-import type { CurrencyCode, IsoDay, Txn } from '../src/types';
+import { addDays } from '../src/clock';
+import type { CurrencyCode, IsoDay, PlanCategory, Txn } from '../src/types';
 
 /** The demo people are read on the same Monday as test/detection.personas.spec.ts. */
 export const EVAL_PLAN_AS_OF: IsoDay = '2026-11-09';
@@ -27,7 +31,7 @@ export interface EvalPlanRow {
   build: CategoryPlanBuild;
   /** Scored over the last BACKTEST_WEEKS (4) weeks: shown, noisy. */
   short: PlanBacktest;
-  /** Scored over the last BACKTEST_LONG_WEEKS (20) weeks: the accuracy bar. */
+  /** Scored over the last BACKTEST_LONG_WEEKS (20) weeks. */
   long: PlanBacktest;
 }
 
@@ -39,6 +43,134 @@ function rowFor(id: string, label: string, currency: CurrencyCode, history: Txn[
   const short = backtestPlan({ ...common, weeks: BACKTEST_WEEKS });
   const long = backtestPlan({ ...common, weeks: BACKTEST_LONG_WEEKS });
   return { id, label, currency, weeklyFigure: week.budget, build, short, long };
+}
+
+function backtestsFor(history: Txn[], asOf: IsoDay, currency: CurrencyCode): { short: PlanBacktest; long: PlanBacktest } {
+  const a = analyse({ txns: history, asOf });
+  const common = { txns: a.txns, obligationTxnIds: obligationTxnIds(a), today: asOf, currency, rules: a.rules };
+  return { short: backtestPlan({ ...common, weeks: BACKTEST_WEEKS }), long: backtestPlan({ ...common, weeks: BACKTEST_LONG_WEEKS }) };
+}
+
+// ---- many draws ------------------------------------------------------------------------------------------------------------------
+
+/** The other seeds each seeded fixture is drawn with, besides its default. */
+export const LUMPY_DRAW_SEEDS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+export const GIG_DRAW_SEEDS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];
+/** The demo people are drawn on seven consecutive Mondays ending EVAL_PLAN_AS_OF. */
+export const PERSONA_DRAW_MONDAYS: readonly IsoDay[] = Array.from({ length: 7 }, (_, k) => addDays(EVAL_PLAN_AS_OF, -7 * (6 - k)));
+
+/** One category's error over a window: the median and the mean of its cells, engine and naive. */
+export interface CategoryError { engine: number; naive: number; engineMean: number; naiveMean: number }
+
+/** One category's error over a window (null when it has no cells). */
+function categoryError(b: PlanBacktest, category: PlanCategory): CategoryError | null {
+  const cells = b.weeks.flatMap((w) => w.engine.map((c, n) => ({ c, naive: w.naive[n] }))).filter((x) => x.c.category === category);
+  if (cells.length === 0) return null;
+  const med = (xs: number[]) => {
+    const s = [...xs].sort((p, q) => p - q);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+  const avg = (xs: number[]) => xs.reduce((t, x) => t + x, 0) / xs.length;
+  return {
+    engine: med(cells.map((x) => x.c.errorMinor)), naive: med(cells.map((x) => x.naive.errorMinor)),
+    engineMean: avg(cells.map((x) => x.c.errorMinor)), naiveMean: avg(cells.map((x) => x.naive.errorMinor)),
+  };
+}
+
+const ratioOf = (b: PlanBacktest): number | null =>
+  (b.engine.medianErrorMinor === null || !b.naive.medianErrorMinor ? null : b.engine.medianErrorMinor / b.naive.medianErrorMinor);
+
+export interface PlanDraw {
+  fixture: string;
+  /** 'seed 7101' or 'Monday 2026-11-09'. */
+  draw: string;
+  /** 20-week engine / naive median error (null when nothing was scored). */
+  ratio20: number | null;
+  /** 4-week engine and naive median errors. */
+  engine4: number | null;
+  naive4: number | null;
+  /** Shopping's own error over the 4 and the 20 weeks (null when Shopping was never a plan category). */
+  shopping4: CategoryError | null;
+  shopping20: CategoryError | null;
+}
+
+function drawOf(fixture: string, draw: string, history: Txn[], asOf: IsoDay, currency: CurrencyCode): PlanDraw {
+  const { short, long } = backtestsFor(history, asOf, currency);
+  return {
+    fixture, draw, ratio20: ratioOf(long), engine4: short.engine.medianErrorMinor, naive4: short.naive.medianErrorMinor,
+    shopping4: categoryError(short, 'Shopping'), shopping20: categoryError(long, 'Shopping'),
+  };
+}
+
+/** Every draw, in a fixed order. Deterministic. */
+export function evalPlanDraws(): PlanDraw[] {
+  const draws: PlanDraw[] = [];
+  for (const p of PERSONA_LIST) {
+    for (const monday of PERSONA_DRAW_MONDAYS) draws.push(drawOf(p.id, `Monday ${monday}`, p.history(monday), monday, 'GBP'));
+  }
+  for (const seed of [LUMPY_SEED, ...LUMPY_DRAW_SEEDS]) {
+    const f = lumpyShopperWith(seed);
+    draws.push(drawOf(f.id, `seed ${seed}`, f.history(), f.asOf, f.currency));
+  }
+  for (const seed of [GIG_SEED, ...GIG_DRAW_SEEDS]) {
+    const f = gigWorkerWith(seed);
+    draws.push(drawOf(f.id, `seed ${seed}`, f.history(), f.asOf, f.currency));
+  }
+  return draws;
+}
+
+export interface DrawSummary {
+  fixture: string;
+  draws: number;
+  /** Over the draws: the median, worst (highest) and best (lowest) 20-week engine / naive ratio. */
+  medianRatio: number;
+  worstRatio: number;
+  bestRatio: number;
+  /** The share of draws where the engine's 20-week error is at or under the naive plan's. */
+  atOrUnderShare: number;
+}
+
+/** One row per fixture, then 'all' (every draw of every fixture pooled). */
+export function summariseDraws(draws: readonly PlanDraw[]): DrawSummary[] {
+  const out: DrawSummary[] = [];
+  for (const fixture of [...new Set(draws.map((d) => d.fixture)), 'all']) {
+    const ratios = draws.filter((d) => (fixture === 'all' || d.fixture === fixture) && d.ratio20 !== null)
+      .map((d) => d.ratio20 as number).sort((a, b) => a - b);
+    if (ratios.length === 0) continue;
+    const m = Math.floor(ratios.length / 2);
+    out.push({
+      fixture,
+      draws: ratios.length,
+      medianRatio: ratios.length % 2 ? ratios[m] : (ratios[m - 1] + ratios[m]) / 2,
+      worstRatio: ratios[ratios.length - 1],
+      bestRatio: ratios[0],
+      atOrUnderShare: ratios.filter((r) => r <= 1).length / ratios.length,
+    });
+  }
+  return out;
+}
+
+export function formatDrawSummary(summary: readonly DrawSummary[], draws: readonly PlanDraw[]): string {
+  const head = ['fixture', 'draws', 'median 20w ratio', 'worst', 'best', 'engine <= naive'];
+  const body = summary.map((s) => [
+    s.fixture, String(s.draws), s.medianRatio.toFixed(2), s.worstRatio.toFixed(2), s.bestRatio.toFixed(2), `${Math.round(s.atOrUnderShare * 100)}%`,
+  ]);
+  const lines = [head, ...body];
+  const widths = head.map((_, n) => Math.max(...lines.map((l) => l[n].length)));
+  const fmt = (l: string[]) => `| ${l.map((c, n) => c.padEnd(widths[n])).join(' | ')} |`;
+  const lumpy = draws.filter((d) => d.fixture === 'lumpy');
+  const next4 = lumpy.filter((d) => d.engine4 !== null && d.naive4 !== null && d.engine4 < d.naive4).length;
+  const under = (pick: (d: PlanDraw) => boolean) => lumpy.filter(pick).length;
+  const s4 = under((d) => d.shopping4 !== null && d.shopping4.engine < d.shopping4.naive);
+  const s20mean = under((d) => d.shopping20 !== null && d.shopping20.engineMean < d.shopping20.naiveMean);
+  const s20median = under((d) => d.shopping20 !== null && d.shopping20.engine < d.shopping20.naive);
+  return [
+    fmt(head), `|${widths.map((w) => '-'.repeat(w + 2)).join('|')}|`, ...body.map(fmt),
+    `Lumpy shopper, next 4 weeks: engine under naive on ${next4} of ${lumpy.length} draws.`,
+    `Lumpy shopper, Shopping (one-off spike set aside): engine under naive on ${s4} of ${lumpy.length} draws over the next 4 weeks;`,
+    `  over 20 weeks on ${s20mean} of ${lumpy.length} by mean error, ${s20median} of ${lumpy.length} by median error.`,
+  ].join('\n');
 }
 
 /** Every row of the table, in a fixed order: the four demo people, then the plan fixtures. Deterministic. */
@@ -87,6 +219,11 @@ function main(): number {
   console.log('methods chosen only on weeks before the window scored). Error = median |forecast of a usual week - what was spent| per');
   console.log('category-week. Naive = mean of all weeks, same category-weeks. Ratio = engine / naive. The 4-week columns are noise.');
   console.log(formatEvalPlan(rows));
+  const draws = evalPlanDraws();
+  console.log('');
+  console.log(`Many draws (20-week engine / naive ratio; lumpy: seeds ${LUMPY_SEED}, ${LUMPY_DRAW_SEEDS.join(', ')}; gig: seeds ${GIG_SEED}, ${GIG_DRAW_SEEDS.join(', ')};`);
+  console.log(`the demo people on the Mondays ${PERSONA_DRAW_MONDAYS[0]} to ${PERSONA_DRAW_MONDAYS[PERSONA_DRAW_MONDAYS.length - 1]}):`);
+  console.log(formatDrawSummary(summariseDraws(draws), draws));
   return 0;
 }
 

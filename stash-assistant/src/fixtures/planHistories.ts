@@ -16,6 +16,10 @@ export interface PlanFixture {
   history(): Txn[];
 }
 
+/** The seeds the fixtures use by default (the published eval:plan table). Another seed is another draw of the same person. */
+export const LUMPY_SEED = 7101;
+export const GIG_SEED = 7202;
+
 const AS_OF: IsoDay = '2026-11-09';
 
 type Row = { amount: number; description: string; type?: TxnType; category?: Category; counterparty?: string };
@@ -49,7 +53,8 @@ const LUMPY_CALMER_FROM: IsoDay = addDays(AS_OF, -7 * 10); // a cheaper life for
 const LUMPY_SOFA: IsoDay = addDays(AS_OF, -7 * 6 + 2);
 const LUMPY_SHOP_ANCHOR: IsoDay = addDays(AS_OF, -2); // a Saturday: the big shop is every other Saturday
 
-export const lumpyShopper: PlanFixture = {
+/** The lumpy shopper drawn with `seed` (the same story beats: gap, sofa, calmer months; other amounts and days). */
+export const lumpyShopperWith = (seed: number): PlanFixture => ({
   id: 'lumpy', label: 'Lumpy fortnightly shopper', currency: 'GBP', asOf: AS_OF,
   history: () => build('lumpy', LUMPY_FROM, addDays(AS_OF, -1), (d, rng) => {
     if (d >= LUMPY_GAP[0] && d <= LUMPY_GAP[1]) return [];
@@ -68,22 +73,24 @@ export const lumpyShopper: PlanFixture = {
     if (weekdayOf(d) === 5 && r() < (calm ? 0.35 : 0.6)) rows.push({ amount: -randInt(r, 1400, 3200), description: 'WETHERSPOON' });
     if (d === LUMPY_SOFA) rows.push({ amount: -64900, description: 'IKEA LTD' });
     return rows;
-  }, 7101),
-};
+  }, seed),
+});
+export const lumpyShopper: PlanFixture = lumpyShopperWith(LUMPY_SEED);
 
 // ---- the gig worker (NGN) ------------------------------------------------------------------------------------------------------
 
 const GIG_FROM: IsoDay = addDays(AS_OF, -7 * 26);
 /** How busy a week was (0.5 slow to 1.5 good): pay, fuel, food out and nights out all follow it. */
-function gigWeekFactor(d: IsoDay): number {
-  return 0.5 + rngFor(7202, `week|${weekStartOf(d)}`)();
+function gigWeekFactor(d: IsoDay, seed: number): number {
+  return 0.5 + rngFor(seed, `week|${weekStartOf(d)}`)();
 }
 const NAIRA = 100; // kobo in a naira
 
-export const gigWorker: PlanFixture = {
+/** The gig worker drawn with `seed` (which weeks are busy, and every amount). */
+export const gigWorkerWith = (seed: number): PlanFixture => ({
   id: 'gig', label: 'Gig worker, Lagos (NGN)', currency: 'NGN', asOf: AS_OF,
   history: () => build('gig', GIG_FROM, addDays(AS_OF, -1), (d, rng) => {
-    const f = gigWeekFactor(d);
+    const f = gigWeekFactor(d, seed);
     const rows: Row[] = [];
     const r = rng('day');
     if (weekdayOf(d) === 2) {
@@ -101,8 +108,9 @@ export const gigWorker: PlanFixture = {
     if (r() < 0.12) rows.push({ amount: -randInt(r, 5_000, 30_000) * NAIRA, description: 'JUMIA NIGERIA', category: 'Shopping' });
     if (r() < 0.25) rows.push({ amount: -randInt(r, 1_000, 3_000) * NAIRA, description: 'MTN AIRTIME VTU', category: 'Bills' });
     return rows;
-  }, 7202),
-};
+  }, seed),
+});
+export const gigWorker: PlanFixture = gigWorkerWith(GIG_SEED);
 
 // ---- the thin history (GBP) ----------------------------------------------------------------------------------------------------
 
