@@ -393,7 +393,7 @@ export function splitClaimedHook(deps: Pick<Deps, 'store' | 'clock'>): (state: U
 export type SplitPaidReply = { kind: 'yes' } | { kind: 'part'; amount: number } | { kind: 'too_much' } | { kind: 'how_much' } | { kind: 'let_go' };
 
 const PART_RE = /\b(?:half|some|part|partly|partially|most|bit|little|only)\b|\bnot all\b/;
-const NEGATION_RE = /\b(?:no|nope|nah|not|hasn't|hasnt|haven't|havent|didn't|didnt|isn't|isnt|wasn't|wasnt|yet|nothing|never)\b/;
+const NEGATION_RE = /\b(?:no|nope|nah|not|hasn't|hasnt|haven't|havent|didn't|didnt|isn't|isnt|wasn't|wasnt|yet|nothing|never|still)\b|n't\b/;
 const PAY_RE = /\b(?:paid|pay|payed|sent|transferred|gave|given|got|received|arrived|came|back)\b/;
 const YES_RE = /\b(?:yes|yeah|yep|yup|ya|yea|aye|ok|okay|sure|correct|right)\b/;
 /** One amount: '10', '£10', '10.50', '1,000', '10 quid', '₦5,000'. A pence ('50p') or scale ('2k') suffix is not read here. */
@@ -434,22 +434,45 @@ export function readSplitPaidReply(state: UserState, q: Question, raw: string, o
   const words = rest.split(/[^a-z']+/).map((w) => w.replace(/^'+|'+$/g, '')).filter(Boolean).filter((w) => w !== name && w !== `${name}'s`);
   if (words.some((w) => !ALLOWED.has(w))) return null;
   const said = words.join(' ');
+  // Rework round 2. FAIL-SAFE (direction): the money must go from them to the person. "i paid 20", "i gave him 20" (the person paid),
+  // "he got 20", "she received 20" (they were paid), "he paid her 20" (someone else was): none of them is a payment of this share.
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const plain = rest.replace(/\s+/g, ' ').trim();
+  if (/\b(?:i|i've|ive)\s+(?:(?:have|had|already|just|only)\s+)*(?:paid|pay|payed|gave|given|sent|transferred)\b/.test(plain)) return null;
+  if (new RegExp(`\\b(?:he|she|they|him|her|them|${esc})(?:'s|'ve)?\\s+(?:(?:has|have|had|already|just)\\s+)*(?:got|received)\\b`).test(plain)) return null;
+  if (/\b(?:paid|pay|payed|gave|given|sent|transferred)\s+(?:him|her|them)\b/.test(plain)) return null;
   const part = PART_RE.test(said);
+  // Rework round 2. FAIL-SAFE (a user's sentence): ANY negative ("he hasn't paid the 20", "not yet, he paid 10", "she never paid me the
+  // 20") is not read here: the usual answer path reads it as a no, so the amount in it never decides anything. The only negatives read are
+  // those that plainly correct the amount: "no, only 10", "no, just 10", "no, 10 not 20" (the first amount is what was paid).
+  const leadNo = /^(?:no|nope|nah)\b/.test(t);
+  const correction = amounts.length === 2 && /^(?:no|nope|nah)[\s,]+(?:£|₦)?\d[\d,.]*(?:\s?(?:quid|pounds?|naira))?\s+not\s+(?:£|₦)?\d[\d,.]*(?:\s?(?:quid|pounds?|naira))?$/.test(t);
+  const onlyFix = leadNo && amounts.length === 1 && /\b(?:only|just)\b/.test(said)
+    && !NEGATION_RE.test(said.replace(/^(?:no|nope|nah)\b/, ''));
   const negated = NEGATION_RE.test(said.replace(/\bnot all\b/g, ''));
+  if (negated && !correction && !onlyFix) {
+    if (o.howMuchAsked) return { kind: 'let_go' };
+    // A negative about this payment ("he hasn't paid the 20", "not yet, he paid 10"): it is answered here as a plain no, so the usual
+    // routing never reads its amount as a spend ("paid 20"). The no is kept on the question (as the answer path does: the share stays
+    // open, a credit it was about goes to the normal money-in rules, a claim is taken back), and the router says nothing changed.
+    // A bare "no" / "not yet" with no amount and no pay word still goes the usual answer path (it must be recent).
+    if (amounts.length === 0 && !PAY_RE.test(said)) return null;
+    q.status = 'answered';
+    q.answer = '2'; // (its time is set by letSplitQuestionGo, which the router calls for let_go straight after)
+    return { kind: 'let_go' };
+  }
   const pays = PAY_RE.test(said);
-  if (amounts.length > 1) return o.howMuchAsked ? { kind: 'let_go' } : { kind: 'how_much' };
-  if (amounts.length === 1) {
+  if (amounts.length > 1 && !correction) return o.howMuchAsked ? { kind: 'let_go' } : { kind: 'how_much' };
+  if (amounts.length >= 1) {
     const amount = amounts[0];
     if (!(amount > 0)) return null;
-    if (words.length > 0 && !o.howMuchAsked && !pays && !part && !YES_RE.test(said)) return null;
-    if (negated && !pays) return null;
+    if (words.length > 0 && !o.howMuchAsked && !pays && !part && !YES_RE.test(said) && !correction && !onlyFix) return null;
     const left = leftToPay(hit.person);
     if (amount > left) return { kind: 'too_much' };
     return amount === left ? { kind: 'yes' } : { kind: 'part', amount };
   }
   if (o.howMuchAsked) return { kind: 'let_go' };
   if (part) return { kind: 'how_much' };
-  if (negated) return null; // a no: the usual answer path
   if (pays) return { kind: 'yes' };
   return null; // a bare "yes": the usual answer path (it must be recent)
 }
@@ -474,6 +497,7 @@ export function recordSplitPart(state: UserState, q: Question, amount: number, n
 
 /** "How much did Jay pay?" was asked and the reply did not say: the question is let go (never asked again), the share left as it is. */
 export function letSplitQuestionGo(state: UserState, q: Question, now: Date): void {
+  if (q.status === 'answered') { q.answeredAt = now.toISOString(); settleSplits(state, now); return; } // a no (readSplitPaidReply): kept as answered
   q.status = 'skipped';
   q.answeredAt = now.toISOString();
   const a = decodeSplitAsk(q.subjectId);

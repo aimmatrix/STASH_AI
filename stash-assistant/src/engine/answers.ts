@@ -165,7 +165,7 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
     case 'split_paid': {
       // FAIL-SAFE (a user's sentence, and money in): only a plain yes marks a share paid. A no, "not yet", "hasn't", "something else"
       // leaves it open; anything else is not understood (asked once more, then let go), so it never marks anything paid.
-      if (no || has(/\b(?:not yet|not (?:that|them|him|her|it|paid|arrived|in)|hasn'?t|haven'?t|didn'?t|isn'?t|wasn'?t|nothing|someone else|something else|no sign|still waiting)\b/)) return pick('not_repayment');
+      if (no || has(/\b(?:not yet|not (?:that|them|him|her|it|paid|arrived|in)|hasn'?t|haven'?t|didn'?t|isn'?t|wasn'?t|never|nothing|someone else|something else|no sign|still waiting)\b/)) return pick('not_repayment');
       // Rework round 1: a yes with a part word or an amount ("yes half of it", "yes 10", "yeah most of it") is NOT a plain yes: it never
       // closes the whole share here (brain/splitPaid.ts readSplitPaidReply records the part, or asks how much, before this is reached).
       if (/\d/.test(t) || /\b(?:half|some|part|partly|partially|most|bit|little|only)\b|\bnot all\b/.test(t)) return null;

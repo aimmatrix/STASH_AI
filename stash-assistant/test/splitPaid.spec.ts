@@ -399,7 +399,7 @@ describe('rework round 1: only a plain yes closes the whole share; a part is rec
       expect(w.s().flow).toBeUndefined();
     });
 
-  it.each(['yes 10', "he's paid 10", 'paid 10', 'yes £10', 'jay paid 10', 'Jay paid £10', 'no, he paid 10'])('"%s" records £10 paid, the share stays open, spending unchanged, nothing logged', async (reply) => {
+  it.each(['yes 10', "he's paid 10", 'paid 10', 'yes £10', 'jay paid 10', 'Jay paid £10'])('"%s" records £10 paid, the share stays open, spending unchanged, nothing logged', async (reply) => {
     const w = await nudged();
     const before = w.week();
     const spends = spendCount(w.s());
@@ -410,6 +410,59 @@ describe('rework round 1: only a plain yes closes the whole share; a part is rec
     expect(w.week()).toBe(before);
     expect(spendCount(w.s())).toBe(spends);
     expect(w.waiting().filter((q) => q.status === 'asked')).toEqual([]);
+  });
+
+  it.each([
+    'he hasn\'t paid the 20', 'he still hasn\'t paid 20', 'no he hasn\'t sent the 20 yet', 'she didn\'t pay the 20', 'he never paid me the 20',
+    'he hasn\'t paid 10', 'not yet, he paid 10', 'no he paid 10', 'he hasn’t paid the 20', 'nope not 20',
+  ])('round 2: a negative "%s" never marks anything paid: the share stays open with nothing paid, spending unchanged', async (reply) => {
+    const w = await nudged();
+    const before = w.week();
+    const spends = spendCount(w.s());
+    const q = w.waiting()[0];
+    // Read here as a plain no (so its amount is never read as a spend), or left to the usual answer path, which reads it as a no.
+    expect([null, 'let_go']).toContain(readSplitPaidReply(w.s(), structuredClone(q), reply, { howMuchAsked: false })?.kind ?? null);
+    clean(await w.say(reply));
+    expect(w.s().questions.find((x) => x.id === q.id)).toMatchObject({ status: 'answered', answer: '2' });
+    expect(w.person(JAY).status).toBe('open');
+    expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+    expect(w.person(JAY).paidAt).toBeUndefined();
+    expect(w.week()).toBe(before);
+    expect(spendCount(w.s())).toBe(spends);
+  });
+
+  it.each(['i paid 20', 'i gave him 20', 'he got 20', "she's received 20", 'he paid her 20', 'i sent 10', "i've transferred 20"])(
+    'round 2: "%s" is not money from them to the person: the share stays open', async (reply) => {
+      const w = await nudged();
+      expect(readSplitPaidReply(w.s(), w.waiting()[0], reply, { howMuchAsked: false }), reply).toBeNull();
+      await w.say(reply);
+      expect(w.person(JAY).status).toBe('open');
+      expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+    });
+
+  it.each([['no, only 10', 1000], ['no, just 10', 1000], ['no, 10 not 20', 1000], ['no he only paid 5', 500]])(
+    'round 2: a negative that plainly corrects the amount "%s" records that part', async (reply, paid) => {
+      const w = await nudged();
+      const before = w.week();
+      await w.say(reply);
+      expect(w.person(JAY)).toMatchObject({ status: 'open', paidMinor: paid });
+      expect(w.week()).toBe(before);
+    });
+
+  it('round 2: on a credit question, "he hasn\'t paid the 20" marks nothing and nets nothing (the credit is not Jay\'s)', async () => {
+    const w = await world();
+    const before = w.week();
+    await w.land(credit({ id: 'cr_neg', description: 'J OKAFOR', counterparty: 'J OKAFOR' }));
+    const q = w.waiting()[0];
+    q.status = 'asked';
+    q.askedAt = w.clock.now().toISOString();
+    await w.say("he hasn't paid the 20");
+    expect(w.s().questions.find((x) => x.id === q.id)).toMatchObject({ status: 'answered', answer: '2' });
+    expect(w.person(JAY).status).toBe('open');
+    expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+    expect(w.person(JAY).paidTxnId).toBeUndefined();
+    expect(w.week()).toBe(before);
+    expect(w.s().analysis!.txns.find((t) => t.id === 'cr_neg')?.type ?? 'held').not.toBe('refund');
   });
 
   it('a part can be undone like "Jay paid 10" in the chat', async () => {
