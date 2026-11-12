@@ -22,6 +22,7 @@ import { featureOn } from '../features';
 import { categoryPlanFromAnalysis, EVERYTHING_ELSE, planCategoryOf, spentByPlanCategory } from '../engine/categoryPlan';
 import { obligationTxnIds } from '../engine/analyse';
 import { spendEffect } from '../engine/filters';
+import { planForWeek } from '../engine/week';
 import * as planCopy from '../copy/plan';
 import type { OverAlertCategory } from '../copy/plan';
 
@@ -143,6 +144,25 @@ export function limitOf(plan: CategoryPlan, category: PlanCategory): Pence {
   return category === EVERYTHING_ELSE ? target - (plan.spareMinor ?? 0) : target;
 }
 
+/**
+ * Rework 12.2 (finding 2): the saved plan for the week `snap` is in, its targets scaled to this week's figure (snap.plan.available: a
+ * part week after joining mid-week, or a later week whose figure is not the one the plan was built on; engine/week.ts planForWeek).
+ * undefined when there is no plan in use or this week has no figure (0): the callers then say exactly what they said before.
+ */
+export function weekPlanOf(state: UserState, snap: Snapshot, env: Env = process.env): CategoryPlan | undefined {
+  const plan = reviewPlanOf(state, env);
+  return plan ? planForWeek(plan, snap.plan.available) : undefined;
+}
+
+/**
+ * Rework 12.2 (finding 1): the spare to say this week. The plan's spare (scaled to the week) is only money not yet spoken for; it is
+ * never more than what is left this week after every target's unused part is kept back (FAIL-SAFE: never overstate money). 0: not said.
+ */
+export function spareThisWeek(plan: CategoryPlan, spent: ReadonlyMap<PlanCategory, Pence>, remainingWeek: Pence): Pence {
+  const unused = plan.targets.reduce((s, t) => s + Math.max(0, limitOf(plan, t.category) - (spent.get(t.category) ?? 0)), 0);
+  return Math.max(0, Math.min(plan.spareMinor ?? 0, remainingWeek - unused));
+}
+
 /** Everyday spending this week (the week's first counted day to today) per plan category: the engine's own reading. */
 function spentThisWeek(plan: CategoryPlan, snap: Snapshot): Map<PlanCategory, Pence> {
   return spentByPlanCategory(plan, snap.analysis.txns, obligationTxnIds(snap.analysis), snap.plan.countFrom, snap.today, snap.analysis.rules);
@@ -154,7 +174,7 @@ function spentThisWeek(plan: CategoryPlan, snap: Snapshot): Map<PlanCategory, Pe
  * and its target. Anything else (no plan, flag off, a payment in everything else, a bill): undefined, and the alert is as before.
  */
 export function overAlertCategory(state: UserState, after: Snapshot, txns: readonly Txn[], env: Env = process.env): OverAlertCategory | undefined {
-  const plan = reviewPlanOf(state, env);
+  const plan = weekPlanOf(state, after, env);
   if (!plan) return undefined;
   const bills = obligationTxnIds(after.analysis);
   const read = new Map(after.analysis.txns.map((t) => [t.id, t]));
@@ -198,9 +218,29 @@ async function buildTurn(state: UserState, ctx: PlanTurnCtx): Promise<boolean> {
     await ctx.say('reply', planCopy.planOver({ overBy: build.overByMinor, weeklyFigure: plan.weeklyFigure }));
     return true;
   }
-  state.flow = { type: 'plan_build', proposal: structuredClone(plan), at: ctx.now.toISOString() };
-  await ctx.say('question', planCopy.planProposal(proposalLines(plan)));
+  // Rework 12.2 (finding 3): what is read back is exactly what a yes saves: the top named targets and one "Everything else".
+  const shown = readBackPlan(plan);
+  state.flow = { type: 'plan_build', proposal: structuredClone(shown), at: ctx.now.toISOString() };
+  await ctx.say('question', planCopy.planProposal(proposalLines(shown)));
   return true;
+}
+
+/**
+ * The plan as the read-back shows it (and as a yes saves it): the top PLAN_TOP_CATEGORIES named targets unchanged, and every other
+ * target folded into one "Everything else" holding the rest of the weekly figure (the spare stays inside it, as spareMinor). The
+ * targets still sum to the weekly figure exactly. A category without a target of its own is then counted in everything else.
+ */
+export function readBackPlan(plan: CategoryPlan): CategoryPlan {
+  const top = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE).slice(0, PLAN_TOP_CATEGORIES);
+  const folded = plan.targets.filter((t) => !top.includes(t));
+  const rest = plan.weeklyFigure - top.reduce((s, t) => s + t.weeklyMinor, 0);
+  const baseline = folded.reduce((s, t) => s + (t.baselineMinor ?? 0), 0);
+  const { spareMinor: _spare, ...base } = plan;
+  return {
+    ...base,
+    targets: [...top.map((t) => ({ ...t })), ...(rest > 0 ? [{ category: EVERYTHING_ELSE, weeklyMinor: rest, baselineMinor: baseline }] : [])],
+    ...(rest > 0 && plan.spareMinor ? { spareMinor: plan.spareMinor } : {}),
+  };
 }
 
 /** The read-back's figures: the top named targets as they are, and everything else as the rest of the weekly figure (spare named). */
@@ -215,18 +255,20 @@ export function proposalLines(plan: CategoryPlan): Parameters<typeof planCopy.pl
 }
 
 async function statusTurn(state: UserState, read: Extract<PlanSentence, { kind: 'status' }>, ctx: PlanTurnCtx): Promise<boolean> {
-  const plan = reviewPlanOf(state);
-  // No plan saved: the text is routed exactly as before (FAIL-SAFE: no new reply to an old sentence without a plan).
+  // No plan saved, or this week has no figure to scale it to: the text is routed exactly as before (FAIL-SAFE: no new reply to an old
+  // sentence without a plan).
+  const plan = weekPlanOf(state, ctx.snap);
   if (!plan) return false;
   const asked = read.category;
   const category = asked === EVERYTHING_ELSE ? EVERYTHING_ELSE : planCategoryOf(plan, asked as Category);
-  const spent = spentThisWeek(plan, ctx.snap).get(category) ?? 0;
+  const byCategory = spentThisWeek(plan, ctx.snap);
+  const spent = byCategory.get(category) ?? 0;
   const limit = limitOf(plan, category);
   const own = category === asked;
   const askedName = own ? undefined : (asked as string);
+  const spare = category === EVERYTHING_ELSE ? spareThisWeek(plan, byCategory, ctx.snap.day.remainingWeek) : 0;
   await ctx.say('reply', planCopy.categoryStatus({
-    category, spent, limit, ...(askedName ? { asked: askedName } : {}),
-    ...(category === EVERYTHING_ELSE && plan.spareMinor ? { spare: plan.spareMinor } : {}),
+    category, spent, limit, ...(askedName ? { asked: askedName } : {}), ...(spare > 0 ? { spare } : {}),
   }));
   return true;
 }

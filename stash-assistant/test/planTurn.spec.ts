@@ -10,11 +10,12 @@ import { refresh } from '../src/brain/context';
 import { afterNewTxns } from '../src/brain/events';
 import { advanceTo } from '../src/scheduler/scheduler';
 import {
-  CATEGORY_WORDS, PLAN_TOP_CATEGORIES, limitOf, overAlertCategory, planOn, planTurn, proposalLines, readPlanSentence, reviewPlanOf,
+  CATEGORY_WORDS, PLAN_TOP_CATEGORIES, limitOf, overAlertCategory, planOn, planTurn, proposalLines, readBackPlan, readPlanSentence, reviewPlanOf,
+  spareThisWeek, weekPlanOf,
 } from '../src/brain/planTurn';
 import { categoryPlanFromAnalysis, EVERYTHING_ELSE, spentByPlanCategory } from '../src/engine/categoryPlan';
 import { obligationTxnIds } from '../src/engine/analyse';
-import { weekReview } from '../src/engine/week';
+import { planForWeek, weekReview } from '../src/engine/week';
 import { tomorrowDaily } from '../src/engine/day';
 import { formatMoney, withCurrency } from '../src/money';
 import * as copy from '../src/copy/messages';
@@ -28,10 +29,10 @@ const FLAG = 'CATEGORY_PLAN_ENABLED';
 
 afterEach(() => vi.unstubAllEnvs());
 
-async function world(o: { flag?: '1' | null; persona?: 'sam' | 'alex' | 'priya' | 'jay'; llm?: Deps['llm'] } = {}) {
+async function world(o: { flag?: '1' | null; persona?: 'sam' | 'alex' | 'priya' | 'jay'; llm?: Deps['llm']; /** sign up at this instant (default Mon 9 Nov) */ start?: string } = {}) {
   if (o.flag !== null) vi.stubEnv(FLAG, o.flag ?? '1');
   const store = createStore();
-  const clock = createClock('2026-11-09T09:00:00Z');
+  const clock = createClock(o.start ?? '2026-11-09T09:00:00Z');
   const deps: Deps = { store, clock, llm: o.llm ?? null, send: createRecordingSender(store, clock) };
   const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: o.persona ?? 'sam', consent: true });
   const st = store.require(userId);
@@ -207,7 +208,7 @@ describe('"build my budget from my spending"', () => {
     clean(out);
     expect(out).toHaveLength(1);
     const text = out[0].text;
-    expect(text).toBe(gbp(() => planCopy.planProposal(proposalLines(engine.plan))));
+    expect(text).toBe(gbp(() => planCopy.planProposal(proposalLines(readBackPlan(engine.plan)))));
     const lines = text.split('\n');
     expect(lines).toHaveLength(1 + PLAN_TOP_CATEGORIES + 1 + 1);
     const named = engine.plan.targets.filter((t) => t.category !== EVERYTHING_ELSE).slice(0, PLAN_TOP_CATEGORIES);
@@ -218,21 +219,24 @@ describe('"build my budget from my spending"', () => {
     // Every figure is the engine's: the weekly figure, the targets, the rest (weekly figure less the three) and the spare.
     onlyEngineFigures(text, [engine.plan.weeklyFigure, ...engine.plan.targets.map((t) => t.weeklyMinor), rest, engine.plan.spareMinor ?? 0]);
     expect(w.s().categoryPlan).toBeUndefined();
-    expect(w.s().flow).toMatchObject({ type: 'plan_build', proposal: engine.plan });
+    expect(w.s().flow).toMatchObject({ type: 'plan_build', proposal: readBackPlan(engine.plan) });
   });
 
-  it('a yes saves the engine\'s plan (targets, built day, basis) and one undo entry', async () => {
+  it('a yes saves exactly what was read back: the engine\'s top three and one everything else (built day, basis), one undo entry', async () => {
     const w = await world();
     const engine = enginePlan(w);
     await w.say('budget by category');
     const out = await w.say('yes');
     clean(out);
     expect(out[0].text).toBe('Done, I\'ll use that. Ask "how\'s food" any time to see where it stands.');
-    expect(w.s().categoryPlan).toEqual(engine.plan);
+    const shown = readBackPlan(engine.plan);
+    expect(w.s().categoryPlan).toEqual(shown);
+    expect(w.s().categoryPlan!.targets.map((t) => t.category)).toEqual(['Food', 'Transport', 'Shopping', EVERYTHING_ELSE]);
+    expect(w.s().categoryPlan!.spareMinor).toBe(engine.plan.spareMinor);
     expect(w.s().categoryPlan).toMatchObject({ builtDay: WED, basis: engine.plan.basis, status: 'ready' });
     expect(w.s().categoryPlan!.targets.reduce((s, t) => s + t.weeklyMinor, 0)).toBe(engine.plan.weeklyFigure);
     expect(w.s().flow).toBeUndefined();
-    expect(w.s().undo?.at(-1)?.change).toEqual({ kind: 'category_plan', before: null, saved: engine.plan });
+    expect(w.s().undo?.at(-1)?.change).toEqual({ kind: 'category_plan', before: null, saved: shown });
   });
 
   it('"1" is a yes; a no or "2" saves nothing', async () => {
@@ -297,7 +301,7 @@ describe('"build my budget from my spending"', () => {
       const engine = enginePlan(w);
       const out = await w.say('build my budget from my spending');
       clean(out);
-      if (engine.plan.status === 'ready') expect(out[0].text).toBe(gbp(() => planCopy.planProposal(proposalLines(engine.plan))));
+      if (engine.plan.status === 'ready') expect(out[0].text).toBe(gbp(() => planCopy.planProposal(proposalLines(readBackPlan(engine.plan)))));
     }
   });
 });
@@ -464,7 +468,7 @@ describe('the Sunday review', () => {
   });
 
   it('weekReview carries the top category\'s own target only with a ready plan that gives it one', () => {
-    const plan = { status: 'ready', targets: [{ category: 'Food', weeklyMinor: 5200 }, { category: EVERYTHING_ELSE, weeklyMinor: 17800 }] } as CategoryPlan;
+    const plan = { status: 'ready', currency: 'GBP', weeklyFigure: 23000, targets: [{ category: 'Food', weeklyMinor: 5200 }, { category: EVERYTHING_ELSE, weeklyMinor: 17800 }] } as CategoryPlan;
     const base = {
       plan: { countFrom: '2026-11-09', weekStart: '2026-11-09', weekEnd: '2026-11-15', available: 23000 } as never, obligationTxnIds: new Set<string>(),
       usualByCategory: { Food: 5000 }, priorStreak: 0, nextPlan: { budget: 23000, billsThisWeek: [] } as never, goals: [],
@@ -647,5 +651,151 @@ describe('the runway hook (task 13.2) through the router', () => {
     expect(w.s().flow?.type).toBe('goal');
     const out = await w.say("I've got £120 until the 15th");
     for (const m of out) expect(m.text).not.toMatch(/a day until/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Rework round 1
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** Every "£x of £y this week" limit quoted in a text. */
+const limitsQuoted = (text: string): string[] => [...text.matchAll(/of (£\d[\d,]*(?:\.\d{2})?) this week/g)].map((m) => m[1]);
+const STATUS_ASKS = ["how's food", "how's transport", "how's shopping", "what's left for going out", "how's health", "how's subscriptions", "how's everything else", "how's other"];
+
+describe('finding 3: a yes saves exactly what was read back; no reply quotes a target that was not read back', () => {
+  it('Sam: everything else answers against £36 (the read-back\'s £120 less its £84 spare); Entertainment is part of everything else', async () => {
+    const w = await savePlanWorld();
+    const out = await w.say("how's everything else");
+    expect(out[0].text).toBe('Everything else: £0 of £36 this week, £36 left. Your week also has £84 spare.');
+    expect((await w.say("what's left for going out"))[0].text).toBe('Entertainment is part of everything else: £0 of £36 this week, £36 left. Your week also has £84 spare.');
+  });
+
+  it('Alex: everything else answers against £63, the read-back\'s figure', async () => {
+    const w = await world({ persona: 'alex' });
+    const read = (await w.say('build my budget from my spending'))[0].text;
+    expect(read).toContain('Everything else: £63');
+    await w.say('yes');
+    expect((await w.say("how's everything else"))[0].text).toBe('Everything else: £0 of £63 this week, £63 left.');
+  });
+
+  it('every demo person: every limit any status reply quotes is a figure the read-back showed (or everything else less its named spare)', async () => {
+    for (const persona of ['sam', 'priya', 'jay', 'alex'] as const) {
+      const w = await world({ persona });
+      const proposal = (await w.say('build my budget from my spending'))[0].text;
+      await w.say('yes');
+      const plan = w.s().categoryPlan!;
+      const shown = new Set(figures(proposal));
+      const ok = new Set([...plan.targets.filter((t) => t.category !== EVERYTHING_ELSE).map((t) => gbp(() => formatMoney(t.weeklyMinor))),
+        gbp(() => formatMoney(limitOf(plan, EVERYTHING_ELSE)))]);
+      for (const t of plan.targets.filter((x) => x.category !== EVERYTHING_ELSE)) expect(shown.has(gbp(() => formatMoney(t.weeklyMinor))), persona).toBe(true);
+      expect(plan.targets.length).toBeLessThanOrEqual(PLAN_TOP_CATEGORIES + 1);
+      for (const ask of STATUS_ASKS) {
+        const out = await w.say(ask);
+        for (const l of limitsQuoted(out[0].text)) expect(ok.has(l), `${persona} ${ask}: ${out[0].text}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe('finding 1: the spare said is only what this week really has free', () => {
+  it('after £150 of groceries and £60 of clothes (£20 left in the week) no spare is said, never £84', async () => {
+    const w = await savePlanWorld();
+    await w.say('spent £150 on groceries');
+    await w.say('spent £60 on clothes');
+    expect(w.snap().day.remainingWeek).toBe(2000);
+    const out = await w.say("how's everything else");
+    clean(out);
+    expect(out[0].text).toBe('Everything else: £0 of £36 this week, £36 left.');
+    expect(out[0].text).not.toMatch(/£84|spare/);
+  });
+
+  it('a category over its target uses up spare: £100 on transport leaves £16 of the £84', async () => {
+    const w = await savePlanWorld();
+    await w.say('spent £100 on a train');
+    const snap = w.snap();
+    const plan = w.s().categoryPlan!;
+    // Left in the week £130; still kept back: Food £52, Shopping £26, everything else's own £36 (Transport is used up) = £114.
+    expect(snap.day.remainingWeek).toBe(13000);
+    expect(spareThisWeek(plan, engineSpent(w, plan), snap.day.remainingWeek)).toBe(1600);
+    expect((await w.say("how's everything else"))[0].text).toBe('Everything else: £0 of £36 this week, £36 left. Your week also has £16 spare.');
+  });
+
+  it('never more than the plan\'s own spare, never below nothing', () => {
+    const plan = { status: 'ready', currency: 'GBP', weeklyFigure: 23000, spareMinor: 8400, targets: [
+      { category: 'Food', weeklyMinor: 5200 }, { category: EVERYTHING_ELSE, weeklyMinor: 17800 }] } as CategoryPlan;
+    expect(spareThisWeek(plan, new Map(), 999_999)).toBe(8400);
+    expect(spareThisWeek(plan, new Map(), 0)).toBe(0);
+    expect(spareThisWeek(plan, new Map(), -5000)).toBe(0);
+  });
+});
+
+describe('finding 2: a week whose figure is not the plan\'s scales every target to it', () => {
+  it('planForWeek: unchanged for the same figure; undefined for none; else whole units summing exactly to the week', () => {
+    const plan = { status: 'ready', currency: 'GBP', weeklyFigure: 23000, spareMinor: 8400, builtDay: WED, basis: { weeks: 12, fromDay: WED, toDay: WED },
+      targets: [{ category: 'Food', weeklyMinor: 5200 }, { category: 'Transport', weeklyMinor: 3200 }, { category: 'Shopping', weeklyMinor: 2600 },
+        { category: EVERYTHING_ELSE, weeklyMinor: 12000 }] } as CategoryPlan;
+    expect(planForWeek(plan, 23000)).toBe(plan);
+    expect(planForWeek(plan, 0)).toBeUndefined();
+    expect(planForWeek({ ...plan, status: 'over' }, 16400)).toBeUndefined();
+    for (const week of [100, 4999, 16428, 16400, 19950, 46000, 1_000_000]) {
+      const p = planForWeek(plan, week)!;
+      expect(p.targets.reduce((s, t) => s + t.weeklyMinor, 0), String(week)).toBe(week);
+      for (const t of p.targets.filter((x) => x.category !== EVERYTHING_ELSE)) {
+        expect(t.weeklyMinor % 100).toBe(0);
+        expect(t.weeklyMinor).toBeLessThanOrEqual(Math.floor((plan.targets.find((x) => x.category === t.category)!.weeklyMinor * week) / 23000));
+      }
+      expect(limitOf(p, EVERYTHING_ELSE)).toBeGreaterThanOrEqual(0);
+    }
+    const part = planForWeek(plan, 16428)!; // Wed to Sun of a £230 week
+    expect(part.targets.map((t) => [t.category, t.weeklyMinor])).toEqual([['Food', 3700], ['Transport', 2200], ['Shopping', 1800], [EVERYTHING_ELSE, 8728]]);
+    expect(part.spareMinor).toBe(8728 - 2500); // everything else's own £36 scaled down to £25; the rest is spare
+  });
+
+  it('joined on a Wednesday: status, everything else, the over alert and the Sunday review use this week\'s targets, never £52', async () => {
+    const w = await world({ start: '2026-11-11T09:00:00Z' });
+    const snap = w.snap();
+    expect(snap.plan.available).toBeLessThan(snap.plan.budget);
+    await savePlan(w);
+    const saved = w.s().categoryPlan!;
+    expect(saved.targets.find((t) => t.category === 'Food')!.weeklyMinor).toBe(5200);
+    const week = planForWeek(saved, snap.plan.available)!;
+    expect(weekPlanOf(w.s(), w.snap())).toEqual(week);
+    const food = week.targets.find((t) => t.category === 'Food')!.weeklyMinor;
+    expect(food).toBeLessThan(5200);
+
+    await w.say('spent £20 on groceries');
+    const status = (await w.say("how's food"))[0].text;
+    expect(status).toBe(gbp(() => planCopy.categoryStatus({ category: 'Food', spent: 2000, limit: food })));
+    expect(status).not.toContain('£52');
+
+    const ee = (await w.say("how's everything else"))[0].text;
+    expect(ee).not.toContain('£84');
+    const after = w.snap();
+    const spare = spareThisWeek(week, engineSpent(w, week), after.day.remainingWeek);
+    expect(spare).toBeLessThanOrEqual(week.spareMinor ?? 0);
+    expect(ee).toBe(gbp(() => planCopy.categoryStatus({ category: EVERYTHING_ELSE, spent: 0, limit: limitOf(week, EVERYTHING_ELSE), ...(spare > 0 ? { spare } : {}) })));
+
+    const sent = await afterNewTxns(w.deps, w.userId, [{ id: 'bank_p1', date: WED, amount: -9000, description: 'TESCO STORES 3317', type: 'card', category: 'Food' }]);
+    expect(sent[0].kind).toBe('over_alert');
+    expect(sent[0].text.split('\n').at(-1)).toBe(gbp(() => planCopy.overAlertCategoryLine({ category: 'Food', spent: 11000, limit: food })));
+
+    await advanceTo(w.deps, londonAt('2026-11-15', '18:00'), { everyday: false });
+    const review = w.s().outbox.filter((m) => m.kind === 'weekly_review').at(-1)!.text;
+    expect(review).toContain(gbp(() => planCopy.reviewTargetLine({ category: 'Food', spent: 11000, target: food })));
+    expect(review).not.toContain('£52 target');
+  });
+
+  it('a later week with a different figure: "how\'s food" is against the target scaled to that week', async () => {
+    const w = await savePlanWorld();
+    const saved = structuredClone(w.s().categoryPlan!);
+    w.clock.set(londonAt('2026-11-16', '12:00').toISOString());
+    await w.say('save £500 for a holiday by 1 March');
+    await w.say('yes');
+    const snap = w.snap();
+    expect(snap.plan.available).not.toBe(saved.weeklyFigure);
+    const week = planForWeek(saved, snap.plan.available)!;
+    const food = week.targets.find((t) => t.category === 'Food')!.weeklyMinor;
+    expect(food).not.toBe(5200);
+    expect((await w.say("how's food"))[0].text).toBe(gbp(() => planCopy.categoryStatus({ category: 'Food', spent: 0, limit: food })));
   });
 });

@@ -62,7 +62,8 @@ export function planKept(): string {
  * "how's food", "what's left for going out": that plan category this week against its target.
  *  - `asked`: the category the person named, when it has no target of its own and is counted in everything else;
  *  - `limit` 0 or less: no target to compare with (everything else is only spare, or there is none): what is spent so far;
- *  - `spare`: said for everything else only (it is held in that target, never shown as part of its limit).
+ *  - `spare`: said for everything else only (it is held in that target, never shown as part of its limit); the caller passes only
+ *    what is really free this week (brain/planTurn.ts spareThisWeek), and nothing when that is 0.
  */
 export function categoryStatus(i: { category: PlanCategory; asked?: string; spent: Pence; limit: Pence; spare?: Pence }): string {
   const spareLine = i.spare && i.spare > 0 ? ` Your week also has ${money(i.spare)} spare.` : '';
