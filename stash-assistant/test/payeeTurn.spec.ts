@@ -12,7 +12,7 @@ import { refresh } from '../src/brain/context';
 import { createOpenAiClient } from '../src/brain/openai';
 import { afterSplitSaved, splitSavedMessages } from '../src/brain/splitTurn';
 import {
-  askWaiting, detailsLike, parsePayee, payeeAsk, payeeOn, payeeTurn, PAYEE_ASK_KEY, PAYEE_FLOW_MS, PAYEE_TRIES, strictDetails,
+  askWaiting, detailsLike, parsePayee, payeeAsk, payeeOn, payeeTurn, PAYEE_ASK_KEY, PAYEE_FLOW_MS, PAYEE_TRIES, spendish, strictDetails,
 } from '../src/brain/payeeTurn';
 import * as copy from '../src/copy/payee';
 import { payLinkFor, payLinkToSave } from '../src/split/rails';
@@ -99,7 +99,8 @@ describe('reading details (rules only)', () => {
     expect(parsePayee(`${NAME} 40-11-62 8765432`, 'GB')).toEqual({ refused: 'account_number' });
     expect(parsePayee(`${NAME} 40-11-62 876543210`, 'GB')).toEqual({ refused: 'account_number' });
     expect(parsePayee(`${NAME} 40-11-62`, 'GB')).toEqual({ refused: 'account_number' });
-    expect(parsePayee(`40-11-62 ${ACC}`, 'GB')).toEqual({ refused: 'name' });
+    // (rework 1: no clear name is not a refusal; the numbers are kept for the read-back and the name is asked for)
+    expect(parsePayee(`40-11-62 ${ACC}`, 'GB')).toEqual({ kind: 'gb_bank', accountName: '', sortCode: '401162', accountNumber: ACC });
     expect(parsePayee(`${NAME} 40116287654321`, 'GB')).toEqual({ refused: 'unclear' });
     expect(parsePayee(`${NAME} 40-11-62 ${ACC} 12345678`, 'GB')).toEqual({ refused: 'unclear' });
   });
@@ -114,7 +115,7 @@ describe('reading details (rules only)', () => {
     expect(parsePayee('GTBank 019876543 Ada Obi', 'NG')).toEqual({ refused: 'nuban' }); // 9 digits
     expect(parsePayee('GTBank 01987654321 Ada Obi', 'NG')).toEqual({ refused: 'nuban' }); // 11 digits
     expect(parsePayee(`${NUBAN} Ada Obi`, 'NG')).toEqual({ refused: 'bank_name' });
-    expect(parsePayee(`GTBank ${NUBAN}`, 'NG')).toEqual({ refused: 'name' });
+    expect(parsePayee(`GTBank ${NUBAN}`, 'NG')).toEqual({ kind: 'ng_bank', accountName: '', bankName: 'GTBank', nuban: NUBAN });
   });
 
   it('an amount written as money inside the details is not part of any number', () => {
@@ -501,7 +502,7 @@ describe('details never reach a prompt, a log line, an analytics event or the gu
     };
     const w = await world({ llm });
     await w.split();
-    for (const t of [GB_DETAILS, `${NAME} 40-11-6 ${ACC}`, ACC, NUBAN, `monzo.me/${HANDLE}`, 'https://bit.ly/x', '07700 900123', `${SORT} ${ACC} £20`]) {
+    for (const t of [GB_DETAILS, `${NAME} 40-11-6 ${ACC}`, ACC, NUBAN, `monzo.me/${HANDLE}`, 'https://bit.ly/x', '07700 900123', `${SORT} ${ACC} ${NAME} £20 each`]) {
       await w.say('add my bank details'); // the question open for each one
       await w.say(t);
       expect(w.s().flow?.type, t).toBe('payee'); // the flow took it (read back, or refused in one line)
@@ -509,6 +510,158 @@ describe('details never reach a prompt, a log line, an analytics event or the gu
     }
     expect(asked).toEqual([]);
     expect(w.s().txns.some((t) => t.type === 'cash_manual' && t.amount !== -6000)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Rework 1: a spend, an order, a date or a note is never read as someone's bank details
+// ---------------------------------------------------------------------------
+
+/** What a sentence logs, as the new payments' own fields (ids and times aside). */
+const logged = (before: number, s: UserState) => s.txns.slice(before).map((t) => ({ amount: t.amount, description: t.description, category: t.category, date: t.date, type: t.type }));
+
+/** The same sentence in a world with SPLIT_ENABLED unset (the router as at 11cabd5d for a sentence that is not a split). */
+async function asWithFlagOff(t: string, o: { country?: 'NG' } = {}) {
+  const w = await world({ flag: null });
+  if (o.country) w.s().profile.country = o.country;
+  const n = w.s().txns.length;
+  const out = await w.say(t);
+  return { texts: texts(out), logged: logged(n, w.s()) };
+}
+
+const NOT_DETAILS = [
+  'paid £12 for lunch to Sam Lee 12-34-56 12345678',
+  'spent £5 on coffee, sort code 73-19-46 account 58302917',
+  'spent £30 at Argos order 12345678 on 12-11-26',
+  'Ref 12345678 date 09-11-26 Tesco Extra',
+  'remember my account number is 58302917 and sort code 73-19-46',
+];
+
+describe('rework 1: a spend, an order, a date or a note is never read as bank details', () => {
+  it('reading: none of them gives a clear account name, and none passes the no-question check', () => {
+    for (const t of NOT_DETAILS) {
+      const p = parsePayee(t, 'GB');
+      expect('refused' in p || (p.kind !== 'link' && p.accountName === ''), t).toBe(true);
+      expect(strictDetails(t, 'GB'), t).toBeNull();
+      expect(spendish(t), t).toBe(true);
+    }
+    // A leftover that is not ONLY a person-shaped name is never the account name.
+    expect(parsePayee('40-11-62 12345678 lunch Sam Lee', 'GB')).toMatchObject({ accountName: '' });
+    expect(parsePayee('40-11-62 12345678 Sam', 'GB')).toMatchObject({ accountName: '' });
+    // An explicit cue, or only a name, is.
+    expect(parsePayee(`name: ${NAME}, sort code 40-11-62, account 12345678`, 'GB')).toMatchObject({ accountName: NAME });
+    expect(parsePayee(`40-11-62 12345678 in the name of ${NAME}`, 'GB')).toMatchObject({ accountName: NAME });
+  });
+
+  it('with no question open: never a draft or a saved payee, and the router does exactly what it does with the flag unset', async () => {
+    for (const t of NOT_DETAILS) {
+      const off = await asWithFlagOff(t);
+      const w = await world();
+      const n = w.s().txns.length;
+      const out = await w.say(t);
+      expect(w.s().flow?.type, t).not.toBe('payee');
+      expect(w.s().payee, t).toBeUndefined();
+      expect(logged(n, w.s()), t).toEqual(off.logged);
+      expect(texts(out), t).toEqual(off.texts);
+      expect(w.s().inbox.at(-1)!.text, t).toBe(t); // not taken as details
+      await w.say('yes');
+      expect(w.s().payee, t).toBeUndefined();
+    }
+  });
+
+  it('with the question open (just after a split): never a draft or a saved payee, and a spend in it is logged as with the flag unset', async () => {
+    for (const t of NOT_DETAILS) {
+      const off = await asWithFlagOff(t);
+      const w = await world();
+      await w.split();
+      expect(askWaiting(w.s(), w.clock.now())).toBe(true);
+      const n = w.s().txns.length;
+      await w.say(t);
+      expect(w.s().flow?.type === 'payee' && w.s().flow, t).toBeFalsy();
+      expect(w.s().payee, t).toBeUndefined();
+      expect(logged(n, w.s()), t).toEqual(off.logged);
+      await w.say('yes');
+      expect(w.s().payee, t).toBeUndefined();
+      // And inside an open payee flow ("add my bank details") the same.
+      const v = await world();
+      await v.say('add my bank details');
+      const m = v.s().txns.length;
+      await v.say(t);
+      expect(v.s().flow?.type, t).not.toBe('payee');
+      expect(logged(m, v.s()), t).toEqual(off.logged);
+    }
+  });
+
+  it('finding 2: a spend with a long bare amount, or a spend beside "account number ends", is logged as with the flag unset', async () => {
+    const ng = 'spent 150000 on rent';
+    const offNg = await asWithFlagOff(ng, { country: 'NG' });
+    expect(offNg.logged.length).toBeGreaterThan(0); // (it is a spend there)
+    const w = await world();
+    w.s().profile.country = 'NG';
+    await w.split();
+    const n = w.s().txns.length;
+    const out = await w.say(ng);
+    for (const m of out) expect(m.text).not.toMatch(/doesn't look right/);
+    expect(logged(n, w.s())).toEqual(offNg.logged);
+
+    const gb = 'my account number ends 4821, spent £5';
+    const offGb = await asWithFlagOff(gb);
+    expect(offGb.logged.length).toBeGreaterThan(0);
+    const v = await world();
+    await v.split();
+    const m = v.s().txns.length;
+    await v.say(gb);
+    expect(logged(m, v.s())).toEqual(offGb.logged);
+    expect(v.s().payee).toBeUndefined();
+  });
+
+  it('complete details with a clear name and an amount beside them are still taken while the question is open (the amount is not a spend)', async () => {
+    const w = await world();
+    await w.split();
+    const n = w.s().txns.length;
+    expect(texts(await w.say(`${GB_DETAILS} £20 each`))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(w.s().txns.length).toBe(n);
+  });
+
+  it('numbers with no clear name: the name is asked for, must be person-shaped, then read back for a yes', async () => {
+    const w = await world();
+    await w.split();
+    expect(texts(await w.say(`40-11-62 ${ACC}`))).toEqual([copy.ASK_NAME]);
+    expect(texts(await w.say('Great'))).toEqual([copy.FULL_NAME]);
+    expect(w.s().payee).toBeUndefined();
+    expect(texts(await w.say('zebedee quartermain'))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(w.s().payee).toBeUndefined(); // typed numbers: only after the yes
+    await w.say('yes');
+    expect(w.s().payee).toMatchObject({ kind: 'gb_bank', accountName: 'zebedee quartermain', accountNumber: ACC, sortCode: '401162' });
+  });
+
+  it('named but nameless details with no question open: the name is asked for (never a stray word)', async () => {
+    const w = await world();
+    expect(texts(await w.say(`sort code 40-11-62 account number ${ACC}`))).toEqual([copy.ASK_NAME]);
+    expect(w.s().inbox.at(-1)!.text).toBe(copy.INBOX_PLACEHOLDER);
+    expect(texts(await w.say(NAME))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+  });
+
+  it('the bank offer: one word for the name ("Great") is refused with one line asking for the full name; nothing saved', async () => {
+    const vault = createVault({ BANK_TOKEN_KEY: TEST_KEY });
+    const w = await world({ deps: { bank: { providers: {} as never, vault } } });
+    vi.stubEnv('SPLIT_ENABLED', '1');
+    w.s().bank = bankStateFrom({
+      provider: 'truelayer', institution: 'Monzo', currency: 'GBP', txns: [], credential: 'rt',
+      accounts: [{ id: 'cur', name: 'Current', type: 'TRANSACTION', currency: 'GBP', balance: 0, used: true, own: { sortCode: SORT_DIGITS, accountNumber: ACC } }],
+    }, { vault, userId: w.userId, today: MON, now: w.clock.now() })!;
+    await w.split();
+    await w.say('yes');
+    expect(texts(await w.say('Great'))).toEqual([copy.FULL_NAME]);
+    expect(w.s().payee).toBeUndefined();
+    expect(texts(await w.say(NAME))).toEqual(['Saved. Your split pages now show your account ending 4321.']);
+  });
+
+  it('"forget my bank details" with only the bank\'s offer kept removes it and says so', async () => {
+    const w = await world();
+    w.s().bank = { provider: 'truelayer', accounts: [], ownNames: [], status: 'ok', payeeOffer: { kind: 'gb_bank', label: 'Monzo', last4: '4321', sealed: 'x' } };
+    expect(texts(await w.say('forget my bank details'))).toEqual([copy.OFFER_FORGOTTEN]);
+    expect(w.s().bank!.payeeOffer).toBeUndefined();
   });
 });
 

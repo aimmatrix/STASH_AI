@@ -26,6 +26,10 @@ export function offerOwn(label: string, last4: string): string {
 
 export const ASK_NAME = "What name is on that account? I'll show it on your split pages.";
 export const JUST_NAME = 'Just the name on the account, please.';
+/** One word came back for the account name ("Great"): a payer's bank checks the full name. */
+export const FULL_NAME = 'Please send the full name on the account, first name and surname.';
+/** "forget my bank details" when only the linked bank's offer was kept (nothing saved yet). */
+export const OFFER_FORGOTTEN = "Done. I won't offer your bank account for your split pages. Nothing else was saved.";
 
 /** The masked read-back, waiting for a yes. */
 export function readBack(d: { last4: string } | { railName: string }): string {

@@ -82,7 +82,7 @@ export type PayeeParse = TypedPayee | { refused: copy.PayeeRefusal };
  * "12.34.56" is not a decimal amount: the lookahead keeps it whole). Taken out before digits are read, so an amount inside the
  * details is never part of a number and never read as a spend.
  */
-const MONEY = /[£₦$€]\s?\d[\d,]*(?:\.\d+)?k?\b|\b\d[\d,]*(?:\.\d+)?\s?(?:p|pence|pounds?|quid|naira|kobo|k|each|pp)\b|(?<![\d.])\d+\.\d{2}(?![.\d])/gi;
+const MONEY = /[£₦$€]\s?\d[\d,]*(?:\.\d+)?k?\b(?:\s?(?:each|pp|per person|a head))?|\b\d[\d,]*(?:\.\d+)?\s?(?:p|pence|pounds?|quid|naira|kobo|k|each|pp)\b|(?<![\d.])\d+\.\d{2}(?![.\d])/gi;
 const DETAIL_WORDS = /\b(?:sort ?code|account (?:number|no)|acc(?:ount)? no|a\/c|nuban|iban)\b/i;
 const digitsOf = (s: string): string => s.replace(/\D/g, '');
 
@@ -107,16 +107,38 @@ export function detailsLike(raw: string): boolean {
   return DETAIL_WORDS.test(s);
 }
 
-/** Words that label the details rather than name the account. Taken out before the rest is read as the account name. */
+/** Words that only label the details ("sort code", "account number", "name:"). Taken out before the rest is read as a name. */
 const LABEL_WORDS = new Set([
   'sort', 'code', 'codes', 'sortcode', 'account', 'accounts', 'acc', 'acct', 'ac', 'number', 'numbers', 'no', 'num', 'nr', 'nuban', 'iban',
-  'name', 'names', 'holder', 'payee', 'beneficiary', 'is', 'its', "it's", 'it', 'my', 'mine', 'the', 'a', 'and', 'or', '&', 'details', 'detail',
-  'info', 'bank', 'please', 'pls', 'plz', 'here', 'are', 'to', 'pay', 'paid', 'me', 'into', 'in', 'under', 'for', 'with', 'on', 'of', 'use',
-  'send', 'transfer', 'ok', 'okay', 'hi', 'hey', 'hello', 'thanks', 'thank', 'you', 'ta', 'cheers', 'yes', 'yeah', 'this', 'that', 'these',
-  'those', 'them', 'they', 'i', 'im', "i'm", 'our', 'your', 'just', 'also', 'by', 'at', 'from', 'be', 'can', 'go', 'goes', 'split', 'splits',
-  'page', 'pages', 'people', 'money', 'back', 'link', 'each', 'pp', 'p', 'pence', 'pound', 'pounds', 'quid', 'naira', 'kobo', 'k',
+  'name', 'names', 'holder', 'payee', 'beneficiary', 'is', 'its', "it's", 'my', 'mine', 'the', 'and', '&', 'details', 'detail', 'info',
+  'bank', 'please', 'pls', 'plz', 'here', 'are', 'ok', 'okay', 'hi', 'hey', 'hello', 'thanks', 'thank', 'you', 'ta', 'cheers', 'yes',
+  'yeah', 'also', 'just', 'use', 'these', 'this',
 ]);
 
+/**
+ * Words that mean the text is about something else (a spend, an order, a date, a note to remember) or that no name holds. A leftover
+ * with any of them is never taken as the account name (rework 1): "paid £12 for lunch to Sam Lee …" has no account name in it.
+ */
+const STOP_WORDS = new Set([
+  'spent', 'spend', 'spending', 'paid', 'pay', 'paying', 'bought', 'buy', 'buying', 'cost', 'costs', 'owe', 'owes', 'owed', 'order',
+  'ordered', 'ref', 'reference', 'date', 'dated', 'remember', 'receipt', 'invoice', 'booking', 'tracking', 'split', 'splits', 'for',
+  'to', 'at', 'on', 'in', 'into', 'with', 'from', 'of', 'by', 'under', 'or', 'a', 'an', 'it', 'that', 'those', 'them', 'they', 'me', 'i',
+  'im', "i'm", 'our', 'your', 'be', 'can', 'go', 'goes', 'send', 'sent', 'transfer', 'was', 'were', 'lunch', 'dinner', 'breakfast',
+  'coffee', 'rent', 'drinks', 'food', 'taxi', 'page', 'pages', 'people', 'money', 'back', 'link', 'each', 'pp', 'p', 'pence', 'pound',
+  'pounds', 'quid', 'naira', 'kobo', 'k', 'ends', 'ending', 'last', 'digits',
+]);
+
+/**
+ * A spend, an order, a date or a note (rework 1). FAIL-SAFE (money out): a message with one of these words or a money amount is read
+ * as bank details only when its digits make complete details AND it holds a clear account name; otherwise it goes the usual way and
+ * a spend in it is counted. Outside the question it is never read as details at all.
+ */
+const SPEND_WORDS = /\b(?:spent|spend|spending|paid|bought|buy|buying|cost|costs|owe|owes|owed|order|ordered|ref|reference|date|dated|remember|receipt|invoice|booking|tracking|split)\b/i;
+const hasMoney = (raw: string): boolean => new RegExp(MONEY.source, 'i').test(String(raw ?? ''));
+/** The message is (or may be) about money moving, not only details. */
+export function spendish(raw: string): boolean {
+  return hasMoney(raw) || SPEND_WORDS.test(String(raw ?? ''));
+}
 /** UK banks a person may name beside their details; dropped from the start or end of the name when two or more words are left. */
 const GB_BANK_WORDS = new Set(['monzo', 'starling', 'barclays', 'hsbc', 'lloyds', 'natwest', 'santander', 'nationwide', 'halifax', 'revolut',
   'tsb', 'chase', 'rbs', 'metro', 'tide', 'kroo', 'virgin', 'coop', 'co-op', 'wise']);
@@ -141,18 +163,48 @@ const NAME_WORD = /^[\p{L}][\p{L}'’.-]*$/u;
 const NAME_MAX_WORDS = 6;
 const NAME_MAX_CHARS = 60;
 
-/** What is left of a message once the numbers, the bank and the labels are out: the account name as typed, or '' when none. */
+const cleanWord = (w: string): string => w.replace(/^[.'’-]+|[.'’-]+$/g, '');
+const isNameWord = (w: string): boolean => NAME_WORD.test(w) && !LABEL_WORDS.has(w.toLowerCase()) && !STOP_WORDS.has(w.toLowerCase());
+/** An explicit cue for the account name: "name: …", "account name …", "name on the account is …", "in the name of …". */
+const NAME_CUE = /(?:^|[\s,;:])(?:account name|account holder|name on (?:the |that |my )?account|in the name of|(?:my )?name)\s*(?:is\b|:|-|=)?\s*/iu;
+
+/**
+ * The account name in what is left of a message once the numbers and the bank are out (rework 1), or '' (then Stash asks for it):
+ *  - the words straight after an explicit cue ("name: Alex Carter", "in the name of Alex Carter"), 2 to 6 of them, up to the next
+ *    number, comma, label or other word; or
+ *  - with no cue, the whole leftover, labels out, when it is ONLY a person-shaped name: 2 to 4 capitalised words and none of the
+ *    STOP_WORDS ("lunch Sam Lee", "spent coffee", "remember" are never names).
+ * FAIL-SAFE (a user's sentence): not sure it is a name -> '' and the name is asked for; a wrong name is never saved.
+ */
 function nameFrom(rest: string, country: CountryCode): string {
-  const words = rest.replace(/\ba\/c\b/gi, ' ').replace(/[,:;()[\]{}"“”/|+*#=_~!?<>]/g, ' ').split(/\s+/)
-    .map((w) => w.replace(/^[.'’-]+|[.'’-]+$/g, ''))
-    .filter((w) => w && !LABEL_WORDS.has(w.toLowerCase()) && NAME_WORD.test(w));
+  const cue = rest.match(NAME_CUE);
+  if (cue && cue.index !== undefined) {
+    const after = rest.slice(cue.index + cue[0].length);
+    const words: string[] = [];
+    for (const raw of after.split(/\s+/)) {
+      if (/^[,;:\n|]/.test(raw) && words.length) break;
+      const w = cleanWord(raw.replace(/[,;:!?()]+/g, ''));
+      if (!w) { if (words.length) break; continue; }
+      if (!isNameWord(w)) break;
+      words.push(w);
+      if (/[,;:]$/.test(raw) || words.length === NAME_MAX_WORDS) break;
+    }
+    const name = words.join(' ');
+    return words.length >= 2 && name.length <= NAME_MAX_CHARS ? name : '';
+  }
+  const words = rest.replace(/\ba\/c\b/gi, ' ').replace(/[,:;()[\]{}"“”/|+*#=_~!?<>\n]/g, ' ').split(/\s+/)
+    .map(cleanWord).filter((w) => w && !LABEL_WORDS.has(w.toLowerCase()));
   if (country === 'GB') {
     while (words.length > 2 && GB_BANK_WORDS.has(words[0].toLowerCase())) words.shift();
     while (words.length > 2 && GB_BANK_WORDS.has(words[words.length - 1].toLowerCase())) words.pop();
   }
+  const personShaped = words.length >= 2 && words.length <= 4 && words.every((w) => isNameWord(w) && /^\p{Lu}/u.test(w));
   const name = words.join(' ');
-  return words.length >= 1 && words.length <= NAME_MAX_WORDS && name.length <= NAME_MAX_CHARS ? name : '';
+  return personShaped && name.length <= NAME_MAX_CHARS ? name : '';
 }
+
+/** Bank details whose numbers read cleanly; `accountName` is '' when the message held no clear name (Stash then asks for it). */
+const complete = (p: PayeeParse): p is TypedPayee => !('refused' in p) && (p.kind === 'link' || p.accountName !== '');
 
 function parseLink(tok: string): PayeeParse {
   if (/^http:\/\//i.test(tok)) return { refused: 'link_https' };
@@ -186,7 +238,7 @@ function parseGb(text: string): PayeeParse {
   let t = ` ${text.replace(MONEY, ' ')} `;
   const ACC = /(?<!\d)\d{8}(?!\d)/g;
   const accs = [...t.matchAll(ACC)].map((m) => m[0]);
-  t = t.replace(ACC, ' ');
+  t = t.replace(ACC, ' , ');
   const groups = numbersIn(t, 2);
   const sorts = groups.filter((g) => digitsOf(g).length === 6);
   const others = groups.filter((g) => digitsOf(g).length !== 6);
@@ -200,12 +252,12 @@ function parseGb(text: string): PayeeParse {
   // Another long number besides the two: not sure which is which.
   if (others.some((g) => digitsOf(g).length >= 5)) return { refused: 'unclear' };
   let rest = t;
-  for (const g of groups) rest = rest.replace(g, ' ');
+  for (const g of groups) rest = rest.replace(g, ' , ');
   const accountName = nameFrom(rest, 'GB');
-  const errors = validateBankFields('GB', { account_name: accountName, sort_code: sorts[0], account_number: accs[0] });
+  // (the name is checked by nameFrom; '' means it is still to be asked for, so the ported check is given the numbers only)
+  const errors = validateBankFields('GB', { account_name: accountName || '-', sort_code: sorts[0], account_number: accs[0] });
   if (errors.sort_code) return { refused: 'sort_code' };
   if (errors.account_number) return { refused: 'account_number' };
-  if (errors.account_name) return { refused: 'name' };
   return { kind: 'gb_bank', accountName, sortCode: digitsOf(sorts[0]), accountNumber: accs[0] };
 }
 
@@ -216,21 +268,20 @@ function parseNg(text: string): PayeeParse {
   if (nubans.length > 1) return { refused: 'unclear' };
   if (nubans.length === 0) return groups.some((g) => digitsOf(g).length >= 6) ? { refused: 'nuban' } : { refused: 'unclear' };
   if (groups.some((g) => g !== nubans[0] && digitsOf(g).length >= 5)) return { refused: 'unclear' };
-  for (const g of groups) t = t.replace(g, ' ');
+  for (const g of groups) t = t.replace(g, ' , ');
   let bankName = '';
   for (const [re, shown] of NG_BANKS) {
-    if (re.test(t)) { bankName = shown; t = t.replace(re, ' '); break; }
+    if (re.test(t)) { bankName = shown; t = t.replace(re, ' , '); break; }
   }
   if (!bankName) {
     const m = t.match(/(?<![\p{L}])(\p{L}[\p{L}&'.-]*)\s+(bank|microfinance bank|mfb)(?![\p{L}])/iu);
-    if (m) { bankName = `${m[1].charAt(0).toUpperCase()}${m[1].slice(1)} ${m[2].replace(/^\w/, (ch) => ch.toUpperCase())}`; t = t.replace(m[0], ' '); }
+    if (m) { bankName = `${m[1].charAt(0).toUpperCase()}${m[1].slice(1)} ${m[2].replace(/^\w/, (ch) => ch.toUpperCase())}`; t = t.replace(m[0], ' , '); }
   }
   if (!bankName) return { refused: 'bank_name' };
   const accountName = nameFrom(t, 'NG');
-  const errors = validateBankFields('NG', { account_name: accountName, bank_name: bankName, account_number: nubans[0] });
+  const errors = validateBankFields('NG', { account_name: accountName || '-', bank_name: bankName, account_number: nubans[0] });
   if (errors.account_number) return { refused: 'nuban' };
   if (errors.bank_name) return { refused: 'bank_name' };
-  if (errors.account_name) return { refused: 'name' };
   return { kind: 'ng_bank', accountName, bankName, nuban: digitsOf(nubans[0]) };
 }
 
@@ -245,11 +296,17 @@ export function parsePayee(raw: string, country: CountryCode): PayeeParse {
   return country === 'NG' ? parseNg(s) : parseGb(s);
 }
 
-/** Plainly bank details with nothing missing (the out-of-flow check): a clean parse that is not a link. */
+/**
+ * Read with no question open (rework 1): the message is clearly ONLY bank details. No money amount, no spend, order, reference, date
+ * or remember word (spendish), no link; its numbers read cleanly; and it either names them ("sort code", "account number", "NUBAN")
+ * or holds a person-shaped account name beside them. The name may still be missing when they are named (then it is asked for).
+ * Anything else goes the usual way, exactly as before the task.
+ */
 export function strictDetails(raw: string, country: CountryCode): Extract<TypedPayee, { kind: 'gb_bank' | 'ng_bank' }> | null {
-  if (!detailsLike(raw) || linkIn(raw)) return null;
+  if (!detailsLike(raw) || linkIn(raw) || spendish(raw)) return null;
   const p = parsePayee(raw, country);
-  return 'refused' in p || p.kind === 'link' ? null : p;
+  if ('refused' in p || p.kind === 'link') return null;
+  return p.accountName || DETAIL_WORDS.test(raw) ? p : null;
 }
 
 function toPayee(p: TypedPayee, source: 'typed' | 'bank', at: string): PayeeDetails {
@@ -283,14 +340,19 @@ const NOT_A_NAME = /^(?:who|what|whats|how|when|why|where|which|can|could|should
 
 const nameOnly = (raw: string): boolean => NAME_ONLY.test(String(raw ?? '').trim()) && !NOT_A_NAME.test(String(raw ?? '').trim());
 
-/** The reply to "What name is on that account?": the name as typed, or null when it is not one. */
-function nameReply(raw: string): string | null {
+/**
+ * The reply to "What name is on that account?" (rework 1: it must be person-shaped): the name as typed (2 to 6 words, letters only,
+ * none of the label or stop words); 'one_word' for a single word ("Great", "Sam"), which gets one line asking for the full name; null
+ * when it is not a name at all (a question, a request, a spend), which is then read as usual.
+ */
+function nameReply(raw: string): string | 'one_word' | null {
   const s = String(raw ?? '').trim().replace(/[.!]+$/, '');
-  if (!s || /[?\d@/]/.test(s) || NOT_A_NAME.test(s)) return null;
-  const words = s.replace(/^(?:it'?s|its|it is|the name is|name is|name:)\s+/i, '').split(/\s+/).filter(Boolean);
-  if (words.length < 1 || words.length > NAME_MAX_WORDS || !words.every((w) => NAME_WORD.test(w))) return null;
+  if (!s || /[?\d@/£₦$€]/.test(s) || NOT_A_NAME.test(s)) return null;
+  const words = s.replace(/^(?:it'?s|its|it is|the name is|name is|name:)\s+/i, '').split(/\s+/).map(cleanWord).filter(Boolean);
+  if (words.length === 0 || !words.every(isNameWord)) return null;
+  if (words.length === 1) return 'one_word';
   const name = words.join(' ');
-  return name.length <= NAME_MAX_CHARS ? name : null;
+  return words.length <= NAME_MAX_WORDS && name.length <= NAME_MAX_CHARS ? name : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -362,10 +424,16 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
   if (flow && flowOver(state, flow, c.now)) { state.flow = undefined; flow = undefined; }
   const t = normaliseText(raw);
 
-  // "forget my bank details": knowledge.ts (memoryTurn) removes UserState.payee and answers; the bank's offer goes too.
+  // "forget my bank details": knowledge.ts (memoryTurn) removes UserState.payee and answers; the bank's offer goes too. With only the
+  // offer to forget (nothing saved yet), it is removed and this says so (knowledge.ts would say nothing was saved).
   if (FORGET.test(t)) {
     if (flow) state.flow = undefined;
+    const offer = !!state.bank?.payeeOffer;
     if (state.bank?.payeeOffer) delete state.bank.payeeOffer;
+    if (offer && !state.payee && !/\b(?:everything|it all|all of it)\b/.test(t)) {
+      await c.say('reply', copy.OFFER_FORGOTTEN);
+      return true;
+    }
     return false;
   }
   // Paused or signing up: nothing is asked or saved here, but bank details are still not kept as typed.
@@ -393,8 +461,17 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
   const strict = strictDetails(raw, countryOf(state)) ?? onlyPayLink(raw);
   if (!strict) return false;
   scrubInbox(state, raw);
-  state.flow = { type: 'payee', awaiting: 'confirm', draft: toPayee(strict, 'typed', nowIso), at: nowIso };
-  await c.say('question', copy.readBack(shown(strict)));
+  return readDetails(state, { type: 'payee', awaiting: 'confirm', at: nowIso }, strict, c);
+}
+
+/** Numbers that read cleanly: the masked read-back, or, with no clear account name in the message, "What name is on that account?". */
+async function readDetails(state: UserState, flow: PayeeFlow, p: TypedPayee, c: PayeeTurnCtx): Promise<boolean> {
+  const nowIso = c.now.toISOString();
+  flow.draft = toPayee(p, 'typed', nowIso);
+  flow.at = nowIso;
+  flow.awaiting = p.kind !== 'link' && !p.accountName ? 'details' : 'confirm';
+  state.flow = flow;
+  await c.say('question', flow.awaiting === 'details' ? copy.ASK_NAME : copy.readBack(shown(p)));
   return true;
 }
 
@@ -412,15 +489,27 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   const yes = YES.test(t);
   const no = NO.test(t);
   const notNow = NOT_NOW.test(t);
+  // FAIL-SAFE (money out, rework 1): a spend, an order, a date or a money amount is read here only when its digits make complete
+  // details with a clear account name. Otherwise it is read as usual (exactly as before the task) and a spend in it is counted.
+  if (spendish(raw) && !complete(parsePayee(raw, country))) { state.flow = undefined; return false; }
   switch (flow.awaiting) {
     case 'details': {
-      // "What name is on that account?" (the bank gave the numbers; the name is the person's own, as they type it).
+      // "What name is on that account?" (the bank gave the numbers, or the message held no clear name; the name is the person's own,
+      // as they type it, and must be person-shaped).
       if (no || notNow) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
       if (detailsLike(raw)) { scrubInbox(state, raw); return retry(state, flow, c, copy.JUST_NAME); }
       const name = nameReply(raw);
+      if (name === 'one_word') { scrubInbox(state, raw); return retry(state, flow, c, copy.FULL_NAME); }
       if (!name || !flow.draft || flow.draft.kind === 'link') { state.flow = undefined; return false; } // a fresh message
       scrubInbox(state, raw);
-      return save(state, { ...flow.draft, accountName: name, confirmedAt: nowIso }, c);
+      const named = { ...flow.draft, accountName: name };
+      // The bank's own account: the yes was already given to it. Typed numbers: read back (masked) for the yes first.
+      if (named.source === 'bank') return save(state, { ...named, confirmedAt: nowIso }, c);
+      flow.draft = named;
+      flow.awaiting = 'confirm';
+      flow.at = nowIso;
+      await c.say('question', copy.readBack(shown(named)));
+      return true;
     }
     case 'use_bank':
       if (yes) return useOffer(state, flow, c);
@@ -434,7 +523,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       if (notNow) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
       break;
     case 'confirm':
-      if (yes && flow.draft) return save(state, { ...flow.draft, confirmedAt: nowIso }, c);
+      if (yes && flow.draft && (flow.draft.kind === 'link' || flow.draft.accountName)) return save(state, { ...flow.draft, confirmedAt: nowIso }, c);
       if (no) {
         flow.awaiting = 'choice';
         delete flow.draft;
@@ -452,11 +541,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
     scrubInbox(state, raw);
     const p = parsePayee(raw, country);
     if ('refused' in p) return retry(state, flow, c, copy.refused(p.refused, country));
-    flow.awaiting = 'confirm';
-    flow.draft = toPayee(p, 'typed', nowIso);
-    flow.at = nowIso;
-    await c.say('question', copy.readBack(shown(p)));
-    return true;
+    return readDetails(state, flow, p, c);
   }
   if (nameOnly(raw)) {
     scrubInbox(state, raw);
