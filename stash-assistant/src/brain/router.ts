@@ -32,6 +32,8 @@ import { normaliseKey, slugKey } from '../engine/normalise';
 import { memoryTurn, touchesMemory } from './memoryTurn';
 import { findOfferFor, findTurn, withFindOffer } from './findTurn';
 import { knowledgeOn } from './knowledge';
+import { basketSpendCheck, type BasketSpendCheck } from './basketAsk';
+import * as basketCopy from '../copy/basket';
 import { handleOptOut } from './stop';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
@@ -312,6 +314,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 2a. Atlas search (task 10.1): a find sentence, or a yes to "Want me to find some?". SEARCH_ENABLED=1 only: unset, findTurn returns
   //     false before reading anything.
   if (await findTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: rr.intent.type, say: (kind, text) => say(c, kind, text) })) return;
+
+  // 2b. A typed spend while a basket question waits (task 10.2, BASKETS_ENABLED=1 only): never logged on top of the bank payment.
+  const basketSpend = basketSpendCheck(state, raw, rr, c.now);
+  if (basketSpend) return basketSpendTurn(c, raw, basketSpend);
 
   // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
   //    was about memory itself or just told Stash about a plan.
@@ -620,14 +626,26 @@ async function answerPending(
   return skipPending(c, q);
 }
 
+/**
+ * Task 10.2: a typed spend that may be the basket's own shopping (basketAsk.ts basketSpendCheck). A priced list answers the basket
+ * question (kept with its prices for task 10.4, nothing logged); anything else asks once "Is that part of the £15.20 at Tesco?".
+ */
+async function basketSpendTurn(c: Ctx, raw: string, check: BasketSpendCheck): Promise<void> {
+  if (check.how === 'answer') return answerPending(c, check.q, { freeText: raw }, { attempts: 0, amountAsked: false });
+  const b = check.q.basket!;
+  c.state.flow = { type: 'basket', awaiting: 'part_of', shop: b.shop, shopKey: b.shopKey, questionId: check.q.id, txnId: b.txnId, text: raw, at: nowIso(c) };
+  return say(c, 'question', withCurrency(b.currency, () => basketCopy.basketPartOf({ shop: b.shop, amount: b.amountMinor })));
+}
+
 /** During the first chat (up to 3 questions) the next question follows each answer as its own message. */
 async function askNextDuringOnboarding(c: Ctx): Promise<void> {
   const { state } = c;
   const asked = state.flags.onboardingQuestionsAsked;
   if (c.holdNextQuestion || asked >= 3 || askedQuestion(state)) return;
-  const q = nextQuestion(state.questions);
+  // A basket question (task 10.2) only rides a message going out anyway: never sent here as its own message, nor counted.
+  const q = nextQuestion(state.questions.filter((x) => x.kind !== 'basket'));
   if (!q) return;
-  const queued = state.questions.filter((x) => x.status === 'queued').length;
+  const queued = state.questions.filter((x) => x.status === 'queued' && x.kind !== 'basket').length;
   const total = Math.min(3, asked + queued);
   await say(c, 'question', copy.question(q, asked + 1, total));
   q.status = 'asked';
@@ -735,9 +753,30 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return true;
     }
 
+    case 'basket': {
+      // Task 10.2: "Is that part of the £15.20 at Tesco?". Yes: the words answer the basket question (nothing logged). No: they are
+      // read again as a spend and logged as usual. Anything else, or any other basket flow: dropped, the message is read fresh, and the
+      // earlier words are not logged (FAIL-SAFE, a user's sentence).
+      const text = flow.awaiting === 'part_of' ? flow.text : undefined;
+      if (text !== undefined && (yes || optionKey === '1')) {
+        state.flow = undefined;
+        const q = state.questions.find((x) => x.id === flow.questionId && x.status === 'asked');
+        if (!q) { await say(c, 'reply', afford.noted()); return true; }
+        await answerPending(c, q, { freeText: text }, { attempts: 0, amountAsked: false });
+        return true;
+      }
+      if (text !== undefined && (no || optionKey === '2')) {
+        state.flow = undefined;
+        await dispatch(c, text, parseRules(text, { today: snap.today }), snap);
+        return true;
+      }
+      state.flow = undefined;
+      return false;
+    }
+
     // Run 7 (task 9.1): declared, nothing starts these yet. FAIL-SAFE: one found is dropped and the message is read as a fresh one
     // (nothing saved, nothing logged); the task that owns each flow replaces its line here.
-    case 'basket': case 'split': case 'payee': case 'plan_build': case 'plan_suggest': case 'receipt_log': case 'screenshot':
+    case 'split': case 'payee': case 'plan_build': case 'plan_suggest': case 'receipt_log': case 'screenshot':
       state.flow = undefined;
       return false;
   }

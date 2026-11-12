@@ -183,6 +183,15 @@ describe('it rides a message going out anyway, never its own', () => {
     expect(eod[0].text).not.toContain('Tesco');
     clean(eod);
     expect(w.store.require(w.userId).questions.filter((q) => q.status === 'asked').map((q) => q.kind)).toEqual([money.kind]);
+    // Rework round 1, finding 2: answering the money question sends only the ack. The first chat's "next question" never sends the
+    // basket question as its own message (Sam has had 1 of her 3 first-chat questions); it stays queued for a message going anyway.
+    expect(w.state.flags.onboardingQuestionsAsked).toBeLessThan(3);
+    const before = w.state.outbox.length;
+    await w.say('1');
+    const after = w.state.outbox.slice(before);
+    expect(after.map((m) => m.kind)).toEqual(['answer_ack']);
+    expect(after[0].text).not.toContain('Tesco');
+    expect(w.waiting().map(mark)).toEqual(['basket:queued']);
   });
 
   it('quiet hours: a visit landing at 22:30 sends nothing; the question waits and rides the 08:30 reminder', async () => {
@@ -443,5 +452,87 @@ describe('applyAnswer for a basket question (engine, pure)', () => {
     expect(one.ok && one.question.answerText).toBe('milk, bread, chicken');
     const other = answer(usual, 'pizza and beer');
     expect(other.ok && other.question).toMatchObject({ answer: '2', answerText: 'pizza and beer' });
+  });
+});
+
+describe('a typed spend while the basket question waits (rework round 1, finding 3)', () => {
+  /** The question asked on the 20:30 message after an over-day Tesco visit (£20 Zara + £15.20 Tesco = £35.20 today). */
+  async function asked() {
+    on();
+    const w = await world();
+    await w.overVisit('2026-11-09');
+    await fireDue(w.deps, w.userId, at('2026-11-09', '20:30'));
+    expect(w.waiting().map(mark)).toEqual(['basket:asked']);
+    w.clock.set(at('2026-11-09', '20:40').toISOString());
+    const spent = () => refresh(w.state, w.clock.now()).day.spentToday;
+    expect(spent()).toBe(3520);
+    return { w, spent, txns: () => w.state.txns.length, last: () => w.state.outbox[w.state.outbox.length - 1] };
+  }
+
+  it('"got milk and bread for £5": nothing logged; one short question; a yes keeps it as the answer', async () => {
+    const { w, spent, txns, last } = await asked();
+    const n = txns();
+    await w.say('got milk and bread for £5');
+    expect(txns()).toBe(n);
+    expect(spent()).toBe(3520);
+    expect(last().text).toBe('Is that part of the £15.20 at Tesco?');
+    clean([last()]);
+    await w.say('yes');
+    expect(txns()).toBe(n);
+    expect(spent()).toBe(3520);
+    expect(last().kind).toBe('answer_ack');
+    expect(w.baskets()[0]).toMatchObject({ status: 'answered', answerText: 'got milk and bread for £5' });
+  });
+
+  it('"spent £15 at tesco": nothing logged; asked first; a no logs it as a spend as usual', async () => {
+    const { w, spent, txns, last } = await asked();
+    const n = txns();
+    await w.say('spent £15 at tesco');
+    expect(txns()).toBe(n);
+    expect(spent()).toBe(3520);
+    expect(last().text).toBe('Is that part of the £15.20 at Tesco?');
+    await w.say('no');
+    expect(spent()).toBe(5020);
+    expect(w.baskets()[0].status).toBe('asked');
+  });
+
+  it('"milk £2 and bread £1.50": a priced list is the answer, kept with its prices; nothing logged, no "Log £3.50"', async () => {
+    const { w, spent, txns, last } = await asked();
+    const n = txns();
+    await w.say('milk £2 and bread £1.50');
+    expect(txns()).toBe(n);
+    expect(spent()).toBe(3520);
+    expect(last().kind).toBe('answer_ack');
+    expect(last().text).toMatch(/^Got it, I've noted what you got at Tesco\./);
+    expect(last().text).not.toContain('Log');
+    expect(w.baskets()[0]).toMatchObject({ status: 'answered', answerText: 'milk £2 and bread £1.50' });
+  });
+
+  it('"spent £40 on a taxi": more than the visit and another shop, so it logs as today', async () => {
+    const { w, spent, txns } = await asked();
+    const n = txns();
+    await w.say('spent £40 on a taxi');
+    expect(txns()).toBe(n + 1);
+    expect(spent()).toBe(7520);
+    expect(w.baskets()[0].status).toBe('asked');
+  });
+
+  it('anything else after "Is that part of…?" is read fresh, and the earlier words are never logged', async () => {
+    const { w, spent, txns } = await asked();
+    const n = txns();
+    await w.say('spent £15 at tesco');
+    await w.say("what's my week looking like?");
+    expect(w.state.flow).toBeUndefined();
+    expect(txns()).toBe(n);
+    expect(spent()).toBe(3520);
+  });
+
+  it('flag off: the same spend logs as before (no basket question exists)', async () => {
+    const w = await world();
+    await w.overVisit('2026-11-09');
+    w.clock.set(at('2026-11-09', '20:40').toISOString());
+    const n = w.state.txns.length;
+    await w.say('got milk and bread for £5');
+    expect(w.state.txns.length).toBe(n + 1);
   });
 });

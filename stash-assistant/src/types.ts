@@ -585,8 +585,12 @@ export type FlowState =
   | { type: 'redo'; at: IsoTime; left: string; /** The amount that was taken back: "it was £15 not £12" names it. */ was: Pence;
       item: { kind: 'spend'; label?: string; category?: Category; /** the day the spend was on, when it was not today */ day?: IsoDay } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence } }
   // Run 7 (task 9.1): declared only, nothing starts these flows yet (the router drops one it finds, as it does any flow it does not handle).
-  /** 10.2 / 10.4: a basket question is open ("What did you get?", "Same as usual?", "Do you have a Clubcard?"). */
-  | { type: 'basket'; awaiting: 'items' | 'same_as_usual' | 'loyalty'; shop: string; shopKey: string; questionId?: string; basketId?: string; txnId?: string; at: IsoTime }
+  /**
+   * 10.2 / 10.4: a basket question is open ("What did you get?", "Same as usual?", "Do you have a Clubcard?"). 'part_of' (task 10.2):
+   * a typed spend came while a basket question was waiting and Stash asked "Is that part of the £15.20 at Tesco?"; `text` is what
+   * they typed (yes: it is the basket's answer; no: it is logged as a spend as usual).
+   */
+  | { type: 'basket'; awaiting: 'items' | 'same_as_usual' | 'loyalty' | 'part_of'; shop: string; shopKey: string; questionId?: string; basketId?: string; txnId?: string; text?: string; at: IsoTime }
   /** 11.1: a split read back and waiting for a yes ("£20 each: you, Jay and Priya. Right?"). */
   | { type: 'split'; awaiting: 'confirm'; draft: SplitDraft; at: IsoTime }
   /** 11.2: asking how the person wants to be paid, or reading their details back masked for a yes. Never sent to a model. */

@@ -19,7 +19,7 @@
 // The answer is stored on the question (engine/answers.ts answerText) for task 10.4 to price; it adds no rule and changes no figure.
 //
 // Gate: BASKETS_ENABLED. With it unset nothing here runs and no basket question ever exists.
-import type { CurrencyCode, IsoDay, Question, Snapshot, Txn, UserState } from '../types';
+import type { CurrencyCode, Intent, IsoDay, Question, Snapshot, Txn, UserState } from '../types';
 import { QUESTION_OPTION_KEYS } from '../types';
 import { featureOn } from '../features';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
@@ -275,3 +275,52 @@ export function queueBasketQuestion(
   return q;
 }
 
+
+// ---- a typed spend while the question waits (rework round 1, finding 3) ------------------------------------------------------------
+
+/** How long after a basket question was asked a typed spend is checked against it (the same 24 hours after which it is skipped). */
+export const BASKET_SPEND_WINDOW_MS = ASK_IGNORED_AFTER_MS;
+
+export interface BasketSpendCheck {
+  /** The waiting basket question. */
+  q: Question;
+  /** 'answer': a list of items with prices, kept as the answer; 'ask': "Is that part of the £15.20 at Tesco?" first. */
+  how: 'answer' | 'ask';
+}
+
+const shopWords = (s: string): string => ` ${s.toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}&]+/gu, ' ').trim()} `;
+
+/** The text names the visit's shop ("spent £15 at tesco", "sainsburys"). */
+function namesShop(raw: string, b: NonNullable<Question['basket']>): boolean {
+  const t = shopWords(raw);
+  return [b.shop, b.shopKey].some((name) => { const w = shopWords(name).trim(); return w.length > 0 && t.includes(` ${w} `); });
+}
+
+/** "milk £2 and bread £1.50", "chicken 5.50, milk 1.20": two or more parts, each an item with its own price. */
+export function isPricedList(raw: string): boolean {
+  const parts = String(raw ?? '').split(/,|;|\n|&|\+|\band\b/i).map((p) => p.trim()).filter(Boolean);
+  return parts.length >= 2 && parts.every((p) => /\p{L}/u.test(p) && /\d/.test(p));
+}
+
+/**
+ * A typed spend while a recent basket question is waiting (the latest question Stash asked, asked within BASKET_SPEND_WINDOW_MS, no
+ * flow open). FAIL-SAFE (a user's sentence): the question invites a priced list, so a spend that may be the same shopping is NOT
+ * logged on top of the bank's payment: a priced list is kept as the answer, anything else gets one short question first. Only a
+ * spend that is clearly something else (more than the visit AND not naming its shop, "spent £40 on a taxi") logs as usual (null).
+ * `rr` is the rules' reading: its log_spend amount, or the largest log_spend among its alternatives (the sum of a priced list).
+ */
+export function basketSpendCheck(
+  state: UserState, raw: string, rr: { intent: Intent; alternatives?: Intent[] }, now: Date, env: Env = process.env,
+): BasketSpendCheck | null {
+  if (!basketsOn(env) || state.flow) return null;
+  let latest: Question | undefined;
+  for (const q of state.questions) if (q.status === 'asked' && (!latest || (q.askedAt ?? '') > (latest.askedAt ?? ''))) latest = q;
+  if (!latest || latest.kind !== 'basket' || !latest.basket || !latest.askedAt) return null;
+  const age = now.getTime() - Date.parse(latest.askedAt);
+  if (!(age >= 0 && age <= BASKET_SPEND_WINDOW_MS)) return null;
+  const amounts = [rr.intent, ...(rr.alternatives ?? [])].flatMap((i) => (i.type === 'log_spend' ? [i.amount] : []));
+  if (amounts.length === 0) return null;
+  const total = Math.max(...amounts);
+  if (total > latest.basket.amountMinor && !namesShop(raw, latest.basket)) return null;
+  return { q: latest, how: isPricedList(raw) ? 'answer' : 'ask' };
+}

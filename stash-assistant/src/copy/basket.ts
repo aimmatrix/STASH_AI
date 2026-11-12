@@ -32,3 +32,8 @@ export function basketNoted(i: { shop: string; how: 'list' | 'usual' | 'nothing'
   if (i.how === 'list') return `I've noted what you got at ${i.shop}.`;
   return "I'll leave that one.";
 }
+
+/** A typed spend while a basket question waits, that may be the same shop: "Is that part of the £15.20 at Tesco?" */
+export function basketPartOf(i: { shop: string; amount: Pence }): string {
+  return `Is that part of the ${formatExact(i.amount)} at ${i.shop}?`;
+}
