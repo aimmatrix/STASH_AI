@@ -691,7 +691,7 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
   if (plan.log) {
     const undoBefore = state.undo?.length ?? 0;
     await withCurrency(draft.currency, () => logSpend(c, { amount: draft.totalMinor, ...(draft.label ? { label: draft.label } : {}) }, '', {
-      exact: true,
+      exact: true, ...(plan.notSameAs ? { notSameAs: plan.notSameAs } : {}),
       tail: (asking) => { lines = splitSavedMessages(state, split, { deps: c.deps, now: c.now, asking }); return { text: lines.saved, asks: lines.asks }; },
     }));
     const rec = state.undo?.[state.undo.length - 1];
@@ -1141,6 +1141,8 @@ async function logSpend(
      * reply holds the same-payment question (the line then goes before it, and must not ask). `asks`: the line is the reply's question.
      */
     tail?: (asking: boolean) => { text: string; asks: boolean };
+    /** Task 11.1: the person just said this spend is not that payment ("Is this the £60 Dishoom payment…?" "no"): not asked about it again. */
+    notSameAs?: string;
   } = {},
 ): Promise<void> {
   const { state, deps } = c;
@@ -1170,7 +1172,7 @@ async function logSpend(
   remember(c, { kind: 'spend', txn: { ...txn }, ...(shown ? { shown } : {}) });
   // A real bank is linked and the same payment is already there: one message, the short acknowledgement and the one question
   // (yes keeps one, no keeps both). Never assumed; until they answer both count.
-  const same = state.bank && !state.flow && !askedQuestion(state) ? lookalikeFor(txn, state.txns.filter((t) => t.id !== txn.id)) : undefined;
+  const same = state.bank && !state.flow && !askedQuestion(state) ? lookalikeFor(txn, state.txns.filter((t) => t.id !== txn.id && t.id !== o.notSameAs)) : undefined;
   if (same) {
     // The figure (and any over-budget line) waits for the answer, which changes it: the yes or no reply says it.
     state.flow = { type: 'same_payment', cashId: txn.id, bankId: same.id, at: nowIso(c), day: after.today };

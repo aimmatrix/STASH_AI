@@ -25,7 +25,8 @@
 // setContact, which keeps them out of every model prompt.
 import type { CurrencyCode, Deps, IsoDay, KnowledgeItem, OutboundKind, Pence, Snapshot, SplitBill, SplitDraft, SplitPerson, Txn, UndoChange, UserState } from '../types';
 import { featureOn } from '../features';
-import { addDays } from '../clock';
+import { addDays, diffDays } from '../clock';
+import { MANUAL_MERGE_WINDOW_DAYS } from '../bank/sync';
 import { currentCurrency } from '../money';
 import { bankName } from '../engine/questions';
 import { owedShare, splitEvenly, SPLITS_PER_DAY, type SplitRefusal, type SplitShares } from '../engine/split';
@@ -65,9 +66,25 @@ const recent = (at: string | undefined, now: Date): boolean => {
   return Number.isFinite(t) && now.getTime() - t >= 0 && now.getTime() - t <= SPLIT_REF_MS;
 };
 
-/** A payment a split still holds (a cancelled split lets its payment go). */
+/**
+ * The payment a split belongs to, as it stands: by id, else (its text log merged away into the bank payment by a sync, bank/sync.ts
+ * mergeFetched, which deletes the log and marks the payment `cashMatched`) the one bank payment it became: same amount, cashMatched,
+ * within the merge window of the day the split was made, held by no other split by id. The same read-side fallback as receipts
+ * (receiptTurn.ts basketTxn), so bank/sync.ts is untouched. Two such payments: not sure which, undefined.
+ */
+export function splitTxn(state: UserState, split: SplitBill): Txn | undefined {
+  if (!split.spendTxnId) return undefined;
+  const direct = state.txns.find((t) => t.id === split.spendTxnId);
+  if (direct) return direct;
+  const merged = state.txns.filter((t) => t.cashMatched && t.amount === -split.totalMinor
+    && Math.abs(diffDays(split.createdDay, t.date)) <= MANUAL_MERGE_WINDOW_DAYS + 1
+    && !(state.splits ?? []).some((o) => o !== split && !o.cancelledAt && o.spendTxnId === t.id));
+  return merged.length === 1 ? merged[0] : undefined;
+}
+
+/** A payment a split still holds (a cancelled split lets its payment go), the merged bank payment of a split's text log included. */
 function heldBySplit(state: UserState, txnId: string): boolean {
-  return (state.splits ?? []).some((s) => !s.cancelledAt && s.spendTxnId === txnId);
+  return (state.splits ?? []).some((s) => !s.cancelledAt && (s.spendTxnId === txnId || splitTxn(state, s)?.id === txnId));
 }
 
 /** One the person logged by text (cash): its words are theirs. A bank payment's words are the bank's. */
@@ -108,20 +125,26 @@ export type SpendLink = { spendTxnId: string } | { askTxnId: string; ask: copy.A
 
 /**
  * The payment a typed bill belongs to (see the money note at the top). Candidates: money out of exactly `totalMinor` today or
- * yesterday, not held by another split. A text log whose own words share none with the split's label is a different spend and is
- * not a candidate ("taxi" is not "dinner").
+ * yesterday. FAIL-SAFE (money out, rework round 1): every one of them is either used (only when surely this bill) or asked about in
+ * the read-back's one question; none is ever skipped, because skipping one would log the bill a second time. A text log in other
+ * words ("food", "at Dishoom", "a meal out" for a "dinner" split) may well be the same bill: asked ("Is this the £60 you logged for
+ * food?"), never assumed different.
+ *   - the spend just logged: used when its words fit (or there are none to compare), else asked about;
+ *   - only payments another split already holds: the newest is asked about (yes: already split, nothing saved; no: a new spend);
+ *   - the only text log with a matching word: used;
+ *   - anything else: the newest is asked about.
  */
 export function linkFor(state: UserState, totalMinor: Pence, label: string | undefined, o: { now: Date; today: IsoDay }): SpendLink {
   const yesterday = addDays(o.today, -1);
-  const same = state.txns.filter((t) => t.amount === -totalMinor && (t.date === o.today || t.date === yesterday)
-    && t.type !== 'transfer_own' && !(isOwnLog(t) && label && ownWords(t) && !shareWord(ownWords(t), label)));
-  const candidates = same.filter((t) => !heldBySplit(state, t.id));
-  // Only payments another split already holds: it may be that same bill again (a yes then saves nothing) or a new one (a no logs it).
-  // FAIL-SAFE: asked, never skipped (skipping would log the bill a second time) and never assumed.
-  if (candidates.length === 0 && same.length > 0) return { askTxnId: same[same.length - 1].id, ask: askAbout(same[same.length - 1]) };
-  if (candidates.length === 0) return { logOnYes: true };
+  const same = state.txns.filter((t) => t.amount === -totalMinor && (t.date === o.today || t.date === yesterday) && t.type !== 'transfer_own');
+  if (same.length === 0) return { logOnYes: true };
+  const differs = (t: Txn): boolean => isOwnLog(t) && !!label && !!ownWords(t) && !shareWord(ownWords(t), label);
   const just = justLogged(state, o.now);
-  if (just && candidates.some((t) => t.id === just.id)) return { spendTxnId: just.id };
+  if (just && same.some((t) => t.id === just.id)) {
+    return differs(just) || heldBySplit(state, just.id) ? { askTxnId: just.id, ask: askAbout(just) } : { spendTxnId: just.id };
+  }
+  const candidates = same.filter((t) => !heldBySplit(state, t.id));
+  if (candidates.length === 0) return { askTxnId: same[same.length - 1].id, ask: askAbout(same[same.length - 1]) };
   const only = candidates.length === 1 ? candidates[0] : undefined;
   if (only && isOwnLog(only) && label && shareWord(ownWords(only), label)) return { spendTxnId: only.id };
   // Not sure which (or whether): ask about the newest.
@@ -228,7 +251,11 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
 // ---------------------------------------------------------------------------
 
 export type SplitAnswer = 'yes' | 'no' | 'cancel';
-export type SplitPlan = { kind: 'say'; text: string } | { kind: 'save'; log: boolean; spendTxnId?: string };
+export type SplitPlan = { kind: 'say'; text: string } | {
+  kind: 'save'; log: boolean; spendTxnId?: string;
+  /** The person just said the new spend is NOT this payment: the same-payment check of that one log does not ask about it again. */
+  notSameAs?: string;
+};
 
 /**
  * What the answer does. Yes saves (with a new spend logged when none is in Stash); to "Is this the £60 … already in your spending?"
@@ -244,7 +271,7 @@ export function splitAnswer(state: UserState, draft: SplitDraft, answer: SplitAn
     if (answer === 'yes' && there && heldBySplit(state, draft.askTxnId)) return { kind: 'say', text: copy.alreadySplit() };
     if (answer === 'yes' && there) return { kind: 'save', log: false, spendTxnId: draft.askTxnId };
     // No (or the payment has gone since): a new spend, counted.
-    return { kind: 'save', log: true };
+    return { kind: 'save', log: true, ...(answer === 'no' && there ? { notSameAs: draft.askTxnId } : {}) };
   }
   if (draft.spendTxnId) {
     // The payment went (undone, or another split took it) while the question waited: say so, nothing saved.

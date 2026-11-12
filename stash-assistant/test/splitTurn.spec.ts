@@ -8,7 +8,8 @@ import { checkMessage } from '../src/copy/format';
 import { handleInbound } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
 import { getKnowledge } from '../src/brain/knowledge';
-import { splitOn, splitTurn, splitUndoRef } from '../src/brain/splitTurn';
+import { splitOn, splitTurn, splitTxn, splitUndoRef } from '../src/brain/splitTurn';
+import { mergeFetched } from '../src/bank/sync';
 import { findSplitByToken, SPLIT_TOKEN_RE } from '../src/split/token';
 import { SPLITS_PER_DAY } from '../src/engine/split';
 import * as copy from '../src/copy/split';
@@ -188,19 +189,36 @@ describe('a split never logs a spend twice', () => {
     expect(w.s().splits![0].spendTxnId).toBe(w.s().txns.find((t) => t.amount === -6000)!.id);
   });
 
-  it('a text log earlier with the same amount and the same word is used; a different word is a different spend', async () => {
+  it('a text log earlier with the same amount and the same word is used', async () => {
     const w = await world();
     await w.say('spent £60 on dinner');
     w.later(90);
     await w.say('split £60 dinner with Jay');
     await w.say('yes');
     expect(w.s().txns.filter((t) => t.amount === -6000)).toHaveLength(1);
-    const v = await world();
-    await v.say('spent £60 on a taxi');
-    v.later(90);
-    await v.say('split £60 dinner with Jay');
-    await v.say('yes');
-    expect(v.s().txns.filter((t) => t.amount === -6000)).toHaveLength(2); // the taxi and the dinner
+  });
+
+  // Rework round 1, finding 1: a same-amount log in other words may be the same bill. It is asked about, never skipped (skipping it
+  // logged the dinner a second time on the yes). Yes: one £60. No: a new spend, two £60.
+  it('a same-amount log in other words ("food", "at Dishoom", "a meal out", "a taxi") is asked about: yes keeps one £60, no makes two', async () => {
+    for (const logged of ['spent £60 on food', 'spent £60 at Dishoom', 'spent £60 on a meal out', 'spent £60 on a taxi']) {
+      for (const gap of [0, 90]) {
+        for (const answer of ['yes', 'no'] as const) {
+          const w = await world();
+          await w.say(logged);
+          const words = w.s().txns.find((t) => t.amount === -6000)!.description.toLowerCase();
+          w.later(gap);
+          const ask = await w.say('split £60 dinner with Jay');
+          expect(texts(ask), `${logged} +${gap}m`).toEqual([`Split £60 for dinner: £30 each for you and Jay. Is this the £60 you logged for ${words}?`]);
+          clean(ask);
+          await w.say(answer);
+          const sixties = w.s().txns.filter((t) => t.amount === -6000);
+          expect(sixties, `${logged} +${gap}m ${answer}`).toHaveLength(answer === 'yes' ? 1 : 2);
+          expect(w.s().splits).toHaveLength(1);
+          expect(sixties.map((t) => t.id)).toContain(w.s().splits![0].spendTxnId);
+        }
+      }
+    }
   });
 
   it('a bank payment with the same amount is asked about once: yes uses it, no logs the dinner', async () => {
@@ -222,6 +240,45 @@ describe('a split never logs a spend twice', () => {
         expect(w.spent() - spent).toBe(6000); // FAIL-SAFE (money out): not that payment, so the dinner is counted
       }
     }
+  });
+
+  it('after "no" to "Is this the £60 Dishoom payment…", the new log is not asked about that payment again', async () => {
+    const w = await world();
+    w.s().bank = { provider: 'truelayer', accounts: [{ id: 'acc1', type: 'TRANSACTION', name: 'Current' }], ownNames: [], status: 'ok' } as UserState['bank'];
+    w.s().txns.push({ id: 'bank_dishoom', date: MON, amount: -6000, description: 'DISHOOM LONDON 4821', counterparty: 'Dishoom', type: 'card', account: 'acc1' } as Txn);
+    await w.say('split £60 dinner with Jay and Priya');
+    const out = await w.say('no');
+    clean(out);
+    expect(out[0].kind).toBe('reply');
+    expect(out[0].text).not.toMatch(/\?/);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().txns.filter((t) => t.amount === -6000)).toHaveLength(2);
+    // (an ordinary typed £60 still gets the same-payment question: only that one log skips it)
+    const v = await world();
+    v.s().bank = { provider: 'truelayer', accounts: [{ id: 'acc1', type: 'TRANSACTION', name: 'Current' }], ownNames: [], status: 'ok' } as UserState['bank'];
+    v.s().txns.push({ id: 'bank_dishoom', date: MON, amount: -6000, description: 'DISHOOM LONDON 4821', counterparty: 'Dishoom', type: 'card', account: 'acc1' } as Txn);
+    await v.say('spent £60 on dinner');
+    expect(v.s().flow?.type).toBe('same_payment');
+  });
+
+  // Rework round 1, finding 2: the split keeps its text log's id; a sync that merges the log into the bank payment deletes the log.
+  // The bank payment it became still counts as split (read-side fallback, as receipts do).
+  it('a split whose log a sync merged into the bank payment still holds that payment: splitting it again is already split', async () => {
+    const w = await world();
+    await w.say('split £60 dinner with Jay');
+    await w.say('yes');
+    const logId = w.s().splits![0].spendTxnId!;
+    const bank = { id: 'tl_dishoom', date: MON, amount: -6000, description: 'DISHOOM LONDON 4821', counterparty: 'Dishoom', type: 'card', account: 'acc1' } as Txn;
+    const m = mergeFetched(w.s().txns, [bank], { pendingComplete: true, mergeCash: true });
+    expect(m.merged).toBe(1);
+    w.s().txns = [...m.kept, ...m.added];
+    expect(w.s().txns.some((t) => t.id === logId)).toBe(false);
+    expect(splitTxn(w.s(), w.s().splits![0])?.id).toBe('tl_dishoom');
+    w.later(60);
+    expect(texts(await w.say('split £60 dinner with Jay'))).toEqual(['Split £60 for dinner: £30 each for you and Jay. Is this the £60 Dishoom payment already in your spending?']);
+    expect(texts(await w.say('yes'))).toEqual([copy.alreadySplit()]);
+    expect(w.s().splits).toHaveLength(1);
+    expect(texts(await w.say('who owes me'))).toEqual(['Owed to you: Jay £30 for dinner.']);
   });
 
   it('"split that with Jay" straight after a receipt uses the receipt\'s payment (the bank\'s amount)', async () => {
