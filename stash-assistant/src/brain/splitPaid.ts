@@ -31,7 +31,7 @@ import { bankName } from '../engine/questions';
 import { categorise } from '../engine/categorise';
 import { slugKey } from '../engine/normalise';
 import {
-  decodeSplitAsk, encodeSplitAsk, matchCredit, MAX_NUDGES, nudgeDue, SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS,
+  decodeSplitAsk, encodeSplitAsk, heldFit, matchCredit, MAX_NUDGES, nudgeDue, SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS,
   type NudgeShare, type OpenShare, type SplitAsk,
 } from '../engine/splitMatch';
 import { leftToPay, personByRef, splitLinkLive, splitPersonLinkFor } from '../split/token';
@@ -141,7 +141,11 @@ function apply(state: UserState, q: Question, a: SplitAsk, now: Date): void {
     person.paidMinor = Math.max(0, person.paidMinor ?? 0) + Math.min(credit.amount, left);
     if (a.net && credit.amount <= left) person.paidTxnId = credit.id;
   } else {
+    // A yes to "Has Jay paid?" / "Has it arrived?": with exactly one held credit that is what was left (N2), the share is settled against
+    // that credit (netted once, as a sure match is); otherwise the share is paid and any held credit goes back to the money-in rules.
+    const fit = heldFit({ h: a.h, left: leftToPay(person) });
     person.paidMinor = person.owedMinor;
+    if (fit && state.txns.some((t) => t.id === fit.c)) person.paidTxnId = fit.c;
   }
   if (leftToPay(person) === 0) { person.status = 'paid'; person.paidAt = at; }
   // The answer itself told them: no "came in" note for it.
@@ -154,7 +158,8 @@ function revert(state: UserState, a: SplitAsk): void {
   if (!hit) return;
   const { split, person } = hit;
   const was = Math.max(0, a.owed - a.left);
-  const changed = person.status === 'paid' || (a.t === 'match' && person.paidTxnId === a.c) || Math.max(0, person.paidMinor ?? 0) > was;
+  const changed = person.status === 'paid' || (a.t === 'match' && person.paidTxnId === a.c) || (a.h ?? []).some((h) => h.c === person.paidTxnId)
+    || Math.max(0, person.paidMinor ?? 0) > was;
   if (a.t === 'claim' && !changed) {
     if (person.status === 'open' && person.claimedAt) person.status = 'claimed'; // a "Not yet" taken back
     return;
@@ -162,6 +167,7 @@ function revert(state: UserState, a: SplitAsk): void {
   if (!changed) return;
   if (was > 0) person.paidMinor = was; else delete person.paidMinor;
   if (a.t === 'match' && person.paidTxnId === a.c) delete person.paidTxnId;
+  if ((a.h ?? []).some((h) => h.c === person.paidTxnId)) delete person.paidTxnId;
   delete person.paidAt;
   person.status = split.cancelledAt ? 'cancelled' : person.claimedAt ? 'claimed' : 'open';
 }
@@ -189,19 +195,15 @@ function openAbout(state: UserState, splitId: string, ref: string): boolean {
 }
 
 /**
- * Run 7 tester defect 2: a credit that may be this share's money supersedes a nudge ("Has Jay paid the £20 for dinner?") or a claim
- * ("Jay says they've paid the £20. Has it arrived?") still waiting about the same share. The question about the credit itself replaces
- * it, so the credit is held and asked about ONCE as a possible repayment (never also as money in from a person), and the nudge never
- * goes later. Not yet asked: closed unasked (no ledger entry, no nudge counted, so a "no" to the credit lets it come back on its own
- * timing). Already asked: closed too (its reply would now be answering the wrong thing); a nudge's ledger entry is closed as answered
- * (its count has already moved on), a claim's is left to lapse, so a "no" to the credit lets "Has it arrived?" be asked again later.
+ * Run 7 tester defect 2: a credit that may be this share's money replaces a nudge ("Has Jay paid the £20 for dinner?") or a claim
+ * ("Jay says they've paid the £20. Has it arrived?") that is still only QUEUED about the same share (nobody has seen it). It is closed
+ * unasked (no ledger entry, no nudge counted), and the credit's own question is raised instead, so the credit is held and asked about
+ * once as a possible repayment (never also as money in from a person), and the nudge never goes later. One ALREADY ASKED is never
+ * closed (run 7 tester N2): the person can see it and may be answering it; the credit is held on it instead (matchCredits).
  */
-function supersede(state: UserState, q: Question, a: SplitAsk, now: Date): void {
-  const wasAsked = q.status === 'asked';
+function supersede(state: UserState, q: Question, now: Date): void {
   q.status = 'skipped';
   q.answeredAt = now.toISOString();
-  if (wasAsked && a.t === 'nudge' && (state.asked ?? []).some((e) => e.key.toLowerCase() === a.key && !e.outcome)) settleAsk(state, a.key, 'answered', now);
-  if (state.flow?.type === 'free_text_answer' && state.flow.questionId === q.id) state.flow = undefined;
 }
 
 /** Step 3: each new credit from the last SPLIT_MATCH_DAYS that no share or question holds yet. */
@@ -209,7 +211,10 @@ function matchCredits(state: UserState, now: Date): void {
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   const held = new Set<string>();
   for (const s of state.splits ?? []) for (const p of s.people) if (p.paidTxnId) held.add(p.paidTxnId);
-  for (const { a } of splitQuestions(state)) if (a.c) held.add(a.c);
+  for (const { q, a } of splitQuestions(state)) {
+    if (a.c) held.add(a.c);
+    if (isOpen(q)) for (const h of a.h ?? []) held.add(h.c); // held on a nudge or claim the person can see (N2)
+  }
   const credits = state.txns
     .filter((t) => t.amount > 0 && !t.pending && CREDIT_TYPES.has(t.type) && t.date <= today && t.date > addDays(today, -SPLIT_MATCH_DAYS) && !held.has(t.id))
     .sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
@@ -228,12 +233,21 @@ function matchCredits(state: UserState, now: Date): void {
       continue;
     }
     // Not sure: one question, about this one credit, and only one question about a credit for a share at a time (a second credit
-    // waits for it). A waiting nudge or claim about the share does not stop it: the credit's own question replaces it (supersede).
+    // waits for it). A nudge or claim about the share the person can already SEE (asked) stays as it is and holds the credit: a yes
+    // to it settles the share against this credit, a no releases it to get its own question (run 7 tester N2). One only queued is
+    // replaced by the credit's own question (supersede).
     const open = splitQuestions(state).filter(({ q, a }) => isOpen(q) && a.s === split.id && a.r === person.ref);
     if (open.some(({ a }) => a.t === 'match')) continue;
+    const seen = open.find(({ q }) => q.status === 'asked');
+    if (seen) {
+      const spend = spendOf(state, split);
+      const h = { c: t.id, amt: t.amount, payer, net: spend !== undefined && spend !== 'none' }; // net: a spend it would come off
+      seen.q.subjectId = encodeSplitAsk({ ...seen.a, h: [...(seen.a.h ?? []), h] });
+      continue;
+    }
     const key = matchKey(t.id);
     if (!shouldAsk(state, key, now)) continue;
-    for (const { q, a } of open) supersede(state, q, a, now);
+    for (const { q } of open) supersede(state, q, now);
     const left = leftToPay(person);
     const net = t.amount <= left && spendOf(state, split) !== undefined;
     const a: SplitAsk = { t: 'match', key, ...base(split, person), c: t.id, amt: t.amount, payer, why: m.why, net };
@@ -325,6 +339,7 @@ export function splitAnalysisTxns(state: UserState): Txn[] {
   const hold = new Set<string>();
   for (const split of state.splits ?? []) for (const p of split.people) if (p.paidTxnId) net.set(p.paidTxnId, split);
   for (const { q, a } of splitQuestions(state)) {
+    if (isOpen(q)) for (const h of a.h ?? []) hold.add(h.c); // N2: held on a nudge or claim the person can see
     if (a.t !== 'match' || !a.c) continue;
     if (isOpen(q)) { hold.add(a.c); continue; }
     if (q.status !== 'answered' || q.answer !== '1') continue;

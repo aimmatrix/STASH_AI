@@ -4,7 +4,7 @@
 import type { CurrencyCode, Pence } from '../types';
 import { pageAmount } from '../split/page';
 import { forwardText } from './split';
-import type { SplitAsk } from '../engine/splitMatch';
+import { heldFit, type SplitAsk } from '../engine/splitMatch';
 
 const amt = (p: Pence, currency: CurrencyCode): string => pageAmount(p, currency);
 const NO_ARTICLE = /^(?:dinner|lunch|breakfast|brunch|supper|tea|drinks|food|coffee|coffees|takeaway|groceries|shopping|petrol|fuel|rent|bills)$/;
@@ -60,7 +60,12 @@ export function answerNote(a: SplitAsk, yes: boolean): string {
     }
     return `I've marked ${share(a)} as paid${a.net ? ', and it comes off your spending' : ''}.`;
   }
-  if (yes) return `I've marked ${a.name}'s ${amt(a.left, a.cur)}${forLabel(a.label)} as paid.`;
+  if (yes) {
+    // A yes to "Has Jay paid?" while one held credit was exactly the share (run 7 tester N2): settled against that credit.
+    const fit = heldFit(a);
+    const off = fit && fit.net ? `, and the ${amt(fit.amt, a.cur)} from ${fit.payer} comes off your spending` : '';
+    return `I've marked ${a.name}'s ${amt(a.left, a.cur)}${forLabel(a.label)} as paid${off}.`;
+  }
   if (a.t === 'claim') return `I'll keep ${a.name}'s ${amt(a.left, a.cur)}${forLabel(a.label)} open.`;
   return a.fwd
     ? `I'll keep it open. To remind ${a.name}, forward this: ${a.fwd}`

@@ -47,9 +47,9 @@ describe('SURE: only a reference with the exact amount, or one exact amount with
     const s = share({ leftMinor: 1000 });
     expect(matchCredit(credit({ amount: 1000, text: 'STASH-AB2C', payer: 'SOMEONE' }), [s])).toEqual({ kind: 'sure', share: s });
   });
-  it('exactly one open share of that amount, and the bank name has the first name', () => {
+  it('exactly one open share of that amount, and the bank name has the first name: ASKS (run 7 tester N3, orchestrator decision: a name is never sure)', () => {
     const s = share();
-    expect(matchCredit(credit(), [s, priya({ leftMinor: 1500, owedMinor: 1500 })])).toEqual({ kind: 'sure', share: s });
+    expect(matchCredit(credit(), [s, priya({ leftMinor: 1500, owedMinor: 1500 })])).toEqual({ kind: 'ask', share: s, why: 'name' });
   });
 });
 
@@ -88,7 +88,7 @@ describe('not a share at all: the normal money-in rules', () => {
   it('a credit from before the split was made, or more than SPLIT_MATCH_DAYS after it', () => {
     expect(matchCredit(credit({ date: '2026-11-08' }), [share()])).toEqual({ kind: 'none' });
     expect(SPLIT_MATCH_DAYS).toBe(30);
-    expect(matchCredit(credit({ date: '2026-12-09' }), [share()])).toEqual({ kind: 'sure', share: share() });
+    expect(matchCredit(credit({ date: '2026-12-09' }), [share()])).toEqual({ kind: 'ask', share: share(), why: 'name' }); // (N3: a name only asks)
     expect(matchCredit(credit({ date: '2026-12-10' }), [share()])).toEqual({ kind: 'none' });
   });
   it('nothing left to pay, no shares, or money out', () => {

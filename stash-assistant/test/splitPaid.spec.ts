@@ -78,11 +78,12 @@ const incomeHas = (s: UserState, id: string) => (s.analysis?.incomes ?? []).some
 const p2pAbout = (s: UserState, key: string) => s.questions.some((q) => q.kind === 'p2p_in' && q.subjectId.includes(key) && q.status !== 'answered' && q.status !== 'skipped');
 
 describe('SURE: marked paid, not income, netted against the spend once', () => {
-  it('one £20 share left with the full first name: Jay paid, it comes off the dinner, and the note rides the next message', async () => {
-    // Priya has already paid, so Jay's is the only £20 share open.
+  it('one £20 share left, its reference in the text: Jay paid, it comes off the dinner, and the note rides the next message', async () => {
+    // Priya has already paid, so Jay's is the only £20 share open. (Run 7 tester N3, orchestrator decision: the full first name alone
+    // only asks now, so this sure case carries Jay's reference.)
     const w = await world({ reminders: true, split: (at) => dinner(at, { people: [{ name: 'Jay', owedMinor: 2000, status: 'open', ref: JAY }, { name: 'Priya', owedMinor: 2000, status: 'paid', ref: PRIYA, paidMinor: 2000 }] }) });
     const before = w.week();
-    const out = await w.land(credit({ id: 'cr_1' }));
+    const out = await w.land(credit({ id: 'cr_1', description: `JAY OKAFOR ${JAY}` }));
     expect(out.filter((m) => m.kind === 'question')).toEqual([]); // nothing asked
     expect(w.person(JAY)).toMatchObject({ status: 'paid', paidMinor: 2000, paidTxnId: 'cr_1' });
     expect(w.week()).toBe(before - 2000);

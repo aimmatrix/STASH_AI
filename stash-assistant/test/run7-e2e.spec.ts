@@ -737,10 +737,13 @@ describe('adversarial: who paid', () => {
       expect(w.figs().remainingWeek).toBe(17000);   // nothing netted
     });
 
-  it.each(['MRS JAY SMITH', 'jay okafor', 'JAY  OKAFOR', 'MR JAY OKAFOR'])('%s for exactly £20 is Jay (a person-shaped name with his first name first)', async (name) => {
-    const { w, jay } = await payer(name);
-    expect(jay.status).toBe('paid');
-    expect(w.figs().remainingWeek).toBe(19000);
+  // Fixer round 2 (N3, orchestrator decision): a name alone is never sure, so these person-shaped names with his first name first now
+  // ASK once ("£20 came in from JAY OKAFOR. Is that Jay's £20 for dinner?") instead of marking Jay paid (this case pinned the old rule).
+  it.each(['MRS JAY SMITH', 'jay okafor', 'JAY  OKAFOR', 'MR JAY OKAFOR'])('%s for exactly £20 is asked about as Jay\'s, never marked paid by the name alone', async (name) => {
+    const { w, jay, asked } = await payer(name);
+    expect(jay.status).toBe('open');
+    expect(asked).toBe(1);
+    expect(w.figs().remainingWeek).toBe(17000);   // nothing netted while it is asked
   });
 
   it('a card or refund credit from a business is never a share, even with his name in it', async () => {
@@ -991,8 +994,9 @@ describe('run 7 tester: defects found, now fixed', () => {
 // Defects the tester found AFTER the fixes and that are still open. Each asserts the correct behaviour, so each fails today.
 // Skipped unless RUN7_OPEN_DEFECTS=1 (so the default run stays green); the orchestrator decides whether to fix or to accept them.
 // ===================================================================================================================================
-describe.skipIf(!process.env.RUN7_OPEN_DEFECTS)('run 7 tester: open defects (red until fixed)', () => {
-  it('N1: "stop asking about Tesco and Aldi" with a Tesco question open is saved for both and said back (today: "Got it, I\'ll leave that one", nothing saved, Tesco asked again)', async () => {
+// N1 was fixed (fixer round 2: knowledge.ts reads a list of stop-asking targets) and now runs in the default run.
+describe('run 7 tester: open defects fixed since', () => {
+  it('N1: "stop asking about Tesco and Aldi" with a Tesco question open is saved for both and said back (was: "Got it, I\'ll leave that one", nothing saved, Tesco asked again)', async () => {
     const w = await makeWorld(true);
     w.at('2026-11-09', '12:00');
     await w.land(card('zara', 2000, '2026-11-09', 'ZARA UK', 'Shopping')); await w.land(card('tesco', 1520, '2026-11-09', 'TESCO STORES 3492'));
@@ -1001,6 +1005,39 @@ describe.skipIf(!process.env.RUN7_OPEN_DEFECTS)('run 7 tester: open defects (red
     expect(out.map((m) => m.text).join(' ')).toMatch(/Tesco/);
     expect((await w.say('what do you remember'))[0].text).toMatch(/Not asking about Tesco/);
   });
+  it('N3: a business-looking payer whose business word is not in the list ("JAY PLUMBING", "JAY CLEANING", "JAY WINDOWS", "JAY OKAFOR BUILDERS") is not sure to be Jay (fixer round 2: a name is never sure, only the share\'s reference is)', async () => {
+    for (const name of ['JAY PLUMBING', 'JAY CLEANING', 'JAY WINDOWS', 'JAY OKAFOR BUILDERS']) {
+      const w = await makeWorld(true);
+      w.at('2026-11-09', '12:00');
+      await w.say('split £60 dinner with Jay and Priya'); await w.say('yes');
+      const st = w.s(); st.splits![0].people[1].status = 'paid'; w.store.put(st);
+      await w.land({ id: 'p', date: '2026-11-09', amount: 2000, description: name, counterparty: name, type: 'faster_payment' });
+      expect(w.s().splits![0].people[0].status, name).toBe('open');
+    }
+  });
+  it('N2 (the reply within 30 minutes of the nudge): a nudge the person can already see stays open when Jay\'s credit lands, and their "yes" settles the share against that credit (fixer round 2)', async () => {
+    const w = await makeWorld(true);
+    w.at('2026-11-09', '12:00');
+    await w.say('daily on'); await w.say('split £60 dinner with Jay and Priya'); await w.say('yes');
+    const st = w.s(); st.splits![0].people[0].ref = 'STASH-AAAA'; st.splits![0].people[1].ref = 'STASH-ZZZZ'; st.splits![0].people[1].status = 'paid'; w.store.put(st);
+    await w.to('2026-11-12', '12:05'); await w.land(card('coffee', 350, '2026-11-12', 'PRET A MANGER'));
+    await w.to('2026-11-13', '08:31');
+    expect(w.s().questions.some((q) => q.kind === 'split_paid' && q.status === 'asked' && q.prompt.startsWith('Has Jay paid'))).toBe(true);
+    w.at('2026-11-13', '08:40');
+    await w.land({ id: 'jay', date: '2026-11-13', amount: 2000, description: 'J OKAFOR', counterparty: 'J OKAFOR', type: 'faster_payment' });
+    w.at('2026-11-13', '08:45');
+    const out = await w.say('yes');
+    expect(out[0].text).not.toMatch(/Text "help" any time/);
+    expect(w.s().splits![0].people[0]).toMatchObject({ status: 'paid', paidTxnId: 'jay' });
+  });
+});
+
+// N2 as written still fails after fixer round 2, and NOT because of the credit: the bare "yes" comes 95 minutes after the nudge was
+// asked (08:30 -> 10:05), and router.ts OPEN_QUESTION_MS (30 minutes) lets a bare "1"/"yes" answer only a question asked in the last
+// 30 minutes. The same "yes" at 10:05 with NO credit landing gets the same help line. Round 2 fixed the credit part (an asked nudge is no
+// longer closed; the credit is held on it; a yes within the window settles against it: see the N2 case in the block above). Whether a
+// bare reply may answer an older split question is an owner decision on the router's fail-safe, so it stays gated here.
+describe.skipIf(!process.env.RUN7_OPEN_DEFECTS)('run 7 tester: open defects (red until fixed)', () => {
   it('N2: a nudge the person can already see ("Has Jay paid the £20?") is not silently dropped when Jay\'s credit lands: their "yes" is still applied or answered (today: generic help line, nothing recorded)', async () => {
     const w = await makeWorld(true);
     w.at('2026-11-09', '12:00');
@@ -1014,15 +1051,5 @@ describe.skipIf(!process.env.RUN7_OPEN_DEFECTS)('run 7 tester: open defects (red
     w.at('2026-11-13', '10:05');
     const out = await w.say('yes');
     expect(out[0].text).not.toMatch(/Text "help" any time/);
-  });
-  it('N3: a business-looking payer whose business word is not in the list ("JAY PLUMBING", "JAY CLEANING", "JAY WINDOWS", "JAY OKAFOR BUILDERS") is not sure to be Jay', async () => {
-    for (const name of ['JAY PLUMBING', 'JAY CLEANING', 'JAY WINDOWS', 'JAY OKAFOR BUILDERS']) {
-      const w = await makeWorld(true);
-      w.at('2026-11-09', '12:00');
-      await w.say('split £60 dinner with Jay and Priya'); await w.say('yes');
-      const st = w.s(); st.splits![0].people[1].status = 'paid'; w.store.put(st);
-      await w.land({ id: 'p', date: '2026-11-09', amount: 2000, description: name, counterparty: name, type: 'faster_payment' });
-      expect(w.s().splits![0].people[0].status, name).toBe('open');
-    }
   });
 });
