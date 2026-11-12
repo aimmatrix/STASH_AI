@@ -54,6 +54,7 @@ import { adoptEarlyLink } from '../bank/state';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
 import * as tpl from '../transport/templates';
+import { reviewPlanOf } from '../brain/planTurn';
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed } from '../billing/subscription';
 
@@ -1069,6 +1070,7 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
     plan, txns: analysis.txns, obligationTxnIds: obligationTxnIds(analysis),
     usualByCategory: Object.fromEntries(analysis.spending.map((s) => [s.category, s.weeklyAverage])),
     priorStreak: flags.streak, nextPlan, goals: state.goals,
+    categoryPlan: reviewPlanOf(state), // task 12.2: undefined unless CATEGORY_PLAN_ENABLED=1 and a plan is saved (the review as before)
   });
   const settle = () => { flags.streak = review.streak; flags.reviewSentWeek = plan.weekStart; };
   const parts: Part[] = [{

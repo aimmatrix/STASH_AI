@@ -12,6 +12,7 @@ import { promisedLater } from './promised';
 import { maskUserId } from '../log';
 import { deliveryNotSent, overAlertTemplate, payLandedTemplate, templateOpts } from '../transport/templates';
 import { basketsOn, queueBasketQuestion } from './basketAsk';
+import { overAlertCategory } from './planTurn';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -76,7 +77,10 @@ export async function afterNewTxns(
         flags.heldOverAlert = true;
         note('over alert held for 08:00: a promised message gets today\'s template');
       } else {
-        const m = await send('over_alert', copy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) }), templateOpts(overAlertTemplate(after.day)));
+        // Task 12.2: with a saved budget by category on, the free text may name the category that tipped the day (planTurn.ts
+        // overAlertCategory; the template is unchanged). No plan, or the flag unset: exactly the alert as before.
+        const tipped = overAlertCategory(state, after, txns);
+        const m = await send('over_alert', copy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day), ...(tipped ? { category: tipped } : {}) }), templateOpts(overAlertTemplate(after.day)));
         if (deliveryNotSent(m)) {
           // It certainly did not go (no window and no template, no SID, today's template used, refused): not marked as told, and kept
           // for the 08:00 message instead of lost. FAIL-SAFE: a timeout counts as sent (it may have gone), so it is never told twice.

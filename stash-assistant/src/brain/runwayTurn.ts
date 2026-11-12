@@ -12,7 +12,8 @@
 //  - the sentence must be a plain statement of what the person has to last: an "I've got / I have / I only have / I'm left with" or an
 //    "it has to last / needs to last / to last me" shape, one readable amount in the account's currency, then a day. Anything else
 //    (a spend or a past tense, a question, a negative, another person, two amounts, a bare "£120 until the 15th") returns null and the
-//    router reads the text as before: an extra turn here would be a new way to mis-read a sentence;
+//    router reads the text as before: an extra turn here would be a new way to mis-read a sentence. (Task 12.2: the router's hook passes
+//    `bare: true`, which also reads a bare "£120 until the 15th" whose tail is a day: FORM_BARE_UNTIL. Called without it, as before.);
 //  - an amount that cannot be read whole, or "my money has to last till Friday" with no amount: one question, nothing guessed;
 //  - no day, a day that has passed, a day that could be two ("Friday" on a Friday, "next Friday" on a Monday, a 31st in a 30-day month),
 //    or a day more than a year away: one question that says how to answer in one go (nothing is stored, so the reply is a fresh
@@ -86,6 +87,14 @@ const FORM_OWNER_LAST = new RegExp(`^${OWNER}\\s+§(?:\\s+left)?\\s+${LAST}(.*)$
 const FORM_NEED_LAST = /^(?:(?:i|we)\s+(?:need|want)|(?:i'll|i\s+will|we'll)\s+need)\s+§\s+to\s+last(?:\s+(?:me|us))?(.*)$/;
 const FORM_OWNER_UNTIL = new RegExp(`^${OWNER}\\s+§(?:\\s+left)?(?:\\s+to\\s+(?:spend|live\\s+on))?\\s+${THROUGH}\\s+(.+)$`);
 const FORM_LEFT_UNTIL = new RegExp(`^(?:only\\s+)?§\\s+left\\s+${UNTIL}\\s+(.+)$`);
+/**
+ * Task 12.2 (the router's runway hook only, `bare: true`): a bare "£120 until Friday" / "£150 till the 15th": the amount first, then
+ * "until" and a day, nothing else. Without this the rules log it as a £120 spend labelled "until friday". FAIL-SAFE (a user's
+ * sentence): it is read only when the day itself is readable (or plainly past or two-way); any other tail ("£20 until 6pm", "£5 till
+ * payday") returns null and the router reads the text exactly as before. A spending word anywhere (NOT_A_STATEMENT: spent, bought,
+ * cost…) or any word before the amount ("paid £120 until Friday") is not this shape, so a spend stays a spend.
+ */
+const FORM_BARE_UNTIL = new RegExp(`^(?:only\\s+)?§\\s+${UNTIL}\\s+(.+)$`);
 const FORM_MONEY_LAST = /^(?:my|the|our)\s+(?:money|cash)\s+(?:has|have|needs?)\s+to\s+last(.*)$/;
 
 /** Before the day: a payday phrase ("payday on the 28th", "my salary is on Friday", "I get paid on the 25th"). */
@@ -206,7 +215,7 @@ function normalise(masked: string): string {
 }
 
 /** The shapes in order; each returns what follows the day-marker words (or null when the shape does not fit). */
-function restAfterShape(t: string): { rest: string; lastForm: boolean } | null {
+function restAfterShape(t: string, bare = false): { rest: string; lastForm: boolean; bare?: true } | null {
   for (const re of [FORM_LAST_SUBJECT, FORM_OWNER_LAST, FORM_NEED_LAST]) {
     const m = re.exec(t);
     if (m) return { rest: m[1] ?? '', lastForm: true };
@@ -215,15 +224,19 @@ function restAfterShape(t: string): { rest: string; lastForm: boolean } | null {
     const m = re.exec(t);
     if (m) return { rest: m[1] ?? '', lastForm: false };
   }
+  if (bare) {
+    const m = FORM_BARE_UNTIL.exec(t);
+    if (m) return { rest: m[1] ?? '', lastForm: false, bare: true };
+  }
   return null;
 }
 
 /**
  * What a sentence says about money that has to last until a day, or null when it is not such a sentence. `today` is the person's own
  * calendar day. `currency`, when given, is the account's: an amount written in the other currency is not read here (the router has
- * its own line for that), so it is null.
+ * its own line for that), so it is null. `bare` (task 12.2, the router's hook): also read a bare "£120 until Friday" (FORM_BARE_UNTIL).
  */
-export function readRunwaySentence(raw: string, today: IsoDay, currency?: CurrencyCode): RunwayRead | null {
+export function readRunwaySentence(raw: string, today: IsoDay, currency?: CurrencyCode, o: { bare?: boolean } = {}): RunwayRead | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 240 || raw.includes('?')) return null;
   const mentions = moneyMentions(raw);
   let unclear = hasUnclearMoney(raw);
@@ -239,7 +252,7 @@ export function readRunwaySentence(raw: string, today: IsoDay, currency?: Curren
     const masked = unclear ? raw.replace(UNREADABLE_AMOUNT, '§ ') : raw;
     const t = normalise(masked);
     if (NOT_A_STATEMENT.test(t)) return null;
-    if (unclear && t.includes('§') && restAfterShape(t)) return { kind: 'ask_amount' };
+    if (unclear && t.includes('§') && restAfterShape(t)) return { kind: 'ask_amount' }; // (never the bare shape: an unclear bare amount reads as before)
     if (!unclear && FORM_MONEY_LAST.test(t)) return { kind: 'ask_amount' };
     return null;
   }
@@ -250,9 +263,17 @@ export function readRunwaySentence(raw: string, today: IsoDay, currency?: Curren
 
   const t = normalise(`${raw.slice(0, mention.index)}§${raw.slice(mention.end)}`);
   if (NOT_A_STATEMENT.test(t)) return null;
-  const shape = restAfterShape(t);
+  const shape = restAfterShape(t, o.bare === true);
   if (!shape) return null;
   const amount = mention.pence;
+  if (shape.bare) {
+    // FAIL-SAFE (FORM_BARE_UNTIL): only a tail that is a day (or plainly a past or two-way one) makes a bare amount a runway.
+    const read = readRunwayDay(shape.rest.trim(), today);
+    if (read.kind === 'day') return { kind: 'ok', amount, endDay: read.day };
+    if (read.kind === 'past') return { kind: 'ask_past', amount };
+    if (read.kind === 'ambiguous') return { kind: 'ask_date', amount };
+    return null;
+  }
 
   const restTrim = shape.rest.trim();
   // The "has to last" shapes leave whatever follows ("until Friday", "the week", "10 days", nothing); the "got ... until" shapes
@@ -278,7 +299,7 @@ export function readRunwaySentence(raw: string, today: IsoDay, currency?: Curren
 export function runwayTurn(
   _state: UserState,
   raw: string,
-  ctx: { now: Date; timeZone: string; currency: CurrencyCode },
+  ctx: { now: Date; timeZone: string; currency: CurrencyCode; /** Task 12.2: the router's hook also reads a bare "£120 until Friday". */ bare?: boolean },
 ): { reply: string } | null {
   let today: IsoDay;
   try {
@@ -287,7 +308,7 @@ export function runwayTurn(
     return null; // an unknown time zone: no day to count from, so no figure
   }
   if (!isRealDay(today)) return null;
-  const read = readRunwaySentence(raw, today, ctx.currency);
+  const read = readRunwaySentence(raw, today, ctx.currency, { bare: ctx.bare === true });
   if (!read) return null;
   const reply = withCurrency(ctx.currency, () => {
     if (read.kind === 'ask_amount') return runwayAskAmount();

@@ -1,7 +1,7 @@
 // Occurrence projection and the weekly review (PLAN.md section 2, "The Sunday review").
 import { addDays, daysInMonth, diffDays } from '../clock';
 import { floorToPound, threshold } from '../money';
-import type { Cadence, Category, Goal, IsoDay, Pence, Txn, WeekPlan, WeekReview } from '../types';
+import type { Cadence, Category, CategoryPlan, Goal, IsoDay, Pence, Txn, WeekPlan, WeekReview } from '../types';
 import { spendEffect } from './filters';
 import { spentBetween } from './day';
 
@@ -73,6 +73,12 @@ export function weekReview(i: {
   plan: WeekPlan; txns: Txn[]; obligationTxnIds: ReadonlySet<string>;
   usualByCategory: Partial<Record<Category, Pence>>; priorStreak: number;
   nextPlan: WeekPlan; goals: Goal[];
+  /**
+   * Task 12.2: the saved category plan, only when it is on (brain/planTurn.ts reviewPlanOf). The top category then carries its own
+   * weekly target, so the review's category line compares with it. A category without a target of its own (it sits in "Everything
+   * else") keeps the usual comparison. Absent: exactly as before.
+   */
+  categoryPlan?: Pick<CategoryPlan, 'status' | 'targets'>;
 }): WeekReview {
   const { plan, txns, obligationTxnIds, usualByCategory, priorStreak, nextPlan, goals } = i;
   const spent = spentBetween(txns, obligationTxnIds, plan.countFrom, plan.weekEnd);
@@ -91,7 +97,8 @@ export function weekReview(i: {
   let topCategory: WeekReview['topCategory'];
   for (const [category, amount] of [...byCategory.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
     const usual = usualByCategory[category] ?? 0;
-    topCategory = { category, spent: amount, usual, diff: amount - usual };
+    const target = i.categoryPlan?.status === 'ready' ? i.categoryPlan.targets.find((t) => t.category === category)?.weeklyMinor : undefined;
+    topCategory = { category, spent: amount, usual, diff: amount - usual, ...(target !== undefined && target > 0 ? { target } : {}) };
     break;
   }
 

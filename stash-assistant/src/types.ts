@@ -503,7 +503,7 @@ export interface WeekReview {
   left: Pence;              // budget - spent (negative when over)
   underBudget: boolean;     // spent <= budget
   streak: number;           // consecutive weeks under budget including this one (0 when over)
-  topCategory?: { category: Category; spent: Pence; usual: Pence; diff: Pence }; // diff = spent - usual
+  topCategory?: { category: Category; spent: Pence; usual: Pence; diff: Pence; /** Task 12.2: its weekly target, only when a saved category plan gives it one of its own. */ target?: Pence }; // diff = spent - usual
   next: WeekPlan;           // next week's plan
   billsNextWeek: { label: string; amount: Pence; due: IsoDay }[];
   goalProgress: { goalId: string; name: string; saved: Pence; target: Pence }[];
@@ -643,7 +643,12 @@ export type UndoChange =
   /** "Jay paid me" / "Jay paid 10": undo puts that person back exactly as they were (`before`, an exact copy). */
   | { kind: 'split_paid'; splitId: string; label: string; before: SplitPerson }
   /** "cancel the dinner split": undo puts the whole split back exactly as it was (`before`, an exact copy). */
-  | { kind: 'split_cancel'; splitId: string; label: string; before: SplitBill };
+  | { kind: 'split_cancel'; splitId: string; label: string; before: SplitBill }
+  /**
+   * Task 12.2 (CATEGORY_PLAN_ENABLED=1 only): a plan by category saved by a yes. Undo puts `before` back (null: there was none, so the
+   * plan is removed), and only while the plan is still exactly `saved` (a change since is not wiped by it).
+   */
+  | { kind: 'category_plan'; before: CategoryPlan | null; saved: CategoryPlan };
 
 export interface UndoRecord {
   at: IsoTime;

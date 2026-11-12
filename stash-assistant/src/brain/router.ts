@@ -43,6 +43,9 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
+import { runwayOn, runwayTurn } from './runwayTurn';
+import { planFlowTurn, planTurn, undoCategoryPlan } from './planTurn';
+import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
@@ -370,6 +373,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // 4. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
+
+  // 4a. Task 13.2 (CATEGORY_PLAN_ENABLED=1 only): "I've got £120 until the 15th", "£80 has to last till Friday" and, here only, a bare
+  //     "£120 until Friday" get the engine's daily figure in one line; nothing is logged or stored. A sentence with a spending word stays a
+  //     spend (runwayTurn returns null and the rules read it as before). Unset, runwayOn is false and nothing is read.
+  if (runwayOn()) { const rw = runwayTurn(state, raw, { now: c.now, timeZone: timeZoneFor(state.profile), currency: currentCurrency(), bare: true }); if (rw) return say(c, rw.reply.includes('?') ? 'question' : 'reply', rw.reply); }
+  // 4b. Task 12.2 (CATEGORY_PLAN_ENABLED=1 only): "build my budget from my spending" (read back, "Use this?"), "how's food" (against the
+  //     saved target). Unset, planTurn returns false before reading anything.
+  if (await planTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
 
   // 5 to 8.
   await dispatch(c, raw, rr, snap);
@@ -958,9 +969,16 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       state.flow = undefined;
       return false;
 
+    case 'plan_build':
+      // Task 12.2: "Use this?" after a budget by category was read back. Yes saves it (one undo entry); no saves nothing; anything else
+      // drops the flow and the text is read fresh (FAIL-SAFE, a user's sentence: nothing saved). Flag unset: dropped, as before.
+      return planFlowTurn(state, flow, yes || optionKey === '1' ? 'yes' : no || optionKey === '2' ? 'no' : 'other', {
+        say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change),
+      });
+
     // Run 7 (task 9.1): declared, nothing starts these yet. FAIL-SAFE: one found is dropped and the message is read as a fresh one
     // (nothing saved, nothing logged); the task that owns each flow replaces its line here.
-    case 'plan_build': case 'plan_suggest': case 'screenshot':
+    case 'plan_suggest': case 'screenshot':
       state.flow = undefined;
       return false;
   }
@@ -1374,6 +1392,7 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
     case 'answer': return { what: `your answer "${ch.label}"`, say: 'undo my answer', text: `answer ${ch.label}`.toLowerCase() };
     case 'split_new': case 'split_cancel': return splitCopy.splitChangeName(ch.kind, ch.label);
     case 'split_paid': return splitCopy.splitChangeName(ch.kind, ch.label, ch.before.name);
+    case 'category_plan': return { what: 'your budget by category', say: 'undo the budget by category', text: 'budget by category plan' };
   }
 }
 
@@ -1525,6 +1544,12 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
     case 'split_cancel': {
       if (!undoSplitCancel(state, ch)) return { kind: 'reply', text: copy.alreadyGone() };
       return reply(splitCopy.undoneCancel(ch.label || undefined));
+    }
+    // Task 12.2: a budget by category saved by a yes: the one before it back (or none), only while it is still the one saved.
+    case 'category_plan': {
+      const done = undoCategoryPlan(state, ch);
+      if (done === 'changed') return { kind: 'reply', text: planCopy.planChangedSince(), blocked: true };
+      return reply(planCopy.undonePlan(done === 'restored'));
     }
   }
 }

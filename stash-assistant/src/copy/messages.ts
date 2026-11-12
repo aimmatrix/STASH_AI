@@ -8,6 +8,7 @@ import {
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
 import { todayLine } from './replies';
+import { overAlertCategoryLine, reviewTargetLine, type OverAlertCategory } from './plan';
 import type { ReminderReason } from '../scheduler/proactive';
 
 export * from './replies';
@@ -146,21 +147,26 @@ export function dailyReminder(i: {
   return lines.join('\n');
 }
 
-export function overAlert(i: { day: DayState; tomorrow: { amount: Pence; days: number } | null }): string {
+/**
+ * `category` (task 12.2, only with a saved category plan on: brain/planTurn.ts overAlertCategory): the plan category of the payment that
+ * tipped the day over, with its week so far and its own target, as one more line. Absent: the alert is exactly as before.
+ */
+export function overAlert(i: { day: DayState; tomorrow: { amount: Pence; days: number } | null; category?: OverAlertCategory }): string {
+  const tail = i.category ? `\n${overAlertCategoryLine(i.category)}` : '';
   const d = i.day;
   if (d.overWeek) {
     const budget = d.spentBeforeToday + d.spentToday + d.remainingWeek;
     const plan = i.tomorrow ? 'Keeping the rest of the week light will help.' : 'Next week starts fresh on Monday.';
-    return `You've gone ${money(-d.remainingWeek)} past this week's ${money(budget)}. No stress, it happens.\n${plan}`;
+    return `You've gone ${money(-d.remainingWeek)} past this week's ${money(budget)}. No stress, it happens.\n${plan}${tail}`;
   }
   const over = Math.max(0, d.spentToday - d.allowanceToday);
   const first = `Heads up: today's ${money(d.spentToday)} is ${money(over)} over your ${money(d.allowanceToday)} for today. No stress.`;
   const left = `You've got ${money(Math.max(0, d.remainingWeek))} left for the week`;
   if (i.tomorrow && i.tomorrow.amount > 0) {
     const per = i.tomorrow.days === 1 ? `about ${money(i.tomorrow.amount)} tomorrow` : `about ${money(i.tomorrow.amount)} a day from tomorrow`;
-    return `${first}\n${left}, ${per}.`;
+    return `${first}\n${left}, ${per}.${tail}`;
   }
-  return `${first}\n${left}.`;
+  return `${first}\n${left}.${tail}`;
 }
 
 export function eodRebalance(i: {
@@ -206,7 +212,10 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   }
   lines.push(head);
 
-  if (o.category && r.topCategory) {
+  if (o.category && r.topCategory?.target !== undefined) {
+    // Task 12.2: a saved category plan gives this category its own target (engine/week.ts): the line compares with that.
+    lines.push(reviewTargetLine({ category: r.topCategory.category, spent: r.topCategory.spent, target: r.topCategory.target }));
+  } else if (o.category && r.topCategory) {
     const c = r.topCategory;
     const band = threshold('about_usual_band');
     const cmp = c.diff > band ? `${money(c.diff)} more than usual` : c.diff < -band ? `${money(-c.diff)} less than usual` : 'about usual';
