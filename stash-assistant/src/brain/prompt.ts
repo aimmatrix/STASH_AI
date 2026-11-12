@@ -60,12 +60,49 @@ export const PERSON_STAND_IN = 'someone';
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** What a whole message holding bank details becomes on its way to a model (the same words payeeTurn leaves in the inbox). */
+export const BANK_DETAILS_STAND_IN = '[bank details]';
+
+/** Money written as money ('£5', '₦60,000', '20 quid', '12.50') and ISO dates: taken out before digit runs are counted. */
+const MONEY_OR_DATE = /[£₦$€]\s?\d[\d,]*(?:\.\d+)?k?\b|\b\d[\d,]*(?:\.\d+)?\s?(?:p|pence|pounds?|quid|naira|kobo|k)\b|(?<![\d.])\d+\.\d{2}(?![.\d])|\b\d{4}-\d{2}-\d{2}\b/gi;
+/** A run of digits with at most one space, dot or hyphen between any two ('40-11-62 87654321' is one run of 14). */
+const DIGIT_GROUP_RUN = /\d(?:[ .-]?\d)*/g;
+
 /**
- * Free text made safe to send to a model: emails, phones, account numbers, NUBANs, card numbers and sort codes masked
- * (maskAccountLike), then each redact name replaced (longest first, whole words, any case). Money figures are kept.
+ * BANK_DETAILS_SHAPE (run 7 tester, defect 4): the message holds a sort code with an account number, or a NUBAN, written any of
+ * the usual ways: a run of exactly 10 digits (a NUBAN), or runs of 6 or more digits that add up to 14 or more (a sort code beside
+ * an 8-digit account number: '40-11-62 87654321', '401162 and 87654321'). Money and ISO dates are not counted, nor is a phone
+ * number (11 to 13 digits starting with 0, or after a '+': it is still masked as '[phone]').
+ * SAFE DIRECTION (privacy): a doubt counts as details; such a message is then answered by rules alone (no model call), which
+ * costs only a plainer reply.
+ */
+export function hasBankDetails(text: string): boolean {
+  const s = String(text ?? '').replace(MONEY_OR_DATE, ' ');
+  const runs: number[] = [];
+  for (const m of s.matchAll(DIGIT_GROUP_RUN)) {
+    const n = m[0].replace(/\D/g, '').length;
+    const phone = n >= 11 && n <= 13 && (m[0].startsWith('0') || /\+\s?$/.test(s.slice(0, m.index)));
+    if (!phone) runs.push(n);
+  }
+  if (runs.some((n) => n === 10)) return true;
+  return runs.filter((n) => n >= 6).reduce((sum, n) => sum + n, 0) >= 14;
+}
+
+/**
+ * A message as a model may see it: a message holding bank details (hasBankDetails) is replaced WHOLE by BANK_DETAILS_STAND_IN, so
+ * the account name typed beside the numbers goes with them; any other text has its account-like numbers masked (maskAccountLike).
+ */
+export function scrubForModel(text: string): string {
+  return hasBankDetails(text) ? BANK_DETAILS_STAND_IN : maskAccountLike(text);
+}
+
+/**
+ * Free text made safe to send to a model: a message holding bank details replaced whole (scrubForModel), else emails, phones,
+ * account numbers, NUBANs, card numbers and sort codes masked (maskAccountLike), then each redact name replaced (longest first,
+ * whole words, any case). Money figures are kept.
  */
 export function maskForModel(text: string, redact: readonly (readonly [string, string])[] = []): string {
-  let out = maskAccountLike(text);
+  let out = scrubForModel(text);
   for (const [from, to] of [...redact].sort((a, b) => b[0].length - a[0].length)) {
     if (from.trim().length < 2) continue;
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(from.trim()).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'giu'), to);

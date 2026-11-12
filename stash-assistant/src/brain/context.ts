@@ -13,7 +13,7 @@ import { activeMemories, type MemoryItem } from './memory';
 import { knowledgeLinesForPrompt, knowledgeOn } from './knowledge';
 import { splitMeaning } from './guard';
 import { settleSplits, splitAnalysisTxns } from './splitPaid';
-import { firstNameOf, PERSON_STAND_IN, type AiChatContext, type PromptTopic } from './prompt';
+import { firstNameOf, PERSON_STAND_IN, scrubForModel, type AiChatContext, type PromptTopic } from './prompt';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
@@ -188,14 +188,19 @@ function turnSeq(id: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** The last 8 turns of the thread, oldest first. Same-time messages keep the order they were recorded in. */
+/**
+ * The last 8 turns of the thread, oldest first. Same-time messages keep the order they were recorded in. PRIVACY (run 7 tester,
+ * defect 4): each text is as a model may see it (prompt.ts scrubForModel): a message holding a sort code with an account number,
+ * or a NUBAN, is '[bank details]' whole (its account name goes with it), and any other account-like number is masked. The guard
+ * reads only dates and times from the thread, and those are kept.
+ */
 function recentTurns(state: UserState): ChatContext['recent'] {
   const turns = [
     ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id) })),
     ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id) })),
   ];
   turns.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
-  return turns.slice(-8).map(({ from, text }) => ({ from, text }));
+  return turns.slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) }));
 }
 
 /**

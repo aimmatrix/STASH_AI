@@ -28,6 +28,7 @@ import { samePaymentAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
+import { hasBankDetails, userTextForModel } from './prompt';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { memoryTurn, touchesMemory } from './memoryTurn';
 import { findOfferFor, findTurn, withFindOffer } from './findTurn';
@@ -409,9 +410,12 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     const topic = detectTopic(raw);
     if (topic && topic.kind !== 'open') return handleTopic(c, raw, topic, snap);
 
-    if (deps.llm && normaliseText(raw) && !rulesHaveTheAnswer(first)) {
+    // PRIVACY (run 7 tester, defect 4): a text holding a sort code with an account number, or a NUBAN, never goes to a model, in any
+    // flag state: the rules alone answer it. Any other text goes masked (userTextForModel), as the providers mask it again.
+    if (deps.llm && normaliseText(raw) && !rulesHaveTheAnswer(first) && !hasBankDetails(raw)) {
       // A text with an amount in it is most likely a spend log: the model gets the last message only (prompt.ts THREAD_TURNS).
-      const result = await deps.llm.classify(raw, buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify'));
+      const ctx = buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify');
+      const result = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
       const verified = result ? verifyLlm(result, raw, snap.today) : null;
       if (verified && verified.intent.type !== 'unknown' && verified.confidence > rr.confidence) {
         rr = { ...verified, alternatives: first.alternatives };
@@ -422,8 +426,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   }
 
   if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') {
-    // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses.
-    if (!deps.llm && !rr.specific) return say(c, 'reply', copy.notSure());
+    // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses. A text
+    // holding bank details was not read by a model either (above), so it gets the same line.
+    if ((!deps.llm || hasBankDetails(raw)) && !rr.specific) return say(c, 'reply', copy.notSure());
     return clarify(c, raw, rr);
   }
   return execute(c, rr.intent, raw, snap);
@@ -527,9 +532,10 @@ async function llmOrTemplate(
   c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string, topic: 'afford' | 'open', finish: (text: string) => string = (text) => text,
 ): Promise<void> {
   const { deps, state } = c;
-  if (deps.llm) {
+  // PRIVACY (run 7 tester, defect 4): a text holding bank details gets the template, never a model reply; any other goes masked.
+  if (deps.llm && !hasBankDetails(raw)) {
     const ctx = buildChatContext(state, snap, extra, topic);
-    const reply = await deps.llm.reply(raw, ctx);
+    const reply = await deps.llm.reply(userTextForModel(raw, ctx), ctx);
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);
       if (verdict.ok) return say(c, 'reply', finish(verdict.text));
@@ -749,7 +755,7 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
   if (plan.log) {
     const undoBefore = state.undo?.length ?? 0;
     await withCurrency(draft.currency, () => logSpend(c, { amount: draft.totalMinor, ...(draft.label ? { label: draft.label } : {}) }, '', {
-      exact: true, ...(plan.notSameAs ? { notSameAs: plan.notSameAs } : {}),
+      exact: true, noQuestion: true, ...(plan.notSameAs ? { notSameAs: plan.notSameAs } : {}),
       tail: (asking) => { lines = splitSavedMessages(state, split, { deps: c.deps, now: c.now, asking }); return { text: lines.saved, asks: lines.asks }; },
     }));
     const rec = state.undo?.[state.undo.length - 1];
@@ -758,6 +764,7 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
       logged = rec.change.txn;
       state.undo!.pop();
       split.spendTxnId = logged.id;
+      skipOneOffAsk(state, logged.id, c.now);
     }
   }
   if (!lines) {
@@ -769,6 +776,20 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
     ...(made.noSplitsBefore ? { noSplitsBefore: true as const } : {}), ...(made.noKnowledgeBefore ? { noKnowledgeBefore: true as const } : {}),
   });
   await say(c, 'reply', lines.forward);
+}
+
+/**
+ * Run 7 tester, defect 3: the person just told Stash what this spend is (a bill they split), so "Was the £1,200 to … a one-off?" is
+ * not asked about it, now or later: a waiting large_one_off question about this spend is closed (skipped, nothing applied). SAFE
+ * DIRECTION (money out): the spend stays counted as usual spending; only the question goes.
+ */
+function skipOneOffAsk(state: UserState, txnId: string, now: Date): void {
+  for (const q of state.questions) {
+    if (q.kind !== 'large_one_off' || q.status !== 'queued') continue;
+    if (!q.options.some((o) => o.effect.type === 'mark_one_off' && o.effect.txnIds.includes(txnId))) continue;
+    q.status = 'skipped';
+    q.answeredAt = now.toISOString();
+  }
 }
 
 /**
@@ -1221,6 +1242,28 @@ function datedSpendAllowed(c: Ctx, day: IsoDay, snap: Snapshot): boolean {
   return day >= snap.plan.countFrom && day >= snap.plan.weekStart && day <= snap.today && !(reviewed !== undefined && day <= reviewed);
 }
 
+/** A run of 6 or more digits, with at most one space, dot or hyphen between two: a sort code, an account number, a NUBAN. */
+const DETAIL_DIGITS = /\d(?:[ .-]?\d){5,}/g;
+
+/**
+ * SPEND_LABEL_PRIVACY (run 7 tester, defect 4): a logged spend's label never keeps bank details, in any flag state. When the message
+ * held a sort code with an account number, or a NUBAN (prompt.ts hasBankDetails), the label is only the spend words after "on" at
+ * its end ("…87654321 and I spent £4 on coffee" -> 'coffee'), else none (the plain cash spend): the account name typed beside the
+ * numbers is never kept, shown or said back. Any other label loses runs of 6 or more digits. The amount is untouched (money out is
+ * still counted).
+ */
+function spendLabel(label: string | undefined, raw: string): string | undefined {
+  const l = label?.trim();
+  if (!l) return undefined;
+  if (hasBankDetails(raw) || hasBankDetails(l)) {
+    const on = raw.toLowerCase().trim().replace(/[.!?]+$/, '').match(/\bon ((?:an? |the |some |my )?[a-z][a-z' ]{0,28})$/)?.[1]?.trim();
+    return on?.replace(/^(?:an?|the|some|my) /, '') || undefined;
+  }
+  DETAIL_DIGITS.lastIndex = 0;
+  if (!DETAIL_DIGITS.test(l)) return l;
+  return l.replace(DETAIL_DIGITS, ' ').replace(/(?:^|\s)[-.]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || undefined;
+}
+
 async function logSpend(
   c: Ctx, intent: { amount: Pence; label?: string; category?: Category; day?: IsoDay }, raw = '',
   /** Task 10.3: the amount is shown exactly ('£15.20', not '£15') in the reply, as the receipt question showed it. */
@@ -1233,11 +1276,16 @@ async function logSpend(
     tail?: (asking: boolean) => { text: string; asks: boolean };
     /** Task 11.1: the person just said this spend is not that payment ("Is this the £60 Dishoom payment…?" "no"): not asked about it again. */
     notSameAs?: string;
+    /**
+     * Run 7 tester, defect 3: the log raises no question of its own in this turn (afterNewTxns `silent`: for a cash log that only
+     * holds back step 3, "I spotted something new…"). A split's yes sets it: that reply already holds the split's own question.
+     */
+    noQuestion?: boolean;
   } = {},
 ): Promise<void> {
   const { state, deps } = c;
   const shown$ = (text: string): string => (o.exact ? text.replace(`Got it, ${formatMoney(intent.amount)}`, `Got it, ${formatExact(intent.amount)}`) : text);
-  const label = intent.label?.trim() || undefined;
+  const label = spendLabel(intent.label, raw);
   const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
   // A day that is not today and not a counted day of this week: nothing is logged, one line (FAIL-SAFE: never filed under today).
   const dated = intent.day !== undefined && intent.day !== today ? intent.day : undefined;
@@ -1253,7 +1301,7 @@ async function logSpend(
     category: intent.category ?? guessCategory(label),
   };
   // Source 'cash': events sends no separate over alert, this reply says it.
-  await afterNewTxns(deps, c.userId, [txn], { source: 'cash' });
+  await afterNewTxns(deps, c.userId, [txn], { source: 'cash', ...(o.noQuestion ? { silent: true } : {}) });
   const after = refresh(state, c.now);
   const tomorrow = tomorrowDaily(after.plan, after.day);
   // Echo their own words ('on a haircut', not 'on haircut') when the label ends their message.

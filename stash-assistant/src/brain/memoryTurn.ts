@@ -98,7 +98,10 @@ export function memoryTurn(
   const mayAnswer = !o.rulesSure || OVERRIDABLE.has(o.intent);
   if (got.cancelled.length > 0) return mayAnswer ? copy.eventOff() : null;
   // The text only told Stash something it keeps: one short line. Anything else in it (a spend, a question) and routing carries on.
-  if (known && known.only && mayAnswer) return knowledgeCopy.knowledgeNoted(known.finds);
+  // Run 7 tester, defect 5: a text that is only "stop asking about Tesco" is never the answer to the waiting question (the rules read
+  // any sentence as one while it waits); the stop was saved above and has closed the question it covers, so it is said back.
+  const stopsOnly = !!known && known.only && known.finds.every((f) => f.kind === 'no_ask');
+  if (known && known.only && (mayAnswer || (stopsOnly && o.intent === 'answer'))) return knowledgeCopy.knowledgeNoted(known.finds);
   const ev = got.saved.find((m) => m.kind === 'event' && m.day);
   if (!ev || !ev.day || !got.eventOnly || !mayAnswer) return null;
 
