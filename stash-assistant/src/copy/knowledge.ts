@@ -1,6 +1,6 @@
 // Copy for what Stash knows about the person (brain/knowledge.ts, task 9.3). One short line each, no question, no figure.
 // Pure functions.
-import type { KnowledgeFind } from '../brain/knowledge';
+import type { ForgetAllScope, KnowledgeFind } from '../brain/knowledge';
 import { LOYALTY_NAME } from '../brain/knowledge';
 import { shopLabel } from '../prices/book';
 import { LIMITS } from './format';
@@ -18,6 +18,8 @@ export function knowledgeNoted(finds: KnowledgeFind[]): string {
   if (shops.length > 0 && shops.length === finds.length) return `Got it, you usually shop at ${joinNames(shops.map((s) => shopLabel(s.shopKey)))}.`;
   const stops = finds.filter((f): f is Extract<KnowledgeFind, { kind: 'no_ask' }> => f.kind === 'no_ask');
   if (stops.length > 0 && stops.length === finds.length) return `Okay, I won't ask about ${joinNames(stops.map((s) => s.label), 'or')} again.`; // "won't ask about Tesco or Aldi" (run 7 N1)
+  const again = finds.filter((f): f is Extract<KnowledgeFind, { kind: 'ask_again' }> => f.kind === 'ask_again');
+  if (again.length > 0 && again.length === finds.length) return askAgainNoted(again.map((f) => f.label));
   if (finds.length !== 1) return `Got it, noted.`;
   const f = finds[0];
   if (f.kind === 'loyalty') return f.value === 'has' ? `Got it, you've got a ${LOYALTY_NAME[f.scheme]}.` : `Got it, no ${LOYALTY_NAME[f.scheme]}.`;
@@ -52,3 +54,40 @@ export function rememberedAll(parts: string[]): string {
   const left = parts.length - shown.length;
   return `I know: ${shown.join(' · ')}${left > 0 ? ` (and ${left} more)` : ''}.${ENDING}`;
 }
+
+/** Run 8, question 121: "you can ask about Tesco again". */
+export function askAgainNoted(labels: string[]): string {
+  return `OK, I'll ask about ${joinNames(labels)} again.`;
+}
+
+/** The end of the "forget everything" ask: the router reads a yes only while Stash's last message still ends with it. */
+export const FORGET_ALL_ASK_END = 'Reply yes to forget all of it.';
+
+/**
+ * Run 8, question 122: "forget everything" with knowledge on. One message: what will go (what Stash remembers, the saved baskets, the
+ * bank details or pay link for splits), then "Reply yes to forget all of it." Inside the 600-character limit: remembered items that do
+ * not fit are counted ("and 3 more"). PRIVACY: the payee line is already masked (knowledge.ts forgetAllScope).
+ */
+export function forgetAllAsk(o: { remembered: string[]; scope: ForgetAllScope }): string {
+  const tail = (shown: string[], left: number): string[] => {
+    const parts: string[] = [];
+    if (shown.length > 0 || left > 0) parts.push(`what I remember (${shown.join(', ')}${left > 0 ? `${shown.length ? ', ' : ''}and ${left} more` : ''})`);
+    if (o.scope.basketCount > 0) {
+      const n = o.scope.basketCount;
+      const shops = o.scope.basketShops.length > 0 ? ` (${joinNames(o.scope.basketShops)})` : '';
+      parts.push(`${n === 1 ? 'your saved basket' : `your ${n} saved baskets`}${shops}`);
+    }
+    if (o.scope.payee) parts.push(o.scope.payee);
+    return parts;
+  };
+  const build = (shown: string[], left: number): string => `This will forget ${joinNames(tail(shown, left))}. ${FORGET_ALL_ASK_END}`;
+  const items = [...o.remembered, ...o.scope.knowledge];
+  let shown = items.length;
+  while (shown > 0 && build(items.slice(0, shown), items.length - shown).length > LIMITS.default) shown -= 1;
+  return build(items.slice(0, shown), items.length - shown);
+}
+
+/** The yes to the "forget everything" ask. */
+export const FORGET_ALL_DONE = `Done, I've forgotten all of it.`;
+/** A near-yes ("yeah", "yes please") to the ask: nothing is removed. */
+export const FORGET_ALL_NOT_DONE = `I haven't forgotten anything. To forget it all, say forget everything again and reply yes.`;

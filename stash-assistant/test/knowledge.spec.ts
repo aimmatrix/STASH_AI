@@ -391,7 +391,9 @@ describe('"what do you remember" and "forget", with BASKETS_ENABLED=1', () => {
     await w.say("I've got a Clubcard");
     await w.say('stop asking about Tesco');
     w.state().payee = confirmedPayee;
-    expect(await w.say('forget everything')).toBe('Done, forgotten.');
+    // Run 8 task 15.1 (question 122): it asks first, then an exact yes does it.
+    expect(await w.say('forget everything')).toMatch(/Reply yes to forget all of it\.$/);
+    expect(await w.say('yes')).toBe("Done, I've forgotten all of it.");
     expect(activeKnowledge(w.state()).map((k) => k.kind)).toEqual(['no_ask']);
     expect(w.state().payee).toBeUndefined();
     expect((w.state().memories ?? []).filter((m) => m.status === 'active')).toEqual([]);
@@ -461,7 +463,9 @@ describe('a forget with anything else in it carries on exactly as with the flags
       const w = await setup();
       await w.say("I've got a Clubcard");
       w.state().payee = confirmedPayee;
-      expect(await w.say(text)).toBe('Done, forgotten.');
+      // Run 8 task 15.1 (question 122): it asks first, then an exact yes does it.
+      expect(await w.say(text)).toMatch(/Reply yes to forget all of it\.$/);
+      expect(await w.say('yes')).toBe("Done, I've forgotten all of it.");
       expect(loyaltyOf(w.state(), 'clubcard')).toBeUndefined();
       expect(w.state().payee).toBeUndefined();
     }

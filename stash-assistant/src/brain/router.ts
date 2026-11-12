@@ -3,7 +3,7 @@
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import type {
   AnswerRule, Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
-  Txn, UndoChange, UndoRecord, UserState, VisionImage,
+  LlmClient, Txn, UndoChange, UndoRecord, UserState, VisionImage,
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
@@ -30,9 +30,14 @@ import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { hasBankDetails, userTextForModel } from './prompt';
 import { normaliseKey, slugKey } from '../engine/normalise';
-import { memoryTurn, touchesMemory } from './memoryTurn';
+import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
 import { findOfferFor, findTurn, withFindOffer } from './findTurn';
-import { knowledgeOn } from './knowledge';
+import { closeForgetAll, forgetAllWaiting, knowledgeOn } from './knowledge';
+import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
+import { neverMind } from '../copy/memory';
+import { PHOTO_NOT_READ_NOTE, withPhotoNote } from '../copy/photo';
+import { canReadImages, parseImageRead } from '../media/read';
+import { sendableImages } from '../media/vision';
 import { basketSpendCheck, basketSpendPlan, type BasketSpendCheck } from './basketAsk';
 import { basketLoyaltyAnswer, isBareBasketReply, startBasketPricing } from './basketTurn';
 import * as basketCopy from '../copy/basket';
@@ -73,6 +78,12 @@ interface Ctx {
   images?: VisionImage[];
   /** Run 7 final review: the message had pictures that were not fetched (server/inbound.ts photosRead); a picture-only one is still answered. */
   unreadPhotos?: boolean;
+  /**
+   * Run 8, question 128 (MEDIA_ENABLED=1 only: set only when the message's pictures were handed to the reader): the photo could not be
+   * read and the message has words. The next message Stash sends this turn (the reply to the words) carries the photo line; if the
+   * words got no reply at all, the line goes alone at the end of the turn. Never a second message.
+   */
+  photoNote?: boolean;
 }
 
 /**
@@ -132,6 +143,7 @@ export async function handleInbound(
       if (opt.deleted) c.removed = true;
     } else {
       await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
+      if (c.photoNote) await say(c, 'reply', PHOTO_NOT_READ_NOTE);
     }
   } finally {
     if (c.stamp) state.undoTurn = { inbox: state.inbox.length, outbox: state.outbox.length };
@@ -214,7 +226,10 @@ async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
 }
 
 async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
-  c.sent.push(await c.deps.send(c.userId, kind, text));
+  // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
+  const note = c.photoNote === true;
+  if (note) c.photoNote = false;
+  c.sent.push(await c.deps.send(c.userId, kind, note && text !== PHOTO_NOT_READ_NOTE ? withPhotoNote(text) : text));
 }
 
 function nowIso(c: Ctx): string {
@@ -279,6 +294,68 @@ function askedJustNow(state: UserState, now: Date): boolean {
   return !!last && recent(last.at, now) && /\?[\s"'”’)\p{Extended_Pictographic}]*$/u.test(last.text.trim());
 }
 
+/**
+ * Run 8, question 122: a reply while "Reply yes to forget all of it." waits. The ask is closed whatever the reply. Returns the line to
+ * send, or null when the text is routed as usual (it forgot nothing).
+ *  - exactly "yes" (any case, end punctuation), inside OPEN_QUESTION_MS, and Stash's last message is still the ask: everything goes;
+ *  - a plain no ("no", "cancel", "never mind"): "No problem, I've left everything as it is.";
+ *  - a near-yes ("yeah", "yes please", "ok"): nothing goes, and one line says so (FAIL-SAFE: never forget on a guess, and never let an
+ *    older question take a yes meant for this ask);
+ *  - anything else: nothing goes, and the text is routed as if no ask were waiting ("forget everything" then "spent £5 on lunch" logs
+ *    the lunch and forgets nothing).
+ */
+function forgetAllReply(c: Ctx, raw: string): string | null {
+  const { state } = c;
+  const ask = forgetAllWaiting(state);
+  if (!ask) return null;
+  const t = normaliseText(raw);
+  const last = lastSent(state);
+  const live = recent(ask.at, c.now) && !!last && last.text.trim().endsWith(FORGET_ALL_ASK_END) && !c.images;
+  if (live && t === 'yes') {
+    closeForgetAll(state, 'answered');
+    return forgetEverythingNow(state, c.now);
+  }
+  closeForgetAll(state, 'declined');
+  if (!live || !t) return null;
+  if (/^(?:no|nope|nah|no thanks|no thank you|cancel|stop|don'?t|do not|never ?mind|nevermind|leave it|keep it|keep them|forget it)$/.test(t)) return neverMind();
+  if (/^(?:y|ya|ye|yeah|yep|yup|yes+|sure|ok|okay|go on|go ahead|do it|confirm|correct|please)(?: (?:please|pls|do it|go ahead|thanks|thank you|mate|forget it all|all of it))*$/.test(t)) return FORGET_ALL_NOT_DONE;
+  return null;
+}
+
+/**
+ * Run 8, question 128: watches the one vision call receiptTurn makes for a message with words, so the router can tell afterwards that
+ * the photo could not be read (media/read.ts readImage's 'unread': no usable picture, no model that reads images, no answer, or an
+ * answer off the schema). The client is wrapped, never changed: every other property is the real client's. A photo receiptTurn did
+ * not try to read at all (with a model there) is not called unread: only what was actually tried is spoken about.
+ */
+function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; unread: () => boolean } {
+  const llm = deps.llm;
+  const seen: { called: boolean; answer: unknown } = { called: false, answer: null };
+  const unread = (): boolean => {
+    if (sendableImages(images).length === 0 || !canReadImages(llm)) return true;
+    if (!seen.called) return false;
+    return seen.answer === null || seen.answer === undefined || parseImageRead(seen.answer) === null;
+  };
+  if (!llm || typeof llm.vision !== 'function') return { deps, unread };
+  const vision = llm.vision.bind(llm);
+  const watched = new Proxy(llm, {
+    get(target, prop) {
+      if (prop === 'vision') {
+        return async (imgs: VisionImage[], system: string): Promise<unknown> => {
+          if (seen.called) return vision(imgs, system);
+          seen.called = true;
+          const answer = await vision(imgs, system);
+          seen.answer = answer;
+          return answer;
+        };
+      }
+      const v: unknown = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  }) as LlmClient;
+  return { deps: { ...deps, llm: watched }, unread };
+}
+
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images) return;
   const { state } = c;
@@ -305,13 +382,24 @@ async function route(c: Ctx, raw: string): Promise<void> {
     return;
   }
 
+  // 1-forget. Run 8, question 122 (knowledge on only: BASKETS_ENABLED or SPLIT_ENABLED): "Reply yes to forget all of it." is waiting.
+  //     Only an exact "yes" inside OPEN_QUESTION_MS, with nothing said by Stash since, forgets; anything else closes the ask and
+  //     leaves everything in place (a plain no gets one line, a near-yes says nothing went, any other text is routed as usual).
+  if (knowledgeOn() && forgetAllWaiting(state)) {
+    const done = forgetAllReply(c, raw);
+    if (done) return say(c, 'reply', done);
+  }
+
   // 1-photo. A picture (task 10.3, MEDIA_ENABLED=1 only): read once by the model. A receipt that adds up is kept, shared to the price book
   //     and linked to its payment (or "Add this £15.20 to today's spending?"); anything else gets one line, or, when the message has words,
   //     the words are routed as usual. Unset, or no picture, receiptTurn returns false before reading anything.
+  //     Run 8, question 128: with words, the one vision call is watched, so a photo that could not be read adds one line to the reply.
+  const watch = c.images && raw ? watchVision(c.deps, c.images) : null;
   if (c.images && (await receiptTurn(state, raw, {
-    deps: c.deps, userId: c.userId, snap, now: c.now, images: c.images, say: (kind, text) => say(c, kind, text),
+    deps: watch?.deps ?? c.deps, userId: c.userId, snap, now: c.now, images: c.images, say: (kind, text) => say(c, kind, text),
     canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
   }))) return;
+  if (watch?.unread()) c.photoNote = true;
   if (!raw) return;
 
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash

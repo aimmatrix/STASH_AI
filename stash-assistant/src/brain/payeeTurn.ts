@@ -446,6 +446,8 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
   // offer to forget (nothing saved yet), it is removed and this says so (knowledge.ts would say nothing was saved).
   if (FORGET.test(t)) {
     if (flow) state.flow = undefined;
+    // Run 8, question 122: "forget everything" asks first (memoryTurn); the bank's offer goes only with the yes (knowledge.ts forgetAllNow).
+    if (/\b(?:everything|it all|all of it)\b/.test(t)) return false;
     const offer = !!state.bank?.payeeOffer;
     if (state.bank?.payeeOffer) delete state.bank.payeeOffer;
     if (offer && !state.payee && !/\b(?:everything|it all|all of it)\b/.test(t)) {

@@ -6,6 +6,7 @@
 //   "I don't have a Nectar card"   -> loyalty nectar: has_not
 //   "I usually shop at Aldi"       -> usual_shop ALDI
 //   "stop asking about Tesco"      -> no_ask TESCO (and any waiting Tesco question is closed as declined)
+//   "you can ask about Tesco again" -> the Tesco stop is lifted (run 8, question 121): its old declines and ignores no longer count
 //   "it's just me"                 -> household just_me
 //
 // Deterministic on purpose, the same style as memory.ts: rules only, no model call, and it can only ever store what these
@@ -155,6 +156,20 @@ export function setNoAsk(state: UserState, key: string, now: Date): KnowledgeIte
   return setKnowledge(state, { kind: 'no_ask', key, value: '', source: 'said' }, now);
 }
 
+/**
+ * Run 8, question 121: "you can ask about Tesco again" lifts the stop. The no_ask item is kept, marked forgotten, so its time says when
+ * the stop was lifted (shouldAsk then no longer counts the declines and ignores from before it). With no stop saved, a forgotten
+ * marker is still written: the person asked for that shop's questions again, so an earlier "no" to one no longer stops them.
+ */
+export function reopenAsk(state: UserState, key: string, now: Date): void {
+  const at = now.toISOString();
+  const k = key.toLowerCase();
+  const hit = getKnowledge(state, 'no_ask', key)
+    ?? knowledgeOf(state).find((x) => x.kind === 'no_ask' && x.status === 'forgotten' && x.key.toLowerCase() === k);
+  if (hit) { hit.status = 'forgotten'; hit.at = at; return; }
+  knowledgeOf(state).push({ id: newId(now), kind: 'no_ask', key, value: '', source: 'said', at, status: 'forgotten' });
+}
+
 export type Household = 'just_me' | 'two' | 'three' | 'four' | 'five' | 'six';
 export function householdOf(state: UserState): Household | undefined {
   return getKnowledge(state, 'household', 'household')?.value as Household | undefined;
@@ -214,30 +229,51 @@ export function isNoAsk(state: UserState, key: string): boolean {
 }
 
 /**
+ * Run 8, question 121: when the person last said "you can ask about …again" for a stop that covers this key, in ms (-Infinity: never).
+ * The lifted stop is kept as a forgotten no_ask item (reopenAsk), so its time is the moment the stop was lifted.
+ */
+function reopenedAt(state: UserState, key: string): number {
+  const words = stopWordsFor(key);
+  let at = -Infinity;
+  for (const k of state.knowledge ?? []) {
+    if (k.kind !== 'no_ask' || k.status !== 'forgotten' || !words.has(k.key.toLowerCase())) continue;
+    const t = Date.parse(k.at);
+    if (Number.isFinite(t) && t > at) at = t;
+  }
+  return at;
+}
+
+/**
  * May Stash ask this question now? FAIL-SAFE (a question): false whenever any of these holds, so a doubt costs a question not
  * asked, never a question asked twice:
  *  - a no_ask covers it;
  *  - this exact key was answered or declined (never asked again);
  *  - anything in its family was declined;
- *  - its family was ignored IGNORES_TO_STOP times (a waiting entry older than ASK_IGNORED_AFTER_MS counts as ignored);
+ *  - its family was ignored IGNORES_TO_STOP times since its last answer (a waiting entry older than ASK_IGNORED_AFTER_MS counts as
+ *    ignored; run 8, question 123: an answer sets the count back to 0);
  *  - it is waiting for an answer right now;
  *  - `minGapMs` is set and the family was asked less than that long ago (a later task's own spacing, e.g. 14 days a shop).
+ * Run 8, question 121: declines and ignores from before the person said "you can ask about Tesco again" (for a stop covering this
+ * key) no longer count. An answer still does: an answered question is never asked again.
  */
 export function shouldAsk(state: UserState, key: string, now: Date, o: { family?: string; minGapMs?: number } = {}): boolean {
   const k = lowerKey(key);
   if (!k) return false;
   const family = lowerKey(o.family ?? k);
   if (isNoAsk(state, k)) return false;
+  const reopened = reopenedAt(state, k);
   let ignored = 0;
   let lastAt = -Infinity;
   for (const e of state.asked ?? []) {
     const ek = lowerKey(e.key);
     const outcome = outcomeAt(e, now);
-    if (ek === k && (outcome === 'answered' || outcome === 'declined' || outcome === 'waiting')) return false;
-    if (!inFamily(ek, family)) continue;
-    if (outcome === 'declined') return false;
-    if (outcome === 'ignored') ignored += 1;
     const t = Date.parse(e.at);
+    const lifted = Number.isFinite(t) && t <= reopened && (outcome === 'declined' || outcome === 'ignored');
+    if (ek === k && (outcome === 'answered' || outcome === 'waiting' || (outcome === 'declined' && !lifted))) return false;
+    if (!inFamily(ek, family)) continue;
+    if (outcome === 'declined' && !lifted) return false;
+    if (outcome === 'ignored' && !lifted) ignored += 1;
+    if (outcome === 'answered') ignored = 0;
     if (Number.isFinite(t) && t > lastAt) lastAt = t;
   }
   if (ignored >= IGNORES_TO_STOP) return false;
@@ -374,6 +410,16 @@ const USUAL_RE = [
 const NO_ASK_RE = /^(?:(?:please|pls|plz|ok|okay|can you|could you) )*(?:stop|quit|don't|dont|do not|never) (?:asking|ask) (?:me )?(?:about|re) (?:my |the )?(.+?)(?: (?:anymore|any more|again|please|pls|plz|thanks|thank you|ta|mate))*$|^no more questions (?:about|on) (?:my |the )?(.+?)(?: (?:please|pls|thanks))*$/;
 /** The start of a "stop asking about …" sentence (NO_ASK_RE's lead), for clausesOf. */
 const NO_ASK_LEAD = /^(?:(?:please|pls|plz|ok|okay|can you|could you) )*(?:(?:stop|quit|don't|dont|do not|never) (?:asking|ask) (?:me )?(?:about|re)|no more questions (?:about|on)) /;
+/**
+ * Run 8, question 121: "you can ask about Tesco again", "ask me about Tesco again", "start asking about Tesco", "feel free to ask me
+ * about my Clubcard again". The plain "ask me about …" form needs "again" (without it, it is a request, not a lifted stop).
+ */
+const ASK_AGAIN_LEAD_SRC = "(?:(?:ok|okay|actually|fine|yes|yeah|please|pls|plz) )*(?:(?:you can|you may|feel free to|go ahead and|its fine to|it's fine to)(?: start)? (?:ask|asking)|(?:start|resume) asking)";
+const ASK_AGAIN_TAIL = "(?: (?:again|now|please|pls|plz|thanks|thank you|ta|mate|if you like|if you want))*";
+const ASK_AGAIN_RE = new RegExp(`^${ASK_AGAIN_LEAD_SRC} (?:me )?(?:about|re) (?:my |the )?(.+?)${ASK_AGAIN_TAIL}$`);
+const ASK_AGAIN_PLAIN_RE = new RegExp(`^(?:(?:ok|okay|actually|fine|yes|yeah|please|pls|plz) )*ask (?:me )?(?:about|re) (?:my |the )?(.+?) again${ASK_AGAIN_TAIL}$`);
+/** The start of an "ask about … again" sentence, for clausesOf (its list of targets stays in one clause, as a stop's does). */
+const ASK_AGAIN_LEAD = new RegExp(`^(?:${ASK_AGAIN_LEAD_SRC}|(?:(?:ok|okay|actually|fine|yes|yeah|please|pls|plz) )*ask) (?:me )?(?:about|re) `);
 /** What may follow "and" inside a "stop asking about" list: another target (a shop, a scheme, the shopping or loyalty topic). */
 const NO_ASK_TARGET_AHEAD = `(?:(?:my|the) )?(?:${SHOP_RE}|spencer|${SCHEME_RE}|shop|shopping|food|weekly|groceries|grocery|baskets?|what i|receipts?|loyalty|cards?|points|rewards?)`;
 const BASKET_TOPIC = /^(?:shopping|shop|food shop|weekly shop|groceries|grocery|food shopping|baskets?|what i buy|what i bought|what i get|receipts?)$/;
@@ -403,6 +449,8 @@ export type KnowledgeFind =
   | { kind: 'loyalty'; scheme: LoyaltyScheme; value: LoyaltyValue }
   | { kind: 'usual_shop'; shopKey: string }
   | { kind: 'no_ask'; key: string; label: string }
+  /** Run 8, question 121: "you can ask about Tesco again" (the same targets as a stop). */
+  | { kind: 'ask_again'; key: string; label: string }
   | { kind: 'household'; value: Household };
 
 /**
@@ -417,7 +465,8 @@ function clausesOf(raw: string): { text: string; question: boolean; whole: boole
     const question = /\?/.test(sentence);
     // Run 7 tester N1: a "stop asking about Tesco, Aldi and my Clubcard" sentence keeps its list in one clause (commas and "and"
     // join its targets); it is still split at "but", "though", "then".
-    const stopList = NO_ASK_LEAD.test(normaliseText(sentence));
+    const lead = normaliseText(sentence);
+    const stopList = NO_ASK_LEAD.test(lead) || ASK_AGAIN_LEAD.test(lead);
     const pieces = sentence.split(',');
     if (stopList) {
       // A comma piece that is only more targets ("…about Tesco, Aldi and Lidl") joins the list; any other ("…, I've got a Clubcard")
@@ -501,6 +550,13 @@ function findAllIn(clause: string, whole: boolean, money: boolean): KnowledgeFin
     if (one) return [one];
     return noAskList(target); // FAIL-SAFE: a target Stash does not know saves nothing
   }
+  m = clause.match(ASK_AGAIN_RE) ?? clause.match(ASK_AGAIN_PLAIN_RE);
+  if (m) {
+    const target = (m[1] ?? '').trim();
+    const one = noAskTarget(target);
+    // FAIL-SAFE: only a named shop, scheme or topic is ever lifted (never a guess); a target Stash does not know does nothing.
+    return (one ? [one] : noAskList(target)).flatMap((f) => (f.kind === 'no_ask' ? [{ kind: 'ask_again' as const, key: f.key, label: f.label }] : []));
+  }
   // FAIL-SAFE: who lives with them only from a sentence that says nothing else ("it's just me, my partner and the kids" is not "just me").
   if (!whole) return [];
   if (HOUSEHOLD_ALONE.test(clause)) return [{ kind: 'household', value: 'just_me' }];
@@ -545,16 +601,18 @@ export function readKnowledge(raw: string): KnowledgeRead {
 
 /**
  * Reads a text and saves what it states. `answeringSomething`: a flow or a question is waiting, so the text is most likely that
- * answer; FAIL-SAFE (a user's sentence): then only "stop asking about …" is saved (it can only make Stash ask less).
+ * answer; FAIL-SAFE (a user's sentence): then only "stop asking about …" and "you can ask about … again" are saved (instructions about
+ * asking, never an answer to anything: each matches only its own whole sentence).
  */
 export function captureKnowledge(state: UserState, raw: string, now: Date, o: { answeringSomething: boolean }): KnowledgeRead {
   const read = readKnowledge(raw);
   const saved: KnowledgeFind[] = [];
   for (const f of read.finds) {
-    if (o.answeringSomething && f.kind !== 'no_ask') continue;
+    if (o.answeringSomething && f.kind !== 'no_ask' && f.kind !== 'ask_again') continue;
     if (f.kind === 'loyalty') setLoyalty(state, f.scheme, f.value, 'said', now);
     else if (f.kind === 'usual_shop') setKnowledge(state, { kind: 'usual_shop', key: f.shopKey, value: shopLabel(f.shopKey), source: 'said' }, now);
     else if (f.kind === 'no_ask') { setNoAsk(state, f.key, now); declineCovered(state, now); }
+    else if (f.kind === 'ask_again') reopenAsk(state, f.key, now);
     else setKnowledge(state, { kind: 'household', key: 'household', value: f.value, source: 'said' }, now);
     saved.push(f);
   }
@@ -634,6 +692,97 @@ export function forgetKnowledgeRequest(state: UserState, raw: string, now: Date)
   }
   if (items.length === 0 && !payee && !namedPayee) return null;
   return { items, payee, namedPayee };
+}
+
+// ---- "forget everything" asks first (run 8, question 122) ----------------------------------------------------------------------
+//
+// With knowledge on, "forget everything" (and "forget it all", "forget all of it") no longer acts at once: memoryTurn answers with
+// what will go, in one message, and only an exact "yes" inside the router's open-question time (OPEN_QUESTION_MS) does it. The ask
+// is one entry in the ask-once ledger (FORGET_ALL_KEY); any other reply closes it and leaves everything in place.
+// With every switch off the one-step "forget everything" of memory.ts is untouched (memoryTurn only comes here with knowledge on).
+
+/** The ledger key of the waiting "Reply yes to forget all of it." */
+export const FORGET_ALL_KEY = 'forget:everything';
+
+/** "forget everything", "forget it all", "forget all of it" (optionally "about me" / "you know"), as the WHOLE message. */
+export function isForgetEverything(raw: string): boolean {
+  const m = normaliseText(raw).match(/^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering|remove)\s+(.*)$/);
+  if (!m) return false;
+  return EVERYTHING_RE.test(m[1].replace(/(?:\s+(?:please|pls|plz|thanks|thank you|now|ta|mate))+$/, '').trim());
+}
+
+/** The waiting "forget everything" ask, if there is one (its `at` is when Stash asked). */
+export function forgetAllWaiting(state: UserState): { key: string; at: IsoTime } | undefined {
+  const list = state.asked ?? [];
+  for (let n = list.length - 1; n >= 0; n -= 1) {
+    if (list[n].key === FORGET_ALL_KEY) return list[n].outcome ? undefined : list[n];
+  }
+  return undefined;
+}
+
+/** Stash has just asked "Reply yes to forget all of it.": any older waiting ask is closed (declined) and a fresh one is opened. */
+export function askForgetAll(state: UserState, now: Date): void {
+  const list = askedOf(state);
+  for (const e of list) if (e.key === FORGET_ALL_KEY && !e.outcome) e.outcome = 'declined';
+  list.push({ key: FORGET_ALL_KEY, at: now.toISOString() });
+}
+
+/** Closes the waiting ask: 'answered' after the yes, 'declined' after anything else. */
+export function closeForgetAll(state: UserState, outcome: 'answered' | 'declined'): void {
+  for (const e of state.asked ?? []) if (e.key === FORGET_ALL_KEY && !e.outcome) e.outcome = outcome;
+}
+
+/** What "forget everything" would take away, beyond plans and facts, as shown (masked) in the ask. Nothing is changed. */
+export interface ForgetAllScope {
+  /** What Stash knows, one short line each (as "what do you remember" shows it); never a no_ask, which "forget" never removes. */
+  knowledge: string[];
+  /** The shops of the saved baskets (receipts and typed lists), oldest first; `basketCount` of them in all. */
+  basketShops: string[];
+  basketCount: number;
+  /** The bank details or pay link for splits, masked to the last four ("your bank details ending 4821 for splits"), or null. */
+  payee: string | null;
+}
+
+export function forgetAllScope(state: UserState): ForgetAllScope {
+  const knowledge = knowledgeLinesShown(state).filter((l) => !l.startsWith('Not asking about '));
+  const baskets = state.baskets ?? [];
+  const basketShops = [...new Set(baskets.map((b) => (b.shopKey ? b.shop : '')).filter(Boolean))];
+  return { knowledge, basketShops, basketCount: baskets.length, payee: payeeForgetLine(state) };
+}
+
+/** The payee details as the ask names them. PRIVACY: the last four digits at most; never the account name or the whole link. */
+function payeeForgetLine(state: UserState): string | null {
+  const p = state.payee;
+  if (p) {
+    if (p.kind === 'link') return 'your pay link for splits';
+    const digits = p.kind === 'gb_bank' ? p.accountNumber : p.nuban;
+    return p.confirmedAt && last4(digits).length === 4 ? `your bank details ending ${last4(digits)} for splits` : 'your bank details for splits';
+  }
+  const offer = state.bank?.payeeOffer;
+  if (offer) {
+    const which = /^your bank$/i.test(offer.label) ? 'the account' : `the ${offer.label} account`;
+    return `${which} ending ${offer.last4} I'd offer for splits`;
+  }
+  return null;
+}
+
+/**
+ * The yes: every knowledge item but no_ask, the saved baskets, the bank details or pay link for splits, and the bank's own account
+ * offered for them. (memoryTurn forgets the plans and facts.) Returns how many things went.
+ */
+export function forgetAllNow(state: UserState, now: Date): number {
+  const at = now.toISOString();
+  let n = 0;
+  for (const k of activeKnowledge(state)) {
+    if (k.kind === 'no_ask') continue;
+    k.status = 'forgotten';
+    k.at = at;
+    n += 1;
+  }
+  if (state.baskets?.length) { n += state.baskets.length; delete state.baskets; }
+  if (state.payee) { delete state.payee; n += 1; }
+  if (state.bank?.payeeOffer) { delete state.bank.payeeOffer; n += 1; }
+  return n;
 }
 
 // ---------------------------------------------------------------------------
