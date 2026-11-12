@@ -3,7 +3,7 @@
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import type {
   AnswerRule, Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
-  Txn, UndoChange, UndoRecord, UserState,
+  Txn, UndoChange, UndoRecord, UserState, VisionImage,
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
@@ -15,7 +15,7 @@ import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
 import { YES_NO_KINDS, applyAnswer, skipQuestion } from '../engine/answers';
 import { bankName, nextQuestion } from '../engine/questions';
 import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, threshold, withCurrency } from '../money';
-import { toLocalIsoDay } from '../clock';
+import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
@@ -34,6 +34,8 @@ import { findOfferFor, findTurn, withFindOffer } from './findTurn';
 import { knowledgeOn } from './knowledge';
 import { basketSpendCheck, type BasketSpendCheck } from './basketAsk';
 import * as basketCopy from '../copy/basket';
+import { linkLoggedSpend, receiptLogYes, receiptsOn, receiptTurn } from './receiptTurn';
+import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
@@ -56,6 +58,8 @@ interface Ctx {
   stamp?: boolean;
   /** The person asked to delete their data and was removed this turn: their state is not saved again. */
   removed?: boolean;
+  /** Task 10.3: the message's pictures, in memory only (MEDIA_ENABLED=1; never saved). Absent for a message without any. */
+  images?: VisionImage[];
 }
 
 /**
@@ -86,14 +90,19 @@ const SIDE_REQUESTS = new Set<Intent['type']>([
 // ---------------------------------------------------------------------------
 
 export async function handleInbound(
-  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: InboundMessage['channel']; /** receiveInbound already put it in the thread. */ alreadyRecorded?: boolean },
+  deps: Deps, i: {
+    userId?: string; phone?: string; text: string; channel: InboundMessage['channel']; /** receiveInbound already put it in the thread. */ alreadyRecorded?: boolean;
+    /** Task 9.4 / 10.3: the pictures, in memory (server/inbound.ts hands them over only with MEDIA_ENABLED=1). Never recorded or saved. */
+    images?: VisionImage[];
+  },
 ): Promise<OutboundMessage[]> {
   const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
   if (!found) return [];
   const userId = found.profile.userId;
   if (!i.alreadyRecorded) recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
   const state = deps.store.require(userId);
-  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [] };
+  // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
+  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}) };
   try {
     // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
     // reply, pause, undo, questions and memory. A stopped person's other texts end here too, with no reply.
@@ -117,7 +126,7 @@ export async function handleInbound(
  * reminder switch. After it: a goal set during linking hands back to linking.
  */
 async function routeAll(c: Ctx, raw: string): Promise<void> {
-  if (!raw) return;
+  if (!raw && !c.images) return;
   const { deps, state } = c;
   const sayIt: Say = (kind, text) => say(c, kind, text);
   // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
@@ -131,6 +140,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const mine = currentCurrency();
   const foreign = state.profile.paused ? null : foreignMoney(raw, mine);
   if (foreign) return sayIt('reply', afford.currencyMismatch({ typed: foreign.currency, mine, amount: foreign.pence }));
+  // Task 10.3: a picture with no words while signing up is not read (one line); with words, linking reads the words as before.
+  if (!raw && isLinking(state)) return receiptsOn() ? sayIt('reply', receiptCopy.PHOTO_DURING_SIGNUP_LINE) : undefined;
   if (isLinking(state)) {
     const used = await linkingReply(deps, state, raw, c.now, {
       say: sayIt,
@@ -241,7 +252,7 @@ function askedJustNow(state: UserState, now: Date): boolean {
 }
 
 async function route(c: Ctx, raw: string): Promise<void> {
-  if (!raw) return;
+  if (!raw && !c.images) return;
   const { state } = c;
   const snap = refresh(state, c.now);
   expireSamePayment(c, snap.today);
@@ -265,6 +276,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
     }
     return;
   }
+
+  // 1-photo. A picture (task 10.3, MEDIA_ENABLED=1 only): read once by the model. A receipt that adds up is kept, shared to the price book
+  //     and linked to its payment (or "Add this £15.20 to today's spending?"); anything else gets one line, or, when the message has words,
+  //     the words are routed as usual. Unset, or no picture, receiptTurn returns false before reading anything.
+  if (c.images && (await receiptTurn(state, raw, {
+    deps: c.deps, userId: c.userId, snap, now: c.now, images: c.images, say: (kind, text) => say(c, kind, text),
+    canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
+  }))) return;
+  if (!raw) return;
 
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
   // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
@@ -637,6 +657,20 @@ async function basketSpendTurn(c: Ctx, raw: string, check: BasketSpendCheck): Pr
   return say(c, 'question', withCurrency(b.currency, () => basketCopy.basketPartOf({ shop: b.shop, amount: b.amountMinor })));
 }
 
+/**
+ * Task 10.3: the yes to "Add this £15.20 to today's spending?". Its payment may have come in since (then it is linked, nothing logged);
+ * otherwise the receipt's total is logged by logSpend like a typed spend, and the basket is linked to that log.
+ */
+async function receiptLogTurn(c: Ctx, flow: Extract<FlowState, { type: 'receipt_log' }>): Promise<void> {
+  const r = receiptLogYes(c.state, flow, { deps: c.deps, now: c.now });
+  if (r.kind === 'say') return say(c, 'reply', r.text);
+  await logSpend(c, { amount: r.amount, label: r.label, day: r.day });
+  const rec = c.state.undo?.[c.state.undo.length - 1];
+  if (rec && rec.at === nowIso(c) && rec.change.kind === 'spend' && rec.change.txn.amount === -r.amount && c.state.txns.some((t) => t.id === (rec.change as { txn: Txn }).txn.id)) {
+    linkLoggedSpend(c.state, flow.basketId, rec.change.txn.id, { deps: c.deps, now: c.now });
+  }
+}
+
 /** During the first chat (up to 3 questions) the next question follows each answer as its own message. */
 async function askNextDuringOnboarding(c: Ctx): Promise<void> {
   const { state } = c;
@@ -774,9 +808,19 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return false;
     }
 
+    case 'receipt_log': {
+      // Task 10.3: "Add this £15.20 to today's spending?". Yes: logged through the usual log path (undo and the same-payment check apply)
+      // unless its payment has come in since. No: nothing logged, the items stay kept. Anything else: dropped and the message is read
+      // fresh; nothing is logged (FAIL-SAFE, a user's sentence).
+      state.flow = undefined;
+      if (yes || optionKey === '1') { await receiptLogTurn(c, flow); return true; }
+      if (no || optionKey === '2') { await say(c, 'reply', receiptCopy.RECEIPT_NOT_ADDED_LINE); return true; }
+      return false;
+    }
+
     // Run 7 (task 9.1): declared, nothing starts these yet. FAIL-SAFE: one found is dropped and the message is read as a fresh one
     // (nothing saved, nothing logged); the task that owns each flow replaces its line here.
-    case 'split': case 'payee': case 'plan_build': case 'plan_suggest': case 'receipt_log': case 'screenshot':
+    case 'split': case 'payee': case 'plan_build': case 'plan_suggest': case 'screenshot':
       state.flow = undefined;
       return false;
   }
