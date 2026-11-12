@@ -93,6 +93,15 @@ describe('validateBankFields (ported)', () => {
     expect(validateBankFields('ES', { account_name: 'Alex', iban: 'ES9121000418450200051332' })).toEqual({});
     expect(validateBankFields('ES', { account_name: 'Alex', iban: 'NOPE' })).toHaveProperty('iban');
   });
+  it('a UK sort code may be typed with spaces, hyphens or dots', () => {
+    for (const sc of ['04-00-04', '04 00 04', '04.00.04', '040004']) {
+      expect(validateBankFields('GB', { account_name: 'Alex', sort_code: sc, account_number: '12345678' }), sc).toEqual({});
+    }
+    for (const sc of ['04-00-4', '04/00/04', 'ab-cd-ef', '04-00-045']) {
+      expect(validateBankFields('GB', { account_name: 'Alex', sort_code: sc, account_number: '12345678' }), sc).toHaveProperty('sort_code');
+    }
+  });
+
   it('the field lists for the two countries Stash serves', () => {
     expect(bankFieldsForCountry('GB').map((f) => f.key)).toEqual(['account_name', 'sort_code', 'account_number']);
     expect(bankFieldsForCountry('ng').map((f) => f.key)).toEqual(['account_name', 'bank_name', 'account_number']);
@@ -130,5 +139,22 @@ describe('the pay-link allow-list (service addition)', () => {
     // A handle the builder will not use (odd characters) falls back to the link as given, with nothing filled in.
     expect(payLinkFor('https://monzo.me/sa%22m', 2000, 'GBP', 'STASH-AB2C')).toEqual({ url: 'https://monzo.me/sa%22m', amountFilled: false, railName: 'Monzo' });
     expect(payLinkFor('https://evil.example/x', 2000, 'GBP', 'STASH-AB2C')).toBeNull();
+  });
+
+  it('each rail reads its link amount in its own currency: a mismatch fills nothing (never £5,000 for a ₦5,000 share)', () => {
+    // Monzo is pounds only.
+    expect(payLinkFor('https://monzo.me/sam', 500_000, 'NGN', 'STASH-AB2C')).toEqual({ url: 'https://monzo.me/sam', amountFilled: false, railName: 'Monzo' });
+    expect(payLinkFor('https://monzo.me/sam', 2050, 'GBP', 'STASH-AB2C'))
+      .toEqual({ url: 'https://monzo.me/sam?amount=20.50&description=STASH-AB2C', amountFilled: true, railName: 'Monzo' });
+    // Cash App is dollars only: a pound share opens the bare cashtag.
+    expect(payLinkFor('https://cash.app/$sam', 2050, 'GBP', 'STASH-AB2C')).toEqual({ url: 'https://cash.app/$sam', amountFilled: false, railName: 'Cash App' });
+    expect(payLinkFor('https://cash.app/$sam', 500_000, 'NGN', 'STASH-AB2C')).toEqual({ url: 'https://cash.app/$sam', amountFilled: false, railName: 'Cash App' });
+    // PayPal carries its own currency code; it has no naira, so a naira share fills nothing.
+    expect(payLinkFor('https://paypal.me/sam', 2050, 'GBP', 'STASH-AB2C')).toMatchObject({ url: 'https://www.paypal.me/sam/20.50GBP', amountFilled: true });
+    expect(payLinkFor('https://paypal.me/sam', 500_000, 'NGN', 'STASH-AB2C')).toEqual({ url: 'https://www.paypal.me/sam', amountFilled: false, railName: 'PayPal' });
+    // No amount in the link at all for these.
+    for (const url of ['https://revolut.me/sam', 'https://wise.com/pay/me/sam', 'https://paystack.com/pay/sam', 'https://flutterwave.com/pay/sam']) {
+      for (const cur of ['GBP', 'NGN'] as const) expect(payLinkFor(url, 2000, cur, 'STASH-AB2C')?.amountFilled, `${url} ${cur}`).toBe(false);
+    }
   });
 });

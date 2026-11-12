@@ -165,6 +165,21 @@ describe('the request page: what it shows', () => {
     expect(r.body).toContain('Enter £20.');
   });
 
+  it('a Monzo link on a naira split: no amount in the link, "Open Monzo" and the amount to type', async () => {
+    const { app, store } = await boot();
+    const s = owner({
+      name: 'Ada', payee: { kind: 'link', url: 'https://monzo.me/sam', savedAt: NOW, confirmedAt: NOW },
+      splits: [split({ currency: 'NGN', people: [person('Tunde', 'STASH-NG2A', 500_000)] })],
+    });
+    store.put(s);
+    const r = await app.inject({ method: 'GET', url: `/s/${s.splits![0].token}/STASH-NG2A` });
+    expect(r.body).toContain('href="https://monzo.me/sam"');
+    expect(r.body).not.toContain('amount=');
+    expect(r.body).toContain('Open Monzo');
+    expect(r.body).not.toContain('Pay ₦5,000 with Monzo');
+    expect(r.body).toContain('Enter ₦5,000.');
+  });
+
   it('details not yet confirmed (no yes) and a link off the allow-list are never shown', async () => {
     const { app, store } = await boot();
     const unconfirmed = owner({ userId: 'u_a', payee: { ...GB_PAYEE, confirmedAt: undefined } });

@@ -1,6 +1,7 @@
 // Ported from the app: lib/settleRails.ts at 1b789c56 (origin/main, 12 Nov 2026). The functions down to validateBankFields are the
 // app's, logic unchanged (re-indented); the app's own tests are ported in test/splitRails.spec.ts. Added below them, for this service
-// (task 11.3, reused by 11.2): the pay-link allow-list (`payLinkRail`) and `payLinkFor`, which works in minor units.
+// (task 11.3, reused by 11.2): the pay-link allow-list (`payLinkRail`) and `payLinkFor`, which works in minor units. One change to the
+// ported code (rework 1): a sort code may be typed with hyphens or dots.
 //
 // Pure, dependency-free deep-link builders + payment-reference generator + country-aware bank-field templates/validators for
 // split-bill settle-up. STASH is a launcher, not a custodian (run 7 rule C: Stash never moves or holds money): these build the URL
@@ -194,12 +195,14 @@ export interface BankFieldSpec {
 
 const required = (label: string) => (v: string): string | null =>
   v.trim().length === 0 ? `${label} is required` : null;
-// NOTE (port, unchanged): strips spaces only, so a sort code typed '12-34-56' fails here. 11.2 normalises before it validates.
 const digitsExactly = (label: string, len: number) => (v: string): string | null => {
   const d = v.replace(/\s/g, '');
   if (d.length === 0) return `${label} is required`;
   return /^\d+$/.test(d) && d.length === len ? null : `${label} must be ${len} digits`;
 };
+// Changed from the app (rework 1): a UK sort code is written '12-34-56' or '12.34.56' as often as '12 34 56', so the sort code alone
+// strips hyphens and dots as well as spaces. Every other field keeps the app's spaces-only rule.
+const sortCodeDigits = (label: string) => (v: string): string | null => digitsExactly(label, 6)(v.replace(/[-.]/g, ''));
 const digitsRange = (label: string, min: number, max: number) => (v: string): string | null => {
   const d = v.replace(/\s/g, '');
   if (d.length === 0) return `${label} is required`;
@@ -224,7 +227,7 @@ const validateIban = (v: string): string | null => {
 
 const f = {
   accountName: (): BankFieldSpec => ({ key: 'account_name', label: 'Account name', placeholder: 'e.g. Alex Carter', keyboardType: 'default', validate: required('Account name') }),
-  sortCode: (): BankFieldSpec => ({ key: 'sort_code', label: 'Sort code', placeholder: '12-34-56', keyboardType: 'number-pad', validate: digitsExactly('Sort code', 6) }),
+  sortCode: (): BankFieldSpec => ({ key: 'sort_code', label: 'Sort code', placeholder: '12-34-56', keyboardType: 'number-pad', validate: sortCodeDigits('Sort code') }),
   accountNumberUK: (): BankFieldSpec => ({ key: 'account_number', label: 'Account number', placeholder: '12345678', keyboardType: 'number-pad', validate: digitsExactly('Account number', 8) }),
   bankName: (): BankFieldSpec => ({ key: 'bank_name', label: 'Bank name', placeholder: 'e.g. GTBank', keyboardType: 'default', validate: required('Bank name') }),
   nuban: (): BankFieldSpec => ({ key: 'account_number', label: 'Account number (NUBAN)', placeholder: '0123456789', keyboardType: 'number-pad', validate: digitsExactly('Account number', 10) }),
@@ -323,9 +326,23 @@ export interface PayLinkForResult {
 }
 
 /**
- * The link a payer taps to pay one share, in MINOR units: the amount (and the reference, on Monzo) filled in where the rail allows,
- * else the person's own link as given. Same currency on both sides (the payer pays in the bill's currency). Null when the link is not
- * on the allow-list.
+ * The currency each rail reads a link amount in (rework 1, finding 1). A share is filled into a link only when this is the share's own
+ * currency: monzo.me amounts are pounds, cash.app amounts are dollars, so a naira share on Monzo, or a pound share on Cash App, must
+ * open the bare link and let the payer type the amount. PayPal writes its own currency code in the link, but only for a currency it
+ * has (no naira). Revolut, Wise, Paystack and Flutterwave links carry no amount we are sure of. FAIL-SAFE: unsure = no amount filled.
+ */
+export const RAIL_LINK_CURRENCY: Record<Exclude<SettleRail, 'bank'>, readonly string[]> = {
+  monzo: ['GBP'],
+  cashapp: ['USD'],
+  paypal: ['GBP', 'USD', 'EUR'],
+  revolut: [],
+  wise: [],
+};
+
+/**
+ * The link a payer taps to pay one share, in MINOR units: the amount (and the reference, on Monzo) filled in only where the rail
+ * carries an amount AND reads it in the share's currency (RAIL_LINK_CURRENCY); otherwise the bare link, and the page says the amount
+ * to type. Null when the link is not on the allow-list.
  */
 export function payLinkFor(raw: string, amountMinor: Pence, currency: CurrencyCode, reference: string): PayLinkForResult | null {
   const parts = payLinkRail(raw);
@@ -334,10 +351,18 @@ export function payLinkFor(raw: string, amountMinor: Pence, currency: CurrencyCo
   if (parts.rail === 'paystack' || parts.rail === 'flutterwave' || !parts.handle) {
     return { url: parts.url, amountFilled: false, railName: name };
   }
+  const rail = parts.rail;
+  const fills = RAIL_CAPABILITIES[rail].carriesAmount && RAIL_LINK_CURRENCY[rail].includes(currency) && amountMinor > 0;
+  if (!fills) {
+    // The bare link: the ported builders with no amount.
+    const bare = railUrl(rail, parts.handle, 0);
+    return { url: bare || parts.url, amountFilled: false, railName: name };
+  }
+  // The rail's own currency goes in as handleCurrency, so the ported mismatch guard stays live as a second check.
   const built = buildRailLink({
-    rail: parts.rail, handle: parts.handle, reference, localAmount: amountMinor / 100,
-    debtorCurrency: currency, billCurrency: currency, fxRateLocked: 1,
+    rail, handle: parts.handle, reference, localAmount: amountMinor / 100,
+    debtorCurrency: currency, billCurrency: currency, handleCurrency: currency, fxRateLocked: 1,
   });
   if (!built.url) return { url: parts.url, amountFilled: false, railName: name };
-  return { url: built.url, amountFilled: RAIL_CAPABILITIES[parts.rail].carriesAmount && amountMinor > 0 && !built.omitAmountFromUrl, railName: name };
+  return { url: built.url, amountFilled: !built.omitAmountFromUrl && !built.showEquivalentNote, railName: name };
 }
