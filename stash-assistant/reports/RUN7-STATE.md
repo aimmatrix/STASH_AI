@@ -11,7 +11,7 @@ typecheck exit 0; vitest exit 0, 86 files, 4,654 passed, 1 skipped; e2e exit 0 (
 test/sqliteStore.spec.ts "three processes opening at once" fails under full-suite load now and then (seen at 9.1 before any store change, and at 9.2 rework); passes alone every time. Not a regression; re-run alone.
 
 ## Parallel requests used
-0 of 150.
+60 of 150 (10.5 live check, 12 Nov, Parallel-only: no model key).
 
 ## Tasks
 | Task | State | Commit | Tests passed (full) | Rounds | Next |
@@ -25,5 +25,9 @@ test/sqliteStore.spec.ts "three processes opening at once" fails under full-suit
 | 10.2 repeat shop + basket question | PASS | d1e7b3d1, rework 1b870973 + 9a64bc59 | 5,638 | 1 | |
 | 10.1 Atlas search in chat | PASS | 85604dcd, rework 6cc268b1, follow-up 6369256e | 5,642 | 1 | |
 | 10.3 receipts | PASS | f0e3f447, rework 449f6794 | 5,766 | 1 | |
-| 11.3 split request page | rework in review | e997e9fd, rework b85c6d1b | 5,771 | 1 | re-review |
-| 10.4 basket pricing | building | | | | |
+| 11.3 split request page | PASS | e997e9fd, rework b85c6d1b | 5,771 | 1 | |
+| 10.4 basket pricing | PASS | a58c7022 | 5,793 | 0 | |
+| 10.5 live check | done (Parallel-only) | reports/PHASE-10.md | | | |
+| Phase 10 report | done | reports/PHASE-10.md | | | |
+| 12.1 category plan engine | rework (accuracy bar) | 9a8cfffb | 5,833 | 1 | review |
+| 11.1 split chat flow | building | | | | |
