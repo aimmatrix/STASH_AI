@@ -4,6 +4,8 @@
 import type { Pence } from '../types';
 import { formatDayMonth } from '../clock';
 import { formatExact } from '../money';
+import { maskAccountLike } from '../engine/categoryLibrary';
+import { moneyTokens } from '../search/offers';
 import { FIND_LIMIT, bold, checkMessage, money } from './format';
 
 /** The offer at the end of a "can I afford it" answer that fits (asked once per item, through the ledger). */
@@ -71,13 +73,42 @@ export interface FindOptionView {
 const MAX_TITLE = 60;
 const MAX_SHOP = 30;
 
-/** A title or shop name from a page, made safe to show: no line breaks, no '?', no markdown, kept short. */
+/** A title or shop name from a page, tidied: no line breaks, no '?', no markdown, kept short. (shownName adds the money rules.) */
 export function tidyName(s: string, max: number): string {
   const one = String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[?*#|_`<>]/g, '').replace(/\s+/g, ' ').trim();
   if (one.length <= max) return one;
   const cut = one.slice(0, max);
   const space = cut.lastIndexOf(' ');
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, '')}…`;
+}
+
+/** An amount written with a currency sign or code ("£39.99", "GBP 20", "$15"), or with a money word after it ("20 pounds", "99p"). */
+const AMOUNT = String.raw`(?:(?:[£$€₦]|\b(?:gbp|usd|eur|ngn)\b)\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?[km]\b)?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:pounds?|quid|pence|gbp|usd|eur|ngn|naira|dollars?|euros?)\b|\b\d{1,2}p\b)`;
+/** Price words: "was £39.99", "only 9.99", "save £5", "RRP 20". */
+const PRICE_WORD = String.raw`(?:was|now|only|just|save|from|rrp|reduced\s+to|down\s+to)`;
+const AMOUNT_RE = new RegExp(String.raw`(?:\b${PRICE_WORD}\s*|\b(?:for|at)\s+)?${AMOUNT}`, 'gi');
+const WORD_NUMBER_RE = new RegExp(String.raw`\b${PRICE_WORD}\s+\d[\d,]*(?:\.\d{1,2})?\b`, 'gi');
+
+/**
+ * A page title or shop name as it may be shown beside a checked price (rule A), or null when it cannot be. The model wrote it, so
+ * every money amount in it is taken out ("Quest Kettle, was £39.99, only £9.99 today" -> "Quest Kettle, today"), and so are phone
+ * numbers, emails and account-like numbers (maskAccountLike). FAIL-SAFE: if anything that still looks like a price is left (a sign
+ * beside a figure, a money token, a bare "9.99"), the option is left out, never shown with an amount nothing checked.
+ */
+export function shownName(s: string, max: number): string | null {
+  const stripped = maskAccountLike(String(s ?? ''))
+    .replace(/\[(?:number|phone|email)\]/g, ' ')
+    .replace(AMOUNT_RE, ' ')
+    .replace(WORD_NUMBER_RE, ' ')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+([,;:.!])/g, '$1')
+    .replace(/([,;:])(?:\s*[,;:.])+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,;:.\-–—/]+|[\s,;:\-–—/]+$/g, '');
+  const name = tidyName(stripped, max);
+  if (!name) return null;
+  if (/[£$€₦]\s?\d|\d\s?[£$€₦]/.test(name) || moneyTokens(name, 'GBP').length > 0 || /(?<![\d.])\d+\.\d{2}(?![\d.])(?!\s?(?:l|litres?|liters?|ml|kg|g|cm|mm|m|in|inch(?:es)?|ghz|mhz|mah|kw|w|v|oz|lbs?)\b)/i.test(name)) return null;
+  return name;
 }
 
 /** Query words that only track the click: dropped from a shown link. Any other query word keeps the link out (see showableLink). */
@@ -101,8 +132,8 @@ export function showableLink(raw: string): string | null {
 /** 'Quest Kettle: £14.99 at Kettle Shop, plus delivery (seen 12 Nov) https://…'. Null when the link cannot be shown. */
 export function optionLine(o: FindOptionView): string | null {
   const link = showableLink(o.url);
-  const title = tidyName(o.title, MAX_TITLE);
-  const shop = tidyName(o.shop, MAX_SHOP);
+  const title = shownName(o.title, MAX_TITLE);
+  const shop = shownName(o.shop, MAX_SHOP);
   if (!link || !title || !shop) return null;
   const delivery = o.delivery === 'free' ? ', free delivery' : o.delivery === 'extra' ? ', plus delivery' : ', delivery not shown';
   return `${title}: ${formatExact(o.price)} at ${shop}${delivery} (seen ${formatDayMonth(o.seen)}) ${link}`;
@@ -115,11 +146,11 @@ export function findLeaves(i: { left: Pence; single: boolean }): string {
 
 /**
  * The second reply: up to 3 options, one per line, then the engine's leave line when every shown option has a confirmed total and the
- * cheapest fits what is left this week (`remainingWeek`, the engine's figure). Kept inside FIND_LIMIT by dropping options from the
+ * cheapest fits what is left this week (`remainingWeek`, the engine's figure read when the reply is sent; null = no leave line). Kept inside FIND_LIMIT by dropping options from the
  * end; an option line that would break a copy rule on its own (a banned word or a broken value in a page title) is left out, never
  * rewritten. Null when no option can be shown (the caller then sends findNothing).
  */
-export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence }): string | null {
+export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence | null }): string | null {
   const lines: { o: FindOptionView; line: string }[] = [];
   for (const o of i.options) {
     const line = optionLine(o);
@@ -131,7 +162,8 @@ export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence 
     const shown = lines.slice(0, n);
     const totals = shown.map((x) => x.o.total);
     const cheapest = totals.every((t): t is Pence => t !== null) ? Math.min(...totals) : null;
-    const left = cheapest !== null && i.remainingWeek > 0 && i.remainingWeek - cheapest >= 0 ? i.remainingWeek - cheapest : null;
+    const week = i.remainingWeek;
+    const left = cheapest !== null && week !== null && week > 0 && week - cheapest >= 0 ? week - cheapest : null;
     const head = n === 1 ? 'Here is one I found:' : `Here are ${n} I found:`;
     const text = [head, ...shown.map((x) => x.line), ...(left !== null ? [findLeaves({ left, single: n === 1 })] : [])].join('\n');
     if (text.length <= FIND_LIMIT) return text;

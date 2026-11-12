@@ -29,6 +29,7 @@ import { globalLeft, personLeft, searchKey, searchPaused } from '../search/quota
 import { findOptions, type FindResult } from '../search/service';
 import * as copy from '../copy/find';
 import { LIMITS } from '../copy/format';
+import { refresh } from './context';
 import { activeKnowledge, recordAsk, shouldAsk } from './knowledge';
 import { detectTopic, findPhrase, isAdviceRequest } from './rules';
 
@@ -231,7 +232,6 @@ export async function findsSettled(): Promise<void> {
 async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCtx, env: Env): Promise<void> {
   const { deps, userId } = ctx;
   const today = ctx.snap.today;
-  const remainingWeek = ctx.snap.day.remainingWeek;
   const g = gate(state, deps, today, env, { country: request.country, currency: request.currency });
   if (g === 'off') return ctx.say('reply', copy.findOff());
   if (g === 'market') return ctx.say('reply', copy.findOnlyUk());
@@ -249,6 +249,14 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     // or paused while it ran: nothing more is sent (FAIL-SAFE: no late reply when unsure it is still wanted).
     const fresh = deps.store.get(userId);
     if (!fresh || fresh !== state || fresh.profile.stopped || fresh.profile.paused) return;
+    // The week as it is NOW, not at the start of the turn: the person may have logged a spend, or a bank payment may have landed,
+    // while the search ran. Read from the re-read state when the reply is composed; if it cannot be read, no leave line at all.
+    let remainingWeek: Pence | null;
+    try {
+      remainingWeek = refresh(fresh, deps.clock.now()).day.remainingWeek;
+    } catch {
+      remainingWeek = null;
+    }
     await deps.send(userId, 'reply', resultText(result, request, remainingWeek));
   })().catch(() => { deps.log?.('find: the second reply could not be sent'); });
   inFlight.add(job);
@@ -256,7 +264,7 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
 }
 
 /** The second reply for a search's result. Pure. */
-export function resultText(result: FindResult | null, request: ShoppingRequestV1, remainingWeek: Pence): string {
+export function resultText(result: FindResult | null, request: ShoppingRequestV1, remainingWeek: Pence | null): string {
   if (!result || result.status === 'error') return copy.findFailed();
   if (result.status === 'rate_limited') return copy.findQuotaUsed();
   if (result.status === 'disabled') return copy.findOff();

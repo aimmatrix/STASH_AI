@@ -12,7 +12,7 @@ import { refresh } from '../src/brain/context';
 import { setContact } from '../src/brain/knowledge';
 import { createClock, formatDayMonth } from '../src/clock';
 import * as afford from '../src/copy/afford';
-import { FIND_OFFER_LINE, findOff, findQuotaUsed, findResult, lookingNow, showableLink, findBlocked } from '../src/copy/find';
+import { FIND_OFFER_LINE, findOff, findQuotaUsed, findResult, lookingNow, showableLink, findBlocked, shownName } from '../src/copy/find';
 import { FIND_LIMIT, checkMessage, money } from '../src/copy/format';
 import { cantAdvise } from '../src/copy/replies';
 import { moneyTokens } from '../src/search/offers';
@@ -44,6 +44,8 @@ interface Parallel {
   bodies: string[];
   /** Runs before every Parallel request (to stop or pause the person mid-search). */
   onCall?: () => void;
+  /** While set, every Parallel request waits for it (a search held open). */
+  hold?: Promise<void>;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -55,6 +57,7 @@ function fakeParallel(o: { status?: number } = {}): Parallel {
   const p: Parallel = { impl: undefined as unknown as typeof fetch, calls: [], bodies: [] };
   p.impl = (async (input: string, init: RequestInit) => {
     p.onCall?.();
+    if (p.hold) await p.hold;
     const url = String(input);
     p.calls.push(url);
     p.bodies.push(String(init?.body ?? ''));
@@ -306,6 +309,72 @@ describe('a find, end to end (SEARCH_ENABLED=1)', () => {
     expect(sent).toHaveLength(2);
     expect(sent[1].text).not.toMatch(/£\d/);
     expect(w.state().searchUse?.finds ?? 0).toBe(0);
+  });
+});
+
+describe('rework round 1: the figure and the words in the second reply', () => {
+  it('the leave line uses the week as it is when the reply is sent (a spend logged while the search ran counts)', async () => {
+    useEnv(SEARCH_ENV);
+    const w = await world();
+    let release!: () => void;
+    w.parallel.hold = new Promise<void>((r) => { release = r; });
+    const atStart = withCurrency('GBP', () => refresh(w.state(), w.deps.clock.now()).day.remainingWeek);
+    const before = w.outbox().length;
+    await handleInbound(w.deps, { userId: w.userId, text: 'find me an electric kettle under £25', channel: 'simulator' });
+    await handleInbound(w.deps, { userId: w.userId, text: 'spent £40 on dinner', channel: 'simulator' });
+    const fresh = withCurrency('GBP', () => refresh(w.state(), w.deps.clock.now()).day.remainingWeek);
+    expect(fresh).toBe(atStart - 4000);
+    release();
+    await findsSettled();
+    const sent = w.outbox().slice(before).map((m) => m.text);
+    expect(sent[0]).toBe(lookingNow());
+    const result = sent.at(-1)!;
+    expect(result).toContain('https://');
+    const line = result.split('\n').at(-1)!;
+    expect(line).toBe(`The cheapest, with delivery, would leave you *${withCurrency('GBP', () => money(fresh - 1898))}* for the rest of the week.`);
+    expect(line).not.toContain(withCurrency('GBP', () => money(atStart - 1898)));
+  });
+
+  it('money in a model-written title never shows: amounts are taken out, and every price left is in the page text', async () => {
+    useEnv(SEARCH_ENV);
+    const w = await world({ llm: fakeModel({ pass2: (i, base) => (i === 0 ? { ...base, title: 'Quest Kettle, was £39.99, only £9.99 today' } : base) }) });
+    const sent = await w.text('find me an electric kettle under £25');
+    const result = sent[1].text;
+    expect(result).toContain('Quest Kettle, today: £14.99 at Kettle Shop');
+    expect(result).not.toContain('£9.99');
+    expect(result).not.toContain('£39.99');
+    expect(result).not.toContain('39.99');
+    optionPricesInPages(result);
+  });
+
+  it('shownName: amounts in any currency or money word, price words with bare figures, phones; a price-like figure left drops it', () => {
+    expect(shownName('Quest Kettle, was £39.99, only £9.99 today', 60)).toBe('Quest Kettle, today');
+    expect(shownName('Kettle (£24.99)', 60)).toBe('Kettle');
+    expect(shownName('Kettle €15', 60)).toBe('Kettle');
+    expect(shownName('Kettle ₦5,000', 60)).toBe('Kettle');
+    expect(shownName('Kettle GBP 12', 60)).toBe('Kettle');
+    expect(shownName('Kettle 20 pounds off', 60)).toBe('Kettle off');
+    expect(shownName('Kettle only 9.99', 60)).toBe('Kettle');
+    expect(shownName('Kettle RRP 30', 60)).toBe('Kettle');
+    expect(shownName('4 pack batteries 99p', 60)).toBe('4 pack batteries');
+    expect(shownName('Kettle call 07700 900123', 60)).toBe('Kettle call');
+    expect(shownName('Kettle 9.99', 60)).toBeNull();
+    // Sizes and model numbers stay.
+    expect(shownName('Swan 1.7L Kettle', 60)).toBe('Swan 1.7L Kettle');
+    expect(shownName('Kettle 1.75 litre', 60)).toBe('Kettle 1.75 litre');
+    expect(shownName('Tent for 4 people', 60)).toBe('Tent for 4 people');
+    expect(shownName('iPhone 15 case', 60)).toBe('iPhone 15 case');
+    expect(shownName('Full HD 1080p TV', 60)).toBe('Full HD 1080p TV');
+  });
+
+  it('an option whose title cannot be made safe is left out, never shown with an unchecked amount', () => {
+    withCurrency('GBP', () => {
+      const v = { price: 1499, shop: 'Kettle Shop', url: KETTLE_URL, seen: TODAY_REAL, delivery: 'extra' as const, total: 1898 };
+      expect(findResult({ options: [{ ...v, title: 'Kettle 9.99' }], remainingWeek: 10_000 })).toBeNull();
+      const one = findResult({ options: [{ ...v, title: 'Kettle 9.99' }, { ...v, title: 'Quest Kettle', url: SWAN_URL }], remainingWeek: 10_000 })!;
+      expect(one).not.toContain('9.99');
+      expect(findResult({ options: [{ ...v, title: 'Quest Kettle' }], remainingWeek: null })).not.toContain('would leave you');
+    });
   });
 });
 
