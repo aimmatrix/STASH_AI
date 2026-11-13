@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Category, Intent } from '../types';
 import { money } from '../copy/format';
 import { currentCurrency, formatExact, threshold } from '../money';
+import { featureOn } from '../features';
 
 const CATEGORIES = [
   'Food', 'Transport', 'Housing', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Other',
@@ -71,12 +72,25 @@ const CATEGORY_WORDS: [Category, RegExp][] = [
   ['Bills', /\b(bill|electric|electricity|gas|water|broadband|internet|insurance)\b/],
 ];
 
-/** Best guess at a spending category from a short label. Never confident, so only used to file cash. */
-export function guessCategory(label: string | undefined): Category {
+/** Run 8, question 170: drinks out. With CATEGORY_PLAN_ENABLED=1, "how's drinks" is Entertainment, so cash drinks are filed there too. */
+const DRINKS_OUT = /\b(pub|drink|drinks)\b/;
+/** The Food words other than the drinks-out ones (and beer and wine, which go with them): "lunch and drinks" is still Food. */
+const FOOD_NOT_DRINKS = new RegExp(CATEGORY_WORDS.find(([c]) => c === 'Food')![1].source.replace('pub|drink|drinks|beer|wine|', ''));
+
+/**
+ * Best guess at a spending category from a short label. Never confident, so only used to file cash.
+ * Run 8, question 170: with CATEGORY_PLAN_ENABLED=1 only, a label read as Food only because of "pub", "drink" or "drinks" is filed as
+ * Entertainment (where "how's drinks" looks). Unset, every label is filed exactly as before.
+ */
+export function guessCategory(label: string | undefined, env: Record<string, string | undefined> = process.env): Category {
   if (!label) return 'Other';
   const text = label.toLowerCase();
   // 'ticket' is in two lists; transport words win only when travel-ish context exists.
-  for (const [category, re] of CATEGORY_WORDS) if (re.test(text)) return category;
+  for (const [category, re] of CATEGORY_WORDS) {
+    if (!re.test(text)) continue;
+    if (category === 'Food' && featureOn(env, 'CATEGORY_PLAN_ENABLED') && DRINKS_OUT.test(text) && !FOOD_NOT_DRINKS.test(text)) return 'Entertainment';
+    return category;
+  }
   return 'Other';
 }
 

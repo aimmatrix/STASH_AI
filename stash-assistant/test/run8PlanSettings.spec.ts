@@ -15,16 +15,20 @@ import {
   CATEGORY_WORDS, PLAN_OFFER_KEY, categoryOverTargetFor, planOfferDue, readPlanSentence, withIncomeAndBills,
 } from '../src/brain/planTurn';
 import {
-  AVERAGE_WEEKS, REBUILD_CHANGE_SHARE, SUGGEST_SNOOZE_IGNORED_AGAIN_DAYS, SUGGEST_SNOOZE_IGNORED_DAYS, VARIABLE_LOOK_WEEKS,
+  AVERAGE_WEEKS, REBUILD_CHANGE_SHARE, actualIncomeLessBills, lastFullWeek, SUGGEST_SNOOZE_IGNORED_AGAIN_DAYS, SUGGEST_SNOOZE_IGNORED_DAYS, VARIABLE_LOOK_WEEKS,
   VARIABLE_SWING_WEEKS, averageIncomeLessBills, settleIgnoredSuggestion, suggestPlanChange, variableIncome, type PlanSuggestInput,
 } from '../src/engine/planSuggest';
 import {
   BACKTEST_MID_WEEKS, EVERYTHING_ELSE, PLAN_MIN_WEEKS, buildCategoryPlan, categoryPlanFromAnalysis,
 } from '../src/engine/categoryPlan';
 import { habitMatters, type Habit } from '../src/engine/habits';
+import { guessCategory } from '../src/brain/intents';
 import { categoriseAll } from '../src/engine/categorise';
 import { matchRefunds } from '../src/engine/refunds';
 import { evalPlan, formatEvalPlan } from '../scripts/eval-plan';
+import { analyse } from '../src/engine/analyse';
+import { GIG_SEED, gigWorkerWith } from '../src/fixtures/planHistories';
+import { PERSONA_LIST } from '../src/fixtures/personas';
 import { withCurrency } from '../src/money';
 import * as planCopy from '../src/copy/plan';
 import { signUp } from './support/signUp';
@@ -118,6 +122,35 @@ describe('170: "drinks" is Entertainment, "gym" is Health', () => {
 
   it.each(['drinks £20', 'drinks tonight', 'gym', 'spent 30 on drinks', "how's the gym going tonight with Jay", 'gym membership £40'])('not a status sentence: %s', (t) => {
     expect(readPlanSentence(t)).toBeNull();
+  });
+
+  it('review round 1: with the flag on, cash "drinks", "drink" or "pub" is filed as Entertainment (where "how\'s drinks" looks); off, as before', () => {
+    const on = { CATEGORY_PLAN_ENABLED: '1' };
+    for (const l of ['drinks', 'drink', 'pub', 'drinks at the pub', 'beer at the pub', 'Drinks with Jay']) {
+      expect(guessCategory(l, on), l).toBe('Entertainment');
+      expect(guessCategory(l, {}), l).toBe('Food');
+    }
+    // Another Food word keeps it Food; another category's word still wins first; nothing else moves.
+    for (const [l, c] of [['lunch and drinks', 'Food'], ['beer', 'Food'], ['taxi to the pub', 'Transport'], ['coffee', 'Food'], ['cinema', 'Entertainment']] as const) {
+      expect(guessCategory(l, on), l).toBe(c);
+      expect(guessCategory(l, {}), l).toBe(c);
+    }
+  });
+
+  it('review round 1: through the chat, "spent £12 on drinks" then "how\'s drinks" shows the £12 (flag on); flag off it is Food as before', async () => {
+    const w = await world();
+    await w.say('build my budget from my spending');
+    await w.say('yes');
+    const before = (await w.say("how's drinks"))[0].text;
+    await w.say('spent £12 on drinks');
+    const logged = w.s().txns.at(-1)!;
+    expect(logged).toMatchObject({ amount: -1200, category: 'Entertainment' });
+    const after = (await w.say("how's drinks"))[0].text;
+    const spentIn = (t: string) => Number(/£(\d+(?:\.\d\d)?)/.exec(t.replace(/^[^:]*: /, ''))![1]);
+    expect(spentIn(after) - spentIn(before)).toBeCloseTo(12);
+    const off = await world({ plan: false });
+    await off.say('spent £12 on drinks');
+    expect(off.s().txns.at(-1)).toMatchObject({ amount: -1200, category: 'Food' });
   });
 
   it('both words are in the list once', () => {
@@ -381,17 +414,35 @@ describe('166: money question, then suggestion, then leftover offer, also when n
     expect(w.s().flow?.type).not.toBe('leftover');
   });
 
-  it('no plan saved (flag on): the review is exactly as before (the leftover offer goes, the queued question waits)', async () => {
-    const run = async (flag: boolean) => {
+  it('no plan saved, flag on (review round 1): the order still holds; flag off: exactly as before', async () => {
+    const run = async (flag: boolean, status: 'asked' | 'queued') => {
       const w = await sundays({ save: false });
       if (!flag) vi.stubEnv('CATEGORY_PLAN_ENABLED', '');
       w.addGoal();
-      return w.week(0, SAM_STEADY, () => w.edit((st) => { st.questions[0].status = 'queued'; }));
+      const r = await w.week(0, SAM_STEADY, () => w.edit((st) => {
+        st.questions[0].status = status;
+        if (status === 'asked') st.questions[0].askedAt = londonAt(SUNDAYS[0], '12:00').toISOString();
+      }));
+      return { r, flow: w.s().flow?.type, q: w.s().questions[0].status };
     };
-    const on = await run(true);
-    const off = await run(false);
-    expect(on).toBe(off);
-    expect(on).toContain('Move the');
+    // A money question asked and still open: no leftover offer beside it (never two numbered questions open at once).
+    const asked = await run(true, 'asked');
+    cleanReview(asked.r);
+    expect(asked.r).not.toContain('Move the');
+    expect(asked.r).not.toContain('?');
+    expect(asked.flow).not.toBe('leftover');
+    // A queued one is the review's one prompt.
+    const queued = await run(true, 'queued');
+    cleanReview(queued.r);
+    expect(queued.r).not.toContain('Move the');
+    expect(queued.q).toBe('asked');
+    expect(queued.flow).not.toBe('leftover');
+    // Flag off: the leftover offer goes and its flow opens, as before.
+    for (const status of ['asked', 'queued'] as const) {
+      const off = await run(false, status);
+      expect(off.r).toContain('Move the');
+      expect(off.flow).toBe('leftover');
+    }
   });
 });
 
@@ -434,6 +485,23 @@ describe('179: an ignored suggestion is snoozed 14 days; ignored twice, 28', () 
     expect(w.s().categoryPlan!.suggestIgnores).toBeUndefined();
     expect(w.s().categoryPlan!.suggestOfferedDay).toBeUndefined();
     expect(w.s().categoryPlan!.suggestSnoozedUntil).toBe(addDays('2027-01-04', 14)); // a no rests 14 days from its own day
+  });
+});
+
+describe('179, review round 1: a yes that finds the plan changed since still answers the offer', () => {
+  it('the targets are left as they are, and the next Sunday does not count it as ignored', async () => {
+    const w = await sundays();
+    for (let k = 0; k < 4; k++) await w.week(k, OVER);
+    expect(w.offeredOn(3)?.reason).toBe('over_target');
+    w.edit((st) => { st.categoryPlan!.targets[0].weeklyMinor += 100; st.categoryPlan!.targets[3].weeklyMinor -= 100; });
+    const targets = structuredClone(w.s().categoryPlan!.targets);
+    w.clock.set(londonAt('2026-12-06', '18:10').toISOString());
+    expect((await w.say('yes'))[0].text).toBe(planCopy.planChangedSince());
+    expect(w.s().categoryPlan!.targets).toEqual(targets);
+    expect(w.s().categoryPlan!.suggestOfferedDay).toBeUndefined();
+    await w.week(4, OVER);
+    expect(w.s().categoryPlan!.suggestIgnores).toBeUndefined();
+    expect(w.offeredOn(4)).toBeDefined(); // not rested as an ignore: the next Sunday may offer again
   });
 });
 
@@ -483,48 +551,86 @@ describe('177 / 180: the rebuild reason compares income less bills, like with li
     expect(suggestPlanChange(input({ plan: legacy, weeklyFigure: 19_000 }))).toBeNull();
   });
 
-  // Question 180: income less bills read on past days. Alternating £30 either side of a level (a gig worker), the level being £300 up to
-  // the plan's day and `after` from then on.
-  const EPOCH: IsoDay = '2026-01-04';
-  const swinging = (after: number, swing = 3000) => (day: IsoDay): number => {
-    const level = day <= '2026-11-09' ? 30_000 : after;
-    const odd = Math.round((Date.parse(day) - Date.parse(EPOCH)) / (7 * 86_400_000)) % 2 === 1;
+  // Question 180: the actual income less bills per calendar week (keyed by its Monday). Alternating £30 either side of a level (a gig
+  // worker), the level £300 in the weeks before the plan's week and `after` from then on.
+  const EPOCH: IsoDay = '2026-01-05'; // a Monday
+  const swinging = (after: number, swing = 3000) => (monday: IsoDay): number => {
+    const level = monday < '2026-11-09' ? 30_000 : after;
+    const odd = Math.round((Date.parse(monday) - Date.parse(EPOCH)) / (7 * 86_400_000)) % 2 === 1;
     return level + (odd ? swing : -swing);
   };
 
-  it('variableIncome: a 10% swing in at least 3 of the last 6 weeks', () => {
+  it('variableIncome: a 10% swing between calendar weeks in at least 3 of the last 6 full weeks', () => {
     expect(VARIABLE_LOOK_WEEKS).toBe(6);
     expect(VARIABLE_SWING_WEEKS).toBe(3);
     expect(AVERAGE_WEEKS).toBe(4);
+    expect(lastFullWeek('2026-12-06')).toBe('2026-11-30'); // a Sunday: its own week
+    expect(lastFullWeek('2026-12-09')).toBe('2026-11-30'); // a Wednesday: the week before
     expect(variableIncome(swinging(30_000), '2026-12-06')).toBe(true);
     expect(variableIncome(() => 30_000, '2026-12-06')).toBe(false);
     expect(variableIncome(swinging(30_000, 1000), '2026-12-06')).toBe(false); // swings of about 7%: steady
-    // Exactly two swings in six weeks: steady.
-    const two = (day: IsoDay) => (day === '2026-11-22' ? 36_000 : 30_000);
+    // The full weeks read on Sun 6 Dec: 19 Oct to 30 Nov. One odd week is two swings: steady.
+    const two = (monday: IsoDay) => (monday === '2026-11-23' ? 36_000 : 30_000);
     expect(variableIncome(two, '2026-12-06')).toBe(false);
     // Three: variable.
-    const three = (day: IsoDay) => (day === '2026-11-22' || day === '2026-11-01' ? 36_000 : 30_000);
+    const three = (monday: IsoDay) => (monday === '2026-11-23' || monday === '2026-10-19' ? 36_000 : 30_000);
     expect(variableIncome(three, '2026-12-06')).toBe(true);
     // Weeks that cannot be read are not swings.
     expect(variableIncome(() => null, '2026-12-06')).toBe(false);
   });
 
-  it('a variable person whose 4-week average has not moved gets no rebuild, even with this week 20% down', () => {
+  it('actualIncomeLessBills reads the payments: a weekly payout whole in its week, a monthly salary and rent spread over their month', () => {
+    const pay = (id: string, date: IsoDay, amount: number): Txn => ({ id, date, amount, description: id, type: 'bacs' });
+    const gig = ['2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24'].map((d, k) => pay(`g${k}`, d, [40_000, 20_000, 45_000, 25_000][k]));
+    const sal = ['2026-09-25', '2026-10-25', '2026-11-25'].map((d, k) => pay(`s${k}`, d, 200_000));
+    const rent = ['2026-10-01', '2026-11-01'].map((d, k) => pay(`r${k}`, d, -73_000));
+    const txns = [...gig, ...sal, ...rent];
+    const stream = (id: string, cadence: 'weekly' | 'monthly', ids: string[]) => ({ id, key: id, label: id, kind: 'gig', cadence, pattern: 'variable', typicalAmount: 0, weeklyEstimate: 0, txnIds: ids, confidence: 1, status: 'confirmed', counted: true, reasons: [] });
+    const gigOnly = actualIncomeLessBills({ txns, incomes: [stream('gig', 'weekly', gig.map((t) => t.id))] as never, obligations: [] });
+    expect(['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map(gigOnly)).toEqual([40_000, 20_000, 45_000, 25_000]);
+    expect(gigOnly('2026-10-26')).toBeNull(); // before its first payment
+    const salaryAndRent = actualIncomeLessBills({
+      txns, incomes: [stream('sal', 'monthly', sal.map((t) => t.id))] as never,
+      obligations: [{ ...stream('rent', 'monthly', rent.map((t) => t.id)), kind: 'housing', category: 'Housing', amount: 73_000, weeklyEquivalent: 0 }] as never,
+    });
+    const weeks = ['2026-11-02', '2026-11-09', '2026-11-16'].map(salaryAndRent) as number[];
+    for (const v of weeks) expect(Math.abs(v - (200_000 - 73_000) * 7 / 30)).toBeLessThanOrEqual(100); // the same every week
+    expect(variableIncome(salaryAndRent, '2026-12-06')).toBe(false);
+    // A month's pay not yet in (or a few days late) carries the last one forward: never a swing; a pay rise shows from its day.
+    expect(salaryAndRent('2026-12-28')).toBe(salaryAndRent('2026-11-30'));
+    const rise = actualIncomeLessBills({ txns: [...sal, pay('s9', '2026-12-25', 260_000)], incomes: [stream('sal', 'monthly', [...sal.map((t) => t.id), 's9'])] as never, obligations: [] });
+    expect(rise('2027-01-04')).toBeGreaterThan(rise('2026-12-14') as number);
+  });
+
+  it('the gig-worker fixture (seeds 7202 and 1 to 5) is classed variable on its actual weeks; the steady demo people are not', () => {
+    for (const seed of [GIG_SEED, 1, 2, 3, 4, 5]) {
+      const f = gigWorkerWith(seed);
+      const a = analyse({ txns: f.history(), asOf: f.asOf });
+      expect(variableIncome(actualIncomeLessBills(a), f.asOf), `seed ${seed}`).toBe(true);
+    }
+    for (const id of ['sam', 'alex']) {
+      const p = PERSONA_LIST.find((x) => x.id === id)!;
+      const a = analyse({ txns: p.history('2026-11-09'), asOf: '2026-11-09' });
+      expect(variableIncome(actualIncomeLessBills(a), '2026-11-09'), id).toBe(false);
+    }
+  });
+
+  it('a variable person whose 4-week average has not moved gets no rebuild, even with this week 10% down', () => {
     const at = swinging(30_000);
     expect(averageIncomeLessBills(at, '2026-11-09')).toBe(30_000);
     expect(averageIncomeLessBills(at, '2026-12-06')).toBe(30_000);
     // This week reads £270 against £300 kept: a steady person would be offered a rebuild.
     const thisWeek = input({ weeklyFigure: 17_000, incomeWeeklyMinor: 47_000, billsWeeklyMinor: 20_000 });
-    expect(suggestPlanChange({ ...thisWeek, incomeLessBillsOn: () => 27_000 })?.reason).toBe('income_or_bills_changed');
-    expect(suggestPlanChange({ ...thisWeek, incomeLessBillsOn: at })).toBeNull();
+    expect(suggestPlanChange({ ...thisWeek, incomeLessBillsWeek: () => 27_000 })?.reason).toBe('income_or_bills_changed');
+    expect(suggestPlanChange({ ...thisWeek, incomeLessBillsWeek: at })).toBeNull();
   });
 
   it('a variable person whose 4-week average moved 10% or more is offered the rebuild', () => {
     const at = swinging(26_000); // the average after the plan is £260, down 13%
-    const s = suggestPlanChange(input({ weeklyFigure: 17_000, incomeWeeklyMinor: 50_000, billsWeeklyMinor: 20_000, incomeLessBillsOn: at }));
+    const s = suggestPlanChange(input({ weeklyFigure: 17_000, incomeWeeklyMinor: 50_000, billsWeeklyMinor: 20_000, incomeLessBillsWeek: at }));
     expect(s?.reason).toBe('income_or_bills_changed');
     const small = swinging(28_000); // down under 7%
-    expect(suggestPlanChange(input({ weeklyFigure: 17_000, incomeWeeklyMinor: 45_000, incomeLessBillsOn: small }))).toBeNull();
+    expect(suggestPlanChange(input({ weeklyFigure: 17_000, incomeWeeklyMinor: 45_000, incomeLessBillsWeek: small }))).toBeNull();
   });
 
   it('through the chat: a plan saved by a yes keeps this week\'s income and bills; a rebuild keeps the new ones', async () => {

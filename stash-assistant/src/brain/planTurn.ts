@@ -31,19 +31,17 @@ import type {
 } from '../types';
 import { featureOn } from '../features';
 import { categoryPlanFromAnalysis, EVERYTHING_ELSE, planCategoryOf, spentByPlanCategory } from '../engine/categoryPlan';
-import { analyse, obligationTxnIds } from '../engine/analyse';
-import { weeklyBudgetFigures } from '../engine/budget';
+import { obligationTxnIds } from '../engine/analyse';
 import { spendEffect } from '../engine/filters';
 import type { Habit } from '../engine/habits';
 import { planForWeek } from '../engine/week';
 import {
-  applyPlanSuggestion, habitCategory, planLimit, settleIgnoredSuggestion, snoozeUntil, suggestionAllowed, suggestPlanChange,
+  actualIncomeLessBills, applyPlanSuggestion, habitCategory, planLimit, settleIgnoredSuggestion, snoozeUntil, suggestionAllowed, suggestPlanChange,
   SUGGEST_LOOK_WEEKS, SUGGEST_SNOOZE_NO_DAYS, SUGGEST_SNOOZE_YES_DAYS,
 } from '../engine/planSuggest';
 import { toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordAsk, settleAsk, shouldAsk } from './knowledge';
-import { splitAnalysisTxns } from './splitPaid';
 import { checkMessage } from '../copy/format';
 import * as planCopy from '../copy/plan';
 import type { OverAlertCategory } from '../copy/plan';
@@ -348,34 +346,14 @@ export function undoCategoryPlan(state: UserState, ch: Extract<UndoChange, { kin
 
 // ---- suggestions (task 12.3) ------------------------------------------------------------------------------------------------------
 
-/**
- * Run 8, question 180: the weekly income less bills as the engine reads it on a past day (an analysis of the payments up to that day,
- * the same payments the snapshot reads), or null before the first payment. Remembered per day for one call (a Sunday reads at most
- * eleven days). Goals are left out: a new goal is not a change of income or bills (question 177).
- */
-function incomeLessBillsReader(state: UserState): (day: IsoDay) => Pence | null {
-  const txns = splitAnalysisTxns(state);
-  const seen = new Map<IsoDay, Pence | null>();
-  return (day) => {
-    if (seen.has(day)) return seen.get(day) as Pence | null;
-    let v: Pence | null = null;
-    if (txns.some((t) => t.date <= day)) {
-      const a = analyse({ txns, asOf: day, rules: state.rules });
-      const f = weeklyBudgetFigures({ incomes: a.incomes, obligations: a.obligations, goalsWeekly: 0 });
-      v = f.incomeWeekly - f.obligationsWeekly;
-    }
-    seen.set(day, v);
-    return v;
-  };
-}
-
 /** The engine's suggestion for the plan in use now (no snooze or weekly check here), or undefined. */
 function findSuggestion(state: UserState, plan: CategoryPlan, snap: Snapshot, now: Date): PlanSuggestion | undefined {
   return suggestPlanChange({
     plan, txns: snap.analysis.txns, obligationTxnIds: obligationTxnIds(snap.analysis), rules: snap.analysis.rules,
     today: snap.today, weeklyFigure: snap.plan.budget, goals: state.goals, at: now.toISOString(),
-    // Run 8, questions 177 and 180: income and bills now, and as they were on past days (read only when the rebuild reason needs them).
-    incomeWeeklyMinor: snap.plan.incomeWeekly, billsWeeklyMinor: snap.plan.obligationsWeekly, incomeLessBillsOn: incomeLessBillsReader(state),
+    // Run 8, questions 177 and 180: income and bills now, and the actual income less bills of each past calendar week (from the payments).
+    incomeWeeklyMinor: snap.plan.incomeWeekly, billsWeeklyMinor: snap.plan.obligationsWeekly,
+    incomeLessBillsWeek: actualIncomeLessBills(snap.analysis),
   }) ?? undefined;
 }
 
@@ -532,10 +510,10 @@ export async function planSuggestFlowTurn(
   const current = reviewPlanOf(state);
   if (!current) { await ctx.say('reply', planCopy.planChangedSince()); return true; }
   const s = flow.suggestion;
-  // Run 8, question 179: a no, or a yes that is applied, answers the offer (closed, the ignored count back to 0). A yes that finds the plan
-  // changed since leaves the plan exactly as it is (the offer then closes on its own on the next Sunday).
+  // Run 8, question 179 (review round 1): a yes or a no answers the offer (closed, the ignored count back to 0), also a yes that finds
+  // the plan changed since: its targets are left exactly as they are, but the reply is never later counted as an ignore.
+  answered(current);
   if (reply === 'no') {
-    answered(current);
     current.suggestSnoozedUntil = snoozeUntil(current.suggestSnoozedUntil, today, SUGGEST_SNOOZE_NO_DAYS);
     await ctx.say('reply', planCopy.suggestionKept());
     return true;
@@ -551,7 +529,7 @@ export async function planSuggestFlowTurn(
     ...(current.lastSuggestWeek ? { lastSuggestWeek: current.lastSuggestWeek } : {}),
   };
   if (saved.targets.reduce((n, t) => n + t.weeklyMinor, 0) !== saved.weeklyFigure) { await ctx.say('reply', planCopy.planChangedSince()); return true; }
-  answered(current); // (the undo entry's `before` below is then closed too: an undone yes is not counted as ignored)
+  // (current was answered above, so the undo entry's `before` below is closed too: an undone yes is not counted as ignored)
   const before: CategoryPlan = { ...structuredClone(current), suggestSnoozedUntil: snoozeUntil(current.suggestSnoozedUntil, today, SUGGEST_SNOOZE_NO_DAYS) };
   state.categoryPlan = saved;
   ctx.remember({ kind: 'category_plan', before, saved: structuredClone(saved) });

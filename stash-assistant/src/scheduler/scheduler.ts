@@ -54,7 +54,7 @@ import { adoptEarlyLink } from '../bank/state';
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
 import * as tpl from '../transport/templates';
-import { reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
+import { planOn, reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed } from '../billing/subscription';
 
@@ -1120,15 +1120,15 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
  *  - a queued question this message would carry (withQuestion): the review goes without the leftover offer, so that question is its
  *    one prompt, and the suggestion is not offered (it may come next week);
  *  - otherwise the suggestion is the prompt (its line last, the review shortened to make room) and the leftover offer is left out.
- * Run 8, question 166: with a plan in use (reviewPlanOf), that order holds always, also when no suggestion is due: a money question
- * still waiting for its answer, or one this message would carry, goes before the leftover offer, which is then left out.
- * With no plan in use (flag unset, none saved) and no suggestion: undefined, and the review is exactly as before.
+ * Run 8, question 166 (orchestrator, review round 1): whenever CATEGORY_PLAN_ENABLED=1 (planOn), plan saved or not, that order holds
+ * always, also when no suggestion is due: a money question still waiting for its answer, or one this message would carry, goes before
+ * the leftover offer, which is then left out (never two questions open at once). With the flag unset: undefined, exactly as before.
  * The suggestion is only marked offered (and its flow opened) when the review carrying it is sent (`done`).
  */
 function reviewPrompt(c: Ctx, snap: Snapshot, review: WeekReview):
   { lead: string; fit: (max: number) => string; noQueuedQuestion: boolean; done: () => void } | undefined {
   const offer = reviewSuggestion(c.state, snap, c.at);
-  const ordered = !!review.leftoverOffer && !!reviewPlanOf(c.state); // run 8, question 166
+  const ordered = !!review.leftoverOffer && planOn(); // run 8, question 166: whenever the plan flag is on
   if (!offer && !ordered) return undefined;
   const waiting = moneyQuestionWaiting(c);
   const { leftoverOffer: _offer, ...bare } = review;

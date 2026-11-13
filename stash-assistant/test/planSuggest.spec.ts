@@ -602,6 +602,9 @@ describe('"any suggestions" in the chat', () => {
     w.clock.set(londonAt('2026-12-06', '18:10').toISOString());
     const out = await w.say('yes');
     expect(out[0].text).toBe(planCopy.planChangedSince());
-    expect(w.s().categoryPlan).toEqual(plan);
+    // Run 8, question 179 (review round 1): the yes still answers the offer (no waiting offer is left to count as ignored); the plan's
+    // targets and everything else are exactly as they were.
+    expect(w.s().categoryPlan!.suggestOfferedDay).toBeUndefined();
+    expect(w.s().categoryPlan).toEqual({ ...plan, suggestOfferedDay: undefined });
   });
 });

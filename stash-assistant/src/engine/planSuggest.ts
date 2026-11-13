@@ -16,8 +16,9 @@
 //
 // Pure and deterministic: no clock (today and the time are passed in), no I/O, no model. Money is integer minor units.
 import type {
-  AnswerRule, Category, CategoryPlan, CurrencyCode, Goal, IsoDay, IsoTime, Pence, PlanCategory, PlanSuggestion, Txn,
+  Analysis, AnswerRule, Category, CategoryPlan, CurrencyCode, Goal, IsoDay, IsoTime, Pence, PlanCategory, PlanSuggestion, Txn,
 } from '../types';
+import { OCCURRENCES_PER_YEAR } from '../types';
 import { addDays, weekStartOf } from '../clock';
 import { THRESHOLDS } from '../money';
 import { categorise } from './categorise';
@@ -152,10 +153,10 @@ export interface PlanSuggestInput {
   incomeWeeklyMinor?: Pence;
   billsWeeklyMinor?: Pence;
   /**
-   * Run 8, question 180: the weekly income less bills as the engine read it on a past day (the brain's analysis as of that day), or
-   * null when it cannot be read (no history then). Absent: everyone is read as having a steady income.
+   * Run 8, question 180: the person's ACTUAL income less bills in the calendar week starting a Monday, from the payments themselves
+   * (actualIncomeLessBills), or null when that week cannot be read. Absent: everyone is read as having a steady income.
    */
-  incomeLessBillsOn?: (day: IsoDay) => Pence | null;
+  incomeLessBillsWeek?: (monday: IsoDay) => Pence | null;
 }
 
 interface WeekRead {
@@ -258,23 +259,76 @@ function movedEnough(before: number, now: number): boolean {
   return Math.abs(now - before) * 100 >= before * Math.round(100 * REBUILD_CHANGE_SHARE);
 }
 
-/** Income less bills on `count` days a week apart ending at `end`, oldest first; a day that cannot be read is null. */
-function figuresBack(at: (day: IsoDay) => Pence | null, end: IsoDay, count: number): (Pence | null)[] {
+/** The Monday of the latest full calendar week on or before `day` (its own week when `day` is a Sunday, else the week before). */
+export function lastFullWeek(day: IsoDay): IsoDay {
+  const monday = weekStartOf(day);
+  return addDays(monday, 6) <= day ? monday : addDays(monday, -7);
+}
+
+/** The figures of `count` calendar weeks ending with the latest full week on or before `end`, oldest first (null: not readable). */
+function weeksBack(at: (monday: IsoDay) => Pence | null, end: IsoDay, count: number): (Pence | null)[] {
+  const last = lastFullWeek(end);
   const out: (Pence | null)[] = [];
   for (let k = count - 1; k >= 0; k--) {
-    const v = at(addDays(end, -7 * k));
+    const v = at(addDays(last, -7 * k));
     out.push(v !== null && Number.isFinite(v) ? v : null);
   }
   return out;
 }
 
 /**
- * Run 8, question 180: the weekly income less bills swung by VARIABLE_SWING_SHARE or more from one week to the next in at least
- * VARIABLE_SWING_WEEKS of the last VARIABLE_LOOK_WEEKS weeks (read a week apart back from `today`; a week that cannot be read, or one
- * at nothing, is not a swing).
+ * Run 8, question 180: the person's ACTUAL income less bills per calendar week (Monday to Sunday), from the payments, not the engine's
+ * smoothed weekly estimate. Counted income streams add, counted bills take off.
+ *  - A weekly or irregular payment counts whole in its own calendar week (a good week and a slow week stay what they were).
+ *  - A fortnightly, monthly or longer one is spread day by day over its own period, each day carrying the latest such payment made on or
+ *    before it (so a steady monthly salary or rent reads the same every week, a pay rise shows from the day it lands, and a payment a
+ *    few days late is never read as a swing).
+ * A week is readable only from the first week every counted item is fully in (a history that starts mid-month is not a swing); before
+ * that, or with nothing counted, null. Pure.
  */
-export function variableIncome(at: (day: IsoDay) => Pence | null, today: IsoDay): boolean {
-  const f = figuresBack(at, today, VARIABLE_LOOK_WEEKS + 1);
+export function actualIncomeLessBills(a: Pick<Analysis, 'txns' | 'incomes' | 'obligations'>): (monday: IsoDay) => Pence | null {
+  const byId = new Map(a.txns.map((t) => [t.id, t]));
+  const whole = new Map<IsoDay, number>();
+  const spread: { pays: { date: IsoDay; amount: number }[]; period: number }[] = [];
+  let from: IsoDay | undefined;
+  const take = (ids: readonly string[], cadence: Analysis['incomes'][number]['cadence'], sign: 1 | -1, wanted: (t: Txn) => boolean) => {
+    const pays = ids.map((id) => byId.get(id)).filter((t): t is Txn => !!t && wanted(t))
+      .map((t) => ({ date: t.date, amount: sign * Math.abs(t.amount) })).sort((x, y) => x.date.localeCompare(y.date));
+    if (pays.length === 0) return;
+    let fullFrom: IsoDay;
+    if (cadence === 'weekly' || cadence === 'irregular') {
+      for (const p of pays) whole.set(weekStartOf(p.date), (whole.get(weekStartOf(p.date)) ?? 0) + p.amount);
+      fullFrom = weekStartOf(pays[0].date);
+    } else {
+      spread.push({ pays, period: Math.max(7, Math.round(365 / OCCURRENCES_PER_YEAR[cadence])) });
+      fullFrom = weekStartOf(addDays(pays[0].date, 6));
+    }
+    if (!from || fullFrom > from) from = fullFrom;
+  };
+  for (const s of a.incomes) if (s.counted) take(s.txnIds, s.cadence, 1, (t) => t.amount > 0);
+  for (const o of a.obligations) if (o.counted) take(o.txnIds, o.cadence, -1, (t) => t.amount < 0);
+  return (monday) => {
+    if (!from || monday < from) return null;
+    let v = whole.get(monday) ?? 0;
+    for (const item of spread) {
+      for (let d = 0; d < 7; d++) {
+        const day = addDays(monday, d);
+        let latest: number | undefined;
+        for (const p of item.pays) { if (p.date <= day) latest = p.amount; else break; }
+        if (latest !== undefined) v += latest / item.period;
+      }
+    }
+    return Math.round(v);
+  };
+}
+
+/**
+ * Run 8, question 180: the actual weekly income less bills (actualIncomeLessBills) swung by VARIABLE_SWING_SHARE or more from one
+ * calendar week to the next in at least VARIABLE_SWING_WEEKS of the last VARIABLE_LOOK_WEEKS weeks (the full weeks up to `today`; a
+ * week that cannot be read, or one at nothing or less, is not a swing).
+ */
+export function variableIncome(at: (monday: IsoDay) => Pence | null, today: IsoDay): boolean {
+  const f = weeksBack(at, today, VARIABLE_LOOK_WEEKS + 1);
   let swings = 0;
   for (let n = 1; n < f.length; n++) {
     const a = f[n - 1];
@@ -285,9 +339,9 @@ export function variableIncome(at: (day: IsoDay) => Pence | null, today: IsoDay)
   return swings >= VARIABLE_SWING_WEEKS;
 }
 
-/** The mean income less bills over the AVERAGE_WEEKS weeks ending `end` (the weeks that can be read), or null with none. */
-export function averageIncomeLessBills(at: (day: IsoDay) => Pence | null, end: IsoDay): number | null {
-  const known = figuresBack(at, end, AVERAGE_WEEKS).filter((v): v is Pence => v !== null);
+/** The mean actual income less bills over the AVERAGE_WEEKS full weeks up to `end` (the weeks that can be read), or null with none. */
+export function averageIncomeLessBills(at: (monday: IsoDay) => Pence | null, end: IsoDay): number | null {
+  const known = weeksBack(at, end, AVERAGE_WEEKS).filter((v): v is Pence => v !== null);
   return known.length ? known.reduce((s, v) => s + v, 0) / known.length : null;
 }
 
@@ -297,7 +351,8 @@ export function averageIncomeLessBills(at: (day: IsoDay) => Pence | null, end: I
  * newTargetMinor hold the plan's weekly figure and the figure now.
  * Run 8, question 177: a plan that kept its income and bills (incomeWeeklyMinor, billsWeeklyMinor) compares income less bills then
  * and now, like with like, so a new goal alone never triggers it. Question 180: for a person whose income less bills swings
- * (variableIncome), the 4-week average now is compared with the 4-week average up to the day the plan was built instead.
+ * (variableIncome, on the actual weekly figures), the actual 4-week average now is compared with the actual 4-week average up to the
+ * day the plan was built instead.
  * A plan saved before run 8 (no income or bills kept) is compared through the weekly figure, as before.
  */
 function rebuildReason(i: PlanSuggestInput): Draft | null {
@@ -310,9 +365,9 @@ function rebuildReason(i: PlanSuggestInput): Draft | null {
   if (kept && known) {
     let then: number = (i.plan.incomeWeeklyMinor as Pence) - (i.plan.billsWeeklyMinor as Pence);
     let current: number = (i.incomeWeeklyMinor as Pence) - (i.billsWeeklyMinor as Pence);
-    if (i.incomeLessBillsOn && variableIncome(i.incomeLessBillsOn, i.today)) {
-      const a = averageIncomeLessBills(i.incomeLessBillsOn, i.plan.builtDay);
-      const b = averageIncomeLessBills(i.incomeLessBillsOn, i.today);
+    if (i.incomeLessBillsWeek && variableIncome(i.incomeLessBillsWeek, i.today)) {
+      const a = averageIncomeLessBills(i.incomeLessBillsWeek, i.plan.builtDay);
+      const b = averageIncomeLessBills(i.incomeLessBillsWeek, i.today);
       if (a === null || b === null) return null;
       then = a;
       current = b;
