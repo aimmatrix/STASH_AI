@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { removeAllUsers, removeUser } from '../src/brain/identity';
 import { addDays } from '../src/clock';
 import {
-  itemKeyOf, PRICE_FRESH_DAYS, tidyLabel, SHARE_SEARCH_PRICES, shopKeyOf, shopLabel, sizeOfItemKey, TYPED_PRICE_MIN_PEOPLE,
+  itemKeyOf, PRICE_FRESH_DAYS, tidyLabel, shareSearchPrices, shopKeyOf, shopLabel, sizeOfItemKey, TYPED_PRICE_MIN_PEOPLE,
   type PriceObservation,
 } from '../src/prices/book';
 import { backupDatabase } from '../src/store/backup';
@@ -160,7 +160,8 @@ describe.each(STORES)('2. the sharing rules on the %s', (_name, make) => {
   });
 
   it('a search-sourced price is refused (rule B), and so is a price read from the book; nothing is kept', () => {
-    expect(SHARE_SEARCH_PRICES).toBe(false);
+    // Run 8 (question 151): sharing searched prices is a switch now, but they never enter these rows (they have their own, task 16.1).
+    expect(shareSearchPrices({})).toBe(false);
     const s = make();
     expect(s.prices.add(obs({ source: 'search' }), 'u_a')).toEqual({ ok: false, reason: 'search_not_shared' });
     expect(s.prices.add(obs({ source: 'search', reconciled: undefined }), 'u_b')).toEqual({ ok: false, reason: 'search_not_shared' });
@@ -340,11 +341,11 @@ describe.each(STORES)('2. the sharing rules on the %s', (_name, make) => {
 
 // =====================================================================================================================
 describe('3. the SQLite table: shape, privacy, restart, backup, delete', () => {
-  it('a new database is version 2 with the price_book columns and primary key the task names', () => {
-    expect(SCHEMA_VERSION).toBe(2);
+  it('a new database is version 3 (run 8, task 16.1) with the price_book columns and primary key the task names', () => {
+    expect(SCHEMA_VERSION).toBe(3);
     sqlite().close();
     const r = raw();
-    expect((r.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(2);
+    expect((r.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(3);
     const cols = r.prepare('PRAGMA table_info(price_book)').all() as { name: string; pk: number; notnull: number }[];
     r.close();
     expect(cols.map((c) => c.name)).toEqual([
@@ -555,7 +556,7 @@ describe('4. version 1 -> 2', () => {
     const v1 = await makeV1File(db);
     sqlite({ file: join(dir, 'fresh', 'stash.sqlite') }).close();
     const r = raw(join(dir, 'fresh', 'stash.sqlite'));
-    const fresh = r.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'price_book%' AND name NOT LIKE 'sqlite_autoindex_price%' ORDER BY name").all();
+    const fresh = r.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'price_book%' AND name NOT LIKE 'sqlite_autoindex_price%' AND name NOT LIKE 'searched_prices%' AND name NOT LIKE 'sqlite_autoindex_searched%' ORDER BY name").all();
     r.close();
     expect(fresh).toEqual(v1.schema);
   });
@@ -568,10 +569,11 @@ describe('4. version 1 -> 2', () => {
     expect(s.prices.add(obs(), Object.keys(v1.users)[0])).toMatchObject({ ok: true, shared: true });
     s.close();
     const after = v1Contents(db) as { version: number; integrity: unknown; tables: { name: string }[] };
-    expect(after.version).toBe(2);
+    expect(after.version).toBe(3); // run 8: 1 -> 2 -> 3 (task 16.1 adds searched_prices)
     expect(after.integrity).toEqual([{ integrity_check: 'ok' }]);
     expect(after.tables.map((t) => t.name)).toContain('price_book');
-    const again = sqlite(); // a version-2 file opens as it is
+    expect(after.tables.map((t) => t.name)).toContain('searched_prices');
+    const again = sqlite(); // a version-3 file opens as it is
     expectSameStore(again, v1);
     expect(again.prices.find(q())).toHaveLength(1);
   });
@@ -589,7 +591,7 @@ describe('4. version 1 -> 2', () => {
   it('a newer database is still refused and left as it was; a version-2 file without its price book is refused too', async () => {
     sqlite().close();
     const w = raw(db, false);
-    w.exec('PRAGMA user_version = 3');
+    w.exec('PRAGMA user_version = 4'); // run 8: 3 is this version now
     w.close();
     const before = sha(diskBytes());
     expect(() => createSqliteStore({ file: db, env: KEY })).toThrow(/made by a newer Stash/);
@@ -628,7 +630,7 @@ describe('4. version 1 -> 2', () => {
     const s = sqlite();
     expectSameStore(s, v1);
     s.close();
-    expect((v1Contents(db) as { version: number }).version).toBe(2);
+    expect((v1Contents(db) as { version: number }).version).toBe(3); // run 8: 1 -> 2 -> 3
   }, 60_000);
 
   it('a kill just after the upgrade commits leaves a whole version-2 file', async () => {
@@ -646,6 +648,6 @@ describe('4. version 1 -> 2', () => {
     await makeV1File(db);
     const r = await upgradeAndKill(db, 'none');
     expect(r).toEqual({ out: 'opened\n', signal: null });
-    expect((v1Contents(db) as { version: number }).version).toBe(2);
+    expect((v1Contents(db) as { version: number }).version).toBe(3); // run 8: 1 -> 2 -> 3
   }, 30_000);
 });

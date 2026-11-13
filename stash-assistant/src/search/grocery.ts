@@ -15,8 +15,9 @@
 // Sources in order: the shop's own product page, then a comparison page. No evidence → null, never a guess.
 //
 // What leaves (privacy lines): to Parallel the item words (masked), the shop's public name and domains, and the country. To
-// the model the item words and the page text. Nothing about the person. Nothing is kept or reused here (rule B): the caller
-// keeps the result only on that person's basket.
+// the model the item words and the page text. Nothing about the person. Nothing is kept or reused HERE: run 8 (task 16.1) the
+// caller (search/service.ts) keeps a checked price in the price book's searched rows while shareSearchPrices(env) is on, with the
+// loyalty offer's end date when the page prints one (groceryLookup, offerEndDay).
 //
 // SAFE DIRECTION: dropping is always safe (the item is listed as unknown); one wrong price is the failure this avoids.
 
@@ -426,23 +427,43 @@ function isoFrom(m: RegExpMatchArray, today: IsoDay): IsoDay | null {
 export function offerNotCurrent(text: string, today: IsoDay): boolean {
     for (const line of text.split('\n')) {
         if (!OFFER_LINE_RE.test(line)) continue;
-        const found = [...line.matchAll(DATE_TOKEN_RE)].map((m) => ({ m, start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
-        const role: ('start' | 'end' | null)[] = found.map(() => null);
-        found.forEach((t, k) => {
-            const prev = found[k - 1];
-            const before = line.slice(prev ? prev.end : 0, t.start);
-            if (prev && RANGE_BETWEEN_RE.test(before)) { role[k] = 'end'; if (role[k - 1] !== 'end') role[k - 1] = 'start'; }
-            else if (END_BEFORE_RE.test(line.slice(0, t.start))) role[k] = 'end';
-            else if (START_BEFORE_RE.test(line.slice(0, t.start))) role[k] = 'start';
-        });
-        for (let k = 0; k < found.length; k++) {
-            const iso = isoFrom(found[k].m, today);
-            if (!iso || role[k] === null) return true;
-            if (role[k] === 'end' && iso < today) return true;
-            if (role[k] === 'start' && iso > today) return true;
+        for (const { iso, role } of offerDates(line, today)) {
+            if (!iso || role === null) return true;
+            if (role === 'end' && iso < today) return true;
+            if (role === 'start' && iso > today) return true;
         }
     }
     return false;
+}
+
+/** Every date token on one offer line, read ('YYYY-MM-DD' or null) with its role (start, end, or not clear). */
+function offerDates(line: string, today: IsoDay): { iso: IsoDay | null; role: 'start' | 'end' | null }[] {
+    const found = [...line.matchAll(DATE_TOKEN_RE)].map((m) => ({ m, start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
+    const role: ('start' | 'end' | null)[] = found.map(() => null);
+    found.forEach((t, k) => {
+        const prev = found[k - 1];
+        const before = line.slice(prev ? prev.end : 0, t.start);
+        if (prev && RANGE_BETWEEN_RE.test(before)) { role[k] = 'end'; if (role[k - 1] !== 'end') role[k - 1] = 'start'; }
+        else if (END_BEFORE_RE.test(line.slice(0, t.start))) role[k] = 'end';
+        else if (START_BEFORE_RE.test(line.slice(0, t.start))) role[k] = 'start';
+    });
+    return found.map((t, k) => ({ iso: isoFrom(t.m, today), role: role[k] }));
+}
+
+/**
+ * Task 16.1: the loyalty offer's end date, read from offer lines only: the EARLIEST end date that is today or later, or null when the
+ * text prints none (the price is then kept SEARCH_PRICE_FRESH_DAYS). SAFE DIRECTION: the earliest end is taken, so a stored loyalty
+ * price is never shown past an end the page printed. Read only after offerNotCurrent said the offer is on today.
+ */
+export function offerEndDay(text: string, today: IsoDay): IsoDay | null {
+    let end: IsoDay | null = null;
+    for (const line of text.split('\n')) {
+        if (!OFFER_LINE_RE.test(line)) continue;
+        for (const { iso, role } of offerDates(line, today)) {
+            if (role === 'end' && iso && iso >= today && (end === null || iso < end)) end = iso;
+        }
+    }
+    return end;
 }
 
 // ── Checking one reading ─────────────────────────────────────────────────────
@@ -599,6 +620,17 @@ export class GroceryLookupFailed extends Error {
  * extract) and one model call.
  */
 export async function groceryPrice(input: GroceryPriceInput, deps: GroceryPriceDeps): Promise<PriceEvidence | null> {
+    return (await groceryLookup(input, deps))?.evidence ?? null;
+}
+
+/** What groceryLookup found: the checked evidence, and the loyalty offer's end date when the page printed one (task 16.1). */
+export interface GroceryFound {
+    evidence: PriceEvidence;
+    loyaltyEnds: IsoDay | null;
+}
+
+/** groceryPrice, with the loyalty offer's end date (task 16.1). The same requests, the same checks, the same evidence. */
+export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPriceDeps): Promise<GroceryFound | null> {
     const now = deps.now ?? Date.now;
     const trace = deps.trace ?? (() => {});
     const country = input.country.trim().toUpperCase();
@@ -684,7 +716,12 @@ export async function groceryPrice(input: GroceryPriceInput, deps: GroceryPriceD
             for (const r of readings.filter((x) => x.sourceIndex === i)) {
                 const res = checkGroceryReading(r, sources[i], shop, item, input.today, nowIso);
                 trace({ stage: 'reading', index: i, kind: sources[i].kind, outcome: res.ok ? 'price' : res.reason });
-                if (res.ok) return res.evidence;
+                if (res.ok) {
+                    const loyaltyEnds = res.evidence.loyaltyMinor !== undefined
+                        ? offerEndDay(`${sanitizeFreeText(r.loyaltyText, 160)}\n${sources[i].text}`, input.today)
+                        : null;
+                    return { evidence: res.evidence, loyaltyEnds };
+                }
             }
         }
         return null;

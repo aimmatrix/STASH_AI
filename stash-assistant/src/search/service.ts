@@ -10,11 +10,15 @@
 //   empty               nothing to search for, or nothing passed the checks.
 //   error               the search failed (the person's count is given back).
 //
-// Rule B: nothing found is stored or reused here. The caller keeps a found price only on that person's basket record.
+// Rule B (run 8, task 16.1): while shareSearchPrices(env) is on (SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES not '0'), a grocery
+// lookup first reads the price book's searched rows (a fresh price at that main shop answers with no fetch and nothing spent), and a
+// price found through Parallel is written there for everyone: item key, main shop, price, loyalty flag, page address, day seen and
+// offer end; never the person, their words or the query. Off: nothing is read or written there (run 7). Finds store nothing.
 
 import type { IsoDay, LlmClient, PriceEvidence } from '../types';
+import { itemKeyOf, shareSearchPrices, shopKeyOf, type PriceBook } from '../prices/book';
 import { isSearchableQuery, type ShoppingOfferV1, type ShoppingRequestV1, type ShoppingStatus } from './contract';
-import { GroceryLookupFailed, findGroceryShop, groceryPrice, groceryQuery, type GroceryPriceInput } from './grocery';
+import { GroceryLookupFailed, findGroceryShop, groceryLookup, groceryQuery, type GroceryPriceInput } from './grocery';
 import { isSupportedMarket, sanitizeShoppingRequest } from './offers';
 import { isBlockedFind } from './blocked';
 import { FIND_DEADLINE_MS, FIND_OPTIONS_RESPONSE_MS, FIND_PAGE_READ_TIMEOUT_MS, runShoppingPipeline } from './pipeline';
@@ -31,12 +35,11 @@ import {
 
 type Env = Record<string, string | undefined>;
 
-/** Rule B. One source of truth: the price book's own switch (searched prices never enter the shared book). */
-export { SHARE_SEARCH_PRICES } from '../prices/book';
+/** Rule B (run 8). One source of truth: the price book's own switch (SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES not '0'). */
+export { shareSearchPrices } from '../prices/book';
 /**
- * Rule B. 'off': every find and every lookup searches afresh; nothing found earlier is read to skip a search, for anyone.
- * 'user' (built, not on): the caller's `earlier` hook may hand back THAT person's own earlier result. Changes only after Parallel
- * agrees in writing (owner question).
+ * The per-person `earlier` hook of run 7. 'off': it is never called. 'user' (built, not on): the hook may hand back THAT person's own
+ * earlier result. Run 8's reuse across people is not this hook: it is the price book's searched rows, under shareSearchPrices(env).
  */
 export const SEARCH_REUSE = 'off' as 'off' | 'user';
 
@@ -45,9 +48,13 @@ export function mayReuse(): boolean {
     return SEARCH_REUSE === 'user';
 }
 
+/** The part of the price book a grocery lookup uses (task 16.1). The real Store's `prices` has it. */
+export type SearchedPrices = Pick<PriceBook, 'findSearched' | 'addSearched'>;
+
 export interface SearchDeps {
     env: Env;
-    store: SearchStore;
+    /** The real Store also carries `prices`: read only while shareSearchPrices(env) is on. */
+    store: SearchStore & { prices?: SearchedPrices };
     llm: LlmClient | null;
     /** Injected in tests. Unset = the global fetch, looked up only when a request is really made. */
     fetchImpl?: typeof fetch;
@@ -144,10 +151,40 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     return { status: result.status, offers: result.offers, unconfirmedDelivery: result.unconfirmedDelivery, request };
 }
 
-/** One grocery item's price at one shop (task 10.4's Parallel rung). Spends one of the person's daily price lookups. */
+/** Where a grocery lookup's searched price is kept (task 16.1): the main shop's key and the item key, or null (never stored or read). */
+function searchedPlace(input: GroceryPriceInput): { shopKey: string; itemKey: string } | null {
+    if (input.country.trim().toUpperCase() !== 'GB' || isBlockedFind(input.item)) return null;
+    const shop = findGroceryShop(input.shop);
+    const query = groceryQuery(input.item);
+    if (!shop || !query) return null;
+    // Always the MAIN shop ('TESCO' for Tesco Express too): an online price is never a small format's.
+    const shopKey = shopKeyOf(shop.name);
+    const itemKey = itemKeyOf(query);
+    return shopKey && itemKey ? { shopKey, itemKey } : null;
+}
+
+/**
+ * One grocery item's price at one shop (task 10.4's Parallel rung). Spends one of the person's daily price lookups, unless a fresh
+ * searched price is in the price book (task 16.1, sharing on): that answers with no fetch and nothing spent.
+ */
 export async function lookupGroceryPrice(userId: string, input: GroceryPriceInput, deps: SearchDeps): Promise<GroceryLookupResult> {
     const none = (status: GroceryStatus): GroceryLookupResult => ({ status, evidence: null });
     const now = deps.now ?? Date.now;
+    // Task 16.1. Off (SHARE_SEARCH_PRICES=0, or search off): the book is not even looked at, so this is run 7 exactly.
+    const book = shareSearchPrices(deps.env) ? deps.store.prices : undefined;
+    const place = book ? searchedPlace(input) : null;
+    if (book && place) {
+        let kept: PriceEvidence | null = null;
+        try {
+            kept = book.findSearched({ country: 'GB', ...place, today: input.today });
+        } catch {
+            kept = null; // the book is evidence, never needed: a store error is a search as before
+        }
+        if (kept) {
+            const shop = findGroceryShop(input.shop);
+            return { status: 'ok', evidence: shop ? { ...kept, shop: shop.name } : kept };
+        }
+    }
     const key = searchKey(deps.env);
     if (!key || !modelReads(deps.llm) || searchPaused(deps.store, now())) return none('disabled');
     if (input.country.trim().toUpperCase() !== 'GB') return none('unsupported_market');
@@ -169,8 +206,19 @@ export async function lookupGroceryPrice(userId: string, input: GroceryPriceInpu
 
     const counting = countingFetch(deps.fetchImpl ?? globalFetch, deps.store, now, limits, deps.log);
     try {
-        const evidence = await groceryPrice(input, { parallelKey: key, llm: deps.llm, fetchImpl: counting.fetch, now });
-        return evidence ? { status: 'ok', evidence } : none('empty');
+        const found = await groceryLookup(input, { parallelKey: key, llm: deps.llm, fetchImpl: counting.fetch, now });
+        if (!found) return none('empty');
+        if (book && place) {
+            // Rule A held (grocery.ts checked the amount is in the page text). A newer search replaces the row; a refusal keeps nothing.
+            // The person's own names are passed only so a key holding one is refused ("zebediahs milk"); they are never stored.
+            const personNames = String(deps.store.get(userId)?.profile?.name ?? '').split(/\s+/).filter(Boolean);
+            try {
+                book.addSearched({ country: 'GB', ...place, evidence: found.evidence, loyaltyEnds: found.loyaltyEnds, today: input.today, personNames });
+            } catch {
+                // The book is shared evidence, never needed for this person's answer.
+            }
+        }
+        return { status: 'ok', evidence: found.evidence };
     } catch (e) {
         refundPerson(deps.store, userId, input.today, 'priceLookups', 1);
         if (e instanceof GroceryLookupFailed) return none('error');

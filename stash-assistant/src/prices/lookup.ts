@@ -3,15 +3,19 @@
 // THE LADDER (per item, stopping at the first hit):
 //   1. a price the person typed in this answer ("chicken 5.50")                         -> 'typed'
 //   2. the person's OWN receipts at that shop, seen within PRICE_FRESH_DAYS               -> 'receipt'
-//   3. the shared price book (receipts and typed prices only, book.ts), fresh rows only   -> 'book'
-//   4. groceryPrice through Parallel, within the person's quota (search/service.ts)       -> 'search'
-//   5. unknown: listed as unknown, NEVER estimated.
-// Rungs 1 to 3 are synchronous and read only what is stored; rung 4 runs after the webhook returns (brain/basketTurn.ts).
+//   3. the shared price book (receipts, then prices typed by TYPED_PRICE_MIN_PEOPLE people; book.ts), fresh rows only -> 'book'
+//   4. search/service.ts lookupGroceryPrice, which (run 8, task 16.1, while shareSearchPrices(env) is on) first reads the shared
+//      book's SEARCHED rows (a fresh price at the main shop: no request, nothing spent), then Parallel within the person's quota,
+//      keeping what it finds there for everyone                                            -> 'search'
+//   5. unknown: listed as unknown, NEVER estimated ("No price yet").
+// Rungs 1 to 3 are synchronous and read only what is stored; rung 4 runs after the webhook returns (brain/basketTurn.ts). So a receipt
+// price (the person's own, or the shared book's) always beats a searched one for the same item and shop: rung 4 is reached only when
+// rungs 1 to 3 found nothing, and a searched price is never mixed into a receipt's row (searched prices have rows of their own).
 //
 // RULE A: every price here is evidence (PriceEvidence) from exactly one of those sources; nothing here changes the week, the day or a
-// logged amount, and the bank's amount stays the truth for a total. RULE B: a searched price lives only on the person's own basket
-// record. Rung 2 reads only baskets that came from a RECEIPT (source 'receipt'), never a typed basket, so a searched price kept on a
-// typed basket is never reused to skip a later search, for anyone; the shared book never holds one (book.ts refuses source 'search').
+// logged amount, and the bank's amount stays the truth for a total. RULE B (run 8): a searched price is kept on the person's own
+// basket record and, while sharing is on, in the book's searched rows (nothing about the person). Rung 2 reads only baskets that came
+// from a RECEIPT (source 'receipt'), never a typed basket; rung 3 and cheaperElsewhere never read searched rows (book.ts find).
 //
 // KEYS LEAN SPECIFIC (AGENT-RULES fail-safe, a remembered answer): an item matches by its whole item key, with only a plural 's' on
 // the last word ignored ('pizzas' / 'pizza'). The person's own receipts also match when every typed word is in exactly ONE kept receipt

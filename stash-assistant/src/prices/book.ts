@@ -13,10 +13,12 @@
 //  - No user id, no phone, no name, no free text beyond the item label (and the label is refused when it carries an email, a phone,
 //    an account-like number or a link: hasAccountLikeText). A shop key shaped like a person's name is refused.
 //
-// RULE B (Parallel's terms 2(b)(i)): a searched price is for the person who asked. `add` refuses source 'search' unless
-// SHARE_SEARCH_PRICES is true (it is false, and only the owner changes it after Parallel agrees in writing). Even then the table only
-// takes 'receipt' and 'typed': opening it to searched prices also needs a schema change. Source 'book' is refused always (a price read
-// from the book is never written back as new evidence).
+// RULE B (run 8, owner question 151, BUILD-LOOP-RESUME-5 section 2): a price Parallel found is stored and reused for other people
+// whenever search is on: shareSearchPrices(env) is true when SEARCH_ENABLED=1, and SHARE_SEARCH_PRICES=0 turns it off (no read, no
+// write, run 7's behaviour), with no code change. Searched prices never enter the receipt/typed rows: `add` refuses source 'search'
+// always ('search_not_shared'); they have rows of their own (addSearched / findSearched, schema v3 `searched_prices`), one per
+// country, MAIN shop, item key and loyalty flag, holding only the price, the page address, the day seen and the offer's end date.
+// No contributor, no user key, no query text. Source 'book' is refused always (a price read from the book is never written back).
 //
 // SHARING (who can read a row)
 //  - A line from a receipt that reconciles (task 10.3) is readable by everyone in that country at once.
@@ -28,6 +30,7 @@
 // shows one product's price for another. So the item key keeps every word and the size ("semi skimmed milk 1.13l"), and the shop key is
 // the merchant library's key only when that key names ONE shop (TESCO for 'TESCO STORES 3317'), never a group (PETROL for 'SHELL').
 //
+// RUN 8: searched prices (task 16.1, rule B above) are rows of their own, schema v3 (SearchedPriceRow).
 // RUN 8: small-format shops (question 118) are keys of their own ('TESCO EXPRESS', formatShopKeyOf; same column, no schema change),
 // and a typed label loses a "for <name>" tail and possessive names before it can be shared, or is refused if a name is left
 // (question 120, shareableTypedLabel).
@@ -46,11 +49,20 @@ import type { CountryCode, CurrencyCode, IsoDay, LoyaltyScheme, Pence, PriceEvid
 export const TYPED_PRICE_MIN_PEOPLE = 2;
 /** OWNER QUESTION 12: a price is current for this many days; older ones are returned stale ("last seen"). */
 export const PRICE_FRESH_DAYS = 30;
+/** RULE B (run 8): the environment variable that turns sharing searched prices OFF ('0'). Read only by shareSearchPrices. */
+export const SHARE_SEARCH_PRICES_ENV = 'SHARE_SEARCH_PRICES';
 /**
- * RULE B. Searched (Parallel) prices never enter the shared book. Changes only after Parallel agrees in writing (owner question); the
- * table would also need to take 'search' as a source.
+ * RULE B (run 8, question 151; replaces run 7's constant SHARE_SEARCH_PRICES = false). Searched prices are stored and read back for
+ * everyone whenever SEARCH_ENABLED is exactly '1', unless SHARE_SEARCH_PRICES is exactly '0' (the off switch for the day Parallel says
+ * no). Off: nothing is written to or read from the searched rows, exactly as run 7.
  */
-export const SHARE_SEARCH_PRICES = false as boolean;
+export function shareSearchPrices(env: Record<string, string | undefined>): boolean {
+  return env.SEARCH_ENABLED === '1' && env[SHARE_SEARCH_PRICES_ENV] !== '0';
+}
+/** Task 16.1: a searched regular price is used without a new search while seen at most this many days before today. */
+export const SEARCH_PRICE_FRESH_DAYS = 7;
+/** The longest page address kept (characters). */
+export const SEARCHED_URL_MAX = 300;
 /** The largest price for one item the book takes, per currency (a typo or a misread total stays out). */
 export const PRICE_MAX_MINOR: Record<CurrencyCode, Pence> = { GBP: 100_000, NGN: 100_000_000 };
 /** The longest label kept (characters) and the longest item key (characters). */
@@ -262,6 +274,42 @@ export interface StoredPriceRow {
   contributors: string[];
 }
 
+/**
+ * Task 16.1: one searched price, as both stores keep it (table `searched_prices`, schema v3). One row per country, MAIN shop, item and
+ * loyalty flag: 'regular' (the shelf price) or a scheme (the Clubcard / Nectar price), never both in one row. Nothing about a person:
+ * no user key, no contributor, no query text, no label beyond the item key.
+ */
+export interface SearchedPriceRow {
+  country: CountryCode;
+  /** Always a main shop's key ('TESCO', never 'TESCO EXPRESS'): an online price is the main shop's. */
+  shopKey: string;
+  itemKey: string;
+  loyalty: 'regular' | LoyaltyScheme;
+  priceMinor: Pence;
+  currency: CurrencyCode;
+  /** The page the price was read from (scheme, host and path only: a query string is never kept). */
+  url: string;
+  seenDay: IsoDay;
+  /** The loyalty offer's end date when the page printed one; null otherwise (and always null for 'regular'). */
+  endsDay: IsoDay | null;
+}
+
+/** A rule-A-checked searched price to keep (search/service.ts, after grocery.ts checked the amount stands in the page text). */
+export interface SearchedPriceObservation {
+  country: CountryCode;
+  shopKey: string;
+  itemKey: string;
+  /** The searched evidence: source 'search', its regular price, and its loyalty price with its scheme when one was read. */
+  evidence: PriceEvidence;
+  /** The loyalty offer's end date, when the page printed one. */
+  loyaltyEnds?: IsoDay | null;
+  today: IsoDay;
+  /** The asker's own names (their first name and surname): an item key holding one is not kept. Read for that check only, never stored. */
+  personNames?: readonly string[];
+}
+
+export type SearchedAddRefusal = 'source' | 'country' | 'currency' | 'shop' | 'item' | 'amount' | 'url' | 'day';
+
 /** The primary key: country, shop, item, day, regular price. */
 export type PriceRowKey = Pick<StoredPriceRow, 'country' | 'shopKey' | 'itemKey' | 'seenDay' | 'priceMinor'>;
 
@@ -279,6 +327,12 @@ export interface PriceBookBackend {
   /** Every row of one (country, shop, item). */
   group(country: CountryCode, shopKey: string, itemKey: string): StoredPriceRow[];
   count(): number;
+  /** Task 16.1 (schema v3): every searched row of one (country, shop, item), one per loyalty flag. */
+  searchedGroup(country: CountryCode, shopKey: string, itemKey: string): SearchedPriceRow[];
+  /** Insert, or replace the row with the same (country, shop, item, loyalty). */
+  searchedPut(row: SearchedPriceRow): void;
+  searchedDelete(key: Pick<SearchedPriceRow, 'country' | 'shopKey' | 'itemKey' | 'loyalty'>): void;
+  searchedCount(): number;
 }
 
 /** The keyed hash of one person for one (country, shop, item). The store supplies it (its index key). */
@@ -354,6 +408,19 @@ export interface PriceBook {
   moveReceiptShop(userId: string, m: { country: CountryCode; from: string; to: string; itemKey: string; seenDay: IsoDay; today: IsoDay }): number;
   /** How many rows are kept (shared or not). */
   size(): number;
+  /**
+   * Task 16.1: keeps one searched price (the caller checks shareSearchPrices first). The regular row is replaced; the loyalty row is
+   * replaced by the new one, or removed when the page showed none. Refused (nothing written) unless every rule holds.
+   */
+  addSearched(o: SearchedPriceObservation): { ok: true } | { ok: false; reason: SearchedAddRefusal };
+  /**
+   * Task 16.1: the searched price for an item at a main shop that may be used without a new search, or null: the regular price seen at
+   * most SEARCH_PRICE_FRESH_DAYS before `today`, with the loyalty price only while it is current (until its end date, or
+   * SEARCH_PRICE_FRESH_DAYS when none was read). An ended loyalty price is never returned.
+   */
+  findSearched(q: { country: CountryCode; shopKey: string; itemKey: string; today: IsoDay }): PriceEvidence | null;
+  /** How many searched rows are kept. */
+  searchedSize(): number;
 }
 
 const isDay = (d: unknown): d is IsoDay => {
@@ -605,7 +672,7 @@ type Checked = { row: Omit<StoredPriceRow, 'contributors' | 'source'>; source: '
 
 /** Every rule an observation must pass. FAIL-SAFE: anything not sure is refused (nothing is shared). */
 function check(o: PriceObservation, userId: string): Checked | PriceAddRefusal {
-  if (o?.source === 'search' && !SHARE_SEARCH_PRICES) return 'search_not_shared';
+  if (o?.source === 'search') return 'search_not_shared'; // searched prices have rows of their own (addSearched), never these
   if (o?.source !== 'receipt' && o?.source !== 'typed') return 'source';
   if (o.source === 'receipt' && o.reconciled !== true) return 'not_reconciled';
   if (typeof userId !== 'string' || !userId) return 'user';
@@ -689,6 +756,66 @@ export function rowShared(row: StoredPriceRow, siblings: readonly StoredPriceRow
     for (const c of r.contributors) if (c.startsWith('t.')) typed.add(hashOf(c));
   }
   return typed.size >= TYPED_PRICE_MIN_PEOPLE;
+}
+
+// ---- searched prices (run 8, task 16.1) ---------------------------------------------------------------------------------------
+
+/**
+ * The page address as a searched row keeps it: https only, host and path (no query string, no fragment, no credentials: a query string
+ * can carry the search words), at most SEARCHED_URL_MAX characters. null when it is not such an address.
+ */
+export function searchedUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let u: URL;
+  try { u = new URL(raw); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(u.hostname)) return null;
+  const out = `https://${u.hostname.toLowerCase()}${u.pathname}`;
+  return out.length <= SEARCHED_URL_MAX ? out : null;
+}
+
+/**
+ * The item key a searched row may be kept under: a valid key that the shared book would take as a label, with no name, family word,
+ * possessive or "for <person>" tail left (tidyLabel and shareableTypedLabel, with the asker's own names). FAIL-SAFE: anything doubtful
+ * is not kept (one search more).
+ */
+export function searchedItemKey(itemKey: unknown, personNames: readonly string[] = []): string | null {
+  if (typeof itemKey !== 'string' || itemKeyOf(itemKey) !== itemKey) return null;
+  if (tidyLabel(itemKey) === null || shareableTypedLabel(itemKey, personNames) !== itemKey) return null;
+  return itemKey;
+}
+
+/** A main shop's key as a searched row keeps it: shopKeyOf's own key, never a small format ('TESCO EXPRESS'). */
+const searchedShopOk = (shopKey: unknown): shopKey is string =>
+  typeof shopKey === 'string' && shopKeyOf(shopKey) === shopKey && smallFormatOf(shopKey) === null;
+
+/** A searched regular price is used while seen at most SEARCH_PRICE_FRESH_DAYS before today (and never one dated after it). */
+const searchedFresh = (seen: IsoDay, today: IsoDay): boolean => seen <= today && diffDays(seen, today) <= SEARCH_PRICE_FRESH_DAYS;
+/** A loyalty price is current until its end date, or SEARCH_PRICE_FRESH_DAYS when none was read. */
+const loyaltyCurrent = (r: SearchedPriceRow, today: IsoDay): boolean =>
+  r.seenDay <= today && (r.endsDay !== null ? today <= r.endsDay : diffDays(r.seenDay, today) <= SEARCH_PRICE_FRESH_DAYS);
+
+/** Every rule a searched price must pass. Returns the rows to keep, or why not. */
+function checkSearched(o: SearchedPriceObservation): { regular: SearchedPriceRow; loyalty: SearchedPriceRow | null } | SearchedAddRefusal {
+  const e = o?.evidence;
+  if (!e || e.source !== 'search') return 'source';
+  if (!Object.prototype.hasOwnProperty.call(COUNTRIES, o.country)) return 'country';
+  if (e.currency !== COUNTRIES[o.country].currency) return 'currency';
+  if (!searchedShopOk(o.shopKey)) return 'shop';
+  const itemKey = searchedItemKey(o.itemKey, Array.isArray(o.personNames) ? o.personNames : []);
+  if (!itemKey) return 'item';
+  if (!isMinor(e.amountMinor) || e.amountMinor > PRICE_MAX_MINOR[e.currency]) return 'amount';
+  const url = searchedUrl(e.url);
+  if (!url) return 'url';
+  if (!isDay(o.today) || !isDay(e.seenDay) || !searchedFresh(e.seenDay, o.today)) return 'day';
+  const base = { country: o.country, shopKey: o.shopKey, itemKey, currency: e.currency, url, seenDay: e.seenDay };
+  const regular: SearchedPriceRow = { ...base, loyalty: 'regular', priceMinor: e.amountMinor, endsDay: null };
+  // A loyalty price is its own row (never mixed with the regular one), kept only when it is a real one; anything else drops it.
+  const loyaltyOk = isMinor(e.loyaltyMinor) && e.loyaltyMinor < e.amountMinor && LOYALTY_SCHEMES.includes(e.loyaltyScheme as LoyaltyScheme);
+  const ends = isDay(o.loyaltyEnds) && o.loyaltyEnds >= o.today ? o.loyaltyEnds : null;
+  const loyalty: SearchedPriceRow | null = loyaltyOk
+    ? { ...base, loyalty: e.loyaltyScheme as LoyaltyScheme, priceMinor: e.loyaltyMinor as number, endsDay: ends }
+    : null;
+  return { regular, loyalty };
 }
 
 /** The book over a store's backend. Both stores (SQLite, the in-memory JSON one) use this, so the rules are the same in both. */
@@ -810,6 +937,37 @@ export function createPriceBook(backend: PriceBookBackend, contributorHash: Cont
     },
 
     size: () => backend.count(),
+
+    addSearched(o) {
+      const c = checkSearched(o);
+      if (typeof c === 'string') return { ok: false, reason: c };
+      backend.tx(() => {
+        backend.searchedPut(c.regular);
+        // The new search replaces every loyalty row: an older offer the page no longer shows is not kept beside the new price.
+        for (const r of backend.searchedGroup(c.regular.country, c.regular.shopKey, c.regular.itemKey)) {
+          if (r.loyalty !== 'regular' && r.loyalty !== c.loyalty?.loyalty) backend.searchedDelete(r);
+        }
+        if (c.loyalty) backend.searchedPut(c.loyalty);
+      });
+      return { ok: true };
+    },
+
+    findSearched(q) {
+      if (!q || !Object.prototype.hasOwnProperty.call(COUNTRIES, q.country) || !isDay(q.today)) return null;
+      if (!searchedShopOk(q.shopKey) || searchedItemKey(q.itemKey) === null) return null;
+      const rows = backend.searchedGroup(q.country, q.shopKey, q.itemKey);
+      const regular = rows.find((r) => r.loyalty === 'regular');
+      if (!regular || regular.currency !== COUNTRIES[q.country].currency || !searchedFresh(regular.seenDay, q.today)) return null;
+      const evidence: PriceEvidence = {
+        amountMinor: regular.priceMinor, currency: regular.currency, source: 'search', seenDay: regular.seenDay, shop: shopLabel(regular.shopKey), url: regular.url,
+      };
+      // An ended loyalty price is never shown (its end date passed, or it is older than SEARCH_PRICE_FRESH_DAYS with none read).
+      const loyal = rows.find((r) => r.loyalty !== 'regular' && r.priceMinor < regular.priceMinor && loyaltyCurrent(r, q.today));
+      if (loyal) { evidence.loyaltyMinor = loyal.priceMinor; evidence.loyaltyScheme = loyal.loyalty as LoyaltyScheme; }
+      return evidence;
+    },
+
+    searchedSize: () => backend.searchedCount(),
   };
 }
 
@@ -820,10 +978,13 @@ const copyRow = (r: StoredPriceRow): StoredPriceRow => ({ ...r, contributors: [.
 /** The same backend in memory. A write that throws inside `tx` leaves the rows as they were before it. */
 export function memoryPriceBackend(): PriceBookBackend {
   let rows = new Map<string, StoredPriceRow>();
+  let searched = new Map<string, SearchedPriceRow>();
+  const searchedId = (k: Pick<SearchedPriceRow, 'country' | 'shopKey' | 'itemKey' | 'loyalty'>): string => JSON.stringify([k.country, k.shopKey, k.itemKey, k.loyalty]);
   return {
     tx(fn) {
       const before = new Map(rows);
-      try { return fn(); } catch (e) { rows = before; throw e; }
+      const searchedBefore = new Map(searched);
+      try { return fn(); } catch (e) { rows = before; searched = searchedBefore; throw e; }
     },
     get: (k) => { const r = rows.get(rowId(k)); return r ? copyRow(r) : undefined; },
     put: (r) => { rows.set(rowId(r), copyRow(r)); },
@@ -838,5 +999,10 @@ export function memoryPriceBackend(): PriceBookBackend {
     group: (country, shopKey, itemKey) => [...rows.values()]
       .filter((r) => r.country === country && r.shopKey === shopKey && r.itemKey === itemKey).map(copyRow),
     count: () => rows.size,
+    searchedGroup: (country, shopKey, itemKey) => [...searched.values()]
+      .filter((r) => r.country === country && r.shopKey === shopKey && r.itemKey === itemKey).map((r) => ({ ...r })),
+    searchedPut: (r) => { searched.set(searchedId(r), { ...r }); },
+    searchedDelete: (k) => { searched.delete(searchedId(k)); },
+    searchedCount: () => searched.size,
   };
 }

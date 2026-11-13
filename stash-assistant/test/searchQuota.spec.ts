@@ -20,7 +20,7 @@ import {
     takeGlobalRequest,
     useFor,
 } from '../src/search/quota';
-import { SEARCH_REUSE, SHARE_SEARCH_PRICES, findOptions, lookupGroceryPrice, mayReuse, type SearchDeps } from '../src/search/service';
+import { SEARCH_REUSE, shareSearchPrices, findOptions, lookupGroceryPrice, mayReuse, type SearchDeps } from '../src/search/service';
 import * as book from '../src/prices/book';
 import { findRequestFromText } from '../src/search/intent';
 import { searchLimits } from '../src/features';
@@ -147,7 +147,9 @@ describe('off unless SEARCH_ENABLED=1 and a key: no fetch at all', () => {
     });
 
     it('rule B is two named constants, off', () => {
-        expect(SHARE_SEARCH_PRICES).toBe(false);
+        // Run 8 (question 151): sharing is on whenever SEARCH_ENABLED=1; SHARE_SEARCH_PRICES=0 is the off switch.
+        expect(shareSearchPrices({})).toBe(false);
+        expect(shareSearchPrices({ ...ON, SHARE_SEARCH_PRICES: '0' })).toBe(false);
         expect(SEARCH_REUSE).toBe('off');
     });
 });
@@ -184,7 +186,8 @@ describe('the gates before a fetch, in the app\'s order', () => {
 
     it('20 price lookups a day, then rate_limited with no fetch', async () => {
         const p = parallel();
-        const d = deps(store, { fetchImpl: p.impl });
+        // Run 8: the same item 21 times would be answered from the book after the first (task 16.1); this counts searches (sharing off).
+        const d = deps(store, { env: { ...ON, SHARE_SEARCH_PRICES: '0' }, fetchImpl: p.impl });
         for (let i = 0; i < 20; i++) expect((await lookupGroceryPrice('u1', milk, d)).status).toBe('ok');
         const before = p.bodies.length;
         expect((await lookupGroceryPrice('u1', milk, d)).status).toBe('rate_limited');
@@ -206,7 +209,7 @@ describe('the gates before a fetch, in the app\'s order', () => {
 
     it('the service\'s daily ceiling counts every Parallel request; at it, search is disabled and the person keeps their count', async () => {
         const p = parallel();
-        const env = { ...ON, PARALLEL_DAILY_CEILING: '2' };
+        const env = { ...ON, PARALLEL_DAILY_CEILING: '2', SHARE_SEARCH_PRICES: '0' }; // run 8: counts searches, so the book is off (task 16.1)
         const d = deps(store, { env, fetchImpl: p.impl });
         expect((await lookupGroceryPrice('u1', milk, d)).status).toBe('ok'); // one search + one extract
         expect(globalFor(store.getMeta().search, NOW).requests).toBe(2);
@@ -421,7 +424,7 @@ describe('rework round 1: names never leave, and nothing is reused', () => {
     });
 
     it('SHARE_SEARCH_PRICES is the price book\'s own switch, and SEARCH_REUSE off means an earlier result is never read', async () => {
-        expect(SHARE_SEARCH_PRICES).toBe(book.SHARE_SEARCH_PRICES);
+        expect(shareSearchPrices).toBe(book.shareSearchPrices);
         expect(mayReuse()).toBe(false);
         const asked: string[] = [];
         const earlier = {

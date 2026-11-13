@@ -21,8 +21,9 @@
 // clear are keyed hashes: the user id and the normalised phone are stored as HMAC-SHA256 values, so `findByPhone` looks a
 // number up by its hash and the file holds no number, no name, no email, no text. With no key the store refuses to start,
 // except in the simulator (SIMULATOR=1) or a test, where it keeps clearly marked plain values (the same rule as bank/vault.ts).
-// Two tables are in the clear on purpose and hold nothing about a person: `events` (analytics, keyed user hashes) and, from schema
-// version 2, `price_book` (src/prices/book.ts: shop, item label, prices, day, and contributors as keyed hashes made per item).
+// Three tables are in the clear on purpose and hold nothing about a person: `events` (analytics, keyed user hashes), from schema
+// version 2 `price_book` (src/prices/book.ts: shop, item label, prices, day, and contributors as keyed hashes made per item), and from
+// version 3 `searched_prices` (task 16.1: item key, main shop, price, loyalty flag, page address, day seen, offer end; no person at all).
 //
 // FAIL-SAFE: a database that cannot be opened, fails its integrity check, or holds a row that cannot be read (wrong key,
 // damaged) is NEVER treated as empty: the store refuses to start with one plain line and touches nothing, so the owner
@@ -35,7 +36,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { syncTimeZone } from '../bank/countries';
 import { mayStorePlain, readKey } from '../bank/vault';
 import { ANALYTICS_KEY_ENV, analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
-import { contributorHashOf, createPriceBook, rowLoyalty, type PriceBookBackend, type StoredPriceRow } from '../prices/book';
+import { contributorHashOf, createPriceBook, rowLoyalty, type PriceBookBackend, type SearchedPriceRow, type StoredPriceRow } from '../prices/book';
 import type { AnalyticsEvent, AnalyticsEventName, CountryCode, CurrencyCode, LoyaltyScheme, NewAnalyticsEvent, Store, StoreEvent, StoreMeta, UserState } from '../types';
 import { normalisePhone } from './store';
 
@@ -211,12 +212,15 @@ function takeLock(file: string): () => void {
 }
 
 // ---- the store ---------------------------------------------------------------------------------------------------------
-// SCHEMA VERSIONS (PRAGMA user_version). 1: kv, users, events (tasks 6.1, 6.2). 2: adds price_book (run 7, task 9.2).
+// SCHEMA VERSIONS (PRAGMA user_version). 1: kv, users, events (tasks 6.1, 6.2). 2: adds price_book (run 7, task 9.2). 3: adds
+// searched_prices (run 8, task 16.1).
 // Opening a version-1 file adds price_book and sets version 2 in ONE transaction, and only after the key check and every row have been
-// read (a refusal leaves a version-1 file exactly as it was). A kill at any point leaves version 1 or version 2, never between. A
-// version-2 file opens as it is. A newer file is refused. NOTE: the code before run 7 (Railway, d52e688c) refuses a version-2 file
-// ("made by a newer Stash"), so going back to it after this code has opened the database needs the backup taken before the upgrade.
-export const SCHEMA_VERSION = 2;
+// read (a refusal leaves a version-1 file exactly as it was). A version-2 file (or one just made version 2) then gains searched_prices
+// and version 3 in a second transaction. A kill at any point leaves version 1, 2 or 3, never between; each opens and finishes the
+// upgrade. A version-3 file opens as it is. A newer file is refused. NOTE: the code before run 7 (Railway, d52e688c) refuses a
+// version-2 or -3 file, and run 7's code refuses a version-3 file ("made by a newer Stash"), so going back to either after this code
+// has opened the database needs the backup taken before the upgrade.
+export const SCHEMA_VERSION = 3;
 /** The version-1 schema, unchanged since task 6.2 (it is still run, as before, on every open of a version-1 file). */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;
@@ -264,6 +268,26 @@ CREATE TABLE IF NOT EXISTS price_book (
 CREATE INDEX IF NOT EXISTS price_book_item ON price_book (country, item_key);
 `;
 
+/**
+ * Version 3 (run 8, task 16.1): searched grocery prices, reused for everyone while sharing is on (prices/book.ts shareSearchPrices).
+ * In the clear like price_book, and it holds less: no user key, no contributor, no label, no query text. One row per country, main
+ * shop, item key and loyalty flag ('regular' or a scheme, never both in one row); a new search replaces it.
+ */
+const SEARCHED_PRICES_SCHEMA = `
+CREATE TABLE IF NOT EXISTS searched_prices (
+  country TEXT NOT NULL,
+  shop_key TEXT NOT NULL,
+  item_key TEXT NOT NULL,
+  loyalty TEXT NOT NULL,
+  price_minor INTEGER NOT NULL CHECK (price_minor > 0),
+  currency TEXT NOT NULL,
+  url TEXT NOT NULL,
+  seen_day TEXT NOT NULL,
+  ends_day TEXT,
+  PRIMARY KEY (country, shop_key, item_key, loyalty)
+) STRICT;
+`;
+
 const hasTable = (db: DatabaseSync, name: string): boolean => !!db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 
 /**
@@ -292,6 +316,7 @@ function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, rel
       try {
         d.exec(SCHEMA);
         d.exec(PRICE_BOOK_SCHEMA);
+        d.exec(SEARCHED_PRICES_SCHEMA);
         d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
         d.exec('COMMIT');
       } catch (e) {
@@ -301,7 +326,9 @@ function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, rel
     } else if (version === 1) {
       db.exec(SCHEMA); // as every open of a version-1 file did (IF NOT EXISTS: a file from before the events table gains it)
     } else if (!hasTable(db, 'price_book')) {
-      throw new StoreError('The database says it is version 2 but has no price book, so it was not opened and was not changed. Restore a backup.');
+      throw new StoreError(`The database says it is version ${version} but has no price book, so it was not opened and was not changed. Restore a backup.`);
+    } else if (version >= 3 && !hasTable(db, 'searched_prices')) {
+      throw new StoreError('The database says it is version 3 but has no searched prices, so it was not opened and was not changed. Restore a backup.');
     }
     return { db, version };
   } catch (e) {
@@ -459,10 +486,21 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       try {
         tx(() => {
           db.exec(PRICE_BOOK_SCHEMA);
-          db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+          db.exec('PRAGMA user_version = 2');
         });
       } catch {
         throw new StoreError('The database could not be upgraded to this version of Stash (is the disk full?), so it was not opened and was not changed.');
+      }
+    }
+    if (openedVersion >= 1 && openedVersion < 3) {
+      // Version 2 -> 3 (task 16.1): the searched prices table and the version, in one transaction of its own.
+      try {
+        tx(() => {
+          db.exec(SEARCHED_PRICES_SCHEMA);
+          db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        });
+      } catch {
+        throw new StoreError('The database could not be upgraded to this version of Stash (is the disk full?), so it was not opened. It is still a whole earlier version.');
       }
     }
   } catch (e) {
@@ -486,6 +524,14 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     groups: db.prepare('SELECT DISTINCT country, shop_key, item_key FROM price_book'),
     group: db.prepare('SELECT * FROM price_book WHERE country = ? AND shop_key = ? AND item_key = ?'),
     count: db.prepare('SELECT count(*) AS n FROM price_book'),
+    searchedGroup: db.prepare('SELECT * FROM searched_prices WHERE country = ? AND shop_key = ? AND item_key = ?'),
+    searchedPut: db.prepare(
+      'INSERT INTO searched_prices (country, shop_key, item_key, loyalty, price_minor, currency, url, seen_day, ends_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) '
+      + 'ON CONFLICT(country, shop_key, item_key, loyalty) DO UPDATE SET price_minor = excluded.price_minor, currency = excluded.currency, '
+      + 'url = excluded.url, seen_day = excluded.seen_day, ends_day = excluded.ends_day',
+    ),
+    searchedDelete: db.prepare('DELETE FROM searched_prices WHERE country = ? AND shop_key = ? AND item_key = ? AND loyalty = ?'),
+    searchedCount: db.prepare('SELECT count(*) AS n FROM searched_prices'),
   };
   const priceBackend: PriceBookBackend = {
     tx,
@@ -499,6 +545,10 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       .map((g) => ({ country: g.country as CountryCode, shopKey: g.shop_key, itemKey: g.item_key })),
     group: (country, shopKey, itemKey) => (priceStmt.group.all(country, shopKey, itemKey) as unknown as PriceRowDb[]).map(priceRowFromDb),
     count: () => (priceStmt.count.get() as { n: number }).n,
+    searchedGroup: (country, shopKey, itemKey) => (priceStmt.searchedGroup.all(country, shopKey, itemKey) as unknown as SearchedRowDb[]).map(searchedRowFromDb),
+    searchedPut: (r) => { priceStmt.searchedPut.run(r.country, r.shopKey, r.itemKey, r.loyalty, r.priceMinor, r.currency, r.url, r.seenDay, r.endsDay); },
+    searchedDelete: (k) => { priceStmt.searchedDelete.run(k.country, k.shopKey, k.itemKey, k.loyalty); },
+    searchedCount: () => (priceStmt.searchedCount.get() as { n: number }).n,
   };
   const prices = createPriceBook(priceBackend, (userId, country, shopKey, itemKey) => sealer.mac('price', priceContributorInput(userId, country, shopKey, itemKey)));
 
@@ -662,6 +712,18 @@ function priceRowFromDb(r: PriceRowDb): StoredPriceRow {
     country: r.country as CountryCode, shopKey: r.shop_key, itemKey: r.item_key, label: r.label, size: r.size ?? null,
     priceMinor: Number(r.price_minor), currency: r.currency as CurrencyCode, loyaltyMinor: r.loyalty_minor === null ? null : Number(r.loyalty_minor),
     loyaltyScheme: (r.loyalty_scheme ?? null) as LoyaltyScheme | null, seenDay: r.seen_day, source: r.source === 'receipt' ? 'receipt' : 'typed', contributors,
+  };
+}
+
+/** A row of the searched_prices table as SQLite returns it (task 16.1). */
+interface SearchedRowDb {
+  country: string; shop_key: string; item_key: string; loyalty: string; price_minor: number; currency: string; url: string; seen_day: string; ends_day: string | null;
+}
+
+function searchedRowFromDb(r: SearchedRowDb): SearchedPriceRow {
+  return {
+    country: r.country as CountryCode, shopKey: r.shop_key, itemKey: r.item_key, loyalty: r.loyalty as SearchedPriceRow['loyalty'],
+    priceMinor: Number(r.price_minor), currency: r.currency as CurrencyCode, url: r.url, seenDay: r.seen_day, endsDay: r.ends_day ?? null,
   };
 }
 
