@@ -103,8 +103,10 @@ const DRINKS = String.raw`beers?|lagers?|ales?|ciders?|wines?|prosecco|champagne
 
 /** Kinds of drink whose name has another, common sense, each with its own exceptions. */
 const DRINK_KINDS = any(
-  // "IPA" is also isopropyl alcohol ("99% IPA", "IPA cleaner").
-  String.raw`(?<!%[- ]?)ipas?(?![- ]?(?:\d|cleaners?|cleaning|solutions?|liquids?|wipes?|sprays?|alcohol|isopropyl)\b)`,
+  // "IPA" is also isopropyl alcohol ("99% IPA", "IPA 70%", "isopropyl IPA", "IPA cleaner"). Only a cleaning strength (50% to 100%)
+  // lets it through: a beer's own strength ("Punk IPA 5.4%") and a pack or a size ("IPA 4 pack", "IPA 6 x 330ml") are beer. A size
+  // alone ("IPA 500ml", "IPA 1L") is blocked too: beer comes in 500ml, and blocking is the safe side.
+  String.raw`(?<!(?:(?:[5-9]\d|100)(?:\.\d+)?\s*%|isopropyl(?:[- ]alcohol)?)[- ]?)ipas?(?![- ]?(?:(?:cleaners?|cleaning|solutions?|liquids?|wipes?|sprays?|alcohol|isopropyl)\b|(?:[5-9]\d|100)(?:\.\d+)?\s*%))`,
   // "stout" is also an adjective ("stout walking boots").
   String.raw`stouts?(?![- ]?(?:boots?|shoes?|walking|sticks?|ropes?|cords?|cardboard|paper|box(?:es)?|bags?|canvas|leather|gloves?|twine|thread|fabric)\b)`,
   // "bourbon biscuits", "bourbon creams", "bourbon vanilla".

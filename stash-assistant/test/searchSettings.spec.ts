@@ -71,7 +71,9 @@ const BLOCKED: string[] = [
   'find me merlot', 'find me pinot grigio', 'find me pinot noir', 'find me malbec', 'find me sauvignon blanc', 'find me chardonnay',
   'find me shiraz', 'find me rioja', 'find me cava', 'find me rosé wine', 'find me a bottle of rosé', 'find me champagne under £30',
   // by kind
-  'find me an ipa', 'find me a stout', 'find me some lager', 'find me pale ale', 'find me bourbon', 'find me sake', 'find me mead',
+  'find me an ipa', 'find me ipa 4 pack', 'find me camden ipa 6 x 330ml', 'find me ipa 500ml',
+  // the find's item reader stops at "99.9%" (a long figure), so this would search "ipa" alone: a beer, blocked (the basket line is not)
+  'find me ipa 99.9% 1l', 'find me a stout', 'find me some lager', 'find me pale ale', 'find me bourbon', 'find me sake', 'find me mead',
   // and the rest of the review's list
   'find me a dry herb vaporiser', 'find me bear spray',
   // a drink beside a near-miss word that is not one: still the drink
@@ -109,6 +111,8 @@ const ALLOWED: [string, string][] = [
   ['find me heineken 0.0', 'heineken 0.0'], ['find me a steam vaporiser', 'steam vaporiser'], ['find me stout walking boots', 'stout walking boots'],
   ['find me a kale salad bowl', 'kale salad bowl'], ['find me a sale rail', 'sale rail'], ['find me a whisky tasting glass set', 'whisky tasting glass set'],
   ['find me a rose gold necklace', 'rose gold necklace'], ['find me a beer pong set', 'beer pong set'],
+  ['find me ipa 70% spray', 'ipa 70% spray'], ['find me ipa 70% 1 litre', 'ipa 70% 1 litre'], ['find me isopropyl ipa', 'isopropyl ipa'],
+  ['find me ipa cleaner', 'ipa cleaner'],
 ];
 
 describe('130: what is never searched (readFindSentence)', () => {
@@ -154,10 +158,16 @@ describe('130: what is never searched (readFindSentence)', () => {
       'Bacardi Carta Blanca', 'Captain Morgan Spiced', 'Baileys Original', 'WKD Blue', 'White Claw Black Cherry', "Jacob's Creek Shiraz",
       'Merlot 75cl', 'PINOT GRIGIO', 'Pinot Noir', 'Malbec', 'Sauvignon Blanc', 'Chardonnay', 'Rioja Reserva', 'Cava Brut', 'Prosecco DOC',
       'Rosé 75cl', 'Champagne', 'BrewDog Punk IPA', 'Oatmeal Stout', 'Bourbon', 'Sake', 'Mead',
+      // IPA as beer: a pack, a size or a beer's own strength (re-review of 15.2)
+      'IPA 4 pack', 'CAMDEN IPA 4 PACK', 'IPA 6 x 330ml', 'IPA 4x440ml', 'IPA 500ml', 'IPA 1L', 'Punk IPA 5.4%', '5.6% IPA', 'IPA',
     ]) {
       expect(isBlockedFind(line), line).toBe(true);
     }
-    for (const line of ['Ginger Ale', 'Bourbon Biscuits', 'Bourbon creams', 'Fever-Tree Tonic', 'Kale', 'rose gold', 'Corona', 'Heineken 0.0', 'Guinness World Records 2027']) {
+    for (const line of [
+      'Ginger Ale', 'Bourbon Biscuits', 'Bourbon creams', 'Fever-Tree Tonic', 'Kale', 'rose gold', 'Corona', 'Heineken 0.0', 'Guinness World Records 2027',
+      // IPA as isopropyl alcohol: a cleaning strength, or named as isopropyl
+      'IPA 70%', 'IPA 99.9% 1L', 'IPA 99% 500ml', '99% IPA', '99.9% IPA 1 litre', 'isopropyl IPA', 'isopropyl alcohol IPA 1L', 'IPA cleaner', 'IPA wipes',
+    ]) {
       expect(isBlockedFind(line), line).toBe(false);
     }
   });
