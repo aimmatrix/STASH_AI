@@ -387,6 +387,8 @@ export function itemFromPhrase(phrase: string): string {
             // A bare number ends the name unless it is a model or size the name needs ("iphone 15"): kept only after a word.
             if (words.length === 0 || w.length > 4) break;
         }
+        // "gin and tonic glasses", "gin & tonic glasses": one name, not "gin" (task 15.2 review). "gin and tonic" alone is still gin.
+        if ((w === 'and' || w === '&') && words.length > 0 && tokens[i + 1]?.word.toLowerCase() === 'tonic') { words.push(tok.word); continue; }
         if (ITEM_STOP.has(w)) break;
         // "headphones up to £70": a limit, not part of the name ("make up remover" stays whole).
         if (w === 'up' && tokens[i + 1]?.word.toLowerCase() === 'to') break;

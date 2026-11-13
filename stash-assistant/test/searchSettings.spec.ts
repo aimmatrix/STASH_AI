@@ -1,6 +1,8 @@
 // Task 15.2 (run 8): search settings, under SEARCH_ENABLED=1 only.
 //   130  more items are never searched: weapons, vapes and tobacco, alcohol, gambling products (same line as adult items); kitchen
 //        knives, "wine glass" and other near-misses are still found; a basket line for beer or a vape is shown, never searched.
+//        Review of 15.2: drinks by brand, grape and style are blocked too (receipt lines name them so); "gin and tonic glasses",
+//        "pistol grip drill" and the like are found; a money question naming a drink, a vape or a bet goes to the router as before.
 //   136  a find's page read may take FIND_PAGE_READ_TIMEOUT_MS (25 s) and the whole find FIND_DEADLINE_MS (40 s); a grocery lookup
 //        keeps its 6 s read and 15 s deadline.
 //   127  a cap the person typed ("around £50", "under £50") goes to Parallel as "under £50" (SEND_CAP_TO_SEARCH); never a plan figure,
@@ -59,6 +61,21 @@ const BLOCKED: string[] = [
   "where's cheapest for a crate of lager", 'any good bourbon whiskey', 'find me a home brew kit', 'find me some alcohol',
   // gambling products
   'find me lottery tickets', 'find me scratch cards', 'find me poker chips', 'find me a slot machine', 'find me a roulette wheel',
+  // review of 15.2: alcohol by brand (a receipt line names the brand, not the drink)
+  'find me stella artois', 'find me budweiser', 'find me heineken', 'find me guinness', 'find me carling', "find me foster's",
+  'find me peroni', 'find me corona extra', 'find me birra moretti', 'find me strongbow', 'find me magners', 'find me kopparberg',
+  'find me thatchers gold', 'find me smirnoff', 'find me smirnoff ice', "find me gordon's pink", 'find me bombay sapphire',
+  "find me jack daniel's", 'find me jack daniels', 'find me jameson', 'find me bacardi', 'find me captain morgan', 'find me baileys',
+  'find me wkd', 'find me white claw', "find me jacob's creek",
+  // by grape or style
+  'find me merlot', 'find me pinot grigio', 'find me pinot noir', 'find me malbec', 'find me sauvignon blanc', 'find me chardonnay',
+  'find me shiraz', 'find me rioja', 'find me cava', 'find me rosé wine', 'find me a bottle of rosé', 'find me champagne under £30',
+  // by kind
+  'find me an ipa', 'find me a stout', 'find me some lager', 'find me pale ale', 'find me bourbon', 'find me sake', 'find me mead',
+  // and the rest of the review's list
+  'find me a dry herb vaporiser', 'find me bear spray',
+  // a drink beside a near-miss word that is not one: still the drink
+  'find me beer and red bull', 'find me wine and glasses', 'find me a wine gift set',
 ];
 
 const ALLOWED: [string, string][] = [
@@ -81,6 +98,17 @@ const ALLOWED: [string, string][] = [
   // and nothing that only looks like one
   ['find me a smoke alarm', 'smoke alarm'], ['find me a ginger cake', 'ginger cake'], ['find me a vaporub', 'vaporub'],
   ['find me running shoes under £60', 'running shoes'],
+  // review of 15.2: near-misses that were refused, and near-misses of the new words
+  ['find me gin and tonic glasses', 'gin and tonic glasses'], ['find me a wine bottle opener', 'wine bottle opener'],
+  ['find me a beer stein', 'beer stein'], ['find me beer batter mix', 'beer batter mix'], ['find me vodka pasta sauce', 'vodka pasta sauce'],
+  ['find me penne alla vodka sauce', 'penne alla vodka sauce'], ['find me a pistol grip drill', 'pistol grip drill'],
+  ['find me a rifle paper co notebook', 'rifle paper co notebook'], ['find me ginger ale', 'ginger ale'],
+  ['find me bourbon biscuits under £5', 'bourbon biscuits'], ['find me champagne flutes under £20', 'champagne flutes'],
+  ['find me prosecco glasses', 'prosecco glasses'], ['find me lager glasses', 'lager glasses'], ['find me a corona', 'corona'],
+  ['find me a corona pine wardrobe', 'corona pine wardrobe'], ['find me a guinness world records book', 'guinness world records book'],
+  ['find me heineken 0.0', 'heineken 0.0'], ['find me a steam vaporiser', 'steam vaporiser'], ['find me stout walking boots', 'stout walking boots'],
+  ['find me a kale salad bowl', 'kale salad bowl'], ['find me a sale rail', 'sale rail'], ['find me a whisky tasting glass set', 'whisky tasting glass set'],
+  ['find me a rose gold necklace', 'rose gold necklace'], ['find me a beer pong set', 'beer pong set'],
 ];
 
 describe('130: what is never searched (readFindSentence)', () => {
@@ -114,6 +142,22 @@ describe('130: what is never searched (readFindSentence)', () => {
       expect(isBlockedFind(line), line).toBe(true);
     }
     for (const line of ['ginger beer', 'wine gums', 'rum and raisin ice cream', 'beer battered cod', 'white wine vinegar', 'brandy butter', 'apple cider vinegar', 'milk', 'bread']) {
+      expect(isBlockedFind(line), line).toBe(false);
+    }
+  });
+
+  it('basket lines as a receipt writes them: brands, grapes and kinds are never searched', () => {
+    for (const line of [
+      'STELLA ARTOIS 4X440ML', 'Budweiser 12 x 300ml', 'Heineken', 'GUINNESS DRAUGHT 4PK', 'Carling 18 pack', "Foster's", 'FOSTERS 10X440ML',
+      'Peroni Nastro Azzurro', 'Corona Extra 12pk', 'Birra Moretti', 'Strongbow Dark Fruit', 'Magners Original', 'Kopparberg Mixed Fruit',
+      'Thatchers Gold', 'SMIRNOFF RED 70CL', 'Smirnoff Ice', "Gordon's Pink 70cl", 'Bombay Sapphire', "Jack Daniel's Old No.7", 'Jameson',
+      'Bacardi Carta Blanca', 'Captain Morgan Spiced', 'Baileys Original', 'WKD Blue', 'White Claw Black Cherry', "Jacob's Creek Shiraz",
+      'Merlot 75cl', 'PINOT GRIGIO', 'Pinot Noir', 'Malbec', 'Sauvignon Blanc', 'Chardonnay', 'Rioja Reserva', 'Cava Brut', 'Prosecco DOC',
+      'Rosé 75cl', 'Champagne', 'BrewDog Punk IPA', 'Oatmeal Stout', 'Bourbon', 'Sake', 'Mead',
+    ]) {
+      expect(isBlockedFind(line), line).toBe(true);
+    }
+    for (const line of ['Ginger Ale', 'Bourbon Biscuits', 'Bourbon creams', 'Fever-Tree Tonic', 'Kale', 'rose gold', 'Corona', 'Heineken 0.0', 'Guinness World Records 2027']) {
       expect(isBlockedFind(line), line).toBe(false);
     }
   });
@@ -155,8 +199,8 @@ function kettleModel(): FakeLlm {
   });
 }
 
-async function chat() {
-  for (const [k, v] of Object.entries(SEARCH_ENV)) vi.stubEnv(k, v);
+async function chat(env: Record<string, string> = SEARCH_ENV) {
+  for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
   const store = createStore();
   const clock = createClock('2026-11-10T10:00:00.000Z');
   const deps: Deps = { store, clock, llm: kettleModel(), send: createRecordingSender(store, clock), log: () => {} };
@@ -181,19 +225,44 @@ describe('130 through the router: one line, no fetch; a near-miss is searched', 
   beforeEach(() => { vi.stubEnv('SEARCH_ENABLED', ''); vi.stubEnv('PARALLEL_API_KEY', ''); });
   afterEach(async () => { await findsSettled(); vi.unstubAllEnvs(); globalThis.fetch = thrower; });
 
-  it.each(['find me a bottle of vodka', 'find me a hunting knife', 'find me a vape', 'find me scratch cards'])('%s -> the adult-items line, nothing spent', async (t) => {
+  it.each(['find me a bottle of vodka', 'find me a hunting knife', 'find me a vape', 'find me scratch cards', 'find me stella artois', 'find me merlot', 'find me smirnoff ice'])('%s -> the adult-items line, nothing spent', async (t) => {
     const w = await chat();
     expect(await w.text(t)).toEqual([findBlocked()]);
     expect(w.p.calls).toEqual([]);
     expect(w.store.require(w.userId).searchUse).toBeUndefined();
   });
 
-  it.each(['find me wine glasses under £20', 'find me a kitchen knife'])('%s -> "Looking now." and a search', async (t) => {
+  it.each(['find me wine glasses under £20', 'find me a kitchen knife', 'find me gin and tonic glasses', 'find me a wine bottle opener', 'find me a pistol grip drill'])('%s -> "Looking now." and a search', async (t) => {
     const w = await chat();
     const out = await w.text(t);
     expect(out[0]).toBe(lookingNow());
     expect(out).toHaveLength(2);
     expect(w.p.calls.some((c) => c.url.endsWith('/v1/search'))).toBe(true);
+  });
+
+  // Review of 15.2, finding 1: a money question that names a drink, a vape or a bet is not a find. Before the fix the whole sentence
+  // was checked against the list first, and each of these got the refusal line; at 62afd7d4 (and now) the router answers it.
+  const MONEY_QUESTIONS = [
+    'find out how much I spent on beer', 'find out what I spent on wine this month', 'find the payment from Majestic Wine',
+    'look for ways to cut my alcohol spending', 'find time to quit vaping',
+  ];
+
+  it.each(MONEY_QUESTIONS)('%s -> not a find: it names a blocked word, yet goes to the router', (t) => {
+    expect(BLOCKED_FIND_RE.test(t)).toBe(true); // what made it a refusal before the fix
+    expect(readFindSentence(t, { names: [], currency: 'GBP', country: 'GB' })).toBeNull();
+  });
+
+  it.each(MONEY_QUESTIONS)('%s -> the same reply with SEARCH_ENABLED=1 as with it unset, no fetch', async (t) => {
+    const on = await chat();
+    const withSearch = await on.text(t);
+    expect(on.p.calls).toEqual([]);
+    expect(on.store.require(on.userId).searchUse).toBeUndefined();
+    vi.unstubAllEnvs();
+    const off = await chat({ SEARCH_ENABLED: '', PARALLEL_API_KEY: '' });
+    const without = await off.text(t);
+    expect(withSearch).toEqual(without);
+    expect(withSearch).not.toContain(findBlocked());
+    expect(withSearch[0]).toMatch(/^Did you mean one of these\?/);
   });
 
   it('"can I afford a £20 bottle of vodka?" never ends with the find offer (the label is checked, not only "bottle")', async () => {
@@ -468,6 +537,52 @@ describe('130 in a basket: beer and wine are shown as "No price yet", never sear
     expect(w.state.searchUse?.priceLookups).toBe(1);
     const kept = (w.state.baskets ?? []).find((b) => b.source === 'typed')!;
     expect(kept.items.map((i) => i.name)).toEqual(['semi skimmed milk', 'beer', 'wine']);
+  });
+});
+
+describe('130 in a basket, as a receipt names them: a brand, a grape or a style is shown as "No price yet", never searched', () => {
+  afterEach(() => { vi.unstubAllEnvs(); globalThis.fetch = thrower; });
+
+  it('a grocery lookup for a brand or grape line spends nothing and fetches nothing', async () => {
+    const store = createStore();
+    store.put(person());
+    const noFetch = (() => { throw new Error('a blocked line made a fetch'); }) as unknown as typeof fetch;
+    for (const item of ['stella artois', 'smirnoff ice', 'pinot grigio', 'merlot', 'guinness', 'wkd', 'a dry herb vaporiser']) {
+      const r = await lookupGroceryPrice('u1', { item, shop: 'Tesco', country: 'GB', today: DAY }, searchDeps(store, noFetch));
+      expect(r, item).toEqual({ status: 'empty', evidence: null });
+    }
+    expect(store.require('u1').searchUse).toBeUndefined();
+  });
+
+  it('end to end: "semi skimmed milk, stella artois and pinot grigio" searches the milk only, and keeps the other two', async () => {
+    vi.stubEnv('BASKETS_ENABLED', '1');
+    for (const [k, v] of Object.entries(SEARCH_ENV)) vi.stubEnv(k, v);
+    const calls: string[] = [];
+    const page = fixture.pages['tesco-clubcard'];
+    globalThis.fetch = (async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      const b = JSON.parse(String(init?.body ?? '{}'));
+      calls.push(String(init?.body ?? ''));
+      if (url.endsWith('/v1/search')) {
+        const q = (b.search_queries ?? []).join(' ');
+        return json({ results: /semi skimmed milk/i.test(q) ? [{ url: page.url, title: page.title, publish_date: null, excerpts: page.excerpts }] : [] });
+      }
+      return json({ errors: [], results: (b.urls as string[]).filter((u) => u === page.url).map((u) => ({ url: u, title: page.title, publish_date: null, excerpts: page.excerpts, full_content: page.full_content, acquired_at: '2026-11-09T08:00:00Z' })) });
+    }) as unknown as typeof fetch;
+    const llm = new FakeLlm({ structured: (_s: string, user: string) => (/Wanted item: semi skimmed milk/.test(user) ? { readings: [{
+      sourceIndex: 0, isProductPage: true, isWantedItem: true, isAdultProduct: false,
+      title: 'Tesco British Semi Skimmed Milk 2.272L, 4 Pints', price: 2.5, priceText: '£2.50', loyaltyPrice: 2.0, loyaltyText: '£2.00 Clubcard Price',
+    }] } : { readings: [] }) });
+    const w = await basketAsked(llm);
+    const out = await w.say('semi skimmed milk, stella artois and pinot grigio');
+    const priced = out.map((m) => m.text).join('\n');
+    expect(priced).toMatch(/No price yet for stella artois and pinot grigio\./i);
+    expect(priced).toContain('Semi skimmed milk about £2.50');
+    expect(calls.filter((c) => c.includes('search_queries'))).toHaveLength(1);
+    expect(calls.join(' ')).not.toMatch(/stella|artois|pinot|grigio/i);
+    expect(w.state.searchUse?.priceLookups).toBe(1);
+    const kept = (w.state.baskets ?? []).find((b) => b.source === 'typed')!;
+    expect(kept.items.map((i) => i.name.toLowerCase())).toEqual(['semi skimmed milk', 'stella artois', 'pinot grigio']);
   });
 });
 

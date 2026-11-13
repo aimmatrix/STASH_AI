@@ -24,7 +24,7 @@ import { featureOn, searchLimits } from '../features';
 import { currentCurrency } from '../money';
 import { withinBounds, type ShoppingOfferV1, type ShoppingRequestV1 } from '../search/contract';
 import { buildShoppingRequest, findRequestFromText, itemFromPhrase, maskForSearch, type ShoppingIntentResult } from '../search/intent';
-import { BLOCKED_FIND_RE } from '../search/blocked';
+import { ADULT_FIND_RE, BLOCKED_FIND_RE } from '../search/blocked';
 import { isSupportedMarket, priceTextSupports } from '../search/offers';
 import { globalLeft, personLeft, searchKey, searchPaused } from '../search/quota';
 import { findOptions, type FindResult } from '../search/service';
@@ -130,18 +130,39 @@ export function readFindSentence(raw: string, o: { names: readonly string[]; cur
   // Advice ("find me the best shares") is never searched: the router gives its usual line.
   if (isAdviceRequest(raw)) return null;
   const text = withoutNames(phrase, o.names);
+  // Adult items, before anything else, as run 7.
+  if (ADULT_FIND_RE.test(text)) return { kind: 'blocked' };
+  const read = readFindText(text, o);
+  // Not a find at all ("find out how much I spent on beer", "find the payment from Majestic Wine", "find time to quit vaping"): the
+  // router reads it exactly as before task 15.2. Only a sentence that IS a find is checked against the rest of the list (task 15.2).
+  if (read === null) return null;
+  // ...except a blocked product whose own last word is a money word: "scratch cards" (a card) is the product, not a record.
+  if (read.kind === 'not_an_item') return BLOCKED_AT_END_RE.test(read.item) ? { kind: 'blocked' } : null;
   if (BLOCKED_FIND_RE.test(text)) return { kind: 'blocked' };
+  if (read.kind === 'search' && BLOCKED_FIND_RE.test(read.request.query)) return { kind: 'blocked' };
+  return read;
+}
+
+/** A blocked word or phrase that ends the item ("scratch cards"), not one inside it ("beer transactions"). */
+const BLOCKED_AT_END_RE = new RegExp(`(?:${BLOCKED_FIND_RE.source})\\s*$`, 'i');
+
+/**
+ * The run 7 reading of a find's text (names taken out, adult items already refused). Null = not a find (its first word is a money
+ * or time word); 'not_an_item' = not a find, its item's head word is one ("the payment from Tesco"). Pure.
+ */
+function readFindText(text: string, o: { currency: string; country: string }): FindReading | { kind: 'not_an_item'; item: string } | null {
   // "find out what I spent", "find time for the gym", "any good ideas for dinner": not a find at all.
   if (NOT_AN_ITEM.has(firstWord(text))) return null;
   if (SPLIT_AMOUNT_RE.test(text)) return { kind: 'skip', reason: 'unclear_amount' };
   const read = findRequestFromText({ text, currency: o.currency, country: o.country });
   if (read.kind === 'skip') {
     // "find me something", "look for it": a find with nothing named. "find the payment from Tesco" is not a find at all.
-    if (read.reason === 'no_query' && NOT_AN_ITEM.has(headWord(itemFromPhrase(maskForSearch(text)) || text))) return null;
+    const item = itemFromPhrase(maskForSearch(text)) || text;
+    if (read.reason === 'no_query' && NOT_AN_ITEM.has(headWord(item))) return { kind: 'not_an_item', item };
     return { kind: 'skip', reason: read.reason };
   }
-  if (NOT_AN_ITEM.has(headWord(read.request.query))) return null;
-  if (BLOCKED_FIND_RE.test(read.request.query)) return { kind: 'blocked' };
+  if (NOT_AN_ITEM.has(headWord(read.request.query))) return { kind: 'not_an_item', item: read.request.query };
+  if (ADULT_FIND_RE.test(read.request.query)) return { kind: 'blocked' };
   return read;
 }
 
