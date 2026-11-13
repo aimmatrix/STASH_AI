@@ -45,14 +45,16 @@ const fp = (id: string, payer: string, o: Partial<Txn> = {}): Txn => ({ id, date
 
 interface Sent { kind: OutboundKind; text: string; opts?: SendOptions }
 
-async function world(o: { urgent?: boolean; splits?: (at: string) => SplitBill[]; route?: () => SendRoute; refuse?: () => boolean } = {}) {
+async function world(o: { urgent?: boolean; splits?: (at: string) => SplitBill[]; route?: () => SendRoute; refuse?: () => boolean; driftMs?: number } = {}) {
   vi.stubEnv('SPLIT_ENABLED', '1');
   if (o.urgent) vi.stubEnv('URGENT_NOTES_ENABLED', '1');
   const store = createStore();
   const clock = createClock('2026-11-09T09:00:00Z');
   const rec = createRecordingSender(store, clock);
   const sent: Sent[] = [];
+  let drift = 0; // set after sign-up: the sender stamps its message this much later than the caller's now (a real clock moves)
   const send = Object.assign(async (userId: string, kind: OutboundKind, text: string, opts?: SendOptions): Promise<OutboundMessage> => {
+    if (drift) clock.set(new Date(clock.now().getTime() + drift).toISOString());
     const m = await rec(userId, kind, text);
     sent.push({ kind, text, ...(opts ? { opts } : {}) });
     return o.refuse?.() ? { ...m, delivery: { channel: 'whatsapp', ok: false, status: 'refused' } } : m;
@@ -71,6 +73,7 @@ async function world(o: { urgent?: boolean; splits?: (at: string) => SplitBill[]
   refresh(st, clock.now());
   store.put(st);
   sent.length = 0;
+  drift = o.driftMs ?? 0;
   const s = () => store.require(userId);
   const say = async (text: string) => handleInbound(deps, { userId, text, channel: 'simulator' });
   const week = () => { const d = refresh(s(), clock.now()).day; return d.spentBeforeToday + d.spentToday; };
@@ -236,6 +239,98 @@ describe('a yes or no to "Is this from Max?" is read for 24 hours, or until Stas
     w.clock.set(new Date(w.clock.now().getTime() + 60 * 60_000).toISOString());
     await w.say('yes');
     expect(w.person().status).toBe('open');
+  });
+});
+
+describe('review finding 2: the 24 hours hold on a real clock (the sender stamps its message later than the question)', () => {
+  const twoHours = (w: Awaited<ReturnType<typeof world>>) => w.clock.set(new Date(w.clock.now().getTime() + 2 * 3_600_000).toISOString());
+
+  it('urgent path (afterNewTxns): a yes two hours later marks paid', async () => {
+    const w = await world({ urgent: true, driftMs: 5 });
+    const out = await w.land(fp('c1', 'A SMITH'));
+    expect(out.map((m) => m.kind)).toEqual(['split_check']);
+    const q = w.waiting()[0];
+    expect(out[0].at > q.askedAt!).toBe(true); // stamped after askedAt
+    expect(decodeSplitAsk(q.subjectId)?.m).toBe(out[0].id);
+    twoHours(w);
+    await w.say('yes');
+    expect(w.person().status).toBe('paid');
+  });
+
+  it('riding path (the 20:30 message): a yes two hours later marks paid', async () => {
+    const w = await world({ driftMs: 5 });
+    await w.land(fp('c1', 'A SMITH'));
+    const out = await advanceTo(w.deps, londonAt(MON, '20:31'));
+    const carrier = out.find((m) => m.text.includes('Is this from Max?'))!;
+    expect(carrier).toBeDefined();
+    const q = w.waiting()[0];
+    expect(q.status).toBe('asked');
+    expect(carrier.at > q.askedAt!).toBe(true);
+    expect(decodeSplitAsk(q.subjectId)?.m).toBe(carrier.id);
+    twoHours(w);
+    await w.say('yes');
+    expect(w.person().status).toBe('paid');
+  });
+});
+
+describe('review finding 1c: a payer the history shows as a shop or a regular payer asks, and is never remembered', () => {
+  it('a card payment to MAX POWER earlier: £30 from MAX POWER asks; a yes marks paid but saves no bank name', async () => {
+    const w = await world();
+    const st = w.s();
+    st.txns.push({ id: 'shop1', date: '2026-11-02', amount: -1299, description: 'MAX POWER', counterparty: 'MAX POWER', type: 'card' });
+    w.store.put(st);
+    await w.land(fp('c1', 'MAX POWER'));
+    expect(w.person().status).toBe('open');
+    expect(w.waiting().map((q) => q.prompt)).toEqual([CHECK('MAX POWER')]);
+    ask(w);
+    const reply = await w.say('yes');
+    expect(reply[0].text).not.toMatch(/Next time/);
+    expect(w.person().status).toBe('paid');
+    expect(getKnowledge(w.s(), 'payer_alias', 'max power')).toBeUndefined();
+  });
+
+  it('two earlier credits from A SMITH on different days (a regular payer): even a confirmed bank name only asks; no new one is saved', async () => {
+    const w = await world();
+    const st = w.s();
+    st.txns.push(fp('r1', 'A SMITH', { date: '2026-10-01', amount: 5000 }), fp('r2', 'A SMITH', { date: '2026-10-15', amount: 5000 }));
+    w.store.put(st);
+    await w.land(fp('c1', 'A SMITH'));
+    const q = ask(w);
+    expect(decodeSplitAsk(q.subjectId)).toMatchObject({ why: 'business', nb: true });
+    await w.say('yes');
+    expect(getKnowledge(w.s(), 'payer_alias', 'a smith')).toBeUndefined();
+  });
+
+  it('earlier split repayments from the same name do not make a regular payer: each later exact share is still sure', async () => {
+    const w = await world({ splits: (at) => [split(at), split(at, { n: 2, totalMinor: 3000, ownShareMinor: 1500, people: [{ name: 'Max', owedMinor: 1500, status: 'open', ref: 'STASH-MM12' }] }),
+      split(at, { n: 3, totalMinor: 2000, ownShareMinor: 1000, people: [{ name: 'Max', owedMinor: 1000, status: 'open', ref: 'STASH-MM13' }] })] });
+    await w.land(fp('c1', 'MAX POWER'));
+    w.set(TUE, '12:00');
+    await w.land(fp('c2', 'MAX POWER', { date: TUE, amount: 1500 }));
+    w.set('2026-11-11', '12:00');
+    await w.land(fp('c3', 'MAX POWER', { date: '2026-11-11', amount: 1000 }));
+    expect([1, 2, 3].map((n) => w.person(n).status)).toEqual(['paid', 'paid', 'paid']);
+    expect(w.waiting()).toEqual([]);
+  });
+});
+
+describe('review finding 3: an undo forgets only a bank name its own answer saved', () => {
+  const world2 = () => world({ splits: (at) => [split(at), split(at, { n: 2, totalMinor: 4500, ownShareMinor: 1500, people: [
+    { name: 'Max', owedMinor: 1500, status: 'open', ref: 'STASH-MM12' }, { name: 'Priya', owedMinor: 1500, status: 'open', ref: 'STASH-PP12' }] })] });
+
+  it.each(['no', 'yes'])('a later question about the same name ("two" shares), answered "%s" then undone, keeps the first yes\'s bank name', async (answer) => {
+    const w = await world2();
+    await w.land(fp('c1', 'A SMITH'));
+    ask(w);
+    await w.say('yes');
+    expect(getKnowledge(w.s(), 'payer_alias', 'a smith')).toBeDefined();
+    // £15 from A SMITH: Max's and Priya's £15 both fit, so it asks (about Max, whose confirmed name it is).
+    await w.land(fp('c2', 'A SMITH', { amount: 1500 }));
+    expect(w.waiting().map((q) => decodeSplitAsk(q.subjectId)?.why)).toEqual(['two']);
+    ask(w);
+    await w.say(answer);
+    await w.say('undo');
+    expect(getKnowledge(w.s(), 'payer_alias', 'a smith')).toMatchObject({ value: 'max', status: 'active' });
   });
 });
 

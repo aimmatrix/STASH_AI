@@ -18,7 +18,7 @@
 // that is due is handed to composeProactive, which makes the day's single message out of them, and
 // sendProactive (below) is the only place a proactive message is sent. A promised event text that
 // the day's message could not carry stays owed (brain/memory.ts eventsOwed) and goes first thing.
-import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, SendOptions, SendRoute, Snapshot, Txn, UserState, WeekReview } from '../types';
+import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Question, SendOptions, SendRoute, Snapshot, Txn, UserState, WeekReview } from '../types';
 import * as copy from '../copy/messages';
 import { billAmount, checkMessage, dueWhen, LIMITS } from '../copy/format';
 import { refresh, releaseStaleQuestion } from '../brain/context';
@@ -29,7 +29,7 @@ import { addToGoal } from '../engine/goals';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
 import { noAskCoversQuestion } from '../brain/knowledge';
-import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked } from '../brain/splitPaid';
+import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked, splitQuestionCarriedBy } from '../brain/splitPaid';
 import { sendUrgent } from '../brain/urgent';
 import { urgentNotesOn } from '../features';
 import { splitOn } from '../brain/splitTurn';
@@ -160,6 +160,8 @@ interface Ctx {
   sent: OutboundMessage[];
   /** Set by the 18:00 evening message only: today's Sunday review is going out in it, so the trial pay link may ride on it (brain/trial.ts). */
   reviewToday?: boolean;
+  /** Run 8 review finding 2: the split_paid question withQuestion just put on the message being sent (its id is recorded after the send). */
+  carried?: Question;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -379,6 +381,7 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
   const message = await claimDayAndSend(c, exempt, () => send(c, composed.kind, text));
+  if (c.carried) { splitQuestionCarriedBy(c.carried, message.id); delete c.carried; }
   if (second && !wasRefused(message)) delete state.flags.plainReminderDay;
   for (const p of composed.carried) p.afterSend?.(message);
   // The weekly review, whether it led the message or rode on one (the pay link's, say). Once per review: the day is the key, and a review
@@ -777,7 +780,7 @@ function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
   q.status = 'asked';
   q.askedAt = c.at.toISOString();
   state.flags.lastQueuedQuestionDay = c.day;
-  if (q.kind === 'split_paid') splitQuestionAsked(state, q, c.at, c.deps);
+  if (q.kind === 'split_paid') { splitQuestionAsked(state, q, c.at, c.deps); c.carried = q; }
   return withIt;
 }
 

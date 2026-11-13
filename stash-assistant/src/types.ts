@@ -794,6 +794,8 @@ export interface KnowledgeItem {
   at: IsoTime;
   /** As MemoryItem: 'forgotten' after "forget my Clubcard"; a forgotten item is never shown or used. */
   status: 'active' | 'forgotten';
+  /** payer_alias only (run 8 task 17.1): the key of the question whose yes saved it, so only an undo of that answer forgets it. */
+  from?: string;
 }
 
 /** One entry in the ask-once ledger (task 9.3): a question key ('basket:tesco', 'loyalty:clubcard', 'find:air fryer') and how it went. */

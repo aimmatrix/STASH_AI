@@ -69,14 +69,48 @@ describe('D1 / 146: a business is never SURE by name; a person-shaped name that 
     expect(matchCredit(credit('JAY BEE REFUNDS LTD', { text: `JAY BEE REFUNDS LTD ${JAY}` }), [share()])).toEqual({ kind: 'sure', share: share() });
   });
 
-  it('owner answer 146: the exact amount of ONE open share from a person-shaped payer with the first name as a whole word is SURE', () => {
-    for (const p of ['JAY OKAFOR', 'MR JAY OKAFOR', 'OKAFOR JAY', 'jay okafor', 'JAY A OKAFOR']) {
+  it('owner answer 146: the exact amount of ONE open share from a person-shaped payer with the first name FIRST is SURE', () => {
+    for (const p of ['JAY OKAFOR', 'MR JAY OKAFOR', 'MRS JAY SMITH', 'jay okafor', 'JAY A OKAFOR']) {
       expect(matchCredit(credit(p), [share(), priya({ leftMinor: 1500, owedMinor: 1500 })]), p).toEqual({ kind: 'sure', share: share() });
     }
-    // A business no word list knows can look like a person: the risk the owner accepted with answer 146.
-    expect(matchCredit(credit('JAY PIXELWORKS'), [share()])).toEqual({ kind: 'sure', share: share() });
     // The reference with the exact amount is sure whoever pays.
     expect(matchCredit(credit('A SMITH', { text: `A SMITH ${JAY}` }), [share()])).toEqual({ kind: 'sure', share: share() });
+  });
+
+  // Run 8 review finding 1: the reviewer's table. Each of these, for exactly the one £20 share left, ASKS; none is ever marked paid.
+  const ASK_TABLE: [payer: string, friend: string][] = [
+    ['JAY PIXELWORKS', 'Jay'], ['TOM PLUMBER', 'Tom'], ['JAY BUILDER', 'Jay'], ['JAY CLEANER', 'Jay'], ['SAM TAXI', 'Sam'], ['JAY MOTOR', 'Jay'],
+    ['JAY ELECTRICIAN', 'Jay'], ['JAY CARS', 'Jay'], ['JAY ASSOCIATES', 'Jay'], ['JAY CONSULTANCY', 'Jay'], ['JAY PROPERTY', 'Jay'],
+    ['JAY TECH', 'Jay'], ['JAY DIGITAL', 'Jay'], ['MAX EVENTS', 'Max'], ['MAX TRANSPORT', 'Max'], ['JAY HAIR', 'Jay'], ['JAY PHOTO', 'Jay'],
+    ['JAY ACCOUNTANTS', 'Jay'], ['JAY PHARMACY', 'Jay'], ['JAY DENTAL', 'Jay'], ['JAY CARE', 'Jay'], ['JAY HOMES', 'Jay'], ['JOHN LEWIS', 'John'],
+    ['TED BAKER', 'Ted'], ['JACK WILLS', 'Jack'], ['JAMES VILLAS', 'James'], ['UBER BV', 'Uber'], ['AMAZON EU SARL', 'Amazon'],
+    ['JAMES SCOTT', 'Scott'], ['SMITH JAY', 'Jay'],
+    // and the reviewer's correct-ask cases
+    ['OKAFOR J', 'Jay'], ['JAYDEN SMITH', 'Jay'], ['MRS A KHAN', 'Mum'], ['JAY PLUMBING LTD', 'Jay'], ["JAY'S CAFE", 'Jay'], ['TESCO', 'Jay'],
+    ['AMAZON', 'Jay'], ['J OKAFOR', 'Jay'], ['OKAFOR JAY', 'Jay'], ['JAY PLUMBERS', 'Jay'], ['JAY PLUMBING', 'Jay'], ['MAX CONSULTING', 'Max'],
+    ['JAY PROPERTIES', 'Jay'], ['MARKS & SPENCER', 'Marks'],
+  ];
+  it.each(ASK_TABLE)('review table: "%s" paying %s\'s exact share ASKS, never sure', (payer, friend) => {
+    const s1 = share({ name: friend });
+    const m = matchCredit(credit(payer), [s1]);
+    expect(m.kind, payer).toBe('ask');
+    // A two-shares-the-same-amount case always asks too, even from a name that is sure on its own.
+    expect(matchCredit(credit('JAY OKAFOR'), [share(), priya()]).kind).toBe('ask');
+  });
+
+  it('business words by their base, the short legal forms abroad, and brands that look like names', () => {
+    for (const p of ['UBER BV', 'AMAZON EU SARL', 'ACME GMBH', 'JAY AND CO', 'JAY PTY', 'NORDIC OY', 'TOM PLUMBER', 'TOM PLUMBERS', 'TOM PLUMBING',
+      'JAY ELECTRICIAN', 'JAY CONSULTANTS', 'JAY PROPERTIES', 'JOHN LEWIS', 'TED BAKER', 'JAMES VILLAS', 'JAY PIXELWORKS', 'JAY CODEHUB']) {
+      expect(payerShape(p), p).toBe('business');
+    }
+    for (const p of ['JAY OKAFOR', 'MRS JAY SMITH', 'MAX POWER', 'DAVID SMITH', 'PRIYA SHAH', 'JAY WILLIAMS', 'JAY TAYLOR', 'JAY CARTER', 'JAY PATEL']) {
+      expect(payerShape(p), p).toBe('person');
+    }
+  });
+
+  it('review finding 1c: a payer the history shows as a shop or a regular payer is never sure (asked as a business)', () => {
+    expect(matchCredit(credit('JAY OKAFOR', { seen: true }), [share()])).toEqual({ kind: 'ask', share: share(), why: 'business' });
+    expect(matchCredit(credit('JAY OKAFOR', { seen: true }), [share({ aliases: ['JAY OKAFOR'] })]).kind).toBe('ask');
   });
 
   it('a trade word makes a business: JAY PLUMBING, JAY CLEANING, JAY WINDOWS, JAY OKAFOR BUILDERS are asked about, never sure', () => {

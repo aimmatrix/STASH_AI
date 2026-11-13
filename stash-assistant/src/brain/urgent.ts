@@ -33,7 +33,7 @@ export interface UrgentNote {
   /** Its template outside the window, or null (then it only goes inside the window). */
   template: TemplateCall | null;
   /** The message went (or may have: a timeout counts as told): mark it told so it never goes twice. */
-  sent: () => void;
+  sent: (m: OutboundMessage) => void;
 }
 
 /** Every urgent note due now, in the order they go. */
@@ -68,7 +68,7 @@ export async function sendUrgent(deps: Deps, state: UserState, now: Date): Promi
       deps.log?.(`${maskUserId(profile.userId)}: urgent ${note.kind} not sent (${m.delivery?.status}): kept`);
       break;
     }
-    note.sent();
+    note.sent(m);
     count += 1;
     flags.urgentDay = today;
     flags.urgentCount = count;

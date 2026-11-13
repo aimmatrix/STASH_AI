@@ -157,11 +157,15 @@ export function contactSplit(state: UserState, firstName: string): string | null
  * later yes for someone else replaces it). PRIVACY: a bank name can carry a surname, so it is never sent to a model
  * (knowledgeLinesForPrompt leaves it out) and never shown in "what do you remember"; "forget Max" and "forget everything" remove it.
  */
-export function setPayerAlias(state: UserState, payerKey: string, firstName: string, now: Date): KnowledgeItem | null {
+export function setPayerAlias(state: UserState, payerKey: string, firstName: string, now: Date, from: string): KnowledgeItem | null {
   const first = firstName.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
   const key = payerKey.trim().toLowerCase();
   if (!key || !/^\p{L}[\p{L}'-]{0,29}$/u.test(first)) return null;
-  return setKnowledge(state, { kind: 'payer_alias', key, value: first, source: 'answer' }, now);
+  const existing = getKnowledge(state, 'payer_alias', key);
+  if (existing && existing.value === first) return existing; // already known: this answer saved nothing (an undo of it forgets nothing)
+  const saved = setKnowledge(state, { kind: 'payer_alias', key, value: first, source: 'answer' }, now);
+  saved.from = from;
+  return saved;
 }
 
 /** The bank names confirmed for a friend (normalPayer form, upper case). */
@@ -170,10 +174,10 @@ export function payerAliasesFor(state: UserState, firstName: string): string[] {
   return activeKnowledge(state, 'payer_alias').filter((k) => k.value === first).map((k) => k.key.toUpperCase());
 }
 
-/** An undo of the yes that saved it: forgotten again, only while it still names that friend. */
-export function forgetPayerAlias(state: UserState, payerKey: string, firstName: string, now: Date): boolean {
+/** An undo of the yes that saved it (review finding 3): forgotten only when THAT answer saved it (`from` is its question's key). */
+export function forgetPayerAlias(state: UserState, payerKey: string, from: string, now: Date): boolean {
   const hit = getKnowledge(state, 'payer_alias', payerKey.trim());
-  if (!hit || hit.value !== firstName.trim().split(/\s+/)[0]?.toLowerCase()) return false;
+  if (!hit || hit.from !== from) return false;
   return forgetKnowledge(state, 'payer_alias', payerKey.trim(), now);
 }
 

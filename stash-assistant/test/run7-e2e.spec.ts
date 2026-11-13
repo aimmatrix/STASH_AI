@@ -731,7 +731,7 @@ describe('adversarial: who paid', () => {
     return { w, jay, asked: w.s().questions.filter((q) => q.kind === 'split_paid' && q.prompt.includes('came in from')).length };
   };
 
-  it.each(['JAY', "JAY'S BARBERS", 'MR J OKAFOR', 'JAY OKAFOR LTD', 'J.OKAFOR', 'JAY O', 'J SMITH', 'JAYDEN WILLIAMS', 'EE LIMITED REFUND', 'BLUE JAY CAFE', 'JAY OKAFOR T/A JAYS CATERING', 'JAYS PLUMBING LTD'])(
+  it.each(['JAY', "JAY'S BARBERS", 'MR J OKAFOR', 'JAY OKAFOR LTD', 'J.OKAFOR', 'JAY O', 'SMITH JAY', 'J SMITH', 'JAYDEN WILLIAMS', 'EE LIMITED REFUND', 'BLUE JAY CAFE', 'JAY OKAFOR T/A JAYS CATERING', 'JAYS PLUMBING LTD'])(
     '%s for exactly £20 never marks Jay paid (asked, or held for the normal rules)', async (name) => {
       const { w, jay } = await payer(name);
       expect(jay.status).toBe('open');
@@ -739,8 +739,9 @@ describe('adversarial: who paid', () => {
     });
 
   // Run 8 task 17.1 (owner answer 146, replacing fixer round 2's N3): the exact amount of the one share left from a person-shaped name
-  // with his first name as a whole word is SURE: Jay is marked paid with no question and the £20 comes off the dinner once.
-  it.each(['MRS JAY SMITH', 'jay okafor', 'JAY  OKAFOR', 'MR JAY OKAFOR', 'SMITH JAY'])('%s for exactly £20 marks Jay paid (146), netted once, no question', async (name) => {
+  // with his first name FIRST (after a title) is SURE: Jay is marked paid with no question and the £20 comes off the dinner once.
+  // ('SMITH JAY', the name in surname place, only asks: review finding 1b.)
+  it.each(['MRS JAY SMITH', 'jay okafor', 'JAY  OKAFOR', 'MR JAY OKAFOR'])('%s for exactly £20 marks Jay paid (146), netted once, no question', async (name) => {
     const { w, jay, asked } = await payer(name);
     expect(jay.status).toBe('paid');
     expect(asked).toBe(0);

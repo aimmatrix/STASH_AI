@@ -6,16 +6,17 @@
 // Which share a credit pays, as rules only. Run 8 task 17.1 (owner question 146, which replaces run 7 fix N3 "a name is never enough"):
 // checked at every bank sync, no tap needed, a credit is SURE to be a share, and marks it paid with no question, when either
 //   1. its bank text carries that share's own reference ('STASH-AB12') and the amount is exactly what is left to pay; or
-//   2. its amount is exactly what is left on ONE open share, the payer is shaped like a person (payerShape), and the payer's name agrees
-//      with the friend's first name as a whole word (nameAgreement 'full': 'JAY OKAFOR', 'OKAFOR JAY'), or is a bank name the person
-//      already confirmed for that friend ("Max pays as A SMITH", OpenShare.aliases);
+//   2. its amount is exactly what is left on ONE open share, the payer is shaped like a person (payerShape: no business word, legal form,
+//      shop or brand name), the payer has not been seen in the person's history as a shop they paid or a regular payer
+//      (CreditIn.seen), and the friend's first name is the payer's FIRST name (after an optional title: 'JAY OKAFOR', 'MRS JAY SMITH';
+//      firstNameIs), or the payer is a bank name the person already confirmed for that friend ("Max pays as A SMITH", OpenShare.aliases);
 // and in both cases the spend the share belongs to can still be found (or the split never had one). Everything else that could be a
-// share asks ONE question: the amount fits one share but the name does not agree ('A SMITH', 'J OKAFOR', a bare 'MAX'), the payer is
-// shaped like a business ('BLUE JAY CAFE'), two open shares fit the amount, a part amount from someone whose name agrees, a reference
-// with another amount, a spend that cannot be found. Anything further off is not a share at all, and the credit goes to the normal
-// money-in rules. FAIL-SAFE (money in): a business-shaped payer is never SURE except by its own reference (run 7 tester defect 1), and a
-// trade word ('JAY PLUMBING') makes a payer a business; a business no word list knows ('JAY PIXELWORKS') can still look like a person,
-// the risk the owner accepted in answer 146. An amount alone never marks anything paid.
+// share asks ONE question: the amount fits one share but the name is not the first name ('A SMITH', 'J OKAFOR', 'SMITH JAY', a bare
+// 'MAX'), the payer is a business ('BLUE JAY CAFE', 'JAY PLUMBER', 'UBER BV', 'JOHN LEWIS') or was seen as one, two open shares fit the
+// amount, a part amount from someone whose name agrees, a reference with another amount, a spend that cannot be found. Anything further
+// off is not a share at all, and the credit goes to the normal money-in rules. FAIL-SAFE (money in): a business-shaped payer is never
+// SURE except by its own reference (run 7 tester defect 1); a business word wrongly on a person's name only costs a question. An amount
+// alone never marks anything paid.
 import type { IsoDay, Pence } from '../types';
 import { addDays } from '../clock';
 
@@ -72,6 +73,11 @@ export interface CreditIn {
   text: string;
   /** The payer as the bank shows it ('J OKAFOR'), read for the first name. */
   payer: string;
+  /**
+   * Run 8 review finding 1c: the person's own history shows this payer name as a shop they paid by card or direct debit, or as a regular
+   * payer (an income stream, or several credits that were not split repayments). Then the credit is never sure by name: it asks.
+   */
+  seen?: boolean;
 }
 
 export type AskWhy = 'two' | 'name' | 'part' | 'ref_amount' | 'spend_lost' | 'business';
@@ -101,8 +107,8 @@ export function normalPayer(payer: string): string {
 /**
  * Does the payer's bank name agree with the share's first name? 'full': the whole first name is one of its words ('JAY OKAFOR', 'OKAFOR
  * JAY'); 'initial': only its first letter stands alone ('J OKAFOR'), which is not enough to be sure; 'none' otherwise. This only says
- * the name COULD be theirs (it picks which share a question is about, and lets a part amount ask). Only 'full', on a person-shaped payer,
- * for the exact amount of one share, makes a match SURE (owner answer 146).
+ * the name COULD be theirs (it picks which share a question is about, and lets a part amount ask). It never makes a match SURE: only
+ * firstNameIs does (the first name in first place), with the other conditions of rule 2.
  */
 export function nameAgreement(payer: string, firstName: string): 'full' | 'initial' | 'none' {
   const name = tokens(firstName)[0];
@@ -114,36 +120,107 @@ export function nameAgreement(payer: string, firstName: string): 'full' | 'initi
 }
 
 /**
- * Words that make a payer a business, not a person: legal forms, shops and places that sell, and refund wording. FAIL-SAFE (money in):
- * a word here wrongly on a person's name ('JAY BAR') only means the credit is asked about ("Is this from Jay?"), never marked paid on its
- * own; a business word missing from here lets a business with a person-shaped name be sure (the risk owner answer 146 accepted).
+ * Business words, by their base: a token is a business word when it is a base, or a base with one of BUSINESS_SUFFIXES ('PLUMB' covers
+ * PLUMBER, PLUMBERS, PLUMBING; 'ELECTRIC' covers ELECTRICIAN, ELECTRICS; 'CONSULT' covers CONSULTANCY, CONSULTANTS, CONSULTING; 'PROPERTY'
+ * covers PROPERTIES). Trades, services, shops, sectors, public bodies and refund wording. FAIL-SAFE (money in): a word here that is
+ * also someone's surname ('JAY BAKER') only means that credit is asked about ("Is this from Jay?"), never marked paid on its own; a
+ * business word missing from here is the unsafe direction, so the list is wide.
  */
-const BUSINESS_WORDS = new Set([
-  'LTD', 'LIMITED', 'PLC', 'LLP', 'LLC', 'INC', 'CORP', 'CIC', 'COMPANY', 'GROUP', 'HOLDINGS', 'SERVICES', 'SOLUTIONS', 'TRADING',
-  'TRADERS', 'ENTERPRISES', 'ENTERPRISE', 'INTERNATIONAL', 'GLOBAL', 'VENTURES', 'PARTNERS', 'AGENCY', 'CONSULTING', 'LOGISTICS', 'SONS',
-  'BROS', 'SHOP', 'SHOPS', 'STORE', 'STORES', 'CAFE', 'COFFEE', 'RESTAURANT', 'BAR', 'PUB', 'KITCHEN', 'BAKERY', 'DELI', 'GRILL', 'PIZZA',
-  'FOODS', 'HOTEL', 'HOTELS', 'SUPERMARKET', 'MARKET', 'MARKETS', 'SALON', 'BARBERS', 'STUDIO', 'STUDIOS', 'GARAGE', 'MOTORS', 'CENTRE',
-  'CENTER', 'CLUB', 'GYM', 'FITNESS', 'BANK', 'INSURANCE', 'FINANCE', 'ENERGY', 'TRAVEL', 'LETTINGS', 'ESTATES', 'PROPERTIES', 'COUNCIL',
-  'SCHOOL', 'COLLEGE', 'UNIVERSITY', 'CHARITY', 'HMRC', 'DWP', 'NHS', 'GOV', 'GOVUK', 'ORG', 'REFUND', 'REFUNDS', 'REFUNDED', 'REVERSAL',
-  'REVERSED', 'RETURN', 'RETURNS', 'CHARGEBACK', 'CASHBACK', 'REWARD', 'REWARDS',
-  // Run 8 task 17.1: with a name now enough (owner answer 146), trades a sole trader banks under ('JAY PLUMBING', 'JAY WINDOWS').
-  'PLUMBING', 'PLUMBERS', 'ELECTRICAL', 'ELECTRICS', 'BUILDERS', 'BUILDING', 'CONSTRUCTION', 'CLEANING', 'CLEANERS', 'ROOFING', 'WINDOWS',
-  'GLAZING', 'JOINERY', 'CARPENTRY', 'DECORATING', 'DECORATORS', 'HEATING', 'GARDENING', 'LANDSCAPING', 'REMOVALS', 'TAXIS', 'CATERING',
-  'LAUNDRY', 'REPAIRS', 'AUTOS', 'TYRES', 'PHOTOGRAPHY', 'DESIGN', 'DESIGNS', 'MEDIA', 'NAILS', 'BEAUTY', 'TUTORING', 'LESSONS',
+const BUSINESS_BASES = new Set([
+  // Legal and company words (the short legal forms are LEGAL_FORMS below)
+  'COMPANY', 'CORP', 'CORPORATION', 'GROUP', 'HOLDING', 'PARTNER', 'PARTNERSHIP', 'ASSOCIATE', 'ASSOCIATION', 'ENTERPRISE', 'VENTURE',
+  'INTERNATIONAL', 'GLOBAL', 'INDUSTRY', 'INDUSTRIES', 'SERVICE', 'SOLUTION', 'TRAD', 'TRADE', 'AGENCY', 'AGENCIES', 'CONSULT', 'MANAGE',
+  'MANAGEMENT', 'DEVELOP', 'DEVELOPMENT', 'INVEST', 'INVESTMENT', 'CAPITAL', 'FINANCE', 'FINANCIAL', 'ACCOUNT', 'ACCOUNTANCY', 'LOGISTIC',
+  'SONS', 'BROS', 'BROTHERS', 'UK', 'EUROPE', 'DIRECT', 'ONLINE', 'EXPRESS', 'WHOLESALE', 'SUPPLY', 'SUPPLIES', 'IMPORT', 'EXPORT',
+  'RECRUIT', 'RECRUITMENT', 'STAFFING', 'LEGAL', 'LAW', 'SOLICITOR', 'ADVIS', 'ADVISORY',
+  // Trades and services
+  'PLUMB', 'BUILD', 'CONSTRUCT', 'CONSTRUCTION', 'CLEAN', 'ROOF', 'WINDOW', 'GLAZ', 'GLAZING', 'JOIN', 'JOINERY', 'CARPENT', 'CARPENTRY',
+  'DECORAT', 'DECORATING', 'HEAT', 'GARDEN', 'LANDSCAP', 'LANDSCAPE', 'REMOVAL', 'TAXI', 'CAB', 'CATER', 'LAUNDRY', 'LAUNDERETTE', 'REPAIR',
+  'AUTO', 'TYRE', 'TIRE', 'MOTOR', 'CAR', 'GARAGE', 'VALET', 'MECHANIC', 'ELECTRIC', 'ELECTRICAL', 'ENGINEER', 'MAINTENANCE', 'INSTALL',
+  'INSTALLATION', 'HANDYMAN', 'SCAFFOLD', 'PAINT', 'PLASTER', 'TILE', 'TILING', 'FLOOR', 'FLOORING', 'BATHROOM', 'LOCKSMITH', 'COURIER',
+  'DELIVERY', 'DELIVERIES', 'FREIGHT', 'HAULAGE', 'TRANSPORT', 'TRAVEL', 'TOUR', 'HIRE', 'RENTAL', 'SECURITY', 'PHOTO', 'PHOTOGRAPH',
+  'PHOTOGRAPHY', 'DESIGN', 'MEDIA', 'PRINT', 'MARKET', 'MARKETING', 'ADVERTIS', 'ADVERTISING', 'EVENT', 'PRODUCTION', 'FILM', 'MUSIC',
+  'ENTERTAINMENT', 'STUDIO', 'TECH', 'TECHNOLOGY', 'TECHNOLOGIES', 'DIGITAL', 'SOFTWARE', 'SYSTEM', 'COMPUTER', 'NETWORK', 'WEB', 'TELECOM',
+  'MOBILE', 'PHONE', 'PROPERTY', 'ESTATE', 'LETTING', 'HOME', 'HOUSING', 'INSURANCE', 'INSURE', 'ENERGY', 'TUTOR', 'TUITION', 'LESSON',
+  'TRAINING', 'COACHING', 'ACADEMY', 'SCHOOL', 'COLLEGE', 'UNIVERSITY', 'NURSERY', 'NURSERIES', 'CHILDCARE', 'CARE', 'HEALTH', 'HEALTHCARE',
+  'MEDICAL', 'CLINIC', 'SURGERY', 'PHARMACY', 'PHARMAC', 'CHEMIST', 'DENTAL', 'DENTIST', 'OPTIC', 'OPTICAL', 'VET', 'VETS', 'VETERINARY',
+  'HAIR', 'HAIRDRESS', 'BARBER', 'SALON', 'BEAUTY', 'NAIL', 'SPA', 'TATTOO', 'FITNESS', 'GYM', 'YOGA', 'LEISURE', 'CLUB',
+  // Shops, food and places
+  'SHOP', 'STORE', 'MART', 'SUPERMARKET', 'CAFE', 'COFFEE', 'RESTAURANT', 'BAR', 'PUB', 'INN', 'TAVERN', 'KITCHEN', 'BAKERY', 'BAKER',
+  'BUTCHER', 'DELI', 'GRILL', 'PIZZA', 'PIZZERIA', 'BURGER', 'KEBAB', 'TAKEAWAY', 'FOOD', 'FOODS', 'HOTEL', 'HOSTEL', 'LODGE', 'VILLA',
+  'COTTAGE', 'HOLIDAY', 'FARM', 'FLORIST', 'FLOWER', 'JEWEL', 'JEWELLER', 'JEWELLERY', 'BOUTIQUE', 'FASHION', 'CLOTHING', 'CENTRE',
+  'CENTER', 'BANK', 'COUNCIL', 'BOROUGH', 'GOVERNMENT', 'HMRC', 'DWP', 'NHS', 'GOV', 'GOVUK', 'ORG', 'CHARITY', 'FOUNDATION', 'SOCIETY',
+  'CHURCH', 'MINISTRY', 'TRUST',
+  // Money words (a refund, a reward, pay, a loan)
+  'REFUND', 'REVERSAL', 'REVERSE', 'REVERSED', 'RETURN', 'CHARGEBACK', 'CASHBACK', 'REWARD', 'PAYMENT', 'PAYROLL', 'SALARY', 'WAGE',
+  'PENSION', 'BENEFIT', 'LOAN', 'CREDIT', 'MORTGAGE', 'DIVIDEND', 'INTEREST',
 ]);
+/** Endings that keep a base a business word (PLUMB + ER, CONSULT + ANCY, PROPERT + IES -> PROPERTY handled apart). */
+const BUSINESS_SUFFIXES = ['S', 'ES', 'ING', 'INGS', 'ER', 'ERS', 'ERY', 'ERIES', 'IAN', 'IANS', 'ANCY', 'ANT', 'ANTS', 'IST', 'ISTS', 'OR', 'ORS', 'IER', 'IERS', 'ED'];
+/** Short legal forms, UK and abroad ('UBER BV', 'AMAZON EU SARL'). */
+const LEGAL_FORMS = new Set([
+  'LTD', 'LIMITED', 'PLC', 'LLP', 'CIC', 'INC', 'LLC', 'CO', 'BV', 'NV', 'SA', 'AG', 'AB', 'GMBH', 'SARL', 'SRL', 'SAS', 'PTY', 'AS', 'OY',
+  'SPA', 'SL', 'KG', 'EU',
+]);
+/** Endings of one long word that make it a trading name ('PIXELWORKS', 'FIXITWARE', 'CODEHUB'): seven letters or more. */
+const COMPOUND_ENDINGS = ['WORKS', 'WARE', 'TECH', 'SOFT', 'LABS', 'LAB', 'HUB', 'ZONE', 'WORLD', 'MART', 'SHOP', 'STORE', 'DIRECT', 'ONLINE', 'EXPRESS'];
+/** Shops and brands, as their words in order, that look like a person's name or are one word ('JOHN LEWIS', 'TESCO'). A modest list. */
+const BRANDS: readonly (readonly string[])[] = [
+  ['JOHN', 'LEWIS'], ['TED', 'BAKER'], ['JACK', 'WILLS'], ['JAMES', 'VILLAS'], ['MARKS', 'SPENCER'], ['MARKS', 'AND', 'SPENCER'],
+  ['LAURA', 'ASHLEY'], ['KAREN', 'MILLEN'], ['PAUL', 'SMITH'], ['ANN', 'SUMMERS'], ['ROBERT', 'DYAS'], ['HARVEY', 'NICHOLS'],
+  ['DOROTHY', 'PERKINS'], ['BEN', 'SHERMAN'], ['MARTIN', 'MCCOLL'], ['HOLLAND', 'BARRETT'], ['TIM', 'HORTONS'], ['RONNIE', 'SCOTTS'],
+  ['JOE', 'BROWNS'], ['JD', 'SPORTS'], ['SAINSBURY'], ['SAINSBURYS'], ['MORRISONS'], ['TESCO'], ['ASDA'], ['ALDI'], ['LIDL'], ['WAITROSE'],
+  ['AMAZON'], ['ARGOS'], ['BOOTS'], ['CURRYS'], ['GREGGS'], ['PRIMARK'], ['UBER'], ['DELIVEROO'], ['JUSTEAT'], ['PAYPAL'], ['MONZO'],
+  ['REVOLUT'], ['STARLING'], ['WISE'], ['KLARNA'], ['CLEARPAY'], ['VINTED'], ['EBAY'], ['ETSY'], ['AIRBNB'], ['NETFLIX'], ['SPOTIFY'],
+  ['APPLE'], ['GOOGLE'], ['STRIPE'], ['SUMUP'], ['ZETTLE'], ['SELFRIDGES'], ['HARRODS'], ['DEBENHAMS'], ['WILKO'], ['POUNDLAND'],
+];
+
+function businessToken(t: string): boolean {
+  if (LEGAL_FORMS.has(t) || BUSINESS_BASES.has(t)) return true;
+  if (t.endsWith('IES') && BUSINESS_BASES.has(`${t.slice(0, -3)}Y`)) return true;
+  for (const suffix of BUSINESS_SUFFIXES) if (t.length > suffix.length + 1 && t.endsWith(suffix) && BUSINESS_BASES.has(t.slice(0, -suffix.length))) return true;
+  return t.length >= 7 && COMPOUND_ENDINGS.some((e) => t.endsWith(e) && t.length - e.length >= 3);
+}
+
+function hasBrand(words: readonly string[]): boolean {
+  return BRANDS.some((b) => words.some((_w, i) => b.every((x, j) => words[i + j] === x)));
+}
+
+/** Is any word of the payer's bank name a business word, a legal form or a known shop or brand? */
+export function businessName(payer: string): boolean {
+  const words = tokens(payer);
+  return words.some(businessToken) || hasBrand(words);
+}
+
 const TITLES = new Set(['MR', 'MRS', 'MS', 'MISS', 'DR', 'MX']);
 
 /**
- * The payer's bank name as a shape: 'business' (any business word: 'BLUE JAY CAFE', 'JAY BEE REFUNDS LTD'), 'person' (after a title,
- * two or three words of letters whose last is a surname of 2+ letters, or all initials: 'JAY OKAFOR', 'MR JAY OKAFOR', 'J OKAFOR'), or
- * 'other' (one word, four or more, a lone-letter surname: 'JAY', 'MR JAY O').
+ * The payer's bank name as a shape: 'business' (businessName: 'BLUE JAY CAFE', 'JAY BEE REFUNDS LTD', 'TOM PLUMBER', 'UBER BV',
+ * 'JOHN LEWIS'), 'person' (after a title, two or three words of letters whose last is a surname of 2+ letters, or all initials: 'JAY
+ * OKAFOR', 'MR JAY OKAFOR', 'J OKAFOR'), or 'other' (one word, four or more, a lone-letter surname: 'JAY', 'MR JAY O').
  */
 export function payerShape(payer: string): 'person' | 'business' | 'other' {
-  if (tokens(payer).some((t) => BUSINESS_WORDS.has(t))) return 'business';
+  if (businessName(payer)) return 'business';
   const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
   const words = raw.length > 0 && TITLES.has(raw[0]) ? raw.slice(1) : raw;
   if (words.length < 2 || words.length > 3 || !words.every((w) => /^\p{L}[\p{L}'-]*$/u.test(w))) return 'other';
   return words[words.length - 1].length >= 2 || words.every((w) => w.length === 1) ? 'person' : 'other';
+}
+
+/** The payer's first word after an optional title ('MRS JAY SMITH' -> 'JAY'). */
+function firstWord(payer: string): string {
+  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  return (TITLES.has(raw[0]) ? raw[1] : raw[0]) ?? '';
+}
+
+/**
+ * Run 8 review finding 1b: is the friend's first name the payer's FIRST name (after an optional title), whole? 'JAY OKAFOR', 'MRS JAY
+ * SMITH', 'jay okafor' are Jay; 'SMITH JAY', 'OKAFOR J', 'J OKAFOR' (an initial) and 'JAYDEN SMITH' are not, and 'JAMES SCOTT' is not
+ * Scott. Only this (or a confirmed alias) can make rule 2 sure.
+ */
+export function firstNameIs(payer: string, firstName: string): boolean {
+  const name = tokens(firstName)[0];
+  return !!name && name.length >= 2 && firstWord(payer) === name;
 }
 
 /**
@@ -156,16 +233,15 @@ export function payerShape(payer: string): 'person' | 'business' | 'other' {
 export function payerAgrees(payer: string, firstName: string): boolean {
   const name = tokens(firstName)[0];
   if (!name || payerShape(payer) !== 'person') return false;
-  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
-  const first = (TITLES.has(raw[0]) ? raw[1] : raw[0]) ?? '';
+  const first = firstWord(payer);
   return first === name || (first.length === 1 && first === name.charAt(0));
 }
 
 const RANK = { full: 0, initial: 1, none: 2 } as const;
 
-/** Is the payer this share's person by name: the first name as a whole word, or a bank name confirmed for them (an alias)? */
+/** Is the payer this share's person by name: the first name in first place, or a bank name confirmed for them (an alias)? */
 function nameIs(payer: string, s: OpenShare): boolean {
-  return nameAgreement(payer, s.name) === 'full' || (s.aliases ?? []).includes(normalPayer(payer));
+  return firstNameIs(payer, s.name) || (s.aliases ?? []).includes(normalPayer(payer));
 }
 
 const agreement = (payer: string, s: OpenShare): 'full' | 'initial' | 'none' => (nameIs(payer, s) ? 'full' : nameAgreement(payer, s.name));
@@ -203,9 +279,9 @@ export function matchCredit(credit: CreditIn, all: readonly OpenShare[]): Credit
   if (exact.length === 1) {
     const share = exact[0];
     // A business-shaped payer is never sure by name or amount (run 7 tester defect 1): "Is this from Jay?" is asked instead.
-    if (shape === 'business') return { kind: 'ask', share, why: 'business' };
+    if (shape === 'business' || credit.seen) return { kind: 'ask', share, why: 'business' };
     if (!share.spendKnown) return { kind: 'ask', share, why: 'spend_lost' };
-    // Owner answer 146: a person-shaped payer whose name is the friend's (or confirmed for them) is sure; anyone else is asked about.
+    // Owner answer 146: a person-shaped payer whose first name is the friend's (or confirmed for them) is sure; anyone else is asked about.
     return shape === 'person' && nameIs(credit.payer, share) ? { kind: 'sure', share } : { kind: 'ask', share, why: 'name' };
   }
 
@@ -224,12 +300,12 @@ export function isCheckAsk(a: Pick<SplitAsk, 't' | 'why'>): boolean {
 
 /**
  * Does a yes to this question teach Stash a bank name for the friend ("Max pays as A SMITH")? Only for "Is this from Max?" about the whole
- * share, from a person-shaped payer whose name does not already agree. FAIL-SAFE: a business-shaped name is never remembered (a share
- * is never marked paid by a business name without being asked), nor a part amount.
+ * share, from a person-shaped payer whose first name is not already the friend's. FAIL-SAFE: a name with a business word, legal form or
+ * brand (payerShape 'business'), or one the history shows as a shop or a regular payer (`nb`), is never remembered, nor a part amount.
  */
-export function aliasLearned(a: Pick<SplitAsk, 't' | 'why' | 'payer' | 'name' | 'amt' | 'left'>): boolean {
-  if (!isCheckAsk(a) || !a.payer || a.amt !== a.left) return false;
-  return payerShape(a.payer) === 'person' && nameAgreement(a.payer, a.name) !== 'full';
+export function aliasLearned(a: Pick<SplitAsk, 't' | 'why' | 'payer' | 'name' | 'amt' | 'left'> & Partial<Pick<SplitAsk, 'nb'>>): boolean {
+  if (!isCheckAsk(a) || !a.payer || a.amt !== a.left || a.nb) return false;
+  return payerShape(a.payer) === 'person' && !firstNameIs(a.payer, a.name);
 }
 
 /** One share that can be nudged ("Has Jay paid the £20 for dinner?"). */
@@ -274,8 +350,10 @@ export interface SplitAsk {
   payer?: string;
   why?: AskWhy;
   net?: boolean;
-  /** match: a yes saved the payer as this friend's bank name (aliasLearned); an undo forgets it again. */
-  al?: boolean;
+  /** match: the payer was seen in the history as a shop or a regular payer (CreditIn.seen): a yes never remembers it as the friend. */
+  nb?: boolean;
+  /** Run 8 review finding 2: the id of the message that carried this question (its own "?" never closes the 24-hour answer window). */
+  m?: string;
   /** nudge: which nudge this is (1 to MAX_NUDGES), and the ready-to-forward reminder (filled in when it is asked). */
   n?: number;
   fwd?: string;

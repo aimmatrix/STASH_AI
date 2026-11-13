@@ -134,8 +134,8 @@ function stillAbout(state: UserState, a: SplitAsk): boolean {
 /** A yes (or a claim's no) applied to the share. Everything else changes nothing on the share. */
 function apply(state: UserState, q: Question, a: SplitAsk, now: Date): void {
   // Run 8 task 17.1: a yes to "£30 came in from A SMITH. Is this from Max?" remembers "Max pays as A SMITH" (aliasLearned), so the
-  // next exact credit from that name is sure. Kept on the question (`al`) so an undo forgets it again.
-  if (q.answer === '1' && aliasLearned(a) && a.payer && setPayerAlias(state, normalPayer(a.payer), a.name, now)) q.subjectId = encodeSplitAsk({ ...a, al: true });
+  // next exact credit from that name is sure. The saved name carries this question's key, so an undo forgets only what it saved.
+  if (q.answer === '1' && aliasLearned(a) && a.payer) setPayerAlias(state, normalPayer(a.payer), a.name, now, a.key);
   const hit = shareOf(state, a);
   if (!hit) return;
   const { split, person } = hit;
@@ -166,13 +166,10 @@ function apply(state: UserState, q: Question, a: SplitAsk, now: Date): void {
 }
 
 /** "undo my answer" opened the question again: the share goes back to how it stood when the question was asked. */
-function revert(state: UserState, q: Question, a: SplitAsk, now: Date): void {
-  // The bank name a yes saved goes too (`al`, or a yes that would have saved it: an undo may put back the question as it was asked).
-  if ((a.al || aliasLearned(a)) && a.payer) forgetPayerAlias(state, normalPayer(a.payer), a.name, now);
-  if (a.al) {
-    const { al: _al, ...rest } = a;
-    q.subjectId = encodeSplitAsk(rest);
-  }
+function revert(state: UserState, a: SplitAsk, now: Date): void {
+  // Review finding 3: the bank name goes too, but only one THIS answer saved (its key is on it); never one another question's yes saved,
+  // and never anything after a no.
+  if (a.payer) forgetPayerAlias(state, normalPayer(a.payer), a.key, now);
   const hit = shareOf(state, a);
   if (!hit) return;
   const { split, person } = hit;
@@ -226,6 +223,40 @@ function supersede(state: UserState, q: Question, now: Date): void {
   q.answeredAt = now.toISOString();
 }
 
+/** A credit was netted as a share, or asked about as one: a split repayment, not a regular payer. */
+function splitCredits(state: UserState): Set<string> {
+  const out = new Set<string>();
+  for (const s of state.splits ?? []) for (const p of s.people) if (p.paidTxnId) out.add(p.paidTxnId);
+  for (const { a } of splitQuestions(state)) { if (a.c) out.add(a.c); for (const h of a.h ?? []) out.add(h.c); }
+  return out;
+}
+
+/** Debits that are a shop or a bill (not a payment to a person), and credits that make a regular payer. */
+const SHOP_DEBITS = new Set<TxnType>(['card', 'direct_debit']);
+const REGULAR_AFTER = 2;
+
+/**
+ * Review finding 1c: has the person's own history shown this payer name as a shop or a bill they paid (a card payment or direct debit
+ * to it), or as a regular payer (a credit from it in an income stream, or REGULAR_AFTER or more other credits from it on different
+ * days that were not split repayments)? Then a credit from it is never sure by name ("JAY PIXELWORKS" they bought from, "MAX
+ * TRANSPORT" that pays them): it asks, and a yes does not remember it as the friend.
+ */
+function seenAsBusiness(state: UserState, credit: Txn, payer: string): boolean {
+  const key = normalPayer(payer);
+  if (!key) return false;
+  const same = (t: Txn) => t.id !== credit.id && normalPayer(bankName(t)) === key;
+  if (state.txns.some((t) => t.amount < 0 && SHOP_DEBITS.has(t.type) && same(t))) return true;
+  const incomeIds = new Set((state.analysis?.incomes ?? []).flatMap((i) => i.txnIds));
+  const repaid = splitCredits(state);
+  const days = new Set<string>();
+  for (const t of state.txns) {
+    if (t.amount <= 0 || !same(t)) continue;
+    if (incomeIds.has(t.id)) return true;
+    if (!repaid.has(t.id)) days.add(t.date);
+  }
+  return days.size >= REGULAR_AFTER;
+}
+
 /** Step 3: each new credit from the last SPLIT_MATCH_DAYS that no share or question holds yet. */
 function matchCredits(state: UserState, now: Date): void {
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
@@ -241,7 +272,8 @@ function matchCredits(state: UserState, now: Date): void {
   for (const t of credits) {
     const payer = bankName(t);
     const text = `${t.description} ${t.counterparty ?? ''}`;
-    const m = matchCredit({ amount: t.amount, date: t.date, text, payer }, openShares(state));
+    const known = seenAsBusiness(state, t, payer);
+    const m = matchCredit({ amount: t.amount, date: t.date, text, payer, seen: known }, openShares(state));
     if (m.kind === 'none') continue;
     const hit = shareOf(state, { s: m.share.splitId, r: m.share.ref });
     if (!hit) continue;
@@ -276,7 +308,7 @@ function matchCredits(state: UserState, now: Date): void {
     for (const { q } of open) supersede(state, q, now);
     const left = leftToPay(person);
     const net = t.amount <= left && spendOf(state, split) !== undefined;
-    const a: SplitAsk = { t: 'match', key, ...base(split, person), c: t.id, amt: t.amount, payer, why: m.why, net };
+    const a: SplitAsk = { t: 'match', key, ...base(split, person), c: t.id, amt: t.amount, payer, why: m.why, net, ...(known ? { nb: true } : {}) };
     state.questions.push(question(a, copy.matchPrompt(a), t.amount / 52));
   }
 }
@@ -332,7 +364,7 @@ export function settleSplits(state: UserState, now: Date): void {
   // 1. Answers: applied once (the ledger entry closed as answered says so), taken back when an undo opened the question again.
   for (const { q, a } of splitQuestions(state)) {
     const done = applied(state, a.key);
-    if (isOpen(q) && done) { revert(state, q, a, now); recordAsk(state, a.key, 'asked', now); continue; }
+    if (isOpen(q) && done) { revert(state, a, now); recordAsk(state, a.key, 'asked', now); continue; }
     if (q.status === 'answered' && !done) { apply(state, q, a, now); settleAsk(state, a.key, 'answered', now); }
   }
   // 2. New credits.
@@ -610,8 +642,19 @@ export function checkAnswerOpen(state: UserState, now: Date): Question | undefin
   for (const q of state.questions ?? []) if (q.status === 'asked' && (!latest || (q.askedAt ?? '') > (latest.askedAt ?? ''))) latest = q;
   if (!latest || !latest.askedAt || !isSplitCheck(latest) || !askedWithin(latest, now, CHECK_ANSWER_MS)) return undefined;
   const at: IsoTime = latest.askedAt;
-  if ((state.outbox ?? []).some((m) => m.at > at && m.text.includes('?'))) return undefined;
-  return latest;
+  // Review finding 2: the message that carried the question is never "the next question", however much later the sender stamped it
+  // (its id is on the question; a save from before the id was kept is known by carrying the question's own words).
+  const own = decodeSplitAsk(latest.subjectId)?.m;
+  const prompt = singleQuestionMark(latest.prompt);
+  const later = (state.outbox ?? []).some((m) => m.at > at && m.text.includes('?') && m.id !== own && !m.text.includes(prompt));
+  return later ? undefined : latest;
+}
+
+/** Review finding 2: the id of the message that carried a split_paid question (scheduler.ts sendProactive, brain/urgent.ts). */
+export function splitQuestionCarriedBy(q: Question, messageId: string): void {
+  if (q.kind !== 'split_paid' || !messageId) return;
+  const a = decodeSplitAsk(q.subjectId);
+  if (a) q.subjectId = encodeSplitAsk({ ...a, m: messageId });
 }
 
 /**
@@ -638,10 +681,11 @@ export function splitUrgentDue(state: UserState, now: Date, deps: Pick<Deps, 'ba
       kind: 'split_check',
       text: `${singleQuestionMark(q.prompt)}\n${optionLines(q)}`,
       template: splitCheckTemplate({ amount: pageAmount(a.amt ?? 0, a.cur), payer: a.payer ?? '', name: a.name }),
-      sent: () => {
+      sent: (m) => {
         q.status = 'asked';
         q.askedAt = now.toISOString();
         splitQuestionAsked(state, q, now, deps);
+        splitQuestionCarriedBy(q, m.id);
       },
     });
   }
