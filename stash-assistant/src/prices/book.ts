@@ -509,6 +509,7 @@ const brand = (name: string, next?: readonly string[]): PossessiveBrand => ({
 const POSSESSIVE_BRANDS: readonly PossessiveBrand[] = [
   brand("Kellogg's"), brand("McVitie's"), brand("Sainsbury's"), brand("Hellmann's"),
   brand("Jacob's", ['cream', 'crackers', 'cracker', 'mini', 'cheddars', 'twiglets', 'biscuits', 'savours', 'crinkly', 'crinklys', 'oatcakes', 'thins', 'flatbreads', 'snack', 'snacks']),
+  brand("Jordan's", ['cereal', 'cereals', 'granola', 'muesli', 'country', 'crunchy', 'crisp', 'oat', 'oats', 'porridge', 'bar', 'bars', 'frusli', 'simply', 'super', 'honey', 'luxury', 'original']),
   brand("Ella's Kitchen"), brand("Ben's Original"), brand("Lily's Kitchen"), brand("Tony's Chocolonely"), brand("Hartley's"),
   brand("Lyle's"), brand("Nando's"), brand("Walker's"), brand("Uncle Ben's"), brand("Aunt Bessie's"), brand("Ben & Jerry's"),
   brand("Ben and Jerry's"), brand("Mother's Pride"), brand("Colman's"), brand("Patak's"), brand("Sharwood's"), brand("Tunnock's"),
@@ -567,8 +568,8 @@ export function shareableTypedLabel(label: string, personNames: readonly string[
     else if (!tail.every((w) => FOR_NOT_A_PERSON.has(w) || PRODUCT_WORDS.has(w) || /^\d/.test(w))) return null;
   }
   // 2. Possessives: a brand is kept whole; a common noun is kept; a name or family word is taken off (unless what follows would then
-  //    read as another product); anything else is refused. A name's possessive typed without its apostrophe ("Jays cake", "mums cake")
-  //    is one too, when the word less its 's' is a name, a family word or one of the giver's contacts (rework 2); an unknown word
+  //    read as another product); anything else is refused. A word that is a name, a family word or one of the giver's contacts plus an
+  //    's' with no apostrophe ("Jays cake", "mums cake", "Jordans cereal") is refused (rework 2 and its follow-up); an unknown word
   //    ending in 's' is an ordinary plural or brand ("Pringles", "Hobnobs") and is kept.
   const brands = brandPositions(words, names);
   const kept: { w: string; brand: boolean }[] = [];
@@ -579,7 +580,11 @@ export function shareableTypedLabel(label: string, personNames: readonly string[
     if (isPossessive(w)) {
       if (COMMON_POSSESSIVES.has(base)) { kept.push({ w, brand: false }); continue; }
       if (!isNameWord(base, names)) return null;
-    } else if (!bareNamePossessive(base, names)) {
+    } else if (bareNamePossessive(base, names)) {
+      // Name + 's' with no apostrophe is refused, never stripped (follow-up): it is as often a brand ("Jordans cereal", "Harrys
+      // razors", "Georges jeans") as a person's, and stripping it would give a brand's price to the bare product ('cereal').
+      return null;
+    } else {
       kept.push({ w, brand: false });
       continue;
     }

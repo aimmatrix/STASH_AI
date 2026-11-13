@@ -777,11 +777,21 @@ describe('rework 2, findings 2 and 3: possessives with no apostrophe, and a name
   it('shareableTypedLabel', () => {
     const table: [string, string[], string | null][] = [
       // Finding 2: a name's possessive typed without the apostrophe.
-      ['Jays birthday cake', [], 'birthday cake'],
-      ['jays birthday cake', [], 'birthday cake'],
-      ['Sarahs cake', [], 'cake'],
-      ['mums birthday cake', [], 'birthday cake'],
-      ['Ayos cake', ['Ayo'], 'cake'],
+      // Follow-up: refused, never stripped (name + 's' is as often a brand: "Jordans cereal", "Harrys razors").
+      ['Jays birthday cake', [], null],
+      ['jays birthday cake', [], null],
+      ['Sarahs cake', [], null],
+      ['mums birthday cake', [], null],
+      ['Ayos cake', ['Ayo'], null],
+      ['Harrys razors', [], null],
+      ['Georges jeans', [], null],
+      ['Marks biscuits', [], null],
+      ['Jordans cake', [], null],
+      // Jordans the cereal brand, with or without the apostrophe, is kept whole before its products.
+      ['Jordans cereal', [], 'Jordans cereal'],
+      ["Jordan's granola", [], "Jordan's granola"],
+      ['Jordans Country Crisp', [], 'Jordans Country Crisp'],
+      ["Jordan's cake", [], 'cake'],
       ['Jays Kitchen pouches', [], null],
       // A name ending in 's' is a name, never a possessive of another: still refused.
       ['James cake', [], null],
@@ -817,10 +827,15 @@ describe('rework 2, findings 2 and 3: possessives with no apostrophe, and a name
     for (const [label, names, out] of table) expect(shareableTypedLabel(label, names), `${label} / ${names.join(',')}`).toBe(out);
   });
 
-  it('the book never stores the name: "Sarahs cake" is shared as "cake"', () => {
+  it('the book never stores the name: "Sarahs cake" is refused; "Jordans cereal" is never a bare "cereal" price', () => {
     const s = createStore();
     const day = { seenDay: MON, today: MON, shopKey: 'TESCO' };
-    expect(s.prices.add(typed({ ...day, label: 'Sarahs cake', amountMinor: 300 }), 'u_a')).toMatchObject({ ok: true });
+    expect(s.prices.add(typed({ ...day, label: 'Sarahs cake', amountMinor: 300 }), 'u_a')).toEqual({ ok: false, reason: 'label' });
+    expect(s.prices.add(typed({ ...day, label: 'Harrys razors', amountMinor: 900 }), 'u_a')).toEqual({ ok: false, reason: 'label' });
+    expect(s.prices.add(typed({ ...day, label: 'Jordans cereal', amountMinor: 350 }), 'u_a')).toMatchObject({ ok: true });
+    expect(s.prices.add(typed({ ...day, label: 'Jordans cereal', amountMinor: 350 }), 'u_b')).toMatchObject({ ok: true, shared: true });
+    expect(s.prices.find({ country: 'GB', itemKey: 'cereal', onOrAfterDay: '2026-10-01', today: MON })).toEqual([]);
+    expect(s.prices.find({ country: 'GB', itemKey: 'jordans cereal', onOrAfterDay: '2026-10-01', today: MON }).map((h) => h.label)).toEqual(['Jordans cereal']);
     expect(s.prices.add(typed({ ...day, label: "St John's wort", amountMinor: 500 }), 'u_a')).toEqual({ ok: false, reason: 'label' });
     expect(JSON.stringify(s.prices.find({ country: 'GB', itemKey: 'cake', onOrAfterDay: '2026-10-01', today: MON }))).not.toMatch(/sarah/i);
     expect(s.prices.find({ country: 'GB', itemKey: 'sarahs cake', onOrAfterDay: '2026-10-01', today: MON })).toEqual([]);
