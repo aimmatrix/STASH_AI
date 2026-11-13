@@ -481,6 +481,10 @@ const FOR_NOT_A_PERSON = new Set([
 const wordBase = (w: string): string => w.toLowerCase().replace(/['’]s(?=[^\p{L}\p{N}]*$)/u, '').replace(/[^\p{L}\p{N}&]/gu, '');
 const isPossessive = (w: string): boolean => /\p{L}['’]s[^\p{L}\p{N}]*$/u.test(w);
 
+/** 'jays' / 'mums' (a word base with no apostrophe): a name's or family word's possessive typed without the apostrophe. */
+const bareNamePossessive = (base: string, names: ReadonlySet<string>): boolean =>
+  base.length > 2 && base.endsWith('s') && !GIVEN_NAMES.has(base) && !names.has(base) && isNameWord(base.slice(0, -1), names);
+
 /** A word that IS a name or a family word: never left in a shared label. */
 function isNameWord(base: string, names: ReadonlySet<string>): boolean {
   return base !== '' && (GIVEN_NAMES.has(base) || names.has(base) || FAMILY_WORDS.has(base));
@@ -509,6 +513,8 @@ const POSSESSIVE_BRANDS: readonly PossessiveBrand[] = [
   brand("Lyle's"), brand("Nando's"), brand("Walker's"), brand("Uncle Ben's"), brand("Aunt Bessie's"), brand("Ben & Jerry's"),
   brand("Ben and Jerry's"), brand("Mother's Pride"), brand("Colman's"), brand("Patak's"), brand("Sharwood's"), brand("Tunnock's"),
   brand("Rowntree's"), brand("Green & Black's"), brand("Green and Black's"), brand("McCoy's"), brand("Fisherman's Friend"),
+  // Not possessive, but its first word is a given name with an 's' ('marks' -> mark): protected so it is never read as one (rework 2).
+  brand('Marks & Spencer'), brand('Marks and Spencer'),
 ];
 /** Possessives of common nouns, never a person ("goat's cheese", "shepherd's pie", "today's special"). */
 const COMMON_POSSESSIVES = new Set([
@@ -561,21 +567,31 @@ export function shareableTypedLabel(label: string, personNames: readonly string[
     else if (!tail.every((w) => FOR_NOT_A_PERSON.has(w) || PRODUCT_WORDS.has(w) || /^\d/.test(w))) return null;
   }
   // 2. Possessives: a brand is kept whole; a common noun is kept; a name or family word is taken off (unless what follows would then
-  //    read as another product); anything else is refused.
+  //    read as another product); anything else is refused. A name's possessive typed without its apostrophe ("Jays cake", "mums cake")
+  //    is one too, when the word less its 's' is a name, a family word or one of the giver's contacts (rework 2); an unknown word
+  //    ending in 's' is an ordinary plural or brand ("Pringles", "Hobnobs") and is kept.
   const brands = brandPositions(words, names);
   const kept: { w: string; brand: boolean }[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const w = words[i];
     if (brands.has(i)) { kept.push({ w, brand: true }); continue; }
-    if (!isPossessive(w)) { kept.push({ w, brand: false }); continue; }
     const base = wordBase(w);
-    if (COMMON_POSSESSIVES.has(base)) { kept.push({ w, brand: false }); continue; }
-    if (!isNameWord(base, names)) return null;
+    if (isPossessive(w)) {
+      if (COMMON_POSSESSIVES.has(base)) { kept.push({ w, brand: false }); continue; }
+      if (!isNameWord(base, names)) return null;
+    } else if (!bareNamePossessive(base, names)) {
+      kept.push({ w, brand: false });
+      continue;
+    }
+    // A name's possessive is taken off only where it leads the label ("Jay's birthday cake"). Anywhere else it is part of a longer
+    // name ("St John's wort" would leave 'St wort'): refused. So is one before a word that would then name another product.
+    if (i > 0) return null;
     const next = words[i + 1];
     if (next !== undefined && !brands.has(i + 1) && BRAND_TAIL_WORDS.has(wordBase(next))) return null;
   }
-  // 3. A name still left anywhere outside a brand: refused.
+  // 3. A name still left anywhere outside a brand: refused. So is a remainder with no word of two letters or more.
   if (kept.length === 0 || kept.some((k) => !k.brand && isNameWord(wordBase(k.w), names))) return null;
+  if (!kept.some((k) => /\p{L}{2,}/u.test(k.w))) return null;
   const out = kept.map((k) => k.w).join(' ').replace(/^[\s,.&+-]+|[\s,.&+-]+$/g, '');
   return out || null;
 }

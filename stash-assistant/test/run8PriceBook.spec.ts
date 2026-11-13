@@ -25,7 +25,7 @@ import {
 import {
   cheaperElsewhere, priceFromStore, schemeOfShop, searchRung, smallFormatFallback, visitShop, type LadderCtx,
 } from '../src/prices/lookup';
-import { checkReceipt, loyaltySchemeOf, missingTaxGap } from '../src/receipts/receipt';
+import { checkReceipt, loyaltySchemeOf, missingTaxGap, sameReceipt } from '../src/receipts/receipt';
 import { withCurrency } from '../src/money';
 import * as basketCopy from '../src/copy/basket';
 import * as rc from '../src/copy/receipt';
@@ -706,5 +706,123 @@ describe('rework finding 5: a small GB gap is asked as a charge', () => {
     await w.say('no');
     expect(texts(await w.photo(receipt({ merchant: 'Tesco', total: 5.5, lines: [L('Hovis Wholemeal Bread 800g', 1.4), L('Cheddar Cheese 400g', 3.5)] }))))
       .toEqual(['The items come to £4.90 and the total is £5.50. Add the £0.60 as tax?']);
+  });
+});
+
+// =====================================================================================================================================
+// Rework 2 (re-review of 14246b01)
+// =====================================================================================================================================
+
+describe('rework 2, finding 1: a re-sent receipt is recognised after its key moved to the format', () => {
+  const findAt = (w: Awaited<ReturnType<typeof photoWorld>>, shopKey: string, itemKey: string) =>
+    w.store.prices.find({ country: 'GB', shopKey, itemKey, onOrAfterDay: '2026-10-01', today: MON });
+
+  it('sameReceipt compares the main shop: Tesco and Tesco Express are the same receipt; Tesco and Sainsbury\'s are not', () => {
+    const b = (shopKey: string) => ({
+      id: `bk_${shopKey}`, shop: shopLabel(shopKey), shopKey, day: MON, currency: 'GBP' as const, source: 'receipt' as const, totalMinor: 140,
+      at: '2026-11-09T12:00:00.000Z', items: [{ name: 'Bread', itemKey: 'bread', quantity: 1, lineMinor: 140 }],
+    });
+    expect(sameReceipt(b('TESCO EXPRESS'), b('TESCO'))).toBe(true);
+    expect(sameReceipt(b('TESCO'), b('TESCO EXPRESS'))).toBe(true);
+    expect(sameReceipt(b('TESCO'), b('SAINSBURYS'))).toBe(false);
+    expect(sameReceipt(b('TESCO EXPRESS'), b('SAINSBURYS LOCAL'))).toBe(false);
+  });
+
+  it('match first, then the same photo again: "I already have", one basket, nothing back under Tesco, nothing logged', async () => {
+    mediaOn();
+    const w = await photoWorld(PLAIN_TESCO);
+    w.s().txns.push({ id: 'b_exp', date: MON, amount: -560, description: 'TESCO EXPRESS 3021', type: 'card', category: 'Food' });
+    w.store.put(w.s());
+    await w.photo();
+    const before = w.spent();
+    const again = await w.photo();
+    expect(texts(again)).toEqual(['I already have your Tesco receipt.']);
+    expect(w.s().baskets).toHaveLength(1);
+    expect(w.s().flow).toBeUndefined();
+    expect(findAt(w, 'TESCO', 'semi skimmed milk 2.272l')).toEqual([]);
+    expect(w.spent()).toBe(before);
+  });
+
+  it('match later (on the yes), then the same photo again: "I already have", and a yes logs nothing more', async () => {
+    mediaOn();
+    const w = await photoWorld(PLAIN_TESCO);
+    await w.photo();
+    w.s().txns.push({ id: 'b_late', date: MON, amount: -560, description: 'TESCO EXPRESS 3021', type: 'card', category: 'Food' });
+    w.store.put(w.s());
+    await w.say('yes');
+    expect(w.s().baskets![0]).toMatchObject({ shopKey: 'TESCO EXPRESS', txnId: 'b_late' });
+    const before = w.spent();
+    const again = await w.photo();
+    expect(texts(again)).toEqual(['I already have your Tesco receipt.']);
+    expect(w.s().baskets).toHaveLength(1);
+    expect(findAt(w, 'TESCO', 'semi skimmed milk 2.272l')).toEqual([]);
+    await w.say('yes');
+    expect(w.spent()).toBe(before);
+    expect(w.s().baskets).toHaveLength(1);
+  });
+
+  it('kept with no payment yet, re-sent with a format receipt header: the same basket, not a second one', async () => {
+    mediaOn();
+    const w = await photoWorld(PLAIN_TESCO);
+    await w.photo();
+    await w.say('no');
+    const again = await w.photo(EXPRESS);
+    expect(w.s().baskets).toHaveLength(1);
+    expect(texts(again)).toEqual(["Got your Tesco receipt, 3 items. Add this £5.60 to today's spending?"]); // the kept basket's own name
+    expect(findAt(w, 'TESCO EXPRESS', 'semi skimmed milk 2.272l')).toEqual([]);
+  });
+});
+
+describe('rework 2, findings 2 and 3: possessives with no apostrophe, and a name inside a longer name', () => {
+  it('shareableTypedLabel', () => {
+    const table: [string, string[], string | null][] = [
+      // Finding 2: a name's possessive typed without the apostrophe.
+      ['Jays birthday cake', [], 'birthday cake'],
+      ['jays birthday cake', [], 'birthday cake'],
+      ['Sarahs cake', [], 'cake'],
+      ['mums birthday cake', [], 'birthday cake'],
+      ['Ayos cake', ['Ayo'], 'cake'],
+      ['Jays Kitchen pouches', [], null],
+      // A name ending in 's' is a name, never a possessive of another: still refused.
+      ['James cake', [], null],
+      ['Chris cake', [], null],
+      // Ordinary plurals and brands ending in 's' must pass.
+      ['eggs', [], 'eggs'],
+      ['Walkers crisps', [], 'Walkers crisps'],
+      ['Doritos', [], 'Doritos'],
+      ['Pringles', [], 'Pringles'],
+      ['Quavers', [], 'Quavers'],
+      ['Maltesers', [], 'Maltesers'],
+      ['Rolos', [], 'Rolos'],
+      ['Hobnobs', [], 'Hobnobs'],
+      ['Jaffa cakes', [], 'Jaffa cakes'],
+      ['Twiglets', [], 'Twiglets'],
+      ['Jacobs cream crackers', [], 'Jacobs cream crackers'],
+      ['Bens Original rice', [], 'Bens Original rice'],
+      ['Marks and Spencer sandwich', [], 'Marks and Spencer sandwich'],
+      ['Marks & Spencer sandwich', [], 'Marks & Spencer sandwich'],
+      ['goats cheese', [], 'goats cheese'],
+      // Accepted gap: an unknown stem with no apostrophe cannot be told from a plural brand ("Pringles"), so it is kept.
+      ['Siobhans cake', [], 'Siobhans cake'],
+      // Finding 3: a name inside a longer name is refused, never stripped to a misleading label.
+      ["St John's wort", [], null],
+      ['St Johns wort', [], null],
+      ["birthday cake Jay's", [], null],
+      ["Jay's 2", [], null],
+      // Still stripped where it leads the label.
+      ["Jay's birthday cake", [], 'birthday cake'],
+      ["mum's birthday cake", [], 'birthday cake'],
+      ['nappies for Jay', [], 'nappies'],
+    ];
+    for (const [label, names, out] of table) expect(shareableTypedLabel(label, names), `${label} / ${names.join(',')}`).toBe(out);
+  });
+
+  it('the book never stores the name: "Sarahs cake" is shared as "cake"', () => {
+    const s = createStore();
+    const day = { seenDay: MON, today: MON, shopKey: 'TESCO' };
+    expect(s.prices.add(typed({ ...day, label: 'Sarahs cake', amountMinor: 300 }), 'u_a')).toMatchObject({ ok: true });
+    expect(s.prices.add(typed({ ...day, label: "St John's wort", amountMinor: 500 }), 'u_a')).toEqual({ ok: false, reason: 'label' });
+    expect(JSON.stringify(s.prices.find({ country: 'GB', itemKey: 'cake', onOrAfterDay: '2026-10-01', today: MON }))).not.toMatch(/sarah/i);
+    expect(s.prices.find({ country: 'GB', itemKey: 'sarahs cake', onOrAfterDay: '2026-10-01', today: MON })).toEqual([]);
   });
 });

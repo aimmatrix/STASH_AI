@@ -291,9 +291,12 @@ export function keepBasket(list: Basket[] | undefined, basket: Basket): Basket[]
   return out.length > MAX_BASKETS_KEPT ? out.slice(out.length - MAX_BASKETS_KEPT) : out;
 }
 
-/** The same receipt sent again: same shop, day, total and items. */
+/**
+ * The same receipt sent again: same shop, day, total and items. The shop is compared by its main key (run 8 rework, question 118): a
+ * kept 'Tesco' receipt moved to 'TESCO EXPRESS' by its bank line is still the same receipt as a new photo of it keyed 'TESCO'.
+ */
 export function sameReceipt(a: Basket, b: Basket): boolean {
-  return a.source === 'receipt' && b.source === 'receipt' && a.shopKey === b.shopKey && a.day === b.day && a.totalMinor === b.totalMinor
+  return a.source === 'receipt' && b.source === 'receipt' && mainShopKeyOf(a.shopKey) === mainShopKeyOf(b.shopKey) && a.day === b.day && a.totalMinor === b.totalMinor
     && a.items.length === b.items.length && a.items.every((x, n) => x.itemKey === b.items[n].itemKey && x.lineMinor === b.items[n].lineMinor);
 }
 

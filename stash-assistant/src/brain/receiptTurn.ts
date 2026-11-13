@@ -31,6 +31,9 @@
 //  - 118: a receipt that does not name a format ('Tesco') but is matched to a bank payment that does ('TESCO EXPRESS 3021') is the
 //    format's: when the match is found before the lines are shared they go straight to 'TESCO EXPRESS'; when it is found later (the
 //    answer to the receipt's question) the person's rows already shared at 'TESCO' are moved there (PriceBook.moveReceiptShop).
+//    KNOWN GAP (recorded, not fixed): a receipt logged as cash on "Add this £5.60…?" whose cash log a bank sync later merges into a
+//    'TESCO EXPRESS 3021' payment (bank/sync.ts mergeFetched) is not revisited: its basket and shared rows stay under 'TESCO'.
+//    A re-sent photo of a moved receipt is still the same receipt (receipts/receipt.ts sameReceipt compares main shop keys).
 //  - 132 / rule A: a receipt kept on a yes to "Add the £2.00 as tax?" never added up on its own lines, so NONE of its lines are shared
 //    to the price book, in any country; it stays in the person's own basket (and log). A gap of at most RECEIPT_CHARGE_MAX_MINOR in
 //    GB is asked as "Add the £0.10 as a charge (like a bag)?" and kept the same way (Basket.taxMinor, never shared).
