@@ -26,7 +26,8 @@ import { guessCategory } from '../src/brain/intents';
 import { categoriseAll } from '../src/engine/categorise';
 import { matchRefunds } from '../src/engine/refunds';
 import { evalPlan, formatEvalPlan } from '../scripts/eval-plan';
-import { analyse } from '../src/engine/analyse';
+import { analyse, obligationTxnIds } from '../src/engine/analyse';
+import { planWeek } from '../src/engine/budget';
 import { GIG_SEED, gigWorkerWith } from '../src/fixtures/planHistories';
 import { PERSONA_LIST } from '../src/fixtures/personas';
 import { withCurrency } from '../src/money';
@@ -131,7 +132,8 @@ describe('170: "drinks" is Entertainment, "gym" is Health', () => {
       expect(guessCategory(l, {}), l).toBe('Food');
     }
     // Another Food word keeps it Food; another category's word still wins first; nothing else moves.
-    for (const [l, c] of [['lunch and drinks', 'Food'], ['beer', 'Food'], ['taxi to the pub', 'Transport'], ['coffee', 'Food'], ['cinema', 'Entertainment']] as const) {
+    for (const [l, c] of [['lunch and drinks', 'Food'], ['beer', 'Food'], ['taxi to the pub', 'Transport'], ['coffee', 'Food'], ['cinema', 'Entertainment'],
+      ['soft drinks', 'Food'], ['gym drinks', 'Food']] as const) { // (review round 2: soft drinks and gym drinks stay Food)
       expect(guessCategory(l, on), l).toBe(c);
       expect(guessCategory(l, {}), l).toBe(c);
     }
@@ -613,6 +615,54 @@ describe('177 / 180: the rebuild reason compares income less bills, like with li
       const a = analyse({ txns: p.history('2026-11-09'), asOf: '2026-11-09' });
       expect(variableIncome(actualIncomeLessBills(a), '2026-11-09'), id).toBe(false);
     }
+  });
+
+  it('review round 2: an item that starts after the plan (Jay\'s Klarna, from 14 Sep) adds nothing before it, never blanks earlier weeks', () => {
+    const pay = (id: string, date: IsoDay, amount: number): Txn => ({ id, date, amount, description: id, type: 'bacs' });
+    const gig = Array.from({ length: 20 }, (_, k) => pay(`g${k}`, addDays('2026-06-02', 7 * k), [40_000, 20_000, 45_000, 25_000][k % 4]));
+    const klarna = ['2026-09-14', '2026-09-28', '2026-10-12'].map((d, k) => pay(`k${k}`, d, -14_000));
+    const item = (id: string, cadence: 'weekly' | 'fortnightly', ids: string[]) => ({ id, key: id, label: id, kind: 'gig', cadence, pattern: 'variable', typicalAmount: 0, weeklyEstimate: 0, txnIds: ids, confidence: 1, status: 'confirmed', counted: true, reasons: [], category: 'Bills', amount: 14_000, weeklyEquivalent: 7000 });
+    const at = actualIncomeLessBills({ txns: [...gig, ...klarna], incomes: [item('gig', 'weekly', gig.map((t) => t.id))] as never, obligations: [item('klarna', 'fortnightly', klarna.map((t) => t.id))] as never });
+    expect(at('2026-08-31')).toBe(gig.find((t) => t.date === '2026-09-01')!.amount); // before Klarna: the payout, nothing taken off
+    expect(at('2026-09-14')).toBe(gig.find((t) => t.date === '2026-09-15')!.amount - 7000); // Klarna's week: half its fortnight
+    expect(averageIncomeLessBills(at, '2026-09-06')).not.toBeNull();
+    expect(at('2026-05-25')).toBeNull(); // before the history: unreadable
+  });
+
+  it('review round 2: demo Jay with a plan built 30 Aug or 6 Sep, before Klarna: the rebuild is offered with the weekly readings too', () => {
+    const jay = PERSONA_LIST.find((x) => x.id === 'jay')!;
+    const today: IsoDay = '2026-11-08';
+    for (const built of ['2026-08-30', '2026-09-06'] as IsoDay[]) {
+      const ab = analyse({ txns: jay.history(built), asOf: built });
+      const wb = planWeek({ incomes: ab.incomes, obligations: ab.obligations, goals: [], today: built, usualWeek: 0 });
+      const plan: CategoryPlan = {
+        ...buildCategoryPlan({ txns: ab.txns, obligationTxnIds: obligationTxnIds(ab), today: built, weeklyFigure: wb.budget, currency: 'GBP' }).plan,
+        incomeWeeklyMinor: wb.incomeWeekly, billsWeeklyMinor: wb.obligationsWeekly,
+      };
+      expect(plan.status).toBe('ready');
+      const a = analyse({ txns: jay.history(today), asOf: today });
+      const w = planWeek({ incomes: a.incomes, obligations: a.obligations, goals: [], today, usualWeek: 0 });
+      expect(a.obligations.some((o) => o.label === 'Klarna' && o.counted)).toBe(true);
+      const weeks = actualIncomeLessBills(a);
+      expect(variableIncome(weeks, today)).toBe(true);
+      expect(averageIncomeLessBills(weeks, built)).not.toBeNull();
+      const base: PlanSuggestInput = {
+        plan, txns: a.txns, obligationTxnIds: obligationTxnIds(a), rules: a.rules, today, weeklyFigure: w.budget, at: 'x',
+        incomeWeeklyMinor: w.incomeWeekly, billsWeeklyMinor: w.obligationsWeekly,
+      };
+      expect(suggestPlanChange({ ...base, incomeLessBillsWeek: weeks })?.reason, built).toBe('income_or_bills_changed');
+      expect(suggestPlanChange(base)?.reason, built).toBe('income_or_bills_changed');
+    }
+  });
+
+  it('review round 2: when the "then" weeks cannot be read at all, the saved income less bills is used (177)', () => {
+    // Variable now, nothing readable before the plan: falls back to the £300 kept with the plan; now averages £260 (-13%): rebuild.
+    const at = (monday: IsoDay) => (monday < '2026-11-09' ? null : swinging(26_000)(monday));
+    const fresh = (monday: IsoDay) => (monday < '2026-10-19' ? null : swinging(26_000)(monday));
+    expect(variableIncome(fresh, '2026-12-06')).toBe(true);
+    expect(averageIncomeLessBills(at, '2026-11-09')).toBeNull();
+    expect(suggestPlanChange(input({ weeklyFigure: 17_000, incomeWeeklyMinor: 50_000, incomeLessBillsWeek: fresh }))?.reason).toBe('income_or_bills_changed');
+    expect(suggestPlanChange(input({ weeklyFigure: 17_000, incomeWeeklyMinor: 50_000, incomeLessBillsWeek: (m) => (m < '2026-11-02' ? null : swinging(30_000)(m)) }))).toBeNull();
   });
 
   it('a variable person whose 4-week average has not moved gets no rebuild, even with this week 10% down', () => {

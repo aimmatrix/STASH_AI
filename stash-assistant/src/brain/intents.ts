@@ -78,6 +78,15 @@ const DRINKS_OUT = /\b(pub|drink|drinks)\b/;
 const FOOD_NOT_DRINKS = new RegExp(CATEGORY_WORDS.find(([c]) => c === 'Food')![1].source.replace('pub|drink|drinks|beer|wine|', ''));
 
 /**
+ * Drinks out: "pub", "drink" or "drinks", with no other Food word, no "soft drink(s)", and no word of another category but Entertainment
+ * ("gym drinks" stays where it was: Food; "cinema drinks" is Entertainment). Review round 2.
+ */
+function drinksOut(text: string): boolean {
+  if (!DRINKS_OUT.test(text) || FOOD_NOT_DRINKS.test(text) || /\bsoft\s+drinks?\b/.test(text)) return false;
+  return !CATEGORY_WORDS.some(([c, re]) => c !== 'Food' && c !== 'Entertainment' && re.test(text));
+}
+
+/**
  * Best guess at a spending category from a short label. Never confident, so only used to file cash.
  * Run 8, question 170: with CATEGORY_PLAN_ENABLED=1 only, a label read as Food only because of "pub", "drink" or "drinks" is filed as
  * Entertainment (where "how's drinks" looks). Unset, every label is filed exactly as before.
@@ -88,7 +97,7 @@ export function guessCategory(label: string | undefined, env: Record<string, str
   // 'ticket' is in two lists; transport words win only when travel-ish context exists.
   for (const [category, re] of CATEGORY_WORDS) {
     if (!re.test(text)) continue;
-    if (category === 'Food' && featureOn(env, 'CATEGORY_PLAN_ENABLED') && DRINKS_OUT.test(text) && !FOOD_NOT_DRINKS.test(text)) return 'Entertainment';
+    if (category === 'Food' && featureOn(env, 'CATEGORY_PLAN_ENABLED') && drinksOut(text)) return 'Entertainment';
     return category;
   }
   return 'Other';

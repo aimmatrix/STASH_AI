@@ -283,32 +283,44 @@ function weeksBack(at: (monday: IsoDay) => Pence | null, end: IsoDay, count: num
  *  - A fortnightly, monthly or longer one is spread day by day over its own period, each day carrying the latest such payment made on or
  *    before it (so a steady monthly salary or rent reads the same every week, a pay rise shows from the day it lands, and a payment a
  *    few days late is never read as a swing).
- * A week is readable only from the first week every counted item is fully in (a history that starts mid-month is not a swing); before
- * that, or with nothing counted, null. Pure.
+ * A week is readable only from the first week every item that was already running when the history starts is fully in (a history
+ * that starts mid-month is not a swing); an item that starts later adds nothing before its first payment (review round 2). Before that,
+ * or with nothing counted, null. Pure.
  */
 export function actualIncomeLessBills(a: Pick<Analysis, 'txns' | 'incomes' | 'obligations'>): (monday: IsoDay) => Pence | null {
   const byId = new Map(a.txns.map((t) => [t.id, t]));
+  const historyFrom = a.txns.reduce<IsoDay | undefined>((m, t) => (!m || t.date < m ? t.date : m), undefined);
   const whole = new Map<IsoDay, number>();
   const spread: { pays: { date: IsoDay; amount: number }[]; period: number }[] = [];
   let from: IsoDay | undefined;
+  let started: IsoDay | undefined;
   const take = (ids: readonly string[], cadence: Analysis['incomes'][number]['cadence'], sign: 1 | -1, wanted: (t: Txn) => boolean) => {
     const pays = ids.map((id) => byId.get(id)).filter((t): t is Txn => !!t && wanted(t))
       .map((t) => ({ date: t.date, amount: sign * Math.abs(t.amount) })).sort((x, y) => x.date.localeCompare(y.date));
     if (pays.length === 0) return;
     let fullFrom: IsoDay;
+    let period: number;
     if (cadence === 'weekly' || cadence === 'irregular') {
       for (const p of pays) whole.set(weekStartOf(p.date), (whole.get(weekStartOf(p.date)) ?? 0) + p.amount);
       fullFrom = weekStartOf(pays[0].date);
+      period = cadence === 'weekly' ? 7 : 31;
     } else {
-      spread.push({ pays, period: Math.max(7, Math.round(365 / OCCURRENCES_PER_YEAR[cadence])) });
+      period = Math.max(7, Math.round(365 / OCCURRENCES_PER_YEAR[cadence]));
+      spread.push({ pays, period });
       fullFrom = weekStartOf(addDays(pays[0].date, 6));
     }
-    if (!from || fullFrom > from) from = fullFrom;
+    if (!started || fullFrom < started) started = fullFrom;
+    // Review round 2: an item whose first payment comes within one of its periods (and a few days) of the history's first day was most
+    // likely already running before the history starts, so the weeks before it is fully in are not readable. An item that starts
+    // later is new (a Klarna plan, a new job): it adds nothing before its first payment and never makes earlier weeks unreadable.
+    const running = !!historyFrom && pays[0].date <= addDays(historyFrom, period + 3);
+    if (running && (!from || fullFrom > from)) from = fullFrom;
   };
   for (const s of a.incomes) if (s.counted) take(s.txnIds, s.cadence, 1, (t) => t.amount > 0);
   for (const o of a.obligations) if (o.counted) take(o.txnIds, o.cadence, -1, (t) => t.amount < 0);
   return (monday) => {
-    if (!from || monday < from) return null;
+    const readableFrom = from ?? started;
+    if (!readableFrom || monday < readableFrom) return null;
     let v = whole.get(monday) ?? 0;
     for (const item of spread) {
       for (let d = 0; d < 7; d++) {
@@ -366,11 +378,10 @@ function rebuildReason(i: PlanSuggestInput): Draft | null {
     let then: number = (i.plan.incomeWeeklyMinor as Pence) - (i.plan.billsWeeklyMinor as Pence);
     let current: number = (i.incomeWeeklyMinor as Pence) - (i.billsWeeklyMinor as Pence);
     if (i.incomeLessBillsWeek && variableIncome(i.incomeLessBillsWeek, i.today)) {
-      const a = averageIncomeLessBills(i.incomeLessBillsWeek, i.plan.builtDay);
-      const b = averageIncomeLessBills(i.incomeLessBillsWeek, i.today);
-      if (a === null || b === null) return null;
-      then = a;
-      current = b;
+      // Review round 2: a "then" (or "now") average that cannot be read falls back to the saved (or this week's) income less bills,
+      // so a plan older than the payments' readable weeks still gets its rebuild.
+      then = averageIncomeLessBills(i.incomeLessBillsWeek, i.plan.builtDay) ?? then;
+      current = averageIncomeLessBills(i.incomeLessBillsWeek, i.today) ?? current;
     }
     if (!movedEnough(then, current)) return null;
   } else if (!movedEnough(before, now)) {
