@@ -27,6 +27,14 @@
 //    and the total is £15.20. Add the £2.00 as tax?". Nothing is kept before the answer (the receipt waits in the flow). Yes keeps it
 //    with one tax line (Basket.taxMinor; never an item, never in the price book) and goes on as for any receipt; no refuses it as before.
 //
+// RUN 8 REWORK (review of 3399b05d):
+//  - 118: a receipt that does not name a format ('Tesco') but is matched to a bank payment that does ('TESCO EXPRESS 3021') is the
+//    format's: when the match is found before the lines are shared they go straight to 'TESCO EXPRESS'; when it is found later (the
+//    answer to the receipt's question) the person's rows already shared at 'TESCO' are moved there (PriceBook.moveReceiptShop).
+//  - 132 / rule A: a receipt kept on a yes to "Add the £2.00 as tax?" never added up on its own lines, so NONE of its lines are shared
+//    to the price book, in any country; it stays in the person's own basket (and log). A gap of at most RECEIPT_CHARGE_MAX_MINOR in
+//    GB is asked as "Add the £0.10 as a charge (like a bag)?" and kept the same way (Basket.taxMinor, never shared).
+//
 // GATE: MEDIA_ENABLED=1 (receiptsOn). The inbound path only hands over pictures with the flag on; this checks it again. With it unset
 // nothing here runs. Price-book sharing has no switch of its own: a receipt that reconciles is shared at once (RECEIPT_PRICES_SHARED,
 // the section 12 default "a reconciled receipt is shared at once"). Loyalty knowledge ("has a Clubcard") is written only when knowledge
@@ -40,7 +48,7 @@ import { currentCurrency, floorToPound, moneyMentions, roundToPound, threshold }
 import { parseRules } from './rules';
 import { track } from '../analytics';
 import { readImage, type ReceiptRead } from '../media/read';
-import { formatShopKeyOf, mainShopKeyOf, shopKeyOf, shopLabel, tidyLabel } from '../prices/book';
+import { formatShopKeyOf, mainShopKeyOf, shopKeyOf, shopLabel, smallFormatOf, tidyLabel } from '../prices/book';
 import { BASKET_ANSWER_MAX } from '../engine/answers';
 import {
   basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, missingTaxGap, productLines, receiptDay, RECEIPT_LINK_DAYS,
@@ -63,6 +71,12 @@ export function receiptsOn(env: Env = process.env): boolean {
  * receipts in the person's own baskets only.
  */
 export const RECEIPT_PRICES_SHARED = true as boolean;
+
+/** Question 132 rework: a gap this small (GB, pence) is asked about as a charge, "(like a bag)", not as tax. Kept the same way. */
+export const RECEIPT_CHARGE_MAX_MINOR = 50;
+
+/** Were this kept receipt's product lines shared to the book? Never for one kept on a tax (or charge) yes: it never added up on its own. */
+const linesShared = (b: Basket): boolean => RECEIPT_PRICES_SHARED && b.source === 'receipt' && !!b.shopKey && !(b.taxMinor && b.taxMinor > 0);
 
 export interface ReceiptTurnCtx {
   deps: Deps;
@@ -194,6 +208,39 @@ function link(c: ReceiptTurnCtx | { deps: Deps; now: Date }, state: UserState, b
 }
 
 /**
+ * Question 118 rework: the receipt's payment names a small format ('TESCO EXPRESS 3021') and the receipt only its main shop ('Tesco'):
+ * the basket becomes the format's. A receipt that named a format itself keeps it. When `moveShared`, the person's rows this receipt
+ * already shared at the main shop move to the format (only items no other receipt of theirs at that shop and day also gave).
+ */
+function settleFormat(c: { deps: Deps; today: IsoDay }, state: UserState, basket: Basket, txn: Txn, moveShared: boolean): void {
+  if (basket.source !== 'receipt' || !basket.shopKey || smallFormatOf(basket.shopKey)) return;
+  const key = formatShopKeyOf(txn);
+  const format = key ? smallFormatOf(key) : null;
+  if (!format || format.main !== basket.shopKey) return;
+  const from = basket.shopKey;
+  basket.shopKey = format.key;
+  basket.shop = format.label;
+  if (!moveShared || !linesShared(basket)) return;
+  const country = state.profile.country ?? 'GB';
+  const others = (state.baskets ?? []).filter((b) => b.id !== basket.id && b.shopKey === from && b.day === basket.day && linesShared(b));
+  const keys = new Set(basket.items.map((i) => i.itemKey).filter((k): k is string => !!k));
+  for (const itemKey of keys) {
+    if (others.some((b) => b.items.some((i) => i.itemKey === itemKey))) continue; // their other receipt's price stays at the main shop
+    try {
+      c.deps.store.prices.moveReceiptShop(state.profile.userId, { country, from, to: format.key, itemKey, seenDay: basket.day, today: c.today });
+    } catch {
+      // The book is shared evidence, never needed for the reply.
+    }
+  }
+}
+
+/** Links a kept receipt to its payment: the format its payment names first (settleFormat, moving shared rows), then link. */
+function linkPayment(c: { deps: Deps; now: Date; today: IsoDay }, state: UserState, basket: Basket, txn: Txn): boolean {
+  settleFormat(c, state, basket, txn, true);
+  return link(c, state, basket, txn.id);
+}
+
+/**
  * The product lines to the shared price book (rule B: receipts only; rule A: evidence only). Refused lines are simply not kept. Only
  * product lines are ever passed here: a receipt's tax line (question 132) is never one, so it never reaches the book.
  */
@@ -286,13 +333,16 @@ async function receiptReply(state: UserState, r: ReceiptRead, c: ReceiptTurnCtx,
     id: basketId(c.now), shop: shop ?? 'Shop', shopKey: shopKey ?? '', day, currency: mine, totalMinor: r.totalMinor, lines, at: c.now.toISOString(),
   });
   if (gap) {
+    // A small gap in GB reads as a charge (a 10p bag), not tax: the same question's other words, kept the same way.
+    const charge = mine === 'GBP' && (state.profile.country ?? 'GB') === 'GB' && gap.gapMinor <= RECEIPT_CHARGE_MAX_MINOR;
     // Nothing is kept yet: the receipt waits in the flow for the answer (receiptFlowAnswer). The same receipt already kept is said so.
     // The same receipt already kept (they said yes before) goes on as a kept one, with no second tax question.
     const kept = (state.baskets ?? []).find((b) => sameReceipt(b, fresh));
     if (!kept) {
       const tax: ReceiptTaxHold = { gapMinor: gap.gapMinor, itemsMinor: gap.itemsMinor, basket: fresh, lines: lines.map((l) => ({ ...l })), scheme, shop };
       state.flow = { type: 'receipt_log', basketId: fresh.id, amountMinor: r.totalMinor, currency: mine, day, label: shop ?? 'shopping', at: c.now.toISOString(), tax };
-      await c.say('question', copy.receiptTaxAsk({ items: gap.itemsMinor, total: r.totalMinor, tax: gap.gapMinor }));
+      const ask = { items: gap.itemsMinor, total: r.totalMinor, tax: gap.gapMinor };
+      await c.say('question', charge ? copy.receiptChargeAsk(ask) : copy.receiptTaxAsk(ask));
       return;
     }
   }
@@ -324,8 +374,12 @@ function keepReceipt(state: UserState, o: { fresh: Basket; lines: readonly Produ
   if (again?.txnId) return { kind: 'reply', text: copy.receiptAlreadyHave({ shop }) };
   const basket = again ?? fresh;
   if (!again) {
+    // Question 118 rework: a payment that names the format is found BEFORE the lines are shared, so they go to the format's key.
+    const paid = shopKey ? findReceiptPayment(state, basket) : null;
+    if (paid) settleFormat(k, state, basket, paid.txn, false);
     state.baskets = keepBasket(state.baskets, basket);
-    if (shopKey) sharePrices(k, state, scheme, shopKey, basket.day, lines, k.mine);
+    // Rule A: a receipt kept on a tax (or charge) yes never added up on its own lines: none of them are shared (linesShared).
+    if (linesShared(basket)) sharePrices(k, state, scheme, basket.shopKey, basket.day, lines, k.mine);
     noteLoyalty(k, state, scheme, lines);
   }
   const count = basket.items.length;
@@ -333,7 +387,7 @@ function keepReceipt(state: UserState, o: { fresh: Basket; lines: readonly Produ
 
   const found = findReceiptPayment(state, basket);
   if (found) {
-    const answered = link(k, state, basket, found.txn.id);
+    const answered = linkPayment(k, state, basket, found.txn);
     return { kind: 'reply', text: answered ? copy.receiptAnswersBasket({ shop, count, total }) : copy.receiptLinked({ shop, count, total, from: found.from }) };
   }
   // A cash log of the same total that does not name the shop: asked once, never assumed (finding 1).
@@ -379,13 +433,14 @@ export function receiptFlowAnswer(state: UserState, flow: ReceiptLogFlow, yes: b
   const cameIn = (): ReceiptFlowAction | null => {
     const found = findReceiptPayment(state, basket);
     if (!found) return null;
-    link(o, state, basket, found.txn.id);
+    linkPayment(o, state, basket, found.txn);
     return { kind: 'say', out: 'reply', text: found.from === 'bank' ? copy.receiptBankCameIn({ total }) : copy.receiptAlreadyCounted({ total }) };
   };
   if (flow.cashId) {
     const taken = (state.baskets ?? []).some((b) => b.id !== basket.id && b.txnId === flow.cashId);
-    if (yes && !taken && state.txns.some((t) => t.id === flow.cashId)) {
-      link(o, state, basket, flow.cashId);
+    const cashTxn = state.txns.find((t) => t.id === flow.cashId);
+    if (yes && !taken && cashTxn) {
+      linkPayment(o, state, basket, cashTxn);
       return { kind: 'say', out: 'reply', text: copy.receiptCashLinked() };
     }
     const done = cameIn();

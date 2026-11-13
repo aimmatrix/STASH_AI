@@ -346,6 +346,12 @@ export interface PriceBook {
   find(query: PriceQuery): PriceHit[];
   /** Takes the person's key off every row and deletes each row left with no contributor. Returns how many rows changed. */
   forgetUser(userId: string): number;
+  /**
+   * Run 8 (question 118 rework): this person's RECEIPT entries for one item on one day move from a main shop to its small format
+   * ('TESCO' -> 'TESCO EXPRESS'), because the receipt's bank payment named the format after the lines were shared. Same label, item,
+   * day, price and their own loyalty price; nothing else changes. Returns how many rows moved (0 when `to` is not `from`'s format).
+   */
+  moveReceiptShop(userId: string, m: { country: CountryCode; from: string; to: string; itemKey: string; seenDay: IsoDay; today: IsoDay }): number;
   /** How many rows are kept (shared or not). */
   size(): number;
 }
@@ -480,10 +486,68 @@ function isNameWord(base: string, names: ReadonlySet<string>): boolean {
   return base !== '' && (GIVEN_NAMES.has(base) || names.has(base) || FAMILY_WORDS.has(base));
 }
 
+// Run 8 rework (question 120, review findings 3 and 4). A possessive word in a typed label is either a known UK grocery brand (kept
+// whole, its words never read as a name: "Ella's Kitchen pouches", "Jacob's cream crackers"), a common noun ("goat's cheese",
+// "shepherd's pie"), a name or family word (taken off: "Jay's birthday cake" -> 'birthday cake'), or unknown ("Siobhan's cake"): an
+// unknown possessive might be a person, so the label is refused. Capital letters carry no signal (a phone capitalises the first word), so
+// "jay's cake" and "Jay's cake" are judged alike. FAIL-SAFE (the shared book): one shared price fewer, never a name shown to everyone.
+
+/** A brand as matched: its words, letters and digits only ("Kellogg's" -> 'kelloggs'); `next` = it is the brand only before one of these. */
+interface PossessiveBrand { words: readonly string[]; next?: ReadonlySet<string> }
+const brandWord = (w: string): string => w.toLowerCase().replace(/[^\p{L}\p{N}&]/gu, '');
+const brand = (name: string, next?: readonly string[]): PossessiveBrand => ({
+  words: name.split(' ').map(brandWord).filter(Boolean), ...(next ? { next: new Set(next) } : {}),
+});
+/**
+ * UK grocery brands written with a possessive (checked: each is sold in UK supermarkets). A brand that is also a common given name on its
+ * own ("Jacob's") counts only before one of its products, so "Jacob's cake" is still read as a person's.
+ */
+const POSSESSIVE_BRANDS: readonly PossessiveBrand[] = [
+  brand("Kellogg's"), brand("McVitie's"), brand("Sainsbury's"), brand("Hellmann's"),
+  brand("Jacob's", ['cream', 'crackers', 'cracker', 'mini', 'cheddars', 'twiglets', 'biscuits', 'savours', 'crinkly', 'crinklys', 'oatcakes', 'thins', 'flatbreads', 'snack', 'snacks']),
+  brand("Ella's Kitchen"), brand("Ben's Original"), brand("Lily's Kitchen"), brand("Tony's Chocolonely"), brand("Hartley's"),
+  brand("Lyle's"), brand("Nando's"), brand("Walker's"), brand("Uncle Ben's"), brand("Aunt Bessie's"), brand("Ben & Jerry's"),
+  brand("Ben and Jerry's"), brand("Mother's Pride"), brand("Colman's"), brand("Patak's"), brand("Sharwood's"), brand("Tunnock's"),
+  brand("Rowntree's"), brand("Green & Black's"), brand("Green and Black's"), brand("McCoy's"), brand("Fisherman's Friend"),
+];
+/** Possessives of common nouns, never a person ("goat's cheese", "shepherd's pie", "today's special"). */
+const COMMON_POSSESSIVES = new Set([
+  'shepherd', 'shepherds', 'lamb', 'lambs', 'goat', 'goats', 'cow', 'cows', 'sheep', 'ewe', 'ewes', 'hen', 'hens', 'pig', 'pigs', 'calf',
+  'farmer', 'farmers', 'baker', 'bakers', 'butcher', 'butchers', 'brewer', 'brewers', 'chef', 'chefs', 'cook', 'cooks', 'miller',
+  'ploughman', 'ploughmans', 'fisherman', 'gardener', 'gardeners', 'children', 'child', 'kid', 'kids', 'men', 'women', 'lady', 'ladies',
+  'devil', 'devils', 'angel', 'angels', 'bird', 'birds', 'nature', 'natures', 'today', 'world', 'worlds', 'dog', 'dogs', 'cat', 'cats',
+]);
+/**
+ * Words that, right after a name taken off, would leave a different product's name ("Ella's Kitchen" -> 'Kitchen pouches', "Bob's
+ * Original" -> 'Original rice'): the label is refused instead of stripped.
+ */
+const BRAND_TAIL_WORDS = new Set([
+  'kitchen', 'kitchens', 'original', 'originals', 'own', 'finest', 'best', 'choice', 'recipe', 'recipes', 'farm', 'farms', 'bakery',
+  'deli', 'pantry', 'garden', 'table', 'famous', 'favourite', 'favourites', 'secret', 'special', 'selection', 'signature', 'cuisine',
+  'pride', 'friend', 'friends', 'cream', 'golden', 'country', 'traditional',
+]);
+
+/** The word positions that belong to a known possessive brand. A one-word brand that is one of the giver's own names is not one. */
+function brandPositions(words: readonly string[], names: ReadonlySet<string>): Set<number> {
+  const keys = words.map(brandWord);
+  const out = new Set<number>();
+  for (let i = 0; i < keys.length; i += 1) {
+    for (const b of POSSESSIVE_BRANDS) {
+      if (i + b.words.length > keys.length || !b.words.every((w, k) => keys[i + k] === w)) continue;
+      if (b.next && !b.next.has(keys[i + b.words.length] ?? '')) continue;
+      if (b.words.length === 1 && !b.next && names.has(wordBase(words[i]))) continue;
+      for (let k = 0; k < b.words.length; k += 1) out.add(i + k);
+    }
+  }
+  return out;
+}
+
 /**
  * The typed label as the shared book may take it, or null (refused). 'nappies for Jay' -> 'nappies'; 'cake for my mum' -> 'cake';
- * "Jay's nappies" -> 'nappies'; 'bags for life' -> 'bags for life'; 'nappies for Jayden' -> null (an unknown word after "for");
- * 'Jack Daniels' -> null (a name left). `personNames` are the giver's own first name and contacts (matched whatever their case).
+ * "Jay's nappies" -> 'nappies'; 'bags for life' -> 'bags for life'; "Ella's Kitchen pouches" kept whole (a brand); 'nappies for Jayden'
+ * -> null (an unknown word after "for"); "Siobhan's cake" -> null (an unknown possessive); "Bob's Kitchen pouches" -> null (stripping
+ * would leave another product's name); 'Jack Daniels' -> null (a name left). `personNames` are the giver's own first name and contacts
+ * (matched whatever their case).
  */
 export function shareableTypedLabel(label: string, personNames: readonly string[] = []): string | null {
   const names = new Set(personNames.map((n) => wordBase(String(n ?? ''))).filter(Boolean));
@@ -496,11 +560,23 @@ export function shareableTypedLabel(label: string, personNames: readonly string[
     if (person) words = words.slice(0, at);
     else if (!tail.every((w) => FOR_NOT_A_PERSON.has(w) || PRODUCT_WORDS.has(w) || /^\d/.test(w))) return null;
   }
-  // 2. A possessive name or family word anywhere ("Jay's nappies", "mum's cake").
-  words = words.filter((w) => !(isPossessive(w) && isNameWord(wordBase(w), names)));
-  // 3. A name still left anywhere: refused.
-  if (words.length === 0 || words.some((w) => isNameWord(wordBase(w), names))) return null;
-  const out = words.join(' ').replace(/^[\s,.&+-]+|[\s,.&+-]+$/g, '');
+  // 2. Possessives: a brand is kept whole; a common noun is kept; a name or family word is taken off (unless what follows would then
+  //    read as another product); anything else is refused.
+  const brands = brandPositions(words, names);
+  const kept: { w: string; brand: boolean }[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i];
+    if (brands.has(i)) { kept.push({ w, brand: true }); continue; }
+    if (!isPossessive(w)) { kept.push({ w, brand: false }); continue; }
+    const base = wordBase(w);
+    if (COMMON_POSSESSIVES.has(base)) { kept.push({ w, brand: false }); continue; }
+    if (!isNameWord(base, names)) return null;
+    const next = words[i + 1];
+    if (next !== undefined && !brands.has(i + 1) && BRAND_TAIL_WORDS.has(wordBase(next))) return null;
+  }
+  // 3. A name still left anywhere outside a brand: refused.
+  if (kept.length === 0 || kept.some((k) => !k.brand && isNameWord(wordBase(k.w), names))) return null;
+  const out = kept.map((k) => k.w).join(' ').replace(/^[\s,.&+-]+|[\s,.&+-]+$/g, '');
   return out || null;
 }
 
@@ -596,32 +672,64 @@ export function rowShared(row: StoredPriceRow, siblings: readonly StoredPriceRow
 
 /** The book over a store's backend. Both stores (SQLite, the in-memory JSON one) use this, so the rules are the same in both. */
 export function createPriceBook(backend: PriceBookBackend, contributorHash: ContributorHash): PriceBook {
+  /** Writes one checked observation for one person. Runs inside the caller's `backend.tx`. */
+  const putChecked = (c: Checked, userId: string): { ok: true; status: 'added' | 'already'; shared: boolean } => {
+    const { row } = c;
+    const tag = c.source === 'receipt' ? 'r' : 't';
+    const hash = contributorHash(userId, row.country, row.shopKey, row.itemKey);
+    // A receipt that printed a loyalty price carries it in this person's own entry (so it leaves with them on delete).
+    const me = `${tag}.${hash}${tag === 'r' && row.loyaltyMinor !== null ? `.${row.loyaltyMinor}.${row.loyaltyScheme}` : ''}`;
+    const existing = backend.get(row);
+    let status: 'added' | 'already' = 'added';
+    let saved: StoredPriceRow;
+    if (!existing) {
+      saved = withContributors({ ...row, source: c.source, contributors: [] }, [me]);
+      backend.put(saved);
+    } else {
+      // This person's earlier entry of the same kind is replaced (the same receipt sent again counts once). The first label is kept.
+      const mine = existing.contributors.filter((x) => x.startsWith(`${tag}.`) && hashOf(x) === hash);
+      if (mine.length > 0) status = 'already';
+      const contributors = [...existing.contributors.filter((x) => !mine.includes(x)), me];
+      saved = withContributors(existing, contributors);
+      if (!(mine.length === 1 && mine[0] === me)) backend.put(saved);
+    }
+    const shared = rowShared(saved, backend.group(saved.country, saved.shopKey, saved.itemKey));
+    return { ok: true as const, status, shared };
+  };
+
   return {
     add(observation, userId) {
       const c = check(observation, userId);
       if (typeof c === 'string') return { ok: false, reason: c };
-      const { row } = c;
-      const tag = c.source === 'receipt' ? 'r' : 't';
-      const hash = contributorHash(userId, row.country, row.shopKey, row.itemKey);
-      // A receipt that printed a loyalty price carries it in this person's own entry (so it leaves with them on delete).
-      const me = `${tag}.${hash}${tag === 'r' && row.loyaltyMinor !== null ? `.${row.loyaltyMinor}.${row.loyaltyScheme}` : ''}`;
+      return backend.tx(() => putChecked(c, userId));
+    },
+
+    moveReceiptShop(userId, m) {
+      if (typeof userId !== 'string' || !userId || !m || typeof m.from !== 'string' || typeof m.to !== 'string') return 0;
+      // Only a main shop to its own small format (never sideways, never back): the receipt's payment named the format.
+      const format = smallFormatOf(m.to);
+      if (!format || format.main !== m.from || !Object.prototype.hasOwnProperty.call(COUNTRIES, m.country)) return 0;
       return backend.tx(() => {
-        const existing = backend.get(row);
-        let status: 'added' | 'already' = 'added';
-        let saved: StoredPriceRow;
-        if (!existing) {
-          saved = withContributors({ ...row, source: c.source, contributors: [] }, [me]);
-          backend.put(saved);
-        } else {
-          // This person's earlier entry of the same kind is replaced (the same receipt sent again counts once). The first label is kept.
-          const mine = existing.contributors.filter((x) => x.startsWith(`${tag}.`) && hashOf(x) === hash);
-          if (mine.length > 0) status = 'already';
-          const contributors = [...existing.contributors.filter((x) => !mine.includes(x)), me];
-          saved = withContributors(existing, contributors);
-          if (!(mine.length === 1 && mine[0] === me)) backend.put(saved);
+        const h = contributorHash(userId, m.country, m.from, m.itemKey);
+        let moved = 0;
+        for (const r of backend.group(m.country, m.from, m.itemKey)) {
+          if (r.seenDay !== m.seenDay) continue;
+          const mine = r.contributors.filter((c) => c.startsWith('r.') && hashOf(c) === h);
+          if (mine.length === 0) continue;
+          const left = r.contributors.filter((c) => !mine.includes(c));
+          if (left.length === 0) backend.delete(r);
+          else backend.put(withContributors(r, left));
+          const own = rowLoyalty(mine, r.priceMinor); // this person's own loyalty price only
+          const c = check({
+            country: r.country, currency: r.currency, shopKey: m.to, label: r.label, itemKey: r.itemKey, amountMinor: r.priceMinor,
+            ...(own.loyaltyMinor !== null && own.loyaltyScheme !== null ? { loyaltyMinor: own.loyaltyMinor, loyaltyScheme: own.loyaltyScheme } : {}),
+            seenDay: r.seenDay, today: m.today, source: 'receipt', reconciled: true,
+          }, userId);
+          if (typeof c === 'string') continue; // FAIL-SAFE: a row that no longer passes is simply not kept at the format
+          putChecked(c, userId);
+          moved += 1;
         }
-        const shared = rowShared(saved, backend.group(saved.country, saved.shopKey, saved.itemKey));
-        return { ok: true as const, status, shared };
+        return moved;
       });
     },
 

@@ -20,9 +20,9 @@ Parallel requests used: 0 of 150. Model (OpenAI, `.env.bench`) calls: 0. No mess
 | Task | State | Commit | Tests passed (full) | Rounds | Next |
 |---|---|---|---|---|---|
 | Baseline | done | 7ae26dc1 | 6,458 | | 15.0 |
-| 15.0 record answers | committed, review pending | a9aa1171 | | | review |
+| 15.0 record answers | PASS | a9aa1171 | | 0 | |
 | 15.1 memory and chat | PASS (round 2) | 62afd7d4, rework f745dfa2 | 6,713 | 1 | open low note: 'ask about loyalty cards again' with a narrower Tesco stop says too much stays off (safe direction) |
-| 15.2 search settings | committed, review pending | 33740d09 | | | review |
-| 15.4 price book and receipts | committed, review pending | 3399b05d | | | review |
+| 15.2 search settings | PASS (round 2) | 33740d09, rework e49b782d | 6,811 | 1 | IPA follow-up committed (see git log) |
+| 15.4 price book and receipts | rework 1 in progress | 3399b05d | 6,814 | 1 | CHANGES: receipt ignores bank-line format key; tax-yes shares unverified lines; unknown capitalised possessives shared; brand possessives stripped. Schema stays v2. |
 | RESUME (13 Nov 20:10) | first session stopped after 3399b05d (machine rebooted ~18:30 12 Nov). Gates at 3399b05d from scratch, keys unset: typecheck 0; vitest 132 files, 6,654 passed, 2 skipped; e2e 0; out/ identical to ed0e0ec5. Ports 4400/4401/4410 DOWN since the reboot (not this run; left untouched, owner told). | 3399b05d | 6,654 | | 15.3 build; reviews 15.0-15.4 |
-| 15.3 plan settings | rework 1 in progress | 7a7d6b64 | 6,695 | 1 | review round 1 CHANGES: 166 always, 179 early returns, 170 cash drinks, 180 swing |
+| 15.3 plan settings | PASS (round 3) | 7a7d6b64, rework 58a4ca47, f8913756 | 6,814 | 2 | round 2 CHANGES: 180 null weeks before a new item blocked rebuilds; fixed in f8913756 |

@@ -252,7 +252,7 @@ describe('120: a typed label loses "for <name>" and names before it is shared, o
       ['nappies for Jayden', [], null],
       ['cake for Ayo', [], null],
       ['Jack Daniels', [], null],
-      ["Uncle Ben's rice", [], null],
+      ["Uncle Ben's rice", [], "Uncle Ben's rice"], // a brand (rework, finding 4): kept whole
       ['sarah cake', [], null],
       ['rose wine', ['Rose'], null],
       ['for Jay', [], null],
@@ -471,8 +471,8 @@ describe('132: a receipt short of its total by a tax-shaped gap', () => {
     const [basket] = w.s().baskets!;
     expect(basket).toMatchObject({ shop: 'Pret', shopKey: 'PRET A MANGER', totalMinor: 1520, taxMinor: 200, source: 'receipt' });
     expect(basket.items.map((i) => [i.name, i.lineMinor])).toEqual([['Steak Sandwich', 800], ['Red Wine', 520]]);
-    // Only the two product lines reach the book; the tax line never does.
-    expect(w.store.prices.size()).toBe(2);
+    // Rework finding 2 (rule A): the lines never added up on their own, so none of them reach the book; the tax line never does.
+    expect(w.store.prices.size()).toBe(0);
     expect(w.store.prices.find({ country: 'GB', shopKey: 'PRET A MANGER', itemKey: 'tax', onOrAfterDay: '2026-10-01', today: MON })).toEqual([]);
     expect(w.spent()).toBe(before);
     expect(w.s().flow).toMatchObject({ type: 'receipt_log', amountMinor: 1520 });
@@ -514,5 +514,197 @@ describe('132: a receipt short of its total by a tax-shaped gap', () => {
     const w = await photoWorld(receipt({ merchant: 'Tesco', total: 15.2, lines: [L('Milk', 1.65), L('Bread', 1.4)] }));
     expect(texts(await w.photo())).toEqual([rc.RECEIPT_NOT_RECONCILED_LINE]);
     expect(w.s().flow).toBeUndefined();
+  });
+});
+
+// =====================================================================================================================================
+// Rework of 3399b05d (review findings 1 to 5)
+// =====================================================================================================================================
+
+describe('rework finding 3 and 4: possessives in a typed label', () => {
+  it('brands are kept whole; common nouns kept; names taken off unless that leaves another product; unknown possessives refused', () => {
+    const table: [string, string[], string | null][] = [
+      // Finding 3: an unknown possessive might be a person, whatever its case.
+      ["Siobhan's cake", [], null],
+      ["siobhan's cake", [], null],
+      ["birthday cake Siobhan's", [], null],
+      // A known name, lower or upper case alike.
+      ["jay's cake", [], 'cake'],
+      ["Jay's cake", [], 'cake'],
+      ["Jay's birthday cake", [], 'birthday cake'],
+      ["mum's birthday cake", [], 'birthday cake'],
+      ["Ayo's cake", ['Ayo'], 'cake'],
+      // Finding 4: brands kept whole, never stripped to a misleading label.
+      ["Ella's Kitchen pouches", [], "Ella's Kitchen pouches"],
+      ["ella's kitchen pouches", [], "ella's kitchen pouches"],
+      ["Ben's Original rice", [], "Ben's Original rice"],
+      ["Lily's kitchen dog food", [], "Lily's kitchen dog food"],
+      ["Jacob's cream crackers", [], "Jacob's cream crackers"],
+      ['Jacobs cream crackers', [], 'Jacobs cream crackers'],
+      ["Kellogg's cornflakes", [], "Kellogg's cornflakes"],
+      ['Kelloggs cornflakes', [], 'Kelloggs cornflakes'],
+      ["McVitie's digestives", [], "McVitie's digestives"],
+      ["Hellmann's mayo", [], "Hellmann's mayo"],
+      ["Sainsbury's own bread", [], "Sainsbury's own bread"],
+      ["Ben & Jerry's ice cream", [], "Ben & Jerry's ice cream"],
+      ["Aunt Bessie's yorkshire puddings", [], "Aunt Bessie's yorkshire puddings"],
+      ["Tony's Chocolonely bar", [], "Tony's Chocolonely bar"],
+      ["Hartley's jam", [], "Hartley's jam"],
+      ["Lyle's golden syrup", [], "Lyle's golden syrup"],
+      ["Nando's sauce", [], "Nando's sauce"],
+      ["Jay's Kellogg's cornflakes", [], "Kellogg's cornflakes"],
+      // A one-word brand that is also a given name counts only before its products; one of the giver's names is not a brand.
+      ["Jacob's cake", [], 'cake'],
+      ["Hartley's jam", ['Hartley'], 'jam'],
+      // A name taken off would leave another product's name: refused instead.
+      ["Bob's Kitchen pouches", ['Bob'], null],
+      ["Jay's Original rice", [], null],
+      ["Jay's kitchen roll", [], null],
+      // Common-noun possessives are not names.
+      ["Goat's cheese", [], "Goat's cheese"],
+      ["shepherd's pie", [], "shepherd's pie"],
+      ["Lamb's lettuce", [], "Lamb's lettuce"],
+      ['nappies for Jay', [], 'nappies'],
+    ];
+    for (const [label, names, out] of table) expect(shareableTypedLabel(label, names), `${label} / ${names.join(',')}`).toBe(out);
+  });
+
+  it('the book refuses an unknown possessive and keeps a brand label whole', () => {
+    const s = createStore();
+    const day = { seenDay: MON, today: MON, shopKey: 'TESCO' };
+    expect(s.prices.add(typed({ ...day, label: "Siobhan's cake", amountMinor: 300 }), 'u_a')).toEqual({ ok: false, reason: 'label' });
+    expect(s.prices.add(typed({ ...day, label: "Ella's Kitchen pouches", amountMinor: 120 }), 'u_a')).toMatchObject({ ok: true });
+    expect(s.prices.add(typed({ ...day, label: "Ella's Kitchen pouches", amountMinor: 120 }), 'u_b')).toMatchObject({ ok: true, shared: true });
+    const hits = s.prices.find({ country: 'GB', shopKey: 'TESCO', itemKey: 'ellas kitchen pouches', onOrAfterDay: '2026-10-01', today: MON });
+    expect(hits.map((h) => h.label)).toEqual(["Ella's Kitchen pouches"]);
+    expect(s.prices.find({ country: 'GB', shopKey: 'TESCO', itemKey: 'kitchen pouches', onOrAfterDay: '2026-10-01', today: MON })).toEqual([]);
+  });
+});
+
+/** The Express receipt's lines under a receipt that names only "Tesco". */
+const PLAIN_TESCO = receipt({
+  merchant: 'Tesco', total: 5.6, discount: 0.4, loyalty: 'Clubcard',
+  lines: [L('Semi Skimmed Milk 2.272L', 1.65, { loyalty_discount: 0.4 }), L('Hovis Wholemeal Bread 800g', 1.4), L('Cheddar Cheese 400g', 2.95)],
+});
+
+describe('rework finding 1 (118): a "Tesco" receipt paid by a TESCO EXPRESS bank line is priced at Tesco Express', () => {
+  const findAt = (w: Awaited<ReturnType<typeof photoWorld>>, shopKey: string, itemKey: string) =>
+    w.store.prices.find({ country: 'GB', shopKey, itemKey, onOrAfterDay: '2026-10-01', today: MON });
+
+  it('payment already in: the lines go straight to the format key', async () => {
+    mediaOn();
+    const w = await photoWorld(PLAIN_TESCO);
+    w.s().txns.push({ id: 'b_exp', date: MON, amount: -560, description: 'TESCO EXPRESS 3021', type: 'card', category: 'Food' });
+    w.store.put(w.s());
+    const out = await w.photo();
+    expect(texts(out)).toEqual(["Got your Tesco receipt, 3 items. It matches the £5.60 in the payment from your bank, so it's already counted."]);
+    clean(out);
+    expect(w.s().baskets![0]).toMatchObject({ shopKey: 'TESCO EXPRESS', shop: 'Tesco Express', txnId: 'b_exp' });
+    expect(findAt(w, 'TESCO EXPRESS', 'semi skimmed milk 2.272l').map((h) => [h.priceMinor, h.loyaltyMinor, h.loyaltyScheme])).toEqual([[165, 125, 'clubcard']]);
+    expect(findAt(w, 'TESCO EXPRESS', 'hovis wholemeal bread 800g').map((h) => h.priceMinor)).toEqual([140]);
+    for (const k of ['semi skimmed milk 2.272l', 'hovis wholemeal bread 800g', 'cheddar cheese 400g']) expect(findAt(w, 'TESCO', k)).toEqual([]);
+  });
+
+  it('a TESCO STORES payment leaves it at Tesco, as before', async () => {
+    mediaOn();
+    const w = await photoWorld(PLAIN_TESCO);
+    w.s().txns.push({ id: 'b_st', date: MON, amount: -560, description: 'TESCO STORES 3021', type: 'card', category: 'Food' });
+    w.store.put(w.s());
+    await w.photo();
+    expect(w.s().baskets![0]).toMatchObject({ shopKey: 'TESCO', shop: 'Tesco', txnId: 'b_st' });
+    expect(findAt(w, 'TESCO', 'hovis wholemeal bread 800g').map((h) => h.priceMinor)).toEqual([140]);
+    expect(findAt(w, 'TESCO EXPRESS', 'hovis wholemeal bread 800g')).toEqual([]);
+  });
+
+  it('payment comes in after the lines were shared: the person\'s rows move to the format; someone else\'s Tesco row stays', async () => {
+    mediaOn();
+    const w = await photoWorld(PLAIN_TESCO);
+    w.store.prices.add(obs({ shopKey: 'TESCO', label: 'Hovis Wholemeal Bread 800g', amountMinor: 140, seenDay: MON, today: MON }), 'someone-else');
+    const first = await w.photo();
+    expect(texts(first)).toEqual(["Got your Tesco receipt, 3 items. Add this £5.60 to today's spending?"]);
+    expect(findAt(w, 'TESCO', 'semi skimmed milk 2.272l').map((h) => h.priceMinor)).toEqual([165]);
+    expect(findAt(w, 'TESCO', 'hovis wholemeal bread 800g').map((h) => h.people)).toEqual([2]);
+
+    w.s().txns.push({ id: 'b_late', date: MON, amount: -560, description: 'TESCO EXPRESS 3021', type: 'card', category: 'Food' });
+    w.store.put(w.s());
+    const yes = await w.say('yes');
+    clean(yes);
+    expect(w.s().baskets![0]).toMatchObject({ shopKey: 'TESCO EXPRESS', shop: 'Tesco Express', txnId: 'b_late' });
+    expect(findAt(w, 'TESCO EXPRESS', 'semi skimmed milk 2.272l').map((h) => [h.priceMinor, h.loyaltyMinor, h.loyaltyScheme, h.people])).toEqual([[165, 125, 'clubcard', 1]]);
+    expect(findAt(w, 'TESCO', 'semi skimmed milk 2.272l')).toEqual([]);
+    expect(findAt(w, 'TESCO', 'cheddar cheese 400g')).toEqual([]);
+    // The other person's Tesco bread row stays at Tesco (with them alone); this person's entry is at Tesco Express.
+    expect(findAt(w, 'TESCO', 'hovis wholemeal bread 800g').map((h) => [h.priceMinor, h.people, h.mine])).toEqual([[140, 1, false]]);
+    expect(findAt(w, 'TESCO EXPRESS', 'hovis wholemeal bread 800g').map((h) => [h.priceMinor, h.people])).toEqual([[140, 1]]);
+  });
+
+  it('moveReceiptShop: only a main shop to its own format, only this person\'s receipt entry, in both stores', () => {
+    for (const make of [() => createStore(), () => createSqliteStore({ file: null, env: { STORE_KEY: '8f1c2d3e4a5b60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d8e9f' } })]) {
+      const s = make();
+      try {
+        s.prices.add(obs({ label: 'Milk', amountMinor: 165, loyaltyMinor: 125, loyaltyScheme: 'clubcard' }), 'u_a');
+        s.prices.add(obs({ label: 'Milk', amountMinor: 165 }), 'u_b');
+        s.prices.add(typed({ label: 'Milk', amountMinor: 165 }), 'u_a');
+        const m = { country: 'GB' as const, from: 'TESCO', itemKey: 'milk', seenDay: '2026-11-05', today: '2026-11-05' };
+        expect(s.prices.moveReceiptShop('u_a', { ...m, to: 'SAINSBURYS LOCAL' })).toBe(0);
+        expect(s.prices.moveReceiptShop('u_a', { ...m, from: 'TESCO EXPRESS', to: 'TESCO' })).toBe(0);
+        expect(s.prices.moveReceiptShop('u_a', { ...m, to: 'TESCO EXPRESS' })).toBe(1);
+        const at = (shopKey: string) => s.prices.find({ country: 'GB', shopKey, itemKey: 'milk', onOrAfterDay: '2026-10-01', today: '2026-11-05', userId: 'u_a' });
+        expect(at('TESCO EXPRESS').map((h) => [h.priceMinor, h.loyaltyMinor ?? null, h.people, h.mine])).toEqual([[165, 125, 1, true]]);
+        // u_b's receipt and u_a's own typed entry stay at Tesco; the loyalty price left with u_a's receipt.
+        expect(at('TESCO').map((h) => [h.priceMinor, h.loyaltyMinor ?? null, h.people, h.mine, h.source])).toEqual([[165, null, 2, true, 'receipt']]);
+        expect(s.prices.moveReceiptShop('u_a', { ...m, to: 'TESCO EXPRESS' })).toBe(0); // nothing of theirs left to move
+      } finally {
+        (s as { close?: () => void }).close?.();
+      }
+    }
+  });
+});
+
+describe('rework finding 2 (rule A): a receipt kept on a tax yes shares none of its lines', () => {
+  it('milk £3.50 misread as £1.50 (lines £8.00, total £10.00): kept for the person, nothing in the book', async () => {
+    mediaOn();
+    const w = await photoWorld(receipt({ merchant: 'Tesco', total: 10, lines: [L('Semi Skimmed Milk 2.272L', 1.5), L('Cheddar Cheese 400g', 3.25), L('Hovis Wholemeal Bread 800g', 3.25)] }));
+    const out = await w.photo();
+    expect(texts(out)).toEqual(['The items come to £8.00 and the total is £10.00. Add the £2.00 as tax?']);
+    const yes = await w.say('yes');
+    clean(yes);
+    expect(w.s().baskets![0]).toMatchObject({ shopKey: 'TESCO', totalMinor: 1000, taxMinor: 200 });
+    expect(w.s().baskets![0].items.map((i) => [i.name, i.lineMinor])).toContainEqual(['Semi Skimmed Milk 2.272L', 150]);
+    expect(w.store.prices.size()).toBe(0);
+    // A later bank line naming the format moves nothing (there is nothing shared), and still adds nothing to the book.
+    w.s().txns.push({ id: 'b_x', date: MON, amount: -1000, description: 'TESCO EXPRESS 3021', type: 'card', category: 'Food' });
+    w.store.put(w.s());
+    await w.say('yes');
+    expect(w.s().baskets![0]).toMatchObject({ shopKey: 'TESCO EXPRESS', txnId: 'b_x' });
+    expect(w.store.prices.size()).toBe(0);
+  });
+});
+
+describe('rework finding 5: a small GB gap is asked as a charge', () => {
+  it('the words', () => {
+    expect(withCurrency('GBP', () => rc.receiptChargeAsk({ items: 490, total: 500, tax: 10 }))).toBe('The items come to £4.90 and the total is £5.00. Add the £0.10 as a charge (like a bag)?');
+  });
+
+  it('10p short: "as a charge (like a bag)?"; yes keeps it like the tax line, never shared', async () => {
+    mediaOn();
+    const w = await photoWorld(receipt({ merchant: 'Tesco', total: 5, lines: [L('Hovis Wholemeal Bread 800g', 1.4), L('Cheddar Cheese 400g', 3.5)] }));
+    const out = await w.photo();
+    expect(texts(out)).toEqual(['The items come to £4.90 and the total is £5.00. Add the £0.10 as a charge (like a bag)?']);
+    expect(out[0].kind).toBe('question');
+    clean(out);
+    const yes = await w.say('yes');
+    clean(yes);
+    expect(w.s().baskets![0]).toMatchObject({ totalMinor: 500, taxMinor: 10 });
+    expect(w.store.prices.size()).toBe(0);
+  });
+
+  it('50p is still a charge; 60p is asked as tax (the owner\'s words)', async () => {
+    mediaOn();
+    const w = await photoWorld(receipt({ merchant: 'Tesco', total: 5.4, lines: [L('Hovis Wholemeal Bread 800g', 1.4), L('Cheddar Cheese 400g', 3.5)] }));
+    expect(texts(await w.photo())).toEqual(['The items come to £4.90 and the total is £5.40. Add the £0.50 as a charge (like a bag)?']);
+    await w.say('no');
+    expect(texts(await w.photo(receipt({ merchant: 'Tesco', total: 5.5, lines: [L('Hovis Wholemeal Bread 800g', 1.4), L('Cheddar Cheese 400g', 3.5)] }))))
+      .toEqual(['The items come to £4.90 and the total is £5.50. Add the £0.60 as tax?']);
   });
 });

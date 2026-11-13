@@ -27,6 +27,13 @@ export const RECEIPT_NOT_RECONCILED_LINE = "I couldn't make that receipt add up 
 export function receiptTaxAsk(i: { items: Pence; total: Pence; tax: Pence }): string {
   return `The items come to ${withPence(i.items)} and the total is ${withPence(i.total)}. Add the ${withPence(i.tax)} as tax?`;
 }
+/**
+ * Question 132 rework: a gap of at most 50p in GB is more likely a bag or another small charge than tax ("Add the £0.10 as a charge
+ * (like a bag)?"). Kept exactly as a tax yes (one line, never shared).
+ */
+export function receiptChargeAsk(i: { items: Pence; total: Pence; tax: Pence }): string {
+  return `The items come to ${withPence(i.items)} and the total is ${withPence(i.total)}. Add the ${withPence(i.tax)} as a charge (like a bag)?`;
+}
 const withPence = (p: Pence): string => (currentCurrency() === 'NGN' || Math.round(p) % 100 !== 0 ? formatExact(p) : `${formatExact(p)}.00`);
 
 const CURRENCY_WORD: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira' };
