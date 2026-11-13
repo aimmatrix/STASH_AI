@@ -170,6 +170,36 @@ export function reopenAsk(state: UserState, key: string, now: Date): void {
   knowledgeOf(state).push({ id: newId(now), kind: 'no_ask', key, value: '', source: 'said', at, status: 'forgotten' });
 }
 
+/** A stop that is still on, with how a reply names it. */
+export interface StillStopped { key: string; label: string }
+
+/**
+ * Run 8 review (finding 1): the stops still on that keep some of the questions a lifted stop on `key` was about. "stop asking about my
+ * shopping" still keeps Tesco's basket questions after "you can ask about Tesco again"; "stop asking about loyalty cards" still keeps
+ * the Clubcard question after "you can ask about my Clubcard again". Lifting one stop never lifts another (FAIL-SAFE, a question: a
+ * doubt costs a question not asked), so the reply says which stops stay on instead of promising questions that will not come.
+ * Each question `key` was about is a ledger key (probe) checked against every other active stop exactly as isNoAsk checks it.
+ */
+export function stillStoppedFor(state: UserState, key: string): StillStopped[] {
+  const k = key.toLowerCase();
+  const others = activeKnowledge(state, 'no_ask').filter((x) => x.key.toLowerCase() !== k);
+  const isScheme = (w: string): boolean => (LOYALTY_SCHEMES as readonly string[]).includes(w);
+  let probes: string[];
+  if (k === 'basket') {
+    // Every shop's basket questions: a shop stop still keeps its own.
+    probes = others.map((x) => x.key.toLowerCase()).filter((w) => w !== 'basket' && w !== 'loyalty' && !isScheme(w)).map((w) => `basket:${w}`);
+  } else if (k === 'loyalty') {
+    probes = LOYALTY_SCHEMES.map((s) => `loyalty:${s}`);
+  } else if (isScheme(k)) {
+    probes = [`loyalty:${k}`];
+  } else {
+    const scheme = LOYALTY_SCHEMES.find((s) => LOYALTY_SHOP[s].toLowerCase() === k);
+    probes = [`basket:${k}`, ...(scheme ? [`loyalty:${scheme}`] : [])];
+  }
+  const words = probes.map(stopWordsFor);
+  return others.filter((x) => words.some((w) => w.has(x.key.toLowerCase()))).map((x) => ({ key: x.key, label: noAskLabel(x.key) }));
+}
+
 export type Household = 'just_me' | 'two' | 'three' | 'four' | 'five' | 'six';
 export function householdOf(state: UserState): Household | undefined {
   return getKnowledge(state, 'household', 'household')?.value as Household | undefined;
@@ -449,8 +479,11 @@ export type KnowledgeFind =
   | { kind: 'loyalty'; scheme: LoyaltyScheme; value: LoyaltyValue }
   | { kind: 'usual_shop'; shopKey: string }
   | { kind: 'no_ask'; key: string; label: string }
-  /** Run 8, question 121: "you can ask about Tesco again" (the same targets as a stop). */
-  | { kind: 'ask_again'; key: string; label: string }
+  /**
+   * Run 8, question 121: "you can ask about Tesco again" (the same targets as a stop). `stillStopped` (set by captureKnowledge once
+   * the stop is lifted): other stops still on that keep some of these questions ("stop asking about my shopping"), so the reply says so.
+   */
+  | { kind: 'ask_again'; key: string; label: string; stillStopped?: StillStopped[] }
   | { kind: 'household'; value: Household };
 
 /**
@@ -475,8 +508,9 @@ function clausesOf(raw: string): { text: string; question: boolean; whole: boole
         if (onlyTargets(normaliseText(pieces[i]))) { pieces[i - 1] = `${pieces[i - 1]} and ${pieces[i]}`; pieces.splice(i, 1); }
       }
     }
+    // Run 8 review (finding 2): the "and" of the lead "go ahead and ask about …" is part of the lead, never a clause break.
     const parts = pieces.flatMap((piece, i) => normaliseText(piece)
-      .split(new RegExp(`\\s+(?:but|though|although|then|and then)\\s+|\\s+and\\s+(?!(?:${stopList && i === 0 ? NO_ASK_TARGET_AHEAD : `${SHOP_RE}|spencer`})\\b)`)))
+      .split(new RegExp(`\\s+(?:but|though|although|then|and then)\\s+|${stopList && i === 0 ? '(?<!\\bgo ahead)' : ''}\\s+and\\s+(?!(?:${stopList && i === 0 ? NO_ASK_TARGET_AHEAD : `${SHOP_RE}|spencer`})\\b)`)))
       .map((p) => p.trim()).filter((p) => p && !FILLER.test(p));
     for (const text of parts) out.push({ text, question, whole: parts.length === 1 });
   }
@@ -615,6 +649,12 @@ export function captureKnowledge(state: UserState, raw: string, now: Date, o: { 
     else if (f.kind === 'ask_again') reopenAsk(state, f.key, now);
     else setKnowledge(state, { kind: 'household', key: 'household', value: f.value, source: 'said' }, now);
     saved.push(f);
+  }
+  // Run 8 review (finding 1): once every lift in the text is saved, each says which other stops still keep some of its questions.
+  for (const f of saved) {
+    if (f.kind !== 'ask_again') continue;
+    const still = stillStoppedFor(state, f.key);
+    if (still.length > 0) f.stillStopped = still;
   }
   return { finds: saved, only: read.only && saved.length === read.finds.length };
 }

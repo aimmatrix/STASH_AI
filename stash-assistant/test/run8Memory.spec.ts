@@ -14,8 +14,8 @@ import { refresh } from '../src/brain/context';
 import { FakeLlm } from '../src/brain/llm';
 import { checkMessage } from '../src/copy/format';
 import { FORGET_ALL_ASK_END, FORGET_ALL_DONE, FORGET_ALL_NOT_DONE } from '../src/copy/knowledge';
-import { PHOTO_NOT_READ_NOTE, PHOTO_NOT_READ_NOTE_PLAIN } from '../src/copy/photo';
-import { MEDIA_UNREAD_LINE } from '../src/media/lines';
+import { PHOTO_NO_MODEL_NOTE, PHOTO_NOT_READ_NOTE, PHOTO_NOT_READ_NOTE_PLAIN, photoNoteAlone, withPhotoNote } from '../src/copy/photo';
+import { MEDIA_NO_MODEL_LINE, MEDIA_UNREAD_LINE } from '../src/media/lines';
 import {
   ASK_IGNORED_AFTER_MS, IGNORES_TO_STOP, activeKnowledge, forgetAllWaiting, isNoAsk, loyaltyOf, readKnowledge, recordAsk, shouldAsk,
   usualShops, type KnowledgeFind,
@@ -412,7 +412,6 @@ describe('128: a photo that could not be read, beside words, adds one line to th
     ['an answer off the schema', () => new FakeLlm({ vision: { kind: 'poster' } })],
     ['a receipt answer that does not fit', () => new FakeLlm({ vision: { kind: 'receipt', receipt: { merchant: 'Tesco' } } })],
     ['a model that throws', () => new FakeLlm({ vision: () => { throw new Error('down'); } })],
-    ['no model that reads images', () => null],
   ])('%s: the words get their usual reply plus the line, in one message', async (_name, make) => {
     const plain = await (await photoWorld(make())).send('help');
     const w = await photoWorld(make());
@@ -458,5 +457,213 @@ describe('128: a photo that could not be read, beside words, adds one line to th
     const plain = await (await photoWorld(new FakeLlm({ vision: null }), {})).send('help');
     expect((await w.send('help', IMAGES)).map((m) => m.text)).toEqual(plain.map((m) => m.text));
     expect(llm.visionCalls).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Run 8 review of 15.1: four findings, each fixed
+// ---------------------------------------------------------------------------
+
+describe('review finding 1: "you can ask about X again" never promises what a broader stop still blocks', () => {
+  const now = new Date(NOW);
+  const tescoBasket = (w: Awaited<ReturnType<typeof setup>>) => shouldAsk(w.state(), 'basket:tesco:2026-11-20', now, { family: 'basket:tesco' });
+  const clubcard = (w: Awaited<ReturnType<typeof setup>>) => shouldAsk(w.state(), 'loyalty:clubcard', now);
+
+  it('"stop asking about my shopping" then "you can ask about Tesco again": says the shopping stop is still on and how to lift it', async () => {
+    const w = await setup();
+    await w.say('stop asking about my shopping');
+    const reply = await w.say('you can ask about Tesco again');
+    expect(reply).toBe(`OK, but I'm still not asking about your shopping, so that stays off for Tesco. To change it, say "you can ask about my shopping again".`);
+    expect(reply).not.toMatch(/I'll ask about Tesco again/);
+    expect(checkMessage(reply, 'reply')).toEqual([]);
+    // The broader stop is left as it is: no Tesco basket question.
+    expect(isNoAsk(w.state(), 'basket:tesco:2026-11-20')).toBe(true);
+    expect(tescoBasket(w)).toBe(false);
+    // The words the reply gives do lift it.
+    expect(await w.say('you can ask about my shopping again')).toBe("OK, I'll ask about your shopping again.");
+    expect(tescoBasket(w)).toBe(true);
+  });
+
+  it('"stop asking about loyalty cards" then "you can ask about my Clubcard again": the Clubcard question stays off, and the reply says so', async () => {
+    const w = await setup();
+    await w.say('stop asking about loyalty cards');
+    const reply = await w.say('you can ask about my Clubcard again');
+    expect(reply).toBe(`OK, but I'm still not asking about loyalty cards, so that stays off for Clubcard. To change it, say "you can ask about loyalty cards again".`);
+    expect(clubcard(w)).toBe(false);
+    expect(await w.say('you can ask about loyalty cards again')).toBe("OK, I'll ask about loyalty cards again.");
+    expect(clubcard(w)).toBe(true);
+  });
+
+  it('a shop stop still covers its scheme, and a scheme or shop stop still covers the topic lift', async () => {
+    const a = await setup();
+    await a.say('stop asking about Tesco');
+    expect(await a.say('you can ask about my Clubcard again')).toBe(
+      `OK, but I'm still not asking about Tesco, so that stays off for Clubcard. To change it, say "you can ask about Tesco again".`,
+    );
+    expect(clubcard(a)).toBe(false);
+    const b = await setup();
+    await b.say('stop asking about Tesco');
+    expect(await b.say('you can ask about my shopping again')).toBe(
+      `OK, but I'm still not asking about Tesco, so that stays off for your shopping. To change it, say "you can ask about Tesco again".`,
+    );
+    expect(tescoBasket(b)).toBe(false);
+    expect(shouldAsk(b.state(), 'basket:aldi:2026-11-20', now, { family: 'basket:aldi' })).toBe(true);
+  });
+
+  it('a list: the clear shop is confirmed, the blocked one is named with its stop; two stops are named together and lifted together', async () => {
+    const w = await setup();
+    await w.say('stop asking about loyalty cards');
+    const reply = await w.say('you can ask about Tesco and Aldi again');
+    expect(reply).toBe(
+      `OK, I'll ask about Aldi again. I'm still not asking about loyalty cards, so that stays off for Tesco. To change it, say "you can ask about loyalty cards again".`,
+    );
+    expect(clubcard(w)).toBe(false);
+
+    const two = await setup();
+    await two.say('stop asking about my shopping');
+    await two.say('stop asking about loyalty cards');
+    const both = await two.say('you can ask about Tesco again');
+    expect(both).toBe(
+      `OK, but I'm still not asking about your shopping and loyalty cards, so those stay off for Tesco. To change them, say "you can ask about my shopping and loyalty cards again".`,
+    );
+    expect(checkMessage(both, 'reply')).toEqual([]);
+    expect(tescoBasket(two)).toBe(false);
+    expect(clubcard(two)).toBe(false);
+    expect(await two.say('you can ask about my shopping and loyalty cards again')).toBe("OK, I'll ask about your shopping and loyalty cards again.");
+    expect(tescoBasket(two)).toBe(true);
+    expect(clubcard(two)).toBe(true);
+  });
+
+  it('with no other stop on, the line is the plain one (unchanged)', async () => {
+    const w = await setup();
+    await w.say('stop asking about Tesco');
+    expect(await w.say('you can ask about Tesco again')).toBe("OK, I'll ask about Tesco again.");
+    expect(tescoBasket(w)).toBe(true);
+    expect(clubcard(w)).toBe(true);
+  });
+});
+
+describe('review finding 2: "go ahead and ask about Tesco again" gives the one line back', () => {
+  it.each([
+    ['go ahead and ask about Tesco again', ['TESCO']],
+    ['ok go ahead and ask me about my Clubcard again', ['clubcard']],
+    ['go ahead and start asking about Aldi', ['ALDI']],
+    ['go ahead and ask about Tesco and Aldi again', ['TESCO', 'ALDI']],
+  ])('reads as a lift only: %s', (text, keys) => {
+    const read = readKnowledge(text);
+    expect(read.finds.map((f) => (f as Extract<KnowledgeFind, { kind: 'ask_again' }>).key)).toEqual(keys);
+    expect(read.only).toBe(true);
+  });
+
+  it('through the router: the stop is lifted and said back in one line', async () => {
+    const w = await setup();
+    await w.say('stop asking about Tesco');
+    expect(await w.say('go ahead and ask about Tesco again')).toBe("OK, I'll ask about Tesco again.");
+    expect(isNoAsk(w.state(), 'basket:tesco:2026-11-20')).toBe(false);
+  });
+
+  it('"go ahead and" with more in the sentence is still not only a lift', () => {
+    expect(readKnowledge('go ahead and ask about Tesco again and spent 5 at aldi').only).toBe(false);
+  });
+});
+
+describe('review finding 3: "forget everything" sent with an unreadable photo can still be confirmed', () => {
+  const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+  const IMAGES: VisionImage[] = [{ bytes: JPEG, contentType: 'image/jpeg' }];
+  async function world(llm: LlmClient | null) {
+    const w = await setup({ flags: { BASKETS_ENABLED: '1', MEDIA_ENABLED: '1' }, llm });
+    await w.say("I've got a Clubcard");
+    return w;
+  }
+
+  it('the photo line goes before the ask, the ask stays last, and an exact yes forgets', async () => {
+    const w = await world(new FakeLlm({ vision: null }));
+    const out = await w.send('forget everything', IMAGES);
+    expect(out).toHaveLength(1);
+    expect(out[0].text.startsWith(`${PHOTO_NOT_READ_NOTE_PLAIN}\n`)).toBe(true);
+    expect(out[0].text.endsWith(FORGET_ALL_ASK_END)).toBe(true);
+    expect((out[0].text.match(/\?/g) ?? []).length).toBe(0);
+    expect(checkMessage(out[0].text, out[0].kind)).toEqual([]);
+    expect(loyaltyOf(w.state(), 'clubcard')).toBe('has');
+    expect(await w.say('yes')).toBe(FORGET_ALL_DONE);
+    expect(loyaltyOf(w.state(), 'clubcard')).toBeUndefined();
+  });
+
+  it('no model that reads images: its own line goes before the ask, and the yes still works', async () => {
+    const w = await world(null);
+    const out = await w.send('forget everything', IMAGES);
+    expect(out).toHaveLength(1);
+    expect(out[0].text.startsWith(`${PHOTO_NO_MODEL_NOTE}\n`)).toBe(true);
+    expect(out[0].text.endsWith(FORGET_ALL_ASK_END)).toBe(true);
+    expect(await w.say('yes')).toBe(FORGET_ALL_DONE);
+  });
+
+  it('still only inside OPEN_QUESTION_MS, and only if Stash said nothing since', async () => {
+    const late = await world(new FakeLlm({ vision: null }));
+    await late.send('forget everything', IMAGES);
+    late.clock.set(new Date(Date.parse(NOW) + OPEN_QUESTION_MS + 60_000).toISOString());
+    expect(await late.say('yes')).not.toBe(FORGET_ALL_DONE);
+    expect(loyaltyOf(late.state(), 'clubcard')).toBe('has');
+
+    const between = await world(new FakeLlm({ vision: null }));
+    await between.send('forget everything', IMAGES);
+    await between.deps.send(between.userId, 'reply', 'Your week is on track.');
+    expect(await between.say('yes')).not.toBe(FORGET_ALL_DONE);
+    expect(loyaltyOf(between.state(), 'clubcard')).toBe('has');
+  });
+
+  it('withPhotoNote keeps the forget ask last; any other reply with no question is unchanged', () => {
+    const ask = `This will forget what I remember (Has a Clubcard). ${FORGET_ALL_ASK_END}`;
+    expect(withPhotoNote(ask)).toBe(`${PHOTO_NOT_READ_NOTE_PLAIN}\n${ask}`);
+    expect(withPhotoNote('Logged £5.')).toBe(`Logged £5.\n${PHOTO_NOT_READ_NOTE}`);
+    expect(withPhotoNote('Which one?')).toBe(`${PHOTO_NOT_READ_NOTE_PLAIN}\nWhich one?`);
+  });
+});
+
+describe('review finding 4: no model that reads images is not "a clearer photo" (MEDIA_ENABLED=1)', () => {
+  const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+  const IMAGES: VisionImage[] = [{ bytes: JPEG, contentType: 'image/jpeg' }];
+  async function photoWorld(llm: LlmClient | null) {
+    const w = await setup({ flags: { MEDIA_ENABLED: '1' }, llm });
+    w.clock.set(londonAt('2026-11-09', '12:00').toISOString());
+    return w;
+  }
+
+  it('the line is the start of the photo-only reply\'s own, and asks nothing', () => {
+    expect(MEDIA_NO_MODEL_LINE.startsWith(PHOTO_NO_MODEL_NOTE)).toBe(true);
+    expect(PHOTO_NO_MODEL_NOTE).not.toMatch(/\?/);
+    expect(photoNoteAlone('no_model')).toBe(MEDIA_NO_MODEL_LINE);
+    expect(photoNoteAlone('unread')).toBe(PHOTO_NOT_READ_NOTE);
+  });
+
+  it('"spent £5 on lunch" + photo with no vision model: logged, one message, the "can\'t read photos just now" line, never "a clearer one"', async () => {
+    const plain = await (await photoWorld(null)).send('spent £5 on lunch');
+    const w = await photoWorld(null);
+    const before = w.spentToday();
+    const out = await w.send('spent £5 on lunch', IMAGES);
+    expect(w.spentToday()).toBe(before + 500);
+    expect(out).toHaveLength(plain.length);
+    expect(out.map((m) => m.text)).toEqual(plain.map((m, i) => (i === 0
+      ? (m.text.includes('?') ? `${PHOTO_NO_MODEL_NOTE}\n${m.text}` : `${m.text}\n${PHOTO_NO_MODEL_NOTE}`)
+      : m.text)));
+    for (const m of out) {
+      expect(m.text).not.toMatch(/clearer/);
+      expect(checkMessage(m.text, m.kind)).toEqual([]);
+    }
+  });
+
+  it('"help" + photo with no vision model: the same line, in one message', async () => {
+    const plain = await (await photoWorld(null)).send('help');
+    const out = await (await photoWorld(null)).send('help', IMAGES);
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toBe(plain[0].text.includes('?') ? `${PHOTO_NO_MODEL_NOTE}\n${plain[0].text}` : `${plain[0].text}\n${PHOTO_NO_MODEL_NOTE}`);
+  });
+
+  it('a photo alone with no vision model keeps its own reply; an unusable picture is still "unread"', async () => {
+    expect((await (await photoWorld(null)).send('', IMAGES)).map((m) => m.text)).toEqual([MEDIA_NO_MODEL_LINE]);
+    const heic: VisionImage[] = [{ bytes: JPEG, contentType: 'image/heic' }];
+    const out = await (await photoWorld(null)).send('help', heic);
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toMatch(/I couldn't read the photo\./);
   });
 });

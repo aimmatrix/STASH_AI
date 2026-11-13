@@ -35,7 +35,7 @@ import { findOfferFor, findTurn, withFindOffer } from './findTurn';
 import { closeForgetAll, forgetAllWaiting, knowledgeOn } from './knowledge';
 import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
 import { neverMind } from '../copy/memory';
-import { PHOTO_NOT_READ_NOTE, withPhotoNote } from '../copy/photo';
+import { photoNoteAlone, withPhotoNote, type PhotoNote } from '../copy/photo';
 import { canReadImages, parseImageRead } from '../media/read';
 import { sendableImages } from '../media/vision';
 import { basketSpendCheck, basketSpendPlan, type BasketSpendCheck } from './basketAsk';
@@ -81,9 +81,10 @@ interface Ctx {
   /**
    * Run 8, question 128 (MEDIA_ENABLED=1 only: set only when the message's pictures were handed to the reader): the photo could not be
    * read and the message has words. The next message Stash sends this turn (the reply to the words) carries the photo line; if the
-   * words got no reply at all, the line goes alone at the end of the turn. Never a second message.
+   * words got no reply at all, the line goes alone at the end of the turn. Never a second message. Run 8 review (finding 4): why it was
+   * not read ('no_model': no model that reads images is set up, so the line is the "can't read photos just now" one).
    */
-  photoNote?: boolean;
+  photoNote?: PhotoNote;
   /**
    * Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use is answered as before, and that answer (the
    * first message of the turn, when it asks nothing itself) ends with the one offer "Want a budget built from your spending?". Never a
@@ -149,7 +150,11 @@ export async function handleInbound(
       if (opt.deleted) c.removed = true;
     } else {
       await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
-      if (c.photoNote) await say(c, 'reply', PHOTO_NOT_READ_NOTE);
+      if (c.photoNote) {
+        const line = photoNoteAlone(c.photoNote);
+        c.photoNote = undefined; // said alone: not added to itself
+        await say(c, 'reply', line);
+      }
     }
   } finally {
     if (c.stamp) state.undoTurn = { inbox: state.inbox.length, outbox: state.outbox.length };
@@ -233,9 +238,9 @@ async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
 
 async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
   // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
-  const note = c.photoNote === true;
-  if (note) c.photoNote = false;
-  let out = note && text !== PHOTO_NOT_READ_NOTE ? withPhotoNote(text) : text;
+  const note = c.photoNote;
+  if (note) c.photoNote = undefined;
+  let out = note ? withPhotoNote(text, note) : text;
   // Run 8, question 175: the plan offer rides the first message of the turn, only a plain reply that asks nothing (planTurn withPlanOffer).
   if (c.planOffer === true) {
     c.planOffer = false;
@@ -310,7 +315,8 @@ function askedJustNow(state: UserState, now: Date): boolean {
 /**
  * Run 8, question 122: a reply while "Reply yes to forget all of it." waits. The ask is closed whatever the reply. Returns the line to
  * send, or null when the text is routed as usual (it forgot nothing).
- *  - exactly "yes" (any case, end punctuation), inside OPEN_QUESTION_MS, and Stash's last message is still the ask: everything goes;
+ *  - exactly "yes" (any case, end punctuation), inside OPEN_QUESTION_MS, and Stash's last message is still the ask: everything goes
+ *    (a photo line on the ask goes before it, copy/photo.ts withPhotoNote, so the ask still ends the message);
  *  - a plain no ("no", "cancel", "never mind"): "No problem, I've left everything as it is.";
  *  - a near-yes ("yeah", "yes please", "ok"): nothing goes, and one line says so (FAIL-SAFE: never forget on a guess, and never let an
  *    older question take a yes meant for this ask);
@@ -341,13 +347,16 @@ function forgetAllReply(c: Ctx, raw: string): string | null {
  * answer off the schema). The client is wrapped, never changed: every other property is the real client's. A photo receiptTurn did
  * not try to read at all (with a model there) is not called unread: only what was actually tried is spoken about.
  */
-function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; unread: () => boolean } {
+function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; unread: () => PhotoNote | null } {
   const llm = deps.llm;
   const seen: { called: boolean; answer: unknown } = { called: false, answer: null };
-  const unread = (): boolean => {
-    if (sendableImages(images).length === 0 || !canReadImages(llm)) return true;
-    if (!seen.called) return false;
-    return seen.answer === null || seen.answer === undefined || parseImageRead(seen.answer) === null;
+  // Run 8 review (finding 4): in readImage's order, no usable picture is 'unread'; no model that reads images is 'no_model' (a clearer
+  // photo would not help, so the line is the "can't read photos just now" one, as the photo-only reply says).
+  const unread = (): PhotoNote | null => {
+    if (sendableImages(images).length === 0) return 'unread';
+    if (!canReadImages(llm)) return 'no_model';
+    if (!seen.called) return null;
+    return seen.answer === null || seen.answer === undefined || parseImageRead(seen.answer) === null ? 'unread' : null;
   };
   if (!llm || typeof llm.vision !== 'function') return { deps, unread };
   const vision = llm.vision.bind(llm);
@@ -412,7 +421,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
     deps: watch?.deps ?? c.deps, userId: c.userId, snap, now: c.now, images: c.images, say: (kind, text) => say(c, kind, text),
     canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
   }))) return;
-  if (watch?.unread()) c.photoNote = true;
+  const why = watch?.unread();
+  if (why) c.photoNote = why;
   if (!raw) return;
 
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash

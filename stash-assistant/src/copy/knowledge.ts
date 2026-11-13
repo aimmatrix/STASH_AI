@@ -19,7 +19,7 @@ export function knowledgeNoted(finds: KnowledgeFind[]): string {
   const stops = finds.filter((f): f is Extract<KnowledgeFind, { kind: 'no_ask' }> => f.kind === 'no_ask');
   if (stops.length > 0 && stops.length === finds.length) return `Okay, I won't ask about ${joinNames(stops.map((s) => s.label), 'or')} again.`; // "won't ask about Tesco or Aldi" (run 7 N1)
   const again = finds.filter((f): f is Extract<KnowledgeFind, { kind: 'ask_again' }> => f.kind === 'ask_again');
-  if (again.length > 0 && again.length === finds.length) return askAgainNoted(again.map((f) => f.label));
+  if (again.length > 0 && again.length === finds.length) return askAgainNoted(again);
   if (finds.length !== 1) return `Got it, noted.`;
   const f = finds[0];
   if (f.kind === 'loyalty') return f.value === 'has' ? `Got it, you've got a ${LOYALTY_NAME[f.scheme]}.` : `Got it, no ${LOYALTY_NAME[f.scheme]}.`;
@@ -55,9 +55,27 @@ export function rememberedAll(parts: string[]): string {
   return `I know: ${shown.join(' · ')}${left > 0 ? ` (and ${left} more)` : ''}.${ENDING}`;
 }
 
-/** Run 8, question 121: "you can ask about Tesco again". */
-export function askAgainNoted(labels: string[]): string {
-  return `OK, I'll ask about ${joinNames(labels)} again.`;
+/**
+ * Run 8, question 121: "you can ask about Tesco again". Run 8 review (finding 1): never a promise that will not be kept. A lift that
+ * another stop still covers ("stop asking about my shopping" before "you can ask about Tesco again") says that stop is still on and
+ * how to lift it; the other stop is left as it is.
+ */
+export function askAgainNoted(finds: Extract<KnowledgeFind, { kind: 'ask_again' }>[]): string {
+  const clear = finds.filter((f) => !f.stillStopped?.length);
+  const kept = finds.filter((f) => f.stillStopped?.length);
+  const parts: string[] = [];
+  if (clear.length > 0) parts.push(`OK, I'll ask about ${joinNames(clear.map((f) => f.label))} again.`);
+  if (kept.length > 0) {
+    const stops = new Map<string, string>();
+    for (const f of kept) for (const s of f.stillStopped ?? []) stops.set(s.key.toLowerCase(), s.label);
+    const labels = [...stops.values()];
+    const one = labels.length === 1;
+    // "your shopping" is said back the way the person would say it: "you can ask about my shopping again".
+    const said = labels.map((l) => l.replace(/^your /, 'my '));
+    parts.push(`${clear.length > 0 ? '' : 'OK, but '}I'm still not asking about ${joinNames(labels)}, so ${one ? 'that stays' : 'those stay'} off for `
+      + `${joinNames(kept.map((f) => f.label))}. To change ${one ? 'it' : 'them'}, say "you can ask about ${joinNames(said)} again".`);
+  }
+  return parts.join(' ');
 }
 
 /** The end of the "forget everything" ask: the router reads a yes only while Stash's last message still ends with it. */
