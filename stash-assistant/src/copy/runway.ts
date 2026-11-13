@@ -5,28 +5,28 @@
 // Callers wrap these in withCurrency (money() reads the current user's currency); brain/runwayTurn.ts does.
 import type { IsoDay, Pence } from '../types';
 import { formatDayMonth } from '../clock';
-import { exampleMoney, money, ordinal, plural, shortWeekday } from './format';
+import { exampleMoney, money, plural, shortWeekday } from './format';
 import { formatExact, threshold } from '../money';
 import type { RunwayAnswer } from '../engine/runway';
 
-/** 'Fri 15th' for a day in the same month as today, 'Thu 3rd Dec' otherwise (the month shows whenever it differs, or the year does). */
+/**
+ * The full date an answer used: 'Sat 5 Dec' (run 8, question 168: every runway answer names the full date, the month always shown, so a
+ * day rolled to next month is plain to see), with the year too when it is not today's year ('Sun 3 Jan 2027').
+ */
 export function runwayDayLabel(endDay: IsoDay, today: IsoDay): string {
-  const dom = Number(endDay.slice(8, 10));
-  const sameMonth = endDay.slice(0, 7) === today.slice(0, 7);
-  const base = `${shortWeekday(endDay)} ${ordinal(dom)}`;
-  if (sameMonth) return base;
-  const month = formatDayMonth(endDay).split(' ')[1];
-  return endDay.slice(0, 4) === today.slice(0, 4) ? `${base} ${month}` : `${base} ${month} ${endDay.slice(0, 4)}`;
+  const base = `${shortWeekday(endDay)} ${formatDayMonth(endDay)}`;
+  return endDay.slice(0, 4) === today.slice(0, 4) ? base : `${base} ${endDay.slice(0, 4)}`;
 }
 
 /**
- * The one-line answer: "That's about £20 a day until Fri 15th (6 days)."
- * Today counts, and so does the end day (engine/runway.ts), and the count is shown so the person can see how it was worked out.
+ * The one-line answer: "That's about £20 a day until Sun 15 Nov (6 days)."
+ * Today counts, and so does the end day (engine/runway.ts), and the count is shown so the person can see how it was worked out. A
+ * one-day answer names the day too: "That's about £40 for today, Tue 10 Nov."
  */
 export function runwayLine(a: RunwayAnswer, today: IsoDay): string {
-  if (a.days === 1) return `That's about ${money(a.perDay)} for today.`;
-  const days = plural(a.days, 'day', 'days');
   const when = runwayDayLabel(a.endDay, today);
+  if (a.days === 1) return `That's about ${money(a.perDay)} for today, ${when}.`;
+  const days = plural(a.days, 'day', 'days');
   if (a.perDay <= 0) return `That's under ${money(threshold('round_step'))} a day until ${when} (${days}).`;
   return `That's about ${money(a.perDay)} a day until ${when} (${days}).`;
 }

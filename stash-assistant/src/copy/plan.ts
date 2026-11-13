@@ -186,6 +186,18 @@ export function suggestionCannotRebuild(): string {
   return "I can't rebuild your budget by category right now, so I've left it as it is.";
 }
 
+// ---- run 8 -----------------------------------------------------------------------------------------------------------------------
+
+/** Question 175: the one offer, the last line of the answer to "how's food" with no plan saved. Asked once. */
+export function planOffer(): string {
+  return 'Want a budget built from your spending?';
+}
+
+/** Question 175: a no to the offer (it is never made again; "build my budget from my spending" still works). */
+export function planOfferDeclined(): string {
+  return 'Okay. If you change your mind, say "build my budget from my spending".';
+}
+
 /** The plan category of the payment that tipped the day over: its week so far and its own target (brain/planTurn.ts overAlertCategory). */
 export interface OverAlertCategory { category: PlanCategory; spent: Pence; limit: Pence }
 

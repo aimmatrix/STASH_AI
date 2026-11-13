@@ -339,11 +339,14 @@ describe('six simulated weeks through the Sunday review', () => {
     }
   });
 
-  it('a suggestion not answered: one a week, so it may come again the next Sunday', async () => {
+  it('run 8 (question 179): a suggestion not answered by the next Sunday is snoozed 14 days from its day, so it comes again on the 14th day', async () => {
+    // (Run 7 offered it again every Sunday; question 179 changes that default under the flag.)
     const w = await world();
     const { offers } = await sixWeeks(w, () => ({ ...SAM_STEADY, Food: 6500, Shopping: 1200 }));
-    expect(offers.map((o) => o?.reason)).toEqual([undefined, undefined, undefined, 'over_target', 'over_target', 'over_target']);
+    expect(offers.map((o) => o?.reason)).toEqual([undefined, undefined, undefined, 'over_target', undefined, 'over_target']);
     expect(w.s().categoryPlan!.lastSuggestWeek).toBe('2026-12-14');
+    expect(w.s().categoryPlan!.suggestIgnores).toBe(1);
+    expect(w.s().categoryPlan!.suggestOfferedDay).toBe('2026-12-20');
     expect(w.s().categoryPlan!.targets.find((t) => t.category === 'Food')!.weeklyMinor).toBe(5200); // never changed without a yes
   });
 
@@ -401,19 +404,23 @@ describe('six simulated weeks through the Sunday review', () => {
     expect(w.s().goals[0].saved).toBe(0); // no money moved, only the plan
   });
 
-  it('the weekly figure moved 10% or more (a goal now takes £40 a week): a rebuild, applied on a yes in the read-back shape; undo puts it back', async () => {
+  it('run 8 (question 177): a new goal alone (£40 a week) never triggers a rebuild; income less bills down 10% or more does: applied on a yes in the read-back shape; undo puts it back', async () => {
+    // (Run 7 offered the rebuild on week 2 for the goal alone; question 177 changes that default under the flag.)
     const w = await world();
+    expect(w.s().categoryPlan!.incomeWeeklyMinor).toBeGreaterThan(0); // saved with the plan
     const reviews: (string | undefined)[] = [];
     const offers: (PlanSuggestion | undefined)[] = [];
     for (let k = 0; k < 6; k++) {
       if (k === 1) { await w.week(k, SAM_STEADY).then((r) => { reviews.push(r); offers.push(offeredOn(w, k)); }); w.addGoal(4000); continue; }
-      reviews.push(await w.week(k, SAM_STEADY));
+      // Week 3: as if the plan had been saved when the income was £100 a week higher (income less bills now down well over 10%).
+      const before = k === 3 ? () => w.edit((st) => { st.categoryPlan!.incomeWeeklyMinor! += 10_000; }) : undefined;
+      reviews.push(await w.week(k, SAM_STEADY, before));
       offers.push(offeredOn(w, k));
       cleanReview(reviews.at(-1));
       if (offers[k]) break;
     }
     const k = offers.findIndex((x) => x !== undefined);
-    expect(k).toBe(2);
+    expect(k).toBe(3); // weeks 1 and 2 had the goal and the lower weekly figure, but the same income and bills: nothing
     expect(offers[k]).toMatchObject({ reason: 'income_or_bills_changed', oldTargetMinor: 23_000, newTargetMinor: 19_000 });
     expect(reviews[k]).toContain('Your week is now £190, down from £230 when I built your budget by category. Rebuild it from your spending?');
     expect(reviews[k]).not.toContain('Move the');
@@ -429,7 +436,9 @@ describe('six simulated weeks through the Sunday review', () => {
     const undo = await w.say('undo');
     expect(undo[0].text).toBe(planCopy.undonePlan(true));
     const back = w.s().categoryPlan!;
-    expect({ ...back, suggestSnoozedUntil: undefined }).toEqual({ ...old, suggestSnoozedUntil: undefined });
+    // (run 8, question 179: the yes answered the offer, so the plan put back has no offer waiting: it is never counted as ignored)
+    expect(back.suggestOfferedDay).toBeUndefined();
+    expect({ ...back, suggestSnoozedUntil: undefined }).toEqual({ ...old, suggestSnoozedUntil: undefined, suggestOfferedDay: undefined });
     expect(back.suggestSnoozedUntil).toBe(addDays(SUNDAYS[k], SUGGEST_SNOOZE_NO_DAYS)); // an undone yes rests like a no
   });
 

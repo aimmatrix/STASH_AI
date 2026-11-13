@@ -1114,24 +1114,28 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
 
 /**
  * Task 12.3: the review's one prompt when a plan suggestion wants that place (reviewSuggestion: CATEGORY_PLAN_ENABLED=1, a plan in use,
- * not snoozed, none this week, a change that matters). Otherwise undefined and the review is exactly as before. The order when several
- * want the place: a waiting money question, then the suggestion, then the leftover offer.
- *  - a question asked and still waiting for its answer: the suggestion is not offered and the review is as before;
+ * not snoozed, none this week, a change that matters). The order when several want the place: a waiting money question, then the
+ * suggestion, then the leftover offer.
+ *  - a question asked and still waiting for its answer: the suggestion is not offered;
  *  - a queued question this message would carry (withQuestion): the review goes without the leftover offer, so that question is its
  *    one prompt, and the suggestion is not offered (it may come next week);
  *  - otherwise the suggestion is the prompt (its line last, the review shortened to make room) and the leftover offer is left out.
+ * Run 8, question 166: with a plan in use (reviewPlanOf), that order holds always, also when no suggestion is due: a money question
+ * still waiting for its answer, or one this message would carry, goes before the leftover offer, which is then left out.
+ * With no plan in use (flag unset, none saved) and no suggestion: undefined, and the review is exactly as before.
  * The suggestion is only marked offered (and its flow opened) when the review carrying it is sent (`done`).
  */
 function reviewPrompt(c: Ctx, snap: Snapshot, review: WeekReview):
   { lead: string; fit: (max: number) => string; noQueuedQuestion: boolean; done: () => void } | undefined {
   const offer = reviewSuggestion(c.state, snap, c.at);
-  if (!offer) return undefined;
+  const ordered = !!review.leftoverOffer && !!reviewPlanOf(c.state); // run 8, question 166
+  if (!offer && !ordered) return undefined;
   const waiting = moneyQuestionWaiting(c);
-  if (waiting === 'asked') return undefined;
   const { leftoverOffer: _offer, ...bare } = review;
-  if (waiting === 'queued') {
-    return { lead: copy.weeklyReview(bare), fit: (max) => copy.weeklyReview(bare, max), noQueuedQuestion: false, done: () => {} };
-  }
+  const withoutOffer = { lead: copy.weeklyReview(bare), fit: (max: number) => copy.weeklyReview(bare, max), noQueuedQuestion: false, done: () => {} };
+  if (waiting === 'asked') return ordered ? withoutOffer : undefined;
+  if (waiting === 'queued') return withoutOffer;
+  if (!offer) return undefined;
   const line = offer.text;
   const text = (max: number) => `${copy.weeklyReview(bare, Math.max(0, max - line.length - 2))}\n\n${line}`;
   return { lead: text(LIMITS.weekly_review), fit: text, noQueuedQuestion: true, done: () => suggestionOffered(c.state, offer.suggestion, c.at) };

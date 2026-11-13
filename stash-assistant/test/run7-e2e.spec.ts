@@ -123,7 +123,8 @@ function makeModel(): FakeLlm {
 
 // ---- the world ---------------------------------------------------------------------------------------------------------------------
 export interface Rec { n: number; who: 'you' | 'stash'; kind: string; at: string; text: string; trigger: 'reply' | 'proactive' | 'you'; label: string }
-const FLAGS = ['SEARCH_ENABLED', 'MEDIA_ENABLED', 'BASKETS_ENABLED', 'SPLIT_ENABLED', 'CATEGORY_PLAN_ENABLED', 'SCREENSHOT_ENABLED'];
+// Run 8, question 167: runway has its own switch (RUNWAY_ENABLED); every run 7 feature, runway included, is on in these worlds as before.
+const FLAGS = ['SEARCH_ENABLED', 'MEDIA_ENABLED', 'BASKETS_ENABLED', 'SPLIT_ENABLED', 'CATEGORY_PLAN_ENABLED', 'SCREENSHOT_ENABLED', 'RUNWAY_ENABLED'];
 const ONE_A_DAY = ['eod_rebalance', 'weekly_review', 'bill_heads_up', 'income_landed'];
 
 const card = (() => { let n = 0; return (id: string, pence: number, date: string, description: string, category: Txn['category'] = 'Food'): Txn => { n += 1; return { id: `${id}${n}`, date, amount: -pence, description, type: 'card', category }; }; })();
@@ -870,8 +871,9 @@ describe('adversarial: runway, quiet hours and the daily rules', () => {
   it('runway: day counts, "the 3rd" rolling over, a past date asking, nothing logged as spending', async () => {
     const w = await fresh();
     const before = w.figs();
-    expect((await w.say("I've got £120 until the 3rd"))[0].text).toMatch(/£4\.80 a day until Thu 3rd Dec \(25 days\)/);
-    expect((await w.say('£80 has to last till Friday'))[0].text).toMatch(/£16 a day until Fri 13th \(5 days\)/);
+    // (run 8, question 168: the full date in every answer)
+    expect((await w.say("I've got £120 until the 3rd"))[0].text).toMatch(/£4\.80 a day until Thu 3 Dec \(25 days\)/);
+    expect((await w.say('£80 has to last till Friday'))[0].text).toMatch(/£16 a day until Fri 13 Nov \(5 days\)/);
     expect((await w.say("I've got £120 until the 31st of Feb"))[0].text).toMatch(/Until which day/);
     expect((await w.say('I have £0 until the 15th'))[0].text).toMatch(/couldn't read that amount/);
     expect(w.figs()).toEqual(before);

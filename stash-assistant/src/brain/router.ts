@@ -51,7 +51,7 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { runwayOn, runwayTurn } from './runwayTurn';
-import { planFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan } from './planTurn';
+import { planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
@@ -84,6 +84,12 @@ interface Ctx {
    * words got no reply at all, the line goes alone at the end of the turn. Never a second message.
    */
   photoNote?: boolean;
+  /**
+   * Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use is answered as before, and that answer (the
+   * first message of the turn, when it asks nothing itself) ends with the one offer "Want a budget built from your spending?". Never a
+   * second message: an answer that cannot carry it goes as it is.
+   */
+  planOffer?: boolean;
 }
 
 /**
@@ -229,7 +235,14 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
   // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
   const note = c.photoNote === true;
   if (note) c.photoNote = false;
-  c.sent.push(await c.deps.send(c.userId, kind, note && text !== PHOTO_NOT_READ_NOTE ? withPhotoNote(text) : text));
+  let out = note && text !== PHOTO_NOT_READ_NOTE ? withPhotoNote(text) : text;
+  // Run 8, question 175: the plan offer rides the first message of the turn, only a plain reply that asks nothing (planTurn withPlanOffer).
+  if (c.planOffer === true) {
+    c.planOffer = false;
+    const offered = kind === 'reply' ? withPlanOffer(c.state, out, c.now) : undefined;
+    if (offered) { out = offered; kind = 'question'; }
+  }
+  c.sent.push(await c.deps.send(c.userId, kind, out));
 }
 
 function nowIso(c: Ctx): string {
@@ -478,7 +491,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 4. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
 
-  // 4a. Task 13.2 (CATEGORY_PLAN_ENABLED=1 only): "I've got £120 until the 15th", "£80 has to last till Friday" and, here only, a bare
+  // 4a. Task 13.2 (RUNWAY_ENABLED=1 only; run 8, question 167: its own switch): "I've got £120 until the 15th", "£80 has to last till Friday" and, here only, a bare
   //     "£120 until Friday" get the engine's daily figure in one line; nothing is logged or stored. A sentence with a spending word stays a
   //     spend (runwayTurn returns null and the rules read it as before). Unset, runwayOn is false and nothing is read.
   if (runwayOn()) { const rw = runwayTurn(state, raw, { now: c.now, timeZone: timeZoneFor(state.profile), currency: currentCurrency(), bare: true }); if (rw) return say(c, rw.reply.includes('?') ? 'question' : 'reply', rw.reply); }
@@ -488,6 +501,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 4c. Task 12.3 (CATEGORY_PLAN_ENABLED=1 and a plan saved only): "any suggestions" gets the engine's suggestion or one line saying
   //     there is nothing to change. Otherwise planSuggestTurn returns false before anything is said and the text is routed as before.
   if (await planSuggestTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
+  // 4d. Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use is routed exactly as before, and its answer
+  //     may carry the one offer to build a plan (asked once, through the ask-once ledger). Unset, planOfferDue is false.
+  if (planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
 
   // 5 to 8.
   await dispatch(c, raw, rr, snap);
@@ -1152,6 +1168,12 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return planFlowTurn(state, flow, yes || optionKey === '1' ? 'yes' : no || optionKey === '2' ? 'no' : 'other', {
         say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change),
       });
+
+    case 'plan_offer':
+      // Run 8, question 175: "Want a budget built from your spending?". Yes gives the build read-back ("Use this?": nothing saved yet);
+      // no gets one line and the offer is never made again; anything else drops the flow and the text is read fresh. Like a suggestion,
+      // it shows no numbered options, so only yes / no WORDS answer it. Flag unset: dropped, as before.
+      return planOfferFlowTurn(state, yes ? 'yes' : no ? 'no' : 'other', { snap, now: c.now, say: (kind, text) => say(c, kind, text) });
 
     case 'plan_suggest':
       // Task 12.3: a plan suggestion (the Sunday review's one prompt, or the answer to "any suggestions"). Yes applies it (one undo

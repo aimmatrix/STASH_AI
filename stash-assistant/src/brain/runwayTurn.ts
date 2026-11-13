@@ -1,8 +1,9 @@
-// "This has to last until..." in the chat (task 13.2). Rules only, no model. CATEGORY_PLAN_ENABLED=1 only (runwayOn): the router asks
-// runwayOn first, so with the flag unset it never calls this and behaves exactly as before.
+// "This has to last until..." in the chat (task 13.2). Rules only, no model. RUNWAY_ENABLED=1 only (runwayOn; run 8, question 167: its
+// own switch, CATEGORY_PLAN_ENABLED no longer turns it on): the router asks runwayOn first, so with the flag unset it never calls this
+// and behaves exactly as before.
 //
 //   "I've got £120 until the 15th" / "£80 has to last till Friday" / "I have ₦20,000 to last me until payday on the 28th"
-//     -> one line: "That's about £20 a day until Sun 15th (6 days)." The figure is the engine's (engine/runway.ts, the app's
+//     -> one line: "That's about £20 a day until Sun 15 Nov (6 days)." (run 8, question 168: always the full date). The figure is the engine's (engine/runway.ts, the app's
 //        runwayDailyFigure); no model writes or changes it.
 //
 // An ANSWER ONLY. It does not replace the week, change the budget, log a spend, or store anything (nothing is read from or written to
@@ -30,14 +31,17 @@ import { runwayAskAmount, runwayAskDate, runwayAskPast, runwayLine } from '../co
 
 type Env = Record<string, string | undefined>;
 
-/** The runway answer is on only when CATEGORY_PLAN_ENABLED is exactly '1' (features.ts; no flag of its own, owner question). */
+/**
+ * The runway answer is on only when RUNWAY_ENABLED is exactly '1' (features.ts). Run 8, question 167: runway has its own switch, and
+ * CATEGORY_PLAN_ENABLED alone no longer turns it on. It still stores nothing.
+ */
 export function runwayOn(env: Env = process.env): boolean {
-  return featureOn(env, 'CATEGORY_PLAN_ENABLED');
+  return featureOn(env, 'RUNWAY_ENABLED');
 }
 
 /**
  * "until the 5th" said on the 10th: the 5th of NEXT month (true) or ask (false). Nobody means yesterday, and the answer shows the full
- * day it chose ("Thu 5th Dec"), so a wrong guess is visible. OWNER QUESTION: confirm, or switch to asking.
+ * date it chose ("Sat 5 Dec"), so a wrong guess is visible. Run 8, question 168: kept, and every answer names the full date.
  */
 export const ROLL_PAST_ORDINAL_TO_NEXT_MONTH = true;
 

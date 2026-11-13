@@ -25,16 +25,25 @@
 //   - the answer (planSuggestFlowTurn): yes applies it (targets still sum to the weekly figure exactly, saved in the read-back shape,
 //     one undo entry, old and new in one line, suggestions rest SUGGEST_SNOOZE_YES_DAYS); no changes nothing and rests them
 //     SUGGEST_SNOOZE_NO_DAYS; anything else drops the flow and the text is read fresh (FAIL-SAFE, a user's sentence: nothing saved).
-import type { Category, CategoryPlan, CurrencyCode, FlowState, OutboundKind, Pence, PlanCategory, PlanSuggestion, Snapshot, Txn, UndoChange, UserState } from '../types';
+import type {
+  Category, CategoryPlan, CurrencyCode, FlowState, IsoDay, OutboundKind, Pence, PlanCategory, PlanSuggestion, Snapshot, Txn, UndoChange,
+  UserState,
+} from '../types';
 import { featureOn } from '../features';
 import { categoryPlanFromAnalysis, EVERYTHING_ELSE, planCategoryOf, spentByPlanCategory } from '../engine/categoryPlan';
-import { obligationTxnIds } from '../engine/analyse';
+import { analyse, obligationTxnIds } from '../engine/analyse';
+import { weeklyBudgetFigures } from '../engine/budget';
 import { spendEffect } from '../engine/filters';
+import type { Habit } from '../engine/habits';
 import { planForWeek } from '../engine/week';
 import {
-  applyPlanSuggestion, planLimit, snoozeUntil, suggestionAllowed, suggestPlanChange, SUGGEST_LOOK_WEEKS, SUGGEST_SNOOZE_NO_DAYS,
-  SUGGEST_SNOOZE_YES_DAYS,
+  applyPlanSuggestion, habitCategory, planLimit, settleIgnoredSuggestion, snoozeUntil, suggestionAllowed, suggestPlanChange,
+  SUGGEST_LOOK_WEEKS, SUGGEST_SNOOZE_NO_DAYS, SUGGEST_SNOOZE_YES_DAYS,
 } from '../engine/planSuggest';
+import { toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
+import { recordAsk, settleAsk, shouldAsk } from './knowledge';
+import { splitAnalysisTxns } from './splitPaid';
 import { checkMessage } from '../copy/format';
 import * as planCopy from '../copy/plan';
 import type { OverAlertCategory } from '../copy/plan';
@@ -55,7 +64,7 @@ export const PLAN_TOP_CATEGORIES = 3;
 /**
  * The words a person uses for a category, longest first so "food shopping" is Food, not Shopping. Bills, rent, housing and savings
  * are not everyday spending (they are never in a plan), so they are not here: "how's my rent" is routed as before.
- * OWNER QUESTION: the word list (drinks? gym?) is a default.
+ * Run 8, question 170: "drinks" is Entertainment; "gym" is Health (the category exists; were it ever removed, Other).
  */
 export const CATEGORY_WORDS: readonly (readonly [string, PlanCategory])[] = ([
   ['food shopping', 'Food'], ['grocery shopping', 'Food'], ['food', 'Food'], ['groceries', 'Food'], ['grocery', 'Food'],
@@ -63,12 +72,12 @@ export const CATEGORY_WORDS: readonly (readonly [string, PlanCategory])[] = ([
   ['dining out', 'Food'], ['meals out', 'Food'], ['meals', 'Food'], ['lunches', 'Food'],
   ['going out', 'Entertainment'], ['nights out', 'Entertainment'], ['night out', 'Entertainment'], ['fun money', 'Entertainment'],
   ['fun', 'Entertainment'], ['entertainment', 'Entertainment'], ['leisure', 'Entertainment'], ['socialising', 'Entertainment'],
-  ['socializing', 'Entertainment'], ['hobbies', 'Entertainment'],
+  ['socializing', 'Entertainment'], ['hobbies', 'Entertainment'], ['drinks', 'Entertainment'],
   ['transport', 'Transport'], ['travel', 'Transport'], ['getting around', 'Transport'], ['commuting', 'Transport'],
   ['commute', 'Transport'], ['trains', 'Transport'], ['buses', 'Transport'], ['taxis', 'Transport'], ['ubers', 'Transport'],
   ['fuel', 'Transport'], ['petrol', 'Transport'],
   ['shopping', 'Shopping'], ['clothes', 'Shopping'],
-  ['health', 'Health'], ['healthcare', 'Health'], ['pharmacy', 'Health'], ['medicine', 'Health'],
+  ['health', 'Health'], ['healthcare', 'Health'], ['pharmacy', 'Health'], ['medicine', 'Health'], ['gym', 'Health'],
   ['subscriptions', 'Subscriptions'], ['subs', 'Subscriptions'],
   ['everything else', EVERYTHING_ELSE], ['other stuff', 'Other'], ['other spending', 'Other'], ['other', 'Other'],
 ] as const).slice().sort((a, b) => b[0].length - a[0].length);
@@ -232,7 +241,8 @@ async function buildTurn(state: UserState, ctx: PlanTurnCtx): Promise<boolean> {
     return true;
   }
   // Rework 12.2 (finding 3): what is read back is exactly what a yes saves: the top named targets and one "Everything else".
-  const shown = readBackPlan(plan);
+  // Run 8, question 177: with this week's income and bills, so a later rebuild reason compares like with like.
+  const shown = withIncomeAndBills(readBackPlan(plan), snap);
   state.flow = { type: 'plan_build', proposal: structuredClone(shown), at: ctx.now.toISOString() };
   await ctx.say('question', planCopy.planProposal(proposalLines(shown)));
   return true;
@@ -254,6 +264,11 @@ export function readBackPlan(plan: CategoryPlan): CategoryPlan {
     targets: [...top.map((t) => ({ ...t })), ...(rest > 0 ? [{ category: EVERYTHING_ELSE, weeklyMinor: rest, baselineMinor: baseline }] : [])],
     ...(rest > 0 && plan.spareMinor ? { spareMinor: plan.spareMinor } : {}),
   };
+}
+
+/** Run 8, question 177: the plan with this week's weekly income and bills (WeekPlan.incomeWeekly, obligationsWeekly) kept on it. */
+export function withIncomeAndBills(plan: CategoryPlan, snap: Pick<Snapshot, 'plan'>): CategoryPlan {
+  return { ...plan, incomeWeeklyMinor: snap.plan.incomeWeekly, billsWeeklyMinor: snap.plan.obligationsWeekly };
 }
 
 /** The read-back's figures: the top named targets as they are, and everything else as the rest of the weekly figure (spare named). */
@@ -333,12 +348,53 @@ export function undoCategoryPlan(state: UserState, ch: Extract<UndoChange, { kin
 
 // ---- suggestions (task 12.3) ------------------------------------------------------------------------------------------------------
 
+/**
+ * Run 8, question 180: the weekly income less bills as the engine reads it on a past day (an analysis of the payments up to that day,
+ * the same payments the snapshot reads), or null before the first payment. Remembered per day for one call (a Sunday reads at most
+ * eleven days). Goals are left out: a new goal is not a change of income or bills (question 177).
+ */
+function incomeLessBillsReader(state: UserState): (day: IsoDay) => Pence | null {
+  const txns = splitAnalysisTxns(state);
+  const seen = new Map<IsoDay, Pence | null>();
+  return (day) => {
+    if (seen.has(day)) return seen.get(day) as Pence | null;
+    let v: Pence | null = null;
+    if (txns.some((t) => t.date <= day)) {
+      const a = analyse({ txns, asOf: day, rules: state.rules });
+      const f = weeklyBudgetFigures({ incomes: a.incomes, obligations: a.obligations, goalsWeekly: 0 });
+      v = f.incomeWeekly - f.obligationsWeekly;
+    }
+    seen.set(day, v);
+    return v;
+  };
+}
+
 /** The engine's suggestion for the plan in use now (no snooze or weekly check here), or undefined. */
 function findSuggestion(state: UserState, plan: CategoryPlan, snap: Snapshot, now: Date): PlanSuggestion | undefined {
   return suggestPlanChange({
     plan, txns: snap.analysis.txns, obligationTxnIds: obligationTxnIds(snap.analysis), rules: snap.analysis.rules,
     today: snap.today, weeklyFigure: snap.plan.budget, goals: state.goals, at: now.toISOString(),
+    // Run 8, questions 177 and 180: income and bills now, and as they were on past days (read only when the rebuild reason needs them).
+    incomeWeeklyMinor: snap.plan.incomeWeekly, billsWeeklyMinor: snap.plan.obligationsWeekly, incomeLessBillsOn: incomeLessBillsReader(state),
   }) ?? undefined;
+}
+
+/**
+ * Run 8, question 179: a suggestion offered and still not answered by the first Sunday after it was offered was ignored: suggestions are
+ * snoozed (14 days from its day, 28 from the second in a row) and the offer is closed. Changes only the saved plan's suggestion fields.
+ */
+export function settleIgnored(plan: CategoryPlan, today: IsoDay): void {
+  const settled = settleIgnoredSuggestion(plan, today);
+  if (!settled) return;
+  plan.suggestSnoozedUntil = settled.suggestSnoozedUntil;
+  plan.suggestIgnores = settled.suggestIgnores;
+  delete plan.suggestOfferedDay;
+}
+
+/** Run 8, question 179: a yes or a no answers the offer: it is closed and the ignored count goes back to 0. */
+function answered(plan: CategoryPlan): void {
+  delete plan.suggestOfferedDay;
+  delete plan.suggestIgnores;
 }
 
 /**
@@ -365,15 +421,23 @@ export function suggestionText(state: UserState, s: PlanSuggestion): string | un
  */
 export function reviewSuggestion(state: UserState, snap: Snapshot, now: Date, env: Env = process.env): { suggestion: PlanSuggestion; text: string } | undefined {
   const plan = reviewPlanOf(state, env);
-  if (!plan || !suggestionAllowed(plan, snap.today)) return undefined;
+  if (!plan) return undefined;
+  settleIgnored(plan, snap.today); // run 8, question 179: last week's offer left unanswered rests suggestions first
+  if (!suggestionAllowed(plan, snap.today)) return undefined;
   const suggestion = findSuggestion(state, plan, snap, now);
   const text = suggestion ? suggestionText(state, suggestion) : undefined;
   return suggestion && text ? { suggestion, text } : undefined;
 }
 
-/** The suggestion went out (the review was sent, or the answer to "any suggestions"): it waits for a yes or a no; one a week at most. */
+/**
+ * The suggestion went out (the review was sent, or the answer to "any suggestions"): it waits for a yes or a no; one a week at most.
+ * Run 8, question 179: the day it went out is kept (suggestOfferedDay) until a yes or a no; still there on the next Sunday, it was ignored.
+ */
 export function suggestionOffered(state: UserState, s: PlanSuggestion, now: Date): void {
-  if (state.categoryPlan) state.categoryPlan.lastSuggestWeek = s.weekStart;
+  if (state.categoryPlan) {
+    state.categoryPlan.lastSuggestWeek = s.weekStart;
+    state.categoryPlan.suggestOfferedDay = toLocalIsoDay(now, timeZoneFor(state.profile));
+  }
   state.flow = { type: 'plan_suggest', suggestion: structuredClone(s), at: now.toISOString() };
 }
 
@@ -418,6 +482,7 @@ export async function planSuggestTurn(state: UserState, raw: string, ctx: PlanTu
   if (!planOn() || !readSuggestSentence(raw)) return false;
   const plan = reviewPlanOf(state);
   if (!plan) return false;
+  settleIgnored(plan, ctx.snap.today); // run 8, question 179: an earlier offer left unanswered is counted before a new one is made
   // Rework 12.3: one open question at a time. With a money question still waiting, no suggestion is offered and no flow is opened, so a
   // bare "1" or "yes" that follows still answers that question (FAIL-SAFE: the plan is never changed by an answer meant for another).
   if (moneyQuestionOpen(state, ctx.now)) { await ctx.say('reply', planCopy.suggestionAfterQuestion()); return true; }
@@ -436,7 +501,7 @@ function appliedPlan(state: UserState, current: CategoryPlan, s: PlanSuggestion,
     if (current.weeklyFigure !== s.oldTargetMinor || snap.plan.budget === current.weeklyFigure) return { line: planCopy.planChangedSince() };
     const build = categoryPlanFromAnalysis(snap.analysis, { weeklyFigure: snap.plan.budget, currency: accountCurrency(state), today: snap.today });
     if (build.plan.status !== 'ready' || build.plan.targets.length === 0) return { line: planCopy.suggestionCannotRebuild() };
-    const plan = readBackPlan(build.plan);
+    const plan = withIncomeAndBills(readBackPlan(build.plan), snap); // run 8, question 177: the rebuilt plan keeps income and bills now
     return { plan, line: planCopy.suggestionRebuilt({ from: current.weeklyFigure, to: plan.weeklyFigure }) };
   }
   const plan = applyPlanSuggestion(current, s);
@@ -467,7 +532,10 @@ export async function planSuggestFlowTurn(
   const current = reviewPlanOf(state);
   if (!current) { await ctx.say('reply', planCopy.planChangedSince()); return true; }
   const s = flow.suggestion;
+  // Run 8, question 179: a no, or a yes that is applied, answers the offer (closed, the ignored count back to 0). A yes that finds the plan
+  // changed since leaves the plan exactly as it is (the offer then closes on its own on the next Sunday).
   if (reply === 'no') {
+    answered(current);
     current.suggestSnoozedUntil = snoozeUntil(current.suggestSnoozedUntil, today, SUGGEST_SNOOZE_NO_DAYS);
     await ctx.say('reply', planCopy.suggestionKept());
     return true;
@@ -475,15 +543,92 @@ export async function planSuggestFlowTurn(
   const out: { plan?: CategoryPlan; line: string } = s.currency === current.currency
     ? appliedPlan(state, current, s, ctx.snap) : { line: planCopy.planChangedSince() };
   if (!out.plan) { await ctx.say('reply', out.line); return true; }
+  // (run 8, question 179: the applied plan carries no waiting offer and no ignored count: the yes answered it)
+  const { suggestOfferedDay: _offered, suggestIgnores: _ignores, ...applied } = out.plan;
   const saved: CategoryPlan = {
-    ...out.plan,
+    ...applied,
     suggestSnoozedUntil: snoozeUntil(current.suggestSnoozedUntil, today, SUGGEST_SNOOZE_YES_DAYS),
     ...(current.lastSuggestWeek ? { lastSuggestWeek: current.lastSuggestWeek } : {}),
   };
   if (saved.targets.reduce((n, t) => n + t.weeklyMinor, 0) !== saved.weeklyFigure) { await ctx.say('reply', planCopy.planChangedSince()); return true; }
+  answered(current); // (the undo entry's `before` below is then closed too: an undone yes is not counted as ignored)
   const before: CategoryPlan = { ...structuredClone(current), suggestSnoozedUntil: snoozeUntil(current.suggestSnoozedUntil, today, SUGGEST_SNOOZE_NO_DAYS) };
   state.categoryPlan = saved;
   ctx.remember({ kind: 'category_plan', before, saved: structuredClone(saved) });
   await ctx.say('reply', out.line);
   return true;
+}
+
+// ---- run 8: the one offer to build a plan (question 175) -------------------------------------------------------------------------
+
+/** The ask-once ledger key of the offer (brain/knowledge.ts). It is asked once, ever. */
+export const PLAN_OFFER_KEY = 'plan:offer';
+
+/**
+ * Run 8, question 175: "how's food" (any category status sentence) with no plan in use is answered exactly as before, and that answer
+ * may carry one offer, "Want a budget built from your spending?". True when the offer may ride this turn's answer: the flag is on, the
+ * whole text is a status sentence, no plan is in use, no flow and no money question is waiting, the engine could build a ready plan
+ * now (so a yes is never met with "not enough weeks"), and the ledger has never had the offer (asked once: answered, declined or
+ * ignored, it is never made again). Reads only.
+ */
+export function planOfferDue(state: UserState, raw: string, snap: Snapshot, now: Date, env: Env = process.env): boolean {
+  if (!planOn(env) || readPlanSentence(raw)?.kind !== 'status') return false;
+  if (reviewPlanOf(state, env) || state.flow || moneyQuestionOpen(state, now)) return false;
+  if ((state.asked ?? []).some((e) => e.key.toLowerCase() === PLAN_OFFER_KEY) || !shouldAsk(state, PLAN_OFFER_KEY, now)) return false;
+  const build = categoryPlanFromAnalysis(snap.analysis, { weeklyFigure: snap.plan.budget, currency: accountCurrency(state), today: snap.today });
+  return build.plan.status === 'ready' && build.plan.targets.length > 0;
+}
+
+/**
+ * The answer with the offer as its last line, opening the plan_offer flow and recording the ask, or undefined (nothing changes: the
+ * answer goes as it is). Only an answer with no question of its own carries it (one '?' a message), and only when the whole still
+ * passes checkMessage as a question. FAIL-SAFE: never a second message.
+ */
+export function withPlanOffer(state: UserState, text: string, now: Date): string | undefined {
+  if (text.includes('?') || state.flow) return undefined;
+  const joined = `${text}\n\n${planCopy.planOffer()}`;
+  if (checkMessage(joined, 'question').length > 0) return undefined;
+  state.flow = { type: 'plan_offer', at: now.toISOString() };
+  recordAsk(state, PLAN_OFFER_KEY, 'asked', now);
+  return joined;
+}
+
+/**
+ * The answer to "Want a budget built from your spending?" (flow plan_offer). Yes: the build read-back as for "build my budget from my
+ * spending" (nothing saved before its own "Use this?"). No: one line, never offered again. Anything else, or the flag now off: the flow
+ * is dropped and the text read fresh (returns false; the offer is not made again either). FAIL-SAFE: nothing is saved here.
+ */
+export async function planOfferFlowTurn(state: UserState, reply: 'yes' | 'no' | 'other', ctx: PlanTurnCtx): Promise<boolean> {
+  state.flow = undefined;
+  if (!planOn() || reply === 'other') return false;
+  if (reply === 'no') {
+    settleAsk(state, PLAN_OFFER_KEY, 'declined', ctx.now);
+    await ctx.say('reply', planCopy.planOfferDeclined());
+    return true;
+  }
+  settleAsk(state, PLAN_OFFER_KEY, 'answered', ctx.now);
+  return buildTurn(state, ctx);
+}
+
+// ---- run 8: the basket question's "its category is over target" (question 155) ----------------------------------------------------
+
+/**
+ * Run 8, question 155: for the basket question's caller (brain/events.ts -> basketAsk.ts habitMatters). With a plan in use this week, a
+ * habit is "over target" when its category (the most common among its visits) has a target of its own and this week's everyday spending
+ * in it is over that target (week-scaled, as "how's food" reads it). Undefined with no plan in use (flag off, none saved, another
+ * currency, no figure this week): the question is decided exactly as before.
+ */
+export function categoryOverTargetFor(state: UserState, snap: Snapshot, env: Env = process.env): ((habit: Habit) => boolean) | undefined {
+  const plan = weekPlanOf(state, snap, env);
+  if (!plan) return undefined;
+  const byId = new Map(snap.analysis.txns.map((t) => [t.id, t]));
+  let spent: Map<PlanCategory, Pence> | undefined;
+  return (habit) => {
+    const category = planCategoryOf(plan, habitCategory(habit, byId));
+    if (category === EVERYTHING_ELSE) return false;
+    const limit = limitOf(plan, category);
+    if (limit <= 0) return false;
+    spent ??= spentThisWeek(plan, snap);
+    return (spent.get(category) ?? 0) > limit;
+  };
 }

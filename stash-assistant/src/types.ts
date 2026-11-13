@@ -609,6 +609,8 @@ export type FlowState =
   | { type: 'plan_build'; proposal: CategoryPlan; at: IsoTime }
   /** 12.3: a suggestion offered as the review's one prompt, waiting for a yes or a no. */
   | { type: 'plan_suggest'; suggestion: PlanSuggestion; at: IsoTime }
+  /** Run 8, question 175: "Want a budget built from your spending?" (asked once, after "how's food" with no plan saved). */
+  | { type: 'plan_offer'; at: IsoTime }
   /** 10.3: a reconciled receipt with no matching payment: "Add this £15.20 to today's spending?". Nothing is logged without the yes. */
   | { type: 'receipt_log'; basketId: string; amountMinor: Pence; currency: CurrencyCode; day: IsoDay; label: string; at: IsoTime;
       /** 10.3 rework: set while asking "Is this the £15.20 taxi you told me about?" about this cash log (yes links it; no asks to add). */
@@ -965,6 +967,19 @@ export interface CategoryPlan {
   suggestSnoozedUntil?: IsoDay;
   /** Task 12.3: the Monday of the week the last suggestion was offered (one a week at most). */
   lastSuggestWeek?: IsoDay;
+  /**
+   * Run 8, question 177: the weekly income and bills (WeekPlan.incomeWeekly, obligationsWeekly) when the plan was saved, so the rebuild
+   * reason compares like with like (a new goal alone never triggers it). Absent on a plan saved before run 8.
+   */
+  incomeWeeklyMinor?: Pence;
+  billsWeeklyMinor?: Pence;
+  /**
+   * Run 8, question 179: the local day the last suggestion was offered, while it waits for a yes or a no (cleared by either). Still set
+   * on the next Sunday: it was ignored.
+   */
+  suggestOfferedDay?: IsoDay;
+  /** Run 8, question 179: suggestions ignored in a row (an answer sets it back to 0). The first snoozes 14 days, the second on 28. */
+  suggestIgnores?: number;
 }
 
 /** One automatic change offered to the category plan (task 12.3). Stash never applies it without a yes. */

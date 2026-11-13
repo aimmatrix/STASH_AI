@@ -68,28 +68,32 @@ describe('the weekly baseline', () => {
   });
 
   it('a part first week is scaled up to a full week (7 / days seen), and unknown when seen for under 3 days', () => {
-    const full = weeklyAt('TESCO STORES 3317', [30, 50, 30, 50]);
-    // History starts on the Thursday of the week before those four: 4 days seen, £20 spent -> £35 for the week.
-    const part = build([...full, tx(addDays(mon(5), 3), 20, 'TESCO STORES 3317')], 10_000);
-    expect(part.plan.basis.weeks).toBe(5);
-    expect(baseline(part, 'Food')).toBe(3500); // [30, 30, 35, 50, 50]; unscaled it would be £30
+    // Run 8 (PLAN_MIN_WEEKS 4 -> 6): six full weeks, so the short history below still makes a plan. Seven weeks are enough for the
+    // method to be chosen by backtest, so the figures are picked to give £35 by the median and by the mean alike.
+    const full = weeklyAt('TESCO STORES 3317', [30, 40, 30, 40, 30, 40]);
+    // History starts on the Thursday of the week before those six: 4 days seen, £20 spent -> £35 for the week.
+    const part = build([...full, tx(addDays(mon(7), 3), 20, 'TESCO STORES 3317')], 10_000);
+    expect(part.plan.basis.weeks).toBe(7);
+    expect(baseline(part, 'Food')).toBe(3500); // [30, 30, 30, 35, 40, 40, 40]; unscaled it would be £30 (median) or £33 (mean)
     // History starts on the Saturday: 2 days seen, too few: the week is unknown.
-    const short = build([...full, tx(addDays(mon(5), 5), 20, 'TESCO STORES 3317')], 10_000);
-    expect(short.plan.basis.weeks).toBe(4);
-    expect(baseline(short, 'Food')).toBe(4000); // [30, 30, 50, 50]
+    const short = build([...full, tx(addDays(mon(7), 5), 20, 'TESCO STORES 3317')], 10_000);
+    expect(short.plan.basis.weeks).toBe(6);
+    expect(baseline(short, 'Food')).toBe(3500); // [30, 30, 30, 40, 40, 40]
   });
 
   it('nets refunds in the week they land', () => {
+    // Run 8 (PLAN_MIN_WEEKS 4 -> 6): six weeks, three of them with a refund.
     const txns = [
-      ...weeklyAt('TESCO STORES 3317', [40, 40, 40, 40]),
+      ...weeklyAt('TESCO STORES 3317', [40, 40, 40, 40, 40, 40]),
       tx(addDays(mon(1), 4), -10, 'TESCO STORES 3317 REFUND', { type: 'refund' }),
       tx(addDays(mon(2), 4), -10, 'TESCO STORES 3317 REFUND', { type: 'refund' }),
+      tx(addDays(mon(3), 4), -10, 'TESCO STORES 3317 REFUND', { type: 'refund' }),
     ];
-    expect(baseline(build(txns, 10_000), 'Food')).toBe(3500); // [30, 30, 40, 40]
+    expect(baseline(build(txns, 10_000), 'Food')).toBe(3500); // [30, 30, 30, 40, 40, 40]
   });
 
   it('leaves out bills, own-account moves, savings and a payment called a one-off', () => {
-    const food = weeklyAt('TESCO STORES 3317', [40, 40, 40, 40, 40]);
+    const food = weeklyAt('TESCO STORES 3317', [40, 40, 40, 40, 40, 40]); // run 8: six weeks (PLAN_MIN_WEEKS)
     const rent = [1, 3, 5].map((k) => tx(addDays(mon(k), 0), 700, 'OPENRENT LETTINGS RENT', { type: 'direct_debit' }));
     const moves = [1, 2].map((k) => tx(addDays(mon(k), 2), 200, 'TO MY SAVINGS POT', { type: 'transfer_own' }));
     const currys = tx(addDays(mon(2), 3), 600, 'CURRYS ONLINE');
@@ -335,7 +339,7 @@ describe('naira', () => {
 
 describe('reading a plan', () => {
   it('spentByPlanCategory: everyday spending per plan category, the rest under Everything else, never below nothing', () => {
-    const food = weeklyAt('TESCO STORES 3317', [40, 40, 40, 40, 40]);
+    const food = weeklyAt('TESCO STORES 3317', [40, 40, 40, 40, 40, 40]); // run 8: six weeks (PLAN_MIN_WEEKS)
     const b = build(food, 10_000);
     const week = [
       tx(TODAY, 12, 'TESCO STORES 3317'), tx(TODAY, 9, 'BOOTS'), tx(addDays(TODAY, 1), -20, 'BOOTS REFUND', { type: 'refund' }),
@@ -368,7 +372,8 @@ describe('backtestPlan', () => {
   });
 
   it('does not score a week the plan could not be built for', () => {
-    const txns = prep(weeklyAt('TESCO STORES 3317', [40, 40, 40, 40, 40, 40]));
+    // Run 8 (PLAN_MIN_WEEKS 4 -> 6): eight weeks, so the last two scored weeks have six or more before them.
+    const txns = prep(weeklyAt('TESCO STORES 3317', [40, 40, 40, 40, 40, 40, 40, 40]));
     const bt = backtestPlan({ txns, obligationTxnIds: new Set(), today: TODAY, currency: 'GBP' });
     expect(bt.weeks.map((w) => [w.status, w.scored])).toEqual([
       ['need_more_history', false], ['need_more_history', false], ['ready', true], ['ready', true],
@@ -403,11 +408,12 @@ describe('the fixtures', () => {
   it('are deterministic', () => {
     for (const f of [lumpyShopper, gigWorker, thinHistory]) expect(f.history()).toEqual(f.history());
   });
-  it('the thin history needs one more week', () => {
+  it('the thin history needs PLAN_MIN_WEEKS less its three weeks (run 8: 6 - 3 = 3 more)', () => {
     const row = evalPlan().find((r) => r.id === 'thin')!;
     expect(row.build.plan.status).toBe('need_more_history');
     expect(row.build.plan.basis.weeks).toBe(3);
-    expect(row.build.weeksNeeded).toBe(1);
+    expect(row.build.weeksNeeded).toBe(PLAN_MIN_WEEKS - 3);
+    expect(row.build.weeksNeeded).toBe(3);
   });
 });
 

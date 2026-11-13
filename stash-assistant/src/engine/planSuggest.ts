@@ -45,6 +45,22 @@ export const UNDER_TARGET_WEEKS = 4;
 export const PAYER_UNDER_WEEKS = 3;
 /** The weekly figure moved by this share of the plan's own figure or more: rebuild (see income_or_bills_changed below). */
 export const REBUILD_CHANGE_SHARE = 0.1;
+/**
+ * Run 8, question 179: a suggestion shown and not answered by the next Sunday is snoozed this many days from the day it was offered
+ * (as a no would be)...
+ */
+export const SUGGEST_SNOOZE_IGNORED_DAYS = 14;
+/** ...and from the second ignored in a row, this many (an answer sets the count back to 0). */
+export const SUGGEST_SNOOZE_IGNORED_AGAIN_DAYS = 28;
+/**
+ * Run 8, question 180: variable income. A person whose weekly income less bills swung by at least VARIABLE_SWING_SHARE from one week
+ * to the next in at least VARIABLE_SWING_WEEKS of the last VARIABLE_LOOK_WEEKS weeks...
+ */
+export const VARIABLE_SWING_SHARE = 0.1;
+export const VARIABLE_SWING_WEEKS = 3;
+export const VARIABLE_LOOK_WEEKS = 6;
+/** ...is offered a rebuild only when the average over AVERAGE_WEEKS weeks moved by REBUILD_CHANGE_SHARE (now against the plan's own). */
+export const AVERAGE_WEEKS = 4;
 /** Only when it matters: the change is at least this share of the weekly figure... */
 export const MATTERS_SHARE = 0.05;
 /**
@@ -92,6 +108,24 @@ export function snoozeUntil(existing: IsoDay | undefined, today: IsoDay, days: n
   return existing && existing > until ? existing : until;
 }
 
+/** The first Sunday after `day` (a Sunday's own next Sunday is a week on). */
+const nextSundayAfter = (day: IsoDay): IsoDay => addDays(weekStartOf(addDays(day, 1)), 6);
+
+/**
+ * Run 8, question 179: an offered suggestion (suggestOfferedDay) still unanswered on the first Sunday after it was offered was ignored.
+ * Returns the plan's suggestion fields once that is settled: the offer closed, the ignore counted, and suggestions snoozed
+ * SUGGEST_SNOOZE_IGNORED_DAYS from the day it was offered (SUGGEST_SNOOZE_IGNORED_AGAIN_DAYS from the second in a row), never
+ * shortening a longer snooze. null: nothing to settle yet (no offer waiting, or its next Sunday has not come).
+ */
+export function settleIgnoredSuggestion(plan: Pick<CategoryPlan, 'suggestOfferedDay' | 'suggestIgnores' | 'suggestSnoozedUntil'>, today: IsoDay):
+  { suggestSnoozedUntil: IsoDay; suggestIgnores: number } | null {
+  const day = plan.suggestOfferedDay;
+  if (!day || today < nextSundayAfter(day)) return null;
+  const ignores = Math.max(0, plan.suggestIgnores ?? 0) + 1;
+  const days = ignores >= 2 ? SUGGEST_SNOOZE_IGNORED_AGAIN_DAYS : SUGGEST_SNOOZE_IGNORED_DAYS;
+  return { suggestSnoozedUntil: snoozeUntil(plan.suggestSnoozedUntil, day, days), suggestIgnores: ignores };
+}
+
 // ---- reading the weeks since the plan --------------------------------------------------------------------------------------------
 
 export interface PlanSuggestInput {
@@ -111,6 +145,17 @@ export interface PlanSuggestInput {
   goals?: readonly Goal[];
   /** When the suggestion is made (PlanSuggestion.at). */
   at: IsoTime;
+  /**
+   * Run 8, question 177: this week's weekly income and bills (WeekPlan.incomeWeekly, obligationsWeekly). With these and the plan's own
+   * saved figures, the rebuild reason compares income less bills, like with like: a new goal alone never triggers it.
+   */
+  incomeWeeklyMinor?: Pence;
+  billsWeeklyMinor?: Pence;
+  /**
+   * Run 8, question 180: the weekly income less bills as the engine read it on a past day (the brain's analysis as of that day), or
+   * null when it cannot be read (no history then). Absent: everyone is read as having a steady income.
+   */
+  incomeLessBillsOn?: (day: IsoDay) => Pence | null;
 }
 
 interface WeekRead {
@@ -207,18 +252,75 @@ function raiseOf(i: PlanSuggestInput, weeks: readonly WeekRead[], category: Plan
 
 // ---- the four reasons ------------------------------------------------------------------------------------------------------------
 
+/** True when `now` moved from `before` by REBUILD_CHANGE_SHARE of `before` or more (both above nothing). */
+function movedEnough(before: number, now: number): boolean {
+  if (!(before > 0) || !(now > 0)) return false;
+  return Math.abs(now - before) * 100 >= before * Math.round(100 * REBUILD_CHANGE_SHARE);
+}
+
+/** Income less bills on `count` days a week apart ending at `end`, oldest first; a day that cannot be read is null. */
+function figuresBack(at: (day: IsoDay) => Pence | null, end: IsoDay, count: number): (Pence | null)[] {
+  const out: (Pence | null)[] = [];
+  for (let k = count - 1; k >= 0; k--) {
+    const v = at(addDays(end, -7 * k));
+    out.push(v !== null && Number.isFinite(v) ? v : null);
+  }
+  return out;
+}
+
 /**
- * The weekly income or the bills changed by REBUILD_CHANGE_SHARE or more: offered as a rebuild from the spending. Read through the
- * weekly figure the plan was fitted to (income less bills, goals and the buffer: engine/budget.ts), the one number a saved plan keeps;
- * the rebuild must itself be a ready plan. oldTargetMinor / newTargetMinor hold the plan's weekly figure and the figure now.
- * OWNER QUESTION: compare income and bills themselves (they would have to be saved with the plan) rather than the weekly figure.
+ * Run 8, question 180: the weekly income less bills swung by VARIABLE_SWING_SHARE or more from one week to the next in at least
+ * VARIABLE_SWING_WEEKS of the last VARIABLE_LOOK_WEEKS weeks (read a week apart back from `today`; a week that cannot be read, or one
+ * at nothing, is not a swing).
+ */
+export function variableIncome(at: (day: IsoDay) => Pence | null, today: IsoDay): boolean {
+  const f = figuresBack(at, today, VARIABLE_LOOK_WEEKS + 1);
+  let swings = 0;
+  for (let n = 1; n < f.length; n++) {
+    const a = f[n - 1];
+    const b = f[n];
+    if (a === null || b === null || !(a > 0)) continue;
+    if (Math.abs(b - a) * 100 >= a * Math.round(100 * VARIABLE_SWING_SHARE)) swings += 1;
+  }
+  return swings >= VARIABLE_SWING_WEEKS;
+}
+
+/** The mean income less bills over the AVERAGE_WEEKS weeks ending `end` (the weeks that can be read), or null with none. */
+export function averageIncomeLessBills(at: (day: IsoDay) => Pence | null, end: IsoDay): number | null {
+  const known = figuresBack(at, end, AVERAGE_WEEKS).filter((v): v is Pence => v !== null);
+  return known.length ? known.reduce((s, v) => s + v, 0) / known.length : null;
+}
+
+/**
+ * The weekly income or the bills changed by REBUILD_CHANGE_SHARE or more: offered as a rebuild from the spending. The rebuild must
+ * itself be a ready plan, and the weekly figure must have moved by at least mattersMin (the offer names it); oldTargetMinor /
+ * newTargetMinor hold the plan's weekly figure and the figure now.
+ * Run 8, question 177: a plan that kept its income and bills (incomeWeeklyMinor, billsWeeklyMinor) compares income less bills then
+ * and now, like with like, so a new goal alone never triggers it. Question 180: for a person whose income less bills swings
+ * (variableIncome), the 4-week average now is compared with the 4-week average up to the day the plan was built instead.
+ * A plan saved before run 8 (no income or bills kept) is compared through the weekly figure, as before.
  */
 function rebuildReason(i: PlanSuggestInput): Draft | null {
   const before = i.plan.weeklyFigure;
   const now = i.weeklyFigure;
   if (!(before > 0) || !(now > 0)) return null;
   const change = Math.abs(now - before);
-  if (change * 100 < before * Math.round(100 * REBUILD_CHANGE_SHARE)) return null;
+  const kept = i.plan.incomeWeeklyMinor !== undefined && i.plan.billsWeeklyMinor !== undefined;
+  const known = i.incomeWeeklyMinor !== undefined && i.billsWeeklyMinor !== undefined;
+  if (kept && known) {
+    let then: number = (i.plan.incomeWeeklyMinor as Pence) - (i.plan.billsWeeklyMinor as Pence);
+    let current: number = (i.incomeWeeklyMinor as Pence) - (i.billsWeeklyMinor as Pence);
+    if (i.incomeLessBillsOn && variableIncome(i.incomeLessBillsOn, i.today)) {
+      const a = averageIncomeLessBills(i.incomeLessBillsOn, i.plan.builtDay);
+      const b = averageIncomeLessBills(i.incomeLessBillsOn, i.today);
+      if (a === null || b === null) return null;
+      then = a;
+      current = b;
+    }
+    if (!movedEnough(then, current)) return null;
+  } else if (!movedEnough(before, now)) {
+    return null;
+  }
   if (change < mattersMin(now, i.plan.currency)) return null;
   const rebuilt = buildCategoryPlan({
     txns: i.txns, obligationTxnIds: i.obligationTxnIds, today: i.today, weeklyFigure: now, currency: i.plan.currency, rules: i.rules,
@@ -228,7 +330,7 @@ function rebuildReason(i: PlanSuggestInput): Draft | null {
 }
 
 /** The category a habit's visits are counted under (the most common one; ties by name), as categoryPlan.ts spreads it. */
-function habitCategory(h: Habit, byId: ReadonlyMap<string, Txn>): Category {
+export function habitCategory(h: Habit, byId: ReadonlyMap<string, Txn>): Category {
   const counts = new Map<Category, number>();
   for (const id of h.txnIds) {
     const t = byId.get(id);

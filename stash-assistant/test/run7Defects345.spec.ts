@@ -24,7 +24,8 @@ import type { Deps, OutboundMessage, Txn } from '../src/types';
 
 const SORT = '40-11-62'; const ACC = '87654321'; const ACC_NAME = 'Zebedee Quartermain';
 const MARKERS = [SORT, '401162', '40 11 62', ACC, 'Zebedee', 'Quartermain'];
-const FLAGS = ['SEARCH_ENABLED', 'MEDIA_ENABLED', 'BASKETS_ENABLED', 'SPLIT_ENABLED', 'CATEGORY_PLAN_ENABLED', 'SCREENSHOT_ENABLED'];
+// Run 8, question 167: runway has its own switch (RUNWAY_ENABLED); every run 7 feature, runway included, is on in these worlds as before.
+const FLAGS = ['SEARCH_ENABLED', 'MEDIA_ENABLED', 'BASKETS_ENABLED', 'SPLIT_ENABLED', 'CATEGORY_PLAN_ENABLED', 'SCREENSHOT_ENABLED', 'RUNWAY_ENABLED'];
 const thrower = globalThis.fetch;
 afterEach(() => { vi.unstubAllEnvs(); globalThis.fetch = thrower; });
 

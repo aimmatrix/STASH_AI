@@ -44,10 +44,10 @@ import { obligationTxnIds } from './analyse';
 /** The baseline reads at most this many of the latest full weeks that have data. */
 export const PLAN_WEEKS = 12;
 /**
- * Fewer full weeks with data than this: status 'need_more_history'.
- * OWNER QUESTION: 4 (the same as a category's own minimum) or 8 (the low end of "the last 8 to 12 weeks")? Default 4.
+ * Fewer full weeks with data than this: status 'need_more_history' (the chat then says how many more weeks are needed).
+ * Run 8, questions 169 and 173 (the owner: "at least 6 weeks"): 6, was 4.
  */
-export const PLAN_MIN_WEEKS = 4;
+export const PLAN_MIN_WEEKS = 6;
 /** The trend and seasonal checks read up to this many weeks back (seasonal needs two full years). */
 export const SERIES_MAX_WEEKS = 104;
 /** A category with spending in fewer weeks than this (inside the PLAN_WEEKS window) goes into 'Everything else'. */
@@ -82,8 +82,10 @@ export const SELECT_WEEKS = 12;
 export const SELECT_MIN_WEEKS = 4;
 /** A noisier method (level over long, trend over either) is chosen only when its backtest error is under this share of the other's. */
 export const EARN_MARGIN = 0.95;
-/** backtestPlan scores this many of the latest full weeks by default (eval:plan also scores BACKTEST_LONG_WEEKS). */
+/** backtestPlan scores this many of the latest full weeks by default (eval:plan also scores BACKTEST_MID_WEEKS and BACKTEST_LONG_WEEKS). */
 export const BACKTEST_WEEKS = 4;
+/** Run 8, question 173: the owner's horizon ("at least 6 weeks"), scored by eval:plan beside 4 and 20. */
+export const BACKTEST_MID_WEEKS = 6;
 export const BACKTEST_LONG_WEEKS = 20;
 /** A category-week is "within" when the forecast is within this share of what was spent. */
 export const BACKTEST_WITHIN_SHARE = 0.2;

@@ -12,6 +12,7 @@ export const FEATURE_FLAGS = [
   'SPLIT_ENABLED',         // 11.x: split a bill, payee details, the request page
   'CATEGORY_PLAN_ENABLED', // 12.x: the category plan and its suggestions
   'SCREENSHOT_ENABLED',    // 13.1: bank-app screenshots for people with no linked bank
+  'RUNWAY_ENABLED',        // run 8, 15.3 (question 167): "this has to last until..." on its own (CATEGORY_PLAN_ENABLED no longer turns it on)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];

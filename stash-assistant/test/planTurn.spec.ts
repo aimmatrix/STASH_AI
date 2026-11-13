@@ -11,6 +11,7 @@ import { afterNewTxns } from '../src/brain/events';
 import { advanceTo } from '../src/scheduler/scheduler';
 import {
   CATEGORY_WORDS, PLAN_TOP_CATEGORIES, limitOf, overAlertCategory, planOn, planTurn, proposalLines, readBackPlan, readPlanSentence, reviewPlanOf,
+  withIncomeAndBills,
   spareThisWeek, weekPlanOf,
 } from '../src/brain/planTurn';
 import { categoryPlanFromAnalysis, EVERYTHING_ELSE, spentByPlanCategory } from '../src/engine/categoryPlan';
@@ -31,6 +32,8 @@ afterEach(() => vi.unstubAllEnvs());
 
 async function world(o: { flag?: '1' | null; persona?: 'sam' | 'alex' | 'priya' | 'jay'; llm?: Deps['llm']; /** sign up at this instant (default Mon 9 Nov) */ start?: string } = {}) {
   if (o.flag !== null) vi.stubEnv(FLAG, o.flag ?? '1');
+  // Run 8, question 167: the runway hook has its own switch now; this file's worlds keep it on exactly when the plan flag is on (as in run 7).
+  vi.stubEnv('RUNWAY_ENABLED', o.flag === null ? '' : (o.flag ?? '1'));
   const store = createStore();
   const clock = createClock(o.start ?? '2026-11-09T09:00:00Z');
   const deps: Deps = { store, clock, llm: o.llm ?? null, send: createRecordingSender(store, clock) };
@@ -118,7 +121,7 @@ describe('the flag', () => {
     expect(reviewPlanOf(on.s())).toBeUndefined();
   });
 
-  it('on with NO plan saved: every existing reply is byte-identical to the flag being off', async () => {
+  it('on with NO plan saved: every existing reply is byte-identical to the flag being off (run 8: bar the one plan offer)', async () => {
     const texts = [
       "what's left for going out", "how's it going", 'what can I spend', 'how am I doing', 'spent £12 on lunch', 'food was £12',
       'how much have I spent on food', "how's food", 'what bills are coming up', 'how am I doing on transport', 'spent £120 until 6pm',
@@ -131,7 +134,11 @@ describe('the flag', () => {
     const on = await world();
     const outOn: string[][] = [];
     for (const t of texts) outOn.push((await on.say(t)).map((m) => m.text));
-    expect(outOn).toEqual(outOff);
+    // Run 8, question 175 (changes a default under the flag): the first category sentence ("what's left for going out") is answered
+    // exactly as before, plus the one offer as its last line. Asked once: every later reply is byte-identical.
+    const expected = outOff.map((x) => [...x]);
+    expected[0][0] = `${outOff[0][0]}\n\n${planCopy.planOffer()}`;
+    expect(outOn).toEqual(expected);
     expect(on.s().txns).toEqual(off.s().txns);
   });
 });
@@ -229,7 +236,10 @@ describe('"build my budget from my spending"', () => {
     const out = await w.say('yes');
     clean(out);
     expect(out[0].text).toBe('Done, I\'ll use that. Ask "how\'s food" any time to see where it stands.');
-    const shown = readBackPlan(engine.plan);
+    // Run 8, question 177: what is saved also keeps this week's income and bills (the read-back's figures are unchanged).
+    const shown = withIncomeAndBills(readBackPlan(engine.plan), w.snap());
+    expect(shown.incomeWeeklyMinor).toBe(w.snap().plan.incomeWeekly);
+    expect(shown.billsWeeklyMinor).toBe(w.snap().plan.obligationsWeekly);
     expect(w.s().categoryPlan).toEqual(shown);
     expect(w.s().categoryPlan!.targets.map((t) => t.category)).toEqual(['Food', 'Transport', 'Shopping', EVERYTHING_ELSE]);
     expect(w.s().categoryPlan!.spareMinor).toBe(engine.plan.spareMinor);
@@ -582,7 +592,7 @@ describe('the runway hook (task 13.2) through the router', () => {
     const spentBefore = w.snap().day.spentToday;
     const out = await w.say("I've got £120 until the 15th");
     clean(out);
-    expect(out[0].text).toBe("That's about £24 a day until Sun 15th (5 days).");
+    expect(out[0].text).toBe("That's about £24 a day until Sun 15 Nov (5 days).");
     expect(txnCount(w)).toBe(n);
     expect(w.snap().day.spentToday).toBe(spentBefore);
     expect(w.s().flow).toBeUndefined();
@@ -591,9 +601,9 @@ describe('the runway hook (task 13.2) through the router', () => {
   it('flag on: a bare "£120 until Friday" / "£150 till the 15th" is a runway, not a £120 spend', async () => {
     const w = await world();
     const n = txnCount(w);
-    expect((await w.say('£120 until Friday'))[0].text).toBe("That's about £40 a day until Fri 13th (3 days).");
-    expect((await w.say('£150 till the 15th'))[0].text).toBe("That's about £30 a day until Sun 15th (5 days).");
-    expect((await w.say('only £60 until tomorrow'))[0].text).toBe("That's about £30 a day until Thu 12th (2 days).");
+    expect((await w.say('£120 until Friday'))[0].text).toBe("That's about £40 a day until Fri 13 Nov (3 days).");
+    expect((await w.say('£150 till the 15th'))[0].text).toBe("That's about £30 a day until Sun 15 Nov (5 days).");
+    expect((await w.say('only £60 until tomorrow'))[0].text).toBe("That's about £30 a day until Thu 12 Nov (2 days).");
     expect(txnCount(w)).toBe(n);
   });
 

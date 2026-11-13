@@ -12,7 +12,7 @@ import { promisedLater } from './promised';
 import { maskUserId } from '../log';
 import { deliveryNotSent, overAlertTemplate, payLandedTemplate, templateOpts } from '../transport/templates';
 import { basketsOn, queueBasketQuestion } from './basketAsk';
-import { overAlertCategory } from './planTurn';
+import { categoryOverTargetFor, overAlertCategory } from './planTurn';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -170,7 +170,12 @@ export async function afterNewTxns(
   // 4. Task 10.2 (BASKETS_ENABLED): a new payment at a shop the person goes back to, when the habit matters to the week, queues ONE
   // basket question. Nothing is sent here, in or out of quiet hours: it rides the next message that goes anyway (scheduler.ts
   // withQuestion). Not for a cash log (conversation) or a silent landing (paused, or the ticker's first sight of old data).
-  if (!silent && opts.source !== 'cash' && basketsOn()) queueBasketQuestion(state, after, txns, now);
+  // Run 8, question 155: with a category plan in use (CATEGORY_PLAN_ENABLED=1), "its category is over target" is passed into habitMatters;
+  // with none, categoryOverTargetFor is undefined and the question is decided exactly as before.
+  if (!silent && opts.source !== 'cash' && basketsOn()) {
+    const categoryOverTarget = categoryOverTargetFor(state, after);
+    queueBasketQuestion(state, after, txns, now, categoryOverTarget ? { categoryOverTarget } : {});
+  }
 
   store.put(state);
   return sent;

@@ -2,7 +2,7 @@
 // Task 12.1's accuracy check for the category plan (src/engine/categoryPlan.ts). OFFLINE: fixtures only, no network, no model,
 // no key read, nothing stored. For the four demo people (src/fixtures/personas) and the plan fixtures (src/fixtures/planHistories:
 // a lumpy fortnightly shopper, a gig worker in naira, a thin three-week history) it prints the plan built today and backtestPlan's
-// score over the last 4 and the last 20 full weeks: the median error per category-week and the share within 20%, beside the naive
+// score over the last 4, the last 6 (run 8, question 173: the owner's "at least 6 weeks") and the last 20 full weeks: the median error per category-week and the share within 20%, beside the naive
 // "mean of all weeks" plan scored on the same category-weeks. Each build chooses its methods only on weeks before the window scored.
 // One table is one draw, and one draw is luck either way (task 12.1 review): so it also prints a multi-draw summary, the 20-week
 // engine / naive ratio over many draws of each fixture (the lumpy shopper and the gig worker with other seeds, the demo people on
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { analyse, obligationTxnIds, usualWeekOf } from '../src/engine/analyse';
 import { planWeek } from '../src/engine/budget';
 import {
-  BACKTEST_LONG_WEEKS, BACKTEST_WEEKS, backtestPlan, buildCategoryPlan, type BacktestScore, type CategoryPlanBuild, type PlanBacktest,
+  BACKTEST_LONG_WEEKS, BACKTEST_MID_WEEKS, BACKTEST_WEEKS, backtestPlan, buildCategoryPlan, type BacktestScore, type CategoryPlanBuild, type PlanBacktest,
 } from '../src/engine/categoryPlan';
 import { PERSONA_LIST } from '../src/fixtures/personas';
 import { GIG_SEED, LUMPY_SEED, PLAN_FIXTURES, gigWorkerWith, lumpyShopperWith } from '../src/fixtures/planHistories';
@@ -31,6 +31,8 @@ export interface EvalPlanRow {
   build: CategoryPlanBuild;
   /** Scored over the last BACKTEST_WEEKS (4) weeks: shown, noisy. */
   short: PlanBacktest;
+  /** Scored over the last BACKTEST_MID_WEEKS (6) weeks (run 8, question 173). */
+  mid: PlanBacktest;
   /** Scored over the last BACKTEST_LONG_WEEKS (20) weeks. */
   long: PlanBacktest;
 }
@@ -41,8 +43,9 @@ function rowFor(id: string, label: string, currency: CurrencyCode, history: Txn[
   const common = { txns: a.txns, obligationTxnIds: obligationTxnIds(a), today: asOf, currency, rules: a.rules };
   const build = buildCategoryPlan({ ...common, weeklyFigure: week.budget });
   const short = backtestPlan({ ...common, weeks: BACKTEST_WEEKS });
+  const mid = backtestPlan({ ...common, weeks: BACKTEST_MID_WEEKS });
   const long = backtestPlan({ ...common, weeks: BACKTEST_LONG_WEEKS });
-  return { id, label, currency, weeklyFigure: week.budget, build, short, long };
+  return { id, label, currency, weeklyFigure: week.budget, build, short, mid, long };
 }
 
 function backtestsFor(history: Txn[], asOf: IsoDay, currency: CurrencyCode): { short: PlanBacktest; long: PlanBacktest } {
@@ -196,6 +199,7 @@ export function formatEvalPlan(rows: EvalPlanRow[]): string {
   const head = [
     'fixture', 'week', 'plan today',
     '4w cells', '4w engine', '4w naive', '4w eng 20%', '4w naive 20%',
+    '6w weeks', '6w cells', '6w engine', '6w naive', '6w ratio', '6w eng 20%', '6w naive 20%',
     '20w weeks', '20w cells', '20w engine', '20w naive', '20w ratio', '20w eng 20%', '20w naive 20%',
   ];
   const ratio = (b: PlanBacktest): string => (b.engine.medianErrorMinor === null || !b.naive.medianErrorMinor
@@ -204,6 +208,8 @@ export function formatEvalPlan(rows: EvalPlanRow[]): string {
     r.id, formatIn(r.currency, r.weeklyFigure), statusText(r),
     String(r.short.engine.cells), err(r.currency, r.short.engine), err(r.currency, r.short.naive),
     pct(r.short.engine.withinShare), pct(r.short.naive.withinShare),
+    String(r.mid.scoredWeeks), String(r.mid.engine.cells), err(r.currency, r.mid.engine), err(r.currency, r.mid.naive), ratio(r.mid),
+    pct(r.mid.engine.withinShare), pct(r.mid.naive.withinShare),
     String(r.long.scoredWeeks), String(r.long.engine.cells), err(r.currency, r.long.engine), err(r.currency, r.long.naive), ratio(r.long),
     pct(r.long.engine.withinShare), pct(r.long.naive.withinShare),
   ]);
@@ -215,7 +221,7 @@ export function formatEvalPlan(rows: EvalPlanRow[]): string {
 
 function main(): number {
   const rows = evalPlan();
-  console.log(`Category plan accuracy (backtestPlan: the last ${BACKTEST_WEEKS} and ${BACKTEST_LONG_WEEKS} full weeks before ${EVAL_PLAN_AS_OF}, each built from the weeks before it;`);
+  console.log(`Category plan accuracy (backtestPlan: the last ${BACKTEST_WEEKS}, ${BACKTEST_MID_WEEKS} and ${BACKTEST_LONG_WEEKS} full weeks before ${EVAL_PLAN_AS_OF}, each built from the weeks before it;`);
   console.log('methods chosen only on weeks before the window scored). Error = median |forecast of a usual week - what was spent| per');
   console.log('category-week. Naive = mean of all weeks, same category-weeks. Ratio = engine / naive. The 4-week columns are noise.');
   console.log(formatEvalPlan(rows));

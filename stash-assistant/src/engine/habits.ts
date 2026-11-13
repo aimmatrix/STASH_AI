@@ -250,8 +250,8 @@ export interface HabitMattersInput {
   day: DayState;
   today: IsoDay;
   /**
-   * CATEGORY_OVER_HOOK (Phase 12): true when the habit's category is over its own weekly target in the person's category plan.
-   * Absent until task 12.x passes it.
+   * CATEGORY_OVER_HOOK: true when the habit's category is over its own weekly target in the person's category plan. Run 8, question
+   * 155: passed by the basket question's caller (brain/events.ts, brain/planTurn.ts categoryOverTargetFor) when a plan is in use.
    */
   categoryOverTarget?: boolean;
 }
