@@ -233,6 +233,20 @@ export const TEMPLATES = T({
     body: "You're linked again. I'm reading your latest spending now.",
     vars: [],
   },
+  // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1, owner question 147): split and owed notes that no longer wait for another message.
+  // Drafts, submitted in task 19.6; until a SID is set they wait for the window. No split label, link or bank detail is a variable.
+  stash_split_paid: {
+    body: "Good news: {{1}} paid you {{2}} for a bill you split. I've marked it as paid.",
+    vars: ["the friend's first name as the person typed it", 'the amount that came in'],
+  },
+  stash_split_check: {
+    body: "Money in: {{1}} came in from {{2}}. Is this from {{3}}? Reply yes and I'll mark it paid, or no if it isn't.",
+    vars: ['the amount that came in', 'the payer as the bank shows it', "the friend's first name as the person typed it"],
+  },
+  stash_owe_reminder: {
+    body: "Reminder: you said you owe {{1}} {{2}}. Pay them in your own bank app, then tell me and I'll tick it off.",
+    vars: ["the friend's first name as the person typed it", 'the amount owed'],
+  },
 });
 
 export type TemplateName = keyof typeof TEMPLATES;
@@ -306,6 +320,10 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   basket_ask: only('the basket question rides a reply or that day\'s message; never its own template'),
   split_nudge: only('a "has Jay paid?" nudge rides a message under the daily rules; never its own template'),
   plan_suggest: only('a plan suggestion is the Sunday review\'s one prompt; it waits for the window with the full review'),
+  // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): their own message (brain/urgent.ts); outside the window only as their template.
+  split_paid: { outside: 'template', templates: ['stash_split_paid'], fill: 'splitPaidTemplate (friend first name, amount)' },
+  split_check: { outside: 'template', templates: ['stash_split_check'], fill: 'splitCheckTemplate (amount, payer as the bank shows it, friend first name)' },
+  owe_reminder: { outside: 'template', templates: ['stash_owe_reminder'], fill: 'oweReminderTemplate (friend first name, amount owed; task 17.3)' },
 };
 
 // ---------------------------------------------------------------------------
@@ -549,6 +567,21 @@ export function relinkTemplate(reason: 'upgrade' | undefined, relinkToken: strin
 /** The text after the person finished the bank page again. */
 export function bankRelinkedTemplate(): TemplateCall | null {
   return call('stash_bank_relinked', []);
+}
+
+/** Run 8 task 17.1: "Max paid you £30 for a bill you split." (amount already written in the split's currency, to the penny). */
+export function splitPaidTemplate(i: { name: string; amount: string }): TemplateCall | null {
+  return call('stash_split_paid', [label(i.name), i.amount]);
+}
+
+/** Run 8 task 17.1: "£30 came in from A SMITH. Is this from Max? ..." */
+export function splitCheckTemplate(i: { amount: string; payer: string; name: string }): TemplateCall | null {
+  return call('stash_split_check', [i.amount, label(i.payer), label(i.name)]);
+}
+
+/** Run 8 tasks 17.1 / 17.3: "Reminder: you said you owe Jay £20. ..." */
+export function oweReminderTemplate(i: { name: string; amount: string }): TemplateCall | null {
+  return call('stash_owe_reminder', [label(i.name), i.amount]);
 }
 
 /** Send options for a template call (none when there is no template: then the message only goes inside the WhatsApp window). */

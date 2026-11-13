@@ -372,7 +372,11 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
   // Run 7 (task 9.1): declared only, nothing sends them yet. Each is window only (transport/templates.ts KIND_RULES).
   | 'basket_ask'           // the repeat-shop basket question riding a message (task 10.2)
   | 'split_nudge'          // "Has Jay paid the £20 for dinner?" riding a message (task 11.4)
-  | 'plan_suggest';        // a category-plan suggestion as the Sunday review's one prompt (task 12.3)
+  | 'plan_suggest'         // a category-plan suggestion as the Sunday review's one prompt (task 12.3)
+  // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1, owner question 147): their own message, at once (brain/urgent.ts).
+  | 'split_paid'           // "Max paid £30 for dinner."
+  | 'split_check'          // "£30 came in from A SMITH. Is this from Max? I'll mark it paid."
+  | 'owe_reminder';        // "I owe Jay £20": the reminder (task 17.3)
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -678,6 +682,11 @@ export interface UserFlags {
   lastProactiveDay?: IsoDay;      // day a proactive message (not over_alert) was sent (a send refused or not attempted does not set it)
   lastTemplateDay?: IsoDay;       // local day a WhatsApp template went outside the 24-hour window (at most one a day: transport/templates.ts)
   lastQueuedQuestionDay?: IsoDay; // day a queued question piggybacked
+  /** Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): the local day and how many urgent split notes went that day (brain/urgent.ts, at most 3). */
+  urgentDay?: IsoDay;
+  urgentCount?: number;
+  /** An urgent note the sender certainly did not send: the next try waits until this time (brain/urgent.ts URGENT_RETRY_MS). */
+  urgentWaitUntil?: IsoTime;
   eodSentDay?: IsoDay;
   reminderSentDay?: IsoDay;
   /**
@@ -768,7 +777,7 @@ export interface UserState {
 /** The loyalty schemes Stash knows (task 9.3). */
 export type LoyaltyScheme = 'clubcard' | 'nectar' | 'more' | 'lidl_plus' | 'asda_rewards';
 
-export type KnowledgeKind = 'loyalty' | 'usual_shop' | 'usual_basket' | 'contact' | 'no_ask' | 'household';
+export type KnowledgeKind = 'loyalty' | 'usual_shop' | 'usual_basket' | 'contact' | 'no_ask' | 'household' | 'payer_alias';
 
 /**
  * One thing Stash knows about the person (task 9.3), from rules only. Examples by kind:

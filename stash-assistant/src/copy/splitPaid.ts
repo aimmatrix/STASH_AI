@@ -4,7 +4,7 @@
 import type { CurrencyCode, Pence } from '../types';
 import { pageAmount } from '../split/page';
 import { forwardText } from './split';
-import { heldFit, type SplitAsk } from '../engine/splitMatch';
+import { aliasLearned, heldFit, isCheckAsk, type SplitAsk } from '../engine/splitMatch';
 
 const amt = (p: Pence, currency: CurrencyCode): string => pageAmount(p, currency);
 const NO_ARTICLE = /^(?:dinner|lunch|breakfast|brunch|supper|tea|drinks|food|coffee|coffees|takeaway|groceries|shopping|petrol|fuel|rent|bills)$/;
@@ -12,12 +12,22 @@ const forLabel = (label?: string): string => (!label ? '' : NO_ARTICLE.test(labe
 /** "Jay's £20 for dinner". */
 const share = (a: { name: string; owed: Pence; label?: string; cur: CurrencyCode }): string => `${a.name}'s ${amt(a.owed, a.cur)}${forLabel(a.label)}`;
 
-/** "£20 came in from J OKAFOR. Is that Jay's £20 for dinner?" (a part amount: "Is that part of Jay's £20 for dinner?"). */
-export function matchPrompt(a: Pick<SplitAsk, 'name' | 'owed' | 'left' | 'label' | 'cur' | 'amt' | 'payer'>): string {
+/**
+ * Run 8 task 17.1, "Is this from Max?" (the amount fits, only who sent it is in doubt: engine/splitMatch.ts CHECK_WHYS):
+ * "£30 came in from A SMITH. Is this from Max? I'll mark it paid." Every other match (a part amount, a reference with another amount,
+ * a spend Stash cannot find) keeps run 7's words: "£20 came in from J OKAFOR. Is that Jay's £20 for dinner?" ("Is that part of ...").
+ */
+export function matchPrompt(a: Pick<SplitAsk, 'name' | 'owed' | 'left' | 'label' | 'cur' | 'amt' | 'payer'> & Partial<Pick<SplitAsk, 't' | 'why'>>): string {
   const got = a.amt ?? 0;
   const from = a.payer ? ` from ${a.payer}` : '';
+  if (isCheckAsk({ t: a.t ?? 'match', why: a.why }) && got === a.left) return `${amt(got, a.cur)} came in${from}. Is this from ${a.name}? I'll mark it paid.`;
   const part = got < a.left ? 'part of ' : '';
   return `${amt(got, a.cur)} came in${from}. Is that ${part}${share(a)}?`;
+}
+
+/** Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): the note as its own message once a credit was sure to be a share. "Max paid £30 for dinner." */
+export function paidNote(i: { name: string; amount: Pence; label?: string; currency: CurrencyCode }): string {
+  return `${i.name} paid ${amt(i.amount, i.currency)}${forLabel(i.label)}.`;
 }
 
 /** "Jay says they've paid the £20 for dinner. Has it arrived?" */
@@ -58,7 +68,9 @@ export function answerNote(a: SplitAsk, yes: boolean): string {
     if (got < a.left) {
       return `I've noted ${amt(got, a.cur)} from ${a.name}${forLabel(a.label)}, so ${amt(a.left - got, a.cur)} is left${a.net ? ', and it comes off your spending' : ''}.`;
     }
-    return `I've marked ${share(a)} as paid${a.net ? ', and it comes off your spending' : ''}.`;
+    // Run 8 task 17.1: a yes to "Is this from Max?" also remembers the bank name, and says so.
+    const learnt = aliasLearned(a) ? ` Next time ${a.payer} pays, I'll know it's ${a.name}.` : '';
+    return `I've marked ${share(a)} as paid${a.net ? ', and it comes off your spending' : ''}.${learnt}`;
   }
   if (yes) {
     // A yes to "Has Jay paid?" while one held credit was exactly the share (run 7 tester N2): settled against that credit.

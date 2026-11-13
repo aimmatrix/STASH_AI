@@ -29,7 +29,9 @@ import { addToGoal } from '../engine/goals';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
 import { noAskCoversQuestion } from '../brain/knowledge';
-import { settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked } from '../brain/splitPaid';
+import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked } from '../brain/splitPaid';
+import { sendUrgent } from '../brain/urgent';
+import { urgentNotesOn } from '../features';
 import { splitOn } from '../brain/splitTurn';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
@@ -198,7 +200,11 @@ async function runSlot(deps: Deps, userId: string, at: Date, hhmm: string, opts:
   const c: Ctx = { deps, state, userId, at, day: toLocalIsoDay(at, tz), sent: [] };
   settleTrialPrice(state, at);
   noteTrialEnd(c);
-  await withCurrency(state.profile.currency, () => fireSlot(c, hhmm, opts));
+  await withCurrency(state.profile.currency, async () => {
+    await fireSlot(c, hhmm, opts);
+    // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): split notes that go as their own message (brain/urgent.ts); nothing with it unset.
+    if (!opts.silent && urgentNotesOn()) c.sent.push(...(await sendUrgent(deps, state, at)));
+  });
   return saveUnlessGone(deps, userId, state, c.sent);
 }
 
@@ -253,6 +259,15 @@ export async function tickUser(deps: Deps, userId: string, now: Date, opts: Tick
     sent.push(...out);
   }
   if (!messaged && runs.some((r) => r.action === 'skip' && r.hhmm !== FEED)) sent.push(...(await runCatchUp(deps, userId, now)));
+  // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): every tick, so an urgent split note goes as soon as quiet hours end, the window opens or a
+  // new day gives the cap room (brain/urgent.ts). Nothing with it unset.
+  if (urgentNotesOn()) {
+    const current = deps.store.get(userId);
+    if (current) {
+      const out = await withCurrency(current.profile.currency, () => sendUrgent(deps, current, now));
+      if (out.length > 0) sent.push(...saveUnlessGone(deps, userId, current, out));
+    }
+  }
   return sent;
 }
 
@@ -753,7 +768,9 @@ function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
   if (splitOn()) settleSplits(state, c.at);
   // Task 10.2: a basket question "stop asking about …" covers is never carried (knowledge.ts also closes it when the stop is saved).
   // Task 11.4: this is the one place a split_paid question may be picked (`carry`): it only ever rides a message going out anyway.
-  const q = nextQuestion(state.questions.filter((x) => !noAskCoversQuestion(state, x)), { carry: true });
+  // Run 8 task 17.1: with URGENT_NOTES_ENABLED=1 "Is this from Max?" goes as its own message (brain/urgent.ts), never riding this one.
+  const urgent = urgentNotesOn();
+  const q = nextQuestion(state.questions.filter((x) => !noAskCoversQuestion(state, x) && !(urgent && isSplitCheck(x))), { carry: true });
   if (!q) return text;
   const withIt = copy.appendQuestion(text, q);
   if (checkMessage(withIt, kind).length > 0) return text;
@@ -770,7 +787,8 @@ function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
  * part's `done`). With the flag unset, or nothing owed, the text is returned as it is.
  */
 function withSplitNotes(c: Ctx, kind: OutboundKind, text: string): string {
-  if (!splitOn()) return text;
+  // Run 8 task 17.1: with URGENT_NOTES_ENABLED=1 the note is its own message ("Max paid £30 for dinner.", brain/urgent.ts).
+  if (!splitOn() || urgentNotesOn()) return text;
   let out = text;
   for (const n of splitNotesDue(c.state, c.at).slice(0, 2)) {
     const next = `${out}\n\n${n.text}`;

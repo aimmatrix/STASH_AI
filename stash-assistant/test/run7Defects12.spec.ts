@@ -5,6 +5,10 @@
 //   D2 (wrong question): a nudge waiting about Jay ("Has Jay paid the £20 for dinner?") stopped Jay's own £20 credit being asked about
 //      as a split question, so it was asked as money in from a person ("I spotted something new...") and the nudge still went later.
 //      Now the credit's own question supersedes the nudge.
+// Run 8 task 17.1 (owner answer 146) replaces run 7 fix N3 ("a name is never sure"): the exact amount of ONE open share from a
+// person-shaped payer whose name has the friend's first name as a whole word (or a bank name confirmed for them) is now SURE. A business-
+// shaped payer is still never sure without the reference: it is asked about ("Is this from Jay?"). The D1 / N3 tables below are
+// rewritten for that rule; D2 / N2 use 'J OKAFOR' (an initial: asked) where they need a credit that MAY be Jay's.
 // The refs are fixed (Jay's sorts first), so which share is nudged first never depends on a random ref.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/store/store';
@@ -37,19 +41,21 @@ const share = (o: Partial<OpenShare> = {}): OpenShare => ({
 const priya = (o: Partial<OpenShare> = {}) => share({ ref: PRIYA, name: 'Priya', ...o });
 const credit = (payer: string, o: Partial<CreditIn> = {}): CreditIn => ({ amount: 2000, date: MON, text: payer, payer, ...o });
 
-describe('D1 / N3: a business is never a share by name; a name alone is never SURE', () => {
+describe('D1 / 146: a business is never SURE by name; a person-shaped name that agrees is', () => {
   it('payer shapes', () => {
     for (const p of ['BLUE JAY CAFE', 'JAY BEE REFUNDS LTD', 'JAY OKAFOR LTD', 'JAYS COFFEE', 'JAY STORES', 'AMAZON REFUND', 'JAY & SONS']) expect(payerShape(p), p).toBe('business');
     for (const p of ['JAY OKAFOR', 'MR JAY OKAFOR', 'J OKAFOR', 'OKAFOR JAY', 'JAY A OKAFOR', "JAY O'BRIEN", 'J A']) expect(payerShape(p), p).toBe('person');
     for (const p of ['JAY', 'MUM', 'MR JAY O', 'JAY A B OKAFOR', '']) expect(payerShape(p), p).toBe('other');
   });
 
-  it('a business-shaped payer is never a share by name or amount: no match, whether one share, two shares or a part', () => {
+  it('a business-shaped payer is never SURE by name or amount: one share or two ASK "Is this from Jay?", a part is no match', () => {
     for (const p of ['BLUE JAY CAFE', 'JAY BEE REFUNDS LTD']) {
       expect(nameAgreement(p, 'Jay')).toBe('full'); // the word is there ...
-      expect(matchCredit(credit(p), [share()]), p).toEqual({ kind: 'none' }); // ... but it is not Jay
-      expect(matchCredit(credit(p), [share(), priya()]), p).toEqual({ kind: 'none' });
+      expect(matchCredit(credit(p), [share()]), p).toEqual({ kind: 'ask', share: share(), why: 'business' }); // ... but it is not sure
+      expect(matchCredit(credit(p), [share(), priya()]), p).toEqual({ kind: 'ask', share: share(), why: 'two' });
       expect(matchCredit(credit(p, { amount: 1000 }), [share()]), p).toEqual({ kind: 'none' });
+      // Even a bank name confirmed for Jay never makes a business-shaped payer sure.
+      expect(matchCredit(credit(p), [share({ aliases: [p] })]), p).toEqual({ kind: 'ask', share: share({ aliases: [p] }), why: 'business' });
     }
   });
 
@@ -63,12 +69,50 @@ describe('D1 / N3: a business is never a share by name; a name alone is never SU
     expect(matchCredit(credit('JAY BEE REFUNDS LTD', { text: `JAY BEE REFUNDS LTD ${JAY}` }), [share()])).toEqual({ kind: 'sure', share: share() });
   });
 
-  it('N3 (orchestrator decision): a name is never sure. JAY OKAFOR, and any person-shaped business the list misses, with exactly one £20 share ASK', () => {
-    for (const p of ['JAY OKAFOR', 'MR JAY OKAFOR', 'JAY PLUMBING', 'JAY CLEANING', 'JAY WINDOWS', 'JAY OKAFOR BUILDERS', 'J OKAFOR', 'OKAFOR JAY', 'JAY', 'MR JAY O']) {
+  it('owner answer 146: the exact amount of ONE open share from a person-shaped payer with the first name as a whole word is SURE', () => {
+    for (const p of ['JAY OKAFOR', 'MR JAY OKAFOR', 'OKAFOR JAY', 'jay okafor', 'JAY A OKAFOR']) {
+      expect(matchCredit(credit(p), [share(), priya({ leftMinor: 1500, owedMinor: 1500 })]), p).toEqual({ kind: 'sure', share: share() });
+    }
+    // A business no word list knows can look like a person: the risk the owner accepted with answer 146.
+    expect(matchCredit(credit('JAY PIXELWORKS'), [share()])).toEqual({ kind: 'sure', share: share() });
+    // The reference with the exact amount is sure whoever pays.
+    expect(matchCredit(credit('A SMITH', { text: `A SMITH ${JAY}` }), [share()])).toEqual({ kind: 'sure', share: share() });
+  });
+
+  it('a trade word makes a business: JAY PLUMBING, JAY CLEANING, JAY WINDOWS, JAY OKAFOR BUILDERS are asked about, never sure', () => {
+    for (const p of ['JAY PLUMBING', 'JAY CLEANING', 'JAY WINDOWS', 'JAY OKAFOR BUILDERS']) {
+      expect(payerShape(p), p).toBe('business');
+      expect(matchCredit(credit(p), [share(), priya({ leftMinor: 1500, owedMinor: 1500 })]), p).toEqual({ kind: 'ask', share: share(), why: 'business' });
+    }
+  });
+
+  it('only an initial, a lone first name, a lone-letter surname or another name: asked "Is this from Jay?", never sure', () => {
+    for (const p of ['J OKAFOR', 'JAY', 'MR JAY O', 'A SMITH', 'JAYDEN OKAFOR']) {
       expect(matchCredit(credit(p), [share(), priya({ leftMinor: 1500, owedMinor: 1500 })]), p).toEqual({ kind: 'ask', share: share(), why: 'name' });
     }
-    // Only the share's own reference with the exact amount is sure.
-    expect(matchCredit(credit('JAY OKAFOR', { text: `JAY OKAFOR ${JAY}` }), [share()])).toEqual({ kind: 'sure', share: share() });
+  });
+
+  it('a bank name confirmed for Jay ("Jay pays as A SMITH") makes the next exact credit from it sure, and only for Jay', () => {
+    const jay = share({ aliases: ['A SMITH'] });
+    expect(matchCredit(credit('A SMITH'), [jay])).toEqual({ kind: 'sure', share: jay });
+    expect(matchCredit(credit('a. smith'), [jay])).toEqual({ kind: 'sure', share: jay }); // the same name, written differently
+    expect(matchCredit(credit('A SMITHS'), [jay])).toEqual({ kind: 'ask', share: jay, why: 'name' });
+    // Priya's £15 is not Jay's: the alias does not make A SMITH Priya.
+    const p15 = priya({ leftMinor: 1500, owedMinor: 1500 });
+    expect(matchCredit(credit('A SMITH', { amount: 1500 }), [jay, p15])).toEqual({ kind: 'ask', share: p15, why: 'name' });
+    // A part amount from A SMITH is the part question about Jay.
+    expect(matchCredit(credit('A SMITH', { amount: 500 }), [jay])).toEqual({ kind: 'ask', share: jay, why: 'part' });
+  });
+
+  it('two open shares of the same amount always ask, even from a name that agrees; a wrong-direction amount is no match', () => {
+    expect(matchCredit(credit('JAY OKAFOR'), [share(), priya()])).toEqual({ kind: 'ask', share: share(), why: 'two' });
+    const second = share({ splitId: 'sp_2', ref: 'STASH-BBBB', createdAt: `${MON}T13:00:00.000Z` });
+    expect(matchCredit(credit('JAY OKAFOR'), [share(), second])).toEqual({ kind: 'ask', share: share(), why: 'two' });
+    for (const amount of [-2000, 0]) expect(matchCredit(credit('JAY OKAFOR', { amount }), [share()])).toEqual({ kind: 'none' });
+  });
+
+  it('a spend Stash can no longer find is never sure (nothing to net): asked', () => {
+    expect(matchCredit(credit('JAY OKAFOR'), [share({ spendKnown: false })])).toEqual({ kind: 'ask', share: share({ spendKnown: false }), why: 'spend_lost' });
   });
 });
 
@@ -127,8 +171,10 @@ function clean(messages: OutboundMessage[]) {
   }
 }
 
+const CHECK = (payer: string) => `£20 came in from ${payer}. Is this from Jay? I'll mark it paid.`;
+
 describe('D1 end to end: a business credit never pays Jay', () => {
-  it.each(['BLUE JAY CAFE', 'JAY BEE REFUNDS LTD'])('a £20 faster payment from "%s": Jay\'s share stays open, nothing netted, no split question', async (name) => {
+  it.each(['BLUE JAY CAFE', 'JAY BEE REFUNDS LTD'])('a £20 faster payment from "%s": Jay\'s share stays open, nothing netted, asked once "Is this from Jay?"', async (name) => {
     for (const priyaPaid of [true, false]) {
       const w = await world({ priyaPaid });
       const before = w.week();
@@ -139,27 +185,41 @@ describe('D1 end to end: a business credit never pays Jay', () => {
       expect(w.person(JAY).paidTxnId).toBeUndefined();
       expect(w.week()).toBe(before); // nothing netted against the dinner
       expect(w.s().analysis!.txns.find((t) => t.id === 'x1')?.type).not.toBe('refund');
-      expect(w.splitQs()).toEqual([]);
+      expect(w.waiting().map((q) => [q.status, q.prompt])).toEqual([['queued', CHECK(name)]]);
+      expect(incomeHas(w.s(), 'x1')).toBe(false); // held while it waits
       expect(out.some((m) => /came in\./.test(m.text))).toBe(false);
     }
   });
 
-  it.each(['JAY OKAFOR', 'JAY PLUMBING', 'JAY CLEANING', 'JAY WINDOWS', 'JAY OKAFOR BUILDERS'])('N3: "%s" for exactly the one £20 share left is asked once, never marked paid, nothing netted, held', async (name) => {
+  it.each(['JAY PLUMBING', 'JAY CLEANING', 'JAY WINDOWS', 'JAY OKAFOR BUILDERS'])('"%s" for exactly the one £20 share left is asked once, never marked paid, nothing netted, held', async (name) => {
     const w = await world({ priyaPaid: true });
     const before = w.week();
     const out = await w.land(fp('jo', name));
     expect(out.filter((m) => INCOME_WORDS.test(m.text))).toEqual([]);
     expect(w.person(JAY).status).toBe('open');
     expect(w.person(JAY).paidTxnId).toBeUndefined();
-    expect(w.waiting().map((q) => q.prompt)).toEqual([`£20 came in from ${name}. Is that Jay's £20 for dinner?`]);
+    expect(w.waiting().map((q) => q.prompt)).toEqual([CHECK(name)]);
     expect(w.week()).toBe(before);
     expect(incomeHas(w.s(), 'jo')).toBe(false);
   });
 
-  it('N3: the reference with the exact amount is still sure (paid, netted once)', async () => {
+  it.each(['JAY OKAFOR', 'MR JAY OKAFOR'])('146: "%s" for exactly the one £20 share left is sure: paid, netted once, no question, never income', async (name) => {
     const w = await world({ priyaPaid: true });
     const before = w.week();
-    await w.land(fp('jr', 'JAY OKAFOR', { description: `JAY OKAFOR ${JAY}` }));
+    const out = await w.land(fp('jo', name));
+    expect(out.filter((m) => INCOME_WORDS.test(m.text))).toEqual([]);
+    expect(w.person(JAY)).toMatchObject({ status: 'paid', paidMinor: 2000, paidTxnId: 'jo' });
+    expect(w.waiting()).toEqual([]);
+    expect(w.week()).toBe(before - 2000);
+    for (let i = 0; i < 3; i++) refresh(w.s(), w.clock.now());
+    expect(w.week()).toBe(before - 2000); // once
+    expect(incomeHas(w.s(), 'jo')).toBe(false);
+  });
+
+  it('the reference with the exact amount is still sure (paid, netted once)', async () => {
+    const w = await world({ priyaPaid: true });
+    const before = w.week();
+    await w.land(fp('jr', 'A SMITH', { description: `A SMITH ${JAY}` }));
     expect(w.person(JAY)).toMatchObject({ status: 'paid', paidMinor: 2000, paidTxnId: 'jr' });
     expect(w.week()).toBe(before - 2000);
   });
@@ -169,7 +229,7 @@ describe('D1 end to end: a business credit never pays Jay', () => {
     const before = w.week();
     await w.land(fp('jo', 'J OKAFOR'));
     expect(w.person(JAY).status).toBe('open');
-    expect(w.waiting().map((q) => q.prompt)).toEqual(["£20 came in from J OKAFOR. Is that Jay's £20 for dinner?"]);
+    expect(w.waiting().map((q) => q.prompt)).toEqual([CHECK('J OKAFOR')]);
     expect(w.week()).toBe(before);
   });
 });
@@ -188,7 +248,7 @@ describe('D2 / N2: a credit that may be Jay\'s replaces a QUEUED nudge, and is h
     expect(out.filter((m) => INCOME_WORDS.test(m.text))).toEqual([]);
     // Two £20 shares are open, so it asks (never guesses), about Jay (his full name), once. (Priya's own nudge is now due and queued:
     // the oldest-first one-at-a-time nudge rule, unchanged.)
-    expect(w.waiting().map((q) => q.prompt)).toEqual(["£20 came in from JAY OKAFOR. Is that Jay's £20 for dinner?", 'Has Priya paid the £20 for dinner?']);
+    expect(w.waiting().map((q) => q.prompt)).toEqual([CHECK('JAY OKAFOR'), 'Has Priya paid the £20 for dinner?']);
     expect(w.s().questions.find((q) => q.id === nudge!.id)).toMatchObject({ status: 'skipped' });
     expect(w.s().questions.find((q) => q.id === nudge!.id)!.askedAt).toBeUndefined(); // closed unasked
     expect(w.person(JAY)).toMatchObject({ status: 'open' });
@@ -233,7 +293,8 @@ describe('D2 / N2: a credit that may be Jay\'s replaces a QUEUED nudge, and is h
     return { w, nudge, day };
   }
 
-  describe.each(['J OKAFOR', 'JAY OKAFOR'])('N2: a nudge the person can already see stays open when a £20 credit from %s lands', (payer) => {
+  // (Run 8, 146: a £20 credit from JAY OKAFOR is now sure, so it settles the share outright: the test after this block.)
+  describe.each(['J OKAFOR'])('N2: a nudge the person can already see stays open when a £20 credit from %s lands', (payer) => {
     it('the credit is held on it (not income, no other question); a "yes" settles the share against that credit, netted once', async () => {
       const { w, nudge, day } = await nudgeSeen();
       const before = w.week();
@@ -277,10 +338,24 @@ describe('D2 / N2: a credit that may be Jay\'s replaces a QUEUED nudge, and is h
       expect(w.person(JAY).status).toBe('open');
       expect(w.person(JAY).paidTxnId).toBeUndefined();
       expect(w.week()).toBe(before);
-      expect(w.waiting().map((q) => [q.status, q.prompt])).toEqual([['queued', `£20 came in from ${payer}. Is that Jay's £20 for dinner?`]]);
+      expect(w.waiting().map((q) => [q.status, q.prompt])).toEqual([['queued', CHECK(payer)]]);
       expect(incomeHas(w.s(), 'jn')).toBe(false);
       expect(moneyInQuestions(w.s())).toEqual([]);
     });
+  });
+
+  it('146: a £20 credit from JAY OKAFOR while "Has Jay paid?" is asked is sure: paid, netted once, the nudge closed, no income question', async () => {
+    const { w, nudge, day } = await nudgeSeen();
+    const before = w.week();
+    await w.land(fp('jn', 'JAY OKAFOR', { date: day }));
+    expect(w.person(JAY)).toMatchObject({ status: 'paid', paidMinor: 2000, paidTxnId: 'jn' });
+    expect(w.s().questions.find((q) => q.id === nudge.id)?.status).toBe('skipped');
+    expect(w.waiting()).toEqual([]);
+    expect(w.week()).toBe(before - 2000);
+    for (let i = 0; i < 3; i++) refresh(w.s(), w.clock.now());
+    expect(w.week()).toBe(before - 2000);
+    expect(incomeHas(w.s(), 'jn')).toBe(false);
+    expect(moneyInQuestions(w.s())).toEqual([]);
   });
 
   describe.each(['DAVID SMITH', 'UBER BV'])('final review finding 2: a £20 credit from %s while "Has Jay paid?" is asked', (payer) => {
@@ -328,7 +403,7 @@ describe('D2 / N2: a credit that may be Jay\'s replaces a QUEUED nudge, and is h
     const out = await w.land(fp('jc', 'J OKAFOR'));
     expect(out.filter((m) => INCOME_WORDS.test(m.text))).toEqual([]);
     expect(w.s().questions.find((q) => q.id === claim!.id)).toMatchObject({ status: 'skipped' });
-    expect(w.waiting().map((q) => q.prompt).filter((p) => /Jay/.test(p))).toEqual(["£20 came in from J OKAFOR. Is that Jay's £20 for dinner?"]);
+    expect(w.waiting().map((q) => q.prompt).filter((p) => /Jay/.test(p))).toEqual([CHECK('J OKAFOR')]);
     expect(incomeHas(w.s(), 'jc')).toBe(false);
     expect(moneyInQuestions(w.s())).toEqual([]);
   });
@@ -337,6 +412,6 @@ describe('D2 / N2: a credit that may be Jay\'s replaces a QUEUED nudge, and is h
     const w = await world();
     await w.land(fp('c1', 'J OKAFOR'));
     await w.land(fp('c2', 'J OKAFOR', { amount: 1000 }));
-    expect(w.waiting().map((q) => q.prompt)).toEqual(["£20 came in from J OKAFOR. Is that Jay's £20 for dinner?"]);
+    expect(w.waiting().map((q) => q.prompt)).toEqual([CHECK('J OKAFOR')]);
   });
 });

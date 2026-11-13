@@ -13,6 +13,7 @@ export const FEATURE_FLAGS = [
   'CATEGORY_PLAN_ENABLED', // 12.x: the category plan and its suggestions
   'SCREENSHOT_ENABLED',    // 13.1: bank-app screenshots for people with no linked bank
   'RUNWAY_ENABLED',        // run 8, 15.3 (question 167): "this has to last until..." on its own (CATEGORY_PLAN_ENABLED no longer turns it on)
+  'URGENT_NOTES_ENABLED',  // run 8, 17.1 (question 147): "Max paid", "Is this from Max?" and an owed reminder go as their own message, at once
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -20,6 +21,11 @@ export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
 /** True only when `env[name]` is exactly '1'. */
 export function featureOn(env: Env, name: FeatureFlag): boolean {
   return env[name] === '1';
+}
+
+/** Run 8 task 17.1: URGENT_NOTES_ENABLED (brain/urgent.ts). Off unless exactly '1'. */
+export function urgentNotesOn(env: Env = process.env): boolean {
+  return featureOn(env, 'URGENT_NOTES_ENABLED');
 }
 
 /** Task 9.5 defaults: product finds per person per day, grocery price lookups per person per day, Parallel requests per day in all. */

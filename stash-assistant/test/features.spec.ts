@@ -32,9 +32,10 @@ const NEW_INTENTS: Intent[] = [
 ];
 
 describe('featureOn: every run 7 flag is off unless it is exactly "1"', () => {
-  it('names the six flags of rule 3.4, and run 8\'s RUNWAY_ENABLED (task 15.3, question 167)', () => {
+  it('names the six flags of rule 3.4, and run 8\'s RUNWAY_ENABLED (task 15.3, question 167) and URGENT_NOTES_ENABLED (task 17.1, question 147)', () => {
     expect([...FEATURE_FLAGS]).toEqual([
       'SEARCH_ENABLED', 'MEDIA_ENABLED', 'BASKETS_ENABLED', 'SPLIT_ENABLED', 'CATEGORY_PLAN_ENABLED', 'SCREENSHOT_ENABLED', 'RUNWAY_ENABLED',
+      'URGENT_NOTES_ENABLED',
     ]);
   });
 

@@ -149,6 +149,34 @@ export function contactSplit(state: UserState, firstName: string): string | null
   return getKnowledge(state, 'contact', first)?.value ?? null;
 }
 
+// ---- payer aliases (run 8 task 17.1) -------------------------------------------------------------------------------------------
+
+/**
+ * "Max pays as A SMITH": a yes to "£30 came in from A SMITH. Is this from Max?" (brain/splitPaid.ts). Key the payer's bank name as
+ * engine/splitMatch.ts normalPayer gives it, lower-cased; value the friend's first name, lower-cased. One payer name is one friend (a
+ * later yes for someone else replaces it). PRIVACY: a bank name can carry a surname, so it is never sent to a model
+ * (knowledgeLinesForPrompt leaves it out) and never shown in "what do you remember"; "forget Max" and "forget everything" remove it.
+ */
+export function setPayerAlias(state: UserState, payerKey: string, firstName: string, now: Date): KnowledgeItem | null {
+  const first = firstName.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  const key = payerKey.trim().toLowerCase();
+  if (!key || !/^\p{L}[\p{L}'-]{0,29}$/u.test(first)) return null;
+  return setKnowledge(state, { kind: 'payer_alias', key, value: first, source: 'answer' }, now);
+}
+
+/** The bank names confirmed for a friend (normalPayer form, upper case). */
+export function payerAliasesFor(state: UserState, firstName: string): string[] {
+  const first = firstName.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  return activeKnowledge(state, 'payer_alias').filter((k) => k.value === first).map((k) => k.key.toUpperCase());
+}
+
+/** An undo of the yes that saved it: forgotten again, only while it still names that friend. */
+export function forgetPayerAlias(state: UserState, payerKey: string, firstName: string, now: Date): boolean {
+  const hit = getKnowledge(state, 'payer_alias', payerKey.trim());
+  if (!hit || hit.value !== firstName.trim().split(/\s+/)[0]?.toLowerCase()) return false;
+  return forgetKnowledge(state, 'payer_alias', payerKey.trim(), now);
+}
+
 // ---- no_ask and household ------------------------------------------------------------------------------------------------------
 
 /** "Stop asking about …": key a shop key ('TESCO'), a loyalty scheme ('clubcard') or a topic ('basket', 'loyalty'). */
@@ -688,6 +716,7 @@ function termsFor(k: KnowledgeItem): string[] {
   }
   if (k.kind === 'household') return ['household', 'just me', 'who lives with me', 'who live with', 'how many of us'];
   if (k.kind === 'contact') return [k.key];
+  if (k.kind === 'payer_alias') return [k.value]; // "forget Max" also forgets the bank name confirmed for Max
   return []; // no_ask: an instruction to ask less is never taken away by "forget" (only a later "you can ask about … again" would)
 }
 

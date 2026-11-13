@@ -140,7 +140,7 @@ describe('NOT SURE: one question, the credit held, never guessed', () => {
     expect(w.person(JAY).status).toBe('open');
     expect(w.person(PRIYA).status).toBe('open');
     expect(w.waiting()).toHaveLength(1);
-    expect(w.waiting()[0].prompt).toBe("£20 came in from J OKAFOR. Is that Jay's £20 for dinner?");
+    expect(w.waiting()[0].prompt).toBe("£20 came in from J OKAFOR. Is this from Jay? I'll mark it paid."); // run 8 task 17.1 words
     expect(w.week()).toBe(before);
     expect(incomeHas(w.s(), 'cr_2')).toBe(false);
     expect(w.s().analysis!.txns.some((t) => t.id === 'cr_2')).toBe(false); // held
@@ -148,7 +148,7 @@ describe('NOT SURE: one question, the credit held, never guessed', () => {
     // It rides the next message going out anyway (Monday's 20:30 message here).
     const next = await w.to(MON, '20:31');
     clean(next);
-    const carried = next.filter((m) => m.text.includes("Is that Jay's £20 for dinner?"));
+    const carried = next.filter((m) => m.text.includes('Is this from Jay?'));
     expect(carried).toHaveLength(1);
     expect(carried[0].text).toContain('Quick one:');
     // Yes: Jay paid, and it comes off the dinner once.
@@ -179,7 +179,7 @@ describe('NOT SURE: one question, the credit held, never guessed', () => {
     const w = await world({ split: (at) => dinner(at, { totalMinor: 4000, people: [{ name: 'Jay', owedMinor: 2000, status: 'open', ref: JAY }] }) });
     await w.land(credit({ id: 'cr_mum', description: 'MUM', counterparty: 'MUM' }));
     expect(w.person(JAY).status).toBe('open');
-    expect(w.waiting()[0].prompt).toBe("£20 came in from MUM. Is that Jay's £20 for dinner?");
+    expect(w.waiting()[0].prompt).toBe("£20 came in from MUM. Is this from Jay? I'll mark it paid."); // run 8 task 17.1 words
     w.waiting()[0].status = 'asked';
     w.waiting()[0].askedAt = w.clock.now().toISOString();
     await w.say('no');

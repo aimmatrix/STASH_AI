@@ -47,9 +47,9 @@ describe('SURE: only a reference with the exact amount, or one exact amount with
     const s = share({ leftMinor: 1000 });
     expect(matchCredit(credit({ amount: 1000, text: 'STASH-AB2C', payer: 'SOMEONE' }), [s])).toEqual({ kind: 'sure', share: s });
   });
-  it('exactly one open share of that amount, and the bank name has the first name: ASKS (run 7 tester N3, orchestrator decision: a name is never sure)', () => {
+  it('exactly one open share of that amount, and a person-shaped bank name has the first name: SURE (run 8, owner answer 146, replacing N3)', () => {
     const s = share();
-    expect(matchCredit(credit(), [s, priya({ leftMinor: 1500, owedMinor: 1500 })])).toEqual({ kind: 'ask', share: s, why: 'name' });
+    expect(matchCredit(credit(), [s, priya({ leftMinor: 1500, owedMinor: 1500 })])).toEqual({ kind: 'sure', share: s });
   });
 });
 
@@ -88,7 +88,7 @@ describe('not a share at all: the normal money-in rules', () => {
   it('a credit from before the split was made, or more than SPLIT_MATCH_DAYS after it', () => {
     expect(matchCredit(credit({ date: '2026-11-08' }), [share()])).toEqual({ kind: 'none' });
     expect(SPLIT_MATCH_DAYS).toBe(30);
-    expect(matchCredit(credit({ date: '2026-12-09' }), [share()])).toEqual({ kind: 'ask', share: share(), why: 'name' }); // (N3: a name only asks)
+    expect(matchCredit(credit({ date: '2026-12-09' }), [share()])).toEqual({ kind: 'sure', share: share() }); // (146: the name and amount agree)
     expect(matchCredit(credit({ date: '2026-12-10' }), [share()])).toEqual({ kind: 'none' });
   });
   it('nothing left to pay, no shares, or money out', () => {
@@ -126,7 +126,8 @@ describe('the question record', () => {
     for (const s of ['J OKAFOR', 'split:', 'split:{', 'split:{"t":"other"}', 'split:{"t":"match","s":"x","r":"y","name":"n","key":"k","owed":1,"left":1}']) expect(decodeSplitAsk(s), s).toBeNull();
   });
   it('the words: one question mark, no banned word, to the penny', () => {
-    expect(copy.matchPrompt(ask)).toBe('£20 came in from J OKAFOR. Is that Jay\'s £20 for dinner?');
+    expect(copy.matchPrompt(ask)).toBe("£20 came in from J OKAFOR. Is this from Jay? I'll mark it paid."); // run 8 task 17.1
+    expect(copy.matchPrompt({ ...ask, why: 'spend_lost' })).toBe('£20 came in from J OKAFOR. Is that Jay\'s £20 for dinner?');
     expect(copy.matchPrompt({ ...ask, amt: 1050 })).toBe('£10.50 came in from J OKAFOR. Is that part of Jay\'s £20 for dinner?');
     expect(copy.claimPrompt(ask)).toBe("Jay says they've paid the £20 for dinner. Has it arrived?");
     expect(copy.nudgePrompt({ ...ask, label: 'gig' })).toBe('Has Jay paid the £20 for the gig?');
@@ -136,7 +137,9 @@ describe('the question record', () => {
       expect(checkMessage(t, 'question'), t).toEqual([]);
     }
     // A yes with nothing to net says nothing about spending.
-    expect(copy.answerNote({ ...ask, net: false }, true)).toBe("I've marked Jay's £20 for dinner as paid.");
+    expect(copy.answerNote({ ...ask, net: false, why: 'spend_lost' }, true)).toBe("I've marked Jay's £20 for dinner as paid.");
+    // Run 8 task 17.1: a yes to "Is this from Jay?" from a name that does not agree also says it is remembered.
+    expect(copy.answerNote({ ...ask, net: false }, true)).toBe("I've marked Jay's £20 for dinner as paid. Next time J OKAFOR pays, I'll know it's Jay.");
     expect(copy.answerNote(ask, true)).toMatch(/comes off your spending/);
   });
 });

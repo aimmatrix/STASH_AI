@@ -2,18 +2,23 @@
 // here returns at once and changes nothing, so the service is exactly as before.
 //
 // What it does, each time the person's figures are worked out (brain/context.ts build calls settleSplits, then reads
-// splitAnalysisTxns):
-//   - a credit SURE to be a share (engine/splitMatch.ts matchCredit) marks the share paid, and "Jay's £20 for dinner came in." rides the
-//     next message going out anyway (scheduler.ts withSplitNotes);
-//   - a credit that MAY be a share queues ONE split_paid question ("£20 came in from J OKAFOR. Is that Jay's £20 for dinner?");
-//   - "I've paid" on the request page queues "Jay says they've paid the £20. Has it arrived?" (at once with no linked bank, after
-//     SPLIT_CLAIM_WAIT_HOURS with one and no matching credit);
+// splitAnalysisTxns), so at every bank sync with no tap needed:
+//   - a credit SURE to be a share (engine/splitMatch.ts matchCredit: its reference, or, run 8 task 17.1 / owner answer 146, the exact
+//     amount of one share from a person-shaped payer whose name is the friend's or was confirmed for them) marks the share paid, and
+//     "Jay's £20 for dinner came in." rides the next message going out anyway (scheduler.ts withSplitNotes);
+//   - a credit that MAY be a share queues ONE split_paid question ("£30 came in from A SMITH. Is this from Max? I'll mark it paid."; a
+//     part amount: "Is that part of Jay's £20 for dinner?"). A yes to "Is this from Max?" also remembers "Max pays as A SMITH"
+//     (knowledge.ts setPayerAlias), so the next such credit is sure; a no leaves the share open and that credit is never asked about again;
+//   - "I've paid" on the request page queues "Jay says they've paid the £20. Has it arrived?" (at once with no linked bank; with one only
+//     as the fallback, SPLIT_CLAIM_WAIT_HOURS after the tap with no matching credit);
 //   - an open share gets "Has Jay paid the £20 for dinner?" after 3 days, then every 7, at most 3 times (ported from
 //     _shared/splitReminderLogic.ts at 1b789c56, see splitMatch.ts);
 //   - an answer is applied to that one share (and undone exactly when "undo my answer" opens the question again).
 // None of these questions is ever its own message: they wait in the queue and ride a message going out anyway, one a day, never in
 // quiet hours (scheduler.ts withQuestion; engine/questions.ts nextQuestion leaves them out everywhere else). Every one goes through
-// the ask-once ledger (knowledge.ts shouldAsk / recordAsk / settleAsk).
+// the ask-once ledger (knowledge.ts shouldAsk / recordAsk / settleAsk). Run 8 task 17.1, URGENT_NOTES_ENABLED=1 only: "Max paid £30 for
+// dinner." and "Is this from Max?" no longer ride: brain/urgent.ts sends them as their own message (splitUrgentDue), and a yes or no to
+// "Is this from Max?" is read for 24 hours (checkAnswerOpen).
 //
 // Money (PLAN.md rule 1). FAIL-SAFE (money in): while a question about a credit waits, the credit is HELD: it is left out of the
 // figures altogether (not income, not spending) and is not also asked about as money in from a person (p2p_in): one question about one
@@ -22,7 +27,7 @@
 // spend, or a spend Stash can no longer find) it is simply not counted. A "no" leaves the share open and the credit to the normal
 // money-in rules. An answer is kept on its question, for that one credit: never a rule about the payer ("credits from J OKAFOR are
 // repayments" would be too broad: the unsafe direction).
-import type { CurrencyCode, Deps, Question, SplitBill, SplitPerson, Txn, TxnType, UserState } from '../types';
+import type { CurrencyCode, Deps, IsoTime, Question, SplitBill, SplitPerson, Txn, TxnType, UserState } from '../types';
 import { QUESTION_OPTION_KEYS } from '../types';
 import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
@@ -31,13 +36,18 @@ import { bankName } from '../engine/questions';
 import { categorise } from '../engine/categorise';
 import { slugKey } from '../engine/normalise';
 import {
-  decodeSplitAsk, encodeSplitAsk, heldFit, matchCredit, payerAgrees, refInText, MAX_NUDGES, nudgeDue, SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS,
-  type NudgeShare, type OpenShare, type SplitAsk,
+  aliasLearned, decodeSplitAsk, encodeSplitAsk, heldFit, isCheckAsk, matchCredit, normalPayer, payerAgrees, refInText, MAX_NUDGES, nudgeDue,
+  SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS, type NudgeShare, type OpenShare, type SplitAsk,
 } from '../engine/splitMatch';
 import { leftToPay, personByRef, splitLinkLive, splitPersonLinkFor } from '../split/token';
+import { pageAmount } from '../split/page';
 import * as copy from '../copy/splitPaid';
-import { recordAsk, settleAsk, shouldAsk } from './knowledge';
+import { optionLines, singleQuestionMark } from '../copy/format';
+import { splitCheckTemplate, splitPaidTemplate } from '../transport/templates';
+import { urgentNotesOn } from '../features';
+import { forgetPayerAlias, payerAliasesFor, recordAsk, setPayerAlias, settleAsk, shouldAsk } from './knowledge';
 import { splitOn, splitTxn } from './splitTurn';
+import type { UrgentNote } from './urgent';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -123,6 +133,9 @@ function stillAbout(state: UserState, a: SplitAsk): boolean {
 
 /** A yes (or a claim's no) applied to the share. Everything else changes nothing on the share. */
 function apply(state: UserState, q: Question, a: SplitAsk, now: Date): void {
+  // Run 8 task 17.1: a yes to "£30 came in from A SMITH. Is this from Max?" remembers "Max pays as A SMITH" (aliasLearned), so the
+  // next exact credit from that name is sure. Kept on the question (`al`) so an undo forgets it again.
+  if (q.answer === '1' && aliasLearned(a) && a.payer && setPayerAlias(state, normalPayer(a.payer), a.name, now)) q.subjectId = encodeSplitAsk({ ...a, al: true });
   const hit = shareOf(state, a);
   if (!hit) return;
   const { split, person } = hit;
@@ -153,7 +166,13 @@ function apply(state: UserState, q: Question, a: SplitAsk, now: Date): void {
 }
 
 /** "undo my answer" opened the question again: the share goes back to how it stood when the question was asked. */
-function revert(state: UserState, a: SplitAsk): void {
+function revert(state: UserState, q: Question, a: SplitAsk, now: Date): void {
+  // The bank name a yes saved goes too (`al`, or a yes that would have saved it: an undo may put back the question as it was asked).
+  if ((a.al || aliasLearned(a)) && a.payer) forgetPayerAlias(state, normalPayer(a.payer), a.name, now);
+  if (a.al) {
+    const { al: _al, ...rest } = a;
+    q.subjectId = encodeSplitAsk(rest);
+  }
   const hit = shareOf(state, a);
   if (!hit) return;
   const { split, person } = hit;
@@ -181,9 +200,10 @@ function openShares(state: UserState): OpenShare[] {
     const spend = spendOf(state, split);
     for (const p of split.people) {
       if (!owing(split, p)) continue;
+      const aliases = payerAliasesFor(state, p.name);
       out.push({
         splitId: split.id, ref: p.ref, name: p.name, owedMinor: p.owedMinor, leftMinor: leftToPay(p),
-        createdDay: split.createdDay, createdAt: split.createdAt, spendKnown: spend !== undefined,
+        createdDay: split.createdDay, createdAt: split.createdAt, spendKnown: spend !== undefined, ...(aliases.length > 0 ? { aliases } : {}),
       });
     }
   }
@@ -312,7 +332,7 @@ export function settleSplits(state: UserState, now: Date): void {
   // 1. Answers: applied once (the ledger entry closed as answered says so), taken back when an undo opened the question again.
   for (const { q, a } of splitQuestions(state)) {
     const done = applied(state, a.key);
-    if (isOpen(q) && done) { revert(state, a); recordAsk(state, a.key, 'asked', now); continue; }
+    if (isOpen(q) && done) { revert(state, q, a, now); recordAsk(state, a.key, 'asked', now); continue; }
     if (q.status === 'answered' && !done) { apply(state, q, a, now); settleAsk(state, a.key, 'answered', now); }
   }
   // 2. New credits.
@@ -387,23 +407,34 @@ export function splitQuestionAsked(state: UserState, q: Question, now: Date, dep
   q.subjectId = encodeSplitAsk({ ...a, fwd: copy.reminderText({ ...(hit.split.label ? { label: hit.split.label } : {}), left: a.left, currency: a.cur, link }) });
 }
 
-/** The "came in" notes still owed: a share a credit was SURE to pay, in the last SPLIT_NOTE_DAYS, not told yet. Oldest first. */
-export function splitNotesDue(state: UserState, now: Date): { key: string; text: string }[] {
-  if (!live(state)) return [];
-  const out: { key: string; text: string; at: string }[] = [];
+interface NoteOwed { key: string; at: string; name: string; amount: number; label?: string; currency: CurrencyCode }
+
+/**
+ * Shares a credit was SURE to pay, not told yet, oldest first. In the last SPLIT_NOTE_DAYS, except with URGENT_NOTES_ENABLED=1 (run 8
+ * task 17.1, owner question 147): then a note is never dropped.
+ */
+function notesOwed(state: UserState, now: Date): NoteOwed[] {
+  const keep = urgentNotesOn();
+  const out: NoteOwed[] = [];
   for (const split of state.splits ?? []) {
     for (const p of split.people) {
       if (p.status !== 'paid' || !p.paidTxnId || !p.paidAt) continue;
       const at = Date.parse(p.paidAt);
-      if (!Number.isFinite(at) || now.getTime() - at > SPLIT_NOTE_DAYS * DAY_MS) continue;
+      if (!Number.isFinite(at) || (!keep && now.getTime() - at > SPLIT_NOTE_DAYS * DAY_MS)) continue;
       const key = toldKey(split, p);
       if ((state.asked ?? []).some((e) => e.key.toLowerCase() === key)) continue;
       const credit = state.txns.find((t) => t.id === p.paidTxnId);
       if (!credit) continue;
-      out.push({ key, at: p.paidAt, text: copy.cameIn({ name: p.name, amount: credit.amount, ...(split.label ? { label: split.label } : {}), currency: split.currency }) });
+      out.push({ key, at: p.paidAt, name: p.name, amount: credit.amount, ...(split.label ? { label: split.label } : {}), currency: split.currency });
     }
   }
-  return out.sort((x, y) => x.at.localeCompare(y.at)).map(({ key, text }) => ({ key, text }));
+  return out.sort((x, y) => x.at.localeCompare(y.at));
+}
+
+/** The "came in" notes still owed: a share a credit was SURE to pay, in the last SPLIT_NOTE_DAYS, not told yet. Oldest first. */
+export function splitNotesDue(state: UserState, now: Date): { key: string; text: string }[] {
+  if (!live(state)) return [];
+  return notesOwed(state, now).map((n) => ({ key: n.key, text: copy.cameIn(n) }));
 }
 
 /** A note went out on a message: never again. */
@@ -547,4 +578,72 @@ export function letSplitQuestionGo(state: UserState, q: Question, now: Date): vo
 /** The record behind a split_paid question (for the router's words). */
 export function splitAskOf(q: Question): SplitAsk | null {
   return q.kind === 'split_paid' ? decodeSplitAsk(q.subjectId) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Run 8 task 17.1: urgent notes (URGENT_NOTES_ENABLED=1) and the 24-hour answer to "Is this from Max?"
+// ---------------------------------------------------------------------------
+
+/** A yes or no to "Is this from Max?" is read for this long after it was asked, or until Stash's next question (checkAnswerOpen). */
+export const CHECK_ANSWER_MS = 24 * HOUR_MS;
+
+/** Is this a waiting "Is this from Max?" question (engine/splitMatch.ts isCheckAsk)? */
+export function isSplitCheck(q: Question): boolean {
+  if (q.kind !== 'split_paid') return false;
+  const a = decodeSplitAsk(q.subjectId);
+  return a !== null && isCheckAsk(a);
+}
+
+const askedWithin = (q: Question, now: Date, ms: number): boolean => {
+  const t = q.askedAt ? Date.parse(q.askedAt) : NaN;
+  return Number.isFinite(t) && now.getTime() - t >= 0 && now.getTime() - t <= ms;
+};
+
+/**
+ * The "Is this from Max?" question a bare "yes" / "no" / "1" / "2" may still answer after the router's 30 minutes (owner question 147:
+ * this kind only): the LATEST question Stash asked, asked in the last CHECK_ANSWER_MS, with no message from Stash since that asks
+ * something else (a '?'). Undefined otherwise; the general rule is unchanged for every other question.
+ */
+export function checkAnswerOpen(state: UserState, now: Date): Question | undefined {
+  if (!live(state)) return undefined;
+  let latest: Question | undefined;
+  for (const q of state.questions ?? []) if (q.status === 'asked' && (!latest || (q.askedAt ?? '') > (latest.askedAt ?? ''))) latest = q;
+  if (!latest || !latest.askedAt || !isSplitCheck(latest) || !askedWithin(latest, now, CHECK_ANSWER_MS)) return undefined;
+  const at: IsoTime = latest.askedAt;
+  if ((state.outbox ?? []).some((m) => m.at > at && m.text.includes('?'))) return undefined;
+  return latest;
+}
+
+/**
+ * The split notes that go as their own message (brain/urgent.ts), oldest first: each "Max paid £30 for dinner." still owed, then at most
+ * ONE "Is this from Max?" question, and only while no other one asked in the last CHECK_ANSWER_MS waits (one such question open at a
+ * time, so a bare "yes" is never in doubt). Empty when splits are off or there are none. `sent` marks each told / asked exactly as
+ * the riding path does (splitNoteTold; status asked, splitQuestionAsked), so it never goes twice, either way.
+ */
+export function splitUrgentDue(state: UserState, now: Date, deps: Pick<Deps, 'baseUrl'>): UrgentNote[] {
+  if (!live(state)) return [];
+  if (!Array.isArray(state.questions)) state.questions = [];
+  settleSplits(state, now);
+  const out: UrgentNote[] = notesOwed(state, now).map((n) => ({
+    kind: 'split_paid' as const,
+    text: copy.paidNote(n),
+    template: splitPaidTemplate({ name: n.name, amount: pageAmount(n.amount, n.currency) }),
+    sent: () => splitNoteTold(state, n.key, now),
+  }));
+  const waiting = (state.questions ?? []).some((q) => q.status === 'asked' && isSplitCheck(q) && askedWithin(q, now, CHECK_ANSWER_MS));
+  const q = waiting ? undefined : (state.questions ?? []).find((x) => x.status === 'queued' && isSplitCheck(x));
+  const a = q ? decodeSplitAsk(q.subjectId) : null;
+  if (q && a) {
+    out.push({
+      kind: 'split_check',
+      text: `${singleQuestionMark(q.prompt)}\n${optionLines(q)}`,
+      template: splitCheckTemplate({ amount: pageAmount(a.amt ?? 0, a.cur), payer: a.payer ?? '', name: a.name }),
+      sent: () => {
+        q.status = 'asked';
+        q.askedAt = now.toISOString();
+        splitQuestionAsked(state, q, now, deps);
+      },
+    });
+  }
+  return out;
 }

@@ -13,6 +13,7 @@ import { maskUserId } from '../log';
 import { deliveryNotSent, overAlertTemplate, payLandedTemplate, templateOpts } from '../transport/templates';
 import { basketsOn, queueBasketQuestion } from './basketAsk';
 import { categoryOverTargetFor, overAlertCategory } from './planTurn';
+import { sendUrgent } from './urgent';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -176,6 +177,11 @@ export async function afterNewTxns(
     const categoryOverTarget = categoryOverTargetFor(state, after);
     queueBasketQuestion(state, after, txns, now, categoryOverTarget ? { categoryOverTarget } : {});
   }
+
+  // 5. Run 8 task 17.1 (URGENT_NOTES_ENABLED=1, with SPLIT_ENABLED=1): a credit just marked a share paid ("Max paid £30 for dinner.") or
+  // just asked about ("Is this from Max?") goes now, as its own message, when the window, quiet hours and the day's cap of 3 allow
+  // (brain/urgent.ts). Not for a silent landing or a cash log (the person's own turn; the next tick sends it). With the switch unset this sends nothing.
+  if (!silent && opts.source !== 'cash') sent.push(...(await sendUrgent(deps, state, now)));
 
   store.put(state);
   return sent;

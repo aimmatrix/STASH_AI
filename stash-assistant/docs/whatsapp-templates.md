@@ -83,6 +83,9 @@ waits until the person next texts.
 | `basket_ask` | none | Only inside the 24-hour window (run 7, not sent by anything yet: the basket question rides a reply or that day's message) |
 | `split_nudge` | none | Only inside the 24-hour window (run 7, not sent by anything yet: a "has Jay paid?" nudge rides a message under the daily rules) |
 | `plan_suggest` | none | Only inside the 24-hour window (run 7, not sent by anything yet: the Sunday review's one prompt, which waits with the full review) |
+| `split_paid` | `stash_split_paid` | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "Max paid £30 for dinner." as its own message (`src/brain/urgent.ts`). Outside the window only as this template; with no SID (or today's template gone) it waits and goes first thing the next time the window opens. Never dropped; at most 3 urgent notes a person a day |
+| `split_check` | `stash_split_check` | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "£30 came in from A SMITH. Is this from Max? I'll mark it paid." as its own message, one at a time. Same rules as `split_paid`; a yes or no is read for 24 hours or until Stash's next question |
+| `owe_reminder` | `stash_owe_reminder` | Run 8, tasks 17.1 / 17.3: the reminder for money the person owes ("I owe Jay £20"). Same rules as `split_paid`; task 17.3 sends it |
 
 ## 4. The templates
 
@@ -339,6 +342,34 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 - **Variables:** none in the body.
 - **Env:** `WA_TEMPLATE_BANK_RELINKED_EN_GB`, `WA_TEMPLATE_BANK_RELINKED_EN`
 - **Sent by:** `bank/sync.ts completeRelink` (kind `reply`), `bankRelinkedTemplate()`.
+
+### Split a bill and money owed (run 8, task 17.1; drafts, submitted in task 19.6)
+
+Owner question 147: these three no longer wait to ride another message (`URGENT_NOTES_ENABLED=1`, `src/brain/urgent.ts`). Inside the
+window they go at once as free text in the code's own words (which name the split's label); outside it only as these templates, which
+leave the label out (it is the person's own free text), never carry a link or bank details, and name a friend by the first name the
+person typed. Until a SID is set they wait for the window. Rule C: Stash never moves or holds money; each only tells the person.
+
+#### stash_split_paid
+- **Category:** UTILITY. About money that came into the person's own account for a bill they split.
+- **Body:** `Good news: {{1}} paid you {{2}} for a bill you split. I've marked it as paid.`
+- **Variables:** 1 the friend's first name as the person typed it, e.g. `Max`; 2 the amount that came in, e.g. `£30`
+- **Env:** `WA_TEMPLATE_SPLIT_PAID_EN_GB`, `WA_TEMPLATE_SPLIT_PAID_EN`
+- **Sent by:** `brain/urgent.ts sendUrgent` (kind `split_paid`), `splitPaidTemplate`, after a credit was sure to be the share (its reference, or the exact amount from a person-shaped name that is the friend's or was confirmed for them).
+
+#### stash_split_check
+- **Category:** UTILITY. A question about a payment into the person's own account.
+- **Body:** `Money in: {{1}} came in from {{2}}. Is this from {{3}}? Reply yes and I'll mark it paid, or no if it isn't.`
+- **Variables:** 1 the amount that came in, e.g. `£30`; 2 the payer as the bank shows it, e.g. `A SMITH`; 3 the friend's first name as the person typed it, e.g. `Max`
+- **Env:** `WA_TEMPLATE_SPLIT_CHECK_EN_GB`, `WA_TEMPLATE_SPLIT_CHECK_EN`
+- **Sent by:** `brain/urgent.ts sendUrgent` (kind `split_check`), `splitCheckTemplate`. A yes marks the share paid and remembers "Max pays as A SMITH" (person-shaped names only); a no leaves it open and that credit is never asked about again.
+
+#### stash_owe_reminder
+- **Category:** UTILITY. A reminder the person asked for about money they owe a friend (rule C: they pay in their own bank app).
+- **Body:** `Reminder: you said you owe {{1}} {{2}}. Pay them in your own bank app, then tell me and I'll tick it off.`
+- **Variables:** 1 the friend's first name as the person typed it, e.g. `Jay`; 2 the amount owed, e.g. `£20`
+- **Env:** `WA_TEMPLATE_OWE_REMINDER_EN_GB`, `WA_TEMPLATE_OWE_REMINDER_EN`
+- **Sent by:** task 17.3 (`OWE_ENABLED`), `oweReminderTemplate`, through `brain/urgent.ts`.
 
 ### Waitlist (task 8.9)
 

@@ -3,16 +3,19 @@
 // The nudge timing is ported from supabase/functions/_shared/splitReminderLogic.ts at 1b789c56 (isNudgeDue: first nudge 3 days after
 // the bill was made, then every 7 days, at most 3; one share at a time, the oldest bill first, as planSends sends one per person).
 //
-// Which share a credit pays, as rules only. FAIL-SAFE (money in, PLAN.md rule 1): a credit is SURE to be a share only when its bank
-// text carries that share's own reference ('STASH-AB12') AND the amount is exactly what is left to pay AND the spend the share belongs
-// to can still be found (or the split never had one). A name is never enough (run 7 tester N3, orchestrator decision): 'JAY OKAFOR',
-// 'JAY PLUMBING' or 'JAY WINDOWS' for exactly the one £20 share open only ASKS ("£20 came in from JAY OKAFOR. Is that Jay's £20 for
-// dinner?"), because no word list can tell a person from a small business. Everything else that could be a share (one or two shares of
-// that amount, a name that agrees or not, only an initial, a part amount, a reference with another amount, a spend that cannot be
-// found) is NOT SURE and asks one question. Anything further off is not a share at all, and the credit goes to the normal money-in
-// rules. A payer shaped like a business (a company, shop or refund word: 'BLUE JAY CAFE', 'JAY BEE REFUNDS LTD', run 7 tester defect 1)
-// is never a share by name or amount (only its own reference can make it one): its credit goes to the normal money-in rules, which hold
-// it and ask. An amount alone never marks anything paid: telling someone they were paid when they were not is the unsafe direction.
+// Which share a credit pays, as rules only. Run 8 task 17.1 (owner question 146, which replaces run 7 fix N3 "a name is never enough"):
+// checked at every bank sync, no tap needed, a credit is SURE to be a share, and marks it paid with no question, when either
+//   1. its bank text carries that share's own reference ('STASH-AB12') and the amount is exactly what is left to pay; or
+//   2. its amount is exactly what is left on ONE open share, the payer is shaped like a person (payerShape), and the payer's name agrees
+//      with the friend's first name as a whole word (nameAgreement 'full': 'JAY OKAFOR', 'OKAFOR JAY'), or is a bank name the person
+//      already confirmed for that friend ("Max pays as A SMITH", OpenShare.aliases);
+// and in both cases the spend the share belongs to can still be found (or the split never had one). Everything else that could be a
+// share asks ONE question: the amount fits one share but the name does not agree ('A SMITH', 'J OKAFOR', a bare 'MAX'), the payer is
+// shaped like a business ('BLUE JAY CAFE'), two open shares fit the amount, a part amount from someone whose name agrees, a reference
+// with another amount, a spend that cannot be found. Anything further off is not a share at all, and the credit goes to the normal
+// money-in rules. FAIL-SAFE (money in): a business-shaped payer is never SURE except by its own reference (run 7 tester defect 1), and a
+// trade word ('JAY PLUMBING') makes a payer a business; a business no word list knows ('JAY PIXELWORKS') can still look like a person,
+// the risk the owner accepted in answer 146. An amount alone never marks anything paid.
 import type { IsoDay, Pence } from '../types';
 import { addDays } from '../clock';
 
@@ -23,11 +26,15 @@ export const FIRST_NUDGE_AFTER_DAYS = 3;
 export const REPEAT_NUDGE_AFTER_DAYS = 7;
 export const MAX_NUDGES = 3;
 /**
- * OWNER QUESTION: after "I've paid" on the page, a person WITH a linked bank is asked "Has it arrived?" only once this long has passed
- * with no matching credit (the money may simply not have landed yet). With no linked bank it is asked at once.
+ * Run 8 task 17.1 (owner question 146): with a linked bank the credit itself decides (rules 1 and 2 above, checked at every sync), so this
+ * is only the fallback: someone tapped "I've paid" on the page and no matching credit has appeared after this long, so "Has it arrived?"
+ * is asked. With no linked bank there is nothing to check, and it is asked at once.
  */
 export const SPLIT_CLAIM_WAIT_HOURS = 24;
-/** A "Jay's £20 for dinner came in." note waits for a message going out anyway for at most this long, then is dropped. */
+/**
+ * A "Jay's £20 for dinner came in." note waits for a message going out anyway for at most this long, then is dropped. Not with
+ * URGENT_NOTES_ENABLED=1 (run 8 task 17.1, owner question 147): the note is then its own message and is never dropped.
+ */
 export const SPLIT_NOTE_DAYS = 7;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -54,6 +61,8 @@ export interface OpenShare {
   createdAt: string;
   /** False when the split has a spend id but that payment can no longer be found (it cannot be netted, so it is never sure). */
   spendKnown: boolean;
+  /** Bank names the person confirmed for this friend ("Max pays as A SMITH": a yes to "Is this from Max?"), as normalPayer gives them. */
+  aliases?: readonly string[];
 }
 
 export interface CreditIn {
@@ -65,7 +74,14 @@ export interface CreditIn {
   payer: string;
 }
 
-export type AskWhy = 'two' | 'name' | 'part' | 'ref_amount' | 'spend_lost';
+export type AskWhy = 'two' | 'name' | 'part' | 'ref_amount' | 'spend_lost' | 'business';
+
+/**
+ * The asks that are "Is this from Max?" (run 8 task 17.1): the amount fits a share and only who sent it is in doubt. A yes marks the
+ * share paid (and, for a person-shaped name, remembers it: aliasLearned); these may go as their own message (URGENT_NOTES_ENABLED) and
+ * a yes or no to them is read for 24 hours. The others ('part', 'ref_amount', 'spend_lost') keep run 7's question and its rules.
+ */
+export const CHECK_WHYS: ReadonlySet<AskWhy> = new Set<AskWhy>(['name', 'two', 'business']);
 export type CreditMatch = { kind: 'sure'; share: OpenShare } | { kind: 'ask'; share: OpenShare; why: AskWhy } | { kind: 'none' };
 
 /** The reference's own code, with or without the dash or a space ('STASH-AB12', 'STASH AB12', 'STASHAB12'), as a whole word. */
@@ -77,10 +93,16 @@ export function refInText(text: string, ref: string): boolean {
 
 const tokens = (s: string): string[] => s.toUpperCase().split(/[^\p{L}]+/u).filter(Boolean);
 
+/** A payer's bank name as one key: upper case, no dots, single spaces ('Mr. A  Smith' -> 'MR A SMITH'). */
+export function normalPayer(payer: string): string {
+  return payer.toUpperCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Does the payer's bank name agree with the share's first name? 'full': the whole first name is one of its words ('JAY OKAFOR', 'OKAFOR
  * JAY'); 'initial': only its first letter stands alone ('J OKAFOR'), which is not enough to be sure; 'none' otherwise. This only says
- * the name COULD be theirs (it picks which share a question is about, and lets a part amount ask): a name never makes a match SURE.
+ * the name COULD be theirs (it picks which share a question is about, and lets a part amount ask). Only 'full', on a person-shaped payer,
+ * for the exact amount of one share, makes a match SURE (owner answer 146).
  */
 export function nameAgreement(payer: string, firstName: string): 'full' | 'initial' | 'none' {
   const name = tokens(firstName)[0];
@@ -93,8 +115,8 @@ export function nameAgreement(payer: string, firstName: string): 'full' | 'initi
 
 /**
  * Words that make a payer a business, not a person: legal forms, shops and places that sell, and refund wording. FAIL-SAFE (money in):
- * a word here wrongly on a person's name ('JAY BAR') only means the credit is not matched by name and goes to the normal money-in rules
- * (held and asked); a business word missing from here can at most make an ask, because a SURE match also needs a person-shaped name.
+ * a word here wrongly on a person's name ('JAY BAR') only means the credit is asked about ("Is this from Jay?"), never marked paid on its
+ * own; a business word missing from here lets a business with a person-shaped name be sure (the risk owner answer 146 accepted).
  */
 const BUSINESS_WORDS = new Set([
   'LTD', 'LIMITED', 'PLC', 'LLP', 'LLC', 'INC', 'CORP', 'CIC', 'COMPANY', 'GROUP', 'HOLDINGS', 'SERVICES', 'SOLUTIONS', 'TRADING',
@@ -104,6 +126,10 @@ const BUSINESS_WORDS = new Set([
   'CENTER', 'CLUB', 'GYM', 'FITNESS', 'BANK', 'INSURANCE', 'FINANCE', 'ENERGY', 'TRAVEL', 'LETTINGS', 'ESTATES', 'PROPERTIES', 'COUNCIL',
   'SCHOOL', 'COLLEGE', 'UNIVERSITY', 'CHARITY', 'HMRC', 'DWP', 'NHS', 'GOV', 'GOVUK', 'ORG', 'REFUND', 'REFUNDS', 'REFUNDED', 'REVERSAL',
   'REVERSED', 'RETURN', 'RETURNS', 'CHARGEBACK', 'CASHBACK', 'REWARD', 'REWARDS',
+  // Run 8 task 17.1: with a name now enough (owner answer 146), trades a sole trader banks under ('JAY PLUMBING', 'JAY WINDOWS').
+  'PLUMBING', 'PLUMBERS', 'ELECTRICAL', 'ELECTRICS', 'BUILDERS', 'BUILDING', 'CONSTRUCTION', 'CLEANING', 'CLEANERS', 'ROOFING', 'WINDOWS',
+  'GLAZING', 'JOINERY', 'CARPENTRY', 'DECORATING', 'DECORATORS', 'HEATING', 'GARDENING', 'LANDSCAPING', 'REMOVALS', 'TAXIS', 'CATERING',
+  'LAUNDRY', 'REPAIRS', 'AUTOS', 'TYRES', 'PHOTOGRAPHY', 'DESIGN', 'DESIGNS', 'MEDIA', 'NAILS', 'BEAUTY', 'TUTORING', 'LESSONS',
 ]);
 const TITLES = new Set(['MR', 'MRS', 'MS', 'MISS', 'DR', 'MX']);
 
@@ -137,9 +163,16 @@ export function payerAgrees(payer: string, firstName: string): boolean {
 
 const RANK = { full: 0, initial: 1, none: 2 } as const;
 
+/** Is the payer this share's person by name: the first name as a whole word, or a bank name confirmed for them (an alias)? */
+function nameIs(payer: string, s: OpenShare): boolean {
+  return nameAgreement(payer, s.name) === 'full' || (s.aliases ?? []).includes(normalPayer(payer));
+}
+
+const agreement = (payer: string, s: OpenShare): 'full' | 'initial' | 'none' => (nameIs(payer, s) ? 'full' : nameAgreement(payer, s.name));
+
 /** The share a question asks about: the name that agrees best, then the oldest split, then the reference (stable). */
 function best(credit: CreditIn, list: OpenShare[]): OpenShare {
-  return [...list].sort((a, b) => RANK[nameAgreement(credit.payer, a.name)] - RANK[nameAgreement(credit.payer, b.name)]
+  return [...list].sort((a, b) => RANK[agreement(credit.payer, a)] - RANK[agreement(credit.payer, b)]
     || a.createdAt.localeCompare(b.createdAt) || a.ref.localeCompare(b.ref))[0];
 }
 
@@ -149,7 +182,7 @@ export function sharesFor(date: IsoDay, shares: readonly OpenShare[]): OpenShare
   return shares.filter((s) => s.leftMinor > 0 && s.createdDay <= date && s.createdDay >= from);
 }
 
-/** Which share (if any) one credit pays. See the FAIL-SAFE note at the top. */
+/** Which share (if any) one credit pays. See the note at the top (rules 1 and 2, and the asks). */
 export function matchCredit(credit: CreditIn, all: readonly OpenShare[]): CreditMatch {
   if (!(credit.amount > 0)) return { kind: 'none' };
   const shares = sharesFor(credit.date, all);
@@ -163,19 +196,40 @@ export function matchCredit(credit: CreditIn, all: readonly OpenShare[]): Credit
     return share.spendKnown ? { kind: 'sure', share } : { kind: 'ask', share, why: 'spend_lost' };
   }
 
-  // A business-shaped payer is never a share by amount or name (run 7 tester defect 1): the normal money-in rules hold it and ask.
-  if (payerShape(credit.payer) === 'business') return { kind: 'none' };
-
-  // 2. The exact amount left on a share.
+  const shape = payerShape(credit.payer);
+  // 2. The exact amount left on a share. Two shares of that amount: asked, whoever sent it.
   const exact = shares.filter((s) => s.leftMinor === credit.amount);
   if (exact.length > 1) return { kind: 'ask', share: best(credit, exact), why: 'two' };
-  // One share of that amount: asked, whatever the name says (run 7 tester N3: a name is never sure).
-  if (exact.length === 1) return { kind: 'ask', share: exact[0], why: exact[0].spendKnown ? 'name' : 'spend_lost' };
+  if (exact.length === 1) {
+    const share = exact[0];
+    // A business-shaped payer is never sure by name or amount (run 7 tester defect 1): "Is this from Jay?" is asked instead.
+    if (shape === 'business') return { kind: 'ask', share, why: 'business' };
+    if (!share.spendKnown) return { kind: 'ask', share, why: 'spend_lost' };
+    // Owner answer 146: a person-shaped payer whose name is the friend's (or confirmed for them) is sure; anyone else is asked about.
+    return shape === 'person' && nameIs(credit.payer, share) ? { kind: 'sure', share } : { kind: 'ask', share, why: 'name' };
+  }
 
   // 3. Part of a share, from someone whose name at least starts the same (a part amount from anyone at all would be any small credit).
-  const part = shares.filter((s) => credit.amount < s.leftMinor && nameAgreement(credit.payer, s.name) !== 'none');
+  // Never from a business-shaped payer: its credit goes to the normal money-in rules.
+  if (shape === 'business') return { kind: 'none' };
+  const part = shares.filter((s) => credit.amount < s.leftMinor && agreement(credit.payer, s) !== 'none');
   if (part.length > 0) return { kind: 'ask', share: best(credit, part), why: 'part' };
   return { kind: 'none' };
+}
+
+/** Is this a "Is this from Max?" question (CHECK_WHYS)? */
+export function isCheckAsk(a: Pick<SplitAsk, 't' | 'why'>): boolean {
+  return a.t === 'match' && a.why !== undefined && CHECK_WHYS.has(a.why);
+}
+
+/**
+ * Does a yes to this question teach Stash a bank name for the friend ("Max pays as A SMITH")? Only for "Is this from Max?" about the whole
+ * share, from a person-shaped payer whose name does not already agree. FAIL-SAFE: a business-shaped name is never remembered (a share
+ * is never marked paid by a business name without being asked), nor a part amount.
+ */
+export function aliasLearned(a: Pick<SplitAsk, 't' | 'why' | 'payer' | 'name' | 'amt' | 'left'>): boolean {
+  if (!isCheckAsk(a) || !a.payer || a.amt !== a.left) return false;
+  return payerShape(a.payer) === 'person' && nameAgreement(a.payer, a.name) !== 'full';
 }
 
 /** One share that can be nudged ("Has Jay paid the £20 for dinner?"). */
@@ -220,6 +274,8 @@ export interface SplitAsk {
   payer?: string;
   why?: AskWhy;
   net?: boolean;
+  /** match: a yes saved the payer as this friend's bank name (aliasLearned); an undo forgets it again. */
+  al?: boolean;
   /** nudge: which nudge this is (1 to MAX_NUDGES), and the ready-to-forward reminder (filled in when it is asked). */
   n?: number;
   fwd?: string;

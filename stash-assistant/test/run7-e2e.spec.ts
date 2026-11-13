@@ -731,20 +731,20 @@ describe('adversarial: who paid', () => {
     return { w, jay, asked: w.s().questions.filter((q) => q.kind === 'split_paid' && q.prompt.includes('came in from')).length };
   };
 
-  it.each(['JAY', "JAY'S BARBERS", 'MR J OKAFOR', 'JAY OKAFOR LTD', 'J.OKAFOR', 'JAY O', 'SMITH JAY', 'J SMITH', 'JAYDEN WILLIAMS', 'EE LIMITED REFUND', 'BLUE JAY CAFE', 'JAY OKAFOR T/A JAYS CATERING', 'JAYS PLUMBING LTD'])(
+  it.each(['JAY', "JAY'S BARBERS", 'MR J OKAFOR', 'JAY OKAFOR LTD', 'J.OKAFOR', 'JAY O', 'J SMITH', 'JAYDEN WILLIAMS', 'EE LIMITED REFUND', 'BLUE JAY CAFE', 'JAY OKAFOR T/A JAYS CATERING', 'JAYS PLUMBING LTD'])(
     '%s for exactly £20 never marks Jay paid (asked, or held for the normal rules)', async (name) => {
       const { w, jay } = await payer(name);
       expect(jay.status).toBe('open');
       expect(w.figs().remainingWeek).toBe(17000);   // nothing netted
     });
 
-  // Fixer round 2 (N3, orchestrator decision): a name alone is never sure, so these person-shaped names with his first name first now
-  // ASK once ("£20 came in from JAY OKAFOR. Is that Jay's £20 for dinner?") instead of marking Jay paid (this case pinned the old rule).
-  it.each(['MRS JAY SMITH', 'jay okafor', 'JAY  OKAFOR', 'MR JAY OKAFOR'])('%s for exactly £20 is asked about as Jay\'s, never marked paid by the name alone', async (name) => {
+  // Run 8 task 17.1 (owner answer 146, replacing fixer round 2's N3): the exact amount of the one share left from a person-shaped name
+  // with his first name as a whole word is SURE: Jay is marked paid with no question and the £20 comes off the dinner once.
+  it.each(['MRS JAY SMITH', 'jay okafor', 'JAY  OKAFOR', 'MR JAY OKAFOR', 'SMITH JAY'])('%s for exactly £20 marks Jay paid (146), netted once, no question', async (name) => {
     const { w, jay, asked } = await payer(name);
-    expect(jay.status).toBe('open');
-    expect(asked).toBe(1);
-    expect(w.figs().remainingWeek).toBe(17000);   // nothing netted while it is asked
+    expect(jay.status).toBe('paid');
+    expect(asked).toBe(0);
+    expect(w.figs().remainingWeek).toBe(19000);   // netted once
   });
 
   it('a card or refund credit from a business is never a share, even with his name in it', async () => {

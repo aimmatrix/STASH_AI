@@ -1,0 +1,77 @@
+// Run 8 task 17.1 (owner question 147), URGENT_NOTES_ENABLED=1 only. Three kinds of message no longer wait to ride another message:
+// "Max paid £30 for dinner." (split_paid), "£30 came in from A SMITH. Is this from Max? I'll mark it paid." (split_check), and an owed
+// reminder (owe_reminder, task 17.3 adds its source to urgentDue). Each goes as its own message:
+//   - inside the WhatsApp 24-hour window (or on any channel with no window): at once, as free text;
+//   - in quiet hours: when quiet hours end (the first scheduler tick or slot after them);
+//   - outside the window: only as its approved template (stash_split_paid, stash_split_check, stash_owe_reminder); until a template id
+//     (SID) is set, or when today's one template has gone, it waits and goes first thing the next time the window opens;
+//   - never dropped (SPLIT_NOTE_DAYS does not apply to them), at most URGENT_PER_DAY (3) a person a day; the rest wait a day.
+// They are not proactive messages under the daily rule (they never use the day's one message), like an over-alert. A send that certainly
+// did not go (deliveryNotSent) is not marked told, and the next try waits URGENT_RETRY_MS so a refusal never repeats every minute.
+// Called after new transactions land (brain/events.ts afterNewTxns), at every scheduler slot and every real-clock tick (scheduler.ts).
+// With the switch unset this returns at once and changes nothing.
+//
+// PRIVACY: nothing here logs a name, a payer, an amount or a key: a log line names the kind and the delivery status only.
+import type { Deps, OutboundKind, OutboundMessage, TemplateCall, UserState } from '../types';
+import { urgentNotesOn } from '../features';
+import { isQuietHours, toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
+import { deliveryNotSent, templateOpts } from '../transport/templates';
+import { maskUserId } from '../log';
+import { isLinking } from './linking';
+import { updatesStopped } from './trial';
+import { splitUrgentDue } from './splitPaid';
+
+/** At most this many urgent notes a person a (local) day, all kinds together. */
+export const URGENT_PER_DAY = 3;
+/** After a send that certainly did not go (refused, no window and no template), the next try waits this long. */
+export const URGENT_RETRY_MS = 60 * 60 * 1000;
+
+export interface UrgentNote {
+  kind: Extract<OutboundKind, 'split_paid' | 'split_check' | 'owe_reminder'>;
+  text: string;
+  /** Its template outside the window, or null (then it only goes inside the window). */
+  template: TemplateCall | null;
+  /** The message went (or may have: a timeout counts as told): mark it told so it never goes twice. */
+  sent: () => void;
+}
+
+/** Every urgent note due now, in the order they go. */
+function urgentDue(deps: Deps, state: UserState, now: Date): UrgentNote[] {
+  return [...splitUrgentDue(state, now, deps)];
+}
+
+/** Sends what is due (see the top), and returns the messages it sent. The caller saves the state. */
+export async function sendUrgent(deps: Deps, state: UserState, now: Date): Promise<OutboundMessage[]> {
+  if (!urgentNotesOn()) return [];
+  const { profile } = state;
+  if (profile.stopped || profile.paused || isLinking(state) || updatesStopped(profile, now)) return [];
+  const tz = timeZoneFor(profile);
+  if (isQuietHours(now, tz)) return [];
+  const flags = state.flags;
+  const wait = flags.urgentWaitUntil ? Date.parse(flags.urgentWaitUntil) : NaN;
+  if (Number.isFinite(wait) && wait > now.getTime()) return [];
+  const today = toLocalIsoDay(now, tz);
+  let count = flags.urgentDay === today ? Math.max(0, flags.urgentCount ?? 0) : 0;
+  const out: OutboundMessage[] = [];
+  while (count < URGENT_PER_DAY) {
+    const note = urgentDue(deps, state, now)[0];
+    if (!note) break;
+    const route = deps.send.route?.(profile.userId) ?? { via: 'free' as const };
+    // Outside the window: only its approved template, one a day. Otherwise it waits for the window (not tried, nothing recorded).
+    if (route.via === 'template' && (!note.template || route.usedToday || !route.ready(note.template.name))) break;
+    const opts = templateOpts(note.template);
+    const m = opts ? await deps.send(profile.userId, note.kind, note.text, opts) : await deps.send(profile.userId, note.kind, note.text);
+    out.push(m);
+    if (deliveryNotSent(m)) {
+      flags.urgentWaitUntil = new Date(now.getTime() + URGENT_RETRY_MS).toISOString();
+      deps.log?.(`${maskUserId(profile.userId)}: urgent ${note.kind} not sent (${m.delivery?.status}): kept`);
+      break;
+    }
+    note.sent();
+    count += 1;
+    flags.urgentDay = today;
+    flags.urgentCount = count;
+  }
+  return out;
+}

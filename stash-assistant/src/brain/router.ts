@@ -48,7 +48,7 @@ import { handleOptOut } from './stop';
 import { createSplit, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
-import { letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
+import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
@@ -286,7 +286,9 @@ function latestAsked(state: UserState, now: Date, maxMs: number): Question | und
  * just noted and nothing changes. (The question itself is left as it is: the 24 h skip in context.ts retires it, it is never re-asked.)
  */
 function openQuestion(state: UserState, now: Date): Question | undefined {
-  return latestAsked(state, now, OPEN_QUESTION_MS);
+  // Run 8 task 17.1 (owner question 147): "Is this from Max?" takes a bare yes or no for 24 hours, or until Stash's next question
+  // (brain/splitPaid.ts checkAnswerOpen). Every other question keeps OPEN_QUESTION_MS. Nothing with SPLIT_ENABLED unset.
+  return latestAsked(state, now, OPEN_QUESTION_MS) ?? checkAnswerOpen(state, now);
 }
 
 /**
