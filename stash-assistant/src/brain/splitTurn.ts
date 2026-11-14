@@ -214,17 +214,39 @@ const CHUNK_END_WORDS = 'and|plus|for|on|owes|owe|still|paid|payed|sent|transfer
 /** Where the chunk must end: the sentence end, a comma, "&", "+", one of CHUNK_END_WORDS, or "'s" before a verb ("Mum's paid me"). */
 const CHUNK_END = String.raw`(?=\s*[?.!]*\s*$|\s*[,&+]|\s+(?:${CHUNK_END_WORDS})\b|'s\s+(?:paid|payed|sent|transferred|gave|just|finally|already|now)\b)`;
 /**
- * A WHOLE name chunk that is a family word, with an optional "my"/"our" ("mum", "my mum", "our dad"), or a family word followed by a
- * name ("my uncle Bob", "aunt Sue": group 2, the name, is what is kept). A family word inside another chunk ("Jay's son", "the mum
- * present") is never matched (review of 17.2, finding 2).
+ * A WHOLE name chunk that is a family word, with an optional "my"/"our" ("mum", "my mum", "our dad"; group 1), the family word (group
+ * 2), and the one word after it, if any (group 3: "my uncle Bob", "aunt Sue", or a sign-off such as "my mum x"). A family word inside
+ * another chunk ("Jay's son", "the mum present") is never matched (review of 17.2, finding 2).
  */
 const FAMILY_CHUNK = new RegExp(
-  String.raw`${CHUNK_START}(?:(?:my|our)\s+)?(${FAMILY_WORDS})(?:\s+(?!(?:${CHUNK_END_WORDS}|${FAMILY_WORDS})\b)(\p{L}[\p{L}'-]{0,29}))?${CHUNK_END}`,
+  String.raw`${CHUNK_START}(?:(my|our)\s+)?(${FAMILY_WORDS})(?:\s+(?!(?:${CHUNK_END_WORDS}|${FAMILY_WORDS})\b)(\p{L}[\p{L}'-]{0,29}))?${CHUNK_END}`,
   'giu',
 );
 
+/**
+ * Words people end a text with. Never a name, in any case ("my mum x", "my sister X", "dad lol"): the family name is kept (rework 2).
+ */
+const SIGN_OFFS = new Set(['x', 'xx', 'xxx', 'xxxx', 'lol', 'lmao', 'haha', 'hahaha', 'ha', 'ok', 'okay', 'k', 'kk', 'yeah', 'yea', 'yep', 'yh',
+  'ya', 'tho', 'though', 'babe', 'babes', 'hun', 'asap', 'pls', 'plz', 'please', 'mate', 'thx', 'ty', 'ta', 'innit', 'fr', 'tbh', 'btw',
+  'cheers', 'thanks', 'bro', 'fam', 'love', 'luv', 'hon', 'dear', 'sorry', 'soz']);
+
+/**
+ * The word after a family word is the person's name ("my uncle Bob" -> "Bob") only when it is typed with a capital, is not a sign-off,
+ * and rules.ts reads it as a first name on its own (its firstNameOf / NOT_A_NAME, asked through parseSplit so the rule is the same one).
+ * FAIL-SAFE: anything else keeps the family name ("my sister x" -> "Sister"), never a stray word as a name or a contact.
+ */
+function nameAfterFamily(word: string | undefined): boolean {
+  if (!word || !/^\p{Lu}/u.test(word) || SIGN_OFFS.has(word.toLowerCase())) return false;
+  const probe = parseSplit(`split £1 with ${word}`);
+  return probe?.kind === 'new' && probe.names.length === 1 && probe.names[0] === word;
+}
+
+/** "Nana" typed with a capital and no "my" is a first name (common in Ghana and Nigeria): kept as "Nana", never "Nan" (rework 2). */
+const NANA_NAME = `${STAND_IN}keepnana`;
+
 /** The name a split keeps for a parsed name: a stand-in back to its family name, a bare family word ("Father") to its name ("Dad"). */
 function keptName(n: string): string {
+  if (n.toLowerCase() === NANA_NAME.toLowerCase()) return 'Nana';
   const hit = Object.values(FAMILY_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
   return hit ?? familyName(n) ?? n;
 }
@@ -246,7 +268,13 @@ function withNames(s: SplitSentence): SplitSentence {
  */
 export function parseSplitFamily(raw: string): SplitSentence | null {
   const text = String(raw ?? '');
-  const swapped = text.replace(FAMILY_CHUNK, (_m, word: string, named?: string) => named ?? standInFor(familyName(word) ?? word));
+  const swapped = text.replace(FAMILY_CHUNK, (_m, my: string | undefined, word: string, after?: string) => {
+    if (after && nameAfterFamily(after)) return after; // "my uncle Bob": Bob
+    const stand = !my && word === 'Nana' ? NANA_NAME : standInFor(familyName(word) ?? word);
+    // Any other word after it stays in the sentence, beside the stand-in, as rules.ts would read it (a sign-off is dropped there as a
+    // second word of the name; "tomorrow" still makes it not a split, as before).
+    return after ? `${stand} ${after}` : stand;
+  });
   if (swapped !== text) {
     const s = parseSplit(swapped);
     const label = s && 'label' in s ? s.label : undefined;

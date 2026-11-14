@@ -585,3 +585,70 @@ describe('review finding 6: bank details beside a link that cannot be used are r
     expect(parsePayee('monzo.me/sam 40-11-62 12345678 Sam Jones', 'GB')).toEqual({ kind: 'link', url: 'https://monzo.me/sam' });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Review of 17.2, rework round 2: the word after a family word is a name only when it is a capitalised first name
+// ---------------------------------------------------------------------------
+
+describe('rework 2: a sign-off after a family word never becomes the name', () => {
+  // Every sign-off the re-review named, in lower case and with a capital: the family name is kept, as at f0f65ba0.
+  const SIGN_OFFS = ['x', 'xx', 'lol', 'haha', 'yeah', 'ok', 'tho', 'babe', 'asap', 'pls', 'please', 'mate'];
+  const cases: [string, string][] = [];
+  for (const w of SIGN_OFFS) {
+    const cap = w[0].toUpperCase() + w.slice(1);
+    cases.push([`split £60 with my sister ${w}`, 'Sister'], [`split £60 with mum ${w}`, 'Mum'], [`split £60 with my dad ${cap}`, 'Dad']);
+  }
+  it.each(cases)('%s', (text, name) => {
+    expect(parseSplitFamily(text)).toEqual({ kind: 'new', names: [name], totalMinor: 6000 });
+  });
+
+  it('the re-review sentences, word for word', () => {
+    const want = (n: string) => ({ kind: 'new', names: [n], totalMinor: 6000 });
+    expect(parseSplitFamily('split £60 with my sister x')).toEqual(want('Sister'));
+    expect(parseSplitFamily('split £60 with mum xx')).toEqual(want('Mum'));
+    expect(parseSplitFamily('split £60 with my mum lol')).toEqual(want('Mum'));
+    expect(parseSplitFamily('split £60 with mum haha')).toEqual(want('Mum'));
+    expect(parseSplitFamily('split £60 with mum yeah')).toEqual(want('Mum'));
+    expect(parseSplitFamily('split £60 with my dad ok')).toEqual(want('Dad'));
+    expect(parseSplitFamily('split £60 with my sister tho')).toEqual(want('Sister'));
+    expect(parseSplitFamily('split £60 with mum babe')).toEqual(want('Mum'));
+    expect(parseSplitFamily('split £60 with my mum asap')).toEqual(want('Mum'));
+  });
+
+  it('a lower-case word after it is not a name either; a capitalised first name is ("my uncle Bob"); another day still is not a split', () => {
+    expect(parseSplitFamily('split £60 with my sister jay')).toEqual({ kind: 'new', names: ['Sister'], totalMinor: 6000 });
+    expect(parseSplitFamily('split £60 with my uncle Bob')).toEqual({ kind: 'new', names: ['Bob'], totalMinor: 6000 });
+    expect(parseSplitFamily('split £60 with my aunt Sue and Jay')).toEqual({ kind: 'new', names: ['Sue', 'Jay'], totalMinor: 6000 });
+    expect(parseSplitFamily('split £60 with my mum tomorrow')).toBeNull();
+    expect(parseSplitFamily('split £60 with my mum yesterday')).toBeNull();
+  });
+
+  it('through the router: "my sister x" is saved owed by Sister, and no contact "x" is kept', async () => {
+    const w = await world();
+    const back = await w.say('split £60 dinner with my sister x');
+    expect(texts(back)).toEqual(['Split £60 for dinner: £30 each for you and Sister. Shall I save it?']);
+    await w.say('yes');
+    expect(w.s().splits!.at(-1)!.people.map((p) => p.name)).toEqual(['Sister']);
+    expect((w.s().knowledge ?? []).filter((k) => k.kind === 'contact')).toEqual([]);
+  });
+});
+
+describe('rework 2: "Nana" with a capital is a first name; "nana" and "my nana" are Nan', () => {
+  const TABLE: [string, string[]][] = [
+    ['split £60 with Nana and Kofi', ['Nana', 'Kofi']],
+    ['split £60 with Kofi and Nana', ['Kofi', 'Nana']],
+    ['split £60 with Nana', ['Nana']],
+    ['split £60 with nana and Kofi', ['Nan', 'Kofi']],
+    ['split £60 with my nana', ['Nan']],
+    ['split £60 with my Nana', ['Nan']],
+  ];
+  it.each(TABLE)('%s', (text, names) => expect(parseSplitFamily(text)).toEqual({ kind: 'new', names, totalMinor: 6000 }));
+
+  it('"Nana" is kept as a contact like any first name; "my nana" is not', async () => {
+    const w = await world();
+    await w.split('split £60 dinner with Nana and Kofi');
+    await w.split('split £20 lunch with my nana');
+    expect(w.s().splits!.map((s) => s.people.map((p) => p.name))).toEqual([['Nana', 'Kofi'], ['Nan']]);
+    expect((w.s().knowledge ?? []).filter((k) => k.kind === 'contact').map((k) => k.key).sort()).toEqual(['kofi', 'nana']);
+  });
+});
