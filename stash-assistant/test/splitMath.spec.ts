@@ -18,7 +18,7 @@ describe('evenShares (ported from lib/splitBreakdown.ts, in minor units)', () =>
         expect(s[n - 1] - s[0]).toBeLessThan(n);
       }
     }
-  });
+  }, 30_000); // ~2.7s alone; 5s default timed out under machine load in full runs
 
   it('sums exactly for large and odd totals too, in whole naira steps', () => {
     for (const total of [199_999, 200_000, 123_457, 99_999_999, 200_000_000, 1_000_001]) {
