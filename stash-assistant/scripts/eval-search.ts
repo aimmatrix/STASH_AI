@@ -10,6 +10,7 @@
 //     printed here passed the same checks the chat uses.
 //   - PARALLEL_API_KEY only: the Parallel-only half, one search and one page read per case (the first result), reported with the
 //     page's host and date; the extraction is reported as "not run" (no model to read the page).
+// EVAL_SEARCH_SEND_CAP=0 omits typed budget caps; unset or 1 sends them (19.2 comparison).
 // Hard cap: at most EVAL_SEARCH_MAX_REQUESTS Parallel requests in all, both halves together (default 60, never above 150, the run's
 // whole cap); a case that would pass it is skipped and reported. A grocery case is at most 2 requests (one search, one page read). The total used is printed at the end. Nothing is stored: the store is in memory and
 // is thrown away. Never prints a key.
@@ -121,7 +122,7 @@ export async function runEvalSearch(o: EvalOptions): Promise<{ mode: EvalMode; r
       const env: Env = { ...o.env, SEARCH_ENABLED: '1', SEARCH_PER_PERSON_DAY: '1000', PARALLEL_DAILY_CEILING: String(cap - requests) };
       store.setMeta({ search: { day: today, requests: 0 } as SearchMeta });
       try {
-        const r = await findOptions('eval', request, today, { env, store, llm: o.llm, fetchImpl: counted, log: () => {} });
+        const r = await findOptions('eval', request, today, { env, store, llm: o.llm, fetchImpl: counted, log: () => {} }, { typedCap: request.budgetSource === 'stated', sendCap: o.env.EVAL_SEARCH_SEND_CAP !== '0' });
         const best = [...r.offers, ...r.unconfirmedDelivery][0];
         rows.push({
           ...row,
@@ -142,8 +143,8 @@ export async function runEvalSearch(o: EvalOptions): Promise<{ mode: EvalMode; r
     const key = o.env.PARALLEL_API_KEY!.trim();
     const input: ParallelQueryInput = {
       query: request.query, mustHaves: request.mustHaves, condition: request.condition,
-      priceMin: request.budgetSource === 'stated' ? request.priceMin : null,
-      priceMax: request.budgetSource === 'stated' ? request.priceMax : null,
+      priceMin: o.env.EVAL_SEARCH_SEND_CAP !== '0' && request.budgetSource === 'stated' ? request.priceMin : null,
+      priceMax: o.env.EVAL_SEARCH_SEND_CAP !== '0' && request.budgetSource === 'stated' ? request.priceMax : null,
       currency: request.currency, country: request.country,
     };
     try {

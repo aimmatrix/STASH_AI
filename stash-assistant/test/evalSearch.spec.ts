@@ -1,6 +1,7 @@
 // Task 10.1 builds scripts/eval-search.ts (the find half of task 10.5's live check). Here it runs offline only: with no Parallel key
 // it must make no call at all; with a key (faked fetch) it runs each half and keeps to its request cap.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as searchService from '../src/search/service';
 import { EVAL_FINDS, evalMode, maxRequests, runEvalSearch } from '../scripts/eval-search';
 import { FakeLlm } from '../src/brain/llm';
 import { readFindSentence } from '../src/brain/findTurn';
@@ -59,6 +60,36 @@ describe('scripts/eval-search.ts', () => {
     expect(out.requests).toBeLessThanOrEqual(5);
     expect(f.calls.length).toBeLessThanOrEqual(5);
     expect(out.rows.filter((r) => r.found === 'skipped').length).toBe(10);
+  });
+
+  it('Parallel-only benchmark omits budget words in the cap-off run', async () => {
+    for (const setting of ['0', '1']) {
+      const bodies: string[] = [];
+      const fixture = fakeFetch();
+      const fetchImpl = (async (input, init) => {
+        bodies.push(String(init?.body));
+        return fixture.impl(input, init);
+      }) as typeof fetch;
+      await runEvalSearch({ env: { PARALLEL_API_KEY: 'fixture', EVAL_SEARCH_SEND_CAP: setting }, llm: null, fetchImpl, print: () => {} });
+      expect(bodies[0].includes('under £60')).toBe(setting === '1');
+    }
+  });
+
+  it('full benchmark forwards typed budgets and the cap comparison setting to the real pipeline', async () => {
+    const find = vi.spyOn(searchService, 'findOptions').mockResolvedValue({ status: 'disabled', offers: [], unconfirmedDelivery: [], request: null });
+    try {
+      for (const setting of [undefined, '0', '1']) {
+        find.mockClear();
+        await runEvalSearch({
+          env: { PARALLEL_API_KEY: 'fixture', EVAL_SEARCH_SEND_CAP: setting },
+          llm: new FakeLlm({ structured: null }), print: () => {},
+        });
+        expect(find).toHaveBeenCalledTimes(12);
+        expect(find.mock.calls[0][4]).toEqual({ typedCap: true, sendCap: setting !== '0' });
+        // An uncapped sentence must not gain a typed cap.
+        expect(find.mock.calls[1][4]).toEqual({ typedCap: false, sendCap: setting !== '0' });
+      }
+    } finally { find.mockRestore(); }
   });
 
   it('mode and cap read from the environment, never above the run\'s hard cap', () => {

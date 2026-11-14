@@ -1,12 +1,10 @@
 # Stash Assistant: report
 
-Run 7 (12 Nov 2026) added a block at the end of **Known limits now**; the rest of this file is as it was after Phase 8. This file has three parts. **Where it stands now** and **Known limits now** are current at the commit that adds this text
-(11 Nov 2026, after Phase 8; the code was last changed by task 8.6's final patch, on top of `245ca465`). **Open decisions and what's next** points to the current list. Everything under **History** is the
-report of the first prototype build on 8 Nov 2026, kept as it was written; a note says where later work changed it.
-How the product works now is in `PLAN.md`. The phase-by-phase record is in `reports/PHASE-0.md` to `PHASE-8.md` and
-`reports/BUILD-SUMMARY.md`.
+Current continuation: run 8, 14 November 2026, local only. Phases 15–17 have recorded review verdicts; phase 18's final reviews and the whole-build final review remain pending. Implementation and offline acceptance work continue before that review. See `reports/RUN8-STATE.md` and `reports/PHASE-19.md` for current evidence. The earlier phase-8 material below is historical where superseded by `PLAN.md` section 15.10. No deployment or template submission has been made in this continuation.
 
-## Where it stands now
+Live search used the authorized 150/150 Parallel requests: eight checked prices from nine attempted cap-on finds, nine from 20 grocery items, no Clubcard prices and one checked cap-off find. This is partial validation: no full comparison, extra-site trial, live reuse proof or token/cost accounting. No more live calls are authorized in run 8.
+
+## Earlier phase-8 state
 
 Branch `feat/stash-assistant-product` (local only, not pushed), at the commit that adds this text (the code was last changed by task 8.6's final patch, on top of `245ca465`). Gates, run from `stash-assistant/` with
 the model keys unset, each on its own: see `reports/PHASE-8.md` for the latest full run.
@@ -32,7 +30,7 @@ What the prototype became (one line per phase; details in the phase reports):
 - **Phase 8, the owner's gaps (run 5):** the WhatsApp 24-hour window and templates (34 texts, none submitted); a public sign-up (`POST /api/signup`), an open allow-list (`*`) and a beta gate for founders; founders, `LAUNCH_DATE`, the ₦6,000 Nigerian price, cancel on delete and on refund, a Stripe timeout and one payment-provider interface; a smaller, masked context for the AI service; an important-only morning reminder; spend sentences read by meaning; small fixes (Node 22.5, the clock mode in `/api/health`, the panel's Pause); waitlist holding mode (one welcome, one holding reply, then silence).
 - **The owner's decisions of 11 Nov 2026:** in waitlist holding mode the public sign-up makes no accounts and "delete my data" is actioned; a founder with a live subscription has its collection paused for the founder period; the founders list refreshes itself from Stripe; a founder's first message no longer says "7 days free". Ten owner questions settled (`PLAN.md` 14.5), seven new ones (111 to 117).
 
-**Not verified:** nothing has ever talked to a real Twilio, LoopMessage, TrueLayer, Mono, Stripe or model account. The
+**Historical provider status:** the phase-8 tests used mocks. Run 8 has since made live Parallel/OpenAI price-extraction calls; Twilio, LoopMessage, TrueLayer, Mono, Stripe and Plaid remain unproven by this continuation. The
 list of provider behaviours written from documents is `PLAN.md` section 14.2; Phase 8 adds three: Twilio's Content API
 as built, Stripe's subscription cancel (and NGN checkout), and LoopMessage's "init conversations"; the decisions of 11 Nov add Stripe's pause of collection. **Not done:** no template
 has been submitted (a WhatsApp message outside the 24-hour window is recorded `no_template` and stays owed until its SID is set),

@@ -1,0 +1,40 @@
+Grocery half: full (search, page read, model extraction, price checks)
+ #  query                                     found  shop                                 price  loyalty  page date   secs
+ 1  Warburtons medium sliced white bread 800  yes    Tesco (tesco.com)                    £1.40  -        2026-11-14  8.1
+ 2  Heinz baked beans 4 x 415g (Tesco) [CC]   yes    Tesco (tesco.com)                    £3.30  -        2026-11-14  9.2
+ 3  Lurpak spreadable slightly salted 500g (  no     -                                    -      -        -           9.0
+ 4  Coca-Cola zero sugar 8 x 330ml (Tesco) [  yes    Tesco (tesco.com)                    £3.99  -        2026-11-14  9.1
+ 5  Cathedral City mature cheddar 350g (Tesc  no     -                                    -      -        -           7.9
+ 6  Yeo Valley natural yogurt 950g (Tesco) [  no     -                                    -      -        -           8.8
+ 7  McVitie's digestives 400g (Tesco) [CC]    yes    Tesco (tesco.com)                    £0.65  -        2026-11-14  7.6
+ 8  Pringles original 185g (Tesco) [CC]       yes    Tesco (tesco.com)                    £2.75  -        2026-11-14  8.5
+ 9  PG Tips 160 tea bags (Tesco) [CC]         yes    Tesco (tesco.com)                    £5.50  -        2026-11-14  8.8
+10  Kenco smooth instant coffee 100g (Tesco)  no     -                                    -      -        -           8.6
+11  semi skimmed milk 2.272l (Tesco)          yes    Tesco (tesco.com)                    £1.75  -        2026-11-14  10.0
+12  free range eggs 12 pack (Tesco)           yes    Tesco (tesco.com)                    £2.95  -        2026-11-14  7.3
+13  bananas loose (Tesco)                     no     -                                    -      -        -           7.2
+14  semi skimmed milk 2.272l (Sainsbury's)    no     -                                    -      -        -           10.1
+15  Hovis soft white medium bread 800g (Sain  no     -                                    -      -        -           7.9
+16  chicken breast fillets 650g (Asda)        no     -                                    -      -        -           9.4
+17  mature cheddar 400g (Morrisons)           yes    Morrisons (groceries.morrisons.com)  £2.95  -        2026-11-14  4.5
+18  whole milk 2 pints (Aldi)                 no     -                                    -      -        -           9.7
+19  free range eggs 6 pack (Lidl)             no     (failed: GroceryLookupFailed)        -      -        -           8.1
+20  sourdough loaf (Waitrose)                 no     -                                    -      -        -           6.7
+Found 9 of 20; Clubcard price shown for 0 of 10 known offers. Parallel requests used: 40 (cap left 40).
+FOLLOWUP_GROCERY_REQUESTS=40
+Find half: full (search, page read, model extraction, price checks)
+ #  query                  found    shop                         price  loyalty  page date   secs
+ 1  running shoes          yes      Decathlon (decathlon.co.uk)  £58    -        2026-11-14  11.3
+ 2  air fryer              skipped  -                            -      -        -           -
+ 3  headphones             skipped  -                            -      -        -           -
+ 4  kettle                 skipped  -                            -      -        -           -
+ 5  winter coat            skipped  -                            -      -        -           -
+ 6  wireless earbuds       skipped  -                            -      -        -           -
+ 7  desk lamp              skipped  -                            -      -        -           -
+ 8  yoga mat               skipped  -                            -      -        -           -
+ 9  backpack               skipped  -                            -      -        -           -
+10  electric toothbrushes  skipped  -                            -      -        -           -
+11  bluetooth speaker      skipped  -                            -      -        -           -
+12  hair dryer             skipped  -                            -      -        -           -
+Found 1 of 12. Parallel requests used: 10 (cap 10).
+FOLLOWUP_TOTAL_REQUESTS=50

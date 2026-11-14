@@ -11,7 +11,9 @@ typecheck exit 0; vitest exit 0, 129 files, 6,458 passed, 2 skipped; e2e exit 0 
 test/sqliteStore.spec.ts "three processes opening at once" can fail under full-suite load; passes alone. Re-run alone before calling it a failure.
 
 ## Live calls
-Parallel requests used: 0 of 150. Model (OpenAI, `.env.bench`) calls: 0. No message to any phone.
+Live 19.2 completed: **150 of 150 Parallel requests used. No further Parallel calls in run 8.** Baseline 100; grocery follow-up 40; cap-off follow-up 10. OpenAI extraction ran successfully; token usage was not collected. No message to any phone. Raw output: reports/run8-search-cap-on.txt and reports/run8-search-followup.txt.
+
+Results: 8 checked prices from 9 attempted cap-on finds (3 skipped); 9 checked grocery prices from 20 attempts; 0 Clubcard prices from the 10 listed offer candidates; 1 checked cap-off find (11 skipped). The one paired find is insufficient to change SEND_CAP_TO_SEARCH. Extra comparison-site trial, 5-item live reuse check, full cap comparison, timeout breakdown and token/cost accounting remain unproven. Keep 19.2 partial; do not increase the authorized ceiling silently.
 
 ## Ports
 4400 (PID 79226), 4401 (PID 79149) and 4410 (PID 20267) present at start; never touched. This run uses 4421 and up.
@@ -38,4 +40,30 @@ Parallel requests used: 0 of 150. Model (OpenAI, `.env.bench`) calls: 0. No mess
 | 19.1 privacy draft | PASS (round 2) | 12df1037, rework a9aecd89 | doc only | 1 | 12 [OWNER] gaps; 4 low wording notes + re-check owe-note field line after 17.3 rework -> fold into 19.3 |
 | (note) 14 Nov ~10:00 | weekly Opus limit hit (reviews stopped); resumed 16:40 after account switch. splitMath sweep timeout raised to 30s (7ed6009d) - it failed every full run under load | 7ed6009d | | | |
 
-| 18.1 bank required + 18.2 plan auto | building together (shared router.ts/types.ts/scheduler.ts/.env.example: one commit) | | | | 18.2 built: 7,285 passed. 18.2 decision: during 28-day block after undo, suggestion for those categories is neither applied nor asked |
+| 18.1 bank required | rework committed; review pending recovery | 1e00bfeb, 5542da6b | | | Last review requested before provider limit; do not infer PASS |
+| 18.2 plan auto | rework committed; review pending recovery | 1e00bfeb, 6e78de3b | | | Changes only after non-refused review send; last review requested before provider limit |
+| 18.3 Plaid | built; review pending recovery | b13f7e59 | | | Fixtures only; no Plaid keys |
+| RESUME (14 Nov 17:48) | Codex recovered checkout at 6e78de3b, clean | 6e78de3b | 7,336 passed, 2 skipped | | typecheck 0; e2e 0, tracked out/ unchanged. No dependencies changed |
+| 19.2 benchmark preparation | fixed typed-budget forwarding; EVAL_SEARCH_SEND_CAP=0 allows comparison | uncommitted | targeted regression failed before fix, passed after | | PARTIAL: 150/150 requests consumed; details above. No more live calls in this run. Defaults unchanged |
+
+
+## Offline candidate prepared — 14 November 2026, 19:10
+
+Owner instruction: finish what can be done, review at the end. No new review
+agents started. Added five combined-feature journeys (run8-e2e.spec.ts), updated
+PLAN/REPORT and phase documents, and prepared RUN8-REVIEW-HANDOFF.md.
+
+Isolated candidate gates: typecheck 0; Vitest 0 (143 files, 7,342 passed,
+2 skipped); e2e 0 (all personas zero problems); eval:plan 0 (4/6/20 weeks).
+Fresh baseline e2e at 7ae26dc1 also exits 0 and matches all five output files
+byte-for-byte. Dependencies unchanged. Implementation/test changes are local
+and uncommitted. Phase 19.3 documents and 19.4 combined journeys are prepared
+for final review; independent acceptance/final review remain pending.
+
+Known baseline issue exposed by the new journey: with RUNWAY_ENABLED off,
+“I've got £120 until the 15th” logs £120 as spending, reproduced on 7ae26dc1.
+The initial new expectation was corrected to preserve that required baseline;
+no existing tests changed. Final reviewer must see this limit.
+
+No more live search calls (150/150 consumed). No template submission,
+production deployment, real messaging, billing or bank-provider calls.

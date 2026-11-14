@@ -1,0 +1,39 @@
+Find half: full (search, page read, model extraction, price checks)
+ #  query                  found    shop                                      price  loyalty  page date   secs
+ 1  running shoes          yes      Rugby Heaven (rugby-heaven.co.uk)         £40    -        2026-11-14  11.4
+ 2  air fryer              yes      wilko (wilko.com)                         £45    -        2026-11-14  18.6
+ 3  headphones             no       (empty)                                   -      -        -           21.5
+ 4  kettle                 yes      B&Q (diy.com)                             £25    -        2026-11-14  12.2
+ 5  winter coat            yes      Decathlon (decathlon.co.uk)               £76    -        2026-11-14  7.8
+ 6  wireless earbuds       yes      Box (box.co.uk)                           £25    -        2026-11-14  27.6
+ 7  desk lamp              yes      ValueLights (valuelights.co.uk)           £7.99  -        2026-11-14  27.6
+ 8  yoga mat               yes      northerngymequipment.com (northerngymequ  £5.59  -        2026-11-13  9.0
+ 9  backpack               yes      Mountain Warehouse (mountainwarehouse.co  £30    -        2026-11-14  10.6
+10  electric toothbrushes  skipped  -                                         -      -        -           -
+11  bluetooth speaker      skipped  -                                         -      -        -           -
+12  hair dryer             skipped  -                                         -      -        -           -
+Found 8 of 12. Parallel requests used: 100 (cap 100).
+Grocery half: full (search, page read, model extraction, price checks)
+ #  query                                     found    shop  price  loyalty  page date  secs
+ 1  Warburtons medium sliced white bread 800  skipped  -     -      -        -          -
+ 2  Heinz baked beans 4 x 415g (Tesco) [CC]   skipped  -     -      -        -          -
+ 3  Lurpak spreadable slightly salted 500g (  skipped  -     -      -        -          -
+ 4  Coca-Cola zero sugar 8 x 330ml (Tesco) [  skipped  -     -      -        -          -
+ 5  Cathedral City mature cheddar 350g (Tesc  skipped  -     -      -        -          -
+ 6  Yeo Valley natural yogurt 950g (Tesco) [  skipped  -     -      -        -          -
+ 7  McVitie's digestives 400g (Tesco) [CC]    skipped  -     -      -        -          -
+ 8  Pringles original 185g (Tesco) [CC]       skipped  -     -      -        -          -
+ 9  PG Tips 160 tea bags (Tesco) [CC]         skipped  -     -      -        -          -
+10  Kenco smooth instant coffee 100g (Tesco)  skipped  -     -      -        -          -
+11  semi skimmed milk 2.272l (Tesco)          skipped  -     -      -        -          -
+12  free range eggs 12 pack (Tesco)           skipped  -     -      -        -          -
+13  bananas loose (Tesco)                     skipped  -     -      -        -          -
+14  semi skimmed milk 2.272l (Sainsbury's)    skipped  -     -      -        -          -
+15  Hovis soft white medium bread 800g (Sain  skipped  -     -      -        -          -
+16  chicken breast fillets 650g (Asda)        skipped  -     -      -        -          -
+17  mature cheddar 400g (Morrisons)           skipped  -     -      -        -          -
+18  whole milk 2 pints (Aldi)                 skipped  -     -      -        -          -
+19  free range eggs 6 pack (Lidl)             skipped  -     -      -        -          -
+20  sourdough loaf (Waitrose)                 skipped  -     -      -        -          -
+Found 0 of 20; Clubcard price shown for 0 of 10 known offers. Parallel requests used: 0 (cap left 0).
+Parallel requests used in all: 100 (cap 100).
