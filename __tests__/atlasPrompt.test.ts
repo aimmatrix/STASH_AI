@@ -22,6 +22,12 @@ import {
     toGeminiRestBody,
     type AtlasTurnInput,
     SOLON_PROPOSAL_KINDS,
+    ATLAS_GLOBAL_CORE,
+    ATLAS_EASY_TURN_INTENTS,
+    atlasAccountRules,
+    atlasContextShape,
+    compactContextJSON,
+    solonAccountRules,
 } from '../supabase/functions/_shared/atlasPrompt';
 import type { UserSignals } from '../supabase/functions/_shared/userSignals';
 import { readPlansContext, renderPlansBlock } from '../supabase/functions/_shared/purchaseCheck';
@@ -278,7 +284,9 @@ describe('intent-gated blocks', () => {
         expect(atlas(ng, 'suya 2k, keke 500')).not.toContain('TROUBLESHOOTING');
         expect(atlas(ng, 'how do I add a transaction?')).toContain('APP KNOWLEDGE');
         expect(atlas(ng, 'how do I add a transaction?')).toContain('TROUBLESHOOTING');
-        expect(atlas(ng, 'Hiii')).toContain('APP KNOWLEDGE');
+        // A plain hello no longer carries the manual (2026-11-10); an unrecognised turn still does.
+        expect(atlas(ng, 'Hiii')).not.toContain('APP KNOWLEDGE');
+        expect(atlas(ng, 'what is this')).toContain('APP KNOWLEDGE');
     });
 
     it('carries the complaint, nearby and budget-meals blocks only when the turn needs them', () => {
@@ -358,7 +366,9 @@ describe('static first, per-turn data last', () => {
             userMessage: 'abeg I fit buy suya 2k today?', userSignals: signalsFixture(2), languageDirective: '\n\nLANGUAGE: Reply in French.',
         }));
         const at = (s: string) => prompt.indexOf(s);
-        expect(at('OUTPUT (always')).toBeGreaterThan(0);
+        // Global rules, then the user's, then OUTPUT, then the persona core
+        // (TRUST BOUNDARY) right before the live data, as before 2026-11-10.
+        expect(at('OUTPUT (always')).toBeGreaterThan(ATLAS_GLOBAL_CORE.length - 1);
         expect(at('TRUST BOUNDARY')).toBeGreaterThan(at('OUTPUT (always'));
         expect(at('LIVE FINANCIAL CONTEXT:\n')).toBeGreaterThan(at('TRUST BOUNDARY'));
         expect(at('USER SIGNALS (computed by Stash')).toBeGreaterThan(at('LIVE FINANCIAL CONTEXT:\n'));
@@ -373,9 +383,11 @@ describe('static first, per-turn data last', () => {
             regionCode: 'GB', currencySymbol: '£', currencyCode: 'GBP',
             contextJSON: JSON.stringify({ ...ng.context, wallet_balance: '£999.00', user_name: 'Sam' }, null, 2),
         }));
-        const prefix = a.slice(0, a.indexOf('TRUST BOUNDARY'));
-        expect(prefix.length).toBeGreaterThan(15_000);
-        expect(b.startsWith(prefix)).toBe(true);
+        // The global layer: every Atlas user and turn starts with it. ~2.3k
+        // tokens, over the 1,024-token minimum both providers cache.
+        expect(ATLAS_GLOBAL_CORE.length).toBeGreaterThan(8_000);
+        expect(a.startsWith(ATLAS_GLOBAL_CORE)).toBe(true);
+        expect(b.startsWith(ATLAS_GLOBAL_CORE)).toBe(true);
     });
 });
 
@@ -976,5 +988,234 @@ describe('plan_day in the prompt', () => {
         const without = props(withPlans(ng, planFields, { clientCaps: MAIN_V2_CAPS }));
         expect(without.kind.enum).not.toContain('plan_day');
         expect(without.label).toBeUndefined();
+    });
+});
+
+
+// ── Prompt diet (2026-11-10): layers, size budgets, gated rules ─────────────
+
+describe('prompt layers keep the cacheable prefix stable', () => {
+    const ng = fixtures.personas.find((p) => p.id === 'ng_thin')!;
+    const uk = fixtures.personas.find((p) => p.id === 'uk_loan')!;
+    const commonPrefix = (a: string, b: string) => {
+        let i = 0;
+        while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+        return i;
+    };
+    const atlas = (p: Persona, userMessage: string, o: Partial<AtlasTurnInput> = {}) => buildAtlasSystemPrompt(turnFor(p, 'text', { userMessage, ...o }));
+
+    it('two turns of one user with different intents share the global and session layers', () => {
+        const log = atlas(ng, 'spent 2k on suya');
+        const money = atlas(ng, 'how am I doing this month?');
+        const appHelp = atlas(ng, 'how do I add a transaction?');
+        const afford = atlas(ng, 'Can I afford a new phone case this week?', { userSignals: signalsFixture(2) });
+        // Everything before this turn's own rules is shared.
+        const turnStart = (p: string) => p.indexOf('\nCURRENCY EXCHANGE:');
+        expect(commonPrefix(log, money)).toBeGreaterThanOrEqual(turnStart(log));
+        expect(commonPrefix(log, afford)).toBeGreaterThanOrEqual(turnStart(log));
+        expect(commonPrefix(log, appHelp)).toBeGreaterThanOrEqual(appHelp.indexOf('APP HELP / SUPPORT'));
+        // ...and the shared part is most of the rules.
+        expect(turnStart(log)).toBeGreaterThan(ATLAS_GLOBAL_CORE.length + 4_000);
+    });
+
+    it('different users share the whole global layer, and nothing per user or per turn is in it', () => {
+        const a = atlas(ng, 'hi');
+        const b = atlas(uk, 'Can I afford a new phone case this week?', { coachIntensity: 'direct', roastMode: false });
+        expect(commonPrefix(a, b)).toBeGreaterThanOrEqual(ATLAS_GLOBAL_CORE.length);
+        expect(ATLAS_GLOBAL_CORE).not.toMatch(/₦|£|\$\d|Rule \d/);
+        expect(ATLAS_GLOBAL_CORE).not.toContain('LIVE FINANCIAL CONTEXT:\n{');
+    });
+
+    it('a roast turn and a normal turn still share the global layer', () => {
+        expect(atlas(ng, 'roast me', { roastMode: true }).startsWith(ATLAS_GLOBAL_CORE)).toBe(true);
+    });
+});
+
+describe('prompt size budgets (characters; about 4 per token)', () => {
+    const ng = fixtures.personas.find((p) => p.id === 'ng_rich')!;
+    const atlas = (userMessage: string) => buildAtlasSystemPrompt(turnFor(ng, 'text', { userMessage, userSignals: signalsFixture(12) }));
+    // Measured 2026-11-10 after the diet, with headroom. Before it the same
+    // turns ran about 8k characters larger. A budget that fails means the
+    // prompt grew: trim it, or raise the budget on purpose in review.
+    it.each([
+        ['greeting', 'hi', 32_000],
+        ['log', 'spent 2k on suya', 34_000],
+        ['money', 'how am I doing this month?', 34_000],
+        ['afford', 'Can I afford a new phone case this week?', 34_000],
+        ['app help', 'how do I add a transaction?', 48_000],
+    ])('%s turn stays under its budget', (_label, message, budget) => {
+        expect(atlas(message).length).toBeLessThan(budget);
+    });
+
+    it('a plain hello no longer carries the app manual', () => {
+        expect(atlas('hi')).not.toContain('APP KNOWLEDGE');
+        expect(atlas('hi').length).toBeLessThan(atlas('how do I add a transaction?').length - 10_000);
+    });
+});
+
+describe('account rules ride only with the data they describe', () => {
+    const base = { currency: 'GBP', credit_cards: { cards: [] }, cash_accounts: [], debit_cards: [], debts: { count: 0, debts: [] }, overdrafts: { accounts: [] }, spending_history: null, is_irregular_income: false };
+    const ctx = (o: Record<string, unknown> = {}) => JSON.stringify({ ...base, ...o });
+
+    it('a user with nothing tracked gets one NOT TRACKED line instead of the long rules', () => {
+        const rules = atlasAccountRules(atlasContextShape(ctx()));
+        expect(rules).not.toContain('PER-CARD AWARENESS');
+        expect(rules).not.toContain('PER-ACCOUNT AWARENESS');
+        expect(rules).not.toContain('PER-DEBIT-CARD AWARENESS');
+        expect(rules).not.toContain('DEBTS & OVERDRAFTS AWARENESS');
+        expect(rules).not.toContain('MULTI-CURRENCY AWARENESS');
+        expect(rules).not.toContain('IRREGULAR INCOME RULES');
+        expect(rules).toContain('NOT TRACKED: this user has no credit cards, cash accounts, debit cards or debts or overdrafts in Stash');
+        expect(rules).toContain('MULTI-MONTH SPENDING HISTORY: none is available for this user yet');
+    });
+
+    it('each rule comes back when its data is there', () => {
+        const rules = atlasAccountRules(atlasContextShape(ctx({
+            credit_cards: { cards: [{ name: 'Amex', currency: 'USD' }] },
+            cash_accounts: [{ name: 'Monzo', currency: 'GBP' }],
+            debit_cards: [{ name: 'Halifax', currency: 'GBP' }],
+            overdrafts: { accounts: [{ name: 'Monzo' }] },
+            spending_history: { months_covered: 3 },
+            is_irregular_income: true,
+        })));
+        for (const head of ['PER-CARD AWARENESS', 'PER-ACCOUNT AWARENESS', 'PER-DEBIT-CARD AWARENESS', 'DEBTS & OVERDRAFTS AWARENESS', 'MULTI-MONTH SPENDING HISTORY: contextJSON', 'MULTI-CURRENCY AWARENESS', 'IRREGULAR INCOME RULES']) {
+            expect(rules).toContain(head);
+        }
+        expect(rules).not.toContain('NOT TRACKED');
+    });
+
+    it('tracked debts alone bring the debts rule; one currency keeps the multi-currency rule out', () => {
+        const rules = atlasAccountRules(atlasContextShape(ctx({ debts: { count: 2, debts: [{ name: 'Loan' }] }, cash_accounts: [{ name: 'Main', currency: 'gbp' }] })));
+        expect(rules).toContain('DEBTS & OVERDRAFTS AWARENESS');
+        expect(rules).not.toContain('MULTI-CURRENCY AWARENESS');
+        expect(rules).toContain('no credit cards or debit cards in Stash');
+    });
+
+    it('a failed read is never presented as "none tracked" (review, PR #240)', () => {
+        const failed = ctx({ data_incomplete: true, data_incomplete_fields: ['credit_cards', 'debts', 'spending_history'] });
+        for (const rules of [atlasAccountRules(atlasContextShape(failed)), solonAccountRules(atlasContextShape(failed))]) {
+            expect(rules).toContain("NOT LOADED: this user's credit cards or debts could not be loaded this time");
+            expect(rules).toContain('NOT TRACKED: this user has no cash accounts or debit cards in Stash');
+            expect(rules).not.toMatch(/NOT TRACKED[^\n]*credit cards/);
+        }
+        expect(atlasAccountRules(atlasContextShape(failed))).toContain('MULTI-MONTH SPENDING HISTORY: it could not be loaded this time');
+        // The client's whole-context fallback marks everything missing.
+        const all = atlasAccountRules(atlasContextShape(ctx({ data_incomplete: true, data_incomplete_fields: ['all'] })));
+        expect(all).not.toContain('NOT TRACKED');
+        expect(all).toContain("NOT LOADED: this user's credit cards, cash accounts, debit cards, debts or overdrafts");
+        // A failed cash-account read leaves overdrafts unknown too.
+        expect(atlasAccountRules(atlasContextShape(ctx({ data_incomplete_fields: ['cash_accounts'] })))).toContain("NOT LOADED: this user's cash accounts or overdrafts");
+    });
+
+    it('a loaded overdraft does not hide a failed debts read, nor a loaded debt a failed overdraft read', () => {
+        const debtsFailed = atlasAccountRules(atlasContextShape(ctx({ overdrafts: { accounts: [{ name: 'Monzo' }] }, data_incomplete_fields: ['debts'] })));
+        expect(debtsFailed).toContain('DEBTS & OVERDRAFTS AWARENESS');
+        expect(debtsFailed).toContain("NOT LOADED: this user's debts could not be loaded");
+        const overdraftsFailed = atlasAccountRules(atlasContextShape(ctx({ debts: { count: 1, debts: [{ name: 'Loan' }] }, data_incomplete_fields: ['cash_accounts'] })));
+        expect(overdraftsFailed).toContain('DEBTS & OVERDRAFTS AWARENESS');
+        expect(overdraftsFailed).toContain("NOT LOADED: this user's cash accounts or overdrafts could not be loaded");
+    });
+
+    it('a field an older client never sends is unknown: its full rule stays and it is never "none tracked" (review, PR #240)', () => {
+        const old = JSON.stringify({ currency: 'GBP', credit_cards: { cards: [] }, debts: { count: 0, debts: [] }, overdrafts: { accounts: [] } });
+        for (const rules of [atlasAccountRules(atlasContextShape(old)), solonAccountRules(atlasContextShape(old))]) {
+            expect(rules).toContain('PER-ACCOUNT AWARENESS');
+            expect(rules).toContain('PER-DEBIT-CARD AWARENESS');
+            expect(rules).toContain('MULTI-MONTH SPENDING HISTORY: contextJSON');
+            expect(rules).toContain('NOT TRACKED: this user has no credit cards or debts or overdrafts in Stash');
+            expect(rules).not.toMatch(/NOT TRACKED[^\n]*(cash accounts|debit cards)/);
+        }
+        const noDebtKeys = atlasAccountRules(atlasContextShape(JSON.stringify({ currency: 'GBP', credit_cards: { cards: [] }, cash_accounts: [], debit_cards: [], spending_history: null })));
+        expect(noDebtKeys).toContain('DEBTS & OVERDRAFTS AWARENESS');
+        expect(noDebtKeys).not.toContain('debts or overdrafts in Stash');
+    });
+
+    it('the app sends the two fields the irregular-income rules branch on (review, PR #243)', () => {
+        const src = fs.readFileSync(path.join(__dirname, '../lib/atlasContext.ts'), 'utf8');
+        expect(src).toMatch(/is_irregular_income: isIrregularIncome,/);
+        expect(src).toMatch(/has_income_estimate: hasEstimate,/);
+        expect(src).toMatch(/stretch_horizon_days: stretchHorizonDays,/);
+    });
+
+    it('keeps the irregular-income rules when the client never sent the flag, drops them only on an explicit false', () => {
+        expect(atlasAccountRules(atlasContextShape(JSON.stringify({ currency: 'NGN' })))).toContain('IRREGULAR INCOME RULES');
+        expect(atlasAccountRules(atlasContextShape(ctx({ is_irregular_income: false })))).not.toContain('IRREGULAR INCOME RULES');
+        expect(atlasAccountRules(atlasContextShape(ctx({ is_irregular_income: true })))).toContain('IRREGULAR INCOME RULES');
+    });
+
+    it('the never-say-which-debt-first safeguard stays on every turn, with or without tracked debts', () => {
+        const ng = fixtures.personas.find((p) => p.id === 'ng_thin')!;
+        const message = 'I owe my cousin 50k and a loan app 30k, which should I pay first?';
+        expect(buildAtlasSystemPrompt(turnFor(ng, 'text', { userMessage: message, contextJSON: ctx() }))).toContain('never dictate which debt to repay first');
+        expect(buildSolonSystemPrompt(turnFor(ng, 'voice', { userMessage: message, contextJSON: ctx() }))).toContain('never dictate which debt to repay first');
+    });
+
+    it('a context that is not JSON keeps every rule', () => {
+        const rules = atlasAccountRules(atlasContextShape('not json'));
+        expect(atlasContextShape('not json')).toBeNull();
+        expect(rules).toContain('PER-CARD AWARENESS');
+        expect(rules).toContain('IRREGULAR INCOME RULES');
+        expect(rules).not.toContain('NOT TRACKED');
+        expect(solonAccountRules(null)).toContain('PER-CARD AWARENESS');
+    });
+
+    it('Solon gets the same gating', () => {
+        const rules = solonAccountRules(atlasContextShape(ctx()));
+        expect(rules).not.toContain('PER-CARD AWARENESS');
+        expect(rules).toContain('NOT TRACKED');
+    });
+});
+
+describe('the live context is sent compact and complete', () => {
+    it('keeps every key and value and drops only the indentation', () => {
+        const ctx = { wallet_balance: '£86.50', goals: [{ name: 'Laptop', plan_facts: { affordable: null } }], cards: [], zero: 0, no: false };
+        const pretty = JSON.stringify(ctx, null, 2);
+        const compact = compactContextJSON(pretty);
+        expect(JSON.parse(compact)).toEqual(ctx);
+        expect(compact.length).toBeLessThan(pretty.length * 0.8);
+        expect(compact).not.toContain('\n');
+    });
+
+    it('passes anything that is not JSON through untouched', () => {
+        expect(compactContextJSON('not { json')).toBe('not { json');
+    });
+
+    it('both personas get the compact context', () => {
+        const ng = fixtures.personas.find((p) => p.id === 'ng_thin')!;
+        const pretty = JSON.stringify(ng.context, null, 2);
+        expect(buildAtlasSystemPrompt(turnFor(ng, 'text', { contextJSON: pretty }))).toContain(`LIVE FINANCIAL CONTEXT:\n${JSON.stringify(ng.context)}`);
+        expect(buildSolonSystemPrompt(turnFor(ng, 'voice'))).not.toContain('LIVE FINANCIAL CONTEXT:\n{\n');
+    });
+});
+
+describe('easy-turn model (off by default)', () => {
+    const ng = fixtures.personas.find((p) => p.id === 'ng_thin')!;
+    const req = (userMessage: string, o: Partial<AtlasTurnInput> = {}, easyTurnModel?: string | null) =>
+        buildAtlasRequest(turnFor(ng, 'text', { userMessage, ...o }), { model: 'gemini-3.8-flash', ...(easyTurnModel !== undefined ? { easyTurnModel } : {}) });
+
+    it('changes nothing when unset', () => {
+        expect(req('hi').model).toBe('gemini-3.8-flash');
+        expect(req('spent 2k on suya', {}, null).model).toBe('gemini-3.8-flash');
+        expect(req('hi', {}, '  ').model).toBe('gemini-3.8-flash');
+    });
+
+    it('when set, runs a greeting or a simple log on it, and nothing else', () => {
+        expect(ATLAS_EASY_TURN_INTENTS).toEqual(['greeting', 'log']);
+        expect(req('hi', {}, 'gemini-3.5-flash-lite').model).toBe('gemini-3.5-flash-lite');
+        expect(req('spent 2k on suya', {}, 'gemini-3.5-flash-lite').model).toBe('gemini-3.5-flash-lite');
+        expect(req('Can I afford a new phone case this week?', {}, 'gemini-3.5-flash-lite').model).toBe('gemini-3.8-flash');
+        expect(req('how do I add a transaction?', {}, 'gemini-3.5-flash-lite').model).toBe('gemini-3.8-flash');
+        expect(req('hi', { roastMode: true }, 'gemini-3.5-flash-lite').model).toBe('gemini-3.8-flash');
+    });
+
+    it('never applies to Solon voice turns', () => {
+        const voice = buildAtlasRequest(turnFor(ng, 'voice', { userMessage: 'hi' }), { model: 'gemini-3.8-flash', easyTurnModel: 'gemini-3.5-flash-lite' });
+        expect(voice.model).toBe('gemini-3.8-flash');
+    });
+
+    it('drops the legacy 2.5 thinkingBudget override on the easy model', () => {
+        const r = buildAtlasRequest(turnFor(ng, 'text', { userMessage: 'hi' }), { model: 'gemini-2.5-flash', thinkingConfig: { thinkingBudget: 0 }, easyTurnModel: 'gemini-3.5-flash-lite' });
+        expect(r.model).toBe('gemini-3.5-flash-lite');
+        expect(JSON.stringify(r.generationConfig)).not.toContain('thinkingBudget');
     });
 });

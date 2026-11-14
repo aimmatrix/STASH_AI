@@ -492,3 +492,33 @@ describe('copy (i18n)', () => {
         for (const s of GOAL_PLAN_REMINDER_UI_STRINGS) expect(s).not.toMatch(/\b(transfer|move £|moves? to)\b/i);
     });
 });
+
+describe('reminder switch on the White theme', () => {
+    const { StyleSheet } = require('react-native');
+    const { setActiveTheme } = require('../lib/theme/applyTheme');
+    const { WHITE_ON_FILL, contrastOnWhite, parseColor } = require('../lib/theme/themeColors');
+    const trackColor = () => {
+        const [track] = switchOf().findAll((n: { props: { style?: unknown } }) => StyleSheet.flatten(n.props.style)?.width === 46);
+        return StyleSheet.flatten(track.props.style).backgroundColor as string;
+    };
+
+    afterEach(() => setActiveTheme('stash'));
+
+    it('keeps the off track clearly visible against its white thumb', async () => {
+        setActiveTheme('white');
+        const { ref } = setup();
+        await open(ref, 'proposal');
+        await act(async () => { fireEvent.press(switchOf()); });
+        expect(switchOf().props.accessibilityState).toMatchObject({ checked: false });
+        // The thumb is near-white, so the track needs 3:1 against white to be seen.
+        expect(contrastOnWhite(parseColor(WHITE_ON_FILL))).toBeLessThan(1.05);
+        expect(contrastOnWhite(parseColor(trackColor()))).toBeGreaterThanOrEqual(3);
+    });
+
+    it('leaves the off track as it was on Stash', async () => {
+        const { ref } = setup();
+        await open(ref, 'proposal');
+        await act(async () => { fireEvent.press(switchOf()); });
+        expect(trackColor()).toBe('#374151');
+    });
+});

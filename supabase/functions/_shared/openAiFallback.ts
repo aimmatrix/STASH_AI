@@ -45,6 +45,24 @@ export const GROQ_API_BASE = 'https://api.groq.com/openai/v1';
 /** gpt-4o-mini is the model this repo already runs in production (stash-bot-mind); override with OPENAI_FALLBACK_MODEL. */
 export const DEFAULT_OPENAI_FALLBACK_MODEL = 'gpt-4o-mini';
 
+/**
+ * Requests that carry an image or a PDF go to this model instead (override
+ * with OPENAI_VISION_MODEL; "off" keeps them on the text model).
+ *
+ * Why (2026-11-10): gpt-4o-mini bills images at 2,833 base + 5,667 tokens per
+ * 512 px tile, 33x gpt-4o's rate. A 1170x2532 bank screenshot becomes
+ * 768x1662 = 2x4 tiles = 48,169 tokens ($0.0072 at $0.15/M), which is the
+ * 37K-49K seen per scan in ai_calls. gpt-4.1-mini counts 32 px patches with a
+ * 1.62 multiplier inside a 2048 px / 6,144-patch budget: the same screenshot
+ * is 946x2048 = 30x64 = 1,920 patches = 3,111 tokens ($0.0012 at $0.40/M),
+ * about 6x cheaper, and it sees the image at 946 px wide instead of 768, so
+ * small text is no harder to read. Source: OpenAI "Images and vision" and
+ * model pages, read 2026-11-10. Both models shut down on 2027-01-14.
+ * detail:"low" was rejected: on gpt-4o-mini it is a fixed 512 px view, too
+ * small for a bank screenshot.
+ */
+export const DEFAULT_OPENAI_VISION_MODEL = 'gpt-4.1-mini';
+
 /** Used only by shopping search today; override with GROQ_FALLBACK_MODEL. */
 export const DEFAULT_GROQ_FALLBACK_MODEL = 'qwen/qwen3.8-27b';
 
@@ -106,6 +124,27 @@ type Part = Record<string, any>;
 
 const GEMINI_ONLY_TOOL_KEYS = ['googleSearch', 'googleSearchRetrieval', 'codeExecution', 'googleMaps', 'urlContext', 'retrieval'];
 
+function isGeminiOnlyTool(t: unknown): boolean {
+    return !!t && typeof t === 'object' && GEMINI_ONLY_TOOL_KEYS.some((k) => k in (t as object));
+}
+
+/**
+ * True when the model options alone show the call cannot run on OpenAI
+ * (grounding, Maps, code execution). Checked before skipping a dead Gemini
+ * account: such calls still go to Gemini and fail with its own error.
+ */
+export function requestNeedsGemini(modelOpts: Record<string, unknown> | null | undefined): boolean {
+    const tools = modelOpts?.tools;
+    return Array.isArray(tools) && tools.some(isGeminiOnlyTool);
+}
+
+/** True when a chat/completions request carries an image or a PDF. */
+export function hasMediaInput(req: ChatCompletionRequest): boolean {
+    return req.messages.some((m) =>
+        Array.isArray(m.content) && (m.content as { type?: unknown }[]).some((c) => c?.type === 'image_url' || c?.type === 'file')
+    );
+}
+
 /** Gemini schemas use upper-case type names (OBJECT, STRING); JSON Schema wants lower case. */
 function lowerCaseTypes(schema: unknown): unknown {
     if (Array.isArray(schema)) return schema.map(lowerCaseTypes);
@@ -158,7 +197,7 @@ export function toChatCompletionRequest(model: string, payload: Record<string, a
     const tools = Array.isArray(payload.tools) ? payload.tools : [];
     const functionDeclarations: Array<Record<string, any>> = [];
     for (const t of tools) {
-        if (GEMINI_ONLY_TOOL_KEYS.some((k) => t && k in t)) {
+        if (isGeminiOnlyTool(t)) {
             throw new OpenAiUnsupportedError('Gemini-only tool (grounding / code execution) cannot run on OpenAI');
         }
         if (Array.isArray(t?.functionDeclarations)) functionDeclarations.push(...t.functionDeclarations);
@@ -255,12 +294,17 @@ export function fromChatCompletion(json: any): GeminiRestResponse {
     if (!parts.length && typeof msg.refusal === 'string' && msg.refusal) parts.push({ text: msg.refusal });
     const finishReason = msg.refusal && !msg.content ? 'SAFETY' : FINISH[String(choice?.finish_reason ?? 'stop')] ?? 'STOP';
     const u = json?.usage ?? {};
+    // Automatic prompt caching (prompts over 1,024 tokens). prompt_tokens
+    // already includes them, as Gemini's promptTokenCount does, so this lands
+    // in ai_calls.meta.cached_tokens the same way for both providers.
+    const cached = u?.prompt_tokens_details?.cached_tokens;
     return withHelpers({
         candidates: [{ content: { role: 'model', parts }, finishReason }],
         usageMetadata: {
             promptTokenCount: u.prompt_tokens ?? 0,
             candidatesTokenCount: u.completion_tokens ?? 0,
             totalTokenCount: u.total_tokens ?? 0,
+            ...(typeof cached === 'number' && Number.isFinite(cached) ? { cachedContentTokenCount: cached } : {}),
         },
         modelVersion: json?.model,
     });
@@ -277,10 +321,12 @@ export class OpenAiGeminiClient {
     private readonly apiKey: string;
     private readonly fetchImpl: FetchLike;
     private readonly baseUrl: string;
-    constructor(apiKey: string, opts: { fetch?: FetchLike; baseUrl?: string } = {}) {
+    private readonly visionModel: string | null;
+    constructor(apiKey: string, opts: { fetch?: FetchLike; baseUrl?: string; visionModel?: string | null } = {}) {
         this.apiKey = apiKey;
         this.fetchImpl = opts.fetch ?? ((input, init) => fetch(input, init));
         this.baseUrl = (opts.baseUrl ?? OPENAI_API_BASE).replace(/\/+$/, '');
+        this.visionModel = opts.visionModel ?? null;
     }
 
     getGenerativeModel(params: ModelParams, requestOptions: RequestOptions = {}): GeminiRestModel {
@@ -290,6 +336,23 @@ export class OpenAiGeminiClient {
     /** @internal */
     async request(model: string, payload: Record<string, unknown>, opts: RequestOptions = {}): Promise<{ response: GeminiRestResponse }> {
         const body = toChatCompletionRequest(model, payload);
+        const vision = this.visionModel && this.visionModel !== model && hasMediaInput(body) ? this.visionModel : null;
+        if (vision) {
+            try {
+                return await this.send({ ...body, model: vision }, vision, opts);
+            } catch (e) {
+                // The account cannot use the vision model (retired, not
+                // enabled): run the same request on the text model rather than
+                // fail the scan. Any other error is the request's own.
+                const status = httpStatusOf(e);
+                if (status !== 404 && status !== 403) throw e;
+                console.error('[openAiFallback] vision model unavailable — using the text model', { vision, model, status });
+            }
+        }
+        return this.send(body, model, opts);
+    }
+
+    private async send(body: ChatCompletionRequest, model: string, opts: RequestOptions): Promise<{ response: GeminiRestResponse }> {
         const url = `${this.baseUrl}/chat/completions`;
         const controller = new AbortController();
         let timedOut = false;
@@ -331,7 +394,13 @@ export class OpenAiGeminiClient {
                 if (timedOut) throw new TimeoutError(`openai ${model}`, opts.timeout as number);
                 throw new OpenAiRestError(`Error reading response from ${url}: ${(e as Error)?.message ?? String(e)}`, res.status);
             }
-            return { response: fromChatCompletion(json) };
+            const response = fromChatCompletion(json);
+            // The model id this request was SENT to (vision routing may differ
+            // from the one the caller asked for). Telemetry records it as
+            // ai_calls.model so cost reports price the call correctly;
+            // modelVersion keeps the dated id OpenAI served.
+            (response as { requestModel?: string }).requestModel = model;
+            return { response };
         } finally {
             if (timer) clearTimeout(timer);
             opts.signal?.removeEventListener('abort', onAbort);
@@ -371,7 +440,14 @@ export function getOpenAiFallbackClient(env: EnvSource = envOverride ?? denoEnv(
     const key = env('OPENAI_API_KEY')?.trim();
     if (!key) return null;
     if (/^(off|0|false|no)$/i.test(env('AI_FALLBACK_OPENAI')?.trim() ?? '')) return null;
-    return new OpenAiGeminiClient(key, fetchImpl ? { fetch: fetchImpl } : {});
+    return new OpenAiGeminiClient(key, { visionModel: openAiVisionModelId(env), ...(fetchImpl ? { fetch: fetchImpl } : {}) });
+}
+
+/** The model for requests with an image or PDF; null when OPENAI_VISION_MODEL=off. */
+export function openAiVisionModelId(env: EnvSource = envOverride ?? denoEnv()): string | null {
+    const v = env('OPENAI_VISION_MODEL')?.trim();
+    if (v && /^(off|0|false|no|none)$/i.test(v)) return null;
+    return v || DEFAULT_OPENAI_VISION_MODEL;
 }
 
 export function groqFallbackModelId(env: EnvSource = envOverride ?? denoEnv()): string {

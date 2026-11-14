@@ -16,7 +16,7 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/images/icon.png",
+      "image": "./assets/images/splash-tile.png",
       "resizeMode": "contain",
       "backgroundColor": "#111827"
     },
@@ -26,13 +26,13 @@
       "infoPlist": {
         "NSFaceIDUsageDescription": "Stash AI uses Face ID to keep your financial data private and secure.",
         "NSCalendarsUsageDescription": "Stash AI analyzes your finance calendar to provide smarter budget insights.",
-        "NSLocationWhenInUseUsageDescription": "Stash uses your location only when you ask Atlas for nearby recommendations, or at the moment you capture a Summer Challenge photo to verify where it was taken.",
+        "NSLocationWhenInUseUsageDescription": "Stash uses your location only when you ask Atlas for nearby recommendations, to find real places and prices around you.",
         "ITSAppUsesNonExemptEncryption": false,
         "LSApplicationQueriesSchemes": [
           "instagram-stories",
           "snapchat"
         ],
-        "NSCameraUsageDescription": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live — gallery uploads are not part of challenges."
+        "NSCameraUsageDescription": "Stash AI uses your camera only when you choose to scan a receipt, bill or bank statement, or add a photo in chat, so it can read the details for you."
       },
       "bundleIdentifier": "com.ammadd04.stashai",
       "buildNumber": "154",
@@ -286,7 +286,7 @@
         {
           "photosPermission": "Stash AI needs access to your photos so you can add a profile picture and attach receipts, tickets, and documents to your goals.",
           "microphonePermission": "Stash AI uses your microphone only when you speak an expense, start a voice call with Solon, or dictate a message, so your speech can be turned into text.",
-          "cameraPermission": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live — gallery uploads are not part of challenges."
+          "cameraPermission": "Stash AI uses your camera only when you choose to scan a receipt, bill or bank statement, or add a photo in chat, so it can read the details for you."
         }
       ],
       [
@@ -299,7 +299,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live — gallery uploads are not part of challenges.",
+          "cameraPermission": "Stash AI uses your camera only when you choose to scan a receipt, bill or bank statement, or add a photo in chat, so it can read the details for you.",
           "microphonePermission": "Stash AI uses your microphone only when you speak an expense, start a voice call with Solon, or dictate a message, so your speech can be turned into text."
         }
       ]

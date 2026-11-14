@@ -68,7 +68,6 @@ type ManualDebitCardRow = {
 };
 
 interface ManualDebitCardFormProps {
-    mode: 'new' | 'edit';
     cardId?: string;
 }
 
@@ -81,9 +80,8 @@ function validCurrency(value: string | null | undefined): CurrencyCode {
     return value && value in SUPPORTED_CURRENCIES ? (value as CurrencyCode) : 'GBP';
 }
 
-export function ManualDebitCardForm({ mode, cardId }: ManualDebitCardFormProps) {
+export function ManualDebitCardForm({ cardId }: ManualDebitCardFormProps) {
     const router = useRouter();
-    const isEdit = mode === 'edit';
 
     const goBack = useCallback(() => {
         safeGoBack('/connected-accounts' as Href);
@@ -101,8 +99,8 @@ export function ManualDebitCardForm({ mode, cardId }: ManualDebitCardFormProps) 
     const [currency, setCurrency] = useState<CurrencyCode>('GBP');
     const [cardColor, setCardColor] = useState<string | null>(null);
 
-    const title = isEdit ? 'Edit Debit Card' : 'Track Debit Card Manually';
-    const submitLabel = isEdit ? 'Save details' : 'Save card';
+    const title = 'Edit Debit Card';
+    const submitLabel = 'Save details';
 
     const currencyMeta = SUPPORTED_CURRENCIES[currency];
 
@@ -126,63 +124,55 @@ export function ManualDebitCardForm({ mode, cardId }: ManualDebitCardFormProps) 
 
         setCurrency(validCurrency(profile?.currency_code));
 
-        if (isEdit && cardId) {
-            const { data, error } = await supabase
-                .from('bank_accounts')
-                .select('id, user_id, connection_id, account_name, card_name, card_network, account_number_last4, currency, balance_minor, is_manual, card_color')
-                .eq('id', cardId)
-                .eq('user_id', user.id)
-                .maybeSingle();
-
-            if (error || !data || !(data as ManualDebitCardRow).is_manual) {
-                Alert.alert('Card not editable', 'Only manually tracked cards can be edited here.');
-                goBack();
-                return;
-            }
-
-            const card = data as ManualDebitCardRow;
-            const cardCurrency = validCurrency(card.currency);
-            setCardName(card.card_name || card.account_name || '');
-            setCardNetwork(card.card_network || 'visa');
-            setCurrency(cardCurrency);
-            setBalance(minorToInput(card.balance_minor, cardCurrency));
-            setLast4(card.account_number_last4 || '');
-            setCardColor(sanitizeCardColor(card.card_color));
+        if (!cardId) {
+            setLoading(false);
+            Alert.alert('Card not editable', 'Only manually tracked cards can be edited here.');
+            goBack();
+            return;
         }
 
+        const { data, error } = await supabase
+            .from('bank_accounts')
+            .select('id, user_id, connection_id, account_name, card_name, card_network, account_number_last4, currency, balance_minor, is_manual, card_color')
+            .eq('id', cardId)
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+        if (error || !data || !(data as ManualDebitCardRow).is_manual) {
+            Alert.alert('Card not editable', 'Only manually tracked cards can be edited here.');
+            goBack();
+            return;
+        }
+
+        const card = data as ManualDebitCardRow;
+        const cardCurrency = validCurrency(card.currency);
+        setCardName(card.card_name || card.account_name || '');
+        setCardNetwork(card.card_network || 'visa');
+        setCurrency(cardCurrency);
+        setBalance(minorToInput(card.balance_minor, cardCurrency));
+        setLast4(card.account_number_last4 || '');
+        setCardColor(sanitizeCardColor(card.card_color));
+
         setLoading(false);
-    }, [cardId, isEdit, goBack]);
+    }, [cardId, goBack]);
 
     useEffect(() => {
         void loadInitial();
     }, [loadInitial]);
 
     const handleSave = async () => {
-        if (!userId || saving) return;
+        if (!userId || !cardId || saving) return;
         Keyboard.dismiss();
         setSaving(true);
         setSaveError(null);
         try {
-            let connectionId = '';
-            if (isEdit && cardId) {
-                const { data } = await supabase
-                    .from('bank_accounts')
-                    .select('connection_id')
-                    .eq('id', cardId)
-                    .eq('user_id', userId)
-                    .maybeSingle();
-                connectionId = (data as { connection_id?: string } | null)?.connection_id || '';
-            } else {
-                // Reuse the same manual connection that credit cards use so
-                // both card types live under "Manual cards" on Connected Accts.
-                const { data, error } = await supabase.rpc('ensure_manual_bank_connection', {
-                    p_user_id: userId,
-                });
-                if (error || !data) {
-                    throw new Error(error?.message || 'Could not prepare manual card tracking.');
-                }
-                connectionId = String(data);
-            }
+            const { data: existing } = await supabase
+                .from('bank_accounts')
+                .select('connection_id')
+                .eq('id', cardId)
+                .eq('user_id', userId)
+                .maybeSingle();
+            const connectionId = (existing as { connection_id?: string } | null)?.connection_id || '';
 
             const payload = buildManualDebitCardPayload({
                 userId,
@@ -195,51 +185,33 @@ export function ManualDebitCardForm({ mode, cardId }: ManualDebitCardFormProps) 
                 cardColor,
             });
 
-            if (isEdit && cardId) {
-                const { error } = await supabase
-                    .from('bank_accounts')
-                    .update({
-                        account_name: payload.account_name,
-                        card_name: payload.card_name,
-                        card_network: payload.card_network,
-                        account_number_last4: payload.account_number_last4,
-                        currency: payload.currency,
-                        balance_minor: payload.balance_minor,
-                        available_balance_minor: payload.available_balance_minor,
-                        last_balance_at: payload.last_balance_at,
-                        is_manual: true,
-                        card_color: payload.card_color,
-                    })
-                    .eq('id', cardId)
-                    .eq('user_id', userId)
-                    .eq('is_manual', true);
-
-                if (error) throw new Error(error.message);
-                // The home dashboard shows this account; realtime alone is not guaranteed.
-                emitDashboardInvalidate('debit-card-updated');
-                Alert.alert('Card updated', 'Your debit card details are up to date.');
-                router.replace(`/debit-card/${cardId}` as Href);
-                return;
-            }
-
-            const { data: inserted, error } = await supabase
+            const { error } = await supabase
                 .from('bank_accounts')
-                .insert(payload)
-                .select('id')
-                .single();
+                .update({
+                    account_name: payload.account_name,
+                    card_name: payload.card_name,
+                    card_network: payload.card_network,
+                    account_number_last4: payload.account_number_last4,
+                    currency: payload.currency,
+                    balance_minor: payload.balance_minor,
+                    available_balance_minor: payload.available_balance_minor,
+                    last_balance_at: payload.last_balance_at,
+                    is_manual: true,
+                    card_color: payload.card_color,
+                })
+                .eq('id', cardId)
+                .eq('user_id', userId)
+                .eq('is_manual', true);
 
-            if (error || !inserted) throw new Error(error?.message || 'Could not save card.');
-
-            emitDashboardInvalidate('debit-card-created');
-            Alert.alert('Card saved', 'Your debit card is now tracked in Stash.');
-            router.replace(`/debit-card/${(inserted as { id: string }).id}` as Href);
+            if (error) throw new Error(error.message);
+            // The home dashboard shows this account; realtime alone is not guaranteed.
+            emitDashboardInvalidate('debit-card-updated');
+            Alert.alert('Card updated', 'Your debit card details are up to date.');
+            router.replace(`/debit-card/${cardId}` as Href);
         } catch (err) {
             const msg = err instanceof Error ? err.message : 'Please check the details and try again.';
             setSaveError(msg);
-            Alert.alert(
-                isEdit ? 'Could not update card' : 'Could not save card',
-                msg,
-            );
+            Alert.alert('Could not update card', msg);
         } finally {
             setSaving(false);
         }

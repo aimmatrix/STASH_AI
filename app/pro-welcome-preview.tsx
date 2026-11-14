@@ -1,3 +1,4 @@
+import { Redirect, type Href } from 'expo-router';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -6,9 +7,15 @@ import { Text } from '../components/Text';
 import { ProWelcomeModal } from '../components/pro/ProWelcomeModal';
 import { accent, surface } from '../constants/designTokens';
 
-/** Local route for reviewing the Pro activation moment. */
+/**
+ * DEVELOPMENT ONLY: local route for reviewing the Pro activation moment. A
+ * release bundle redirects straight back to Home, so the stashai://pro-welcome-preview
+ * deep link never reaches the preview or its third-party portrait URL.
+ */
 export default function ProWelcomePreview() {
     const [visible, setVisible] = React.useState(true);
+
+    if (!__DEV__) return <Redirect href={'/(tabs)' as Href} />;
 
     return (
         <View style={styles.root}>

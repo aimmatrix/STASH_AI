@@ -441,7 +441,9 @@ export default function PaydayCalendar() {
     );
 
     return (
-        <SafeAreaView style={styles.container} edges={['bottom']}>
+        // edges={[]}: the dock below already pads for the home indicator, so a
+        // bottom inset here would be a second, blank band above it.
+        <SafeAreaView style={styles.container} edges={[]}>
             <ScrollView style={{ flex: 1 }}>
                 {profileLoading ? (
                     <CalendarSkeleton testID="calendar-loading-skeleton" />
@@ -632,7 +634,7 @@ const styles = StyleSheet.create({
     content: {
         paddingHorizontal: 20,
         paddingTop: 14,
-        paddingBottom: 12,
+        paddingBottom: 24,
         gap: 14,
     },
     cashflowRow: {

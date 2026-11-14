@@ -8,7 +8,7 @@ import { parseShoppingPlan, resolveShoppingContext, SHOPPING_MAX_ITEMS, type Sho
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { accessRequiredResponse, isCoreAccessEnforced } from '../_shared/accessGate.ts';
-import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
+import { assertUserRateLimit, dailyAiCapWindow } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import { buildFreeScanReport, hashScanImages, parseScanRequestId, scanOutcomeToHttp, type FreeScanReport } from '../_shared/freeScanRequest.ts';
 import { atlasOutcomeToHttp, hashAtlasMessage, isMissingRpcError, parseAtlasRequestId } from '../_shared/atlasRequest.ts';
@@ -587,6 +587,11 @@ Deno.serve(async (req: Request) => {
         // subscriber can loop the server-held Gemini key (denial-of-wallet).
         // Vision actions cost multiples of a text turn, so they get their own
         // tighter bucket on top of the shared one.
+        // Per-day AI ceiling per action group. Scans are charged later, in
+        // their handlers just before the model call, so invalid uploads and
+        // free-scan replays that are refused never use the day's allowance.
+        const dailyCapWindow = dailyAiCapWindow(action);
+        const isVisionAction = action === 'scan_transactions' || action === 'scan_receipt_items';
         const rateLimited = await assertUserRateLimit(
             authContext.serviceClient,
             authContext.user.id,
@@ -603,10 +608,19 @@ Deno.serve(async (req: Request) => {
                 ...(action === 'scan_transactions' || action === 'scan_receipt_items'
                     ? [{ bucket: 'ai:gemini:vision:min', limit: 10, windowSecs: 60 }]
                     : []),
+                // Per-day ceiling per action group (chat / other).
+                ...(dailyCapWindow && !isVisionAction ? [dailyCapWindow] : []),
             ],
             getCorsHeaders(req),
         );
         if (rateLimited) return rateLimited;
+        /** Scans only: charge the day's vision allowance right before the model call; a refused call hands a spent free scan back. */
+        const chargeVisionDailyCap = async (): Promise<Response | null> => {
+            if (!dailyCapWindow || !isVisionAction) return null;
+            const limited = await assertUserRateLimit(authContext.serviceClient, authContext.user.id, [dailyCapWindow], getCorsHeaders(req));
+            if (limited && refundFreeScan) await refundFreeScan();
+            return limited;
+        };
 
         // Seven-day access pilot: a member whose free week ended (or who has
         // not started it) and holds no other entitlement gets no free tier.
@@ -3437,6 +3451,8 @@ Rules:
 - Skip transactions that are clearly declined or reversed.
 - If no transactions are readable, return {"transactions":[],"balance":null} (still report a visible balance if there is one).`;
 
+                const scanDayLimited = await chargeVisionDailyCap();
+                if (scanDayLimited) return scanDayLimited;
                 const scanRes = await runModel(
                     DEFAULT_GEMINI_MODEL,
                     {
@@ -4156,6 +4172,8 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
                 // resolveAddedTax/detectMissingTax FIRST, then deploy this.
                 const receiptPrompt = `You are a precise receipt OCR engine. Extract the itemized receipt from the image(s). Multiple images are photos/pages of ONE receipt (they may not be in order) — merge them by content into a single item list, never duplicate an item that appears in the overlap between two photos, and take merchant/total from wherever they are printed. USER CURRENCY: ${receiptCurrency || 'unknown'}.${currencyNote(receiptResolved.known)} Return ONLY JSON: {"merchant":string,"total":number,"currency":string(ISO),"date":"YYYY-MM-DD"|null,"line_items":[{"name":string,"qty":number,"unit_price":number,"line_total":number}],"tax":number,"service":number,"discount":number}. Rules: qty defaults to 1 if not shown; line_total = qty×unit_price (use the printed line total if present); tax=ONLY tax/VAT that is ADDED ON TOP of the item prices to reach the total (i.e. subtotal + tax = total); if the receipt shows VAT-inclusive prices and merely prints the VAT amount for information (common in the UK/EU: "VAT @20% included", "of which VAT", "incl. VAT", a VAT breakdown box), the total already contains it, so tax=0; service=service charge/gratuity (0 if none); discount=sum of discounts as a POSITIVE number (0 if none); total = the FINAL amount charged printed on the receipt (source of truth); amounts are numbers, no currency symbols; omit non-item lines (subtotal, change, card info) from line_items. If unreadable, return line_items:[] with total:0.`;
 
+                const receiptDayLimited = await chargeVisionDailyCap();
+                if (receiptDayLimited) return receiptDayLimited;
                 const receiptRes = await runModel(
                     DEFAULT_GEMINI_MODEL,
                     {

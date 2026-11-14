@@ -11,7 +11,7 @@ import { fireEvent, render, within } from '@testing-library/react-native';
 
 import { accent, border, radius, spacing, surface, text as textToken } from '../constants/designTokens';
 import { SAVE_CODE_LINK_SLOP, SAVE_COMPACT_HEIGHT, SavePlanScreen, type SavePlanScreenProps } from '../components/onboarding/plan/screens/SavePlanScreen';
-import { VNextBillsScreen } from '../components/onboarding/plan/screens/VNextBillsScreen';
+import { ROW_NAME_MAX_SCALE, VNextBillsScreen } from '../components/onboarding/plan/screens/VNextBillsScreen';
 import { VNextHowSheet } from '../components/onboarding/plan/sheets/VNextHowSheet';
 import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome, WideAsideContext } from '../components/onboarding/plan/screens/VNextScreens';
 import { PlanSoFar } from '../components/onboarding/plan/ui/PlanSoFar';
@@ -757,12 +757,11 @@ describe('Save (vNext layout)', () => {
         // The perk is never what takes the free space (no marginTop: 'auto'); it sits content gap 12 + 4 under the title.
         expect(perk.marginTop).toBe(4);
         expect((content.gap as number) + (perk.marginTop as number)).toBe(16);
-        // The one thing pinned low is the legal line: the free space falls under the code link, never
-        // between the title and the ways in (that gap read as a broken, empty page on a tall phone).
+        // Nothing is pinned low: a free-space gap between the title and the ways in read as a broken,
+        // empty page on a tall phone, and pinning the legal line low put it below the fold once the
+        // "How did you hear" chips arrived.
         const pinned = ui.UNSAFE_getAllByType(View).filter((node) => (flat(node.props.style) ?? {}).marginTop === 'auto');
-        expect(pinned).toHaveLength(1);
-        expect(within(pinned[0]).getByText(/By continuing you confirm/)).toBeTruthy();
-        expect(within(pinned[0]).queryByLabelText('Continue with Google')).toBeNull();
+        expect(pinned).toHaveLength(0);
         // Order down the page: title, perk, providers, legal line.
         const json = texts(ui);
         expect(json.indexOf('Keep your plan.')).toBeLessThan(json.indexOf('New accounts get 14 days'));
@@ -770,11 +769,26 @@ describe('Save (vNext layout)', () => {
         expect(json.indexOf('Continue with Google')).toBeLessThan(json.indexOf('By continuing'));
     });
 
-    it('provider mode without the offer: the legal line is still the pinned group', () => {
-        const ui = render(<SavePlanScreen {...props({ signupAccessDays: null })} />);
-        const pinned = ui.UNSAFE_getAllByType(View).filter((node) => (flat(node.props.style) ?? {}).marginTop === 'auto');
-        expect(pinned).toHaveLength(1);
-        expect(within(pinned[0]).getByText(/By continuing you confirm/)).toBeTruthy();
+    it('provider mode: the legal line sits in the providers group, before the source chips and code link', () => {
+        for (const signupAccessDays of [14, null]) {
+            const ui = render(<SavePlanScreen {...props({ signupAccessDays })} />);
+            // Same stack as the buttons, so it is read with them.
+            const email = ui.getByRole('button', { name: 'Continue with email' });
+            const group = ui.UNSAFE_getAllByType(View).find((node) => (
+                (flat(node.props.style) ?? {}).gap === 12
+                && within(node).queryByText(/By continuing you confirm/) !== null
+                && within(node).queryByRole('button', { name: 'Continue with email' }) !== null
+                && within(node).queryByTestId('save-source') === null
+            ));
+            expect(group).toBeTruthy();
+            expect(email).toBeTruthy();
+            const json = texts(ui);
+            expect(json.indexOf('Continue with email')).toBeLessThan(json.indexOf('By continuing'));
+            expect(json.indexOf('By continuing')).toBeLessThan(json.indexOf('Have a code?'));
+            // "Have a code?" sits above the chips, so it is never the half-visible line under the footer.
+            expect(json.indexOf('Have a code?')).toBeLessThan(json.indexOf('How did you hear about Stash?'));
+            ui.unmount();
+        }
     });
 
     it('names the plan and shows "Not saved yet" as a badge on the summary card', () => {
@@ -884,8 +898,9 @@ describe('Save (vNext layout)', () => {
         const providers = 52 + spacing.social + (google.height as number) + 12 + (email.minHeight as number);
         const perkGap = gap + (perk.marginTop as number);
         const emailBottom = (content.paddingTop as number) + summary + gap + 36 + perkGap + perkBox + gap + providers;
-        const legalBottom = emailBottom + gap + (link.minHeight as number) + gap + legalLines * (legal.lineHeight as number);
-        return { content, gap, perkGap, summary, perkBox, providers, emailBottom, legalBottom, pageBottom: legalBottom + (content.paddingBottom as number), quiet, link, legal };
+        // The legal line is in the providers' 12pt stack, directly under the email button.
+        const legalBottom = emailBottom + 12 + legalLines * (legal.lineHeight as number);
+        return { content, gap, perkGap, summary, perkBox, providers, emailBottom, legalBottom, quiet, link, legal };
     };
     /** Scroll viewport = window − status inset − 44 header − footer (12 top + 44 "Log in" + max(bottom inset, 34)). */
     const viewportOf = (height: number, top: number, bottom: number) => height - Math.max(top, 20) - 44 - (12 + 44 + Math.max(bottom, FOOTER_BOTTOM));
@@ -913,29 +928,24 @@ describe('Save (vNext layout)', () => {
             expect(flat(ui.getByTestId('save-unsaved-pill').props.style).paddingVertical).toBe(0);
             expect(stack.providers).toBe(180);
             expect(stack.emailBottom).toBe(4 + 92 + 8 + 36 + 12 + 66 + 8 + 180);
-            // Apple, Google and email end at 406; the legal line ends at 502 of 513.
+            // Apple, Google and email end at 406; the legal line, right under them, ends at 466 of 513.
             expect(stack.emailBottom).toBe(406);
-            expect(stack.legalBottom).toBe(502);
+            expect(stack.legalBottom).toBe(466);
             // 8pt of slack for rounding in text measurement: a loosened gap or padding must fail here.
             expect(stack.legalBottom + 8).toBeLessThanOrEqual(viewport);
-            // ... and the whole page, bottom padding included, fits: nothing to scroll to.
             expect(stack.content.paddingBottom).toBe(8);
-            expect(stack.pageBottom).toBe(510);
-            expect(stack.pageBottom).toBeLessThanOrEqual(viewport);
         } finally { window.mockRestore(); }
     });
 
-    it('iPhone SE, worst case (the summary unit drops under a long figure): everything but the legal line\'s last line is still above the fold', () => {
+    it('iPhone SE, worst case (the summary unit drops under a long figure): the legal line is still above the fold', () => {
         const window = onWindow(375, 667);
         try {
             const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
             const stack = saveStack(ui, { summaryText: 70, legalLines: 3 });
             const viewport = viewportOf(667, 20, 0);
             expect(stack.emailBottom).toBe(426);
-            expect(stack.legalBottom).toBe(522);
-            // Honest limit: 9pt of the legal line's last line is below the fold, so the page scrolls by that much.
-            expect(stack.legalBottom - viewport).toBe(9);
-            expect(stack.legalBottom - (stack.legal.lineHeight as number)).toBeLessThanOrEqual(viewport);
+            expect(stack.legalBottom).toBe(486);
+            expect(stack.legalBottom).toBeLessThanOrEqual(viewport);
         } finally { window.mockRestore(); }
     });
 
@@ -971,13 +981,12 @@ describe('Save (vNext layout)', () => {
             expect(stack.perkBox).toBe(114);
             expect(stack.summary).toBe(96);
             expect(stack.emailBottom).toBe(470);
-            expect(stack.legalBottom).toBe(586);
+            expect(stack.legalBottom).toBe(530);
             expect(stack.content.paddingBottom).toBe(16);
             expect(flat(ui.getByLabelText('Have a code?').props.style).minHeight).toBe(44);
             expect(ui.getByLabelText('Have a code?').props.hitSlop).toBeUndefined();
-            // 92pt of free space even with the bottom padding; the worst-case summary (+20) still fits.
-            expect(stack.pageBottom).toBe(602);
-            expect(stack.pageBottom + 20).toBeLessThanOrEqual(viewport);
+            // The worst-case summary (+20) still leaves the legal line well above the fold.
+            expect(stack.legalBottom + 20).toBeLessThanOrEqual(viewport);
         } finally { window.mockRestore(); }
     });
 
@@ -1000,10 +1009,10 @@ describe('Save (vNext layout)', () => {
         } finally { window.mockRestore(); }
     });
 
-    it('lists Apple/Google, then email, then a quiet code link, then the legal line', () => {
+    it('lists Apple/Google, then email, then the legal line, then a quiet code link', () => {
         const ui = render(<SavePlanScreen {...props()} />);
         const json = texts(ui);
-        const order = ['Continue with Google', 'Continue with email', 'Have a code?', 'By continuing you confirm'].map((s) => json.indexOf(s));
+        const order = ['Continue with Google', 'Continue with email', 'By continuing you confirm', 'Have a code?'].map((s) => json.indexOf(s));
         expect(order.every((i) => i >= 0)).toBe(true);
         expect([...order].sort((a, b) => a - b)).toEqual(order);
         const link = ui.getByLabelText('Have a code?');
@@ -1072,6 +1081,18 @@ describe('Bills editor', () => {
         fireEvent.press(ui.getByLabelText(/^Rent,/));
         return ui;
     };
+
+    it('caps row names and "Add" at 1.5x so "Subscriptions" never breaks mid-word at the largest text size', () => {
+        expect(ROW_NAME_MAX_SCALE).toBe(1.5);
+        const ui = screen(bills());
+        // The un-added kinds are "<name> / Add" rows.
+        for (const word of ['Subscriptions', 'Bills', 'Other payment']) {
+            expect(ui.getByText(word).props.maxFontSizeMultiplier).toBe(ROW_NAME_MAX_SCALE);
+        }
+        for (const add of ui.getAllByText('Add')) expect(add.props.maxFontSizeMultiplier).toBe(ROW_NAME_MAX_SCALE);
+        // An added bill's name gets the same cap.
+        expect(ui.getByText('Rent').props.maxFontSizeMultiplier).toBe(ROW_NAME_MAX_SCALE);
+    });
 
     it('draws "I\'m not sure of the date" as a quiet link: a labelled button, green, a 44pt target', () => {
         const onChange = jest.fn();

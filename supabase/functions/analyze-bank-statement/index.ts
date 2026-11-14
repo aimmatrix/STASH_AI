@@ -8,7 +8,7 @@ import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
 import { PDFDocument } from 'npm:pdf-lib@1.17.1';
 import { reconcileProEntitlement } from '../_shared/auth.ts';
 import { accessRequiredResponse, isCoreAccessEnforced } from '../_shared/accessGate.ts';
-import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
+import { assertUserRateLimit, dailyAiCapWindow, STATEMENT_ACTION } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import {
     classifyRecurringMerchant,
@@ -2075,6 +2075,17 @@ Deno.serve(async (req: Request) => {
         }
 
         // ── 6. GEMINI AI ANALYSIS ────────────────────────────────────────────
+        // Per-day AI ceiling (userRateLimit.ts), charged only here, where a
+        // model call is certain: cache hits and the CSV fast path returned
+        // above and never count. A free scan spent above is given back.
+        const statementDayWindow = dailyAiCapWindow(STATEMENT_ACTION);
+        if (statementDayWindow) {
+            const dayLimited = await assertUserRateLimit(serviceClient, userId, [statementDayWindow], getCorsHeaders(req));
+            if (dayLimited) {
+                await refundFreeScan?.('daily_ai_cap');
+                return dayLimited;
+            }
+        }
         const fileCount = fileTexts.length + filePdfs.length + fileImages.length;
         // Everything that rides Gemini's inline multimodal path, in a stable
         // order: statement PDFs first, then screenshots.

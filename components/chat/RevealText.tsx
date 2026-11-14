@@ -25,6 +25,7 @@ import Animated, {
     type EntryExitAnimationFunction,
 } from 'react-native-reanimated';
 import { Text } from '../Text';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 /** ms between consecutive words. */
 const STEP_MS = 22;
@@ -120,7 +121,7 @@ export function RevealText({
                             wordIndex += 1;
                             return (
                                 <View key={`${wi}-${word}`} style={{ overflow: 'hidden' }}>
-                                    <Animated.Text
+                                    <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE}
                                         entering={makeEnter(
                                             delay,
                                             // 1.4x clears the box with room to

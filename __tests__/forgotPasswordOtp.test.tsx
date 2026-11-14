@@ -22,13 +22,27 @@ const mockSignOut = jest.fn(async (..._args: unknown[]) => ({ error: null }));
 const mockBeginRecovery = jest.fn();
 const mockEndRecovery = jest.fn();
 
+const mockBack = jest.fn();
+const mockReplace = jest.fn();
+const mockCanGoBack = jest.fn(() => true);
 jest.mock('expo-router', () => ({
-    Link: ({ children }: { children: React.ReactNode }) => children,
+    useRouter: () => ({ back: mockBack, replace: mockReplace, canGoBack: mockCanGoBack }),
+}));
+
+// The screen now uses the shared login primitives (components/auth/AuthUI).
+jest.mock('expo-apple-authentication', () => ({
+    AppleAuthenticationButton: () => null,
+    AppleAuthenticationButtonType: { CONTINUE: 'CONTINUE' },
+    AppleAuthenticationButtonStyle: { WHITE: 'WHITE' },
+}));
+
+jest.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
 // The wizard must flag a password-recovery flow so AuthContext does NOT adopt
 // the verifyOtp recovery session as an app login (which would remount the
-// navigator and reset the wizard, and let "Sign In" bypass the password). See
+// navigator and reset the wizard, and let "Log in" bypass the password). See
 // lib/recoveryFlow.
 jest.mock('../lib/recoveryFlow', () => {
     let inProgress = false;
@@ -64,7 +78,7 @@ describe('forgot-password code wizard', () => {
         const emailInput = getByLabelText('Email address');
         expect(emailInput.props.inputAccessoryViewID).toBeUndefined();
         fireEvent.changeText(emailInput, '  User@Example.com  ');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
 
         await waitFor(() =>
             expect(mockResetPasswordForEmail).toHaveBeenCalledWith(
@@ -77,7 +91,7 @@ describe('forgot-password code wizard', () => {
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         expect(codeInput.props.inputAccessoryViewID).toBeUndefined();
         fireEvent.changeText(codeInput, '123456');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         await waitFor(() =>
             expect(mockVerifyOtp).toHaveBeenCalledWith({
@@ -91,7 +105,7 @@ describe('forgot-password code wizard', () => {
         const pwInput = await waitFor(() => getByLabelText('New password'));
         fireEvent.changeText(pwInput, 'newPassw0rd');
         fireEvent.changeText(getByLabelText('Confirm new password'), 'newPassw0rd');
-        fireEvent.press(getByText('Update Password'));
+        fireEvent.press(getByText('Update password'));
 
         await waitFor(() => expect(mockUpdateUser).toHaveBeenCalledWith({ password: 'newPassw0rd' }));
         await waitFor(() => expect(mockSignOut).toHaveBeenCalled());
@@ -104,12 +118,12 @@ describe('forgot-password code wizard', () => {
         // longer code; the field must not truncate it to 6 or verifyOtp fails.
         const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
 
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '42101000');
         expect(codeInput.props.value).toBe('42101000');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         await waitFor(() =>
             expect(mockVerifyOtp).toHaveBeenCalledWith({
@@ -123,7 +137,7 @@ describe('forgot-password code wizard', () => {
     it('strips non-digits from the code and caps it at ten characters', async () => {
         const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
 
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '12ab-34 567890123');
@@ -133,11 +147,11 @@ describe('forgot-password code wizard', () => {
     it('rejects a short code without calling verifyOtp', async () => {
         const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
 
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '123');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         await waitFor(() => expect(getByText(/code from your email/i)).toBeTruthy());
         expect(mockVerifyOtp).not.toHaveBeenCalled();
@@ -147,11 +161,11 @@ describe('forgot-password code wizard', () => {
         mockVerifyOtp.mockResolvedValueOnce({ data: {}, error: { message: 'Token has expired or is invalid' } } as never);
         const { getByLabelText, getByText, queryByLabelText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
 
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '000000');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         await waitFor(() => expect(getByText(/invalid or has expired/i)).toBeTruthy());
         expect(queryByLabelText('New password')).toBeNull();
@@ -160,15 +174,15 @@ describe('forgot-password code wizard', () => {
     it('blocks mismatched passwords before calling updateUser', async () => {
         const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '123456');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         const pwInput = await waitFor(() => getByLabelText('New password'));
         fireEvent.changeText(pwInput, 'newPassw0rd');
         fireEvent.changeText(getByLabelText('Confirm new password'), 'different');
-        fireEvent.press(getByText('Update Password'));
+        fireEvent.press(getByText('Update password'));
 
         await waitFor(() => expect(getByText(/do not match/i)).toBeTruthy());
         expect(mockUpdateUser).not.toHaveBeenCalled();
@@ -179,19 +193,19 @@ describe('forgot-password code wizard', () => {
         // textContentType="newPassword" field gets hijacked by iOS Strong-Password
         // AutoFill. The Show toggle must flip secureTextEntry AND swap the keyboard
         // to 'visible-password' so the user can reliably type and see the value.
-        const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
+        const { getAllByLabelText, getByLabelText, getByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '123456');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         const pwInput = await waitFor(() => getByLabelText('New password'));
         expect(pwInput.props.secureTextEntry).toBe(true);
-        expect(pwInput.props.keyboardType).toBe('default');
+        expect(pwInput.props.keyboardType ?? 'default').toBe('default');
         expect(pwInput.props.autoComplete).toBe('new-password');
 
-        fireEvent.press(getByLabelText('Show password'));
+        fireEvent.press(getAllByLabelText('Show password')[0]);
         const shown = getByLabelText('New password');
         expect(shown.props.secureTextEntry).toBe(false);
         expect(shown.props.keyboardType).toBe('visible-password');
@@ -204,15 +218,15 @@ describe('forgot-password code wizard', () => {
         mockUpdateUser.mockResolvedValueOnce({ data: {}, error: { message: 'Auth session missing!', status: 401 } } as never);
         const { getByLabelText, getByText, queryByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '123456');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         const pwInput = await waitFor(() => getByLabelText('New password'));
         fireEvent.changeText(pwInput, 'newPassw0rd');
         fireEvent.changeText(getByLabelText('Confirm new password'), 'newPassw0rd');
-        fireEvent.press(getByText('Update Password'));
+        fireEvent.press(getByText('Update password'));
 
         await waitFor(() => expect(getByText(/code expired/i)).toBeTruthy());
         // Back on the email step, not the success screen.
@@ -226,7 +240,7 @@ describe('forgot-password code wizard', () => {
         // whatever the user changes it to.
         const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'wrong@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
         await waitFor(() => getByLabelText('Reset code'));
 
         fireEvent.press(getByText('Wrong email? Change it'));
@@ -234,7 +248,7 @@ describe('forgot-password code wizard', () => {
         const emailAgain = await waitFor(() => getByLabelText('Email address'));
         expect(emailAgain.props.value).toBe('wrong@example.com');
         fireEvent.changeText(emailAgain, 'right@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
 
         await waitFor(() =>
             expect(mockResetPasswordForEmail).toHaveBeenLastCalledWith(
@@ -251,10 +265,10 @@ describe('forgot-password code wizard', () => {
         // to the email step) and "Sign In" walks straight into the app.
         const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '123456');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         await waitFor(() => expect(mockVerifyOtp).toHaveBeenCalled());
         expect(mockBeginRecovery).toHaveBeenCalled();
@@ -266,15 +280,15 @@ describe('forgot-password code wizard', () => {
     it('ends the recovery flow after the password is updated (session no longer lingers)', async () => {
         const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '123456');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
 
         const pwInput = await waitFor(() => getByLabelText('New password'));
         fireEvent.changeText(pwInput, 'newPassw0rd');
         fireEvent.changeText(getByLabelText('Confirm new password'), 'newPassw0rd');
-        fireEvent.press(getByText('Update Password'));
+        fireEvent.press(getByText('Update password'));
 
         await waitFor(() => expect(mockUpdateUser).toHaveBeenCalled());
         await waitFor(() => expect(mockEndRecovery).toHaveBeenCalled());
@@ -288,10 +302,10 @@ describe('forgot-password code wizard', () => {
         // to enter the app.
         const { getByLabelText, getByText, unmount } = render(<ForgotPasswordScreen />);
         fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
-        fireEvent.press(getByText('Send Reset Code'));
+        fireEvent.press(getByText('Send reset code'));
         const codeInput = await waitFor(() => getByLabelText('Reset code'));
         fireEvent.changeText(codeInput, '123456');
-        fireEvent.press(getByText('Verify Code'));
+        fireEvent.press(getByText('Verify code'));
         await waitFor(() => getByLabelText('New password'));
 
         mockSignOut.mockClear();
@@ -300,5 +314,45 @@ describe('forgot-password code wizard', () => {
 
         expect(mockEndRecovery).toHaveBeenCalled();
         expect(mockSignOut).toHaveBeenCalled();
+    });
+});
+
+describe('forgot-password wording and way back (2.3.6)', () => {
+    it('says "Log in" like the login screen, never "Sign In", and the footer goes back to login', () => {
+        const { getByLabelText, queryByText } = render(<ForgotPasswordScreen />);
+        expect(queryByText('Sign In')).toBeNull();
+        expect(queryByText('Remember your password?')).toBeTruthy();
+        fireEvent.press(getByLabelText('Log in'));
+        expect(mockBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('opened cold (nothing to go back to): the footer replaces to login', () => {
+        mockCanGoBack.mockReturnValueOnce(false);
+        const { getByLabelText } = render(<ForgotPasswordScreen />);
+        fireEvent.press(getByLabelText('Log in'));
+        expect(mockReplace).toHaveBeenCalledWith('/(auth)/login');
+    });
+
+    it('a send failure shows one plain line, not the server wording', async () => {
+        mockResetPasswordForEmail.mockResolvedValueOnce({ error: { message: 'email rate limit exceeded', status: 429 } } as never);
+        const { getByLabelText, getByText, queryByText } = render(<ForgotPasswordScreen />);
+        fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
+        fireEvent.press(getByText('Send reset code'));
+        await waitFor(() => expect(getByText('Too many tries. Wait a minute, then try again.')).toBeTruthy());
+        expect(queryByText(/rate limit exceeded/)).toBeNull();
+    });
+});
+
+describe('forgot-password button state (2.3.6)', () => {
+    it('is grey but tappable until the email is valid, and a tap says what is missing', () => {
+        const { getByRole, getByText, getByLabelText } = render(<ForgotPasswordScreen />);
+        const button = () => getByRole('button', { name: 'Send reset code' });
+        expect(button().props.accessibilityState).toMatchObject({ disabled: false });
+        fireEvent.press(button());
+        expect(getByText('Enter your email address.')).toBeTruthy();
+        expect(mockResetPasswordForEmail).not.toHaveBeenCalled();
+        const grey = JSON.stringify(button().props.style);
+        fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
+        expect(JSON.stringify(button().props.style)).not.toBe(grey);
     });
 });

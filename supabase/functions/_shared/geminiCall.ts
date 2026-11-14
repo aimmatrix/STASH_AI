@@ -29,7 +29,7 @@ import {
     type CallBudget,
     type ThinkingLevel,
 } from './geminiModel.ts';
-import { withTimeout } from './withTimeout.ts';
+import { TimeoutError, withTimeout } from './withTimeout.ts';
 import { geminiCallRecord, mergeMeta, timedAiCall, type AiCallOutcome } from './aiTelemetry.ts';
 import {
     getOpenAiFallbackClient,
@@ -37,7 +37,9 @@ import {
     OpenAiUnsupportedError,
     openAiFallbackModelId,
     providerFailureReason,
+    requestNeedsGemini,
 } from './openAiFallback.ts';
+import { classifyProviderDown, getGeminiBreaker } from './providerBreaker.ts';
 
 /**
  * LEGACY config for callers without a policy. Every full-tier call suppresses
@@ -205,6 +207,17 @@ export async function generateWithModelFallback(
             : client.getGenerativeModel(params);
         const jsonExpected = generationConfig?.responseMimeType === 'application/json';
         const thinking = other ? null : describeThinking(generationConfig?.thinkingConfig);
+        // Failed rows say why the provider failed ('billing', 'key', ...), so a
+        // new instance can tell a dead account from a bad request
+        // (providerBreaker seed). A request OpenAI cannot represent never
+        // reached it and writes no row.
+        const describeError = (err: unknown) => {
+            if (err instanceof OpenAiUnsupportedError) return { skip: true };
+            // Only failures that say something about the whole account are
+            // labelled, so a feature-specific 403 cannot seed other instances.
+            const down = classifyProviderDown(err);
+            return down ? { meta: { provider_failure: down.reason } } : null;
+        };
         return timedAiCall(
             tel.serviceClient,
             {
@@ -240,22 +253,25 @@ export async function generateWithModelFallback(
                 } catch (e) {
                     console.warn('[geminiCall] annotate threw', { action: tel.action, e: String(e) });
                 }
+                const served = other ? (res?.response as { requestModel?: unknown } | undefined)?.requestModel : undefined;
                 return {
                     ...auto,
+                    ...(typeof served === 'string' && served ? { model: served } : {}),
                     ...(extra?.outputChars !== undefined ? { outputChars: extra.outputChars } : {}),
                     parseOk: extra?.parseOk !== undefined ? extra.parseOk : auto.parseOk,
                     meta: mergeMeta(auto.meta, extra?.meta),
                 };
             },
+            describeError,
         );
     };
 
     // With a budget the first attempt may not use more than its share, and
     // never less than MIN_RETRY_MS even when the request started late.
     const firstDeadline = budget ? Math.max(MIN_RETRY_MS, Math.min(budget.attemptMs, remainingMs())) : undefined;
-    const viaGemini = async (): Promise<GeminiCallResult> => {
+    const viaGemini = async (firstMs: number | undefined = firstDeadline): Promise<GeminiCallResult> => {
         try {
-            return await attempt(primaryModelId, null, firstDeadline);
+            return await attempt(primaryModelId, null, firstMs);
         } catch (err) {
             const fallbackId = policy.fallbackModelId !== undefined ? policy.fallbackModelId : fallbackModelFor(primaryModelId);
             const reason = fallbackReasonFor(err);
@@ -290,14 +306,62 @@ export async function generateWithModelFallback(
         }
     };
 
+    // A Gemini account we already know is dead (providerBreaker.ts): send the
+    // work straight to OpenAI instead of paying a failed round trip first.
+    // Only for calls on the Gemini client that OpenAI can serve; grounding /
+    // Maps calls still go to Gemini and fail with its own error.
+    const onGemini = (tel.provider ?? 'gemini') === 'gemini';
+    const breaker = onGemini ? getGeminiBreaker() : null;
+    const openai = onGemini ? getOpenAiFallbackClient() : null;
+    let probe = false;
+    let openAiTried = false;
+    if (breaker && openai && !requestNeedsGemini(modelOpts)) {
+        await breaker.seed(tel.serviceClient);
+        const route = breaker.route();
+        probe = !route.skip && route.probe;
+        if (route.skip) {
+            const openaiModel = openAiFallbackModelId();
+            try {
+                return await attempt(
+                    openaiModel,
+                    { from: primaryModelId, reason: `provider_skipped:${route.reason}` },
+                    firstDeadline,
+                    { client: openai, provider: 'openai' },
+                );
+            } catch (e) {
+                // Not representable on OpenAI: Gemini's own path, as before.
+                if (!(e instanceof OpenAiUnsupportedError)) {
+                    openAiTried = true;
+                    console.error('[geminiCall] OpenAI failed while Gemini is marked down — trying Gemini', {
+                        action: tel.action,
+                        reason: route.reason,
+                        message: e instanceof Error ? e.message : String(e),
+                    });
+                    // No time to start again: a timeout (legacy calls have no
+                    // overall budget, and a second full deadline would double
+                    // the wait) or too little of the budget left.
+                    if (e instanceof TimeoutError || remainingMs() < MIN_RETRY_MS) throw e;
+                }
+            }
+        }
+    }
+
     try {
-        return await viaGemini();
+        // After a failed OpenAI attempt, Gemini gets only what is left of the
+        // overall budget (checked above to be at least MIN_RETRY_MS).
+        const res = await viaGemini(openAiTried && budget ? Math.min(budget.attemptMs, remainingMs()) : firstDeadline);
+        breaker?.recordSuccess();
+        return res;
     } catch (err) {
+        breaker?.recordFailure(err, probe);
+        probe = false;
+        // OpenAI already failed on this request: do not run it there twice.
+        if (openAiTried) throw err;
         // Last resort: the Gemini key itself is dead, unpaid or throttled (or
         // Gemini is down). Run the same call once on OpenAI when its key exists.
         if (!isProviderFailure(err)) throw err;
-        const openai = getOpenAiFallbackClient();
-        if (!openai) throw err;
+        const fallbackClient = openai ?? getOpenAiFallbackClient();
+        if (!fallbackClient) throw err;
         const left = remainingMs();
         const reason = providerFailureReason(err);
         if (left < MIN_RETRY_MS) {
@@ -321,7 +385,7 @@ export async function generateWithModelFallback(
                 openaiModel,
                 { from: primaryModelId, reason: `provider_failover:${reason}` },
                 budget ? Math.min(budget.attemptMs, left) : undefined,
-                { client: openai, provider: 'openai' },
+                { client: fallbackClient, provider: 'openai' },
             );
         } catch (openaiErr) {
             // A request OpenAI cannot represent is not a second opinion: surface
@@ -333,5 +397,9 @@ export async function generateWithModelFallback(
             });
             throw err;
         }
+    } finally {
+        // A probe that ended any other way (it cannot today, but a future
+        // early return must not leave every later call skipping forever).
+        if (probe) breaker?.releaseProbe();
     }
 }

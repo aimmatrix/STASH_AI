@@ -3,6 +3,7 @@ import { Calendar } from 'lucide-react-native';
 import { useAppTheme } from '../../lib/theme/appTheme';
 import { View } from 'react-native';
 import { Pressable } from '../Pressable';
+import { CHROME_FONT_SCALE } from '../fontScaleCap';
 import { Text } from '../Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -34,7 +35,10 @@ export default function Header() {
                 onPress={() => router.push('/')}
                 hitSlop={8}
             >
+                {/* The wordmark is brand chrome, not reading text: it grows only a little with the system size. */}
                 <Text
+                    maxFontSizeMultiplier={CHROME_FONT_SCALE}
+                    numberOfLines={1}
                     style={{
                         color: '#FFFFFF',
                         fontSize: 20,

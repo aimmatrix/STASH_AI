@@ -175,6 +175,14 @@ export function AffordabilityResultCard({
     // Out-of-date figures cannot be searched against: Refine then asks Atlas afresh, for a new verdict.
     const adjustInPlace = !!onAdjustSearch && !!originalSearch && !figuresOutOfDate;
     const settled = shopping?.status === 'ok' || shopping?.status === 'partial' || shopping?.status === 'empty';
+    const searching = shopping?.status === 'loading';
+    // The chips stay up (dimmed) through a re-search, so the card does not jump and typed text
+    // survives. Not through the first search or a retry after an error: there was nothing to keep.
+    const [wasSettled, setWasSettled] = useState(false);
+    const shopStatus = shopping?.status;
+    useEffect(() => {
+        if (shopStatus && shopStatus !== 'loading') setWasSettled(settled);
+    }, [shopStatus, settled]);
 
     return (
         <View style={[styles.card, onFindOptions && styles.cardSearch]} testID="affordability-result-card">
@@ -242,8 +250,8 @@ export function AffordabilityResultCard({
                 />
             ) : null}
 
-            {onFindOptions && adjustInPlace && settled && shopping?.request && originalSearch && onAdjustSearch ? (
-                <AdjustSearch request={shopping.request} original={originalSearch} onChange={onAdjustSearch} />
+            {onFindOptions && adjustInPlace && (settled || (searching && wasSettled)) && shopping?.request && originalSearch && onAdjustSearch ? (
+                <AdjustSearch request={shopping.request} original={originalSearch} onChange={onAdjustSearch} busy={searching} />
             ) : null}
         </View>
     );

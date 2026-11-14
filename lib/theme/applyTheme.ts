@@ -113,9 +113,12 @@ function fillRole(style: Record<string, unknown>): ColorRole {
     const small = (v: unknown, max: number) => typeof v === 'number' && v <= max;
     if (small(style.height, 2) || small(style.width, 2)) return 'line';
     if (small(style.height, 12)) return 'mark';
-    // A progress fill: its size is a percentage of the track around it.
+    // A progress fill: its size is a percentage of the track around it. A fill has nothing
+    // inside it, so anything padded or with a minimum height is a card that happens to be
+    // sized in percent (the half-width Home tiles), and stays a surface.
     const percent = (v: unknown) => typeof v === 'string' && v.endsWith('%');
-    if (percent(style.height) || percent(style.width)) return 'mark';
+    const holdsContent = style.minHeight !== undefined || Object.keys(style).some((k) => k.startsWith('padding'));
+    if (!holdsContent && (percent(style.height) || percent(style.width))) return 'mark';
     return 'surface';
 }
 

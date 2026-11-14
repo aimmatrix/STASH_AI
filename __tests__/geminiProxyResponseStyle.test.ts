@@ -272,7 +272,7 @@ describe('conversational AI response style', () => {
             expect(chatPromptSource).toContain(contract);
         }
 
-        expect(atlasPromptSource).toContain("${roastMode ? '' : ATLAS_RESPONSE_STYLE}");
+        expect(atlasPromptSource).toContain("roastMode ? '' : `${ATLAS_RESPONSE_STYLE}${coachIntensityBlock(coachIntensity, 'atlas')}`");
         expect(atlasPromptSource).toContain('${solonResponseStyleFor(solonCharacter)}');
         expect(proxySource).toContain('${TAX_RESPONSE_STYLE}');
     });

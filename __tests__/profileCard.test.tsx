@@ -118,7 +118,7 @@ describe('profile card on a wide screen', () => {
         expect(card.queryByText('Pay day')).toBeNull(); // the schedule stays a row in Money; the card has the next date
         expect(view.getAllByTestId('profile-row-friends')).toHaveLength(1); // moved up from Money, not copied
         expect(view.getAllByText('Plan')).toHaveLength(1);
-        expect(view.queryByText('Your pet')).toBeNull();
+        expect(view.queryByText('Stash Bot')).toBeNull();
     });
 
     it('opens income and friends from their facts', () => {

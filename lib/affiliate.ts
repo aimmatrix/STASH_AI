@@ -10,7 +10,7 @@ const SKIMLINKS_ID = process.env.EXPO_PUBLIC_SKIMLINKS_ID ?? '';
 const AMAZON_TAG = process.env.EXPO_PUBLIC_AMAZON_ASSOC_TAG ?? '';
 
 export const AFFILIATE_DISCLOSURE =
-  'STASH may earn a small commission, at no extra cost to you.';
+  'Stash may earn a small commission, at no extra cost to you.';
 
 /**
  * Amazon marketplace domain by ISO region/country code (profiles.region_code).

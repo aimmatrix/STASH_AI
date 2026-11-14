@@ -6,18 +6,26 @@
 // SearchScan.tsx), so the two read as one search, not two loaders. The words stay
 // general because no shop search has started yet, and one may not start at all.
 
-import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { AccessibilityInfo, StyleSheet, View } from 'react-native';
 import { Text } from '../Text';
 import { SearchScan } from '../shopping/SearchScan';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { border, text as textTok } from '../../constants/designTokens';
 
+const STATUS_TEXT = 'Finding options within your budget…';
+
 export function AffordabilitySearching() {
+    // accessibilityLiveRegion does nothing on iOS, so VoiceOver is told once, when the
+    // search starts (same approach as ShoppingSearching in components/shopping/SearchScan.tsx).
+    useEffect(() => {
+        AccessibilityInfo.announceForAccessibility(translateUiString(STATUS_TEXT));
+    }, []);
+
     return (
         <View style={styles.card}>
             <Text style={styles.status} accessibilityLiveRegion="polite">
-                {translateUiString('Finding options within your budget…')}
+                {translateUiString(STATUS_TEXT)}
             </Text>
             <SearchScan />
         </View>

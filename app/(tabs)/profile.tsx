@@ -133,11 +133,13 @@ type RowProps = {
 function Row({ label, value, valueSuffix, mono, onPress, right, last, disabled, accessibilityLabel, accessibilityHint, testID }: RowProps) {
     const body = (
         <>
-            <Text style={styles.rowLabel} numberOfLines={1}>{label}</Text>
+            {/* Labels are a word or two and never shrink; the value wraps to a second line instead,
+                so at large text sizes neither reads "Stash…" / "Split bills & share go…". */}
+            <Text style={styles.rowLabel} numberOfLines={2}>{label}</Text>
             <View style={styles.rowFigure}>
                 {right}
                 {value ? (
-                    <Text style={[styles.rowValue, mono && styles.rowValueMono]} numberOfLines={1} translate={false}>{value}</Text>
+                    <Text style={[styles.rowValue, mono && styles.rowValueMono]} numberOfLines={2} translate={false}>{value}</Text>
                 ) : null}
                 {valueSuffix ? <Text style={styles.rowSuffix}>{valueSuffix}</Text> : null}
                 {onPress ? <ChevronRight size={18} color={C.faint} strokeWidth={2.5} /> : null}
@@ -314,8 +316,10 @@ export default function Profile() {
                 .eq('id', user.id)
                 .single();
             if (cancelled) return;
-            setSummaryKnown(true);
+            // Stay unknown on a failed read: setting it here would show "Add your
+            // income" and the default "monthly on the 25th" as if they were the user's.
             if (data) {
+                setSummaryKnown(true);
                 const d = data as any;
                 setRegion(d.region || '');
                 setCurrencyCode(d.currency_code || '');
@@ -822,7 +826,7 @@ export default function Profile() {
                     last={!showStashBot}
                 />
                 {showStashBot ? (
-                    <Fact label="Stash Bot" value={translateUiString('Points and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
+                    <Fact label="Stash Bot" value={translateUiString('Stash Bucks and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
                 ) : null}
             </View>
         </View>
@@ -853,7 +857,7 @@ export default function Profile() {
                                 <VerifiedBadge isVerified={isVerified} size="md" />
                                 <ProBadge isPro={viewerIsPro} size="md" interactive={false} />
                             </View>
-                            <Text style={styles.identityMeta} numberOfLines={1} translate={false}>
+                            <Text style={styles.identityMeta} numberOfLines={2} translate={false}>
                                 {[handle, user?.email ?? null].filter(Boolean).join(' · ')}
                             </Text>
                         </View>
@@ -879,9 +883,9 @@ export default function Profile() {
 
                 {!wide && showStashBot ? (
                     <>
-                        <Section title="Your pet" />
+                        <Section title="Stash Bot" />
                         <Card>
-                            <Row ph-label="profile.stash-pet" label="Stash Bot" value={translateUiString('Points and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
+                            <Row ph-label="profile.stash-pet" label="Stash Bot" value={translateUiString('Stash Bucks and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
                         </Card>
                     </>
                 ) : null}
@@ -1376,7 +1380,7 @@ const styles = StyleSheet.create({
     card: { backgroundColor: C.card, borderRadius: 16, paddingHorizontal: 16 },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 52 },
     rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.divider },
-    rowLabel: { flexShrink: 1, fontSize: 14, color: C.label, fontFamily: 'Inter_400Regular' },
+    rowLabel: { flexShrink: 0, maxWidth: '45%', fontSize: 14, color: C.label, fontFamily: 'Inter_400Regular' },
     rowFigure: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
     requestPill: {
         minWidth: 22,
@@ -1388,7 +1392,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     requestPillText: { color: '#FFFFFF', fontSize: 12, fontFamily: 'Inter_700Bold' },
-    rowValue: { flexShrink: 1, fontSize: 16, color: C.text, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.2 },
+    rowValue: { flexShrink: 1, textAlign: 'right', fontSize: 16, color: C.text, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.2 },
     // Emphasis by TYPEFACE, never colour — same rule as the wallet card.
     rowValueMono: { fontFamily: 'JetBrainsMono_700Bold' },
     rowSuffix: { fontSize: 14, color: C.label, fontFamily: 'Inter_400Regular' },

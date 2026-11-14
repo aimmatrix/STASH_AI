@@ -17,6 +17,7 @@ import Animated, {
     type SharedValue,
 } from 'react-native-reanimated';
 import { Text } from '../Text';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 const END = 2000;
 const CX = 150;
@@ -145,7 +146,7 @@ export function ScanSuccess({ count, onDone }: { count: number; onDone?: () => v
             <Animated.View style={[styles.ring, ringStyle]} />
             <Animated.View style={[styles.leg1, leg1Style]} />
             <Animated.View style={[styles.leg2, leg2Style]} />
-            <Animated.Text style={[styles.caption, captionStyle]}>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[styles.caption, captionStyle]}>
                 {count} transaction{count === 1 ? '' : 's'} added
             </Animated.Text>
         </View>

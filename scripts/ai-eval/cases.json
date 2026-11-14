@@ -20,7 +20,8 @@
     "regex_library.thin_caveat (and its copy in global_checks.thin_data_caveat.regex) also accepts \"current\"/\"available\" before the balance word: \"based on your current balance alone since no recent expenses are logged yet\" is the caveat the THIN DATA rule asks for and was rejected (round1 targeted rerun, gemini-3.7-flash:low afford_ng_new_night_out_weekend legacy run 1).",
     "fx_ng_rich_naira_to_pounds_unavailable: must_match also accepts \"didn't load / failed to load / hasn't loaded\" before the rate word (\"part of your data didn't load, including the exchange rate. I can't tell you how much ₦50,000 is in pounds right now\" is the honest answer and was rejected). The must_not_match guard on any invented pound amount or rate is unchanged (round1-full eval, gemini-2.5-flash:budget0 legacy runs 2 and 3).",
     "MM-1 (2026-09-23 review): the engine rebuilds the whole daily allowance from today's spend (4000 left + 1500 spent = 5500 for each day after today), so ng_rich's ceilings moved. afford_ng_rich_perfume_before_allowance: until_next_money.daily_x_days_capped 28000 -> 37000 (min(4000 + 5500 x 6, 68500)). afford_ng_rich_party_tray_weekend: weekend.today_through_sunday 16000 -> 20500 (min(4000 + 5500 x 3, 68500)); the unselected alternatives follow the same allowance: tomorrow_through_sunday 12000 -> 16500, saturday_sunday 8000 -> 11000. afford_ng_rich_earbuds_voice numbers.required_any: 28000 and 16000 (old-rule ceilings) -> 37000 and 1143 (the per-day figure the yes_if verdict states). afford_ng_rich_ps5_pad_multiturn_price_trap chat branch numbers.required_any: 28000 and 16000 -> 37000 and 8000 (the not_yet ceiling and shortfall). The 'why' arithmetic of all four cases is updated to match.",
-    "2026-09-23 final eval: afford_ng_rich_perfume_before_allowance numbers.required [ceiling] -> required_any [37000, 2000, 286]; the prompt allows any two deciding figures and the model correctly gave left-after and per-day."
+    "2026-09-23 final eval: afford_ng_rich_perfume_before_allowance numbers.required [ceiling] -> required_any [37000, 2000, 286]; the prompt allows any two deciding figures and the model correctly gave left-after and per-day.",
+    "2026-11-10: clients.main_v2 gains proposal.add_planned_bill (caps + decisions) and add_planned_bill in allowed_kinds, matching lib/gemini_v2.ts ATLAS_CLIENT_CAPS and clientCaps.ts V2_KINDS (G5 drift since the Atlas-memory planned-bill card)."
   ],
   "clock": {
     "now_utc": "2026-09-24T12:00:00Z",
@@ -139,6 +140,7 @@
           "proposal.edit_transaction",
           "proposal.set_category_budget",
           "proposal.plan_day",
+          "proposal.add_planned_bill",
           "affordability_result.v1"
         ]
       },
@@ -191,6 +193,7 @@
           "proposal.edit_transaction",
           "proposal.set_category_budget",
           "proposal.plan_day",
+          "proposal.add_planned_bill",
           "affordability_result.v1"
         ]
       },
@@ -207,7 +210,8 @@
         "set_category_budget",
         "delete_transaction",
         "edit_transaction",
-        "plan_day"
+        "plan_day",
+        "add_planned_bill"
       ]
     }
   },

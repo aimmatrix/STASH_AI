@@ -4,6 +4,8 @@ import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { sanitizeShoppingQuery } from '../../lib/shoppingIntent';
+import { isWhiteTheme } from '../../lib/theme/applyTheme';
+import { WHITE_OUTLINE } from '../../lib/theme/themeColors';
 
 interface RefineSearchRowProps {
     /** What was last searched for, ready to edit. */
@@ -12,6 +14,8 @@ interface RefineSearchRowProps {
     onSubmit: (query: string) => void;
     /** Open the keyboard: true after a tap, false when the card offered this by itself. */
     autoFocus: boolean;
+    /** A search is running: what was typed stays, and searching again waits. */
+    disabled?: boolean;
 }
 
 /**
@@ -19,18 +23,19 @@ interface RefineSearchRowProps {
  * The verdict above and the price limit stay as they are, because only the words
  * of the search are changing.
  */
-export const RefineSearchRow = ({ query, onSubmit, autoFocus }: RefineSearchRowProps) => {
+export const RefineSearchRow = ({ query, onSubmit, autoFocus, disabled }: RefineSearchRowProps) => {
     const [text, setText] = useState(query);
     const clean = sanitizeShoppingQuery(text);
     const submit = () => {
-        if (clean) onSubmit(clean);
+        if (clean && !disabled) onSubmit(clean);
     };
     const label = translateUiString('What are you looking for?');
 
     return (
         <View style={styles.row}>
             <TextInput
-                style={styles.input}
+                // On White the navy hairline becomes a near-invisible grey: the field needs a findable outline.
+                style={[styles.input, isWhiteTheme() && styles.inputWhite]}
                 value={text}
                 onChangeText={setText}
                 onSubmitEditing={submit}
@@ -45,14 +50,14 @@ export const RefineSearchRow = ({ query, onSubmit, autoFocus }: RefineSearchRowP
                 testID="refine-search-input"
             />
             <Pressable
-                style={[styles.button, !clean && styles.buttonOff]}
+                style={[styles.button, (!clean || disabled) && styles.buttonOff]}
                 onPress={submit}
-                disabled={!clean}
+                disabled={!clean || disabled}
                 accessibilityRole="button"
-                accessibilityState={{ disabled: !clean }}
+                accessibilityState={{ disabled: !clean || !!disabled }}
                 testID="refine-search-submit"
             >
-                <Text style={styles.buttonText}>{translateUiString('Search again')}</Text>
+                <Text style={styles.buttonText}>{translateUiString('Refine search')}</Text>
             </Pressable>
         </View>
     );
@@ -70,6 +75,7 @@ const styles = StyleSheet.create({
         color: '#F1F5F9',
         fontSize: 14,
     },
+    inputWhite: { borderColor: WHITE_OUTLINE },
     button: {
         minHeight: 44,
         justifyContent: 'center',

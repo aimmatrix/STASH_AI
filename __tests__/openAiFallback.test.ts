@@ -17,10 +17,16 @@ import {
     openAiFallbackModelId,
     providerFailureReason,
     toChatCompletionRequest,
+    DEFAULT_OPENAI_VISION_MODEL,
+    getGroqFallbackClient,
+    openAiVisionModelId,
+    requestNeedsGemini,
 } from '../supabase/functions/_shared/openAiFallback';
+import { geminiCallRecord } from '../supabase/functions/_shared/aiTelemetry';
 import { generateWithModelFallback, type GeminiCallResult } from '../supabase/functions/_shared/geminiCall';
 import { GeminiRestError } from '../supabase/functions/_shared/geminiRest';
 import { TimeoutError } from '../supabase/functions/_shared/withTimeout';
+import { __resetGeminiBreakerForTests } from '../supabase/functions/_shared/providerBreaker';
 
 const httpError = (status: number, text = 'Err') =>
     Object.assign(new Error(`[GoogleGenerativeAI Error]: Error fetching from https://x/models/m:generateContent: [${status} ${text}] boom`), { status });
@@ -253,6 +259,9 @@ describe('generateWithModelFallback → OpenAI failover', () => {
     let realFetch: any;
     beforeEach(() => {
         errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        // The dead-account breaker is instance-wide: one test's 402 must not
+        // route the next test's call away from Gemini.
+        __resetGeminiBreakerForTests();
         realFetch = (global as any).fetch;
     });
     afterEach(() => {
@@ -359,5 +368,116 @@ describe('generateWithModelFallback → OpenAI failover', () => {
             startedAt: Date.now() - 11_500,
         })).rejects.toBe(err);
         expect(fetchSpy).not.toHaveBeenCalled();
+    });
+});
+
+// ── Cheaper scans and cache numbers (2026-11-10) ────────────────────────────
+
+describe('requests with an image or PDF use the vision model', () => {
+    const imagePayload = { contents: [{ role: 'user', parts: [{ text: 'read this' }, { inlineData: { mimeType: 'image/png', data: 'AAAA' } }] }] };
+    const textPayload = { contents: [{ role: 'user', parts: [{ text: 'hi' }] }] };
+
+    it('defaults to gpt-4.1-mini for images and PDFs, and keeps text on the text model', async () => {
+        const { fn, calls } = fakeFetch(() => ({ body: completion() }));
+        const client = getOpenAiFallbackClient(KEY_ENV(), fn as any)!;
+        await client.getGenerativeModel({ model: 'gpt-4o-mini' }).generateContent(imagePayload as any);
+        await client.getGenerativeModel({ model: 'gpt-4o-mini' }).generateContent({
+            contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'application/pdf', data: 'AAAA' } }] }],
+        } as any);
+        await client.getGenerativeModel({ model: 'gpt-4o-mini' }).generateContent(textPayload as any);
+        expect(calls.map((c) => c.body.model)).toEqual(['gpt-4.1-mini', 'gpt-4.1-mini', 'gpt-4o-mini']);
+        expect(openAiVisionModelId(KEY_ENV())).toBe(DEFAULT_OPENAI_VISION_MODEL);
+    });
+
+    it('OPENAI_VISION_MODEL overrides it, and "off" keeps images on the text model', async () => {
+        expect(openAiVisionModelId(KEY_ENV({ OPENAI_VISION_MODEL: 'gpt-6-luna' }))).toBe('gpt-6-luna');
+        expect(openAiVisionModelId(KEY_ENV({ OPENAI_VISION_MODEL: 'off' }))).toBeNull();
+        const { fn, calls } = fakeFetch(() => ({ body: completion() }));
+        const client = getOpenAiFallbackClient(KEY_ENV({ OPENAI_VISION_MODEL: 'off' }), fn as any)!;
+        await client.getGenerativeModel({ model: 'gpt-4o-mini' }).generateContent(imagePayload as any);
+        expect(calls.map((c) => c.body.model)).toEqual(['gpt-4o-mini']);
+    });
+
+    it('falls back to the text model when the account cannot use the vision model (404 / 403)', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        for (const status of [404, 403]) {
+            const { fn, calls } = fakeFetch((_url, init) => (JSON.parse(init.body).model === 'gpt-4.1-mini'
+                ? { status, statusText: 'Nope', body: { error: { message: 'model not found' } } }
+                : { body: completion() }));
+            const client = getOpenAiFallbackClient(KEY_ENV(), fn as any)!;
+            const res = await client.getGenerativeModel({ model: 'gpt-4o-mini' }).generateContent(imagePayload as any);
+            expect(res.response.text()).toBe('{"ok":true}');
+            expect(calls.map((c) => c.body.model)).toEqual(['gpt-4.1-mini', 'gpt-4o-mini']);
+        }
+    });
+
+    it('does not retry other vision-model errors (a 429 or 400 is the request\'s own)', async () => {
+        const { fn, calls } = fakeFetch(() => ({ status: 429, statusText: 'Too Many', body: { error: { message: 'slow down' } } }));
+        const client = getOpenAiFallbackClient(KEY_ENV(), fn as any)!;
+        await expect(client.getGenerativeModel({ model: 'gpt-4o-mini' }).generateContent(imagePayload as any)).rejects.toThrow(/429/);
+        expect(calls).toHaveLength(1);
+    });
+
+    it('the Groq client never swaps models', async () => {
+        const { fn, calls } = fakeFetch(() => ({ body: completion() }));
+        const client = getGroqFallbackClient((n) => (n === 'GROQ_API_KEY' ? 'gk' : undefined), fn as any)!;
+        await client.getGenerativeModel({ model: 'qwen' }).generateContent(imagePayload as any);
+        expect(calls.map((c) => c.body.model)).toEqual(['qwen']);
+    });
+});
+
+describe('OpenAI cache hits are recorded', () => {
+    it('maps usage.prompt_tokens_details.cached_tokens to cachedContentTokenCount', () => {
+        const res = fromChatCompletion(completion({
+            usage: { prompt_tokens: 15_000, completion_tokens: 90, total_tokens: 15_090, prompt_tokens_details: { cached_tokens: 12_288 } },
+        }));
+        expect(res.usageMetadata).toMatchObject({ promptTokenCount: 15_000, cachedContentTokenCount: 12_288 });
+        expect(geminiCallRecord(res).meta).toMatchObject({ cached_tokens: 12_288 });
+    });
+
+    it('leaves it out when OpenAI does not report it', () => {
+        const res = fromChatCompletion(completion());
+        expect(res.usageMetadata).not.toHaveProperty('cachedContentTokenCount');
+        expect(geminiCallRecord(res).meta).not.toHaveProperty('cached_tokens');
+    });
+});
+
+describe('requestNeedsGemini', () => {
+    it('is true only for Gemini-only tools', () => {
+        expect(requestNeedsGemini({ tools: [{ googleSearch: {} }] })).toBe(true);
+        expect(requestNeedsGemini({ tools: [{ googleMaps: {} }, { functionDeclarations: [] }] })).toBe(true);
+        expect(requestNeedsGemini({ tools: [{ functionDeclarations: [{ name: 'f' }] }] })).toBe(false);
+        expect(requestNeedsGemini({})).toBe(false);
+        expect(requestNeedsGemini(null)).toBe(false);
+    });
+});
+
+describe('the ai_calls row names the model OpenAI actually ran', () => {
+    it('a scan that fails over is recorded under the vision model, not gpt-4o-mini', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        __resetGeminiBreakerForTests();
+        __setOpenAiFallbackEnvForTests(KEY_ENV());
+        const realFetch = (global as any).fetch;
+        (global as any).fetch = fakeFetch(() => ({ body: completion({ model: 'gpt-4.1-mini-2025-04-14' }) })).fn;
+        try {
+            const { gemini } = harness(httpError(402));
+            const db = fakeDb();
+            const scanRun = (model: any) => model.generateContent({
+                contents: [{ role: 'user', parts: [{ text: 'read' }, { inlineData: { mimeType: 'image/jpeg', data: 'AAAA' } }] }],
+            });
+            await generateWithModelFallback(gemini as any, 'gemini-2.5-flash', {}, scanRun as any, { serviceClient: db.serviceClient, userId: 'u1', action: 'scan_transactions' });
+            const openaiRow = db.rows.find((r) => r.provider === 'openai');
+            expect(openaiRow.model).toBe('gpt-4.1-mini');
+            expect(openaiRow.meta).toMatchObject({ model_version: 'gpt-4.1-mini-2025-04-14' });
+
+            // A text call keeps the text model.
+            __resetGeminiBreakerForTests();
+            const db2 = fakeDb();
+            await generateWithModelFallback(gemini as any, 'gemini-2.5-flash', {}, ((m: any) => m.generateContent('hi')) as any, { serviceClient: db2.serviceClient, userId: 'u1', action: 'chat' });
+            expect(db2.rows.find((r) => r.provider === 'openai').model).toBe('gpt-4o-mini');
+        } finally {
+            (global as any).fetch = realFetch;
+            __setOpenAiFallbackEnvForTests(null);
+        }
     });
 });

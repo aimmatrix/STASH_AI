@@ -835,48 +835,180 @@ export async function startScene({ canvas, stage, onMessage = () => {}, reducedM
   glow.position.z = -2.5;
   anchor.add(glow);
 
-  // coins
-  const coinFace = (base, light, dark) => canvasTexture(256, (g, s) => {
-    const c = s / 2;
-    const grad = g.createRadialGradient(c * 0.8, c * 0.7, 4, c, c, c);
-    grad.addColorStop(0, light);
-    grad.addColorStop(0.55, base);
-    grad.addColorStop(1, dark);
-    g.fillStyle = grad;
-    g.fillRect(0, 0, s, s);
-    g.lineWidth = 6;
-    g.strokeStyle = 'rgba(255,255,255,0.35)';
-    g.beginPath(); g.arc(c, c, c * 0.8, 0, TAU); g.stroke();
-    g.strokeStyle = 'rgba(0,0,0,0.25)';
-    g.beginPath(); g.arc(c + 2, c + 2, c * 0.8, 0, TAU); g.stroke();
-    g.font = `700 ${s * 0.5}px Geist, -apple-system, sans-serif`;
+  // coins: minted, not painted. Each coin is a turned rim (raised lip and
+  // rounded bevels), a reeded edge, and two struck faces whose relief (the £,
+  // a beaded border) lives in a normal map baked from a height map below.
+  const COIN_R = 0.42;
+  const FIELD_Z = 0.034; // the faces sit below the rim's lip
+  const coinGeos = (() => {
+    // Rim profile, bottom to top, in (radius, height); the lathe turns it about Y.
+    const pts = [];
+    const arc = (cx, cy, r, a0, a1, n) => {
+      for (let i = 0; i <= n; i++) {
+        const a = a0 + ((a1 - a0) * i) / n;
+        pts.push(new THREE.Vector2(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
+      }
+    };
+    pts.push(new THREE.Vector2(0.371, -FIELD_Z));
+    arc(0.392, -0.034, 0.021, Math.PI, Math.PI * 1.5, 6); // inner wall up to the lip
+    arc(0.402, -0.037, 0.018, -Math.PI / 2, 0, 8); // outer bevel
+    arc(0.402, 0.037, 0.018, 0, Math.PI / 2, 8);
+    arc(0.392, 0.034, 0.021, Math.PI / 2, Math.PI, 6);
+    pts.push(new THREE.Vector2(0.371, FIELD_Z));
+    for (const p of pts) p.x = Math.min(p.x, COIN_R - 0.002); // the reeded band covers the straight edge
+    const rim = new THREE.LatheGeometry(pts, 96);
+    rim.rotateX(Math.PI / 2); // coin axis along Z, like the phone's facing
+    const edge = new THREE.CylinderGeometry(COIN_R, COIN_R, 0.074, 128, 1, true);
+    edge.rotateX(Math.PI / 2);
+    const front = new THREE.CircleGeometry(0.374, 96);
+    front.translate(0, 0, FIELD_Z);
+    const back = new THREE.CircleGeometry(0.374, 96);
+    back.rotateY(Math.PI); // seen from behind, the £ still reads upright
+    back.translate(0, 0, -FIELD_Z);
+    return { rim, edge, front, back };
+  })();
+
+  // The struck face: one height map → normal, colour and roughness maps.
+  const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const coinFaceMaps = (() => {
+    const S = 512;
+    const c = S / 2;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = S;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, S, S);
+    // beaded border and a fine inner ring
+    g.filter = `blur(${S * 0.003}px)`;
+    g.fillStyle = '#fff';
+    const BEADS = 72;
+    for (let i = 0; i < BEADS; i++) {
+      const a = (i / BEADS) * TAU;
+      g.beginPath();
+      g.arc(c + Math.cos(a) * c * 0.9, c + Math.sin(a) * c * 0.9, S * 0.0125, 0, TAU);
+      g.fill();
+    }
+    g.strokeStyle = 'rgba(255,255,255,0.7)';
+    g.lineWidth = S * 0.007;
+    g.beginPath(); g.arc(c, c, c * 0.82, 0, TAU); g.stroke();
+    // the £: a soft shoulder, then a crisp raised top
+    g.font = `800 ${S * 0.56}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillStyle = 'rgba(255,255,255,0.45)';
-    g.fillText('£', c + 3, c + 5);
-    g.fillStyle = dark;
-    g.fillText('£', c, c + 2);
-  });
-  // Cylinder caps map UVs a quarter-turn off; turn the face so the £ stands upright.
-  const upright = (t) => { t.center.set(0.5, 0.5); t.rotation = Math.PI / 2; return t; };
+    g.filter = `blur(${S * 0.014}px)`;
+    g.fillStyle = 'rgba(255,255,255,0.55)';
+    g.fillText('£', c, c + S * 0.025);
+    g.filter = `blur(${S * 0.0035}px)`;
+    g.fillStyle = '#fff';
+    g.fillText('£', c, c + S * 0.025);
+    g.filter = 'none';
+    const src = g.getImageData(0, 0, S, S).data;
+    const h = new Float32Array(S * S);
+    for (let i = 0; i < S * S; i++) h[i] = src[i * 4] / 255;
+
+    const make = () => { const d = document.createElement('canvas'); d.width = d.height = S; return d; };
+    const nCv = make(); const aCv = make(); const rCv = make();
+    const nCtx = nCv.getContext('2d'); const aCtx = aCv.getContext('2d'); const rCtx = rCv.getContext('2d');
+    const nImg = nCtx.createImageData(S, S); const aImg = aCtx.createImageData(S, S); const rImg = rCtx.createImageData(S, S);
+    const at = (x, y) => h[clamp(y, 0, S - 1) * S + clamp(x, 0, S - 1)];
+    const K = 3.2; // relief steepness
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const i = y * S + x;
+        const o = i * 4;
+        // Canvas rows run down; texture v runs up, so the y slope flips sign.
+        let nx = -(at(x + 1, y) - at(x - 1, y)) * K;
+        let ny = (at(x, y + 1) - at(x, y - 1)) * K;
+        const len = Math.hypot(nx, ny, 1);
+        nImg.data[o] = ((nx / len) * 0.5 + 0.5) * 255;
+        nImg.data[o + 1] = ((ny / len) * 0.5 + 0.5) * 255;
+        nImg.data[o + 2] = ((1 / len) * 0.5 + 0.5) * 255;
+        nImg.data[o + 3] = 255;
+        // colour: raised metal a touch brighter, the field's foot a touch darker
+        const hv = h[i];
+        const r = Math.hypot(x - c, y - c) / c;
+        const a = 0.72 + 0.28 * hv - 0.08 * clamp((r - 0.93) / 0.07, 0, 1);
+        aImg.data[o] = aImg.data[o + 1] = aImg.data[o + 2] = a * 255;
+        aImg.data[o + 3] = 255;
+        // roughness: a mirror field with fine turning lines, frosted relief (a proof finish)
+        const lines = 0.05 * Math.sin(r * 420 + Math.sin(r * 37) * 3) + (rand() - 0.5) * 0.04;
+        const rough = hv > 0.35 ? 0.4 + (rand() - 0.5) * 0.08 : 0.14 + lines;
+        rImg.data[o] = rImg.data[o + 1] = rImg.data[o + 2] = clamp(rough, 0.04, 1) * 255;
+        rImg.data[o + 3] = 255;
+      }
+    }
+    nCtx.putImageData(nImg, 0, 0);
+    aCtx.putImageData(aImg, 0, 0);
+    rCtx.putImageData(rImg, 0, 0);
+    const tex = (cvs, srgb) => {
+      const t = new THREE.CanvasTexture(cvs);
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = aniso;
+      return t;
+    };
+    return { normal: tex(nCv), albedo: tex(aCv, true), rough: tex(rCv) };
+  })();
+
+  // Reeded (milled) edge: one ridge per texel period, repeated round the coin.
+  const reedNormal = (() => {
+    const W = 32;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = 4;
+    const g = cv.getContext('2d');
+    const img = g.createImageData(W, 4);
+    for (let x = 0; x < W; x++) {
+      const nx = Math.sin((x / W) * TAU) * 0.85;
+      const len = Math.hypot(nx, 1);
+      for (let y = 0; y < 4; y++) {
+        const o = (y * W + x) * 4;
+        img.data[o] = ((nx / len) * 0.5 + 0.5) * 255;
+        img.data[o + 1] = 128;
+        img.data[o + 2] = ((1 / len) * 0.5 + 0.5) * 255;
+        img.data[o + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = THREE.RepeatWrapping;
+    t.repeat.set(120, 1);
+    t.anisotropy = aniso;
+    return t;
+  })();
+
   const coinKinds = [
-    { face: upright(coinFace('#10b981', '#a7f7d2', '#035c3d')), edge: 0x10b981 },
-    { face: upright(coinFace('#c4d3cc', '#ffffff', '#5f7069')), edge: 0xb7c7c0 },
+    { color: 0x12b07c, coat: 0.3 }, // emerald, lacquered
+    { color: 0xeef4f1, coat: 0 }, // silver
   ];
-  const coinGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.1, 56);
-  coinGeo.rotateX(Math.PI / 2);
-  const coinMats = coinKinds.map((k) => {
-    // Both caps take the same upright texture (checked from the front and the back).
-    const face = new THREE.MeshStandardMaterial({ map: k.face, metalness: 1, roughness: 0.3, envMapIntensity: 1.4 });
-    const back = face;
-    const edge = new THREE.MeshStandardMaterial({ color: k.edge, metalness: 1, roughness: 0.38 });
-    return [edge, face, back];
-  });
+  const coinMats = coinKinds.map((k) => ({
+    face: new THREE.MeshPhysicalMaterial({
+      color: k.color, map: coinFaceMaps.albedo, normalMap: coinFaceMaps.normal, normalScale: new THREE.Vector2(1.6, 1.6),
+      roughnessMap: coinFaceMaps.rough, roughness: 1, metalness: 1, envMapIntensity: 1.6,
+      clearcoat: k.coat, clearcoatRoughness: 0.06,
+    }),
+    rim: new THREE.MeshPhysicalMaterial({
+      color: k.color, metalness: 1, roughness: 0.12, envMapIntensity: 1.8, clearcoat: k.coat, clearcoatRoughness: 0.05,
+    }),
+    edge: new THREE.MeshPhysicalMaterial({
+      color: k.color, metalness: 1, roughness: 0.26, normalMap: reedNormal, envMapIntensity: 1.5,
+    }),
+  }));
+  const makeCoin = (m) => {
+    const coin = new THREE.Group();
+    coin.add(
+      new THREE.Mesh(coinGeos.rim, m.rim),
+      new THREE.Mesh(coinGeos.edge, m.edge),
+      new THREE.Mesh(coinGeos.front, m.face),
+      new THREE.Mesh(coinGeos.back, m.face),
+    );
+    return coin;
+  };
   const small = window.innerWidth < 700;
   const COIN_COUNT = small ? 9 : 13;
   const coins = [];
   for (let i = 0; i < COIN_COUNT; i++) {
-    const mesh = new THREE.Mesh(coinGeo, coinMats[i % 3 === 2 ? 1 : 0]);
+    const mesh = makeCoin(coinMats[i % 3 === 2 ? 1 : 0]);
     // Each coin rides a steep ring, so when it swings to the front it passes
     // above or below the phone, never across the chat.
     const c = {

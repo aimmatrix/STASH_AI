@@ -64,7 +64,13 @@ function parseArgs(argv) {
     return out;
 }
 
-function loadApiKey() {
+function loadApiKey(provider = 'gemini') {
+    if (provider === 'openai') {
+        // Environment only: the OpenAI key is never read from a .env file here.
+        const key = process.env.OPENAI_API_KEY?.trim();
+        if (!key) throw new Error('OPENAI_API_KEY is not set (needed for openai/ configs)');
+        return key;
+    }
     const fromEnv = process.env.GEMINI_API_KEY?.trim();
     if (fromEnv) return fromEnv;
     // Only the one line; never --env-file (it would load every secret).
@@ -484,7 +490,7 @@ async function main() {
         for (const c of configs) {
             const paths = {};
             for (const it of items) {
-                const req = c.builder.buildAtlasRequest(it.turn.input, { model: c.model, ...(c.schema ? { responseSchema: true } : {}) });
+                const req = c.builder.buildAtlasRequest(it.turn.input, { model: c.buildModel ?? c.model, ...(c.schema ? { responseSchema: true } : {}) });
                 paths[req.path] = (paths[req.path] ?? 0) + 1;
             }
             sizes[c.id] = { builder: c.builder.short, effective_thinking: c.effective, paths };
@@ -495,7 +501,12 @@ async function main() {
         return 0;
     }
 
-    const apiKey = loadApiKey();
+    const keys = new Map();
+    const keyFor = (c) => {
+        const provider = c.provider === 'openai' ? 'openai' : 'gemini';
+        if (!keys.has(provider)) keys.set(provider, loadApiKey(provider));
+        return keys.get(provider);
+    };
 
     // Capability probe: one real first request per distinct body shape per config.
     const probes = {};
@@ -504,14 +515,14 @@ async function main() {
         for (const c of configs) {
             const shapes = new Map();
             for (const it of items) {
-                const req = c.builder.buildAtlasRequest(it.turn.input, { model: c.model, ...(c.schema ? { responseSchema: true } : {}) });
+                const req = c.builder.buildAtlasRequest(it.turn.input, { model: c.buildModel ?? c.model, ...(c.schema ? { responseSchema: true } : {}) });
                 const gc = applyThinking(c, req.generationConfig, !!req.tools);
                 const key = `${req.path}|${req.requiredFirstTool ?? '-'}|${gc.responseMimeType ?? '-'}|${gc.responseSchema ? 'schema' : '-'}`;
                 if (!shapes.has(key)) shapes.set(key, it);
             }
             probes[c.id] = [];
             for (const [key, it] of shapes) {
-                const p = await probe({ builder: c.builder, input: it.turn.input, config: c, apiKey });
+                const p = await probe({ builder: c.builder, input: it.turn.input, config: c, apiKey: keyFor(c) });
                 probes[c.id].push({ shape: key, ...p });
                 process.stderr.write(`probe ${c.id} [${key}]: ${p.ok ? `ok ${p.ms} ms ${p.modelVersion ?? ''}` : `FAILED ${p.status} ${p.error}`}\n`);
                 if (!p.ok && p.status === 400) c.unsupported = `${p.status} ${p.error}`;
@@ -556,7 +567,7 @@ async function main() {
                 builder: config.builder,
                 input: turn.input,
                 config,
-                apiKey,
+                apiKey: keyFor(config),
                 deadlineMs,
                 onRetry: (x) => process.stderr.write(`  retry ${config.id} ${caseDef.id}/${client}: ${x.status ?? 'network'} (waiting ${x.wait} ms)\n`),
             });

@@ -9,6 +9,13 @@ import type { ThemeId } from './themeColors';
 const STORAGE_KEY = 'app_color_theme';
 /** First paint waits on this read, so a stalled read must not hold the app. */
 const LOAD_TIMEOUT_MS = 1000;
+/**
+ * A stored theme that lands after the cap is still applied, but only up to this
+ * long after the read began. Applying it remounts the app, which would wipe what
+ * someone has started typing (login email, chat draft); past this the session
+ * stays on the default and the next launch picks the stored theme up.
+ */
+const LATE_APPLY_LIMIT_MS = 3000;
 
 export const THEMES: readonly { id: ThemeId; label: string }[] = [
     { id: 'stash', label: 'Stash' },
@@ -43,6 +50,8 @@ const isThemeId = (v: unknown): v is ThemeId => THEMES.some((t) => t.id === v);
 
 let current: ThemeId = 'stash';
 let ready = false;
+/** The user picked a theme this session, so a stored value read late must not undo it. */
+let chosen = false;
 let loading: Promise<ThemeId> | null = null;
 const listeners = new Set<() => void>();
 
@@ -62,19 +71,32 @@ export function loadAppTheme(): Promise<ThemeId> {
     if (!loading) {
         loading = (async () => {
             let timer: ReturnType<typeof setTimeout> | undefined;
-            try {
-                const stored = await Promise.race([
-                    AsyncStorage.getItem(STORAGE_KEY),
-                    new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), LOAD_TIMEOUT_MS); }),
-                ]);
-                if (!ready && isThemeId(stored)) {
-                    current = stored;
-                    setActiveTheme(stored);
-                }
-            } catch {
-                // Stay on the default: a failed read must never block the app.
-            }
+            const startedAt = Date.now();
+            // A failed read stays on the default: it must never block the app.
+            const read = Promise.resolve().then(() => AsyncStorage.getItem(STORAGE_KEY)).then(
+                (v) => (isThemeId(v) ? v : null),
+                () => null,
+            );
+            const late = Symbol('late');
+            const stored = await Promise.race([
+                read,
+                new Promise<typeof late>((resolve) => { timer = setTimeout(() => resolve(late), LOAD_TIMEOUT_MS); }),
+            ]);
             clearTimeout(timer);
+            if (stored === late) {
+                // First paint went ahead on Stash. When the read lands soon after,
+                // apply it like a theme change rather than leave this session on
+                // Stash. Later than LATE_APPLY_LIMIT_MS from the start it would
+                // remount the app under someone mid-typing, so it waits for the
+                // next launch.
+                void read.then((next) => {
+                    if (Date.now() - startedAt > LATE_APPLY_LIMIT_MS) return;
+                    if (next && !chosen && next !== current) publish(next);
+                });
+            } else if (stored && !chosen) {
+                current = stored;
+                setActiveTheme(stored);
+            }
             ready = true;
             loading = null;
             listeners.forEach((cb) => cb());
@@ -85,6 +107,7 @@ export function loadAppTheme(): Promise<ThemeId> {
 }
 
 export async function setAppTheme(next: ThemeId): Promise<void> {
+    chosen = true;
     ready = true;
     publish(next);
     try {
@@ -121,6 +144,7 @@ export function __resetAppTheme(): void {
     if (process.env.NODE_ENV !== 'test') return;
     current = 'stash';
     ready = false;
+    chosen = false;
     loading = null;
     listeners.clear();
     setActiveTheme('stash');

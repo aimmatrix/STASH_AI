@@ -13,7 +13,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, Dimensions, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, Dimensions, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, useWindowDimensions, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -230,6 +230,7 @@ import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
 import { clearImportHistoryOpenRequest, requestImportHistoryOpen, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
+import { peekRunwaySetupSeed, readRunwaySetupSeed, runwaySetupSeedToStore, showSeededRunwaySetup, writeRunwaySetupSeed } from '../../lib/homeSlotSeed';
 import { isFocusedHomeEnabled } from '../../lib/homeFocused';
 import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
 import { NEXT_STEP_PRIORITY, catchUpNoticeAllowed, catchUpRowAllowed, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
@@ -247,6 +248,10 @@ import { formatDayMonth } from '../../lib/plan/planMath';
 import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';
 import { StashBotAsleepCard } from '../../components/stashBot/StashBotAsleepCard';
 import { useScrollViewport } from '../../hooks/useInViewport';
+import { CHROME_FONT_SCALE, FontScaleCap } from '../../components/fontScaleCap';
+
+/** System text scale above which Home's Activity card stacks each name over its amount. */
+const ACTIVITY_STACK_ABOVE = 1.15;
 
 interface CardAlert {
   id: string;
@@ -468,6 +473,9 @@ function SlotItem({ id, winner, onContent, children }: {
 
 export default function DashboardScreen() {
     const memoLanguage = useUiLanguage();
+  // Large text: the half-width Activity card stacks each name over its amount, so the name
+  // gets the card's full width and wraps between words instead of "Balan / ce c…".
+  const stackActivityRows = useWindowDimensions().fontScale > ACTIVITY_STACK_ABOVE;
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges, previewKeptAside } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   // The Stash Bot Home Screen widget (iOS, Pro only, like the bot): written on each return here.
@@ -2922,6 +2930,34 @@ export default function DashboardScreen() {
         { quietDays: inQuietDays },
       ))
     : null;
+  // The "Loan just landed?" card is fourth in the slot, so it waited for three candidates above
+  // it to resolve one after another (5-10 s on a cold start) and then pushed the cards below it
+  // down. When it held the slot last visit, draw it as soon as its own rule holds; the slot's
+  // decision is unchanged (lib/homeSlotSeed.ts).
+  const [runwaySetupSeed, setRunwaySetupSeed] = useState<boolean>(() => peekRunwaySetupSeed(user?.id) === true);
+  useEffect(() => {
+    if (!focusedHome || !user?.id) return;
+    let cancelled = false;
+    setRunwaySetupSeed(peekRunwaySetupSeed(user.id) === true);
+    void readRunwaySetupSeed(user.id).then((seeded) => { if (!cancelled) setRunwaySetupSeed(seeded); });
+    return () => { cancelled = true; };
+  }, [focusedHome, user?.id]);
+  const slotDecided = slotWinner !== null || NEXT_STEP_PRIORITY.every((id) => slotEligibility[id] === false || (inQuietDays && !isQuietDayCandidate(id)));
+  const runwaySetupSeedNext = runwaySetupSeedToStore({ slotEnabled, slotBlocked: slotLatched || slotLostShown, slotDecided, slotWinner });
+  useEffect(() => {
+    if (runwaySetupSeedNext === null || !user?.id) return;
+    writeRunwaySetupSeed(user.id, runwaySetupSeedNext);
+  }, [runwaySetupSeedNext, user?.id]);
+  const runwaySetupSeeded = showSeededRunwaySetup({
+    seeded: runwaySetupSeed,
+    slotEnabled,
+    slotBlocked: slotLatched || slotLostShown,
+    slotWinner,
+    runwaySetupEligible,
+    quietDayAllowed: !inQuietDays || isQuietDayCandidate('runway_setup'),
+  });
+  /** The setup card is drawn: it won the slot, or it is seeded while the slot is still deciding. */
+  const runwaySetupInSlot = (slotWinner === 'runway_setup' && slotMount.runway_setup) || runwaySetupSeeded;
   // The first-use card is drawn inside the hero (firstUseCardElement below); while it shows, in any mode, the floating Add
   // expense button is not. The button sat on top of the card's buttons, links and source chips, so every mode carries its
   // own way to add spending (a button, or the quiet "Add an expense" link in the morning and done modes).
@@ -2958,6 +2994,7 @@ export default function DashboardScreen() {
   const dismissRunwaySetup = useCallback(() => {
     if (user?.id) {
       AsyncStorage.setItem(`${RUNWAY_SETUP_DISMISSED_PREFIX}${user.id}`, '1').catch(() => {});
+      writeRunwaySetupSeed(user.id, false);
     }
     setRunwaySetupDismissed(true);
     dismissSlot('runway_setup');
@@ -3823,7 +3860,7 @@ export default function DashboardScreen() {
                 remount it and refetch), so the setup card shows here, above the tip, not after it. */}
             {focusedHome && user ? (
               <View
-                style={activeRunwayState || (runwayReadFailed && !unavailableOnly) || (slotWinner === 'runway_setup' && slotMount.runway_setup) ? undefined : styles.slotCollapsed}
+                style={activeRunwayState || (runwayReadFailed && !unavailableOnly) || runwaySetupInSlot ? undefined : styles.slotCollapsed}
                 pointerEvents={unavailableOnly ? 'none' : 'auto'}
               >
                 <RunwayWidget
@@ -3833,7 +3870,7 @@ export default function DashboardScreen() {
                   refreshing={refreshing}
                   compact
                   focused
-                  onDismiss={slotWinner === 'runway_setup' && slotMount.runway_setup ? dismissRunwaySetup : undefined}
+                  onDismiss={runwaySetupInSlot ? dismissRunwaySetup : undefined}
                 />
               </View>
             ) : null}
@@ -4189,6 +4226,9 @@ export default function DashboardScreen() {
                 "See all" link below. */}
 
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
+            {/* Half-width cards cannot grow with their text: hold them at the chrome cap so titles
+                ("Subscriptions"), names and the bills link fit instead of clipping or breaking mid-word. */}
+            <FontScaleCap max={CHROME_FONT_SCALE}>
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
               <Pressable ph-label="home.budget-card" style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${focusedHome ? '' : `. ${translateUiString('Edit budget')}`}`}>
@@ -4323,8 +4363,8 @@ export default function DashboardScreen() {
                 ) : (
                   <View style={styles.transactions}>
                     {activities.slice(0, 2).map((activity) => (
-                      <View key={activity.id} style={styles.transaction}>
-                        <Text style={styles.transactionDesc} numberOfLines={1}>
+                      <View key={activity.id} style={[styles.transaction, stackActivityRows && styles.transactionStacked]}>
+                        <Text style={[styles.transactionDesc, stackActivityRows && styles.transactionDescStacked]} numberOfLines={2}>
                           {activity.description}
                         </Text>
                         <Text style={[styles.transactionAmount, activity.amount < 0 && styles.transactionNegative]}>
@@ -4355,7 +4395,7 @@ export default function DashboardScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={translateUiString('See all bills & subscriptions')}
                 >
-                  <Text style={styles.seeAllBillsText}>{translateUiString('See all bills & subscriptions')}</Text>
+                  <Text style={[styles.seeAllBillsText, { flexShrink: 1, textAlign: 'center' }]}>{translateUiString('See all bills & subscriptions')}</Text>
                   <ChevronRight size={12} color="#4B5563" />
                 </Pressable>
               </View>
@@ -4377,6 +4417,7 @@ export default function DashboardScreen() {
                 <MoneyProfileTile ph-label="home.money-profile" onPress={handleOpenMoneyProfile} />
               ) : null}
             </View>
+            </FontScaleCap>
 
             {focusedHome ? null : <StudentDiscountBanner />}
               </>
@@ -5392,6 +5433,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
     paddingVertical: 8,
+    paddingHorizontal: 12,
     borderTopWidth: 1,
     borderTopColor: '#1F2937',
   },
@@ -5419,6 +5461,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
+  },
+  // Large text (see ACTIVITY_STACK_ABOVE): name over amount.
+  transactionStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 2,
+  },
+  transactionDescStacked: {
+    flex: 0,
+    alignSelf: 'stretch',
   },
   transactionDesc: {
     fontSize: 13,
@@ -5430,6 +5483,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#10B981',
     fontWeight: '600',
+    flexShrink: 0,
     fontFamily: 'Inter_600SemiBold',
   },
   transactionNegative: {

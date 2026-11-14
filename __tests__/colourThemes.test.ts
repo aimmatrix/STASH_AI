@@ -4,6 +4,7 @@
  * has to stay readable on White.
  */
 import { createElement } from 'react';
+import { act, renderHook } from '@testing-library/react-native';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { getActiveTheme, keepColors, setActiveTheme, themeProps, themeStyle } from '../lib/theme/applyTheme';
@@ -248,6 +249,87 @@ describe('loading the stored theme', () => {
         await expect(loaded).resolves.toBe('stash');
         read.mockRestore();
         __resetAppTheme();
+    });
+
+    const stalledRead = () => {
+        const AsyncStorage = require('@react-native-async-storage/async-storage');
+        const theme = require('../lib/theme/appTheme');
+        theme.__resetAppTheme();
+        let land: (v: string | null) => void = () => {};
+        const read = jest.spyOn(AsyncStorage, 'getItem').mockReturnValue(new Promise((resolve) => { land = resolve; }));
+        return { theme, land: (v: string | null) => land(v), read };
+    };
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    it('applies a stored theme that arrives after first paint, like a theme change', async () => {
+        const { theme, land, read } = stalledRead();
+        jest.useFakeTimers();
+        const loaded = theme.loadAppTheme();
+        jest.advanceTimersByTime(1000);
+        jest.useRealTimers();
+        await expect(loaded).resolves.toBe('stash');
+        // Subscribed the way the root layout is, after first paint went ahead on Stash.
+        const hook = renderHook(() => theme.useAppTheme());
+        expect(hook.result.current).toBe('stash');
+        await act(async () => {
+            land('black');
+            await flush();
+        });
+        expect(theme.getAppTheme()).toBe('black');
+        expect(getActiveTheme()).toBe('black');
+        expect(hook.result.current).toBe('black');
+        read.mockRestore();
+        theme.__resetAppTheme();
+    });
+
+    // Fake clock for the whole run (Date.now included), but setImmediate stays real so flush() works.
+    const landAfter = async (totalMs: number, stored: string) => {
+        const { theme, land, read } = stalledRead();
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+        const loaded = theme.loadAppTheme();
+        jest.advanceTimersByTime(1000);
+        await expect(loaded).resolves.toBe('stash');
+        jest.advanceTimersByTime(totalMs - 1000);
+        const hook = renderHook(() => theme.useAppTheme());
+        await act(async () => {
+            land(stored);
+            await flush();
+        });
+        jest.useRealTimers();
+        const applied = theme.getAppTheme();
+        const hookValue = hook.result.current;
+        read.mockRestore();
+        theme.__resetAppTheme();
+        return { applied, hookValue };
+    };
+
+    it('still applies a stored theme that lands within 3 s of the start', async () => {
+        const out = await landAfter(2900, 'black');
+        expect(out.applied).toBe('black');
+        expect(out.hookValue).toBe('black');
+    });
+
+    it('leaves the session on the default when the stored theme lands after 3 s', async () => {
+        const out = await landAfter(3500, 'black');
+        // A remount that late would wipe a half-typed login email or chat draft;
+        // the next launch picks the stored theme up instead.
+        expect(out.applied).toBe('stash');
+        expect(out.hookValue).toBe('stash');
+    });
+
+    it('lets a theme picked in the meantime win over a late stored one', async () => {
+        const { theme, land, read } = stalledRead();
+        jest.useFakeTimers();
+        const loaded = theme.loadAppTheme();
+        jest.advanceTimersByTime(1000);
+        jest.useRealTimers();
+        await loaded;
+        await theme.setAppTheme('white');
+        land('black');
+        await flush();
+        expect(theme.getAppTheme()).toBe('white');
+        read.mockRestore();
+        theme.__resetAppTheme();
     });
 });
 

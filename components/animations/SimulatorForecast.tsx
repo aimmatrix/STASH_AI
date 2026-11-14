@@ -21,6 +21,7 @@ import Animated, {
 import { Text } from '../Text';
 import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { MAX_FONT_SCALE } from '../fontScaleCap';
 
 const LOOP = 3200;
 // Static frame for Reduce Motion: past the line/tick fades-in, portal open.
@@ -56,7 +57,7 @@ function Tick({ t, i }: { t: SharedValue<number>; i: number }) {
         <>
             <Animated.View style={[{ position: 'absolute', left: TICKS[i] - 1, top: TY - 6, width: 2, height: 12, borderRadius: 1, backgroundColor: isNow ? EM : '#374151' }, style]} />
             {isNow && <Animated.View style={[{ position: 'absolute', left: TICKS[i] - 4.5, top: TY - 4.5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: EM, shadowColor: EM, shadowOpacity: 0.6, shadowRadius: 4, shadowOffset: { width: 0, height: 0 } }, style]} />}
-            <Animated.Text style={[{ position: 'absolute', left: TICKS[i] - 20, top: TY + 16, width: 40, textAlign: 'center', color: isNow ? '#9CA3AF' : '#666666', fontFamily: isNow ? 'Inter_600SemiBold' : 'Inter_400Regular', fontWeight: isNow ? '600' : '400', fontSize: 11 }, style]}>{label}</Animated.Text>
+            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[{ position: 'absolute', left: TICKS[i] - 20, top: TY + 16, width: 40, textAlign: 'center', color: isNow ? '#9CA3AF' : '#666666', fontFamily: isNow ? 'Inter_600SemiBold' : 'Inter_400Regular', fontWeight: isNow ? '600' : '400', fontSize: 11 }, style]}>{label}</Animated.Text>
         </>
     );
 }

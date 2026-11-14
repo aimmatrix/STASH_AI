@@ -6,6 +6,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { useWaitlist } from '../hooks/useWaitlist';
+import { MAX_FONT_SCALE } from './fontScaleCap';
 
 // ─── Feature definitions ─────────────────────────────────────────────────────
 
@@ -183,7 +184,7 @@ export function ProWaitlistModal({ visible, onClose, feature }: ProWaitlistModal
                     {/* ── Post-join: confirmation + position ──────────── */}
                     {uiState === 'confirmed' && (
                         <>
-                            <Animated.Text style={[
+                            <Animated.Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={[
                                 styles.confettiEmoji,
                                 { transform: [{ scale: confettiScale }] },
                             ]}>

@@ -130,10 +130,24 @@ describe('the weekly plan uses the permanent Home circle', () => {
 
 
 test('the circle gives scaled money text enough vertical space at accessibility sizes', () => {
+    // Text inside the ring stops growing at CHROME_FONT_SCALE (components/fontScaleCap.tsx), so the
+    // figure's row is sized for that, not for the raw system scale: 40 x 1.2, not 40 x 2 (at the
+    // largest size a 40 x 3.1 row pushed the figure out through the bottom of the ring).
     const window = jest.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 375, height: 667, scale: 2, fontScale: 2 });
     try {
         const { ui } = circle(plan);
-        expect(ui.UNSAFE_getByType(RollingMoney).props.lineHeight).toBe(80);
+        expect(ui.UNSAFE_getByType(RollingMoney).props.lineHeight).toBe(48);
+    } finally { window.mockRestore(); }
+});
+
+test('at the default text size the figure keeps its 40pt row', () => {
+    // useWindowDimensions reads Dimensions; the jest environment's own window reports fontScale 2.
+    const real = ReactNative.Dimensions.get;
+    const window = jest.spyOn(ReactNative.Dimensions, 'get').mockImplementation((dim) => (
+        dim === 'window' ? { width: 375, height: 667, scale: 2, fontScale: 1 } : real(dim)));
+    try {
+        const { ui } = circle(plan);
+        expect(ui.UNSAFE_getByType(RollingMoney).props.lineHeight).toBe(40);
     } finally { window.mockRestore(); }
 });
 

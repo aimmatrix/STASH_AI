@@ -15,12 +15,13 @@
 // gets it up (tired and yawning) and Today can put it back to bed.
 
 import * as Haptics from 'expo-haptics';
+import { useIsFocused } from '@react-navigation/native';
 import { isWhiteTheme, keepColors } from '../lib/theme/applyTheme';
 import { WHITE_ON_FILL } from '../lib/theme/themeColors';
 import { useRouter } from 'expo-router';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Dumbbell, Gamepad2, Gift, Hand, Heart, Moon, Shirt, Volume2, VolumeX, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, BackHandler, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, BackHandler, I18nManager, Image, ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SvgXml } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -33,12 +34,14 @@ import { useStashPet } from '../hooks/useStashPet';
 import { useBotName } from '../hooks/useBotName';
 import { useStashBotRoom } from '../hooks/useStashBotRoom';
 import { useWideLayout } from '../hooks/useWideLayout';
+import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
+import { readScoped, scopedKey } from '../lib/stashBot/scopedStore';
 import { canUseStashBot } from '../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { track } from '../lib/analytics';
 import { shareStashBotInvite } from '../lib/referral';
-import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import {
     ALL_ITEMS,
@@ -51,6 +54,7 @@ import {
     sameLook,
     SHELLS,
     SLOTS,
+    STAGE_AT,
     STAGE_NAMES,
     shopItems,
     unownedPaidKeys,
@@ -103,11 +107,15 @@ const C = {
     card3: '#1e2a44', stage: '#131c2f', // the raised tab and chips; the floor every shop picture sits on
 };
 const SOUND_KEY = 'stash_pet_sound_v1';
-const HIGH_FIVES_KEY = 'stash_bot_high_fives_v1'; // finished high fives: after a few it knows the routine
+const HIGH_FIVES_KEY = 'stash_bot_high_fives_v1'; // finished high fives: after a few it knows the routine (per account, lib/stashBot/scopedStore)
 const WOKE_KEY = 'stash_pet_woke_at_v1'; // when the user last woke Stash Bot at night, so it stays up the rest of that night
 
 const t = (s: string, vars?: Record<string, string>) => (vars ? fillTokens(translateUiString(s), vars) : translateUiString(s));
-const pts = (n: number) => n.toLocaleString('en-GB');
+// Stash Bucks in the app's language (English keeps the UK grouping it always had; Arabic keeps
+// Western digits, like the "+10" and counts beside it).
+const pts = (n: number) => { const lang = getActiveTranslationLanguage(); return n.toLocaleString(lang === 'en' ? 'en-GB' : lang === 'ar' ? 'ar-u-nu-latn' : lang); };
+// "Log today's spending. Earns 10 Stash Bucks.": the row and what it pays, for screen readers.
+const earnsLabel = (label: string, n: number, done = false) => fillTokens(t(done ? '{label}. Done. {n} Stash Bucks earned.' : '{label}. Earns {n} Stash Bucks.'), { '{label}': label, '{n}': pts(n) });
 
 function moodLine(s: { life: string; loggedToday: boolean; daysSinceLog: number }): { tag: string; text: string; tone: 'ok' | 'warn' | 'bad' } {
     if (s.life === 'dead') return { tag: t('Shut down'), text: t('Nothing was logged for 7 days, so Stash Bot ran out of battery.'), tone: 'bad' };
@@ -165,6 +173,10 @@ export default function StashScreen() {
 function StashScreenContent() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
+    const { user } = useAuth();
+    const userId = user?.id ?? (STASH_PET_DEMO ? 'demo' : null);
+    // The scene is a night sky on every theme, so the clock over it stays light (White's is dark).
+    const focused = useIsFocused();
     const { width, height } = useWindowDimensions();
     // An unfolded foldable or an iPad: Stash Bot gets the left half, the tabs the right half.
     const wide = useWideLayout();
@@ -447,7 +459,7 @@ function StashScreenContent() {
     const onGym = useCallback((w: StashWorkout) => {
         if (!state || busy || activeWorkout.current || sizeReveal) return;
         if (gymBlock) {
-            showToast(gymBlock === 'baby' ? t('Stash Bot needs arms for the gym. They grow at 300 Stash Bucks.')
+            showToast(gymBlock === 'baby' ? fillTokens(t('Stash Bot needs arms for the gym. They grow at {n} Stash Bucks.'), { '{n}': pts(STAGE_AT.kid) })
                 : gymBlock === 'points' ? fillTokens(t('You need {n} more Stash Bucks'), { '{n}': pts(gymCost - state.balance) })
                 : t('Done for today. Come back tomorrow.'));
             return;
@@ -479,7 +491,7 @@ function StashScreenContent() {
             if (e.n >= 2) showToast(fillTokens(t('{n} in a row!'), { '{n}': String(e.n) }));
         } else if (e.type === 'combo') {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-            if (e.name === 'highFive') { highFives.current += 1; AsyncStorage.setItem(HIGH_FIVES_KEY, String(highFives.current)).catch(() => {}); }
+            if (e.name === 'highFive') { highFives.current += 1; if (userId) AsyncStorage.setItem(scopedKey(HIGH_FIVES_KEY, userId), String(highFives.current)).catch(() => {}); }
         } else if (e.type === 'sequenceDone') {
             if (!e.completed && (e.reason === 'battery' || e.reason === 'asleep') && ['highFive', 'throwBall', 'ballBonk', 'peekaboo'].includes(e.name)) showToast(t('Stash Bot is too tired to play.'));
         } else if (e.type === 'error') { track('stash_scene_error', { reason: e.reason || 'unknown' }); void finishWorkout(false);
@@ -505,7 +517,7 @@ function StashScreenContent() {
             if (tabRef.current !== 'today') showToast(text);
             AccessibilityInfo.announceForAccessibility(text);
         }
-    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec, claimGoal, showToast, room]);
+    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec, claimGoal, showToast, room, userId]);
     useEffect(() => { if (!quickSay) return; const id = setTimeout(() => setQuickSay(null), 4500); return () => clearTimeout(id); }, [quickSay]);
 
     // At night Stash Bot gets out of bed to be dressed (tired and yawning) and goes back after.
@@ -548,7 +560,13 @@ function StashScreenContent() {
     // ── games: you start one from Play, or Stash Bot offers one ──────────────────
     const highFives = useRef(0);
     const lastInvite = useRef(0); // one prompt per game: its later turns follow within seconds
-    useEffect(() => { AsyncStorage.getItem(HIGH_FIVES_KEY).then((v) => { highFives.current = Number(v) || 0; }).catch(() => {}); }, []);
+    useEffect(() => {
+        highFives.current = 0;
+        if (!userId) return;
+        let alive = true;
+        void readScoped(HIGH_FIVES_KEY, userId).then((v) => { if (alive) highFives.current = Number(v) || 0; });
+        return () => { alive = false; };
+    }, [userId]);
     useEffect(() => { scene.current?.invites(room && tab === 'today'); }, [room, tab]); // not while you're busy in a sheet
     const startGame = useCallback((name: 'highFive' | 'throwBall' | 'peekaboo') => {
         Haptics.selectionAsync().catch(() => {});
@@ -639,7 +657,7 @@ function StashScreenContent() {
             art = src ? <Image source={src} style={styles.itemThumb} resizeMode="contain" accessibilityIgnoresInvertColors />
                 : xml ? <SvgXml xml={xml} width={64} height={51} /> : null;
         }
-        const a11y = `${t(item.name)}, ${s.inviteLocked ? t('Invite a friend to unlock. Opens sharing') : s.proLocked ? t('Pro only. Opens Stash Pro') : s.locked ? fillTokens(t('unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[s.need]) }) : s.on ? (trying ? t('Trying on') : t(kind === 'wear' ? 'Wearing' : 'In use')) : priced ? `${pts(s.price)} ${t('Stash Bucks')}` : meta}`;
+        const a11y = `${t(item.name)}, ${s.inviteLocked ? t('Invite a friend to unlock. Opens sharing') : s.proLocked ? t('Pro only. Opens Stash Pro') : s.locked ? fillTokens(t('unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[s.need]) }) : s.on ? (trying ? t('Trying on') : t(kind === 'wear' ? 'Wearing' : 'In use')) : priced ? fillTokens(t('{n} Stash Bucks'), { '{n}': pts(s.price) }) : meta}`;
         return (
             <Pressable
                 key={itemKey(item)}
@@ -731,6 +749,8 @@ function StashScreenContent() {
         primary = life !== 'ok' || (!goals && !state.loggedToday) ? { label: t('Log today’s spending'), onPress: logToday, reward: state.loggedToday ? undefined : 10 }
             : room && night && !asleep ? { label: t('Put Stash Bot to bed'), onPress: tuckIn }
             : act && todayGoal ? { label: t(DAILY_GOAL_LABELS[todayGoal.goal].label), onPress: act, reward: todayGoal.points }
+            // In the room the Dress up door already goes there: no second way to the same place.
+            : room ? null
             : { label: t('Dress up Stash Bot'), onPress: () => openTab('dress') };
     }
 
@@ -753,7 +773,7 @@ function StashScreenContent() {
         { title: t('This week'), rows: weekRows },
         { title: t('Any day'), rows: anyDayRows },
     ] : [{ title: null, rows: [...anyDayRows.slice(0, 2), { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday') }, ...anyDayRows.slice(2)] }];
-    const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash Bot needs arms first. They grow at 300 Stash Bucks.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
+    const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? fillTokens(t('Stash Bot needs arms first. They grow at {n} Stash Bucks.'), { '{n}': pts(STAGE_AT.kid) }) : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
     const gymOff = busy || workingOut || !!sizeReveal || !!gymBlock;
 
     const earnList = earnGroups.map((group) => (
@@ -768,13 +788,13 @@ function StashScreenContent() {
                             {row.note ? <Text style={styles.rowNote} translate={false}>{row.note}</Text> : null}
                         </View>
                         <Text style={[styles.rowPts, row.done && { color: C.muted }]} translate={false}>+{row.points}</Text>
-                        {row.onPress && !row.done ? <ChevronRight size={18} color={C.muted} /> : null}
+                        {row.onPress && !row.done ? <ChevronRight size={18} color={C.muted} style={I18nManager.isRTL ? styles.chevronRtl : undefined} /> : null}
                     </>
                 );
                 const rowStyle = [styles.earnRow, i < earnRows.length - 1 && styles.divider];
                 return row.onPress && !row.done ? (
-                    <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}`}>{inner}</Pressable>
-                ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
+                    <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${earnsLabel(row.label, row.points)}${row.note ? ` ${row.note}` : ''}`}>{inner}</Pressable>
+                ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${earnsLabel(row.label, row.points, row.done)}${row.note ? ` ${row.note}` : ''}`}>{inner}</View>;
             })}
         </View>
     ));
@@ -786,13 +806,13 @@ function StashScreenContent() {
                     <Text style={styles.rowText} translate={false}>{t('Share Stash Bot')}</Text>
                     <Text style={styles.rowNote} translate={false}>{owned.has(INVITE_ITEM_KEY) ? t('You unlocked the Propeller cap. Thanks for bringing a friend!') : t('When a friend signs up with your link, you unlock the Propeller cap.')}</Text>
                 </View>
-                <ChevronRight size={18} color={C.muted} />
+                <ChevronRight size={18} color={C.muted} style={I18nManager.isRTL ? styles.chevronRtl : undefined} />
             </Pressable>
         </View>
     );
     const gymControls = (
         <>
-        {newWorkoutRules && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Fitness progress: {n}/12 · Daily streak: {days}'), { '{n}': String((habits?.gymEffort ?? 0) % FITNESS_STEP), '{days}': String(habits?.gymStreak ?? 0) })}</Text> : null}
+        {newWorkoutRules && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Fitness progress: {n}/{total} · Daily streak: {days}'), { '{n}': String((habits?.gymEffort ?? 0) % FITNESS_STEP), '{total}': String(FITNESS_STEP), '{days}': String(habits?.gymStreak ?? 0) })}</Text> : null}
         <View style={styles.workouts}>
             {WORKOUTS.map((w) => (
                 <Pressable
@@ -873,7 +893,7 @@ function StashScreenContent() {
         ...(canShowStash3D() ? [{ id: 'play' as Tab, label: t('Play'), Icon: Gamepad2 }] : []), // the games need the 3D bot
     ];
     const roomHome = () => (state ? (
-        <ScrollView key="today" contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <ScrollView key="today" contentContainerStyle={[styles.body, !primary && { paddingBottom: Math.max(insets.bottom, 12) + 20 }]} showsVerticalScrollIndicator={false}>
             <View style={styles.roomBubble} accessible accessibilityLabel={`${t('Stash Bot says')}: ${roomSay}`}>
                 <View style={styles.roomBubbleTail} />
                 <Text style={styles.bubbleText} translate={false}>{roomSay}</Text>
@@ -900,7 +920,7 @@ function StashScreenContent() {
                         </View>
                         <View style={styles.track}><View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} /></View>
                     </View>
-                    <ChevronRight size={18} color={C.muted} />
+                    <ChevronRight size={18} color={C.muted} style={I18nManager.isRTL ? styles.chevronRtl : undefined} />
                 </Pressable>
             )}
             <View style={styles.doors} testID="stash-room-doors">
@@ -958,7 +978,7 @@ function StashScreenContent() {
                         <Pressable key={id} onPress={() => startGame(id)} style={({ pressed }) => [styles.earnRow, i < games.length - 1 && styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={label} ph-label={`stash.game.${id}`}>
                             <Icon size={20} color={C.goldText} />
                             <Text style={[styles.rowText, { flex: 1 }]} translate={false}>{label}</Text>
-                            <ChevronRight size={18} color={C.muted} />
+                            <ChevronRight size={18} color={C.muted} style={I18nManager.isRTL ? styles.chevronRtl : undefined} />
                         </Pressable>
                     ))}
                 </View>
@@ -985,7 +1005,7 @@ function StashScreenContent() {
                 ) : null}
                 <View style={styles.aboutCard}>
                     <Text style={styles.rowNote}>What Stash Bot picked up</Text>
-                    {habits && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Body size {n} of 4'), { '{n}': String(bodySize + 1) })}</Text> : null}
+                    {habits && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Body size {n} of {total}'), { '{n}': String(bodySize + 1), '{total}': String(BODY_SIZES.length) })}</Text> : null}
                     {lines.length ? lines.map((l) => (
                         <View key={l.id} style={styles.habitRow} accessible accessibilityLabel={habitText(l)}>
                             <Text style={styles.habitEmoji} translate={false}>{l.emoji}</Text>
@@ -1011,6 +1031,9 @@ function StashScreenContent() {
 
     return (
         <View style={[styles.screen, wide && styles.screenWide]}>
+            {/* Only on a phone, where the scene is all that sits under the status bar; it goes back to the app's own on leaving.
+                React Native's barStyle, not expo's style="light": the White theme turns that one dark (lib/theme/applyTheme). */}
+            {focused && !wide ? <StatusBar barStyle="light-content" /> : null}
             <View style={wide ? { width: stageW } : { height: sceneH + insets.top + (room ? ROOM_OVERLAP : 0) }} testID="stash-stage">
               <View style={wide ? styles.sceneWide : StyleSheet.absoluteFill}>
                 <StashScene
@@ -1026,7 +1049,7 @@ function StashScreenContent() {
                     tomb={tombScene}
                     onEvent={onSceneEvent}
                     style={StyleSheet.absoluteFill}
-                    accessibilityLabel={fillTokens(t('Stash Bot, your pet. {stage}.'), { '{stage}': t(dead ? 'Shut down' : STAGE_NAMES[stage]) })}
+                    accessibilityLabel={fillTokens(t('Stash Bot, {stage}.'), { '{stage}': t(dead ? 'Shut down' : STAGE_NAMES[stage]) })}
                 />
                 <View style={[styles.hud, { top: insets.top + 4 }, wide && { left: 12 + insets.left }]} pointerEvents="box-none">
                     <Pressable onPress={() => (room && tab !== 'today' ? closeSheet() : router.back())} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t('Back')} hitSlop={6}>
@@ -1058,7 +1081,7 @@ function StashScreenContent() {
                 ) : !state ? (
                     <View style={styles.center}>
                         <Text style={styles.emptyTitle}>{error === 'unavailable' ? 'Stash Bot is almost here' : 'Stash Bot couldn’t load'}</Text>
-                        <Text style={styles.emptyText}>{error === 'unavailable' ? 'Your pet is getting ready. Check back soon.' : 'Check your connection, then try again.'}</Text>
+                        <Text style={styles.emptyText}>{error === 'unavailable' ? 'Stash Bot is getting ready. Check back soon.' : 'Check your connection, then try again.'}</Text>
                         {error !== 'unavailable' ? (
                             <Pressable onPress={() => { void refresh(); }} style={styles.secondaryBtn} accessibilityRole="button"><Text style={styles.secondaryText}>Try again</Text></Pressable>
                         ) : null}
@@ -1134,7 +1157,7 @@ function StashScreenContent() {
                                                     <Text style={styles.rowText} translate={false}>{t('Put Stash Bot to bed')}</Text>
                                                     <Text style={styles.rowNote} translate={false}>{t('It’s late and Stash Bot is tired.')}</Text>
                                                 </View>
-                                                <ChevronRight size={18} color={C.muted} />
+                                                <ChevronRight size={18} color={C.muted} style={I18nManager.isRTL ? styles.chevronRtl : undefined} />
                                             </Pressable>
                                         </View>
                                     ) : null}
@@ -1166,7 +1189,7 @@ function StashScreenContent() {
                                         </Pressable>
                                         {open === 'habits' ? (
                                             <View style={styles.expand}>
-                                                {habits && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Body size {n} of 4'), { '{n}': String(bodySize + 1) })}</Text> : null}
+                                                {habits && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Body size {n} of {total}'), { '{n}': String(bodySize + 1), '{total}': String(BODY_SIZES.length) })}</Text> : null}
                                                 {lines.slice(1).map((l) => (
                                                     <View key={l.id} style={styles.habitRow} accessible accessibilityLabel={habitText(l)}>
                                                         <Text style={styles.habitEmoji} translate={false}>{l.emoji}</Text>
@@ -1214,6 +1237,7 @@ function StashScreenContent() {
                             disabled={busy}
                             style={({ pressed }) => [styles.primary, primary.tone === 'light' && styles.primaryLight, primary.disabled && styles.primaryDisabled, pressed && !primary.disabled && { transform: [{ scale: 0.985 }] }]}
                             accessibilityRole="button"
+                            accessibilityLabel={room && primary.reward ? earnsLabel(primary.label, primary.reward) : undefined}
                             accessibilityState={{ disabled: !!primary.disabled || busy }}
                             ph-label="stash.primary"
                         >
@@ -1272,7 +1296,7 @@ const styles = StyleSheet.create({
     doors: { flexDirection: 'row', gap: 10 },
     door: { flex: 1, minHeight: 74, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', gap: 6 },
     doorText: { color: C.text, fontSize: 14, fontWeight: '600' },
-    sheetHead: { minHeight: 56, flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 12, paddingTop: 8, gap: 8 },
+    sheetHead: { minHeight: 56, flexDirection: 'row', alignItems: 'center', paddingStart: 20, paddingEnd: 12, paddingTop: 8, gap: 8 },
     sheetTitleWrap: { flex: 1 },
     sheetTitle: { color: C.text, fontSize: 20, fontWeight: '700' },
     sheetNote: { color: C.goldText, fontSize: 15, lineHeight: 20, fontWeight: '600' },
@@ -1324,6 +1348,7 @@ const styles = StyleSheet.create({
     rowNote: { color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 1 },
     rowPts: { color: C.mint, fontSize: 14, fontWeight: '700' },
     chevronOpen: { transform: [{ rotate: '180deg' }] },
+    chevronRtl: { transform: [{ scaleX: -1 }] }, // points the way the row reads (components/shopping/OfferRow.tsx)
     expand: { paddingHorizontal: 16, paddingBottom: 14, gap: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(148,163,184,0.09)' },
     habitRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     habitEmoji: { fontSize: 18, width: 24, textAlign: 'center' },

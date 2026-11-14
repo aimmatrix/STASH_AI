@@ -300,6 +300,52 @@
     .joined.is-in { animation: rise .8s var(--ease) both; }
     @keyframes rise { from { opacity: 0; transform: translateY(16px); filter: blur(8px); } }
 
+    /* ---- banks we plan to link (a looping strip under the hero) --------- */
+    .banks { border-top: 1px solid var(--line); padding: 64px 0 72px; text-align: center; }
+    .banks-head { padding: 0 max(24px, env(safe-area-inset-right)) 0 max(24px, env(safe-area-inset-left)); }
+    .banks h2 {
+      margin: 18px 0 0;
+      font: 600 clamp(2rem, 3.6vw, 2.8rem)/1.05 "Clash Display", Geist, sans-serif;
+      letter-spacing: -.02em; text-wrap: balance;
+    }
+    .banks-lede { margin: 14px auto 0; color: var(--ink-2); max-width: 34em; text-wrap: pretty; }
+    /* Two identical rows side by side; sliding the pair left by half its width loops with no jump. */
+    .bank-marquee {
+      margin-top: 36px; overflow: hidden;
+      -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+      mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+    }
+    .bank-track { display: flex; width: max-content; animation: bank-slide 45s linear infinite; }
+    .bank-marquee:hover .bank-track { animation-play-state: paused; }
+    @keyframes bank-slide { to { transform: translate3d(-50%, 0, 0); } }
+    .bank-row { list-style: none; margin: 0; padding: 0 14px 0 0; display: flex; gap: 14px; }
+    /* The banks' own logos are drawn for white paper, so each sits on a white tile. */
+    .bank-row li {
+      flex: none; height: 68px; padding: 0 26px; border-radius: 18px; background: #fff;
+      display: grid; place-items: center;
+    }
+    .bank-row img { display: block; height: 24px; width: auto; }
+    .bank-row img.tall { height: 34px; }
+    .bank-row img.square { height: 42px; border-radius: 8px; }
+    .banks-fine { margin: 28px auto 0; padding: 0 24px; max-width: 46em; font-size: .78rem; color: var(--ink-2); }
+
+    @media (max-width: 860px) {
+      /* room at the bottom for the pinned "Get early access" button */
+      .banks { padding: 48px 0 calc(120px + env(safe-area-inset-bottom)); }
+      .banks-head { padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+      .bank-marquee { margin-top: 28px; }
+      .bank-row { gap: 10px; padding-right: 10px; }
+      .bank-row li { height: 58px; padding: 0 20px; border-radius: 16px; }
+      .bank-row img { height: 20px; }
+      .bank-row img.tall { height: 28px; }
+      .bank-row img.square { height: 36px; }
+    }
+    /* No motion: the strip stops and can be swiped by hand instead. */
+    @media (prefers-reduced-motion: reduce) {
+      .bank-marquee { overflow-x: auto; -webkit-mask-image: none; mask-image: none; }
+      .bank-row[aria-hidden="true"] { display: none; }
+    }
+
     /* ---- entrance ------------------------------------------------------ */
     .copy > * { animation: rise 1s var(--ease) both; }
     .copy > :nth-child(2) { animation-delay: .08s; }
@@ -395,7 +441,7 @@
                 <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national"
                   placeholder="07700 900123" maxlength="40" aria-describedby="phone-hint phone-error phone-note fine">
               </div>
-              <p class="hint" id="phone-hint">For UK, Canadian and US numbers.</p>
+              <p class="hint" id="phone-hint">For UK, Canadian, US and Nigerian numbers.</p>
               <p class="error" id="phone-error" role="alert" hidden></p>
               <p class="note" id="phone-note" role="status" hidden></p>
               <button class="btn-primary" id="join-btn" type="submit">
@@ -424,7 +470,7 @@
               <dt>Seller</dt>
               <dd>STASH AI LTD, registered in England and Wales, company number 17428170.</dd>
               <dt>Who can buy</dt>
-              <dd>Anyone with a mobile number in the UK, Canada or the United States.</dd>
+              <dd>Anyone with a mobile number in the UK, Canada, the United States or Nigeria.</dd>
               <dt>What you buy</dt>
               <dd>A one-time early access payment of £4.99 (tax included), paid through Stripe and charged in pounds sterling (GBP); outside the UK your bank converts it and may add a fee. It is not a subscription, and it doesn't save your card for future charges.</dd>
               <dt>Product status</dt>
@@ -476,6 +522,46 @@
       </button>
     </div>
   </div>
+
+  <!-- The banks we plan to link, as a strip that loops. Bank linking isn't live yet, so the copy says "plan". -->
+  <section class="banks" aria-labelledby="banks-title">
+    <div class="banks-head">
+      <span class="eyebrow">Bank linking · coming soon</span>
+      <h2 id="banks-title">Link your <span class="serif-accent">trusted bank.</span></h2>
+      <p class="banks-lede">Read-only, through Plaid and Open Banking. Stash can never move your money or see your password.</p>
+    </div>
+    <div class="bank-marquee">
+      <div class="bank-track">
+        <ul class="bank-row" aria-label="UK banks we plan to support">
+          <li><img src="/assets/banks/barclays.svg" alt="Barclays" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/hsbc.svg" alt="HSBC" class="tall" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/lloyds.svg" alt="Lloyds" class="square" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/natwest.svg" alt="NatWest" class="tall" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/santander.svg" alt="Santander" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/nationwide.svg" alt="Nationwide" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/halifax.svg" alt="Halifax" class="square" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/monzo.svg" alt="Monzo" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/starling.svg" alt="Starling Bank" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/revolut.svg" alt="Revolut" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/tsb.svg" alt="TSB" class="tall" loading="lazy" decoding="async"></li>
+        </ul>
+        <ul class="bank-row" aria-hidden="true">
+          <li><img src="/assets/banks/barclays.svg" alt="" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/hsbc.svg" alt="" class="tall" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/lloyds.svg" alt="" class="square" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/natwest.svg" alt="" class="tall" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/santander.svg" alt="" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/nationwide.svg" alt="" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/halifax.svg" alt="" class="square" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/monzo.svg" alt="" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/starling.svg" alt="" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/revolut.svg" alt="" loading="lazy" decoding="async"></li>
+          <li><img src="/assets/banks/tsb.svg" alt="" class="tall" loading="lazy" decoding="async"></li>
+        </ul>
+      </div>
+    </div>
+    <p class="banks-fine">The UK banks we plan to support. We'll confirm the final list when bank linking opens. Logos are trademarks of their owners and don't imply endorsement.</p>
+  </section>
 
   <!-- What the phone says, for screen readers. -->
   <div class="sr-only" aria-live="polite" id="chat-log"></div>

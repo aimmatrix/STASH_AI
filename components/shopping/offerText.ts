@@ -83,7 +83,7 @@ export function impactLine(offer: ShoppingCardOffer): ImpactLine | null {
     }
     const amount = formatIsolatedAmount('', formatMoneyAnyCurrency(remainingAfter, offer.currency));
     if (kind === 'tight') {
-        const text = tpl('Tight — leaves {amount}', { '{amount}': amount });
+        const text = tpl('Tight: leaves {amount}', { '{amount}': amount });
         return { kind, text, short: text };
     }
     // The figure is what is left OF the verdict's window: never "until payday" for a weekend or date.
