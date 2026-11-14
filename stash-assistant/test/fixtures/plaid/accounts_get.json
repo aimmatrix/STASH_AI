@@ -1,0 +1,15 @@
+{
+  "accounts": [
+    {
+      "account_id": "acc_current_0000000000000000001",
+      "balances": { "available": null, "current": 1200, "iso_currency_code": "GBP", "limit": null, "unofficial_currency_code": null },
+      "mask": "0000",
+      "name": "Current Account",
+      "official_name": "Monzo Current Account",
+      "subtype": "checking",
+      "type": "depository"
+    }
+  ],
+  "item": { "consent_expiration_time": null, "error": null, "institution_id": "ins_117243", "institution_name": "Monzo", "item_id": "M5eVJqLnv3tbzdngLDp9FL5OlDNxlNhlE55op", "update_type": "background" },
+  "request_id": "bk5Bxes3gDfv4F2"
+}

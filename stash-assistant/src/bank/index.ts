@@ -1,10 +1,11 @@
-// The bank providers Stash can link with, built from env. Adding Plaid for the
-// UK = a plaid.ts implementing BankProvider, one line below, then
-// BANK_PROVIDER_GB=plaid. Nothing else in the assistant changes.
+// The bank providers Stash can link with, built from env. Plaid (run 8 task 18.3) is
+// built beside TrueLayer and Mono and is used for the UK only with
+// BANK_PROVIDER_GB=plaid (bank/countries.ts providerFor); unset, TrueLayer as before.
 import type { BankProviderId, CountryCode } from '../types';
 import { getPersona, PERSONAS } from '../fixtures/personas';
 import { toLocalIsoDay } from '../clock';
 import { createMono, monoConfig } from './mono';
+import { createPlaid, plaidConfig } from './plaid';
 import { createTrueLayer, trueLayerConfig } from './truelayer';
 import { providerFor } from './countries';
 import { LinkError, SyncError, type BankProvider, type Fetch } from './types';
@@ -45,16 +46,11 @@ export function createDemoBank(now: () => Date = () => new Date(), enabled = tru
   };
 }
 
-function notYet(id: BankProviderId, label: string): BankProvider {
-  const fail = async (): Promise<never> => { throw new LinkError(`Bank linking through ${label} isn't set up yet.`, false); };
-  return { id, label, configured: false, start: fail, finish: fail, sync: fail };
-}
-
 export function createProviders(env: Record<string, string | undefined>, f: Fetch = fetch, now: () => Date = () => new Date()): Providers {
   return {
     truelayer: createTrueLayer(trueLayerConfig(env), f, now),
     mono: createMono(monoConfig(env), f),
-    plaid: notYet('plaid', 'Plaid'),
+    plaid: createPlaid(plaidConfig(env), f),
     demo: createDemoBank(now, env.SIMULATOR === '1'),
   };
 }

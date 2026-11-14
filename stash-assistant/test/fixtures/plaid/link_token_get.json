@@ -1,0 +1,31 @@
+{
+  "created_at": "2026-11-14T09:00:00Z",
+  "expiration": "2026-11-14T09:30:00Z",
+  "link_sessions": [
+    {
+      "finished_at": "2026-11-14T09:04:05.330312653Z",
+      "link_session_id": "43face8b-a5c2-42a4-adec-4a4ec589eb46",
+      "results": {
+        "item_add_results": [
+          {
+            "accounts": [
+              { "class_type": null, "id": "acc_current_0000000000000000001", "mask": "0000", "name": "Current Account", "subtype": "checking", "type": "depository", "verification_status": null }
+            ],
+            "institution": { "institution_id": "ins_117243", "name": "Monzo" },
+            "public_token": "public-sandbox-44ba202e-bf6b-45c6-a5ba-d526765626a9"
+          }
+        ],
+        "cra_item_add_results": [],
+        "cra_update_results": [],
+        "bank_income_results": [],
+        "payroll_income_results": [],
+        "document_income_results": null,
+        "cra_report_results": null
+      },
+      "started_at": "2026-11-14T09:02:36.522196741Z"
+    }
+  ],
+  "link_token": "link-sandbox-af1a0311-da53-4636-b754-dd15cc058176",
+  "metadata": { "client_name": "Stash", "country_codes": ["GB"], "initial_products": ["transactions"], "language": "en", "redirect_uri": null },
+  "request_id": "u0ydFs493XjyTYn"
+}
