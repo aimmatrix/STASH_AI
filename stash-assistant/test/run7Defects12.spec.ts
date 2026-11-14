@@ -134,8 +134,9 @@ describe('D1 / 146: a business is never SURE by name; a person-shaped name that 
     expect(matchCredit(credit('JAY OKAFOR', { transfer: false }), [share()])).toEqual({ kind: 'ask', share: share(), why: 'name' });
     expect(matchCredit(credit('JAY OKAFOR', { person: false }), [share()])).toEqual({ kind: 'ask', share: share(), why: 'name' });
     expect(matchCredit(credit('JAY OKAFOR', { transfer: undefined, person: undefined }), [share()]).kind).toBe('ask'); // unknown: ask
-    // (17.1 review follow-up: a name the person confirmed is sure on any credit kind, a bacs credit too.)
-    expect(matchCredit(credit('A SMITH', { transfer: false }), [share({ aliases: ['A SMITH'] })]).kind).toBe('sure');
+    // (17.1 review follow-up: a name the person confirmed is sure on a bacs credit too, but only with a full first name: not 'A SMITH'.)
+    expect(matchCredit(credit('A SMITH', { transfer: false }), [share({ aliases: ['A SMITH'] })]).kind).toBe('ask');
+    expect(matchCredit(credit('ANNA SMITH', { transfer: false }), [share({ aliases: ['ANNA SMITH'] })]).kind).toBe('sure');
     expect(matchCredit(credit('A SMITH', { person: false }), [share({ aliases: ['A SMITH'] })]).kind).toBe('sure'); // confirmed by the person
     // The reference is still sure on any credit kind.
     expect(matchCredit(credit('JAY ACME', { transfer: false, text: `JAY ACME ${JAY}` }), [share()]).kind).toBe('sure');

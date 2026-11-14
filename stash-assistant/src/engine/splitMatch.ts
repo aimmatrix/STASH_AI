@@ -11,7 +11,7 @@
 //      and either the payer is shaped like a person by both rules (payerShape: no business word, legal form, shop or brand name; and
 //      engine/normalise.ts isPersonToPerson) with the friend's first name as its FIRST name (after an optional title: 'JAY OKAFOR',
 //      'MRS JAY SMITH'; firstNameIs); or the payer is a bank name the person already confirmed for that friend ("Max pays as A SMITH"),
-//      on any credit kind (a bacs credit too: it is that exact name);
+//      on any credit kind (a bacs credit too, when the name has a full first name: it is that exact name);
 // and in both cases the spend the share belongs to can still be found (or the split never had one). Everything else that could be a
 // share asks ONE question: the amount fits one share but the name is not the first name ('A SMITH', 'J OKAFOR', 'SMITH JAY', a bare
 // 'MAX'), the payer is a business ('BLUE JAY CAFE', 'JAY PLUMBER', 'UBER BV', 'JOHN LEWIS') or was seen as one, two open shares fit the
@@ -103,11 +103,20 @@ export function refInText(text: string, ref: string): boolean {
   return new RegExp(`(?<![A-Z0-9])STASH[\\s-]?${code}(?![A-Z0-9])`, 'i').test(text);
 }
 
-const tokens = (s: string): string[] => s.normalize('NFC').toUpperCase().split(/[^\p{L}]+/u).filter(Boolean);
+/**
+ * Review of the 17.1 follow-up, finding 2: accents folded away, for the split rules only ('CAFÉ' reads as CAFE, so the business list
+ * catches 'JAY CAFÉ'; 'JOSÉ', decomposed 'JOSÉ' and 'JOSE' are one name). Decomposed, combining marks dropped, upper case. The engine's
+ * own name rules (engine/normalise.ts) are untouched, so nothing changes with SPLIT_ENABLED unset.
+ */
+export function fold(s: string): string {
+  return s.normalize('NFD').replace(/\p{M}+/gu, '').toUpperCase();
+}
+
+const tokens = (s: string): string[] => fold(s).split(/[^\p{L}]+/u).filter(Boolean);
 
 /** A payer's bank name as one key: upper case, no dots, single spaces ('Mr. A  Smith' -> 'MR A SMITH'). */
 export function normalPayer(payer: string): string {
-  return payer.normalize('NFC').toUpperCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  return fold(payer).replace(/\./g, '').replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -154,7 +163,8 @@ const BUSINESS_BASES = new Set([
   // Shops, food and places
   'SHOP', 'STORE', 'MART', 'SUPERMARKET', 'CAFE', 'COFFEE', 'RESTAURANT', 'BAR', 'PUB', 'INN', 'TAVERN', 'KITCHEN', 'BAKERY', 'BAKER',
   'BUTCHER', 'DELI', 'GRILL', 'PIZZA', 'PIZZERIA', 'BURGER', 'KEBAB', 'TAKEAWAY', 'FOOD', 'FOODS', 'HOTEL', 'HOSTEL', 'LODGE', 'VILLA',
-  'COTTAGE', 'HOLIDAY', 'FARM', 'FLORIST', 'FLOWER', 'JEWEL', 'JEWELLER', 'JEWELLERY', 'BOUTIQUE', 'FASHION', 'CLOTHING', 'CENTRE',
+  'COTTAGE', 'HOLIDAY', 'FARM', 'CREPERIE', 'CREPE', 'PATISSERIE', 'PATISSIER', 'BOULANGERIE', 'BRASSERIE', 'BISTRO', 'TRATTORIA', 'OSTERIA',
+  'TAQUERIA', 'CANTINA', 'CHOCOLATIER', 'FROMAGERIE', 'GELATERIA', 'CHARCUTERIE', 'CONFISERIE', 'DINER', 'CANTEEN', 'FLORIST', 'FLOWER', 'JEWEL', 'JEWELLER', 'JEWELLERY', 'BOUTIQUE', 'FASHION', 'CLOTHING', 'CENTRE',
   'CENTER', 'BANK', 'COUNCIL', 'BOROUGH', 'GOVERNMENT', 'HMRC', 'DWP', 'NHS', 'GOV', 'GOVUK', 'ORG', 'CHARITY', 'FOUNDATION', 'SOCIETY',
   'MINISTRY',
   // (Run 8 review 2: HEALTH, CHURCH, TRUST and WISE came off: mostly surnames, rarely a trade on their own.)
@@ -224,7 +234,7 @@ const TITLES = new Set(['MR', 'MRS', 'MS', 'MISS', 'DR', 'MX']);
  */
 export function payerShape(payer: string): 'person' | 'business' | 'other' {
   if (businessName(payer)) return 'business';
-  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const raw = fold(payer).replace(/\./g, '').split(/\s+/).filter(Boolean);
   const words = raw.length > 0 && TITLES.has(raw[0]) ? raw.slice(1) : raw;
   if (words.length < 2 || words.length > 3 || !words.every((w) => /^\p{L}[\p{L}'-]*$/u.test(w))) return 'other';
   return words[words.length - 1].length >= 2 || words.every((w) => w.length === 1) ? 'person' : 'other';
@@ -232,7 +242,7 @@ export function payerShape(payer: string): 'person' | 'business' | 'other' {
 
 /** The payer's words of letters after an optional title, or null when a word is not plain letters (as payerShape reads them). */
 function nameWords(payer: string): string[] | null {
-  const raw = payer.normalize('NFC').toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const raw = fold(payer).replace(/\./g, '').split(/\s+/).filter(Boolean);
   const words = raw.length > 0 && TITLES.has(raw[0]) ? raw.slice(1) : raw;
   return words.every((w) => /^\p{L}[\p{L}'-]*$/u.test(w)) ? words : null;
 }
@@ -278,7 +288,7 @@ export function confirmableName(payer: string, firstName: string): boolean {
 
 /** The payer's first word after an optional title ('MRS JAY SMITH' -> 'JAY'). */
 function firstWord(payer: string): string {
-  const raw = payer.normalize('NFC').toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const raw = fold(payer).replace(/\./g, '').split(/\s+/).filter(Boolean);
   return (TITLES.has(raw[0]) ? raw[1] : raw[0]) ?? '';
 }
 
@@ -359,7 +369,10 @@ export function matchCredit(credit: CreditIn, all: readonly OpenShare[]): Credit
     // A name the person confirmed for this friend is sure on any credit kind, a bacs credit too (the 17.1 review follow-up): it is that
     // exact name, and they said it is theirs.
     const byName = shape === 'person' && firstNameIs(credit.payer, share.name) && credit.person === true;
-    return aliased || (credit.transfer === true && byName) ? { kind: 'sure', share } : { kind: 'ask', share, why: 'name' };
+    // Review of the follow-up, finding 3: on a bacs credit a remembered name is sure only with a full first name ('MAX POWER'), never
+    // initials ('J SMITH': too many payers share them).
+    const aliasSure = aliased && (credit.transfer === true || firstWord(credit.payer).length >= 2);
+    return aliasSure || (credit.transfer === true && byName) ? { kind: 'sure', share } : { kind: 'ask', share, why: 'name' };
   }
 
   // 3. Part of a share, from someone whose name at least starts the same (a part amount from anyone at all would be any small credit).

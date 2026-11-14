@@ -230,15 +230,12 @@ export function isCompanyName(name: string): boolean {
     .some((w) => COMPANY_WORDS.has(w) || (w.length >= 3 && /^[A-Z]+$/.test(w) && !/[AEIOUY]/.test(w)));
 }
 
-/** A name word: letters (A to Z and the Latin accented ones: JOSÉ, ZOË, RENÉE, ŁUKASZ), an apostrophe or a hyphen, starting with a letter. */
-const NAME_WORD = /^[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017F][A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017F'-]*$/;
-
 function looksLikePersonName(key: string): boolean {
-  const words = key.normalize('NFC').toUpperCase().replace(/\./g, '').split(' ').filter(Boolean);
+  const words = key.toUpperCase().replace(/\./g, '').split(' ').filter(Boolean);
   if (words.length && TITLES.has(words[0])) words.shift();
   if (words.length < 2 || words.length > 3) return false;
   if (isOrganisationName(words.join(' '))) return false;
-  if (!words.every((w) => NAME_WORD.test(w))) return false;
+  if (!words.every((w) => /^[A-Z][A-Z'-]*$/.test(w))) return false;
   // Initials alone ('B S A') are a name too: asked about, never silently counted. Otherwise the surname is a word.
   return words[words.length - 1].length >= 2 || words.every(isInitial);
 }

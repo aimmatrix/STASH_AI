@@ -36,7 +36,7 @@ import { bankName } from '../engine/questions';
 import { categorise } from '../engine/categorise';
 import { isPersonToPerson, slugKey } from '../engine/normalise';
 import {
-  aliasLearned, decodeSplitAsk, encodeSplitAsk, heldFit, isCheckAsk, matchCredit, normalPayer, payerAgrees, refInText, MAX_NUDGES, nudgeDue,
+  aliasLearned, decodeSplitAsk, fold, encodeSplitAsk, heldFit, isCheckAsk, matchCredit, normalPayer, payerAgrees, refInText, MAX_NUDGES, nudgeDue,
   SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS, type NudgeShare, type OpenShare, type SplitAsk,
 } from '../engine/splitMatch';
 import { leftToPay, personByRef, splitLinkLive, splitPersonLinkFor } from '../split/token';
@@ -223,6 +223,11 @@ function supersede(state: UserState, q: Question, now: Date): void {
   q.answeredAt = now.toISOString();
 }
 
+/** A copy of the payment with its wording's accents folded, for the split rules only (never stored). */
+function foldTxn(t: Txn): Txn {
+  return { ...t, description: fold(t.description), ...(t.counterparty !== undefined ? { counterparty: fold(t.counterparty) } : {}) };
+}
+
 /** Debits that are a shop or a bill (not a payment to a person). */
 const SHOP_DEBITS = new Set<TxnType>(['card', 'direct_debit']);
 
@@ -255,7 +260,10 @@ function matchCredits(state: UserState, now: Date): void {
     const text = `${t.description} ${t.counterparty ?? ''}`;
     const known = seenAsBusiness(state, t, payer);
     const transfer = t.type === 'faster_payment' || t.type === 'standing_order';
-    const m = matchCredit({ amount: t.amount, date: t.date, text, payer, seen: known, transfer, person: isPersonToPerson(t) }, openShares(state));
+    // The engine's person check reads the payer with its accents folded (splitMatch.ts fold), as the split rules do: 'JOSÉ GARCIA' is a
+    // person, 'JAY CAFÉ' is not. engine/normalise.ts itself is unchanged, so nothing else reads names differently.
+    const fromPerson = isPersonToPerson(foldTxn(t));
+    const m = matchCredit({ amount: t.amount, date: t.date, text, payer, seen: known, transfer, person: fromPerson }, openShares(state));
     if (m.kind === 'none') continue;
     const hit = shareOf(state, { s: m.share.splitId, r: m.share.ref });
     if (!hit) continue;
