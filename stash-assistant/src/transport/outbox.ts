@@ -21,14 +21,42 @@ export function recordFailureByProviderId(store: Store, providerId: string, erro
   return false;
 }
 
-/** Append an outbound message (virtual time) to the user's outbox and emit it. */
+/**
+ * Run 8 (task 17.2, owner question 149): words that go to the person but must never be kept in their thread (the payee read-back with
+ * the account name, "A KHAN, account ending 4821"). brain/payeeTurn.ts registers them right before it sends; the next message recorded
+ * for that person that holds `full` is written to the outbox (and so to disk, and to the thread a model may read) with `kept` in its
+ * place FROM THE START, while the person (and the simulator stream) get the full words. In memory only, one use, per person. Empty
+ * unless the payee read-back registered something, so every other message is recorded exactly as before.
+ */
+const threadMasks = new Map<string, { full: string; kept: string }>();
+
+export function maskInThread(userId: string, full: string, kept: string): void {
+  if (full && full !== kept) threadMasks.set(userId, { full, kept });
+}
+
+export function clearThreadMask(userId: string): void {
+  threadMasks.delete(userId);
+}
+
+function threadText(userId: string, text: string): string {
+  const m = threadMasks.get(userId);
+  if (!m || !text.includes(m.full)) return text;
+  threadMasks.delete(userId);
+  return text.split(m.full).join(m.kept);
+}
+
+/**
+ * Append an outbound message (virtual time) to the user's outbox and emit it. The returned message holds what is SENT; the outbox holds
+ * the thread's form (the same words, except a masked read-back: see maskInThread). The simulator stream mirrors what is sent.
+ */
 export function recordOutbound(store: Store, clock: Clock, userId: string, kind: OutboundKind, text: string): OutboundMessage {
   const state = store.require(userId);
-  const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text, at: clock.now().toISOString() };
+  const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text: threadText(userId, text), at: clock.now().toISOString() };
   state.outbox.push(message);
   store.put(state);
-  store.emit({ type: 'message', userId, message });
-  return message;
+  const sent = message.text === text ? message : { ...message, text };
+  store.emit({ type: 'message', userId, message: sent });
+  return sent;
 }
 
 /** Update a recorded message's delivery result. */
@@ -62,6 +90,8 @@ export function recordInbound(store: Store, clock: Clock, userId: string, text: 
 export function createRecordingSender(store: Store, clock: Clock) {
   return async (userId: string, kind: OutboundKind, text: string): Promise<OutboundMessage> => {
     const m = recordOutbound(store, clock, userId, kind, text);
+    const kept = store.get(userId)?.outbox.find((x) => x.id === m.id);
+    if (kept && kept !== m) kept.delivery = { channel: 'simulator', ok: true }; // a masked read-back: the thread's copy is a separate object
     m.delivery = { channel: 'simulator', ok: true };
     return m;
   };

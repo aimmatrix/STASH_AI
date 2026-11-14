@@ -28,7 +28,7 @@
 import { createHash } from 'node:crypto';
 import type { Clock, IsoTime, Store, UserState } from '../types';
 import { normalisePhone } from '../store/store';
-import { isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
+import { endSplitPages, isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
 import { maskPhone } from '../log';
 import { isQuietHours } from '../clock';
 import { timeZoneFor } from '../bank/countries';
@@ -171,13 +171,16 @@ export function createHolding(o: {
         // STOP also ends a "delete my data" still waiting for its DELETE, as it does in the brain: nothing is deleted after a STOP.
         const awaited = account.flags.deleteAskedAt !== undefined;
         account.flags.deleteAskedAt = undefined;
+        // Run 8 (owner question 139): every split request page of the person ends for good, as brain/stop.ts does on STOP.
+        const pages = (account.splits ?? []).length > 0;
+        if (pages) endSplitPages(account);
         if (!account.profile.stopped) {
           account.profile.stopped = true;
           account.profile.stoppedAt = clock.now().toISOString();
           account.profile.paused = true;
           account.flags.pausedNoticeSent = true;
           store.put(account);
-        } else if (awaited) {
+        } else if (awaited || pages) {
           store.put(account);
         }
       }

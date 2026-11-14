@@ -206,34 +206,55 @@ export function isFamilyName(name: string): boolean {
 /** Stand-ins rules.ts parseSplit reads as first names (letters only, never a real name), one per family name. */
 const STAND_IN = 'Qxzfam';
 const standInFor = (name: string): string => `${STAND_IN}${name.toLowerCase()}`;
-const FAMILY_RE = new RegExp(`(?<![\\p{L}'’-])(?:(?:my|our)\\s+)?(${Object.keys(FAMILY_NAMES).join('|')})(?![\\p{L}'’-])`, 'giu');
+const FAMILY_WORDS = Object.keys(FAMILY_NAMES).join('|');
+/** Where one person's name starts in a split sentence: the sentence start, after "with", "between", "among", "and", "plus", a comma, "&", "+". */
+const CHUNK_START = String.raw`(?<=^|\b(?:with|between|among|amongst|and|plus)\s+|[,&+]\s*)`;
+/** Words that end a name chunk (the next name, the label, the verb of "Mum owes me", the polite tail), so they are never a name themselves. */
+const CHUNK_END_WORDS = 'and|plus|for|on|owes|owe|still|paid|payed|sent|transferred|gave|has|just|finally|already|now|me|too|please|pls|thanks|thank|ta|mate|stash';
+/** Where the chunk must end: the sentence end, a comma, "&", "+", one of CHUNK_END_WORDS, or "'s" before a verb ("Mum's paid me"). */
+const CHUNK_END = String.raw`(?=\s*[?.!]*\s*$|\s*[,&+]|\s+(?:${CHUNK_END_WORDS})\b|'s\s+(?:paid|payed|sent|transferred|gave|just|finally|already|now)\b)`;
+/**
+ * A WHOLE name chunk that is a family word, with an optional "my"/"our" ("mum", "my mum", "our dad"), or a family word followed by a
+ * name ("my uncle Bob", "aunt Sue": group 2, the name, is what is kept). A family word inside another chunk ("Jay's son", "the mum
+ * present") is never matched (review of 17.2, finding 2).
+ */
+const FAMILY_CHUNK = new RegExp(
+  String.raw`${CHUNK_START}(?:(?:my|our)\s+)?(${FAMILY_WORDS})(?:\s+(?!(?:${CHUNK_END_WORDS}|${FAMILY_WORDS})\b)(\p{L}[\p{L}'-]{0,29}))?${CHUNK_END}`,
+  'giu',
+);
+
+/** The name a split keeps for a parsed name: a stand-in back to its family name, a bare family word ("Father") to its name ("Dad"). */
+function keptName(n: string): string {
+  const hit = Object.values(FAMILY_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
+  return hit ?? familyName(n) ?? n;
+}
+
+function withNames(s: SplitSentence): SplitSentence {
+  switch (s.kind) {
+    case 'new': return { ...s, names: s.names.map(keptName) };
+    case 'owed': case 'paid': return { ...s, name: keptName(s.name) };
+    case 'cancel': return s.name ? { ...s, name: keptName(s.name) } : s;
+    default: return s;
+  }
+}
 
 /**
- * parseSplit with family words read as names (owner question 143). The sentence is read as before first; only when it is not a split
- * sentence is it read again with each family word ("my mum", "dad") as a stand-in name, and that reading is used only when every
- * stand-in landed in a name (never in a label: "split the mum present with Jay" stays as before). Pure.
+ * parseSplit with family words read as names (owner question 143). A name chunk that is wholly a family word ("mum", "my mum") becomes
+ * a stand-in name and is kept as the family name ("Mum"); "my uncle Bob" keeps "Bob". That reading is used only when every stand-in
+ * landed in a name (never in a label); otherwise the sentence is read exactly as before. A family word rules.ts reads as a name
+ * ("father", "mother", "nanna") is kept as its family name too ("Dad", "Mum", "Nan"), the same as "my father". Pure.
  */
 export function parseSplitFamily(raw: string): SplitSentence | null {
-  const plain = parseSplit(raw);
-  if (plain) return plain;
   const text = String(raw ?? '');
-  if (!FAMILY_RE.test(text)) return null;
-  FAMILY_RE.lastIndex = 0;
-  const swapped = text.replace(FAMILY_RE, (_m, word: string) => standInFor(familyName(word) ?? word));
-  const s = parseSplit(swapped);
-  if (!s) return null;
-  const back = (n: string): string => {
-    const hit = Object.values(FAMILY_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
-    return hit ?? n;
-  };
-  const label = 'label' in s ? s.label : undefined;
-  if (label && label.toLowerCase().includes(STAND_IN.toLowerCase())) return null;
-  switch (s.kind) {
-    case 'new': return { ...s, names: s.names.map(back) };
-    case 'owed': case 'paid': return { ...s, name: back(s.name) };
-    case 'cancel': return s.name ? { ...s, name: back(s.name) } : s;
-    default: return null; // a family word that did not land in a name: not read differently from before
+  const swapped = text.replace(FAMILY_CHUNK, (_m, word: string, named?: string) => named ?? standInFor(familyName(word) ?? word));
+  if (swapped !== text) {
+    const s = parseSplit(swapped);
+    const label = s && 'label' in s ? s.label : undefined;
+    const inLabel = !!label && label.toLowerCase().includes(STAND_IN.toLowerCase());
+    if (s && !inLabel && (s.kind === 'new' || s.kind === 'owed' || s.kind === 'paid' || s.kind === 'cancel')) return withNames(s);
   }
+  const plain = parseSplit(text);
+  return plain ? withNames(plain) : null;
 }
 
 /** Returns true when the text was a split sentence and has been answered. SPLIT_ENABLED unset: false at once. */

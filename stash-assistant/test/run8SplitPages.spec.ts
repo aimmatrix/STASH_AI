@@ -31,6 +31,8 @@ import {
 } from '../src/split/rails';
 import { matchCredit, type CreditIn, type OpenShare } from '../src/engine/splitMatch';
 import { KIND_RULES } from '../src/transport/templates';
+import { createHolding } from '../src/waitlist/holding';
+import { parsePayee } from '../src/brain/payeeTurn';
 import { signUp } from './support/signUp';
 import type { Deps, LlmClient, OutboundMessage, PayeeDetails, UserState } from '../src/types';
 
@@ -434,5 +436,152 @@ describe('149: the read-back shows the account name and the last four; the name 
     const out = await w.say(`GTBank 0198765432 ${MARK}`);
     expect(texts(out)).toEqual([`Got it: ${MARK}, account ending 5432. Put it on your split pages?`]);
     none('the thread', JSON.stringify(w.s().outbox));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review of 17.2 (CHANGES): findings 1 to 6
+// ---------------------------------------------------------------------------
+
+describe('review finding 1: STOP in waitlist holding mode ends the pages too', () => {
+  it('200, then STOP through createHolding().receive: 404, then START: still 404', async () => {
+    const w = await world();
+    await w.split();
+    const sp = w.s().splits![0];
+    const app = await server(w.deps);
+    expect((await app.inject({ method: 'GET', url: `/s/${sp.token}` })).statusCode).toBe(200);
+    const holding = createHolding({ store: w.store, clock: w.clock, env: {} });
+    expect(await holding.receive({ app: 'whatsapp', phone: w.s().profile.phone, text: 'STOP' })).toBe('opted_out');
+    expect(w.s().profile.stopped).toBe(true);
+    const dead = await app.inject({ method: 'GET', url: `/s/${'A'.repeat(22)}` });
+    const after = await app.inject({ method: 'GET', url: `/s/${sp.token}` });
+    expect(after.statusCode).toBe(404);
+    expect(after.body).toBe(dead.body);
+    await w.say('START');
+    expect(w.s().profile.stopped).toBe(false);
+    expect((await app.inject({ method: 'GET', url: `/s/${sp.token}` })).statusCode).toBe(404);
+    // A second STOP in holding mode (already stopped) still ends a page that was live.
+    expect(splitLinkLive(w.s().splits![0], w.clock.now())).toBe(false);
+    await app.close();
+  });
+});
+
+describe('review finding 2: a family word is a name only when it is the whole name chunk', () => {
+  const TABLE: [string, ReturnType<typeof parseSplitFamily>][] = [
+    ["split £60 with Jay's son", null],
+    ["split £60 with Jay's mum and Priya", null],
+    ['split £60 with my uncle Bob', { kind: 'new', names: ['Bob'], totalMinor: 6000 }],
+    ['split £60 with my aunt Sue and Jay', { kind: 'new', names: ['Sue', 'Jay'], totalMinor: 6000 }],
+    ['split £60 with father', { kind: 'new', names: ['Dad'], totalMinor: 6000 }],
+    ['split £60 with mother', { kind: 'new', names: ['Mum'], totalMinor: 6000 }],
+    ['split £60 with nanna', { kind: 'new', names: ['Nan'], totalMinor: 6000 }],
+    ['split £60 with my mother', { kind: 'new', names: ['Mum'], totalMinor: 6000 }],
+    ['split £60 with my father and Jay', { kind: 'new', names: ['Dad', 'Jay'], totalMinor: 6000 }],
+    ["mum's paid me", { kind: 'paid', name: 'Mum' }],
+    ["split £60 with mum's friend", null],
+  ];
+  it.each(TABLE)('%s', (text, want) => expect(parseSplitFamily(text)).toEqual(want));
+
+  it('"with father" is saved as Dad and, like "my mother", never as a contact; "my uncle Bob" saves Bob', async () => {
+    const w = await world();
+    await w.split('split £60 dinner with father');
+    await w.split('split £30 taxi with my mother');
+    await w.split('split £20 lunch with my uncle Bob');
+    expect(w.s().splits!.map((s) => s.people.map((p) => p.name))).toEqual([['Dad'], ['Mum'], ['Bob']]);
+    const contacts = (w.s().knowledge ?? []).filter((k) => k.kind === 'contact').map((k) => k.key);
+    expect(contacts).toEqual(['bob']);
+    // "Jay's son" is not a split: nothing saved for "Jay's".
+    await w.say("split £60 with Jay's son");
+    expect(w.s().splits).toHaveLength(3);
+    expect(w.s().flow?.type).not.toBe('split');
+  });
+});
+
+describe('review finding 3: a capital "A" is an initial only directly before a name word', () => {
+  const TABLE: [string, 'GB' | 'NG', string][] = [
+    ['A Monzo account 40-11-62 12345678 Sam Jones', 'GB', 'Sam Jones'],
+    ['Sam Jones 40-11-62 12345678 A Monzo account', 'GB', 'Sam Jones'],
+    ['A GTBank 0198765432 Ada Obi', 'NG', 'Ada Obi'],
+    ['A KHAN 40-11-62 12344821', 'GB', 'A KHAN'],
+    ['name: A KHAN 40-11-62 12344821', 'GB', 'A KHAN'],
+    ['Sam A 40-11-62 12344821', 'GB', ''],
+    ['A Barclays 40-11-62 12344821', 'GB', ''],
+    ['a Khan 40-11-62 12344821', 'GB', ''],
+  ];
+  it.each(TABLE)('%s', (text, country, name) => {
+    const p = parsePayee(text, country);
+    expect('refused' in p ? null : p.kind === 'link' ? null : p.accountName).toBe(name);
+  });
+
+  it('the answer to "What name is on that account?": "A KHAN" is a name, "Sam A" is not', async () => {
+    const w = await world();
+    await w.say('sort code 40-11-62 account number 12344821');
+    expect(texts(await w.say('A KHAN'))).toEqual(['Got it: A KHAN, account ending 4821. Put it on your split pages?']);
+  });
+});
+
+describe('review finding 4: the thread records the masked read-back from the start', () => {
+  it('no write of the record, at any moment, holds the name in the thread; the person and the simulator stream get the full words', async () => {
+    const w = await world();
+    await w.split();
+    const NAME = 'Quillonby Ferrantez';
+    const threads: string[] = [];
+    const putReal = w.store.put.bind(w.store);
+    w.store.put = (st: UserState) => { threads.push(JSON.stringify(st.outbox)); return putReal(st); };
+    const streamed: string[] = [];
+    const off = w.store.onChange((e) => { if (e.type === 'message') streamed.push(e.message.text); });
+    const out = await w.say(`${NAME} 40-11-62 87654321`);
+    off();
+    w.store.put = putReal;
+    const full = `Got it: ${NAME}, account ending 4321. Put it on your split pages?`;
+    expect(texts(out)).toEqual([full]);
+    expect(streamed).toEqual([full]);
+    expect(threads.length).toBeGreaterThan(0);
+    for (const t of threads) expect(t).not.toContain('Quillonby');
+    expect(w.s().outbox.at(-1)).toMatchObject({ text: 'Got it: the account ending 4321. Put it on your split pages?', delivery: { ok: true } });
+  });
+});
+
+describe('review finding 5: the bank-details question after a removed link is asked once, ignored or not', () => {
+  it('asked, ignored (no answer), next splits only say the plain line', async () => {
+    const w = await world();
+    const now = w.clock.now().toISOString();
+    const st = w.s();
+    st.payee = { kind: 'link', url: 'https://paystack.com/pay/ada', savedAt: now, confirmedAt: now };
+    w.store.put(st);
+    const first = await w.split();
+    expect(first[0].text.endsWith(copy.linkRetired('Paystack', 'GB', 'GBP'))).toBe(true);
+    for (const [i, t] of ['split £30 taxi with Max', 'split £20 lunch with Ola', 'split £10 coffee with Tom'].entries()) {
+      w.clock.set(new Date(w.clock.now().getTime() + (i + 1) * 3 * 24 * 3600_000).toISOString()); // days apart: the first went unanswered
+      const next = await w.split(t);
+      expect(next[0].text, t).toContain(copy.LATER);
+      expect(next[0].text, t).not.toContain("can't go on your split pages");
+    }
+    expect(w.s().asked!.filter((e) => e.key === PAYEE_BANK_ASK_KEY)).toHaveLength(1);
+  });
+});
+
+describe('review finding 6: bank details beside a link that cannot be used are read back, with one line about the link', () => {
+  it('naira: details used, the link line first, saved on a yes', async () => {
+    const w = await world({ currency: 'NGN' });
+    await w.say('add my bank details');
+    const out = await w.say('GTBank 0198765432 Ada Obi or paystack.com/pay/ada');
+    clean(out);
+    expect(texts(out)).toEqual(["I can't use that link for naira, so I'll use your account details. Got it: Ada Obi, account ending 5432. Put it on your split pages?"]);
+    expect(w.s().outbox.at(-1)!.text).toBe("I can't use that link for naira, so I'll use your account details. Got it: the account ending 5432. Put it on your split pages?");
+    await w.say('yes');
+    expect(w.s().payee).toEqual(expect.objectContaining({ kind: 'ng_bank', nuban: '0198765432', accountName: 'Ada Obi' }));
+    expect(w.s().payee).not.toHaveProperty('linkDropped');
+  });
+
+  it('pounds with a Cash App link: the same; a link alone is still refused', async () => {
+    const w = await world();
+    await w.say('add my bank details');
+    expect(texts(await w.say('Sam Jones 40-11-62 12345678 or cash.app/$sam')))
+      .toEqual(["I can't use that link, so I'll use your account details. Got it: Sam Jones, account ending 5678. Put it on your split pages?"]);
+    expect(parsePayee('cash.app/$sam', 'GB')).toEqual({ refused: 'link_host' });
+    expect(parsePayee('paystack.com/pay/ada', 'NG')).toEqual({ refused: 'link_naira' });
+    // An allowed link still wins over details, as before.
+    expect(parsePayee('monzo.me/sam 40-11-62 12345678 Sam Jones', 'GB')).toEqual({ kind: 'link', url: 'https://monzo.me/sam' });
   });
 });

@@ -1,8 +1,9 @@
 // Words for "how to pay me" (task 11.2): the one question after a split is saved, the masked read-back, and one line for each refusal.
 // PRIVACY: no line here ever holds a full sort code, account number, NUBAN or bank name. The read-back shows the last four digits
 // and, since run 8 (owner question 149, task 17.2), the account name as the person typed it, so they can check it: that one message
-// goes to the owner of the details only, and brain/payeeTurn.ts puts the masked form (readBack with no name) in the thread the moment
-// it has gone, so the name never sits where a model, a log or an event could read it. Every other line holds no name.
+// goes to the owner of the details only, and the thread records the masked form (readBack with no name) from the start
+// (brain/payeeTurn.ts sayReadBack, transport/outbox.ts maskInThread), so the name never sits where a model, a log or an event could
+// read it. Every other line holds no name.
 // One '?' at most per message; kind, plain words (copy/format.ts checkMessage holds both).
 import type { CountryCode, CurrencyCode } from '../types';
 import { payLinkNames } from '../split/rails';
@@ -13,6 +14,13 @@ export const PAY_LINK_NAMES = payLinkNames('GBP');
 
 /** Run 8 (owner question 141): a naira account takes no pay link, only bank details. */
 export const NAIRA_LINK = 'For naira, send me your account details instead.';
+
+/** Bank details came with a link that cannot be used: the details are used (review of 17.2, finding 6). Starts the read-back. */
+export function linkDropped(currency: CurrencyCode): string {
+  return currency === 'NGN'
+    ? "I can't use that link for naira, so I'll use your account details."
+    : "I can't use that link, so I'll use your account details.";
+}
 
 /** What the person's own message is replaced with in their inbox once Stash has read bank details from it (never kept as typed). */
 export const INBOX_PLACEHOLDER = '[bank details]';

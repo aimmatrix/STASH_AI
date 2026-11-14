@@ -35,11 +35,12 @@
 //    person who sends a pay link is told "For naira, send me your account details instead."); Cash App only for dollars. Paystack and
 //    Flutterwave are gone: a saved one is kept but never shown, and the next split asks once for bank details (PAYEE_BANK_ASK_KEY).
 //  - the read-back shows the account name as typed and the last four digits ("Got it: A KHAN, account ending 4821. …"). It goes to
-//    the person only: once sent, the thread keeps the masked form (keepMasked), so the name never reaches context.ts recentTurns (a
+//    the person only: the thread records the masked form from the start (sayReadBack), so the name never reaches context.ts recentTurns (a
 //    model), a log line, an analytics event or a template.
 import type { CountryCode, CurrencyCode, Deps, FlowState, OutboundKind, PayeeDetails, UserState } from '../types';
 import { featureOn } from '../features';
 import { currentCurrency } from '../money';
+import { clearThreadMask, maskInThread } from '../transport/outbox';
 import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, validateBankFields } from '../split/rails';
 import * as copy from '../copy/payee';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
@@ -112,9 +113,11 @@ function appNameOf(url: string): string {
 // ---------------------------------------------------------------------------
 
 /** What a message holds, read by rules alone. */
+/** `linkDropped` (run 8 review of 17.2, finding 6): the message also held a link that cannot be used; the details are used instead. */
+type DroppedLink = { linkDropped?: CurrencyCode };
 export type TypedPayee =
-  | { kind: 'gb_bank'; accountName: string; sortCode: string; accountNumber: string }
-  | { kind: 'ng_bank'; accountName: string; bankName: string; nuban: string }
+  | ({ kind: 'gb_bank'; accountName: string; sortCode: string; accountNumber: string } & DroppedLink)
+  | ({ kind: 'ng_bank'; accountName: string; bankName: string; nuban: string } & DroppedLink)
   | { kind: 'link'; url: string };
 export type PayeeParse = TypedPayee | { refused: copy.PayeeRefusal };
 
@@ -212,10 +215,15 @@ const NAME_MAX_CHARS = 60;
 const cleanWord = (w: string): string => (/s['’]$/i.test(w) ? w : w.replace(/^[.'’-]+|[.'’-]+$/g, ''));
 /** A possessive ("Mum's", "James’s", "parents'"): never part of the person's own account name (follow-up). */
 const POSSESSIVE = /['’]s$|s['’]$/i;
-/** Run 8 (owner question 149, "A KHAN, account ending 4821"): a capital 'A' is an initial in a name, as banks write it; 'a' is still a word. */
-const INITIAL_A = (w: string): boolean => w === 'A';
-const isNameWord = (w: string): boolean => INITIAL_A(w)
-  || (NAME_WORD.test(w) && !POSSESSIVE.test(w) && !LABEL_WORDS.has(w.toLowerCase()) && !STOP_WORDS.has(w.toLowerCase()));
+const isNameWord = (w: string): boolean => NAME_WORD.test(w) && !POSSESSIVE.test(w) && !LABEL_WORDS.has(w.toLowerCase()) && !STOP_WORDS.has(w.toLowerCase());
+/** A bank's name, or the word "bank": never the word after an initial. */
+const bankWord = (w: string): boolean => GB_BANK_WORDS.has(w.toLowerCase()) || /^(?:bank|mfb)$/i.test(w) || NG_BANKS.some(([re]) => re.test(w));
+/**
+ * Run 8 (owner question 149, "A KHAN, account ending 4821"): a capital 'A' is an initial, as banks write names, only DIRECTLY before
+ * another name word that is not a bank or label word (so never the last word). Anywhere else it is the article ("A Monzo account"), and
+ * 'a' is always a word (review of 17.2, finding 3). `next` is the word straight after it, '' when a number, a comma or the end came first.
+ */
+const initialA = (w: string, next: string): boolean => w === 'A' && next !== '' && isNameWord(next) && !bankWord(next);
 /** An explicit cue for the account name: "name: …", "account name …", "name on the account is …", "in the name of …". */
 const NAME_CUE = /(?:^|[\s,;:])(?:account name|account holder|name on (?:the |that |my )?account|in the name of|(?:my )?name)\s*(?:is\b|:|-|=)?\s*/iu;
 
@@ -232,24 +240,34 @@ function nameFrom(rest: string, country: CountryCode): string {
   if (cue && cue.index !== undefined) {
     const after = rest.slice(cue.index + cue[0].length);
     const words: string[] = [];
-    for (const raw of after.split(/\s+/)) {
+    const toks = after.split(/\s+/);
+    for (let i = 0; i < toks.length; i++) {
+      const raw = toks[i];
       if (/^[,;:\n|]/.test(raw) && words.length) break;
       const w = cleanWord(raw.replace(/[,;:!?()]+/g, ''));
       if (!w) { if (words.length) break; continue; }
-      if (!isNameWord(w)) break;
+      const nextRaw = toks[i + 1] ?? '';
+      const next = /[,;:]$/.test(raw) || /^[,;:\n|]/.test(nextRaw) ? '' : cleanWord(nextRaw.replace(/[,;:!?()]+/g, ''));
+      if (!isNameWord(w) && !initialA(w, next)) break;
       words.push(w);
       if (/[,;:]$/.test(raw) || words.length === NAME_MAX_WORDS) break;
     }
     const name = words.join(' ');
     return words.length >= 2 && name.length <= NAME_MAX_CHARS ? name : '';
   }
-  const words = rest.replace(/\ba\/c\b/gi, ' ').replace(/[,:;()[\]{}"“”/|+*#=_~!?<>\n]/g, ' ').split(/\s+/)
-    .map(cleanWord).filter((w) => w && !LABEL_WORDS.has(w.toLowerCase()));
+  // Separators stay as ',' tokens until the initial is checked, so 'A' is an initial only with a name straight after it.
+  const toks = rest.replace(/\ba\/c\b/gi, ' ').replace(/[,:;()[\]{}"“”/|+*#=_~!?<>\n]/g, ' , ').split(/\s+/).map(cleanWord).filter(Boolean);
+  const words: string[] = [];
+  toks.forEach((w, i) => {
+    if (w === ',' || LABEL_WORDS.has(w.toLowerCase())) return;
+    if (w === 'A' && !initialA(w, toks[i + 1] === ',' ? '' : toks[i + 1] ?? '')) return; // the article: left out
+    words.push(w);
+  });
   if (country === 'GB') {
     while (words.length > 2 && GB_BANK_WORDS.has(words[0].toLowerCase())) words.shift();
     while (words.length > 2 && GB_BANK_WORDS.has(words[words.length - 1].toLowerCase())) words.pop();
   }
-  const personShaped = words.length >= 2 && words.length <= 4 && words.every((w) => isNameWord(w) && /^\p{Lu}/u.test(w));
+  const personShaped = words.length >= 2 && words.length <= 4 && words.every((w, i) => (isNameWord(w) || initialA(w, words[i + 1] ?? '')) && /^\p{Lu}/u.test(w));
   const name = words.join(' ');
   return personShaped && name.length <= NAME_MAX_CHARS ? name : '';
 }
@@ -346,7 +364,16 @@ function parseNg(text: string): PayeeParse {
 export function parsePayee(raw: string, country: CountryCode, currency: CurrencyCode = country === 'NG' ? 'NGN' : 'GBP'): PayeeParse {
   const s = String(raw ?? '').replace(/[   ]/g, ' ');
   const link = linkIn(s);
-  if (link) return parseLink(link, currency);
+  if (link) {
+    const asLink = parseLink(link, currency);
+    if (!('refused' in asLink)) return asLink;
+    // A link that cannot be used beside bank details that read cleanly (finding 6): the details are used, and the reply says the link
+    // was not. The link and an "or"/"and" joining it are taken out first, so neither is read as part of the name.
+    const at = s.indexOf(link);
+    const rest = `${s.slice(0, at).replace(/\s+(?:or|and|also|plus)\s*$/i, ' ')} , ${s.slice(at + link.length).replace(/^[.,;:!?)\]>]*\s*(?:(?:or|and|also|plus)\s+)?/i, ' ')}`;
+    const details = country === 'NG' ? parseNg(rest) : parseGb(rest);
+    return 'refused' in details || details.kind === 'link' ? asLink : { ...details, linkDropped: currency };
+  }
   return country === 'NG' ? parseNg(s) : parseGb(s);
 }
 
@@ -365,7 +392,8 @@ export function strictDetails(raw: string, country: CountryCode): Extract<TypedP
 
 function toPayee(p: TypedPayee, source: 'typed' | 'bank', at: string): PayeeDetails {
   if (p.kind === 'link') return { kind: 'link', url: p.url, savedAt: at };
-  return { ...p, source, savedAt: at };
+  const { linkDropped: _dropped, ...details } = p;
+  return { ...details, source, savedAt: at };
 }
 
 /**
@@ -380,21 +408,17 @@ function shown(p: PayeeDetails | TypedPayee, withName = false): { last4: string;
 }
 
 /**
- * The read-back with the account name, to the person (owner question 149), then the thread keeps the masked form: the stored message
- * is replaced (a new object, so what was sent is unchanged) by the same words with no name. PRIVACY: context.ts recentTurns builds a
- * model's thread from the outbox, so the name must not stay there.
+ * The read-back with the account name goes to the person (owner question 149); the thread records the masked form FROM THE START
+ * (transport/outbox.ts maskInThread: the outbox, the disk and so context.ts recentTurns, a model's thread, never hold the name, not even
+ * for a moment). Review of 17.2, finding 4.
  */
-async function sayReadBack(state: UserState, p: PayeeDetails | TypedPayee, c: PayeeTurnCtx): Promise<void> {
-  const full = copy.readBack(shown(p, true));
-  await c.say('question', full);
-  keepMasked(state, full, copy.readBack(shown(p)));
-}
-
-function keepMasked(state: UserState, full: string, masked: string): void {
-  if (full === masked) return;
-  for (let i = state.outbox.length - 1; i >= 0; i--) {
-    const m = state.outbox[i];
-    if (m.text.includes(full)) { state.outbox[i] = { ...m, text: m.text.split(full).join(masked) }; return; }
+async function sayReadBack(state: UserState, p: PayeeDetails | TypedPayee, c: PayeeTurnCtx, lead = ''): Promise<void> {
+  const full = `${lead}${copy.readBack(shown(p, true))}`;
+  maskInThread(c.userId, full, `${lead}${copy.readBack(shown(p))}`);
+  try {
+    await c.say('question', full);
+  } finally {
+    clearThreadMask(c.userId); // not recorded (a stopped number): nothing is left waiting for a later message
   }
 }
 
@@ -436,7 +460,7 @@ function nameReply(raw: string): string | 'one_word' | null {
   const s = String(raw ?? '').trim().replace(/[.!]+$/, '');
   if (!s || /[?\d@/£₦$€]/.test(s) || NOT_A_NAME.test(s)) return null;
   const words = s.replace(/^(?:it'?s|its|it is|the name is|name is|name:)\s+/i, '').split(/\s+/).map(cleanWord).filter(Boolean);
-  if (words.length === 0 || !words.every(isNameWord)) return null;
+  if (words.length === 0 || !words.every((w, i) => isNameWord(w) || initialA(w, words[i + 1] ?? ''))) return null;
   if (words.length === 1) return 'one_word';
   const name = words.join(' ');
   return words.length <= NAME_MAX_WORDS && name.length <= NAME_MAX_CHARS ? name : null;
@@ -465,7 +489,9 @@ export function payeeAsk(state: UserState, o: { now: Date; asking: boolean; spli
   // Run 8 (task 17.2): a saved pay link split pages no longer show. Asked once, at the next split that can carry a question.
   const retired = payeeOn() ? retiredLink(state) : null;
   if (retired) {
-    if (o.asking || state.flow || !shouldAsk(state, PAYEE_BANK_ASK_KEY, o.now)) return { text: copy.LATER, asks: false };
+    // Once, ever (review of 17.2, finding 5): any ledger entry for it, answered, declined or ignored, means it is not asked again.
+    const askedBefore = (state.asked ?? []).some((e) => e.key === PAYEE_BANK_ASK_KEY);
+    if (o.asking || state.flow || askedBefore || !shouldAsk(state, PAYEE_BANK_ASK_KEY, o.now)) return { text: copy.LATER, asks: false };
     recordAsk(state, PAYEE_BANK_ASK_KEY, 'asked', o.now);
     return { text: copy.linkRetired(appNameOf(retired.url), countryOf(state), currencyOf(state)), asks: true };
   }
@@ -576,8 +602,9 @@ async function readDetails(state: UserState, flow: PayeeFlow, p: TypedPayee, c: 
   flow.at = nowIso;
   flow.awaiting = p.kind !== 'link' && !p.accountName ? 'details' : 'confirm';
   state.flow = flow;
-  if (flow.awaiting === 'details') await c.say('question', copy.ASK_NAME);
-  else await sayReadBack(state, p, c);
+  const lead = p.kind !== 'link' && p.linkDropped ? `${copy.linkDropped(p.linkDropped)} ` : '';
+  if (flow.awaiting === 'details') await c.say('question', `${lead}${copy.ASK_NAME}`);
+  else await sayReadBack(state, p, c, lead);
   return true;
 }
 
