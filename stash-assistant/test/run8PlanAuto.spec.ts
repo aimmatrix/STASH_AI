@@ -14,13 +14,13 @@ import { refresh } from '../src/brain/context';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { planAutoOn, readAutoSentence } from '../src/brain/planTurn';
 import {
-  applyPlanSuggestion, AUTO_BLOCK_DAYS, autoChangeAllowed, autoMaxChange, planLimit, smallPlanChange, SUGGEST_SNOOZE_YES_DAYS,
+  applyPlanSuggestion, AUTO_BLOCK_DAYS, autoChangeAllowed, autoMaxChange, planLimit, smallPlanChange, suggestPlanChange, SUGGEST_SNOOZE_YES_DAYS,
 } from '../src/engine/planSuggest';
 import { EVERYTHING_ELSE } from '../src/engine/categoryPlan';
 import { withCurrency } from '../src/money';
 import * as planCopy from '../src/copy/plan';
 import { signUp } from './support/signUp';
-import type { Category, CategoryPlan, CurrencyCode, Deps, IsoDay, PlanCategory, PlanSuggestion, Txn } from '../src/types';
+import type { Category, CategoryPlan, CurrencyCode, Deps, IsoDay, OutboundKind, OutboundMessage, PlanCategory, PlanSuggestion, Txn } from '../src/types';
 
 afterEach(() => vi.unstubAllEnvs());
 const gbp = <T>(fn: () => T): T => withCurrency('GBP', fn);
@@ -104,6 +104,19 @@ describe('the engine: what is small', () => {
     expect(made).toBeGreaterThan(20);
   });
 
+  it('rework 1: a candidate touching a resting category is passed over and the next one comes; with nothing passed over, as before', () => {
+    const mondays = ['2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30'];
+    const spend = { Food: 7000, Transport: 2000, Shopping: 2800, Entertainment: 3800 };
+    const input = (skip?: PlanCategory[]) => ({
+      plan: plan20, txns: mondays.flatMap((m) => weekTxns(m, spend)), obligationTxnIds: new Set<string>(), today: '2026-12-06',
+      weeklyFigure: 20_000, at: '2026-12-06T18:00:00.000Z', ...(skip ? { skipCategories: new Set(skip) } : {}),
+    });
+    expect(suggestPlanChange(input())).toMatchObject({ reason: 'over_target', category: 'Food', fromCategory: 'Transport', changeMinor: 1000 });
+    expect(suggestPlanChange(input([]))).toEqual(suggestPlanChange(input()));
+    expect(suggestPlanChange(input(['Food']))).toMatchObject({ reason: 'under_target', category: 'Transport', changeMinor: 1000 });
+    expect(suggestPlanChange(input(['Food', 'Transport']))).toBeNull();
+  });
+
   it('one a week; off for good; a category blocked by an undo for 28 days', () => {
     const cats: PlanCategory[] = ['Shopping', 'Food'];
     expect(autoChangeAllowed(undefined, cats, '2026-12-06')).toBe(true);
@@ -140,11 +153,12 @@ describe('the off and on sentences, and their near-misses', () => {
   const today = '2026-12-06';
   it('reads the off and on phrases whole', () => {
     for (const t of ['Stop changing my budget', 'stop changing my budget please', 'ok stop changing my budget!', 'stop changing my budget by category',
-      'stop changing my budget without asking', 'stop adjusting the budget', "don't change my budget without asking me", 'do not change my budget automatically']) {
+      'stop changing my budget without asking', 'stop adjusting the budget', "don't change my budget without asking me", 'do not change my budget automatically',
+      'stop changing my plan', 'no stop changing my budget', 'No, stop changing my budget', 'stop changing my budget lol', 'stop changing my plan haha']) {
       expect(readAutoSentence(t, today), t).toBe('off');
     }
     for (const t of ['You can change my budget', 'you can change my budget again', 'ok you can change my budget', 'you can adjust my budget by category',
-      'start changing my budget again']) {
+      'start changing my budget again', 'you can change my budget now', 'you can change my plan again']) {
       expect(readAutoSentence(t, today), t).toBe('on');
     }
     for (const t of ['undo', 'Undo that', 'undo it', 'take that back']) expect(readAutoSentence(t, today), t).toBe('undo');
@@ -155,7 +169,8 @@ describe('the off and on sentences, and their near-misses', () => {
     for (const t of ['can you change my budget', 'can you change my budget?', "you can't change my budget", 'you cant change my budget', 'change my budget',
       'stop changing my budget by £5', 'stop changing my budget to 200', 'you can change my budget to £200', "don't change my budget",
       'stop', 'stop changing', 'stop spending', 'I need to stop changing my budget so much', 'my budget keeps changing', 'you can change my goal',
-      'undo the one before', 'undo the £12 lunch', 'build my budget from my spending', '']) {
+      'undo the one before', 'undo the £12 lunch', 'build my budget from my spending', '', "no don't stop changing my budget", "you can't change my plan",
+      'you cannot change my budget now', 'can you change my plan', 'stop changing my plans for friday', 'lol stop changing my budget']) {
       expect(readAutoSentence(t, today), t).toBeNull();
     }
   });
@@ -197,7 +212,14 @@ async function world(auto: string | null = '1') {
   if (auto !== null) vi.stubEnv('PLAN_AUTO_ENABLED', auto);
   const store = createStore();
   const clock = createClock('2026-11-09T09:00:00Z');
-  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
+  const rec = createRecordingSender(store, clock);
+  /** Rework 1: while true, the provider refuses every message (delivery status 'refused', as Twilio saying no). */
+  const refusing = { on: false };
+  const send = async (userId: string, kind: OutboundKind, text: string): Promise<OutboundMessage> => {
+    const m = await rec(userId, kind, text);
+    return refusing.on ? { ...m, delivery: { channel: 'whatsapp', ok: false, status: 'refused' } } : m;
+  };
+  const deps: Deps = { store, clock, llm: null, send };
   const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
   const st = store.require(userId);
   for (const q of st.questions) q.status = 'answered';
@@ -220,7 +242,7 @@ async function world(auto: string | null = '1') {
     return s().outbox.filter((m) => m.kind === 'weekly_review' && m.at.startsWith(SUNDAYS[k])).at(-1)?.text;
   };
   const at = (day: IsoDay, time: string) => clock.set(londonAt(day, time).toISOString());
-  return { store, clock, deps, userId, s, say, week, edit, at };
+  return { store, clock, deps, userId, s, say, week, edit, at, refusing };
 }
 type W = Awaited<ReturnType<typeof world>>;
 
@@ -348,6 +370,72 @@ describe('the Sunday review makes a small change and says so', () => {
     const r = await w.week(5, OVER);
     cleanReview(r);
     expect(r!.endsWith(`\n\n${LINE}`), r).toBe(true);
+  });
+
+  it('rework 1 (B1): a refused review changes nothing (plan, planAuto, snoozes), so the change is made the next Sunday, when it goes', async () => {
+    const w = await world();
+    const { review, plan: before } = await toFourth(w, OVER, () => { w.refusing.on = true; });
+    expect(review.endsWith(`\n\n${LINE}`)).toBe(true); // the review that was refused carried the line...
+    expect(w.s().categoryPlan).toEqual(before); // ...but nothing changed: not the targets, not the snoozes, not lastSuggestWeek
+    expect(w.s().planAuto).toBeUndefined();
+    w.refusing.on = false;
+    const next = await w.week(4, OVER);
+    cleanReview(next);
+    expect(next!.endsWith(`\n\n${LINE}`), next).toBe(true);
+    expect(planLimit(w.s().categoryPlan!, 'Food')).toBe(6500);
+    expect(w.s().planAuto?.last?.day).toBe('2026-12-13');
+  });
+
+  it('rework 1: the undo window is the person\'s own day and time 7 days on, across both clock changes', async () => {
+    const w = await world();
+    await toFourth(w);
+    const move = (made: Date) => w.edit((st) => { st.planAuto!.last!.at = made.toISOString(); st.planAuto!.last!.day = made.toISOString().slice(0, 10); });
+    // Spring forward (Sun 28 Mar 2027): 7 days on at 18:30 BST is under 7 x 24 hours (6d 23h 30m), but past 18:00 on the 7th day: too late.
+    move(londonAt('2027-03-22', '18:00'));
+    w.at('2027-03-29', '18:30');
+    expect(texts(await w.say('undo the budget change'))).toEqual([planCopy.autoUndoTooLate()]);
+    w.at('2027-03-29', '17:50');
+    expect(texts(await w.say('undo the budget change'))[0]).toContain('back as it was');
+    // Fall back (Sun 31 Oct 2027): 7 days on at 18:00 GMT is 7 x 24 hours and one more, still inside the window by the person's clock.
+    const w2 = await world();
+    const { plan: before } = await toFourth(w2);
+    w2.edit((st) => { st.planAuto!.last!.at = londonAt('2027-10-24', '18:00').toISOString(); st.planAuto!.last!.day = '2027-10-24'; });
+    w2.at('2027-10-31', '18:00');
+    expect(texts(await w2.say('undo the budget change'))[0]).toContain('back as it was');
+    expect(w2.s().categoryPlan).toEqual(before);
+  });
+
+  it('rework 1: an offer made after the change does not stop the undo; the targets go back exactly and the newer offer\'s bookkeeping stays', async () => {
+    const w = await world();
+    const { plan: before } = await toFourth(w);
+    w.edit((st) => { st.categoryPlan!.suggestOfferedDay = '2026-12-07'; st.categoryPlan!.lastSuggestWeek = '2026-12-07'; });
+    w.at('2026-12-07', '12:00');
+    expect(texts(await w.say('undo'))[0]).toContain('back as it was');
+    const plan = w.s().categoryPlan!;
+    expect(plan.targets).toEqual(before.targets);
+    expect(plan.spareMinor).toBe(before.spareMinor);
+    expect(plan.weeklyFigure).toBe(before.weeklyFigure);
+    expect(plan.suggestOfferedDay).toBe('2026-12-07');
+    expect(plan.lastSuggestWeek).toBe('2026-12-07');
+    expect(plan.suggestSnoozedUntil).toBe(before.suggestSnoozedUntil); // unchanged since the change: put back as it was
+  });
+
+  it('rework 1: while Food and Shopping rest after an undo, another change worth making still comes', async () => {
+    const w = await world();
+    const under = { ...OVER, Transport: 2000 }; // Transport well under its £32 every week but the steady week 1
+    const { review } = await toFourth(w, under);
+    expect(review.endsWith(`\n\n${LINE}`)).toBe(true);
+    w.at('2026-12-07', '12:00');
+    await w.say('undo');
+    // Food keeps running over (resting: passed over); once Transport is under for 4 weeks it is lowered automatically (£12 to everything else).
+    for (const k of [4, 5]) await w.week(k, under);
+    const r = w.s().outbox.filter((m) => m.kind === 'weekly_review' && m.at >= londonAt('2026-12-13', '00:00').toISOString()).map((m) => m.text);
+    expect(r).toHaveLength(2);
+    expect(r.some((t) => t.includes('Raise') || t.includes('from Shopping to Food'))).toBe(false);
+    const last = w.s().planAuto!.last!;
+    expect(last.undone).toBeUndefined();
+    expect(last.categories).toEqual(['Transport', EVERYTHING_ELSE]);
+    expect(r.at(-1)).toContain(gbp(() => planCopy.autoChangeLine({ from: 'Transport', to: EVERYTHING_ELSE, change: last.changeMinor })));
   });
 
   it('a leftover offer stays the review\'s one prompt, after the change\'s line', async () => {

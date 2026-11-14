@@ -1131,6 +1131,8 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
     // Task 12.3: the free-text review with its one prompt chosen again (reviewPrompt). The template, the held review and an unsent
     // review stay exactly as above: a suggestion only goes with a fresh free-text review, and is not offered otherwise.
     ...(prompt ? { lead: prompt.lead, fit: prompt.fit, noQueuedQuestion: prompt.noQueuedQuestion, done: () => { settle(); prompt.done(); } } : {}),
+    // Run 8 task 18.2 rework 1: an automatic plan change is made only once the review carrying its line has really gone (not refused).
+    ...(prompt?.afterSend ? { afterSend: prompt.afterSend } : {}),
   }];
   const monday = eventsOn(memoriesOf(state), addDays(c.day, 1));
   if (monday.length > 0) {
@@ -1154,22 +1156,27 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
  * The suggestion is only marked offered (and its flow opened) when the review carrying it is sent (`done`).
  */
 function reviewPrompt(c: Ctx, snap: Snapshot, review: WeekReview):
-  { lead: string; fit: (max: number) => string; noQueuedQuestion: boolean; done: () => void } | undefined {
+  { lead: string; fit: (max: number) => string; noQueuedQuestion: boolean; done: () => void; afterSend?: (m: OutboundMessage) => void } | undefined {
   const found = reviewSuggestion(c.state, snap, c.at);
   // Run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only; unset, reviewAutoChange is undefined and the review is exactly as before): a small change
   // is made, not asked. The review is then chosen as with no suggestion, with the change's one line added (before a leftover offer's
-  // question, which stays the one prompt); the change is made only when that review is really sent. 'hold': neither made nor asked.
+  // question, which stays the one prompt). 'hold': neither made nor asked.
+  // Rework 1: the change is made in afterSend, only when the review was not refused (wasRefused: a refused part is dropped and never sent
+  // again, so the person would never be told). A timeout keeps the change: the message may have gone.
   const auto = found ? reviewAutoChange(c.state, found.suggestion, snap, c.at) : undefined;
   const prompt = askPrompt(c, review, auto ? undefined : found);
   if (auto?.kind !== 'auto') return prompt;
   const base = prompt?.fit ?? ((max: number) => copy.weeklyReview(review, max));
   const offerShown = !prompt && !!review.leftoverOffer;
   const text = (max: number) => withLineBeforeOffer(base(Math.max(0, max - auto.line.length - 2)), auto.line, offerShown);
+  let told = false;
   return {
     lead: text(LIMITS.weekly_review), fit: text, noQueuedQuestion: prompt ? prompt.noQueuedQuestion : offerShown,
+    // (only when this free text, with the line, was the one sent: `done` runs for it, never for the template, which says nothing of it)
+    afterSend: (m: OutboundMessage) => { if (told && !wasRefused(m)) auto.done(); },
     done: () => {
+      told = true;
       prompt?.done();
-      auto.done();
       if (offerShown && review.leftoverOffer) c.state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, at: c.at.toISOString() };
     },
   };

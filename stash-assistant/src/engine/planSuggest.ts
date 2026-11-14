@@ -157,6 +157,16 @@ export interface PlanSuggestInput {
    * (actualIncomeLessBills), or null when that week cannot be read. Absent: everyone is read as having a steady income.
    */
   incomeLessBillsWeek?: (monday: IsoDay) => Pence | null;
+  /**
+   * Run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only, the Sunday review): categories resting after an undone automatic change. A raise or a cut
+   * that moves money from or to one of them is passed over and the next candidate is tried. Absent: exactly as before.
+   */
+  skipCategories?: ReadonlySet<PlanCategory>;
+}
+
+/** Run 8 task 18.2: does this candidate move money from or to a category the caller asked to pass over (skipCategories)? */
+function skipped(i: PlanSuggestInput, d: Pick<PlanSuggestion, 'reason' | 'category' | 'fromCategory'>): boolean {
+  return !!i.skipCategories && i.skipCategories.size > 0 && autoCategories(d).some((c) => i.skipCategories!.has(c));
 }
 
 interface WeekRead {
@@ -441,7 +451,7 @@ function repeatShopReason(i: PlanSuggestInput, weeks: readonly WeekRead[]): Draf
   rises.sort((a, b) => b.rise - a.rise || a.h.shopKey.localeCompare(b.h.shopKey));
   for (const r of rises) {
     const d = raiseOf(i, weeks, r.category, r.rise, 'repeat_shop', r.h.shop);
-    if (d) return d;
+    if (d && !skipped(i, d)) return d;
   }
   return null;
 }
@@ -463,7 +473,7 @@ function overReason(i: PlanSuggestInput, weeks: readonly WeekRead[]): Draft | nu
     .sort((a, b) => b.raise - a.raise || a.category.localeCompare(b.category));
   for (const r of raises) {
     const d = raiseOf(i, weeks, r.category, r.raise, 'over_target');
-    if (d) return d;
+    if (d && !skipped(i, d)) return d;
   }
   return null;
 }
@@ -485,7 +495,7 @@ function underReason(i: PlanSuggestInput, weeks: readonly WeekRead[]): Draft | n
       const cut = ok ? downToUnit(Math.min(...cs.map((c) => c.limit - c.spent)), unit) : 0;
       return { category: t.category, cut: Math.min(cut, planLimit(i.plan, t.category)) };
     })
-    .filter((c) => c.cut > 0 && c.cut >= min)
+    .filter((c) => c.cut > 0 && c.cut >= min && !skipped(i, { reason: 'under_target', category: c.category }))
     .sort((a, b) => b.cut - a.cut || a.category.localeCompare(b.category));
   const c = cuts[0];
   if (!c) return null;

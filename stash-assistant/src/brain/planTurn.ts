@@ -40,7 +40,7 @@ import {
   SUGGEST_LOOK_WEEKS, SUGGEST_SNOOZE_NO_DAYS, SUGGEST_SNOOZE_YES_DAYS,
   AUTO_BLOCK_DAYS, AUTO_UNDO_DAYS, autoBlocked, autoCategories, autoChangeAllowed, smallPlanChange,
 } from '../engine/planSuggest';
-import { addDays, toLocalIsoDay } from '../clock';
+import { addDays, localMinutes, toLocalIsoDay } from '../clock';
 import { parseCorrection } from './rules';
 import { timeZoneFor } from '../bank/countries';
 import { recordAsk, settleAsk, shouldAsk } from './knowledge';
@@ -349,8 +349,9 @@ export function undoCategoryPlan(state: UserState, ch: Extract<UndoChange, { kin
 // ---- suggestions (task 12.3) ------------------------------------------------------------------------------------------------------
 
 /** The engine's suggestion for the plan in use now (no snooze or weekly check here), or undefined. */
-function findSuggestion(state: UserState, plan: CategoryPlan, snap: Snapshot, now: Date): PlanSuggestion | undefined {
+function findSuggestion(state: UserState, plan: CategoryPlan, snap: Snapshot, now: Date, skipCategories?: ReadonlySet<PlanCategory>): PlanSuggestion | undefined {
   return suggestPlanChange({
+    ...(skipCategories && skipCategories.size > 0 ? { skipCategories } : {}),
     plan, txns: snap.analysis.txns, obligationTxnIds: obligationTxnIds(snap.analysis), rules: snap.analysis.rules,
     today: snap.today, weeklyFigure: snap.plan.budget, goals: state.goals, at: now.toISOString(),
     // Run 8, questions 177 and 180: income and bills now, and the actual income less bills of each past calendar week (from the payments).
@@ -404,7 +405,9 @@ export function reviewSuggestion(state: UserState, snap: Snapshot, now: Date, en
   if (!plan) return undefined;
   settleIgnored(plan, snap.today); // run 8, question 179: last week's offer left unanswered rests suggestions first
   if (!suggestionAllowed(plan, snap.today)) return undefined;
-  const suggestion = findSuggestion(state, plan, snap, now);
+  // Run 8 task 18.2 rework 1 (PLAN_AUTO_ENABLED=1 only): a category resting after an undone automatic change is passed over, so the
+  // next change worth making can still come. Unset: no categories are passed over, exactly as before.
+  const suggestion = findSuggestion(state, plan, snap, now, planAutoOn(env) ? blockedCategories(state, snap.today) : undefined);
   const text = suggestion ? suggestionText(state, suggestion) : undefined;
   return suggestion && text ? { suggestion, text } : undefined;
 }
@@ -629,7 +632,8 @@ export function planAutoOn(env: Env = process.env): boolean {
 
 /**
  * What the Sunday review does with this week's suggestion (reviewSuggestion found it) when automatic changes are on:
- *  - 'auto': the change is made when the review is really sent (`done`), and `line` is said in the review instead of the question;
+ *  - 'auto': `line` is said in the review instead of the question, and the change is made by `done`, which the scheduler calls only once
+ *    that review has gone (its afterSend, not refused: rework 1);
  *  - 'hold': it touches a category resting after an undo: neither made nor asked (an undo reads as a no to those two categories);
  *  - undefined: asked exactly as before (flag unset, the person said stop, one already made this week, or it is not small).
  * The auto change is not an offer: no flow is opened and nothing waits for an answer (so it is never counted as an ignored suggestion).
@@ -670,13 +674,17 @@ function applyAutoChange(state: UserState, s: PlanSuggestion, cats: PlanCategory
   };
 }
 
+// (rework 1: "my plan" too, a leading "no", a trailing "lol" / "haha", and "now" on the on phrase)
+const AUTO_LEAD = '(?:no[,!.]?\\s+)?';
+const AUTO_TAIL = '(?:\\s+(?:lol|haha|ha|pls))?';
+const AUTO_WHAT = '(?:budget(?:\\s+by\\s+category|\\s+categories)?|plan)';
 const AUTO_OFF_SHAPES: RegExp[] = [
-  /^(?:stop|quit)\s+(?:changing|adjusting|tweaking)\s+(?:my|the)\s+budget(?:\s+by\s+category|\s+categories)?(?:\s+(?:without\s+asking(?:\s+me)?|on\s+your\s+own|automatically|yourself))?$/,
-  /^(?:don't|dont|do\s+not)\s+(?:change|adjust|tweak)\s+my\s+budget(?:\s+by\s+category)?\s+(?:without\s+asking(?:\s+me)?|on\s+your\s+own|automatically|yourself)$/,
+  new RegExp(`^${AUTO_LEAD}(?:stop|quit)\\s+(?:changing|adjusting|tweaking)\\s+(?:my|the)\\s+${AUTO_WHAT}(?:\\s+(?:without\\s+asking(?:\\s+me)?|on\\s+your\\s+own|automatically|yourself))?${AUTO_TAIL}$`),
+  new RegExp(`^${AUTO_LEAD}(?:don't|dont|do\\s+not)\\s+(?:change|adjust|tweak)\\s+my\\s+${AUTO_WHAT}\\s+(?:without\\s+asking(?:\\s+me)?|on\\s+your\\s+own|automatically|yourself)${AUTO_TAIL}$`),
 ];
 const AUTO_ON_SHAPES: RegExp[] = [
-  /^you\s+can\s+(?:change|adjust|tweak)\s+my\s+budget(?:\s+by\s+category)?(?:\s+again)?(?:\s+(?:without\s+asking(?:\s+me)?|on\s+your\s+own|yourself))?$/,
-  /^(?:start|go\s+back\s+to)\s+(?:changing|adjusting)\s+my\s+budget(?:\s+by\s+category)?\s+again$/,
+  new RegExp(`^you\\s+can\\s+(?:change|adjust|tweak)\\s+my\\s+${AUTO_WHAT}(?:\\s+(?:again|now))?(?:\\s+(?:without\\s+asking(?:\\s+me)?|on\\s+your\\s+own|yourself))?(?:\\s+(?:again|now))?${AUTO_TAIL}$`),
+  new RegExp(`^(?:start|go\\s+back\\s+to)\\s+(?:changing|adjusting)\\s+my\\s+${AUTO_WHAT}\\s+again${AUTO_TAIL}$`),
 ];
 const AUTO_UNDO_NAMED: RegExp[] = [
   /^(?:undo|reverse)\s+(?:the|that|your|my)\s+(?:budget|plan)\s+change$/,
@@ -703,7 +711,42 @@ export function readAutoSentence(raw: string, today: IsoDay): AutoSentence | nul
   return cor?.type === 'undo' && !cor.older ? 'undo' : null;
 }
 
-const DAY_MS = 86_400_000;
+/** Run 8 task 18.2 rework 1: the categories resting on `today` after an undone automatic change. */
+function blockedCategories(state: UserState, today: IsoDay): Set<PlanCategory> {
+  const out = new Set<PlanCategory>();
+  for (const [c, until] of Object.entries(state.planAuto?.blockedUntil ?? {})) if (until && today < until) out.add(c as PlanCategory);
+  return out;
+}
+
+/** A moment as the person's own local day and time, "YYYY-MM-DD HH:MM" (sorts as text; never drifts across a clock change). */
+function localStamp(d: Date, state: UserState, dayOffset = 0): string {
+  const tz = timeZoneFor(state.profile);
+  const m = localMinutes(d, tz);
+  return `${addDays(toLocalIsoDay(d, tz), dayOffset)} ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** The suggestion bookkeeping of a plan (which suggestion was offered when): never part of "the plan is as the change left it". */
+const BOOKKEEPING = ['suggestSnoozedUntil', 'lastSuggestWeek', 'suggestOfferedDay', 'suggestIgnores'] as const;
+const moneyOf = (p: CategoryPlan | undefined): string => {
+  if (!p) return 'null';
+  const rest: Partial<CategoryPlan> = { ...p };
+  for (const k of BOOKKEEPING) delete rest[k];
+  return JSON.stringify(rest);
+};
+
+/**
+ * The plan to put back on undo: exactly the plan before the change, except a bookkeeping field that moved since the change (an offer
+ * made after it), which is kept as it is now.
+ */
+function restored(before: CategoryPlan, after: CategoryPlan, now: CategoryPlan): CategoryPlan {
+  const out = structuredClone(before) as unknown as Record<string, unknown>;
+  for (const k of BOOKKEEPING) {
+    if (JSON.stringify(now[k]) === JSON.stringify(after[k])) continue;
+    if (now[k] === undefined) delete out[k];
+    else out[k] = now[k];
+  }
+  return out as unknown as CategoryPlan;
+}
 
 /**
  * The router's automatic-change hook (before its own undo). Returns true when it answered the text.
@@ -732,18 +775,23 @@ export async function planAutoTurn(state: UserState, raw: string, ctx: PlanTurnC
   const last = state.planAuto?.last;
   if (!last || last.undone) return false;
   if (said === 'undo' && (state.undo ?? []).some((r) => r.at > last.at)) return false; // the router's newer change is the one meant
-  const age = ctx.now.getTime() - Date.parse(last.at);
-  if (!Number.isFinite(age) || age < 0) return false;
-  if (age > AUTO_UNDO_DAYS * DAY_MS) {
-    if (said === 'undo' && age > 2 * AUTO_UNDO_DAYS * DAY_MS) return false;
+  // Rework 1: the window is the person's own day and time, 7 days on (never milliseconds, which drift across a clock change).
+  const madeAt = new Date(last.at);
+  if (!Number.isFinite(madeAt.getTime())) return false;
+  const nowStamp = localStamp(ctx.now, state);
+  if (nowStamp < localStamp(madeAt, state)) return false;
+  if (nowStamp > localStamp(madeAt, state, AUTO_UNDO_DAYS)) {
+    if (said === 'undo' && nowStamp > localStamp(madeAt, state, 2 * AUTO_UNDO_DAYS)) return false;
     await ctx.say('reply', planCopy.autoUndoTooLate());
     return true;
   }
-  if (JSON.stringify(state.categoryPlan ?? null) !== JSON.stringify(last.after)) {
+  // Rework 1: only the targets and amounts must be as the change left them (an offer made since does not stop the undo).
+  const current = state.categoryPlan;
+  if (!current || moneyOf(current) !== moneyOf(last.after)) {
     await ctx.say('reply', planCopy.planChangedSince());
     return true;
   }
-  state.categoryPlan = structuredClone(last.before);
+  state.categoryPlan = restored(last.before, last.after, current);
   const until = addDays(ctx.snap.today, AUTO_BLOCK_DAYS);
   const blockedUntil = { ...state.planAuto?.blockedUntil };
   for (const c of last.categories) blockedUntil[c] = blockedUntil[c] && blockedUntil[c]! > until ? blockedUntil[c] : until;
