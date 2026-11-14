@@ -622,7 +622,9 @@ export type FlowState =
       /** Run 8 (question 132): set while asking "Add the £2.00 as tax?". Nothing of the receipt is kept before the yes. */
       tax?: ReceiptTaxHold }
   /** 13.1: payments read from a bank-app screenshot, waiting for "Add them?". `skipped` = rows left out as already logged. Money in is never a row. */
-  | { type: 'screenshot'; rows: ScreenshotRow[]; skipped: number; currency: CurrencyCode; at: IsoTime };
+  | { type: 'screenshot'; rows: ScreenshotRow[]; skipped: number; currency: CurrencyCode; at: IsoTime }
+  /** Run 8 task 17.3 (OWE_ENABLED=1): "When does Jay need it: today, this week, or no rush?" ('when'), then "Remind you then?" ('remind'). */
+  | { type: 'owe'; awaiting: 'when' | 'remind'; oweId: string; at: IsoTime };
 
 /**
  * One thing Stash changed because of the user's own message, kept so "undo" and "that's wrong" can put it back (task 4.2). Only
@@ -658,7 +660,12 @@ export type UndoChange =
    */
   | { kind: 'category_plan'; before: CategoryPlan | null; saved: CategoryPlan }
   /** Task 13.1 (SCREENSHOT_ENABLED=1 only): the spends one yes added from a bank-app screenshot; undo removes them all (brain/screenshotTurn.ts). */
-  | { kind: 'screenshot_batch'; txns: Txn[]; totalMinor: Pence };
+  | { kind: 'screenshot_batch'; txns: Txn[]; totalMinor: Pence }
+  /**
+   * Run 8 task 17.3 (OWE_ENABLED=1 only): "I owe Jay £20" saved, "paid Jay", a yes to "Mark it done?", or "cancel what I owe Jay". Undo
+   * puts the record back exactly as it was (`before`, an exact copy) or, for a new one (`before` null), removes it.
+   */
+  | { kind: 'owe'; oweId: string; name: string; what: 'new' | 'paid' | 'cancel'; before: OweRecord | null; noOwesBefore?: true };
 
 export interface UndoRecord {
   at: IsoTime;
@@ -767,6 +774,8 @@ export interface UserState {
   categoryPlan?: CategoryPlan;
   /** Task 9.5: today's search and price-lookup counts (quota.ts). */
   searchUse?: SearchUse;
+  /** Run 8 task 17.3 (OWE_ENABLED=1 only): money the person says they owe someone ("I owe Jay £20"). Absent until the first one. */
+  owes?: OweRecord[];
 }
 
 // ===========================================================================
@@ -896,6 +905,38 @@ export interface SplitPerson {
   /** How many "Has Jay paid?" nudges have gone (at most 3) and when the last went. */
   nudges?: number;
   lastNudgeAt?: IsoTime;
+}
+
+/**
+ * Run 8 task 17.3 (OWE_ENABLED=1): money the person owes someone. A NOTE only (rule C: Stash never pays anyone or holds money): it is
+ * never a spend and never logged as one. The payment counts as money out once, when the bank shows it (the engine reads the bank
+ * payment like any other); closing a record never logs anything. The name is the first name as typed (a surname is never kept).
+ */
+export interface OweRecord {
+  id: string;
+  name: string;
+  amountMinor: Pence;
+  /** Paid so far ("paid Jay 10"): the record closes when it reaches amountMinor. */
+  paidMinor?: Pence;
+  currency: CurrencyCode;
+  label?: string;
+  createdDay: IsoDay;
+  createdAt: IsoTime;
+  status: 'open' | 'paid' | 'cancelled';
+  closedAt?: IsoTime;
+  /** The answer to "When does Jay need it?". */
+  need?: 'today' | 'week' | 'no_rush';
+  /** The day Stash said is best (engine/owe.ts bestPayDay). */
+  payOn?: IsoDay;
+  /** A reminder goes on this day (one, brain/urgent.ts); set by a yes to "Remind you then?". */
+  remindOn?: IsoDay;
+  remindedAt?: IsoTime;
+  /** A bank payment out that looks like this one: "Looks like you paid Jay £20. Mark it done?" (asked once; never done without a yes). */
+  check?: { txnId: string; askedAt?: IsoTime; msgId?: string };
+  /** Bank payments the person said were NOT this one (never asked about again). */
+  notTxnIds?: string[];
+  /** The bank payment a yes said was this one. */
+  paidTxnId?: string;
 }
 
 /** One bill the person split (task 11.1). The person's own share is their spending; the bank payment stays counted until money comes back. */

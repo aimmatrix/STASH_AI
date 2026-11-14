@@ -31,7 +31,7 @@ import { nextQuestion } from '../engine/questions';
 import { noAskCoversQuestion } from '../brain/knowledge';
 import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked, splitQuestionCarriedBy } from '../brain/splitPaid';
 import { sendUrgent } from '../brain/urgent';
-import { urgentNotesOn } from '../features';
+import { oweOn, urgentNotesOn } from '../features';
 import { splitOn } from '../brain/splitTurn';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
@@ -205,7 +205,8 @@ async function runSlot(deps: Deps, userId: string, at: Date, hhmm: string, opts:
   await withCurrency(state.profile.currency, async () => {
     await fireSlot(c, hhmm, opts);
     // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): split notes that go as their own message (brain/urgent.ts); nothing with it unset.
-    if (!opts.silent && urgentNotesOn()) c.sent.push(...(await sendUrgent(deps, state, at)));
+    // Task 17.3 (OWE_ENABLED=1): the owed reminder and "Mark it done?" go through the same sender.
+    if (!opts.silent && (urgentNotesOn() || oweOn())) c.sent.push(...(await sendUrgent(deps, state, at)));
   });
   return saveUnlessGone(deps, userId, state, c.sent);
 }
@@ -262,8 +263,8 @@ export async function tickUser(deps: Deps, userId: string, now: Date, opts: Tick
   }
   if (!messaged && runs.some((r) => r.action === 'skip' && r.hhmm !== FEED)) sent.push(...(await runCatchUp(deps, userId, now)));
   // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): every tick, so an urgent split note goes as soon as quiet hours end, the window opens or a
-  // new day gives the cap room (brain/urgent.ts). Nothing with it unset.
-  if (urgentNotesOn()) {
+  // new day gives the cap room (brain/urgent.ts). Nothing with it unset. Task 17.3: also with OWE_ENABLED=1 (the owe notes).
+  if (urgentNotesOn() || oweOn()) {
     const current = deps.store.get(userId);
     if (current) {
       const out = await withCurrency(current.profile.currency, () => sendUrgent(deps, current, now));

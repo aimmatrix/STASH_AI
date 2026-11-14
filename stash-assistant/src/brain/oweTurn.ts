@@ -1,0 +1,433 @@
+// "I owe Jay £20" (run 8 task 17.3, owner question 145). OWE_ENABLED=1 only: with the switch unset `oweTurn` returns null and
+// `oweUrgentDue` returns [] before reading anything, so the router and the scheduler behave exactly as before.
+//
+//   "I owe Jay £20", "I need to pay Jay back £20 for dinner"
+//        -> "Got it: you owe Jay £20 for dinner. When does Jay need it: today, this week, or no rush?"
+//           (saved; undo removes it. One '?' a message, so the brief's "need it? Today, ..." became "need it: today, ...")
+//   "today" / "this week" / "no rush"
+//        -> the best day from the engine (engine/owe.ts bestPayDay): "You can pay Jay £20 today and still have £41 for the week." or
+//           "Paying today puts you £12 over this week. Friday (payday) is better. Remind you then?" (yes: one reminder that day)
+//   "paid Jay", "I've paid Jay £10"   -> ticked off (all, or a part); undo puts it back
+//   "what do I owe", "who do I owe"   -> the open ones (none: null, and "what do I owe" is read as before: bills due)
+//   "cancel what I owe Jay", "I don't owe Jay any more" -> taken off the list; undo puts it back
+//   a bank payment OUT to a matching name and amount -> "Looks like you paid Jay £20. Mark it done?" (its own message, inside the window
+//        only); yes ticks it off, no never asks about that payment again. NEVER done without a yes.
+//
+// Money (rule C: Stash never pays anyone or holds money; PLAN.md rule 1). A record is a NOTE: it is never a spend and nothing here logs
+// one. The payment counts as money out once, when the bank shows it (the engine counts the bank payment like any other); "paid Jay"
+// and a yes close the note and log nothing, so a payment is never counted twice. A record never changes the week's figure.
+// FAIL-SAFE (a user's sentence): each pattern matches the WHOLE sentence; anything else returns null and is routed as before. "Jay owes
+// me £20" (the split feature's sentence), "I owe it to myself", "how much do I owe on my credit card" and "I owe the bank £20" are not
+// read here. "paid Jay" and "cancel what I owe Jay" are read only while something is owed to Jay.
+// PRIVACY: first names only ("Jay Smith" keeps "Jay"); no bank detail is ever stored on a record or put in a message (the check names
+// the friend as the person typed them, never the bank's payee text). Records are never put in a model prompt or a log.
+import type { CurrencyCode, OweRecord, Pence, Snapshot, UndoChange, UserState } from '../types';
+import { oweOn } from '../features';
+import { hasUnclearMoney, moneyMentions } from '../money';
+import { localMinutes, toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
+import { SPLIT_MAX_MINOR } from '../engine/split';
+import { businessName } from '../engine/splitMatch';
+import { bankPaymentFor, bestPayDay, nextPayday, oweLeft, OWE_MAX_OPEN, type OweNeed } from '../engine/owe';
+import { pageAmount } from '../split/page';
+import { oweReminderTemplate } from '../transport/templates';
+import * as copy from '../copy/owe';
+import { familyName } from './splitTurn';
+import type { UrgentNote } from './urgent';
+
+export { oweOn };
+
+/** A yes or no to "Looks like you paid Jay £20. Mark it done?" is read for this long, or until Stash's next question. */
+export const OWE_CHECK_ANSWER_MS = 24 * 60 * 60 * 1000;
+/** A reminder goes from this local time on its day (quiet hours end at 08:00). */
+export const OWE_REMIND_FROM_MINUTES = 9 * 60;
+
+export interface OweCtx {
+  snap: Snapshot;
+  now: Date;
+  currency: CurrencyCode;
+  /** The router's reading of a bare reply: 'yes' (confirm), 'no' (decline), or null. */
+  answer: 'yes' | 'no' | null;
+}
+
+export interface OweTurnResult { reply: string; kind: 'reply' | 'question'; undo?: UndoChange }
+
+// ---------------------------------------------------------------------------
+// Reading a sentence (pure)
+// ---------------------------------------------------------------------------
+
+export type OweSentence =
+  | { kind: 'new'; name: string; amountMinor: Pence; label?: string }
+  | { kind: 'paid'; name: string; amountMinor?: Pence; label?: string }
+  | { kind: 'cancel'; name: string; label?: string }
+  | { kind: 'list' };
+
+const LEAD = /^(?:(?:hey|hi|hiya|ok|okay|so|right|stash|btw|oh|just|also|and|um|erm|actually|please|pls)[\s,]+)+/;
+const TAIL = /[\s,]+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
+/** A first name as typed: "jay", "o'neill", "anne-marie". */
+const N = "\\p{L}[\\p{L}'-]{0,29}";
+const L = "\\p{L}[\\p{L}' -]{0,40}";
+/** Words that are never the person owed (FAIL-SAFE: a sentence with one is not read here). */
+const NOT_A_NAME = new Set([
+  'me', 'myself', 'yourself', 'i', 'you', 'your', 'my', 'our', 'the', 'a', 'an', 'his', 'her', 'their', 'him', 'them', 'they', 'he', 'she',
+  'us', 'we', 'it', 'its', 'that', 'this', 'these', 'those', 'who', 'what', 'which', 'some', 'any', 'one', 'someone', 'somebody', 'anyone',
+  'anybody', 'everyone', 'everybody', 'nobody', 'people', 'all', 'everything', 'nothing', 'something', 'anything', 'lots', 'loads', 'much',
+  'more', 'money', 'cash', 'back', 'bank', 'banks', 'card', 'credit', 'loan', 'loans', 'overdraft', 'mortgage', 'tax', 'taxes', 'rent',
+  'bill', 'bills', 'council', 'landlord', 'landlady', 'work', 'uni', 'school', 'college', 'klarna', 'clearpay', 'paypal', 'amex', 'hmrc',
+  'interest', 'fine', 'fines', 'friend', 'friends', 'mate', 'mates', 'flatmate', 'housemate', 'roommate', 'boss', 'partner', 'boyfriend',
+  'girlfriend', 'husband', 'wife', 'ex', 'on', 'for', 'to', 'from', 'in', 'at', 'and', 'or', 'with', 'today', 'tomorrow', 'now', 'again',
+  'still', 'just', 'already', 'apology', 'favour', 'favor', 'big', 'lot',
+]);
+
+/** The name as kept: a family word ("mum", "my mum") as the split feature keeps it ("Mum"), else the first word, capitalised. Null when not a name. */
+function nameOf(chunk: string, typed: string): string | null {
+  const words = chunk.trim().split(/\s+/).filter(Boolean);
+  const typedWords = typed.trim().split(/\s+/).filter(Boolean);
+  if (words[0] === 'my') { words.shift(); typedWords.shift(); }
+  if (words.length === 0 || words.length > 2) return null;
+  const family = words.length === 1 ? familyName(words[0]) : null;
+  if (family) return family;
+  if (words.some((w) => NOT_A_NAME.has(w) || familyName(w))) return null;
+  if (businessName(words.join(' '))) return null;
+  const first = typedWords[0] ?? words[0];
+  return first === first.toLowerCase() ? first.charAt(0).toLocaleUpperCase('en-GB') + first.slice(1) : first;
+}
+
+function labelOf(raw: string | undefined): string | undefined | null {
+  if (raw === undefined) return undefined;
+  const w = raw.replace(/^(?:the|our|my|a|an|that|this)\s+/, '').replace(/\s+/g, ' ').trim();
+  if (!w) return undefined;
+  if (!/^\p{L}[\p{L}' -]{0,29}$/u.test(w) || w.split(' ').length > 4) return null;
+  return w;
+}
+
+/** The text (lower case and as typed, the same length) with each amount as '§', and the amounts. Null when an amount is unclear. */
+function amounts(o: string): { t: string; o: string; list: Pence[] } | null {
+  const t = o.toLowerCase();
+  if (t.length !== o.length || hasUnclearMoney(t)) return null;
+  const spans: { index: number; end: number; pence: Pence }[] = moneyMentions(t).map((m) => ({ index: m.index, end: m.end, pence: m.pence }));
+  for (const m of t.matchAll(/(?<![\d.,£₦\p{L}])\d+(?:\.\d{1,2})?(?![\d.,]*\d)(?!\p{L})/gu)) {
+    const index = m.index ?? 0;
+    const end = index + m[0].length;
+    if (spans.some((s) => index < s.end && end > s.index)) continue;
+    const [whole, frac] = m[0].split('.');
+    spans.push({ index, end, pence: Number(whole) * 100 + (frac ? Number(frac.padEnd(2, '0')) : 0) });
+  }
+  spans.sort((a, b) => a.index - b.index);
+  let lt = '';
+  let lo = '';
+  let at = 0;
+  for (const s of spans) { lt += `${t.slice(at, s.index)}§`; lo += `${o.slice(at, s.index)}§`; at = s.end; }
+  return { t: lt + t.slice(at), o: lo + o.slice(at), list: spans.map((s) => s.pence) };
+}
+
+/** Reads one owe sentence (see the top), or null. Pure. */
+export function readOweSentence(raw: string): OweSentence | null {
+  let typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
+  if (!typed || typed.length > 160) return null;
+  const lead = typed.toLowerCase().match(LEAD)?.[0].length ?? 0;
+  typed = typed.slice(lead);
+  for (let i = 0; i < 2; i++) typed = typed.replace(new RegExp(TAIL.source, 'i'), '');
+  const read = amounts(typed);
+  if (!read) return null;
+  const { t, o, list } = read;
+  const grab = (m: RegExpMatchArray, g: string): string => {
+    const span = m.indices?.groups?.[g];
+    return span ? o.slice(span[0], span[1]) : '';
+  };
+  const named = (m: RegExpMatchArray): string | null => nameOf(m.groups?.name ?? '', grab(m, 'name').replace(/^my\s+/i, ''));
+
+  // "what do I owe", "who do I owe money to"
+  if (/^(?:what|who) do i (?:still )?owe(?: (?:people|anyone|anybody|everyone|money))?(?: to)?$|^(?:show me |list )?(?:what|who) i (?:still )?owe(?: people)?$|^how much do i owe (?:people|everyone|anyone)$/.test(t)) {
+    return { kind: 'list' };
+  }
+
+  // New: "I owe Jay £20 (for dinner)", "I owe £20 to Jay", "I need to pay Jay back £20 (for dinner)", "I need to pay back Jay £20"
+  const who = `(?<name>(?:my )?${N}(?: ${N})?)`;
+  const forWhat = `(?: (?:for|from) (?<label>${L}))?`;
+  const must = '^(?:i )?(?:need|have|got|gotta|must) (?:to )?pay';
+  const owes = [
+    `^i (?:still )?owe ${who} §(?: back)?${forWhat}$`,
+    `^i (?:still )?owe § to ${who}${forWhat}$`,
+    `${must} ${who} (?:back §|§ back)${forWhat}$`,
+    `${must} back ${who} §${forWhat}$`,
+  ].map((re) => t.match(new RegExp(re, 'du'))).find(Boolean);
+  if (owes && list.length === 1) {
+    const name = named(owes);
+    const label = labelOf(owes.groups?.label);
+    if (!name || label === null) return null;
+    return { kind: 'new', name, amountMinor: list[0], ...(label ? { label } : {}) };
+  }
+
+  // Paid: "paid Jay", "I've paid Jay back", "I paid Jay £10", "sent Jay the money", "paid Jay for dinner"
+  const paid = t.match(new RegExp(`^(?:i(?:'ve| have|ve)? )?(?:just |finally |already |now )?(?:paid|payed|sent|transferred|repaid|paid back)(?: back)? (?<name>(?:my )?${N})(?: back)?(?: (?:the )?(?<amt>§)| (?:the money|that money|the cash|it))?(?: back)?(?: (?:for|towards) (?<label>${L}))?$`, 'du'));
+  if (paid && list.length <= 1 && (list.length === 0 || paid.groups?.amt)) {
+    const name = named(paid);
+    const label = labelOf(paid.groups?.label);
+    if (!name || label === null) return null;
+    return { kind: 'paid', name, ...(paid.groups?.amt ? { amountMinor: list[0] } : {}), ...(label ? { label } : {}) };
+  }
+
+  // Cancel: "cancel what I owe Jay", "forget the £20 I owe Jay", "I don't owe Jay any more"
+  const cancel = t.match(new RegExp(`^(?:cancel|delete|remove|scrap|drop|forget(?: about)?) (?:what |the money |the § |the |that )?i owe (?<name>(?:my )?${N})(?: (?:for|from) (?<label>${L}))?$`, 'du'))
+    ?? t.match(new RegExp(`^i (?:don'?t|do not|no longer) owe (?<name>(?:my )?${N})(?: (?:anything|any more|anymore|now|money))*$`, 'du'));
+  if (cancel && list.length <= 1) {
+    const name = named(cancel);
+    const label = labelOf(cancel.groups?.label);
+    if (!name || label === null) return null;
+    return { kind: 'cancel', name, ...(label ? { label } : {}) };
+  }
+  return null;
+}
+
+/** "today" / "this week" / "no rush" (and plain variations) as the answer to "When does Jay need it?", or null. Pure. */
+export function readNeed(raw: string): OweNeed | null {
+  const t = String(raw ?? '').toLowerCase().replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || /\d|[£₦$]/.test(raw) || t.split(' ').length > 8) return null;
+  if (/\b(?:no rush|no hurry|not urgent|no urgency|not in a rush|in no rush|no deadline|no pressure|not today|not now|whenever|any ?time|next week|next month|when i can|when i get paid|payday|pay day|later)\b/.test(t)) return 'no_rush';
+  if (/\b(?:today|tonight|now|asap|urgent|urgently|straight away|right away|immediately|as soon as possible)\b/.test(t)) return 'today';
+  if (/\b(?:this week|end of (?:the )?week|this weekend|by (?:the )?weekend|within (?:a|the) week|in a few days|a few days|by (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|week)\b/.test(t)) return 'week';
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// The turn
+// ---------------------------------------------------------------------------
+
+const sameName = (a: string, b: string): boolean => a.toLocaleLowerCase('en-GB') === b.toLocaleLowerCase('en-GB');
+const words = (s: string | undefined): string[] => (s ?? '').toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
+const shareWord = (a: string | undefined, b: string | undefined): boolean => words(a).some((w) => words(b).includes(w));
+
+export function openOwes(state: UserState): OweRecord[] {
+  return (state.owes ?? []).filter((r) => r.status === 'open' && oweLeft(r) > 0);
+}
+
+let seq = 0;
+
+/** Returns the reply (and its undo) when the text was for this feature, else null (routed as before). OWE_ENABLED unset: null at once. */
+export function oweTurn(state: UserState, raw: string, ctx: OweCtx): OweTurnResult | null {
+  if (!oweOn()) return null;
+  const flow = state.flow;
+  if (flow?.type === 'owe') {
+    const r = flowTurn(state, flow, raw, ctx);
+    if (r) return r;
+    state.flow = undefined; // anything else: the flow is dropped and the text is read fresh (the record stays as it is)
+  }
+  if (!state.flow && ctx.answer) {
+    const r = checkTurn(state, ctx);
+    if (r) return r;
+  }
+  const s = readOweSentence(raw);
+  if (!s) return null;
+  switch (s.kind) {
+    case 'new': return newOwe(state, s, ctx);
+    case 'list': return listTurn(state, ctx);
+    case 'paid': return paidTurn(state, s, ctx);
+    case 'cancel': return cancelTurn(state, s, ctx);
+  }
+}
+
+function newOwe(state: UserState, s: Extract<OweSentence, { kind: 'new' }>, ctx: OweCtx): OweTurnResult {
+  const currency = state.profile.currency ?? ctx.currency;
+  if (openOwes(state).length >= OWE_MAX_OPEN) return { kind: 'reply', reply: copy.tooMany() };
+  if (s.amountMinor <= 0 || s.amountMinor > SPLIT_MAX_MINOR[currency]) return { kind: 'reply', reply: copy.tooBig(currency) };
+  const noOwesBefore = state.owes === undefined;
+  seq = (seq + 1) % 1_000_000;
+  const at = ctx.now.toISOString();
+  const r: OweRecord = {
+    id: `ow_${ctx.now.getTime().toString(36)}_${seq.toString(36)}`, name: s.name, amountMinor: s.amountMinor, currency,
+    ...(s.label ? { label: s.label } : {}), createdDay: ctx.snap.today, createdAt: at, status: 'open',
+  };
+  (state.owes ??= []).push(r);
+  state.flow = { type: 'owe', awaiting: 'when', oweId: r.id, at };
+  return {
+    kind: 'question', reply: copy.readBack({ name: r.name, amount: r.amountMinor, ...(r.label ? { label: r.label } : {}), currency }),
+    undo: { kind: 'owe', oweId: r.id, name: r.name, what: 'new', before: null, ...(noOwesBefore ? { noOwesBefore: true as const } : {}) },
+  };
+}
+
+function flowTurn(state: UserState, flow: Extract<NonNullable<UserState['flow']>, { type: 'owe' }>, raw: string, ctx: OweCtx): OweTurnResult | null {
+  const r = openOwes(state).find((x) => x.id === flow.oweId);
+  if (!r) return null;
+  const today = ctx.snap.today;
+  if (flow.awaiting === 'when') {
+    const need = readNeed(raw);
+    if (!need) return null;
+    const left = oweLeft(r);
+    const choice = bestPayDay({ amountMinor: left, need, today, plan: ctx.snap.plan, day: ctx.snap.day, payday: nextPayday(ctx.snap.analysis.incomes, today) });
+    r.need = need;
+    r.payOn = choice.day;
+    const line = copy.dayLine(choice, { name: r.name, amount: left, currency: r.currency, today });
+    state.flow = line.asks ? { type: 'owe', awaiting: 'remind', oweId: r.id, at: ctx.now.toISOString() } : undefined;
+    return { kind: line.asks ? 'question' : 'reply', reply: line.text };
+  }
+  const yes = ctx.answer === 'yes' || /^(?:yes|yeah|yep|ok|okay|sure|please do|go on|remind me|yes please)$/.test(raw.trim().toLowerCase().replace(/[.!]+$/, ''));
+  const no = !yes && (ctx.answer === 'no' || /^(?:no|nope|no thanks|don'?t|dont bother|no need)$/.test(raw.trim().toLowerCase().replace(/[.!]+$/, '')));
+  if (!yes && !no) return null;
+  state.flow = undefined;
+  if (no || !r.payOn) return { kind: 'reply', reply: copy.noReminder(r.name) };
+  r.remindOn = r.payOn;
+  delete r.remindedAt;
+  return { kind: 'reply', reply: copy.remindSet(r.payOn, today) };
+}
+
+/** The open "Mark it done?" a bare yes or no answers: asked in the last OWE_CHECK_ANSWER_MS, with nothing asked by Stash since. */
+export function openCheck(state: UserState, now: Date): OweRecord | undefined {
+  let latest: OweRecord | undefined;
+  for (const r of openOwes(state)) {
+    if (r.check?.askedAt && (!latest || r.check.askedAt > (latest.check?.askedAt ?? ''))) latest = r;
+  }
+  const at = latest?.check?.askedAt;
+  if (!latest || !at) return undefined;
+  const t = Date.parse(at);
+  if (!Number.isFinite(t) || now.getTime() - t < 0 || now.getTime() - t > OWE_CHECK_ANSWER_MS) return undefined;
+  const own = latest.check?.msgId;
+  if ((state.outbox ?? []).some((m) => m.at > at && m.id !== own && m.text.includes('?'))) return undefined;
+  if ((state.questions ?? []).some((q) => q.status === 'asked' && (q.askedAt ?? '') > at)) return undefined;
+  return latest;
+}
+
+function checkTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
+  const r = openCheck(state, ctx.now);
+  if (!r || !r.check) return null;
+  const before = structuredClone(r);
+  const txnId = r.check.txnId;
+  delete r.check;
+  if (ctx.answer === 'no') {
+    r.notTxnIds = [...(r.notTxnIds ?? []), txnId];
+    return { kind: 'reply', reply: copy.checkNo(r.name) };
+  }
+  const left = oweLeft(r);
+  r.paidMinor = r.amountMinor;
+  r.status = 'paid';
+  r.closedAt = ctx.now.toISOString();
+  r.paidTxnId = txnId;
+  return {
+    kind: 'reply', reply: copy.paidAll({ name: r.name, amount: left, ...(r.label ? { label: r.label } : {}), currency: r.currency }),
+    undo: { kind: 'owe', oweId: r.id, name: r.name, what: 'paid', before },
+  };
+}
+
+function listTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
+  const open = openOwes(state);
+  if (open.length === 0) return null;
+  const currency = open[0].currency;
+  const rows = open.map((r) => ({ name: r.name, leftMinor: oweLeft(r), ...(r.label ? { label: r.label } : {}), ...(r.payOn ? { payOn: r.payOn } : {}) }));
+  return { kind: 'reply', reply: copy.list(rows, currency, ctx.snap.today) };
+}
+
+function matching(state: UserState, name: string, label: string | undefined): OweRecord[] {
+  return openOwes(state).filter((r) => sameName(r.name, name) && (!label || !r.label || shareWord(r.label, label)));
+}
+
+function paidTurn(state: UserState, s: Extract<OweSentence, { kind: 'paid' }>, ctx: OweCtx): OweTurnResult | null {
+  let hits = matching(state, s.name, s.label);
+  if (hits.length === 0) return null;
+  if (hits.length > 1 && s.amountMinor !== undefined) {
+    const exact = hits.filter((r) => oweLeft(r) === s.amountMinor);
+    if (exact.length === 1) hits = exact;
+  }
+  if (hits.length > 1) return { kind: 'reply', reply: copy.which(hits[0].name, hits.map((r) => r.label ?? '')) };
+  const r = hits[0];
+  const left = oweLeft(r);
+  const amount = s.amountMinor ?? left;
+  if (amount <= 0 || amount > left) return { kind: 'reply', reply: copy.paidTooMuch({ name: r.name, left, currency: r.currency }) };
+  const before = structuredClone(r);
+  r.paidMinor = Math.max(0, r.paidMinor ?? 0) + amount;
+  delete r.check;
+  if (state.flow?.type === 'owe' && state.flow.oweId === r.id) state.flow = undefined;
+  const undo: UndoChange = { kind: 'owe', oweId: r.id, name: r.name, what: 'paid', before };
+  if (oweLeft(r) > 0) return { kind: 'reply', reply: copy.paidPart({ name: r.name, amount, left: oweLeft(r), currency: r.currency }), undo };
+  r.status = 'paid';
+  r.closedAt = ctx.now.toISOString();
+  return { kind: 'reply', reply: copy.paidAll({ name: r.name, amount: r.amountMinor, ...(r.label ? { label: r.label } : {}), currency: r.currency }), undo };
+}
+
+function cancelTurn(state: UserState, s: Extract<OweSentence, { kind: 'cancel' }>, ctx: OweCtx): OweTurnResult | null {
+  const hits = matching(state, s.name, s.label);
+  if (hits.length === 0) return null;
+  if (hits.length > 1) return { kind: 'reply', reply: copy.which(hits[0].name, hits.map((r) => r.label ?? '')).replace(/"paid /, '"cancel what I owe ') };
+  const r = hits[0];
+  const before = structuredClone(r);
+  r.status = 'cancelled';
+  r.closedAt = ctx.now.toISOString();
+  delete r.check;
+  if (state.flow?.type === 'owe' && state.flow.oweId === r.id) state.flow = undefined;
+  return { kind: 'reply', reply: copy.cancelled({ name: r.name, amount: oweLeft(before), currency: r.currency }), undo: { kind: 'owe', oweId: r.id, name: r.name, what: 'cancel', before } };
+}
+
+// ---------------------------------------------------------------------------
+// Undo (router.ts performUndo)
+// ---------------------------------------------------------------------------
+
+/** Puts an owe change back exactly (a new one is removed). The line to say, or null when the record has gone. */
+export function undoOwe(state: UserState, ch: Extract<UndoChange, { kind: 'owe' }>): string | null {
+  const list = state.owes ?? [];
+  const i = list.findIndex((r) => r.id === ch.oweId);
+  if (i < 0) return null;
+  const now = list[i];
+  if (state.flow?.type === 'owe' && state.flow.oweId === ch.oweId) state.flow = undefined;
+  if (!ch.before) {
+    list.splice(i, 1);
+    if (ch.noOwesBefore && list.length === 0) delete state.owes;
+    return copy.undone({ what: ch.what, name: now.name, amount: now.amountMinor, currency: now.currency, gone: true });
+  }
+  list[i] = structuredClone(ch.before);
+  return copy.undone({ what: ch.what, name: ch.before.name, amount: oweLeft(ch.before), currency: ch.before.currency, gone: false });
+}
+
+/** How an owe change is named for "Do you mean...?" and a named undo (router.ts describeChange). */
+export function describeOwe(state: UserState, ch: Extract<UndoChange, { kind: 'owe' }>): ReturnType<typeof copy.changeName> {
+  const now = (state.owes ?? []).find((r) => r.id === ch.oweId);
+  const amount = ch.what === 'paid' && ch.before && now ? Math.max(0, (now.paidMinor ?? 0) - (ch.before.paidMinor ?? 0)) || oweLeft(ch.before)
+    : ch.before ? oweLeft(ch.before) : now?.amountMinor ?? 0;
+  return copy.changeName({ what: ch.what, name: ch.name, amount, currency: now?.currency ?? ch.before?.currency ?? 'GBP' });
+}
+
+// ---------------------------------------------------------------------------
+// Messages Stash sends by itself (brain/urgent.ts): the reminder, and "Looks like you paid Jay £20. Mark it done?"
+// ---------------------------------------------------------------------------
+
+/**
+ * The owe notes due now, oldest first. A bank payment out that matches an open record (engine/owe.ts bankPaymentFor) is noted on it and
+ * asked about once ("Mark it done?": window only, no template; one such question open at a time). A reminder goes on its day, from
+ * OWE_REMIND_FROM_MINUTES local time, once, unless a matching payment is being asked about. OWE_ENABLED unset: [] at once.
+ */
+export function oweUrgentDue(state: UserState, now: Date): UrgentNote[] {
+  if (!oweOn() || !state.owes?.length) return [];
+  const tz = timeZoneFor(state.profile);
+  const today = toLocalIsoDay(now, tz);
+  const open = openOwes(state);
+  const held = new Set<string>();
+  for (const r of state.owes) {
+    if (r.check?.txnId) held.add(r.check.txnId);
+    if (r.paidTxnId) held.add(r.paidTxnId);
+  }
+  for (const r of open) {
+    if (r.check) continue;
+    const t = bankPaymentFor(r, state.txns, { today, heldByOthers: held });
+    if (t) { r.check = { txnId: t.id }; held.add(t.id); }
+  }
+  const out: UrgentNote[] = [];
+  const waiting = open.some((r) => r.check?.askedAt && now.getTime() - Date.parse(r.check.askedAt) <= OWE_CHECK_ANSWER_MS);
+  const ask = waiting ? undefined : open.find((r) => r.check && !r.check.askedAt);
+  if (ask?.check) {
+    const check = ask.check;
+    out.push({
+      kind: 'question', text: copy.checkAsk({ name: ask.name, amount: oweLeft(ask), currency: ask.currency }), template: null,
+      sent: (m) => { check.askedAt = now.toISOString(); check.msgId = m.id; },
+    });
+  }
+  const afterHour = localMinutes(now, tz) >= OWE_REMIND_FROM_MINUTES;
+  for (const r of open) {
+    const checking = !!r.check && (!r.check.askedAt || now.getTime() - Date.parse(r.check.askedAt) <= OWE_CHECK_ANSWER_MS);
+    if (!r.remindOn || r.remindedAt || checking || r.remindOn > today || (r.remindOn === today && !afterHour)) continue;
+    const left = oweLeft(r);
+    out.push({
+      kind: 'owe_reminder', text: copy.reminder({ name: r.name, amount: left, currency: r.currency }),
+      template: oweReminderTemplate({ name: r.name, amount: pageAmount(left, r.currency) }),
+      sent: () => { r.remindedAt = now.toISOString(); },
+    });
+  }
+  return out;
+}

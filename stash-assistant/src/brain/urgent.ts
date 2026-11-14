@@ -10,10 +10,13 @@
 // did not go (deliveryNotSent) is not marked told, and the next try waits URGENT_RETRY_MS so a refusal never repeats every minute.
 // Called after new transactions land (brain/events.ts afterNewTxns), at every scheduler slot and every real-clock tick (scheduler.ts).
 // With the switch unset this returns at once and changes nothing.
+// Run 8 task 17.3 (OWE_ENABLED=1): the owed reminder (owe_reminder) and "Looks like you paid Jay £20. Mark it done?" (a 'question', window
+// only: no template) go through this sender too, so with OWE_ENABLED=1 it runs even when URGENT_NOTES_ENABLED is unset (then it sends
+// the owe notes only; the split notes keep riding as in run 7). With both switches unset it returns at once and changes nothing.
 //
 // PRIVACY: nothing here logs a name, a payer, an amount or a key: a log line names the kind and the delivery status only.
 import type { Deps, OutboundKind, OutboundMessage, TemplateCall, UserState } from '../types';
-import { urgentNotesOn } from '../features';
+import { oweOn, urgentNotesOn } from '../features';
 import { isQuietHours, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { deliveryNotSent, templateOpts } from '../transport/templates';
@@ -21,6 +24,7 @@ import { maskUserId } from '../log';
 import { isLinking } from './linking';
 import { updatesStopped } from './trial';
 import { splitUrgentDue } from './splitPaid';
+import { oweUrgentDue } from './oweTurn';
 
 /** At most this many urgent notes a person a (local) day, all kinds together. */
 export const URGENT_PER_DAY = 3;
@@ -28,7 +32,7 @@ export const URGENT_PER_DAY = 3;
 export const URGENT_RETRY_MS = 60 * 60 * 1000;
 
 export interface UrgentNote {
-  kind: Extract<OutboundKind, 'split_paid' | 'split_check' | 'owe_reminder'>;
+  kind: Extract<OutboundKind, 'split_paid' | 'split_check' | 'owe_reminder' | 'question'>;
   text: string;
   /** Its template outside the window, or null (then it only goes inside the window). */
   template: TemplateCall | null;
@@ -38,12 +42,12 @@ export interface UrgentNote {
 
 /** Every urgent note due now, in the order they go. */
 function urgentDue(deps: Deps, state: UserState, now: Date): UrgentNote[] {
-  return [...splitUrgentDue(state, now, deps)];
+  return [...(urgentNotesOn() ? splitUrgentDue(state, now, deps) : []), ...oweUrgentDue(state, now)];
 }
 
 /** Sends what is due (see the top), and returns the messages it sent. The caller saves the state. */
 export async function sendUrgent(deps: Deps, state: UserState, now: Date): Promise<OutboundMessage[]> {
-  if (!urgentNotesOn()) return [];
+  if (!urgentNotesOn() && !oweOn()) return [];
   const { profile } = state;
   if (profile.stopped || profile.paused || isLinking(state) || updatesStopped(profile, now)) return [];
   const tz = timeZoneFor(profile);
