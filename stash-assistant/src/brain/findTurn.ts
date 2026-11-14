@@ -12,8 +12,11 @@
 // every other reply: the late reply is not sent when the person stopped, paused or was removed while the search ran.
 //
 // Rule A: every price shown comes from an offer the search core (src/search/) checked against the page text; this file checks that
-// again (priceTextSupports) and composes the reply from copy, so no model writes a figure. Rule B: nothing found is stored or reused
-// (src/search/service.ts SEARCH_REUSE 'off'). Privacy: only the item words and a limit the person typed leave (search/intent.ts); the
+// again (priceTextSupports) and composes the reply from copy, so no model writes a figure. Rule B (run 8, task 16.2): while
+// shareSearchPrices(env) is on, a find's checked options are kept under a key of cleaned product words, cap and scope, and the same
+// key within FIND_REUSE_HOURS is answered from there for anyone (search/service.ts keptFind): no request, nothing spent, "prices
+// checked yesterday" when older than 12 hours; the leave line is still the asker's own week. Off: run 7 exactly. Privacy: only the
+// item words and a limit the person typed leave (search/intent.ts); the
 // person's own first name and the first names of their contacts are taken out of the text first.
 //
 // FAIL-SAFE (a user's sentence): a sentence that is not plainly a request to find something to buy is not a find (null, the router
@@ -22,12 +25,13 @@
 import type { Deps, Intent, OutboundKind, Pence, Snapshot, UserState } from '../types';
 import { featureOn, searchLimits } from '../features';
 import { currentCurrency } from '../money';
-import { withinBounds, type ShoppingOfferV1, type ShoppingRequestV1 } from '../search/contract';
+import type { ShoppingOfferV1, ShoppingRequestV1 } from '../search/contract';
 import { buildShoppingRequest, findRequestFromText, itemFromPhrase, maskForSearch, type ShoppingIntentResult } from '../search/intent';
 import { ADULT_FIND_RE, BLOCKED_FIND_RE } from '../search/blocked';
-import { isSupportedMarket, priceTextSupports } from '../search/offers';
+import { isSupportedMarket } from '../search/offers';
 import { globalLeft, personLeft, searchKey, searchPaused } from '../search/quota';
-import { findOptions, type FindResult } from '../search/service';
+import { FIND_CHECKED_NOTE_HOURS, checkedOffer, findOptions, keptFind, offerSeenDay, type FindResult } from '../search/service';
+import type { KeptFindOption } from '../store/finds';
 import * as copy from '../copy/find';
 import { LIMITS } from '../copy/format';
 import { refresh } from './context';
@@ -258,18 +262,23 @@ export async function findsSettled(): Promise<void> {
 async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCtx, env: Env, typedCap: boolean): Promise<void> {
   const { deps, userId } = ctx;
   const today = ctx.snap.today;
-  const g = gate(state, deps, today, env, { country: request.country, currency: request.currency });
+  // Task 16.2: a find kept in memory (sharing on) answers without a search, so the gates for a search do not apply to it; off, this is
+  // null without the store's `finds` being read.
+  const kept = keptFind(userId, request, { env, store: deps.store });
+  const g = kept ? 'ok' : gate(state, deps, today, env, { country: request.country, currency: request.currency });
   if (g === 'off') return ctx.say('reply', copy.findOff());
   if (g === 'market') return ctx.say('reply', copy.findOnlyUk());
   if (g === 'quota') return ctx.say('reply', copy.findQuotaUsed());
 
   await ctx.say('reply', copy.lookingNow());
   const job = (async () => {
-    let result: FindResult | null;
-    try {
-      result = await findOptions(userId, request, today, { env, store: deps.store, llm: deps.llm, log: deps.log ?? (() => {}) }, { typedCap });
-    } catch {
-      result = null;
+    let result: FindResult | null = kept;
+    if (!result) {
+      try {
+        result = await findOptions(userId, request, today, { env, store: deps.store, llm: deps.llm, log: deps.log ?? (() => {}) }, { typedCap });
+      } catch {
+        result = null;
+      }
     }
     // Read the person again from the store (the search wrote their count there, and the turn has long been saved). Removed, stopped
     // or paused while it ran: nothing more is sent (FAIL-SAFE: no late reply when unsure it is still wanted).
@@ -289,8 +298,12 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
   void job.finally(() => inFlight.delete(job));
 }
 
-/** The second reply for a search's result. Pure. */
-export function resultText(result: FindResult | null, request: ShoppingRequestV1, remainingWeek: Pence | null): string {
+/**
+ * The second reply for a search's result. Pure (`nowMs` only dates a find answered from memory). A find answered from memory shows its
+ * kept options (each passed rule A when kept) with "prices checked yesterday" when older than FIND_CHECKED_NOTE_HOURS, and the leave
+ * line from THIS person's week, worked out now.
+ */
+export function resultText(result: FindResult | null, request: ShoppingRequestV1, remainingWeek: Pence | null, nowMs: number = Date.now()): string {
   if (!result || result.status === 'error') return copy.findFailed();
   if (result.status === 'rate_limited') return copy.findQuotaUsed();
   if (result.status === 'disabled') return copy.findOff();
@@ -298,6 +311,11 @@ export function resultText(result: FindResult | null, request: ShoppingRequestV1
   const cap = request.budgetSource !== 'unknown' && request.priceMax ? request.priceMax : null;
   const nothing = copy.findNothing({ cap: cap?.minor ?? null, inclusive: cap?.inclusive });
   if (result.status !== 'ok' && result.status !== 'partial') return nothing;
+  if (result.kept) {
+    const age = nowMs - Date.parse(result.kept.checkedAt);
+    const checkedYesterday = Number.isFinite(age) && age > FIND_CHECKED_NOTE_HOURS * 3_600_000;
+    return copy.findResult({ options: result.kept.options.filter((o) => o.priceMinor > 0).map(keptView), remainingWeek, checkedYesterday }) ?? nothing;
+  }
   const options = [...result.offers, ...result.unconfirmedDelivery]
     .filter((o) => checkedOffer(o, request))
     .map(toView);
@@ -307,18 +325,16 @@ export function resultText(result: FindResult | null, request: ShoppingRequestV1
 /**
  * Rule A, checked again here: the price shown is the one the page text shows (priceTextSupports), in the person's currency, read
  * from the product page itself (never a search excerpt), inside the limit. FAIL-SAFE: an offer that fails any of these is left out.
+ * (Lives in search/service.ts since task 16.2, which also checks every option it keeps with it.)
  */
-export function checkedOffer(o: ShoppingOfferV1, request: ShoppingRequestV1): boolean {
-  if (o.currency !== request.currency) return false;
-  if (!Number.isSafeInteger(o.itemPriceMinor) || o.itemPriceMinor <= 0) return false;
-  if (priceTextSupports(String(o.evidence?.priceText ?? ''), o.itemPriceMinor, o.currency) !== 'ok') return false;
-  if (o.evidence.source === 'search_excerpt') return false;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(seenDay(o))) return false;
-  return withinBounds(o.totalComplete && o.totalMinor !== null ? o.totalMinor : o.itemPriceMinor, request.priceMin, request.priceMax);
-}
+export { checkedOffer };
 
-function seenDay(o: ShoppingOfferV1): string {
-  return o.evidence.copyDay ?? String(o.evidence.retrievedAt ?? '').slice(0, 10);
+const deliveryOf = (minor: number | null): copy.FindOptionView['delivery'] =>
+  (minor === 0 ? 'free' : typeof minor === 'number' && minor > 0 ? 'extra' : 'unknown');
+
+/** A kept option (task 16.2) as the reply shows it. */
+function keptView(o: KeptFindOption): copy.FindOptionView {
+  return { title: o.title, price: o.priceMinor, shop: o.shop, url: o.url, seen: o.seenDay, delivery: deliveryOf(o.deliveryMinor), total: o.totalMinor };
 }
 
 function toView(o: ShoppingOfferV1): copy.FindOptionView {
@@ -327,8 +343,8 @@ function toView(o: ShoppingOfferV1): copy.FindOptionView {
     price: o.itemPriceMinor,
     shop: o.merchant,
     url: o.url,
-    seen: seenDay(o),
-    delivery: o.deliveryMinor === 0 ? 'free' : typeof o.deliveryMinor === 'number' && o.deliveryMinor > 0 ? 'extra' : 'unknown',
+    seen: offerSeenDay(o),
+    delivery: deliveryOf(o.deliveryMinor),
     total: o.totalComplete && o.totalMinor !== null ? o.totalMinor : null,
   };
 }

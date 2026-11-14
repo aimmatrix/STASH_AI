@@ -61,8 +61,10 @@
 //   * Page content is UNTRUSTED: it is placed inside a per-request-nonce data
 //     block, the model is told to treat it as text to read, and its output is
 //     schema-bound and re-validated. It cannot change the budget or schema.
-//   * Nothing is kept here, and nothing found is reused for a later search (rule B; the app's
-//     shoppingSaved.ts is not ported).
+//   * Nothing is kept here (the app's shoppingSaved.ts is not ported). Run 8, task 16.2: the caller
+//     (search/service.ts) may keep a find's checked options under a key made from findWords below
+//     (the words this file searches, after the same cleaning), the cap and the scope, while
+//     shareSearchPrices(env) is on.
 //   * Nothing here logs the query.
 
 import { randomUUID } from 'node:crypto';
@@ -689,6 +691,16 @@ async function verifyPage(
 // ── The pipeline ─────────────────────────────────────────────────────────────
 
 /**
+ * The words a find really sends (task 16.2 builds its reuse key from them): the query and must-haves cleaned exactly as
+ * runShoppingPipeline cleans them before Parallel (masked, and who it is for taken off the front), and the shop lists the query
+ * picks (its scope). Pure.
+ */
+export function findWords(request: Pick<ShoppingRequestV1, 'query' | 'mustHaves'>): { query: string; mustHaves: string[]; scopes: readonly SearchScope[] } {
+    const query = withoutPeople(maskForSearch(request.query));
+    return { query, mustHaves: request.mustHaves.map(maskForSearch).filter(Boolean), scopes: scopesForQuery(query, SEARCH_SCOPES) };
+}
+
+/**
  * Run one search. `request` must already be validated (sanitizeShoppingRequest)
  * and the market supported. Provider failures come back as status 'error', not
  * as exceptions. Does not consult quota, auth or the kill switch.
@@ -698,12 +710,9 @@ export async function runShoppingPipeline(
     deps: ShoppingPipelineDeps,
 ): Promise<ShoppingPipelineResult> {
     // Masked once more here, the last stop before Parallel and the model: an account number, phone or email never leaves.
-    const request: ShoppingRequestV1 = {
-        ...unmasked,
-        // and who it is for is taken off the front (a name is never searched; nothing left = 'empty' below, no request).
-        query: withoutPeople(maskForSearch(unmasked.query)),
-        mustHaves: unmasked.mustHaves.map(maskForSearch).filter(Boolean),
-    };
+    // and who it is for is taken off the front (a name is never searched; nothing left = 'empty' below, no request).
+    const words = findWords(unmasked);
+    const request: ShoppingRequestV1 = { ...unmasked, query: words.query, mustHaves: words.mustHaves };
     const now = deps.now ?? Date.now;
     const startedAt = deps.startedAt ?? now();
     const deadlineAt = startedAt + (deps.deadlineMs ?? OVERALL_DEADLINE_MS);

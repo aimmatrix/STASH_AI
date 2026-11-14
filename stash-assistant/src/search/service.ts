@@ -13,16 +13,23 @@
 // Rule B (run 8, task 16.1): while shareSearchPrices(env) is on (SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES not '0'), a grocery
 // lookup first reads the price book's searched rows (a fresh price at that main shop answers with no fetch and nothing spent), and a
 // price found through Parallel is written there for everyone: item key, main shop, price, loyalty flag, page address, day seen and
-// offer end; never the person, their words or the query. Off: nothing is read or written there (run 7). Finds store nothing.
+// offer end; never the person, their words or the query. Off: nothing is read or written there (run 7).
+//
+// Task 16.2, under the same switch: a find's checked options are kept (store/finds.ts) under findReuseKey (the cleaned product words,
+// must-haves, cap and scope; never the sentence, never a name), and the same key within FIND_REUSE_HOURS is answered from there for
+// anyone: no Parallel request, nothing spent. Off: the store's `finds` is never even read off the store (run 7 exactly).
 
 import type { IsoDay, LlmClient, PriceEvidence } from '../types';
-import { itemKeyOf, shareSearchPrices, shopKeyOf, type PriceBook } from '../prices/book';
+import { itemKeyOf, shareableTypedLabel, searchedUrl, shareSearchPrices, shopKeyOf, type PriceBook } from '../prices/book';
+import { hasAccountLikeText } from '../engine/categoryLibrary';
 import { activeKnowledge } from '../brain/knowledge';
-import { isSearchableQuery, type ShoppingOfferV1, type ShoppingRequestV1, type ShoppingStatus } from './contract';
+import { FIND_KEY_MAX, FIND_OPTIONS_KEPT, type FindMemory, type KeptFind, type KeptFindOption } from '../store/finds';
+import { RECIPIENT_WORDS, isSearchableQuery, withinBounds, type PriceBound, type ShoppingOfferV1, type ShoppingRequestV1, type ShoppingStatus } from './contract';
 import { GroceryLookupFailed, findGroceryShop, groceryLookup, groceryQuery, type GroceryPriceInput } from './grocery';
-import { isSupportedMarket, sanitizeShoppingRequest } from './offers';
+import { isSupportedMarket, priceTextSupports, sanitizeShoppingRequest } from './offers';
 import { isBlockedFind } from './blocked';
-import { FIND_DEADLINE_MS, FIND_OPTIONS_RESPONSE_MS, FIND_PAGE_READ_TIMEOUT_MS, runShoppingPipeline } from './pipeline';
+import { FIND_DEADLINE_MS, FIND_OPTIONS_RESPONSE_MS, FIND_PAGE_READ_TIMEOUT_MS, findWords, runShoppingPipeline } from './pipeline';
+import { showableLink } from '../copy/find';
 import {
     countingFetch,
     globalLeft,
@@ -54,8 +61,8 @@ export type SearchedPrices = Pick<PriceBook, 'findSearched' | 'addSearched'>;
 
 export interface SearchDeps {
     env: Env;
-    /** The real Store also carries `prices`: read only while shareSearchPrices(env) is on. */
-    store: SearchStore & { prices?: SearchedPrices };
+    /** The real Store also carries `prices` and `finds`: each read only while shareSearchPrices(env) is on. */
+    store: SearchStore & { prices?: SearchedPrices; finds?: FindMemory };
     llm: LlmClient | null;
     /** Injected in tests. Unset = the global fetch, looked up only when a request is really made. */
     fetchImpl?: typeof fetch;
@@ -81,6 +88,11 @@ export interface FindResult {
     unconfirmedDelivery: ShoppingOfferV1[];
     /** What was searched (validated), when it got that far. */
     request: ShoppingRequestV1 | null;
+    /**
+     * Task 16.2: the find was answered from memory (status 'ok', `offers` empty): the options kept when it was checked, and when.
+     * Each option's price passed rule A (checkedOffer) when it was kept. Absent on every searched answer.
+     */
+    kept?: { checkedAt: string; options: KeptFindOption[] };
 }
 
 export type GroceryStatus = 'ok' | 'empty' | 'error' | 'rate_limited' | 'unsupported_market' | 'disabled';
@@ -111,6 +123,13 @@ export interface FindOptions {
 export async function findOptions(userId: string, raw: ShoppingRequestV1, today: IsoDay, deps: SearchDeps, opts: FindOptions = {}): Promise<FindResult> {
     const none = (status: ShoppingStatus, request: ShoppingRequestV1 | null = null): FindResult => ({ status, offers: [], unconfirmedDelivery: [], request });
     const now = deps.now ?? Date.now;
+    // Task 16.2. Off (SHARE_SEARCH_PRICES=0, or search off): `finds` is never read off the store, so this is run 7 exactly.
+    const memory = shareSearchPrices(deps.env) ? deps.store.finds : undefined;
+    const reuse = memory ? findReusePlace(userId, raw, deps.store) : null;
+    if (memory && reuse) {
+        const kept = keptFindAt(memory, reuse, now());
+        if (kept) return kept;
+    }
     const key = searchKey(deps.env);
     if (!key || !modelReads(deps.llm) || searchPaused(deps.store, now())) return none('disabled');
 
@@ -149,7 +168,156 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     }
     // A provider failure is ours, not a search the person used up.
     if (result.status === 'error') refundPerson(deps.store, userId, today, 'finds', 1);
+    if (memory && reuse && (result.status === 'ok' || result.status === 'partial')) keepFind(memory, reuse, result, now());
     return { status: result.status, offers: result.offers, unconfirmedDelivery: result.unconfirmedDelivery, request };
+}
+
+// ---- finds answered from memory (run 8, task 16.2) ------------------------------------------------------------------------------
+
+/** A kept find answers the same key for this many hours (task 16.2). */
+export const FIND_REUSE_HOURS = 24;
+/** A find answered from memory older than this many hours says "prices checked yesterday"; younger, no note. */
+export const FIND_CHECKED_NOTE_HOURS = 12;
+const HOUR_MS = 3_600_000;
+/** Product words that name a person when they stand in a key ("girlfriend headphones"); RECIPIENT_WORDS less the ones that are products. */
+const PRODUCT_RECIPIENTS: ReadonlySet<string> = new Set(['baby', 'kid', 'kids', 'child', 'children']);
+
+/**
+ * The person's own names (first name, surname, contacts), read only to refuse a key or a word that holds one; never stored or sent.
+ */
+function personNamesOf(store: SearchStore, userId: string): string[] {
+    const state = store.get(userId);
+    return [
+        ...String(state?.profile?.name ?? '').split(/\s+/),
+        ...(state ? activeKnowledge(state, 'contact').map((k) => k.key) : []),
+    ].filter(Boolean);
+}
+
+/**
+ * One product phrase as a key keeps it (itemKeyOf), or null when it is blocked or holds a name, a family word or a person word: the
+ * typed-label person check of question 120 (shareableTypedLabel, with the asker's own names) must leave it whole. (Not the grocery
+ * book's tidyLabel: its two-word name shape refuses most product names, "electric kettle", "wireless headphones".)
+ */
+function keyWords(words: string, personNames: readonly string[]): string | null {
+    if (!words || isBlockedFind(words) || hasAccountLikeText(words)) return null;
+    const k = itemKeyOf(words);
+    if (!k || shareableTypedLabel(k, personNames) !== k) return null;
+    if (k.split(' ').some((w) => RECIPIENT_WORDS.has(w) && !PRODUCT_RECIPIENTS.has(w))) return null;
+    return k;
+}
+
+const boundKey = (b: PriceBound | null): string => (b ? `${b.minor}${b.inclusive ? '=' : '<'}` : '-');
+
+/**
+ * Task 16.2: the key a find is kept and answered under, or null (never kept, never read). Built from what the search really sends
+ * (pipeline.ts findWords: the query and must-haves after the same cleaning, and the shop lists it picks), the cap (both bounds), the
+ * condition, the quantity, the country and the currency. Never the sentence. FAIL-SAFE: a blocked item, or a word that is a name (the
+ * person's own, a contact's, a common given name), a family word or a person word, means no key: that find simply searches.
+ */
+export function findReuseKey(request: ShoppingRequestV1, personNames: readonly string[] = []): string | null {
+    if (isBlockedFind(request.query)) return null;
+    const words = findWords(request);
+    const query = keyWords(words.query, personNames);
+    if (!query) return null;
+    const must: string[] = [];
+    for (const m of words.mustHaves) {
+        const k = keyWords(m, personNames);
+        if (!k) return null;
+        must.push(k);
+    }
+    const key = JSON.stringify([
+        'find', request.country, request.currency, request.condition, request.quantity, query, [...new Set(must)].sort(), [...words.scopes].sort(),
+        boundKey(request.priceMin), boundKey(request.priceMax),
+    ]);
+    return key.length <= FIND_KEY_MAX ? key : null;
+}
+
+interface ReusePlace { key: string; request: ShoppingRequestV1 }
+
+/** Where a find may be kept or read: the request as the search would see it, and its key; null when it would never be searched. */
+function findReusePlace(userId: string, raw: ShoppingRequestV1, store: SearchStore): ReusePlace | null {
+    const parsed = sanitizeShoppingRequest(raw);
+    if (!parsed.ok) return null;
+    const request = parsed.request;
+    if (!isSupportedMarket(request.country, request.currency) || !isSearchableQuery(request.query) || isBlockedFind(request.query)) return null;
+    const key = findReuseKey(request, personNamesOf(store, userId));
+    return key ? { key, request } : null;
+}
+
+/** The UTC day `ms` falls on (YYYY-MM-DD). */
+const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * The kept answer for this key, or null (then the find searches as before). Only while it is at most FIND_REUSE_HOURS old (never one
+ * dated ahead of the clock), and only the options read on or after the day FIND_REUSE_HOURS ago (rule A: a page read lately) that
+ * still fit the request's range. A store error is a search, as before.
+ */
+function keptFindAt(memory: FindMemory, place: ReusePlace, nowMs: number): FindResult | null {
+    let row: KeptFind | undefined;
+    try { row = memory.get(place.key); } catch { return null; }
+    if (!row) return null;
+    const age = nowMs - Date.parse(row.checkedAt);
+    if (!Number.isFinite(age) || age < 0 || age > FIND_REUSE_HOURS * HOUR_MS) return null;
+    const oldest = dayOf(nowMs - FIND_REUSE_HOURS * HOUR_MS);
+    const options = row.options.filter((o) => o.seenDay >= oldest && o.seenDay <= dayOf(nowMs)
+        && withinBounds(o.totalMinor ?? o.priceMinor, place.request.priceMin, place.request.priceMax));
+    if (options.length === 0) return null;
+    return { status: 'ok', offers: [], unconfirmedDelivery: [], request: place.request, kept: { checkedAt: row.checkedAt, options } };
+}
+
+/** Keeps a searched find's checked options (rule A held for each: checkedOffer) under its key. A store error keeps nothing. */
+function keepFind(memory: FindMemory, place: ReusePlace, result: { offers: ShoppingOfferV1[]; unconfirmedDelivery: ShoppingOfferV1[] }, nowMs: number): void {
+    const options: KeptFindOption[] = [];
+    for (const o of [...result.offers, ...result.unconfirmedDelivery]) {
+        if (options.length >= FIND_OPTIONS_KEPT) break;
+        if (!checkedOffer(o, place.request)) continue;
+        // The link as the reply would show it (tracking words dropped; anything else in the query keeps it out), then host and path.
+        const shown = showableLink(o.url);
+        const url = shown ? searchedUrl(shown) : null;
+        if (!url) continue;
+        options.push({
+            title: String(o.title ?? '').trim().slice(0, 200), shop: String(o.merchant ?? '').trim().slice(0, 200), priceMinor: o.itemPriceMinor, url,
+            seenDay: offerSeenDay(o), deliveryMinor: typeof o.deliveryMinor === 'number' && o.deliveryMinor >= 0 ? o.deliveryMinor : null,
+            totalMinor: o.totalComplete && o.totalMinor !== null ? o.totalMinor : null,
+        });
+    }
+    if (options.length === 0) return;
+    try {
+        memory.put({ key: place.key, checkedAt: new Date(nowMs).toISOString(), options }, new Date(nowMs - FIND_REUSE_HOURS * HOUR_MS).toISOString());
+    } catch {
+        // Kept for others, never needed for this person's answer.
+    }
+}
+
+/**
+ * Task 16.2: the find answered from memory, when sharing is on and the store holds this key (no request, nothing spent), else null.
+ * Read by the find turn before its own gates, so a kept answer reaches a person whose own searches are spent or while search is
+ * paused. Off: `finds` is never read off the store.
+ */
+export function keptFind(userId: string, raw: ShoppingRequestV1, deps: Pick<SearchDeps, 'env' | 'store' | 'now'>): FindResult | null {
+    const memory = shareSearchPrices(deps.env) ? deps.store.finds : undefined;
+    if (!memory) return null;
+    const place = findReusePlace(userId, raw, deps.store);
+    return place ? keptFindAt(memory, place, (deps.now ?? Date.now)()) : null;
+}
+
+/** The day an offer's page was read (YYYY-MM-DD): Parallel's copy day, else the day it was retrieved. */
+export function offerSeenDay(o: ShoppingOfferV1): string {
+    return o.evidence.copyDay ?? String(o.evidence.retrievedAt ?? '').slice(0, 10);
+}
+
+/**
+ * Rule A, checked again before an offer is shown or kept: the price shown is the one the page text shows (priceTextSupports), in the
+ * person's currency, read from the product page itself (never a search excerpt), inside the limit. FAIL-SAFE: an offer that fails any
+ * of these is left out. (Moved here from brain/findTurn.ts for task 16.2, which re-exports it unchanged.)
+ */
+export function checkedOffer(o: ShoppingOfferV1, request: ShoppingRequestV1): boolean {
+    if (o.currency !== request.currency) return false;
+    if (!Number.isSafeInteger(o.itemPriceMinor) || o.itemPriceMinor <= 0) return false;
+    if (priceTextSupports(String(o.evidence?.priceText ?? ''), o.itemPriceMinor, o.currency) !== 'ok') return false;
+    if (o.evidence.source === 'search_excerpt') return false;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(offerSeenDay(o))) return false;
+    return withinBounds(o.totalComplete && o.totalMinor !== null ? o.totalMinor : o.itemPriceMinor, request.priceMin, request.priceMax);
 }
 
 /** Where a grocery lookup's searched price is kept (task 16.1): the main shop's key and the item key, or null (never stored or read). */
@@ -214,11 +382,7 @@ export async function lookupGroceryPrice(userId: string, input: GroceryPriceInpu
             // Kept only when the page's own title names every word and the size of the key (review finding 1), and the asker's words
             // pass the typed-label rules (finding 4). Their words, the title and their names (first name, surname, contacts) are read
             // for those checks only; none of them is stored.
-            const state = deps.store.get(userId);
-            const personNames = [
-                ...String(state?.profile?.name ?? '').split(/\s+/),
-                ...(state ? activeKnowledge(state, 'contact').map((k) => k.key) : []),
-            ].filter(Boolean);
+            const personNames = personNamesOf(deps.store, userId);
             try {
                 book.addSearched({
                     country: 'GB', ...place, evidence: found.evidence, loyaltyEnds: found.loyaltyEnds, today: input.today,

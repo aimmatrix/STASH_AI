@@ -23,7 +23,9 @@
 // except in the simulator (SIMULATOR=1) or a test, where it keeps clearly marked plain values (the same rule as bank/vault.ts).
 // Three tables are in the clear on purpose and hold nothing about a person: `events` (analytics, keyed user hashes), from schema
 // version 2 `price_book` (src/prices/book.ts: shop, item label, prices, day, and contributors as keyed hashes made per item), and from
-// version 3 `searched_prices` (task 16.1: item key, main shop, price, loyalty flag, page address, day seen, offer end; no person at all).
+// version 3 `searched_prices` (task 16.1: item key, main shop, price, loyalty flag, page address, day seen, offer end; no person at all)
+// and `searched_finds` (task 16.2: a find's key made from cleaned product words, cap and scope, the time checked, and per option the
+// title, shop, price, page address without a query string, day read, delivery and total; no person at all).
 //
 // FAIL-SAFE: a database that cannot be opened, fails its integrity check, or holds a row that cannot be read (wrong key,
 // damaged) is NEVER treated as empty: the store refuses to start with one plain line and touches nothing, so the owner
@@ -37,6 +39,7 @@ import { syncTimeZone } from '../bank/countries';
 import { mayStorePlain, readKey } from '../bank/vault';
 import { ANALYTICS_KEY_ENV, analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
 import { contributorHashOf, createPriceBook, rowLoyalty, type PriceBookBackend, type SearchedPriceRow, type StoredPriceRow } from '../prices/book';
+import { copyKeptFind, keptFindOk, type FindMemory, type KeptFind } from './finds';
 import type { AnalyticsEvent, AnalyticsEventName, CountryCode, CurrencyCode, LoyaltyScheme, NewAnalyticsEvent, Store, StoreEvent, StoreMeta, UserState } from '../types';
 import { normalisePhone } from './store';
 
@@ -70,6 +73,8 @@ export interface SqliteStore extends Store {
   importAll(data: { meta?: StoreMeta; users: Record<string, UserState> }, sourceDigest: string): void;
   readonly file: string | null;
   readonly keyed: boolean;
+  /** Task 16.2: finds answered from memory (table searched_finds), read and written only while sharing is on. */
+  readonly finds: FindMemory;
 }
 
 // ---- node:sqlite (experimental in Node 22) ------------------------------------------------------------------------
@@ -213,7 +218,8 @@ function takeLock(file: string): () => void {
 
 // ---- the store ---------------------------------------------------------------------------------------------------------
 // SCHEMA VERSIONS (PRAGMA user_version). 1: kv, users, events (tasks 6.1, 6.2). 2: adds price_book (run 7, task 9.2). 3: adds
-// searched_prices (run 8, task 16.1).
+// searched_prices (run 8, task 16.1) and searched_finds (run 8, task 16.2: added to version 3 because no version-3 file has left this
+// branch; a version-3 file made by the 16.1 build alone gains the table, empty, when it is opened).
 // Opening a version-1 file adds price_book and sets version 2 in ONE transaction, and only after the key check and every row have been
 // read (a refusal leaves a version-1 file exactly as it was). A version-2 file (or one just made version 2) then gains searched_prices
 // and version 3 in a second transaction. A kill at any point leaves version 1, 2 or 3, never between; each opens and finishes the
@@ -288,6 +294,20 @@ CREATE TABLE IF NOT EXISTS searched_prices (
 ) STRICT;
 `;
 
+/**
+ * Version 3 (run 8, task 16.2): finds answered from memory (store/finds.ts). In the clear like searched_prices, and like it holds
+ * nothing about a person: the key is cleaned product words, must-haves, cap, condition, quantity, shop lists, country and currency;
+ * `options` is a JSON array of {title, shop, priceMinor, url (no query string), seenDay, deliveryMinor, totalMinor}. A row older than
+ * FIND_REUSE_HOURS is never used, and is deleted by the next write.
+ */
+const SEARCHED_FINDS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS searched_finds (
+  key TEXT PRIMARY KEY,
+  checked_at TEXT NOT NULL,
+  options TEXT NOT NULL
+) STRICT;
+`;
+
 const hasTable = (db: DatabaseSync, name: string): boolean => !!db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 
 /**
@@ -317,6 +337,7 @@ function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, rel
         d.exec(SCHEMA);
         d.exec(PRICE_BOOK_SCHEMA);
         d.exec(SEARCHED_PRICES_SCHEMA);
+        d.exec(SEARCHED_FINDS_SCHEMA);
         d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
         d.exec('COMMIT');
       } catch (e) {
@@ -497,8 +518,16 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       try {
         tx(() => {
           db.exec(SEARCHED_PRICES_SCHEMA);
+          db.exec(SEARCHED_FINDS_SCHEMA);
           db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
         });
+      } catch {
+        throw new StoreError('The database could not be upgraded to this version of Stash (is the disk full?), so it was not opened. It is still a whole earlier version.');
+      }
+    } else if (openedVersion === 3 && !hasTable(db, 'searched_finds')) {
+      // A version-3 file made by the 16.1 build alone (local only, never deployed): the find memory table, empty, nothing else changed.
+      try {
+        tx(() => { db.exec(SEARCHED_FINDS_SCHEMA); });
       } catch {
         throw new StoreError('The database could not be upgraded to this version of Stash (is the disk full?), so it was not opened. It is still a whole earlier version.');
       }
@@ -551,6 +580,36 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     searchedCount: () => (priceStmt.searchedCount.get() as { n: number }).n,
   };
   const prices = createPriceBook(priceBackend, (userId, country, shopKey, itemKey) => sealer.mac('price', priceContributorInput(userId, country, shopKey, itemKey)));
+
+  // ---- finds answered from memory (version 3, task 16.2) -------------------------------------------------------------------------
+  const findStmt = {
+    get: db.prepare('SELECT key, checked_at, options FROM searched_finds WHERE key = ?'),
+    put: db.prepare('INSERT INTO searched_finds (key, checked_at, options) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET checked_at = excluded.checked_at, options = excluded.options'),
+    dropBefore: db.prepare('DELETE FROM searched_finds WHERE checked_at < ?'),
+    count: db.prepare('SELECT count(*) AS n FROM searched_finds'),
+    all: db.prepare('SELECT key, checked_at, options FROM searched_finds ORDER BY key'),
+  };
+  /** A row as kept, or undefined when it cannot be read back exactly (FAIL-SAFE: never used, the find searches). */
+  const findFromDb = (r: { key: string; checked_at: string; options: string } | undefined): KeptFind | undefined => {
+    if (!r) return undefined;
+    let row: KeptFind;
+    try { row = { key: r.key, checkedAt: r.checked_at, options: JSON.parse(r.options) as KeptFind['options'] }; } catch { return undefined; }
+    return keptFindOk(row) ? copyKeptFind(row) : undefined;
+  };
+  const finds: FindMemory = {
+    get: (key) => findFromDb(findStmt.get.get(key) as { key: string; checked_at: string; options: string } | undefined),
+    put(row, dropBefore) {
+      if (!keptFindOk(row)) return;
+      const kept = copyKeptFind(row);
+      tx(() => {
+        findStmt.dropBefore.run(dropBefore);
+        findStmt.put.run(kept.key, kept.checkedAt, JSON.stringify(kept.options));
+      });
+    },
+    size: () => (findStmt.count.get() as { n: number }).n,
+    all: () => (findStmt.all.all() as unknown as { key: string; checked_at: string; options: string }[])
+      .map(findFromDb).filter((r): r is KeptFind => r !== undefined),
+  };
 
   /**
    * A simulator database opened with a key (inside the upgrade transaction above): every contributor hash was made with the plain index
@@ -664,6 +723,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     },
     listEvents: () => (stmt.allEvents.all() as unknown as EventRow[]).map(eventFromRow),
     prices,
+    finds,
     ping: () => (stmt.ping.get() as { ok: number } | undefined)?.ok === 1,
     flush,
     close() {

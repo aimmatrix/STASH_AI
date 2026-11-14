@@ -372,7 +372,8 @@ describe('127: a typed cap goes to Parallel as "under £X"; nothing else does', 
     });
     const run = async (r: ShoppingRequestV1, opts: Parameters<typeof findOptions>[4]) => {
       const p = kettleParallel();
-      await findOptions('u1', r, DAY, searchDeps(store, p.impl), opts);
+      // Run 8 (task 16.2): the same find again would be answered from memory; this reads what each search sends (sharing off).
+      await findOptions('u1', r, DAY, { ...searchDeps(store, p.impl), env: { ...SEARCH_ENV, SHARE_SEARCH_PRICES: '0' } }, opts);
       return objectives(p.calls).join(' ');
     };
     expect(await run(req({}), {})).not.toContain('£50');

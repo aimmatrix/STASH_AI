@@ -556,7 +556,7 @@ describe('4. version 1 -> 2', () => {
     const v1 = await makeV1File(db);
     sqlite({ file: join(dir, 'fresh', 'stash.sqlite') }).close();
     const r = raw(join(dir, 'fresh', 'stash.sqlite'));
-    const fresh = r.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'price_book%' AND name NOT LIKE 'sqlite_autoindex_price%' AND name NOT LIKE 'searched_prices%' AND name NOT LIKE 'sqlite_autoindex_searched%' ORDER BY name").all();
+    const fresh = r.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'price_book%' AND name NOT LIKE 'sqlite_autoindex_price%' AND name NOT LIKE 'searched_prices%' AND name NOT LIKE 'searched_finds%' AND name NOT LIKE 'sqlite_autoindex_searched%' ORDER BY name").all();
     r.close();
     expect(fresh).toEqual(v1.schema);
   });

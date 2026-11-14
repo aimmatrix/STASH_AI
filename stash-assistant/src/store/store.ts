@@ -7,6 +7,7 @@ import { dirname } from 'node:path';
 import { analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
 import { syncTimeZone } from '../bank/countries';
 import { createPriceBook, memoryPriceBackend } from '../prices/book';
+import { memoryFindMemory, type FindMemory } from './finds';
 import type { AnalyticsEvent, NewAnalyticsEvent, Profile, Store, StoreEvent, StoreMeta, Txn, UserState } from '../types';
 
 interface FileShape { version: 1; meta: StoreMeta; users: Record<string, UserState> }
@@ -20,7 +21,10 @@ export interface StoreOptions {
   analyticsKey?: Buffer;
 }
 
-export function createStore(opts: StoreOptions = {}): Store {
+/** Task 16.2: the JSON store also keeps finds answered from memory (in memory only, never in its file). */
+export type JsonStore = Store & { finds: FindMemory };
+
+export function createStore(opts: StoreOptions = {}): JsonStore {
   const file = opts.file ?? null;
   let meta: StoreMeta = {};
   const users = new Map<string, UserState>();
@@ -35,6 +39,8 @@ export function createStore(opts: StoreOptions = {}): Store {
   const priceKey = randomBytes(32);
   const prices = createPriceBook(memoryPriceBackend(), (userId, country, shopKey, itemKey) =>
     createHmac('sha256', priceKey).update(JSON.stringify(['price', userId, country, shopKey, itemKey])).digest('hex'));
+  // Finds answered from memory (task 16.2): nothing about a person, in memory only, read and written only while sharing is on.
+  const finds = memoryFindMemory();
 
   if (file && existsSync(file)) {
     try {
@@ -119,6 +125,7 @@ export function createStore(opts: StoreOptions = {}): Store {
     },
     listEvents: () => events.map((e) => ({ ...e, props: { ...e.props } })),
     prices,
+    finds,
     ping: () => true,
   };
 }
