@@ -16,7 +16,7 @@
 //     inside that week, payday when the pay lands in it, else its first day (Monday). When no week's figure can hold it (the amount is
 //     more than a whole week), payday (else next Monday), saying so.
 import type { IncomeStream, IsoDay, OweRecord, Pence, Txn, WeekPlan, DayState } from '../types';
-import { addDays } from '../clock';
+import { addDays, diffDays } from '../clock';
 import { occurrencesBetween } from './week';
 import { bankName } from './questions';
 import { businessName, nameAgreement, payerShape } from './splitMatch';
@@ -90,34 +90,52 @@ export function bestPayDay(i: {
   return { kind: 'later', day: payday ?? nextWeek, over, payday: !!payday, big: true };
 }
 
-/** A bank payment out to someone whose name could be this friend's: person-shaped (splitMatch.ts payerShape), with the first name or its initial as a word. */
-function toThem(t: Txn, name: string): boolean {
+/**
+ * A bank payment out to someone whose name could be this friend's: person-shaped (splitMatch.ts payerShape), with the first name as a
+ * word ('full') or, when `initialOk`, only its initial ('J SMITH'). An initial may prompt a question; it never links silently.
+ */
+function toThem(t: Txn, name: string, initialOk: boolean): boolean {
   if (t.amount >= 0 || t.type === 'transfer_own' || t.type === 'cash_manual') return false;
   const payee = bankName(t);
-  return payerShape(payee) === 'person' && nameAgreement(payee, name) !== 'none';
+  if (payerShape(payee) !== 'person') return false;
+  const agree = nameAgreement(payee, name);
+  return agree === 'full' || (initialOk && agree === 'initial');
 }
 
-/** How far a text part ("I paid Jay £10" on the 11th) and the bank payment it was can be apart: the bank's day on or before the part's day (a few days of booking lag allowed after). */
-export const PART_BEFORE_DAYS = 14;
+/**
+ * How far a text part ("I paid Jay £10" on the 11th) and the bank payment it was can be apart. Review round 2 (B1): never before the
+ * debt was recorded (at most PART_SLACK_BEFORE_RECORD day before the record's day); up to PART_AFTER_DAYS after the part's day (booking lag).
+ */
+export const PART_SLACK_BEFORE_RECORD = 1;
 export const PART_AFTER_DAYS = 3;
 
 /**
- * Review round 1, finding 1: a part the person already told Stash about ("I paid Jay £10") is the same money as a bank payment out to
- * them for that amount dated on or before the day they said it (or up to PART_AFTER_DAYS later: booking lag). Each such text part not
- * yet linked takes one such payment (the newest not held): returned as [part index, txn id] pairs to link, and never asked about.
+ * Review rounds 1 and 2: a part the person told Stash about ("I paid Jay £10") is the same money as a bank payment out to them for that
+ * amount, linked SILENTLY (never asked about) only when sure enough:
+ *   - dated from the day before the debt was recorded (never an older, unrelated payment) to PART_AFTER_DAYS after the part's day;
+ *   - to a person-shaped name with the friend's FULL first name ('JAY OKAFOR'; an initial alone, 'J SMITH', never links silently: it
+ *     can still be asked about, bankPaymentFor);
+ *   - the payment NEAREST the part's day (ties: the later one). Called at every tick, so when a nearer payment shows later in the window
+ *     the part moves to it, and the one it leaves is free again (it may then be asked about).
+ * Returns the link each text part should have now (txn id, or undefined for none), by part index; `held` = payments held by anything
+ * other than these parts (checks, bank payments said yes to, other records).
  */
-export function textPartLinks(r: OweRecord, txns: readonly Txn[], held: ReadonlySet<string>): [number, string][] {
-  const out: [number, string][] = [];
+export function textPartLinks(r: OweRecord, txns: readonly Txn[], held: ReadonlySet<string>): Map<number, string | undefined> {
+  const out = new Map<number, string | undefined>();
   const taken = new Set(held);
+  const from = addDays(r.createdDay, -PART_SLACK_BEFORE_RECORD);
   (r.payments ?? []).forEach((p, i) => {
-    if (p.via !== 'text' || p.txnId) return;
+    if (p.via !== 'text') return;
+    const to = addDays(p.day, PART_AFTER_DAYS);
     let best: Txn | undefined;
+    let bestGap = Infinity;
     for (const t of txns) {
-      if (t.amount !== -p.minor || taken.has(t.id) || !toThem(t, r.name)) continue;
-      if (t.date < addDays(p.day, -PART_BEFORE_DAYS) || t.date > addDays(p.day, PART_AFTER_DAYS)) continue;
-      if (!best || t.date > best.date) best = t;
+      if (t.amount !== -p.minor || taken.has(t.id) || t.date < from || t.date > to || !toThem(t, r.name, false)) continue;
+      const gap = Math.abs(diffDays(p.day, t.date));
+      if (gap < bestGap || (gap === bestGap && best && t.date > best.date)) { best = t; bestGap = gap; }
     }
-    if (best) { taken.add(best.id); out.push([i, best.id]); }
+    if (best) taken.add(best.id);
+    out.set(i, best?.id);
   });
   return out;
 }
@@ -135,7 +153,7 @@ export function bankPaymentFor(r: OweRecord, txns: readonly Txn[], o: { today: I
   const not = new Set(r.notTxnIds ?? []);
   let best: Txn | undefined;
   for (const t of txns) {
-    if (t.amount !== -left || !toThem(t, r.name)) continue;
+    if (t.amount !== -left || !toThem(t, r.name, true)) continue;
     if (t.date < r.createdDay || t.date > o.today || t.date > last || not.has(t.id) || o.heldByOthers.has(t.id)) continue;
     if (!best || t.date > best.date) best = t;
   }

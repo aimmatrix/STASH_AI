@@ -389,12 +389,14 @@ function paidTurn(state: UserState, s: Extract<OweSentence, { kind: 'paid' }>, c
   const left = oweLeft(r);
   const amount = s.amountMinor ?? left;
   if (amount <= 0 || amount > left) return { kind: 'reply', reply: copy.paidTooMuch({ name: r.name, left, currency: r.currency }) };
-  const before = undoCopy(r);
+  // (N1, review round 2: an undo of "paid Jay" that took a waiting "Mark it done?" as this payment does not ask about it again)
+  const before = undoCopy(r, r.check && r.check.amountMinor === amount ? r.check.txnId : undefined);
   // Review round 1, finding 1: the part is recorded with its day, so the bank payment it was is linked to it when it shows (never
-  // asked about, never counted twice). A "Mark it done?" already waiting for this same amount is that payment: linked now.
+  // asked about, never counted twice). A "Mark it done?" already waiting for this same amount is that payment: kept as a bank payment
+  // the person confirmed (held, never moved by the relinking of text parts).
   const pending = r.check && r.check.amountMinor === amount ? r.check.txnId : undefined;
   delete r.check;
-  addPayment(r, { minor: amount, day: ctx.snap.today, at: ctx.now.toISOString(), via: 'text', ...(pending ? { txnId: pending } : {}) }, ctx.now);
+  addPayment(r, { minor: amount, day: ctx.snap.today, at: ctx.now.toISOString(), ...(pending ? { via: 'bank' as const, txnId: pending } : { via: 'text' as const }) }, ctx.now);
   if (state.flow?.type === 'owe' && state.flow.oweId === r.id) state.flow = undefined;
   const undo: UndoChange = { kind: 'owe', oweId: r.id, name: r.name, what: 'paid', before };
   if (oweLeft(r) > 0) return { kind: 'reply', reply: copy.paidPart({ name: r.name, amount, left: oweLeft(r), currency: r.currency }), undo };
@@ -457,15 +459,22 @@ export function oweUrgentDue(state: UserState, now: Date): UrgentNote[] {
   const today = toLocalIsoDay(now, tz);
   const open = openOwes(state);
   const held = new Set<string>();
+  // Held by anything but a text part's link (those are settled again below, every time: review round 2, B1).
   for (const r of state.owes) {
     if (r.check?.txnId) held.add(r.check.txnId);
     if (r.paidTxnId) held.add(r.paidTxnId);
-    for (const p of r.payments ?? []) if (p.txnId) held.add(p.txnId);
+    for (const p of r.payments ?? []) if (p.txnId && p.via !== 'text') held.add(p.txnId);
   }
-  // Review round 1, finding 1: a part the person told Stash about takes the bank payment it was first (never asked about).
+  // Review rounds 1 and 2: a part the person told Stash about takes the bank payment it was (never asked about): only a sure one (from
+  // the day before the debt, the full first name), the nearest to the part's day, moving when a nearer one shows (engine/owe.ts).
   for (const r of state.owes) {
-    if (r.status === 'cancelled' || !r.payments?.length) continue;
-    for (const [i, txnId] of textPartLinks(r, state.txns, held)) { r.payments[i].txnId = txnId; held.add(txnId); }
+    if (r.status === 'cancelled' || !r.payments?.some((p) => p.via === 'text')) {
+      for (const p of r.payments ?? []) if (p.via === 'text' && p.txnId) held.add(p.txnId); // a cancelled record keeps what it had
+      continue;
+    }
+    for (const [i, txnId] of textPartLinks(r, state.txns, held)) {
+      if (txnId) { r.payments![i].txnId = txnId; held.add(txnId); } else delete r.payments![i].txnId;
+    }
   }
   for (const r of open) {
     if (r.check) continue;

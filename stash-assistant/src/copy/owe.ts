@@ -46,7 +46,8 @@ export function dayLine(c: PayDayChoice, i: { name: string; amount: Pence; curre
     case 'today_over':
       return c.need === 'today'
         ? { text: `Paying ${i.name} ${owed} today puts you ${week(c.over, i.currency)} over this week, so the rest of the week is tighter. Say "paid ${i.name}" once it's done.`, asks: false }
-        : { text: `Paying ${i.name} ${owed} this week puts you ${week(c.over, i.currency)} over it, whichever day you pay. Say "paid ${i.name}" once it's done.`, asks: false };
+        // ("this week" said on its last day: today is the only day left. N2, review round 2.)
+        : { text: `Paying ${i.name} ${owed} today puts you ${week(c.over, i.currency)} over this week. Say "paid ${i.name}" once it's done.`, asks: false };
     case 'later': {
       const when = dayWord(c.day, i.today);
       const day = `${when.charAt(0).toLocaleUpperCase('en-GB')}${when.slice(1)}${c.payday ? ' (payday)' : ''}`;

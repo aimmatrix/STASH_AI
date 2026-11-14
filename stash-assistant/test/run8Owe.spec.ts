@@ -15,10 +15,11 @@ import { afterNewTxns } from '../src/brain/events';
 import { sendUrgent } from '../src/brain/urgent';
 import { tickUser } from '../src/scheduler/scheduler';
 import { readNeed, readOweSentence } from '../src/brain/oweTurn';
+import { textPartLinks } from '../src/engine/owe';
 import { bestPayDay, nextPayday, OWE_MAX_OPEN, type PayDayChoice } from '../src/engine/owe';
 import { dayLine } from '../src/copy/owe';
 import { signUp } from './support/signUp';
-import type { Deps, IncomeStream, OutboundKind, OutboundMessage, SendOptions, SendRoute, Txn } from '../src/types';
+import type { Deps, IncomeStream, OutboundKind, OutboundMessage, OweRecord, SendOptions, SendRoute, Txn } from '../src/types';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -144,7 +145,7 @@ describe('bestPayDay over fixture weeks (Mon 9 to Sun 15 Nov 2026, week figure �
     expect(line(c)).toEqual({ text: 'Paying Jay £20 this week puts you £12 over, whichever day you pay. Remind you Sunday?', asks: true });
     const sun = bestPayDay({ amountMinor: 2000, need: 'week', today: '2026-11-15', plan, day: { remainingWeek: 800 }, payday: undefined });
     expect(sun).toEqual({ kind: 'today_over', day: '2026-11-15', over: 1200, need: 'week' });
-    expect(line(sun, 2000, '2026-11-15').text).toContain('whichever day you pay');
+    expect(line(sun, 2000, '2026-11-15').text).toBe('Paying Jay £20 today puts you £12 over this week. Say "paid Jay" once it\'s done.'); // N2
   });
 
   it('a named day this week (finding 3): that day, fitting or saying how far over, and offers a reminder that day', () => {
@@ -664,5 +665,67 @@ describe('review round 1', () => {
     expect(w.s().owes![0].check).toBeUndefined();
     await w.say('yes');
     expect(w.s().owes![0].status).toBe('open');
+  });
+});
+
+describe('review round 2', () => {
+  it('B1: an older J SMITH payment from before the debt is never linked to "I paid Jay £10"; the real one is, and no question closes the record early', async () => {
+    const w = await world({ owe: '1' });
+    const x = w.s();
+    x.txns.push(payOut('old', 'J SMITH', 1000, { date: '2026-11-02' }));
+    w.store.put(x);
+    await w.say('I owe Jay £20');
+    await w.say('today');
+    await w.say('I paid Jay £10');
+    expect(await w.urgentNow()).toEqual([]);
+    const r = () => w.s().owes![0];
+    expect(r().payments![0].txnId).toBeUndefined();
+    const out = await w.land(payOut('p1', 'JAY OKAFOR', 1000));
+    expect(out.filter((m) => m.text.includes('Mark it done'))).toEqual([]); // it is the £10 they told Stash about
+    expect(r()).toMatchObject({ status: 'open', paidMinor: 1000, payments: [{ minor: 1000, via: 'text', txnId: 'p1' }] });
+    expect(r().check).toBeUndefined();
+  });
+
+  it('B1: a payment from the day before the debt may link (one day of slack); two days before never does', () => {
+    const r = { id: 'o', name: 'Jay', amountMinor: 2000, currency: 'GBP', createdDay: WED, createdAt: '', status: 'open',
+      payments: [{ minor: 1000, day: WED, at: '', via: 'text' }] } as unknown as OweRecord;
+    expect(textPartLinks(r, [payOut('a', 'JAY OKAFOR', 1000, { date: '2026-11-10' })], new Set()).get(0)).toBe('a');
+    expect(textPartLinks(r, [payOut('b', 'JAY OKAFOR', 1000, { date: '2026-11-09' })], new Set()).get(0)).toBeUndefined();
+  });
+
+  it('B1: an initial only (J OKAFOR) never links silently; it is asked about when it is what is left', async () => {
+    const w = await world({ owe: '1' });
+    await w.say('I owe Jay £20');
+    await w.say('today');
+    await w.say('I paid Jay £10');
+    const out = await w.land(payOut('p1', 'J OKAFOR', 1000));
+    expect(w.s().owes![0].payments![0].txnId).toBeUndefined();
+    expect(out.filter((m) => m.kind === 'question').map((m) => m.text)).toEqual(['Looks like you paid Jay £10. Mark it done?']);
+  });
+
+  it('B1: relink: a part linked to a later payment moves to one nearer its day when that shows, and the one it leaves is free (asked about)', async () => {
+    const w = await world({ owe: '1' });
+    await w.say('I owe Jay £20');
+    await w.say('today');
+    await w.say('I paid Jay £10'); // Wed 11
+    w.set('2026-11-14', '12:00');
+    await w.land(payOut('late', 'JAY OKAFOR', 1000, { date: '2026-11-13' }));
+    expect(w.s().owes![0].payments![0].txnId).toBe('late');
+    // the bank books the Wednesday payment late (the provider sends it now, dated Wednesday)
+    const out = await w.land(payOut('wed', 'JAY OKAFOR', 1000, { date: WED }));
+    expect(w.s().owes![0].payments![0].txnId).toBe('wed');
+    expect(out.filter((m) => m.kind === 'question').map((m) => m.text)).toEqual(['Looks like you paid Jay £10. Mark it done?']);
+    expect(w.s().owes![0].check).toMatchObject({ txnId: 'late' });
+  });
+
+  it('N1: undo of "paid Jay" that took a waiting "Mark it done?" does not ask about that payment again', async () => {
+    const w = await world({ owe: '1' });
+    await w.say('I owe Jay £20');
+    await w.say('no rush');
+    await w.land(payOut('p1', 'JAY OKAFOR'));
+    await w.say('paid Jay');
+    await w.say('undo');
+    expect(w.s().owes![0]).toMatchObject({ status: 'open', notTxnIds: ['p1'] });
+    expect(await w.urgentNow()).toEqual([]);
   });
 });
