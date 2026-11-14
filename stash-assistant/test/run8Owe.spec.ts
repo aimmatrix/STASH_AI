@@ -753,7 +753,7 @@ describe('follow-up C1 / C2: a yes never counts a told part twice', () => {
     w.set('2026-11-12', '12:00');
     await w.urgentNow();
     expect(w.s().owes![0].payments![0].txnId).toBe('p1');
-    expect(await w.reply('undo')).toBe('You owe Jay £10 again.');
+    expect(await w.reply('undo')).toBe("OK, I've unlinked that payment. You still owe Jay £10.");
     expect(w.s().owes![0].payments![0].txnId).toBeUndefined();
     expect(w.s().owes![0].paidMinor).toBe(1000);
   });
@@ -788,5 +788,45 @@ describe('follow-up C1 / C2: a yes never counts a told part twice', () => {
     expect(w.s().owes!.map((r) => r.status)).toEqual(['open', 'open']);
     expect(w.s().owes!.flatMap((r) => r.payments!.map((p) => p.txnId))).toEqual(['p1', 'p2']);
     expect(await w.urgentNow()).toEqual([]);
+  });
+});
+
+describe('follow-up D1 / D2', () => {
+  // Dinner (debt made Sun 1 Nov) and cinema (debt made Thu 12 Nov), both owed to Jay, a told £10 on each, both told on 12 Nov.
+  async function twoDebts() {
+    const w = await world({ owe: '1' });
+    w.set('2026-11-12', '12:00');
+    const x = w.s();
+    const rec = (id: string, label: string, createdDay: string): OweRecord => ({
+      id, name: 'Jay', amountMinor: 2000, paidMinor: 1000, currency: 'GBP', label, createdDay, createdAt: `${createdDay}T12:00:00.000Z`, status: 'open',
+      payments: [{ minor: 1000, day: '2026-11-12', at: '2026-11-12T12:00:00.000Z', via: 'text' }],
+    });
+    x.owes = [rec('ow_dinner', 'dinner', '2026-11-01'), rec('ow_cinema', 'cinema', '2026-11-12')];
+    w.store.put(x);
+    const out = await afterNewTxns(w.deps, w.userId, [payOut('p12', 'JAY OKAFOR', 1000, { date: '2026-11-12' }), payOut('p10', 'JAY OKAFOR', 1000, { date: '2026-11-10' })], { source: 'bank' });
+    const owes = () => w.s().owes!;
+    return { w, out, owes };
+  }
+
+  it('D1: the 10 Nov payment (before cinema\'s window) is asked as a told part, not "Mark it done?"; a yes links it to cinema, £20 paid in all', async () => {
+    const { w, out, owes } = await twoDebts();
+    expect(owes()[0].payments![0].txnId).toBe('p12'); // dinner's part, silently: nearest its day
+    expect(out.filter((m) => m.kind === 'question').map((m) => m.text)).toEqual(['Looks like a £10 payment to Jay went through. Was that the £10 you told me about today?']);
+    expect(await w.reply('yes')).toBe("Thanks, that's the £10 you told me about. You still owe Jay £10.");
+    expect(owes().map((r) => [r.status, r.paidMinor])).toEqual([['open', 1000], ['open', 1000]]);
+    expect(owes()[1].payments![0].txnId).toBe('p10');
+    expect(owes().reduce((n, r) => n + (r.paidMinor ?? 0), 0)).toBe(2000);
+    expect(await w.urgentNow()).toEqual([]);
+  });
+
+  it('D2: a no to the told-part question is remembered on every open record for Jay; never asked or linked again', async () => {
+    const { w, owes } = await twoDebts();
+    expect(await w.reply('no')).toBe('OK, it stays open. Say "paid Jay" when it\'s done.');
+    expect(owes().map((r) => r.notTxnIds)).toEqual([['p10'], ['p10']]);
+    expect(await w.urgentNow()).toEqual([]);
+    w.set('2026-11-13', '12:00');
+    expect(await w.urgentNow()).toEqual([]);
+    expect(owes()[1].payments![0].txnId).toBeUndefined();
+    expect(owes().map((r) => r.paidMinor)).toEqual([1000, 1000]);
   });
 });

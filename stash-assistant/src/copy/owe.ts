@@ -153,6 +153,11 @@ export function tooBig(currency: CurrencyCode): string {
   return `I can only keep track of amounts up to ${amt(SPLIT_MAX_MINOR[currency], currency)}.`;
 }
 
+/** Undo of a yes that only linked a bank payment to a part already told (nothing paid changed). */
+export function unlinked(i: { name: string; left: Pence; currency: CurrencyCode }): string {
+  return `OK, I've unlinked that payment. You still owe ${i.name} ${amt(i.left, i.currency)}.`;
+}
+
 export function undone(i: { what: 'new' | 'paid' | 'cancel'; name: string; amount: Pence; currency: CurrencyCode; gone: boolean }): string {
   if (i.gone) return `Removed the ${amt(i.amount, i.currency)} you owe ${i.name}.`;
   return `You owe ${i.name} ${amt(i.amount, i.currency)} again.`;

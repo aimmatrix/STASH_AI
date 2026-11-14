@@ -350,15 +350,18 @@ function addPayment(r: OweRecord, p: NonNullable<OweRecord['payments']>[number],
  * payment's day: the one nearest that day. A bank payment that may be that part (an initial-only name such as 'J OKAFOR' is never linked
  * silently) is asked about as THAT part, and a yes links it to the part: the paid total does not change (the part was counted when told).
  */
-export function toldPartFor(state: UserState, name: string, minor: Pence, txnDay: IsoDay): { rec: OweRecord; index: number } | undefined {
-  let best: { rec: OweRecord; index: number; gap: number } | undefined;
+export function toldPartFor(state: UserState, name: string, minor: Pence, txnDay: IsoDay, txnId?: string): { rec: OweRecord; index: number } | undefined {
+  // Follow-up D1: a part whose window holds the payment's day is preferred; failing that, ANY unlinked told part of that amount on the
+  // friend's open records (fail safe: the payment is asked about as that part, and a yes links it, never adding to what is paid).
+  // Follow-up D2: none of a record that already said no to this payment.
+  let best: { rec: OweRecord; index: number; gap: number; inWindow: boolean } | undefined;
   for (const rec of openOwes(state)) {
-    if (!sameName(rec.name, name)) continue;
+    if (!sameName(rec.name, name) || (txnId && (rec.notTxnIds ?? []).includes(txnId))) continue;
     (rec.payments ?? []).forEach((p, index) => {
       if (p.via !== 'text' || p.txnId || p.minor !== minor) return;
-      if (txnDay < addDays(rec.createdDay, -PART_SLACK_BEFORE_RECORD) || txnDay > addDays(p.day, PART_AFTER_DAYS)) return;
+      const inWindow = txnDay >= addDays(rec.createdDay, -PART_SLACK_BEFORE_RECORD) && txnDay <= addDays(p.day, PART_AFTER_DAYS);
       const gap = Math.abs(diffDays(p.day, txnDay));
-      if (!best || gap < best.gap) best = { rec, index, gap };
+      if (!best || (inWindow && !best.inWindow) || (inWindow === best.inWindow && gap < best.gap)) best = { rec, index, gap, inWindow };
     });
   }
   return best && { rec: best.rec, index: best.index };
@@ -371,13 +374,16 @@ function checkTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
   const txnDay = state.txns.find((t) => t.id === txnId)?.date ?? ctx.snap.today;
   if (ctx.answer === 'no') {
     delete r.check;
-    r.notTxnIds = [...(r.notTxnIds ?? []), txnId];
+    // Follow-up D2: "not this one" holds for every open record for this friend (never asked about, or linked, on another of them).
+    for (const rec of openOwes(state)) {
+      if (sameName(rec.name, r.name) && !(rec.notTxnIds ?? []).includes(txnId)) rec.notTxnIds = [...(rec.notTxnIds ?? []), txnId];
+    }
     return { kind: 'reply', reply: copy.checkNo(r.name) };
   }
   // Follow-up C1/C2: the bank payment is a part the person already told Stash about (this record or another of this friend's): the yes
   // links it to that part. Nothing is added to what is paid; the record stays as it is. (The link is kept as a payment the person
   // confirmed, via 'bank', so the silent relinking of text parts never moves it; it is held from every other question.)
-  const told = toldPartFor(state, r.name, amountMinor, txnDay);
+  const told = toldPartFor(state, r.name, amountMinor, txnDay, txnId);
   if (told) {
     const before = undoCopy(told.rec, txnId);
     delete r.check;
@@ -478,7 +484,10 @@ export function undoOwe(state: UserState, ch: Extract<UndoChange, { kind: 'owe' 
     if (ch.noOwesBefore && list.length === 0) delete state.owes;
     return copy.undone({ what: ch.what, name: now.name, amount: now.amountMinor, currency: now.currency, gone: true });
   }
+  // (a yes that only linked a bank payment to a part already told: nothing paid changes, so the line says the link went)
+  const linkOnly = ch.what === 'paid' && (now.paidMinor ?? 0) === (ch.before.paidMinor ?? 0) && now.status === ch.before.status;
   list[i] = structuredClone(ch.before);
+  if (linkOnly) return copy.unlinked({ name: ch.before.name, left: oweLeft(ch.before), currency: ch.before.currency });
   return copy.undone({ what: ch.what, name: ch.before.name, amount: oweLeft(ch.before), currency: ch.before.currency, gone: false });
 }
 
@@ -535,7 +544,7 @@ export function oweUrgentDue(state: UserState, now: Date): UrgentNote[] {
     // Follow-up C1: a payment that may be a part they already told Stash about is asked about as that part ("Was that the £10 you told
     // me about today?"), never as a new payment.
     const txnDay = state.txns.find((t) => t.id === check.txnId)?.date ?? today;
-    const told = toldPartFor(state, ask.name, check.amountMinor, txnDay);
+    const told = toldPartFor(state, ask.name, check.amountMinor, txnDay, check.txnId);
     const text = told
       ? copy.toldPartAsk({ name: ask.name, amount: check.amountMinor, currency: ask.currency, toldDay: told.rec.payments![told.index].day, today })
       : copy.checkAsk({ name: ask.name, amount: check.amountMinor, currency: ask.currency });
