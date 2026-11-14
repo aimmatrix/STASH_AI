@@ -27,6 +27,7 @@ import { refresh } from './context';
 import { maskUserId } from '../log';
 import { track } from '../analytics';
 import { revokeLinked, stillThere } from './stop';
+import { bankRequiredRelinkText, reapproving } from './bankRequired';
 import {
   LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
 } from './identity';
@@ -107,6 +108,9 @@ export function relinkUrl(deps: Deps, state: UserState): string {
 /** The one re-link text: the bank link ended, or (linked before live sync existed) link once more. */
 export function relinkMessage(deps: Deps, state: UserState): string {
   const url = relinkUrl(deps, state);
+  // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, null and the text is as before): the grace line, the locked line, or the re-approval ask.
+  const required = bankRequiredRelinkText(state, deps.clock.now(), url);
+  if (required) return required;
   return state.bank?.relinkReason === 'upgrade' ? lc.relinkUpgrade(url) : lc.relinkAsk(url);
 }
 
@@ -115,7 +119,8 @@ export function findByRelinkToken(deps: Deps, token: string): UserState | undefi
   const t = cleanToken(token);
   if (!t) return undefined;
   const now = deps.clock.now();
-  return deps.store.list().find((u) => u.bank?.status === 'needs_relink' && u.bank.relinkToken === t && tokenLive(u.bank.relinkTokenAt, RELINK_TTL_MS, now));
+  // Run 8 task 18.1: with BANK_REQUIRED=1 also a re-approval asked before the provider's end date, on a link that still works.
+  return deps.store.list().find((u) => (u.bank?.status === 'needs_relink' || reapproving(u.bank)) && u.bank!.relinkToken === t && tokenLive(u.bank!.relinkTokenAt, RELINK_TTL_MS, now));
 }
 
 /**

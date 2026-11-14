@@ -53,10 +53,11 @@ import { maskUserId, safeError } from '../log';
 import { track } from '../analytics';
 import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
+import { bankLocked, bankRequiredTick, reapproving } from '../brain/bankRequired'; // run 8 task 18.1 (BANK_REQUIRED=1 only)
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
 import * as tpl from '../transport/templates';
-import { planOn, reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
+import { planOn, reviewAutoChange, reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed } from '../billing/subscription';
 
@@ -294,6 +295,8 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
   if (hhmm === EVENING) return evening(c);
   // Still linking their bank, or the trial ended unpaid: nothing else is due.
   if (isLinking(state) || updatesStopped(state.profile, c.at)) return;
+  // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, never true): a broken bank link past its grace period gets nothing proactive.
+  if (bankLocked(state, c.at)) return;
   // The bank feed keeps landing while paused (the world goes on); nothing is sent.
   if (hhmm === FEED) await bankFeed(c, opts);
   else if (state.profile.paused) {
@@ -516,7 +519,8 @@ async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<Outbou
  */
 function relinkPart(c: Ctx): Part | null {
   const bank = c.state.bank;
-  if (!bank || bank.status !== 'needs_relink' || !bank.relinkOwed || !bank.relinkToken) return null;
+  // Run 8 task 18.1 (BANK_REQUIRED=1 only): also a re-approval asked before the provider's end date, on a link that still works.
+  if (!bank || (bank.status !== 'needs_relink' && !reapproving(bank)) || !bank.relinkOwed || !bank.relinkToken) return null;
   const lead = relinkMessage(c.deps, c.state); // may renew the token: the template carries the one in the text
   return {
     kind: 'relink', lead,
@@ -527,7 +531,7 @@ function relinkPart(c: Ctx): Part | null {
 
 /** Can this user be sent bank-based updates at all right now? (Not while linking, not after an unpaid trial, not paused.) */
 function liveFor(c: Ctx): boolean {
-  return !isLinking(c.state) && !updatesStopped(c.state.profile, c.at) && !c.state.profile.paused;
+  return !isLinking(c.state) && !updatesStopped(c.state.profile, c.at) && !c.state.profile.paused && !bankLocked(c.state, c.at); // bankLocked: run 8 18.1
 }
 
 /** The billing note due now (a payment that did not go through, a subscription that ended), as a part: at most one per invoice / ending. */
@@ -722,7 +726,9 @@ async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
     const out = await syncBank(c.deps, c.userId, c.at, { reason: 'daily', ...(opts.silent ? { silent: true } : {}) });
     c.sent.push(...out.messages);
     // The bank just ended the consent: the one re-link text goes now if the daily rule allows, otherwise it stays owed.
-    if (out.status === 'needs_relink' && !opts.silent && liveFor(c)) await sendOwed(c, ['relink']);
+    // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, false and nothing changes): one re-link line a day in the grace period, or the re-approval.
+    const graceAsk = bankRequiredTick(c.state, c.at);
+    if ((out.status === 'needs_relink' || graceAsk) && !opts.silent && liveFor(c)) await sendOwed(c, ['relink']);
     return;
   }
   const txns = feedTxns(c.state, c.day, opts.everyday !== false);
@@ -1149,7 +1155,35 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
  */
 function reviewPrompt(c: Ctx, snap: Snapshot, review: WeekReview):
   { lead: string; fit: (max: number) => string; noQueuedQuestion: boolean; done: () => void } | undefined {
-  const offer = reviewSuggestion(c.state, snap, c.at);
+  const found = reviewSuggestion(c.state, snap, c.at);
+  // Run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only; unset, reviewAutoChange is undefined and the review is exactly as before): a small change
+  // is made, not asked. The review is then chosen as with no suggestion, with the change's one line added (before a leftover offer's
+  // question, which stays the one prompt); the change is made only when that review is really sent. 'hold': neither made nor asked.
+  const auto = found ? reviewAutoChange(c.state, found.suggestion, snap, c.at) : undefined;
+  const prompt = askPrompt(c, review, auto ? undefined : found);
+  if (auto?.kind !== 'auto') return prompt;
+  const base = prompt?.fit ?? ((max: number) => copy.weeklyReview(review, max));
+  const offerShown = !prompt && !!review.leftoverOffer;
+  const text = (max: number) => withLineBeforeOffer(base(Math.max(0, max - auto.line.length - 2)), auto.line, offerShown);
+  return {
+    lead: text(LIMITS.weekly_review), fit: text, noQueuedQuestion: prompt ? prompt.noQueuedQuestion : offerShown,
+    done: () => {
+      prompt?.done();
+      auto.done();
+      if (offerShown && review.leftoverOffer) c.state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, at: c.at.toISOString() };
+    },
+  };
+}
+
+/** Run 8 task 18.2: the automatic change's line goes last, or just before the leftover offer (its last paragraph) when that is shown. */
+function withLineBeforeOffer(review: string, line: string, offerShown: boolean): string {
+  const cut = offerShown ? review.lastIndexOf('\n\n') : -1;
+  return cut < 0 ? `${review}\n\n${line}` : `${review.slice(0, cut)}\n\n${line}${review.slice(cut)}`;
+}
+
+/** The review's one prompt for an asked suggestion (task 12.3 and run 8 question 166, unchanged): see reviewPrompt above. */
+function askPrompt(c: Ctx, review: WeekReview, offer: ReturnType<typeof reviewSuggestion>):
+  { lead: string; fit: (max: number) => string; noQueuedQuestion: boolean; done: () => void } | undefined {
   const ordered = !!review.leftoverOffer && planOn(); // run 8, question 166: whenever the plan flag is on
   if (!offer && !ordered) return undefined;
   const waiting = moneyQuestionWaiting(c);

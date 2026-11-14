@@ -15,6 +15,8 @@ export const FEATURE_FLAGS = [
   'RUNWAY_ENABLED',        // run 8, 15.3 (question 167): "this has to last until..." on its own (CATEGORY_PLAN_ENABLED no longer turns it on)
   'URGENT_NOTES_ENABLED',  // run 8, 17.1 (question 147): "Max paid", "Is this from Max?" and an owed reminder go as their own message, at once
   'OWE_ENABLED',           // run 8, 17.3 (question 145): "I owe Jay £20", the best day to pay, a reminder, "paid Jay"
+  'BANK_REQUIRED',         // run 8, 18.1 (question 144): Stash works only with a linked bank; the grace period for a link that stops working
+  'PLAN_AUTO_ENABLED',     // run 8, 18.2 (question 165): small category plan moves made at the Sunday review without asking (needs CATEGORY_PLAN_ENABLED)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -32,6 +34,25 @@ export function urgentNotesOn(env: Env = process.env): boolean {
 /** Run 8 task 17.3: OWE_ENABLED (brain/oweTurn.ts). Off unless exactly '1'. */
 export function oweOn(env: Env = process.env): boolean {
   return featureOn(env, 'OWE_ENABLED');
+}
+
+/** Run 8 task 18.1: BANK_REQUIRED (brain/bankRequired.ts). Off unless exactly '1'. */
+export function bankRequiredOn(env: Env = process.env): boolean {
+  return featureOn(env, 'BANK_REQUIRED');
+}
+
+/** Run 8 task 18.1: the grace period's length in days when no valid RELINK_GRACE_DAYS is set. */
+export const RELINK_GRACE_DAYS_DEFAULT = 7;
+
+/**
+ * RELINK_GRACE_DAYS: a plain whole number from 1 to 90 (the most a UK consent lasts before the bank asks again); anything else (unset,
+ * '', '0', '7.5', '-1', 'week', too large) keeps the default. FAIL-SAFE: never 0 (no grace at all) by a typo.
+ */
+export function relinkGraceDays(env: Env = process.env): number {
+  const raw = env.RELINK_GRACE_DAYS?.trim();
+  if (!raw || !/^\d{1,2}$/.test(raw)) return RELINK_GRACE_DAYS_DEFAULT;
+  const n = Number(raw);
+  return n >= 1 && n <= 90 ? n : RELINK_GRACE_DAYS_DEFAULT;
 }
 
 /** Task 9.5 defaults: product finds per person per day, grocery price lookups per person per day, Parallel requests per day in all. */

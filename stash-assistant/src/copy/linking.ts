@@ -5,7 +5,7 @@
 import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan } from '../types';
 import { OCCURRENCES_PER_YEAR } from '../types';
 import { COUNTRIES, COUNTRY_LIST } from '../bank/countries';
-import { addDays, diffDays } from '../clock';
+import { addDays, diffDays, weekdayName } from '../clock';
 import { bold, billAmount, CATEGORY_EMOJI, day, displayName, money, plural } from './format';
 import { sym } from '../money';
 import { isRefundCredit } from '../engine/filters';
@@ -92,6 +92,56 @@ export function relinkAsk(url: string): string {
 /** Linked before Stash kept reading the bank every day: said once, with a link to link it once more. */
 export function relinkUpgrade(url: string): string {
   return `To keep your spending up to date every day, I need you to link your bank once more. It takes a minute:\n${url}`;
+}
+
+// ---------------------------------------------------------------------------
+// Run 8 task 18.1 (BANK_REQUIRED=1 only, brain/bankRequired.ts): Stash works only with a linked bank. Unset, none of these is used.
+// ---------------------------------------------------------------------------
+
+/** HELP before a bank is linked: what Stash needs, and the two ways out. */
+export function bankRequiredHelp(): string {
+  return 'Stash works once your bank is linked. Tap the link I sent, or reply LINK for a new one.\nReply STOP to stop messages, or "delete my data" to remove everything.';
+}
+
+/**
+ * "as of Tuesday": the day of the last figures the bank gave. The day itself within the last 6 days (today, yesterday, a weekday name),
+ * else the short date ("Tue 3 Nov"), so a weekday never means last week.
+ */
+export function asOfDay(last: IsoDay, today: IsoDay): string {
+  const gap = diffDays(last, today);
+  if (gap <= 0) return 'today';
+  if (gap === 1) return 'yesterday';
+  if (gap < 7) return weekdayName(last);
+  return day(last);
+}
+
+/** The line a reply with a figure carries during the grace period (once a turn). */
+export function asOfLine(when: string): string {
+  return `(My figures are as of ${when}, when your bank last updated.)`;
+}
+
+/** The one line a day during the grace period, with the link. `daysLeft` counts today (1 = today is the last day). */
+export function relinkGraceAsk(url: string, i: { asOf: string | null; daysLeft: number }): string {
+  const figures = i.asOf ? `, so my figures are as of ${i.asOf}` : '';
+  const left = i.daysLeft <= 1 ? 'Today is the last day before I pause' : `${plural(i.daysLeft, 'day', 'days')} left before I pause`;
+  return `Your bank link stopped working${figures}. ${left}. Link again here:\n${url}`;
+}
+
+/** After the grace period: every message gets this, with the link. A paying person is told their subscription is still on. */
+export function relinkLocked(url: string, i: { asOf: string | null; paying: boolean }): string {
+  const figures = i.asOf ? ` Your figures are as of ${i.asOf}.` : '';
+  const pay = i.paying ? '\nYour subscription is still on. Reply BILLING to manage it.' : '';
+  return `Stash is paused until you link your bank again.${figures} It takes a minute:\n${url}${pay}`;
+}
+
+/** HELP after the grace period. */
+export function relinkLockedHelp(): string {
+  return 'Stash is paused until your bank is linked again. Reply LINK for the link.\nReply STOP to stop messages, or "delete my data" to remove everything.';
+}
+
+/** The provider said the consent ends soon: one ask for the re-approval before it does. */
+export function reapproveAsk(url: string, endDay: IsoDay): string {
+  return `Your bank needs you to approve Stash again by ${day(endDay)}, or I'll stop seeing your spending. It takes a minute:\n${url}`;
 }
 
 /** After a cash log that looks like a payment the bank already showed: one yes/no question, no assumptions. */

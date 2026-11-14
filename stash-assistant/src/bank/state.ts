@@ -34,6 +34,9 @@ export function bankStateFrom(
     lastSyncDay: o.today,
     lastSyncAt: o.now.toISOString(),
     ...withPayeeOffer(linked, o),
+    // Run 8 task 18.1: the provider's own end date for this consent, only with BANK_REQUIRED=1 (unset: the record is exactly as before).
+    ...(featureOn(process.env, 'BANK_REQUIRED') && linked.consentExpiresAt && Number.isFinite(Date.parse(linked.consentExpiresAt))
+      ? { consentExpiresAt: new Date(linked.consentExpiresAt).toISOString() } : {}),
   };
 }
 

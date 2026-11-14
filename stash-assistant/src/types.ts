@@ -357,6 +357,16 @@ export interface BankSync {
    * details". Never in a prompt or a log. NOT VERIFIED against the real providers (TrueLayer account_number, Mono account_number).
    */
   payeeOffer?: { kind: 'gb_bank' | 'ng_bank'; label: string; last4: string; sealed: string };
+  /**
+   * Run 8 task 18.1 (written only with BANK_REQUIRED=1, brain/bankRequired.ts noteBroken): the local day of the first failed read that
+   * was the person's consent (status 'needs_relink'), which starts the grace period. A provider or bank outage never sets it (bank/sync.ts
+   * leaves the status 'ok' for those). Gone with the old record when they link again (bank/state.ts makes a fresh one).
+   */
+  graceFrom?: IsoDay;
+  /** Run 8 task 18.1 (BANK_REQUIRED=1 only): when the provider said the consent will end (bank/types.ts LinkedBank.consentExpiresAt). */
+  consentExpiresAt?: IsoTime;
+  /** Run 8 task 18.1 (BANK_REQUIRED=1 only): when Stash asked them to approve again before consentExpiresAt. Asked once per consent. */
+  reapproveAskedAt?: IsoTime;
 }
 
 /** A real messaging app Stash can text on. The simulator is always on beside it. */
@@ -1262,4 +1272,41 @@ export interface UserView {
 export interface ThreadItem {
   id: string; from: 'user' | 'stash'; text: string; at: IsoTime;
   kind?: OutboundKind; channel?: InboundMessage['channel']; delivery?: OutboundMessage['delivery'];
+}
+
+// ===========================================================================
+// Run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): small category plan changes made at the Sunday review without asking
+// (brain/planTurn.ts reviewAutoChange, planAutoTurn). Absent on every save until the first change or the first "stop changing my budget".
+// ===========================================================================
+
+/** One automatic change: the plan exactly as it was before and as it was saved, so "undo" puts it back exactly (within 7 days). */
+export interface PlanAutoChange {
+  /** When the review carrying the change was sent. */
+  at: IsoTime;
+  /** The person's own day of the change (the Sunday). */
+  day: IsoDay;
+  /** The suggestion that was applied (PlanSuggestion.id). */
+  suggestionId: string;
+  /** The two categories the money moved between: from, then to. */
+  categories: PlanCategory[];
+  changeMinor: Pence;
+  before: CategoryPlan;
+  after: CategoryPlan;
+  /** Set once "undo" put it back. */
+  undone?: boolean;
+}
+
+export interface PlanAutoState {
+  /** "stop changing my budget": no automatic change for this person, for good, until "you can change my budget". */
+  off?: boolean;
+  /** The latest automatic change. */
+  last?: PlanAutoChange;
+  /** After an undo: no automatic change (and no Sunday suggestion) touching the category before this day. */
+  blockedUntil?: Partial<Record<PlanCategory, IsoDay>>;
+}
+
+// (declaration merging: the one field 18.2 adds to UserState, kept in this block)
+export interface UserState {
+  /** Run 8 task 18.2: automatic plan changes (PLAN_AUTO_ENABLED=1 only). */
+  planAuto?: PlanAutoState;
 }

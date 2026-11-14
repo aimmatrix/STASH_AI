@@ -34,6 +34,12 @@ export interface LinkedBank {
   credential?: string;
   /** The user's own account names, so a move between them is not read as spending. */
   ownNames?: string[];
+  /**
+   * Run 8 task 18.1: when the provider says this consent will end, if it says (Plaid's consent_expiration_time, TrueLayer's
+   * consent_expires_at). No provider fills it yet (task 18.3 can for Plaid). Kept only with BANK_REQUIRED=1 (bank/state.ts), and then
+   * Stash asks for the re-approval REAPPROVE_WARN_DAYS before (brain/bankRequired.ts). NOT VERIFIED against the real providers.
+   */
+  consentExpiresAt?: string;
 }
 
 export interface SyncInput {

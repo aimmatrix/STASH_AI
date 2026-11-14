@@ -564,3 +564,66 @@ export function applyPlanSuggestion(plan: CategoryPlan, s: PlanSuggestion): Cate
   if (sum !== out.weeklyFigure || out.targets.some((t) => t.weeklyMinor < 0)) return null;
   return out;
 }
+
+// ---- run 8, task 18.2: small changes made without asking (PLAN_AUTO_ENABLED) ---------------------------------------------------------
+// The owner's answer to question 165: a small change may be made at the Sunday review with a notice. "Small": it only moves money between
+// two categories of the plan (the weekly figure and the targets' total stay exactly as they are) and it is at most the larger of
+// AUTO_MAX_SHARE of the week and AUTO_MAX_CHANGE. A rebuild (income_or_bills_changed) is never small: it always asks.
+
+/** A small change is at most this share of the plan's weekly figure... */
+export const AUTO_MAX_SHARE = 0.1;
+/** ...or this much (per currency, minor units), whichever is larger. */
+export const AUTO_MAX_CHANGE: Record<CurrencyCode, Pence> = { GBP: 1000, NGN: 2_000_000 };
+/** "undo" puts an automatic change back within this many days of it. */
+export const AUTO_UNDO_DAYS = 7;
+/** An undone automatic change stops automatic changes to its two categories for this many days. */
+export const AUTO_BLOCK_DAYS = 28;
+/** At most one automatic change in this many days (one a week). */
+export const AUTO_EVERY_DAYS = 7;
+
+/** The largest change made without asking: the larger of AUTO_MAX_SHARE of the weekly figure (down to the minor unit) and the floor. */
+export function autoMaxChange(weeklyFigure: Pence, currency: CurrencyCode): Pence {
+  return Math.max(Math.floor(Math.max(0, weeklyFigure) * AUTO_MAX_SHARE), AUTO_MAX_CHANGE[currency]);
+}
+
+/** The two categories a suggestion moves money between: [from, to]. A rebuild moves none ([]). */
+export function autoCategories(s: Pick<PlanSuggestion, 'reason' | 'category' | 'fromCategory'>): PlanCategory[] {
+  if (s.reason === 'income_or_bills_changed' || !s.category) return [];
+  if (s.reason === 'under_target') return [s.category, EVERYTHING_ELSE];
+  return [s.fromCategory ?? EVERYTHING_ELSE, s.category];
+}
+
+/**
+ * The plan with a SMALL suggestion applied, or null when it is not small (it then asks, as before): a rebuild, a change over
+ * autoMaxChange, one that moves nothing between two different categories, or one whose result changes the weekly figure or the targets'
+ * total (applyPlanSuggestion already refuses that; checked again here: the total NEVER changes without a yes).
+ */
+export function smallPlanChange(plan: CategoryPlan, s: PlanSuggestion): CategoryPlan | null {
+  const cats = autoCategories(s);
+  if (cats.length !== 2 || cats[0] === cats[1]) return null;
+  if (!(s.changeMinor > 0) || s.changeMinor > autoMaxChange(plan.weeklyFigure, plan.currency)) return null;
+  const after = applyPlanSuggestion(plan, s);
+  if (!after) return null;
+  const total = (p: CategoryPlan) => p.targets.reduce((n, t) => n + t.weeklyMinor, 0);
+  if (after.weeklyFigure !== plan.weeklyFigure || total(after) !== total(plan) || total(after) !== after.weeklyFigure) return null;
+  return after;
+}
+
+/** A category is blocked on `today` (an undone automatic change touched it in the last AUTO_BLOCK_DAYS days). */
+export function autoBlocked(blockedUntil: Partial<Record<PlanCategory, IsoDay>> | undefined, category: PlanCategory, today: IsoDay): boolean {
+  const until = blockedUntil?.[category];
+  return !!until && today < until;
+}
+
+/**
+ * May an automatic change touching `categories` be made on `today`? Not when the person said "stop changing my budget" (off), not within
+ * AUTO_EVERY_DAYS of the last one (one a week, undone or not), and not when either category is blocked by an undo.
+ */
+export function autoChangeAllowed(
+  auto: { off?: boolean; last?: { day: IsoDay }; blockedUntil?: Partial<Record<PlanCategory, IsoDay>> } | undefined,
+  categories: readonly PlanCategory[], today: IsoDay,
+): boolean {
+  if (auto?.off) return false;
+  if (auto?.last && auto.last.day > addDays(today, -AUTO_EVERY_DAYS)) return false;
+  return !categories.some((c) => autoBlocked(auto?.blockedUntil, c, today));
+}

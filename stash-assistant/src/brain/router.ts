@@ -7,7 +7,7 @@ import type {
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
-import { weekChange } from '../copy/format';
+import { limitFor, weekChange } from '../copy/format';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
 import { isDiscretionarySpend } from '../engine/filters';
@@ -21,10 +21,11 @@ import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
 import { buildChatContext, recomputePlan, refresh } from './context';
 import { afterNewTxns } from './events';
-import { continueAfterGoal, isLinking, linkingReply, relinkMessage, reminderToggle, type Say } from './linking';
+import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
+import { bankRequiredTurn, givesFigure } from './bankRequired';
 import { adoptEarlyLink } from '../bank/state';
 import { lookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
-import { samePaymentAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
+import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
@@ -52,7 +53,7 @@ import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPar
 import { payeeTurn } from './payeeTurn';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
-import { planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
+import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
@@ -92,6 +93,11 @@ interface Ctx {
    * second message: an answer that cannot carry it goes as it is.
    */
   planOffer?: boolean;
+  /**
+   * Run 8 task 18.1 (BANK_REQUIRED=1 only): the bank link is broken and in its grace period. The first message of the turn that gives a
+   * figure ends with "(My figures are as of Tuesday, …)": the day of the last figures the bank gave. Never a second message.
+   */
+  asOf?: string;
 }
 
 /**
@@ -179,6 +185,17 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
   if (await billingReply(deps, state, raw, c.now, sayIt)) return;
   if (await trialReply(deps, state, raw, c.now, sayIt)) return;
+  const hooks: LinkingHooks = { say: sayIt, startGoal: (seed) => startGoal(c, refresh(state, c.now), seed) };
+  // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, null before reading anything): with no linked bank, or a broken link past its grace
+  // period, every message gets the link step and nothing else. STOP / delete, CANCEL / BILLING and the pay link are answered above;
+  // HELP gets one line. In the grace period everything works, and a figure says its day.
+  const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: () => relinkUrl(deps, state) });
+  if (gate && 'reply' in gate) return sayIt(gate.kind, gate.reply);
+  if (gate && 'linkStep' in gate) {
+    if (!(isLinking(state) && (await linkingReply(deps, state, raw, c.now, hooks)))) await sayIt('reply', bankRequiredHelp());
+    return;
+  }
+  if (gate && gate.asOf) c.asOf = gate.asOf;
   // Task 11.2 (SPLIT_ENABLED=1 only; unset, payeeTurn returns false before reading anything): the person's own bank details and pay
   // link are read here by rules alone, in their own step, BEFORE the foreign-money check, linking, undo, splits, memory, the flows and
   // parseRules, so no rule can read their digits as a spend and they never reach a model. While the payee flow is open (or its question
@@ -195,10 +212,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (!raw && isLinking(state)) return receiptsOn() ? sayIt('reply', receiptCopy.PHOTO_DURING_SIGNUP_LINE) : undefined;
   if (!raw && !c.images) return;
   if (isLinking(state)) {
-    const used = await linkingReply(deps, state, raw, c.now, {
-      say: sayIt,
-      startGoal: (seed) => startGoal(c, refresh(state, c.now), seed),
-    });
+    const used = await linkingReply(deps, state, raw, c.now, hooks);
     if (!used) await route(c, raw);
   } else if (!(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
     await route(c, raw);
@@ -247,6 +261,11 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
     c.planOffer = false;
     const offered = kind === 'reply' ? withPlanOffer(c.state, out, c.now) : undefined;
     if (offered) { out = offered; kind = 'question'; }
+  }
+  // Run 8 task 18.1 (BANK_REQUIRED=1, grace period only): the first message with a figure says the figures' day, when it fits.
+  if (c.asOf && kind !== 'link' && givesFigure(out) && `${out}\n${asOfLine(c.asOf)}`.length <= limitFor(kind)) {
+    out = `${out}\n${asOfLine(c.asOf)}`;
+    c.asOf = undefined;
   }
   c.sent.push(await c.deps.send(c.userId, kind, out));
 }
@@ -428,6 +447,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (why) c.photoNote = why;
   if (!raw) return;
 
+  if (await planAutoTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return; // run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): "undo" a small plan change, "stop changing my budget"
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
   // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
   const correction = parseCorrection(raw, snap.today) ?? splitUndoRef(raw); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)

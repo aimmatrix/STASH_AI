@@ -204,3 +204,31 @@ export interface OverAlertCategory { category: PlanCategory; spent: Pence; limit
 export function overAlertCategoryLine(c: OverAlertCategory): string {
   return `That last payment was ${inLine(c.category)}: ${money(c.spent)} of its ${money(c.limit)} this week.`;
 }
+
+// ---- run 8, task 18.2: small changes made without asking (PLAN_AUTO_ENABLED=1 only) --------------------------------------------------
+// Every figure is the applied suggestion's (engine/planSuggest.ts). Statements only: no '?' (the review keeps its own one prompt).
+
+/** The Sunday review's one line: "I moved £6 a week from Entertainment to Food, to match what you spend. Say undo to put it back." */
+export function autoChangeLine(i: { from: PlanCategory; to: PlanCategory; change: Pence }): string {
+  return `I moved ${money(i.change)} a week from ${inLine(i.from)} to ${inLine(i.to)}, to match what you spend. Say undo to put it back.`;
+}
+
+/** "undo" within 7 days: the plan is back exactly as it was, and those two categories are left alone for 4 weeks. */
+export function autoUndone(categories: readonly PlanCategory[]): string {
+  return `Put your budget by category back as it was. I'll leave ${categories.map(inLine).join(' and ')} alone for the next 4 weeks.`;
+}
+
+/** "undo" more than 7 days after the change: nothing changes, said honestly. */
+export function autoUndoTooLate(): string {
+  return 'I made that change to your budget by category more than a week ago, so undo no longer puts it back. Say "build my budget from my spending" for a fresh one.';
+}
+
+/** "stop changing my budget". */
+export function autoOff(): string {
+  return 'Okay, I won\'t change your budget by category without asking. Say "you can change my budget" if you change your mind.';
+}
+
+/** "you can change my budget". */
+export function autoOn(): string {
+  return 'Okay, I\'ll make small changes to your budget by category myself and tell you each time. Say "stop changing my budget" to stop.';
+}

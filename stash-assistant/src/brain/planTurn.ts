@@ -38,8 +38,10 @@ import { planForWeek } from '../engine/week';
 import {
   actualIncomeLessBills, applyPlanSuggestion, habitCategory, planLimit, settleIgnoredSuggestion, snoozeUntil, suggestionAllowed, suggestPlanChange,
   SUGGEST_LOOK_WEEKS, SUGGEST_SNOOZE_NO_DAYS, SUGGEST_SNOOZE_YES_DAYS,
+  AUTO_BLOCK_DAYS, AUTO_UNDO_DAYS, autoBlocked, autoCategories, autoChangeAllowed, smallPlanChange,
 } from '../engine/planSuggest';
-import { toLocalIsoDay } from '../clock';
+import { addDays, toLocalIsoDay } from '../clock';
+import { parseCorrection } from './rules';
 import { timeZoneFor } from '../bank/countries';
 import { recordAsk, settleAsk, shouldAsk } from './knowledge';
 import { checkMessage } from '../copy/format';
@@ -609,4 +611,143 @@ export function categoryOverTargetFor(state: UserState, snap: Snapshot, env: Env
     spent ??= spentThisWeek(plan, snap);
     return (spent.get(category) ?? 0) > limit;
   };
+}
+
+// ---- run 8, task 18.2: small plan changes without asking (PLAN_AUTO_ENABLED) -----------------------------------------------------
+// The owner's answer to question 165. With PLAN_AUTO_ENABLED=1 (and CATEGORY_PLAN_ENABLED=1), the Sunday review's plan suggestion is
+// MADE, not asked, when it is small (engine/planSuggest.ts smallPlanChange: it only moves money between two categories, the weekly total
+// never changes, and it is at most the larger of 10% of the week and £10 / ₦20,000); the review says so in one line. Everything else
+// asks exactly as before (a rebuild always asks). At most one automatic change a week. "undo" within 7 days puts the plan back exactly
+// and rests those two categories for 28 days (neither changed nor asked about at the review). "stop changing my budget" turns it off for
+// that person for good; "you can change my budget" turns it back on.
+// With the flag unset (anything but exactly '1'): every function here returns before reading anything, and every change still asks.
+
+/** Automatic plan changes are on only when PLAN_AUTO_ENABLED is exactly '1' and the budget by category is on (planOn). */
+export function planAutoOn(env: Env = process.env): boolean {
+  return featureOn(env, 'PLAN_AUTO_ENABLED') && planOn(env);
+}
+
+/**
+ * What the Sunday review does with this week's suggestion (reviewSuggestion found it) when automatic changes are on:
+ *  - 'auto': the change is made when the review is really sent (`done`), and `line` is said in the review instead of the question;
+ *  - 'hold': it touches a category resting after an undo: neither made nor asked (an undo reads as a no to those two categories);
+ *  - undefined: asked exactly as before (flag unset, the person said stop, one already made this week, or it is not small).
+ * The auto change is not an offer: no flow is opened and nothing waits for an answer (so it is never counted as an ignored suggestion).
+ */
+export function reviewAutoChange(
+  state: UserState, s: PlanSuggestion, snap: Snapshot, now: Date, env: Env = process.env,
+): { kind: 'auto'; line: string; done: () => void } | { kind: 'hold' } | undefined {
+  if (!planAutoOn(env)) return undefined;
+  const plan = reviewPlanOf(state, env);
+  if (!plan || plan.currency !== s.currency) return undefined;
+  const today = snap.today;
+  const cats = autoCategories(s);
+  if (cats.some((c) => autoBlocked(state.planAuto?.blockedUntil, c, today))) return { kind: 'hold' };
+  if (cats.length !== 2 || !autoChangeAllowed(state.planAuto, cats, today) || !smallPlanChange(plan, s)) return undefined;
+  const line = planCopy.autoChangeLine({ from: cats[0], to: cats[1], change: s.changeMinor });
+  if (checkMessage(line, 'reply').length > 0) return undefined;
+  return { kind: 'auto', line, done: () => applyAutoChange(state, s, cats, now, today) };
+}
+
+/**
+ * The review carrying the line was sent: the change is made on the saved plan (targets still sum to the weekly figure exactly), the
+ * week's suggestion is used (lastSuggestWeek) and suggestions rest SUGGEST_SNOOZE_YES_DAYS as after a yes. The plan before and after is
+ * kept (planAuto.last) so "undo" can put it back exactly.
+ */
+function applyAutoChange(state: UserState, s: PlanSuggestion, cats: PlanCategory[], now: Date, today: IsoDay): void {
+  const current = state.categoryPlan;
+  if (!current) return;
+  const before = structuredClone(current);
+  const applied = smallPlanChange(before, s);
+  if (!applied) return;
+  const saved: CategoryPlan = {
+    ...applied, lastSuggestWeek: s.weekStart, suggestSnoozedUntil: snoozeUntil(before.suggestSnoozedUntil, today, SUGGEST_SNOOZE_YES_DAYS),
+  };
+  state.categoryPlan = saved;
+  state.planAuto = {
+    ...state.planAuto,
+    last: { at: now.toISOString(), day: today, suggestionId: s.id, categories: [...cats], changeMinor: s.changeMinor, before, after: structuredClone(saved) },
+  };
+}
+
+const AUTO_OFF_SHAPES: RegExp[] = [
+  /^(?:stop|quit)\s+(?:changing|adjusting|tweaking)\s+(?:my|the)\s+budget(?:\s+by\s+category|\s+categories)?(?:\s+(?:without\s+asking(?:\s+me)?|on\s+your\s+own|automatically|yourself))?$/,
+  /^(?:don't|dont|do\s+not)\s+(?:change|adjust|tweak)\s+my\s+budget(?:\s+by\s+category)?\s+(?:without\s+asking(?:\s+me)?|on\s+your\s+own|automatically|yourself)$/,
+];
+const AUTO_ON_SHAPES: RegExp[] = [
+  /^you\s+can\s+(?:change|adjust|tweak)\s+my\s+budget(?:\s+by\s+category)?(?:\s+again)?(?:\s+(?:without\s+asking(?:\s+me)?|on\s+your\s+own|yourself))?$/,
+  /^(?:start|go\s+back\s+to)\s+(?:changing|adjusting)\s+my\s+budget(?:\s+by\s+category)?\s+again$/,
+];
+const AUTO_UNDO_NAMED: RegExp[] = [
+  /^(?:undo|reverse)\s+(?:the|that|your|my)\s+(?:budget|plan)\s+change$/,
+  /^(?:undo|reverse)\s+(?:the|that|your)\s+change\s+(?:to|in)\s+my\s+(?:budget|plan)(?:\s+by\s+category)?$/,
+  /^put\s+my\s+budget(?:\s+by\s+category)?\s+back(?:\s+as\s+it\s+was)?$/,
+];
+
+export type AutoSentence = 'off' | 'on' | 'undo' | 'undo_named';
+
+/**
+ * Is this the whole of an automatic-change sentence? FAIL-SAFE (a user's sentence): anchored shapes only, no digit or amount word, so
+ * "can you change my budget", "you can't change my budget" and "stop changing my budget by £5" are not; the router reads them as before.
+ * A bare "undo" ('undo') is the router's own undo sentence (rules.ts parseCorrection), never "undo the one before".
+ */
+export function readAutoSentence(raw: string, today: IsoDay): AutoSentence | null {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 120) return null;
+  if (/[0-9£₦$€]|\b(?:quid|pounds?|naira|grand|k)\b/i.test(raw)) return null;
+  const t = normalise(raw);
+  if (!t) return null;
+  if (AUTO_OFF_SHAPES.some((re) => re.test(t))) return 'off';
+  if (AUTO_ON_SHAPES.some((re) => re.test(t))) return 'on';
+  if (AUTO_UNDO_NAMED.some((re) => re.test(t))) return 'undo_named';
+  const cor = parseCorrection(raw, today);
+  return cor?.type === 'undo' && !cor.older ? 'undo' : null;
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The router's automatic-change hook (before its own undo). Returns true when it answered the text.
+ *  - "stop changing my budget" / "you can change my budget": the person's switch, one line.
+ *  - "undo" (or "undo the budget change"): only when the latest automatic change is the newest change Stash made (nothing newer in the
+ *    router's undo list; the named sentence needs no such check) and not undone yet. Within AUTO_UNDO_DAYS: the plan goes back exactly as
+ *    it was (only while it is still exactly as the change left it) and its two categories rest AUTO_BLOCK_DAYS. Later: said honestly,
+ *    nothing changes (a bare "undo" only up to twice that window; after it the router reads it as before).
+ * Anything else, or the flag unset: false, and the router reads the text exactly as before.
+ */
+export async function planAutoTurn(state: UserState, raw: string, ctx: PlanTurnCtx): Promise<boolean> {
+  if (!planAutoOn()) return false;
+  const said = readAutoSentence(raw, ctx.snap.today);
+  if (!said) return false;
+  if (said === 'off') {
+    state.planAuto = { ...state.planAuto, off: true };
+    await ctx.say('reply', planCopy.autoOff());
+    return true;
+  }
+  if (said === 'on') {
+    const { off: _off, ...rest } = state.planAuto ?? {};
+    state.planAuto = rest;
+    await ctx.say('reply', planCopy.autoOn());
+    return true;
+  }
+  const last = state.planAuto?.last;
+  if (!last || last.undone) return false;
+  if (said === 'undo' && (state.undo ?? []).some((r) => r.at > last.at)) return false; // the router's newer change is the one meant
+  const age = ctx.now.getTime() - Date.parse(last.at);
+  if (!Number.isFinite(age) || age < 0) return false;
+  if (age > AUTO_UNDO_DAYS * DAY_MS) {
+    if (said === 'undo' && age > 2 * AUTO_UNDO_DAYS * DAY_MS) return false;
+    await ctx.say('reply', planCopy.autoUndoTooLate());
+    return true;
+  }
+  if (JSON.stringify(state.categoryPlan ?? null) !== JSON.stringify(last.after)) {
+    await ctx.say('reply', planCopy.planChangedSince());
+    return true;
+  }
+  state.categoryPlan = structuredClone(last.before);
+  const until = addDays(ctx.snap.today, AUTO_BLOCK_DAYS);
+  const blockedUntil = { ...state.planAuto?.blockedUntil };
+  for (const c of last.categories) blockedUntil[c] = blockedUntil[c] && blockedUntil[c]! > until ? blockedUntil[c] : until;
+  state.planAuto = { ...state.planAuto, last: { ...last, undone: true }, blockedUntil };
+  await ctx.say('reply', planCopy.autoUndone(last.categories));
+  return true;
 }
