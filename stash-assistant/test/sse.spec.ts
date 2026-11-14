@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createClock } from '../src/clock';
 import { buildServer, type AppHandlers } from '../src/server/routes';
+import { ADMIN_ENV, asAdmin } from './support/admin';
 import { attachSse, formatSse, passesFilter, toSse, type SseSink } from '../src/server/sse';
 import { createStore, newUserState } from '../src/store/store';
 import { recordInbound, recordOutbound } from '../src/transport/outbox';
@@ -115,7 +116,7 @@ describe('GET /api/stream over HTTP', () => {
     let listeners = 0;
     const orig = store.onChange.bind(store);
     store.onChange = (cb) => { listeners++; const off = orig(cb); return () => { listeners--; off(); }; };
-    const app = await buildServer({ store, clock, handlers: {} as AppHandlers, env: {}, webDir: '/nonexistent' });
+    const app = asAdmin(await buildServer({ store, clock, handlers: {} as AppHandlers, env: ADMIN_ENV, webDir: '/nonexistent' }));
 
     const res = await app.inject({ method: 'GET', url: '/api/stream?userId=u1', payloadAsStream: true });
     expect(res.statusCode).toBe(200);

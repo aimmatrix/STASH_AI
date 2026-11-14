@@ -4,7 +4,7 @@
 //
 // Run with scripts/early-access-buyers.ts (needs STRIPE_SECRET_KEY; a restricted
 // key with read access to Payment Links, Checkout Sessions and Charges is enough).
-import type { Fetch } from './stripe';
+import { stripeSignal, type Fetch } from './stripe';
 
 export const EARLY_ACCESS_LINK_URL = 'https://buy.stripe.com/9B63cwg5gap73Z42qyfnO01';
 
@@ -34,7 +34,7 @@ interface Session {
 }
 
 async function get<T>(key: string, f: Fetch, path: string): Promise<T> {
-  const res = await f(`https://api.stripe.com/v1${path}`, { headers: { Authorization: `Bearer ${key}` } });
+  const res = await f(`https://api.stripe.com/v1${path}`, { headers: { Authorization: `Bearer ${key}` }, signal: stripeSignal() });
   const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } } & T;
   if (!res.ok) throw new Error(body.error?.message ?? `Stripe answered ${res.status}`);
   return body;

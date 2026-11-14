@@ -1,60 +1,310 @@
-// The real sender: the simulator always mirrors every message; WhatsApp is
-// added only when the control-panel toggle is on, Twilio is configured, AND the
-// user's number is in ALLOWED_WHATSAPP_NUMBERS. Anyone else is never texted.
+// The real sender: the simulator always mirrors every message; on top of that
+// it goes to the app the person texts Stash on (flags.channel, WhatsApp by
+// default), but only when that app's control-panel toggle is on, the provider
+// is configured, AND their number is on that app's allow-list. Anyone else is
+// never texted.
 //
-// Sandbox limits to design around: the user must first text the join code;
-// free-form messages only go out within 24h of the user's last message to us;
-// sandbox membership expires after a few days.
-import type { Clock, OutboundKind, OutboundMessage, SendFn, Store, UserState, UserView } from '../types';
+// A number is only trusted once its owner has texted Stash first on that app (transport/trust.ts, task 3.2).
+// Until then nothing is sent to it on either app: a sign-up's welcome and first question (or intro and bank link) are
+// HELD and go the moment the person texts (flushHeld); every other message is recorded but never sent.
+//
+// WhatsApp (Twilio sandbox): the person must text the join code first; free-form
+// messages only go out within 24h of their last message. Outside that window only an
+// approved template goes, at most one a day, and only for the kinds the table in
+// transport/templates.ts allows (task 8.1); anything else is recorded and not sent.
+// iMessage (LoopMessage): the person must text Stash first, so messages before
+// that are held and sent the moment they do (flushHeld). Messages to someone who
+// hasn't texted in 24 hours are spaced 2 minutes apart (see loopmessage.ts).
+import type { Channel, Clock, OutboundKind, OutboundMessage, SendFn, SendOptions, SendRoute, Store, UserState, UserView } from '../types';
 import { normalisePhone } from '../store/store';
+import { maskUserId, safeError } from '../log';
+import { createPacer, imessageAllowList, loopConfig, sendIMessage } from './loopmessage';
 import { recordDelivery, recordOutbound } from './outbox';
-import { allowList, sendWhatsApp, twilioConfig } from './twilio';
+import { allowList, sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from './twilio';
+import { templateLanguage, templateSid, validCall, windowOpen } from './templates';
+import { timeZoneFor } from '../bank/countries';
+import { toLocalIsoDay } from '../clock';
+import { SIGN_UP_KINDS, allowListAdmits, hasTextedFirst, type AllowList } from './trust';
+import { LINK_TTL_MS, newToken, tokenLive } from '../brain/identity';
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
+/** LoopMessage's spacing for messages to people who haven't texted recently. */
+export const IMESSAGE_COLD_GAP_MS = 2 * 60 * 1000;
+
+type Env = Record<string, string | undefined>;
+type Delivery = NonNullable<OutboundMessage['delivery']>;
+
+export interface Sender extends SendFn {
+  /** Send, in order, the iMessages held until this person texted. Returns how many went. */
+  flushHeld(userId: string): Promise<number>;
+}
+
+/** True when some sign-up messages are waiting for this person to text Stash first (on either app). */
+export function hasHeld(state: UserState): boolean {
+  return state.outbox.some((m) => m.delivery?.status === 'held' && (m.delivery.channel === 'imessage' || m.delivery.channel === 'whatsapp'));
+}
+
+export function channelOf(state: UserState): Channel {
+  return state.flags.channel ?? 'whatsapp';
+}
+
+function within24h(iso: string | undefined, now: Date): boolean {
+  const ms = iso ? new Date(iso).getTime() : NaN;
+  const age = now.getTime() - ms;
+  return Number.isFinite(ms) && age >= 0 && age <= SESSION_MS;
+}
 
 export function createSender(o: {
   store: Store;
   clock: Clock;
-  env: Record<string, string | undefined>;
+  env: Env;
   fetchImpl?: typeof fetch;
   log?: (line: string) => void;
-}): SendFn {
+  /** Spacing for iMessages to people who haven't texted recently (tests pass a fake). */
+  pacer?: ReturnType<typeof createPacer>;
+}): Sender {
   const { store, clock, env, fetchImpl, log } = o;
-  return async (userId: string, kind: OutboundKind, text: string): Promise<OutboundMessage> => {
+  const pacer = o.pacer ?? createPacer(IMESSAGE_COLD_GAP_MS);
+
+  /**
+   * The LAST gate before anything leaves the process (task 5.1): called right before the provider is asked, so it also covers a message
+   * that waited (a held sign-up message being flushed, an iMessage queued by the pacer). A person who has since texted STOP (anything but the
+   * opt-out line) or was deleted gets nothing: the message is dropped, never sent late. Returns the delivery to record, or null to go ahead.
+   */
+  const blocked = (userId: string, kind: string, messageId: string, channel: Channel): Delivery | null => {
+    const cur = store.get(userId);
+    if (cur && !cur.profile.stopped) return null;
+    if (cur && kind === 'optout') return null;
+    log?.(`${channel} ${kind} to ${maskUserId(userId)}: dropped, ${cur ? 'they opted out' : 'they are gone'}`);
+    const d: Delivery = { channel, ok: false, status: 'stopped' };
+    if (cur) recordDelivery(store, userId, messageId, d);
+    return d;
+  };
+  /** Records a delivery unless the person was deleted while the provider was being asked. */
+  const record = (userId: string, messageId: string, d: Delivery): void => { if (store.get(userId)) recordDelivery(store, userId, messageId, d); };
+
+  /** The delivery for a provider's answer. `refused` only when it answered no (task 8.1): then the scheduler leaves the day free. */
+  const deliveryOf = (channel: Channel, r: SendResult): Delivery => {
+    const d: Delivery = { channel, ok: r.ok };
+    if (r.providerId) d.providerId = r.providerId;
+    if (r.error) d.error = r.error;
+    if (!r.ok && r.refused) d.status = 'refused';
+    return d;
+  };
+
+  const deliverIMessage = async (userId: string, kind: string, messageId: string, phone: string, text: string): Promise<Delivery> => {
+    const cfg = loopConfig(env);
+    if (!cfg) return { channel: 'simulator', ok: true };
+    const stop = blocked(userId, kind, messageId, 'imessage');
+    if (stop) return stop;
+    const r = await sendIMessage(cfg, phone, text, fetchImpl);
+    const d = deliveryOf('imessage', r);
+    log?.(`imessage ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
+    record(userId, messageId, d);
+    return d;
+  };
+
+  const deliverWhatsApp = async (userId: string, kind: string, messageId: string, phone: string, text: string): Promise<Delivery> => {
+    const cfg = twilioConfig(env);
+    if (!cfg) return { channel: 'simulator', ok: true };
+    const stop = blocked(userId, kind, messageId, 'whatsapp');
+    if (stop) return stop;
+    const r = await sendWhatsApp(cfg, phone, text, fetchImpl);
+    const d = deliveryOf('whatsapp', r);
+    log?.(`whatsapp ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
+    record(userId, messageId, d);
+    return d;
+  };
+
+  /** The person's own local day (the template-a-day rule counts on it). */
+  const localDay = (state: UserState): string => toLocalIsoDay(clock.now(), timeZoneFor(state.profile));
+
+  /**
+   * WhatsApp to a trusted number (task 8.1). Inside the 24-hour window: free text, as always. Outside it: only an approved template the
+   * table allows for this kind, built from engine figures by the caller, at most MAX_TEMPLATES_A_DAY (one) a day. FAIL-SAFE, in order:
+   * no template form for this message (no_window), no approved SID for it (no_template), today's template already gone (template_cap):
+   * nothing is sent, and none of these uses up the day's template. The day is CLAIMED before the provider is asked, so two sends at once
+   * can never both go; a definite refusal (4xx) gives it back.
+   */
+  const viaWhatsApp = async (state: UserState, kind: OutboundKind, message: OutboundMessage, phone: string, opts: SendOptions | undefined): Promise<Delivery> => {
+    const { userId } = state.profile;
+    if (windowOpen(state.flags.lastInboundAt, clock.now())) return deliverWhatsApp(userId, kind, message.id, phone, message.text);
+    const tpl = opts?.template;
+    if (!validCall(kind, tpl)) {
+      log?.(`whatsapp ${kind} to ${maskUserId(userId)}: not sent, outside the 24-hour window and it has no template`);
+      return { channel: 'whatsapp', ok: false, status: 'no_window' };
+    }
+    const lang = templateLanguage(phone);
+    const template = { name: tpl.name, lang };
+    const sid = templateSid(env, tpl.name, lang);
+    if (!sid) {
+      log?.(`whatsapp ${kind} to ${maskUserId(userId)}: not sent, no approved template id for ${tpl.name} (${lang})`);
+      return { channel: 'whatsapp', ok: false, status: 'no_template', template };
+    }
+    const today = localDay(state);
+    if (state.flags.lastTemplateDay === today) {
+      log?.(`whatsapp ${kind} to ${maskUserId(userId)}: not sent, today's template has already gone`);
+      return { channel: 'whatsapp', ok: false, status: 'template_cap', template };
+    }
+    const cfg = twilioConfig(env);
+    if (!cfg) return { channel: 'simulator', ok: true };
+    const stop = blocked(userId, kind, message.id, 'whatsapp');
+    if (stop) return stop;
+    // Claim the day before the await (never two templates in a day, even with two sends at once).
+    const cur = store.require(userId);
+    cur.flags.lastTemplateDay = today;
+    store.put(cur);
+    const r = await sendWhatsAppTemplate(cfg, phone, sid, tpl.vars, fetchImpl);
+    const d: Delivery = { ...deliveryOf('whatsapp', r), template };
+    if (d.status === 'refused') {
+      const now = store.get(userId);
+      if (now && now.flags.lastTemplateDay === today) { now.flags.lastTemplateDay = undefined; store.put(now); }
+    }
+    log?.(`whatsapp ${kind} to ${maskUserId(userId)}: template ${tpl.name} (${lang}) ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
+    record(userId, message.id, d);
+    return d;
+  };
+
+  /** The number has not texted Stash on this app: a sign-up message waits (held), anything else is not sent at all. */
+  const untrusted = (userId: string, channel: Channel, kind: OutboundKind): Delivery => {
+    if (SIGN_UP_KINDS.has(kind)) {
+      log?.(`${channel} ${kind} to ${maskUserId(userId)}: held until they text Stash`);
+      return { channel, ok: false, status: 'held' };
+    }
+    log?.(`${channel} ${kind} to ${maskUserId(userId)}: not sent, the number has not texted Stash first`);
+    return { channel, ok: false, status: 'unverified' };
+  };
+
+  const viaIMessage = async (state: UserState, message: OutboundMessage, phone: string): Promise<Delivery> => {
+    const { userId } = state.profile;
+    if (!hasTextedFirst(state, 'imessage')) return untrusted(userId, 'imessage', message.kind);
+    if (within24h(state.flags.lastIMessageAt, clock.now())) {
+      return deliverIMessage(userId, message.kind, message.id, phone, message.text);
+    }
+    // Not texted recently: LoopMessage wants these spaced out. Don't make the
+    // scheduler wait; the delivery is filled in when the pacer sends it.
+    void pacer.run(() => deliverIMessage(userId, message.kind, message.id, phone, message.text))
+      .catch((err) => { log?.(`imessage ${message.kind} to ${maskUserId(userId)}: failed (${safeError(err)})`); });
+    return { channel: 'imessage', ok: false, status: 'queued' };
+  };
+
+  const send = (async (userId: string, kind: OutboundKind, text: string, opts?: SendOptions): Promise<OutboundMessage> => {
+    // STOP (task 5.1): a number that has opted out is never sent anything but the answer to STOP, START, HELP or DELETE ('optout').
+    // This is the last gate, whatever asked for the send (scheduler, a late bank callback, a held message): the text is not even
+    // written to their thread. FAIL-SAFE: unsure who this is, or whether they stopped: a missing record is not stopped, but it is not sent either (require throws).
+    if (store.require(userId).profile.stopped && kind !== 'optout') {
+      log?.(`${kind} to ${maskUserId(userId)}: not sent, they have opted out`);
+      return { id: 'stopped', userId, kind, text, at: clock.now().toISOString(), delivery: { channel: 'simulator', ok: false, status: 'stopped' } };
+    }
     const message = recordOutbound(store, clock, userId, kind, text); // always: the simulator mirrors everything
     const state = store.require(userId);
-    const cfg = twilioConfig(env);
     const phone = normalisePhone(state.profile.phone);
-    const allowed = allowList(env).includes(phone);
+    const channel = channelOf(state);
 
-    let delivery: NonNullable<OutboundMessage['delivery']>;
-    if (state.flags.sendToWhatsApp && cfg && allowed) {
-      const r = await sendWhatsApp(cfg, phone, text, fetchImpl);
-      delivery = { channel: 'whatsapp', ok: r.ok };
-      if (r.providerId) delivery.providerId = r.providerId;
-      if (r.error) delivery.error = r.error;
-      log?.(`whatsapp ${kind} to ${userId}: ${r.ok ? 'sent' : `failed (${r.error})`}`);
-    } else {
-      if (state.flags.sendToWhatsApp) {
-        log?.(`whatsapp ${kind} to ${userId}: suppressed (${cfg ? 'number not in allow-list' : 'Twilio not configured'})`);
+    let delivery: Delivery = { channel: 'simulator', ok: true };
+    // The allow-list, with the same admission rule inbound uses (task 8.2, transport/trust.ts allowListAdmits): a number the open list
+    // (`*`) does not let in (in the beta, anyone but a founder) is never sent anything but the answer to STOP, START or DELETE ('optout').
+    const admits = (list: AllowList) => list.includes(phone) && (kind === 'optout' || allowListAdmits(env, list, phone, state.profile, clock.now()));
+    if (channel === 'imessage') {
+      const cfg = loopConfig(env);
+      const allowed = admits(imessageAllowList(env));
+      if (state.flags.sendToIMessage && cfg && allowed) {
+        delivery = await viaIMessage(state, message, phone);
+      } else if (state.flags.sendToIMessage) {
+        log?.(`imessage ${kind} to ${maskUserId(userId)}: suppressed (${cfg ? 'number not in allow-list' : 'LoopMessage not configured'})`);
       }
-      delivery = { channel: 'simulator', ok: true };
+    } else {
+      const cfg = twilioConfig(env);
+      const allowed = admits(allowList(env));
+      if (state.flags.sendToWhatsApp && cfg && allowed) {
+        delivery = hasTextedFirst(state, 'whatsapp') ? await viaWhatsApp(state, kind, message, phone, opts) : untrusted(userId, 'whatsapp', kind);
+      } else if (state.flags.sendToWhatsApp) {
+        log?.(`whatsapp ${kind} to ${maskUserId(userId)}: suppressed (${cfg ? 'number not in allow-list' : 'Twilio not configured'})`);
+      }
     }
-    recordDelivery(store, userId, message.id, delivery);
-    return { ...message, delivery };
+    // A queued iMessage may already have been delivered by the time we get here; keep that result.
+    const current = store.get(userId)?.outbox.find((m) => m.id === message.id)?.delivery;
+    if (!current) record(userId, message.id, delivery);
+    return { ...message, delivery: current ?? delivery };
+  }) as Sender;
+
+  /**
+   * The pre-flight the scheduler asks before it decides what goes (SendFn.route): 'template' only when a message would really go to
+   * WhatsApp (the app they are on, the toggle on, Twilio set up, the number allowed and trusted) and the 24-hour window is closed.
+   * Everything else is 'free' (the send itself still refuses a stopped or untrusted number).
+   */
+  send.route = (userId: string): SendRoute => {
+    const state = store.get(userId);
+    if (!state || channelOf(state) !== 'whatsapp') return { via: 'free' };
+    const phone = normalisePhone(state.profile.phone);
+    const list = allowList(env);
+    if (!state.flags.sendToWhatsApp || !twilioConfig(env) || !list.includes(phone) || !allowListAdmits(env, list, phone, state.profile, clock.now())
+      || !hasTextedFirst(state, 'whatsapp')) return { via: 'free' };
+    if (windowOpen(state.flags.lastInboundAt, clock.now())) return { via: 'free' };
+    const lang = templateLanguage(phone);
+    return { via: 'template', lang, usedToday: state.flags.lastTemplateDay === localDay(state), ready: (name) => templateSid(env, name, lang) !== null };
   };
+
+  send.flushHeld = async (userId: string) => {
+    const state = store.require(userId);
+    if (state.profile.stopped) return 0; // opted out: held sign-up messages are never released
+    const held = state.outbox.filter((m) => m.delivery?.status === 'held' && (m.delivery.channel === 'imessage' || m.delivery.channel === 'whatsapp'));
+    if (held.length === 0) return 0;
+    const phone = normalisePhone(state.profile.phone);
+    // They go on the app the person is on NOW (the last one they texted on), and only once they have texted on it.
+    const channel = channelOf(state);
+    if (!hasTextedFirst(state, channel)) return 0;
+    const list = channel === 'imessage' ? imessageAllowList(env) : allowList(env);
+    if (!list.includes(phone) || !allowListAdmits(env, list, phone, state.profile, clock.now())) return 0; // task 8.2: not let in
+    if (channel === 'imessage') {
+      if (!loopConfig(env) || !state.flags.sendToIMessage) return 0;
+    } else if (!twilioConfig(env) || !state.flags.sendToWhatsApp) {
+      return 0;
+    }
+    // CLAIM them before the first await: from here no other caller (a second text arriving at once, a second flush) sees them as
+    // held, so none can be sent twice. FAIL-SAFE: a claimed message is sent at most once. If this process stops before its send is
+    // recorded, it stays 'sending' and is never sent again (a lost welcome is better than a second one).
+    const now = clock.now();
+    const ob = state.onboarding;
+    if (ob && held.some((m) => m.kind === 'link' && m.text.includes(ob.linkToken)) && !tokenLive(ob.linkTokenAt, LINK_TTL_MS, now)) {
+      // The link in a held text is released only now: if it has gone stale since sign-up, make it again so the first link works.
+      const fresh = newToken();
+      for (const m of held) m.text = m.text.split(ob.linkToken).join(fresh);
+      ob.linkToken = fresh;
+      ob.linkTokenAt = now.toISOString();
+      ob.linkMeta = undefined;
+    }
+    for (const m of held) m.delivery = { channel, ok: false, status: 'sending' };
+    store.put(state);
+    for (const m of held) {
+      if (channel === 'imessage') await deliverIMessage(userId, m.kind, m.id, phone, m.text);
+      else await deliverWhatsApp(userId, m.kind, m.id, phone, m.text);
+    }
+    return held.length;
+  };
+
+  return send;
 }
 
 /** What the control panel shows about the WhatsApp channel for one user. */
-export function whatsappStatus(state: UserState, env: Record<string, string | undefined>, now: Date): UserView['whatsapp'] {
+export function whatsappStatus(state: UserState, env: Env, now: Date): UserView['whatsapp'] {
   const last = state.flags.lastInboundAt;
-  const lastMs = last ? new Date(last).getTime() : NaN;
-  const age = now.getTime() - lastMs;
   return {
     configured: twilioConfig(env) !== null,
     allowed: allowList(env).includes(normalisePhone(state.profile.phone)),
     enabled: state.flags.sendToWhatsApp,
-    sessionOpen: Number.isFinite(lastMs) && age >= 0 && age <= SESSION_MS,
+    sessionOpen: windowOpen(last, now),
     lastInboundAt: last,
+  };
+}
+
+/** What the control panel shows about the iMessage channel for one user. */
+export function imessageStatus(state: UserState, env: Env): UserView['imessage'] {
+  return {
+    configured: loopConfig(env) !== null,
+    allowed: imessageAllowList(env).includes(normalisePhone(state.profile.phone)),
+    enabled: state.flags.sendToIMessage === true,
+    started: Boolean(state.flags.lastIMessageAt),
+    lastInboundAt: state.flags.lastIMessageAt,
   };
 }

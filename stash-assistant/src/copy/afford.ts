@@ -3,7 +3,9 @@
 // every figure comes in as an argument, one '?' at most, kind tone, no shame words.
 import type { Pence } from '../types';
 import { floorToPound } from '../money';
-import { bold, money } from './format';
+import { bold, exampleMoney, money } from './format';
+import { CURRENCY_SYMBOL, formatIn } from '../money';
+import type { CurrencyCode } from '../types';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -40,17 +42,42 @@ export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence;
   return `${lead} would leave you ${bold(money(left))} for the rest of the week.`;
 }
 
+const CURRENCY_NAME: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira' };
+
+/**
+ * CURRENCY_MISMATCH_REPLY, the one function for it (task 2.4; OWNER QUESTION: this wording and "log nothing" are the build
+ * default). A user whose Stash is in one currency typed an amount in the other ('₦500,000' on a pound account, '£20' on a naira
+ * one). Nothing is logged, saved or converted: it is shown back ONLY with the sign they typed, and they are asked to send it in
+ * their own. FAIL-SAFE: a user's sentence we are unsure of logs nothing and gets one short line.
+ */
+export function currencyMismatch(i: { typed: CurrencyCode; mine: CurrencyCode; amount: Pence }): string {
+  return `Your Stash is in ${CURRENCY_NAME[i.mine]}, so I can't add ${formatIn(i.typed, i.amount)}. Send it in ${CURRENCY_SYMBOL[i.mine]}?`;
+}
+
+/**
+ * AMOUNT_OVER_CAP_REPLY: the amount typed is above the most Stash will log in one go (THRESHOLDS.amount_cap, per currency).
+ * Nothing is logged. FAIL-SAFE: a figure we cannot trust logs nothing and gets one short line.
+ */
+export function amountTooLarge(): string {
+  return `That's more than I can log in one go. Try a smaller amount, like ${exampleMoney('lunch')}?`;
+}
+
+/** The same refusal for a goal's target (AMOUNT_OVER_CAP_REPLY): nothing is saved. */
+export function goalTooLarge(): string {
+  return `That's more than I can plan for in one goal. Try a smaller target, like ${exampleMoney('goal')}?`;
+}
+
 /** Ask for the weekly amount (a variable-income question answered with "a different amount"). */
 export function askWeeklyAmount(): string {
   return 'How much a week should I plan on?';
 }
 
 export function amountAgain(): string {
-  return 'I need an amount, like £150. How much a week should I plan on?';
+  return `I need an amount, like ${exampleMoney('weekly')}. How much a week should I plan on?`;
 }
 
 export function goalTargetAgain(): string {
-  return 'I need an amount, like £400. How much do you want to save?';
+  return `I need an amount, like ${exampleMoney('goal')}. How much do you want to save?`;
 }
 
 /** No '?' anywhere. */
@@ -73,7 +100,7 @@ export function noted(): string {
 }
 
 export function noGoalYet(): string {
-  return 'You don\'t have a goal yet. Text something like "save £400 for a holiday by March" to start one.';
+  return `You don't have a goal yet. Text something like "save ${exampleMoney('goal')} for a holiday by March" to start one.`;
 }
 
 export function goalNotFound(i: { names: string[] }): string {

@@ -9,6 +9,8 @@ import type { AnswerRule, Analysis, IsoDay, Pence, Question, Txn } from '../type
 import { diffDays } from '../clock';
 import { categoriseAll } from './categorise';
 import { detectIncome } from './income';
+import { resolveMoves } from './moves';
+import { matchRefunds } from './refunds';
 import { normaliseKey, slugKey } from './normalise';
 import { buildQuestions } from './questions';
 import { detectObligations } from './recurring';
@@ -19,6 +21,8 @@ export interface AnalyseInput {
   asOf: IsoDay;
   rules?: AnswerRule[];
   prior?: Question[]; // persisted question state; statuses are carried over by question id
+  /** The chat asks one question for all the pay that changes a lot (engine/questions.ts mergeVariableIncome). */
+  mergeVariableIncome?: boolean;
 }
 
 /** Money-out txns whose payee the user has called a one-off. */
@@ -33,13 +37,14 @@ function withoutOneOffs(txns: Txn[], rules: AnswerRule[]): Txn[] {
 
 export function analyse(i: AnalyseInput): Analysis {
   const rules = i.rules ?? [];
-  const txns = categoriseAll(i.txns.filter((t) => t.date <= i.asOf), rules);
+  // Moves between the user's own accounts and a card's own payments are told apart first (engine/moves.ts), and a refund is matched to its purchase (engine/refunds.ts).
+  const txns = categoriseAll(matchRefunds(resolveMoves(i.txns.filter((t) => t.date <= i.asOf), i.asOf, rules)), rules);
   const incomes = detectIncome(txns, i.asOf, rules);
   const incomeWeekly = incomes.filter((s) => s.counted).reduce((s, x) => s + x.weeklyEstimate, 0);
   const obligations = detectObligations(txns, i.asOf, { rules, incomeWeekly });
   const spending = spendingProfile(withoutOneOffs(txns, rules), obligations, i.asOf);
   const first = txns.reduce<IsoDay | undefined>((m, t) => (!m || t.date < m ? t.date : m), undefined);
-  const questions = buildQuestions({ txns, incomes, obligations, spending, asOf: i.asOf, rules }, i.prior);
+  const questions = buildQuestions({ txns, incomes, obligations, spending, asOf: i.asOf, rules, ...(i.mergeVariableIncome ? { mergeVariableIncome: true } : {}) }, i.prior);
   return {
     asOf: i.asOf,
     historyDays: first ? diffDays(first, i.asOf) : 0,

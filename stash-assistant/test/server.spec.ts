@@ -8,6 +8,8 @@ import { buildServer, mergeThread, type AppHandlers } from '../src/server/routes
 import { createStore, newUserState } from '../src/store/store';
 import { recordInbound, recordOutbound } from '../src/transport/outbox';
 import { computeSignature } from '../src/transport/twilio';
+import { ADMIN_ENV, asAdmin } from './support/admin';
+import { TEXT_FIRST_LINE } from '../src/copy/linking';
 import { SCENARIOS, type Clock, type Store, type UserView } from '../src/types';
 
 const ALLOWED = '+447700900123';
@@ -19,6 +21,7 @@ const env = {
   TWILIO_WHATSAPP_FROM: 'whatsapp:+14155238886',
   ALLOWED_WHATSAPP_NUMBERS: ALLOWED,
   PUBLIC_BASE_URL: `${BASE}/`,
+  ...ADMIN_ENV,
 };
 
 const webDir = mkdtempSync(join(tmpdir(), 'stash-web-'));
@@ -68,8 +71,9 @@ async function boot(extra: { webhookWaitMs?: number; env?: Record<string, string
     advanceClock: async (m) => { rec('advanceClock', m); clock.advanceMinutes(m); },
     reset: async (userId) => { rec('reset', userId); },
     setWhatsApp: (userId, on) => { rec('setWhatsApp', userId, on); },
+    setIMessage: (userId, on) => { rec('setIMessage', userId, on); },
   };
-  app = await buildServer({ store, clock, handlers, env: extra.env ?? env, webDir, llm: true, webhookWaitMs: extra.webhookWaitMs });
+  app = asAdmin(await buildServer({ store, clock, handlers, env: extra.env ?? env, webDir, llm: true, webhookWaitMs: extra.webhookWaitMs }));
 }
 
 beforeEach(async () => { await boot(); });
@@ -95,7 +99,7 @@ describe('pages and assets', () => {
   });
   it('answers a missing page with a plain JSON 404', async () => {
     const missing = createStore();
-    const bare = await buildServer({ store: missing, clock, handlers: {} as AppHandlers, env: {}, webDir: join(webDir, 'does-not-exist') });
+    const bare = asAdmin(await buildServer({ store: missing, clock, handlers: {} as AppHandlers, env: ADMIN_ENV, webDir: join(webDir, 'does-not-exist') }));
     const r = await bare.inject({ method: 'GET', url: '/' });
     expect(r.statusCode).toBe(404);
     expect(r.json()).toEqual({ error: 'That page does not exist.' });
@@ -105,7 +109,11 @@ describe('pages and assets', () => {
 describe('read-only routes', () => {
   it('health shows no secrets', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/health' });
-    expect(r.json()).toEqual({ ok: true, whatsapp: { configured: true }, llm: true });
+    expect(r.json()).toEqual({
+      ok: true, status: 'ok', version: 'unknown', uptimeSeconds: 0, store: { ok: true }, clock: 'virtual', ticker: { on: false },
+      whatsapp: { configured: true }, imessage: { configured: false }, llm: true,
+      stripe: { configured: false }, bank: { truelayer: { configured: false }, mono: { configured: false } },
+    });
     expect(r.body).not.toContain(TOKEN);
   });
   it('personas and scenarios', async () => {
@@ -168,8 +176,8 @@ describe('POST /api/onboard', () => {
   it('passes trimmed values to the handler and returns the userId', async () => {
     const r = await post('/api/onboard', good);
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ userId: 'u9' });
-    expect(calls.onboard[0][0]).toEqual({ name: 'Sam', phone: '07700 900123', personaId: 'sam', consent: true });
+    expect(r.json()).toEqual({ userId: 'u9', textFirst: TEXT_FIRST_LINE });
+    expect(calls.onboard[0][0]).toEqual({ name: 'Sam', phone: '07700 900123', personaId: 'sam', consent: true, channel: 'whatsapp' });
   });
   it('rejects bad bodies with one plain sentence', async () => {
     for (const bad of [

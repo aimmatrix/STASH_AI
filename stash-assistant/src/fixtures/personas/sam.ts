@@ -1,4 +1,4 @@
-// Sam, 26, salaried. PLAN.md section 6.
+// Sam, 26, salaried. PLAN.md section 1.1.
 import type { IsoDay, Persona } from '../../types';
 import { addDays, daysInMonth } from '../../clock';
 import {

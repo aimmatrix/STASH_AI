@@ -1,0 +1,25 @@
+{
+  "accounts": [
+    {
+      "account_id": "acc_current_0000000000000000001",
+      "balances": { "available": 1203.42, "current": 1210.17, "iso_currency_code": "GBP", "limit": null, "unofficial_currency_code": null },
+      "mask": "0000",
+      "name": "Current Account",
+      "official_name": "Monzo Current Account",
+      "subtype": "checking",
+      "type": "depository"
+    }
+  ],
+  "numbers": {
+    "ach": [],
+    "eft": [],
+    "bacs": [
+      { "account": "80000000", "account_id": "acc_current_0000000000000000001", "sort_code": "040004" }
+    ],
+    "international": [
+      { "account_id": "acc_current_0000000000000000001", "bic": "MONZGB21XXX", "iban": "GB23MONZ04000480000000" }
+    ]
+  },
+  "item": { "consent_expiration_time": "2027-02-12T09:04:05Z", "error": null, "institution_id": "ins_117243", "item_id": "M5eVJqLnv3tbzdngLDp9FL5OlDNxlNhlE55op" },
+  "request_id": "m8MDnv9okwxFNBV"
+}

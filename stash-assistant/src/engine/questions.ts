@@ -1,4 +1,4 @@
-// Turn what detection is unsure about into questions (PLAN.md section 4,
+// Turn what detection is unsure about into questions (PLAN.md section 2, "Questions",
 // "What always raises a question"). Pure: asOf is passed in, no I/O.
 //
 // One question per (kind, subject). Subjects with an answer rule are never
@@ -16,7 +16,9 @@ import { formatExact, formatMoney } from '../money';
 import { coefficientOfVariation, median } from './cadence';
 import { categorise } from './categorise';
 import { isDiscretionarySpend } from './filters';
+import { isCardCompanyPayment, transferKey } from './moves';
 import { isPersonToPerson, normaliseKey, slugKey, titleCaseKey } from './normalise';
+import { decodeSplitAsk } from './splitMatch';
 
 export interface BuildQuestionsInput {
   txns: Txn[];
@@ -25,9 +27,15 @@ export interface BuildQuestionsInput {
   spending: CategorySpend[];
   asOf: IsoDay;
   rules: AnswerRule[];
+  /**
+   * Ask ONE variable_income question for every pay that changes a lot (instead of one each), for the chat (brain/context.ts). Off by default
+   * so the per-stream questions stay what the engine's own tests and the control panel's analysis read. Fewer questions, never fewer answers:
+   * see the merged question below.
+   */
+  mergeVariableIncome?: boolean;
 }
 
-// Thresholds from PLAN.md section 4.
+// Thresholds from PLAN.md section 2 ("Questions").
 const AMOUNT_CHANGE = 0.15;          // latest vs median of earlier payments
 const STABLE_BEFORE_CV = 0.2;        // earlier payments must have been fairly steady
 const REFUND_LOOKBACK_DAYS = 60;     // merchant paid within this long before the credit
@@ -43,15 +51,42 @@ export function questionId(kind: QuestionKind, subject: string): string {
 
 const STATUS_ORDER: Record<Question['status'], number> = { queued: 0, asked: 0, answered: 1, skipped: 1 };
 
-function byImpact(a: Question, b: Question): number {
-  return b.impactWeekly - a.impactWeekly || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
+/**
+ * Task 10.2: a basket question ("You were at Tesco again, £15.20. What did you get?") never moves a figure, so it always ranks after
+ * every money question, whatever their impact (money questions rank first). With BASKETS_ENABLED unset none exists, so the order
+ * of every other question is exactly as before.
+ */
+const rankOf = (q: Question): number => (q.kind === 'basket' ? 1 : q.kind === 'split_paid' ? splitRank(q) : 0);
+
+/**
+ * Task 11.4: a split_paid question about a credit (money held until it is answered) ranks with the money questions; a nudge or a
+ * "Jay says they've paid" question moves no figure, so it ranks after them (and before a basket question).
+ */
+function splitRank(q: Question): number {
+  return decodeSplitAsk(q.subjectId)?.t === 'match' ? 0 : 0.5;
 }
 
-/** The highest-impact question still waiting to be asked. */
-export function nextQuestion(questions: Question[]): Question | undefined {
+function byImpact(a: Question, b: Question): number {
+  return rankOf(a) - rankOf(b) || b.impactWeekly - a.impactWeekly || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
+}
+
+/**
+ * A queued basket question is about one visit: it may ride a message on the visit's day and the day after (BASKET_QUEUE_DAYS = 2 days
+ * in all), then it is dropped unasked (marked skipped with no askedAt, so the ask-once ledger never counts it as ignored).
+ */
+export const BASKET_QUEUE_DAYS = 2;
+
+/**
+ * The highest-impact question still waiting to be asked. Task 11.4: a split_paid question ("Has Jay paid the £20 for dinner?") only
+ * ever rides a message going out anyway, so it is returned only to the one caller that adds a question to such a message
+ * (scheduler.ts withQuestion, `carry: true`); every other caller (a question as its own message, the first chat) never sees one.
+ * With SPLIT_ENABLED unset none exists, so every caller gets exactly what it got before.
+ */
+export function nextQuestion(questions: Question[], o: { carry?: boolean } = {}): Question | undefined {
   let best: Question | undefined;
   for (const q of questions) {
     if (q.status !== 'queued') continue;
+    if (q.kind === 'split_paid' && !o.carry) continue;
     if (!best || byImpact(q, best) < 0) best = q;
   }
   return best;
@@ -121,6 +156,17 @@ function cadencePhrase(c: Obligation['cadence']): string {
   }
 }
 
+/** One pay-like credit seen once (engine/income.ts singleSalaryLike): the only way a payer that is not a person has one sighting. */
+function isSinglePay(s: IncomeStream): boolean {
+  return s.txnIds.length === 1 && s.kind !== 'person';
+}
+
+/** 'A', 'A and B', 'A, B and C'. */
+export function joinList(parts: string[]): string {
+  if (parts.length <= 1) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
 function incomePhrase(s: IncomeStream): string {
   switch (s.cadence) {
     case 'weekly': return 'most weeks';
@@ -162,16 +208,25 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
 
   // --- 1. p2p_in: money in from a person that we cannot place ---
   for (const s of incomes) {
-    if (s.kind !== 'person' || s.status !== 'needs_answer' || hasRule(rules, s.key, 'in')) continue;
+    // A person, or any other payer Stash left uncounted and cannot place: never left in limbo without a question. (Two payments
+    // on a cycle from a non-person are asked as few_sightings below instead.)
+    // A pay seen once is asked about as few_sightings below, so it is never asked twice.
+    const limbo = s.kind !== 'person' && s.status === 'needs_answer' && !s.counted && !isSinglePay(s)
+      && !(s.txnIds.length === 2 && s.cadence !== 'irregular');
+    if ((s.kind !== 'person' && !limbo) || s.status !== 'needs_answer' || hasRule(rules, s.key, 'in')) continue;
     const n = s.txnIds.length;
     const about = s.pattern === 'fixed' ? '' : 'about ';
     const amount = formatMoney(s.typicalAmount);
     const times = n <= 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
-    const prompt = s.cadence !== 'irregular' && n >= 3
-      ? `You get ${about || 'about '}${amount} from ${s.key} ${incomePhrase(s)}. What is it?`
-      : `${s.key} has sent you ${about}${amount} ${times}. What is it?`;
+    const company = s.kind !== 'person';
+    // A company or platform paying in is not "someone paying me back": its question says so in plain words.
+    const prompt = company
+      ? `${s.key} has paid you ${about}${amount} ${times}. What is it?`
+      : s.cadence !== 'irregular' && n >= 3
+        ? `You get ${about || 'about '}${amount} from ${s.key} ${incomePhrase(s)}. What is it?`
+        : `${s.key} has sent you ${about}${amount} ${times}. What is it?`;
     out.push(ask('p2p_in', s.key, prompt,
-      ['Part of my income', 'Someone paying me back', 'Something else'],
+      company ? ['Part of my income', 'A refund or money back', 'Something else'] : ['Part of my income', 'Someone paying me back', 'Something else'],
       [incomeEffect(s, 'confirmed', true), incomeEffect(s, 'excluded', false), incomeEffect(s, 'excluded', false)],
       s.weeklyEstimate));
     raised.add(`p2p_in:${slugKey(s.key)}`);
@@ -234,14 +289,52 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
     }
   }
 
+  // --- 4b. own_or_spend: a transfer out Stash cannot place (engine/moves.ts unmatchedTransferOut) ---
+  // Asked under TRANSFER_ANSWER_KEY (engine/moves.ts transferKey), and only about the last ONE_OFF_DAYS: an older one changes
+  // nothing now, so it is not asked about and keeps counting (UNCERTAIN_MONEY_RULE).
+  {
+    const byPayee = new Map<string, Txn[]>();
+    for (const t of i.txns) {
+      if (!t.unsure || !inLast(t.date, asOf, ONE_OFF_DAYS)) continue;
+      const k = transferKey(t);
+      const slug = slugKey(k);
+      if (!k || rules.some((r) => r.direction !== 'in' && (r.meaning === 'own_account' || r.meaning === 'spending') && slugKey(r.key) === slug)) continue;
+      const list = byPayee.get(k);
+      if (list) list.push(t); else byPayee.set(k, [t]);
+    }
+    for (const [key, list] of byPayee) {
+      const latest = list.reduce((m, t) => (t.date >= m.date ? t : m), list[0]);
+      out.push(ask('own_or_spend', key,
+        // To the penny: the answer is kept for this amount, so the question must show it (£150.50, not £151).
+        `Was the ${formatExact(-latest.amount)} to ${bankName(latest).replace(/^(?:TO|FROM)\s+/, '')} your own account, or spending?`,
+        ['My own account', 'Spending'], [{ type: 'none' }, { type: 'none' }], -latest.amount / 52));
+    }
+  }
+
   // --- 5. variable_income: a counted income that changes a lot ---
-  for (const s of incomes) {
-    if (!s.counted || s.kind === 'person' || s.pattern === 'fixed' || hasRule(rules, s.key, 'in')) continue;
-    const name = s.kind === 'gig' ? `Your ${s.label} pay` : `Your pay from ${s.key}`;
-    out.push(ask('variable_income', s.key,
-      `${name} changes a lot. I'll plan on ${formatMoney(s.weeklyEstimate)} a week, your quieter weeks. OK?`,
-      ["Yes, that works", 'Use a different amount'],
-      [incomeEffect(s, 'confirmed', true), { type: 'ask_free_text' }], s.weeklyEstimate));
+  const variable = incomes.filter((s) => s.counted && s.kind !== 'person' && s.pattern !== 'fixed' && !hasRule(rules, s.key, 'in'));
+  const mergedSubject = variable.map((s) => s.key).sort().join('+');
+  // "No, one by one" on the merged question (below) puts the streams back to one question each: they are asked, never dropped.
+  const askedOneByOne = prior.some((p) => p.id === questionId('variable_income', mergedSubject) && p.status === 'answered' && p.answer === '2');
+  if (i.mergeVariableIncome && variable.length >= 2 && !askedOneByOne) {
+    // ONE question for all of them (the first chat is very short: two near-identical questions in a row read as spam). The answer applies
+    // to every stream named in subjectId (engine/answers.ts, as duplicate_sub does). "Yes" pins each stream at the figure shown; the other
+    // option does NOT guess one figure for several payers: it asks about them one by one.
+    const streams = [...variable].sort((a, b) => a.key.localeCompare(b.key));
+    const plan = streams.map((s, n) => `${n === 0 ? `${formatMoney(s.weeklyEstimate)} a week` : formatMoney(s.weeklyEstimate)} for ${s.kind === 'gig' ? s.label : s.key}`);
+    const names = streams.map((s) => (s.kind === 'gig' ? s.label : s.key));
+    out.push(ask('variable_income', mergedSubject,
+      `Your pay from ${joinList(names)} changes a lot, so I'll plan on ${joinList(plan)} (your quieter weeks). OK?`,
+      ['Yes, that works', 'No, ask me one by one'],
+      [{ type: 'none' }, { type: 'none' }], streams.reduce((sum, s) => sum + s.weeklyEstimate, 0)));
+  } else {
+    for (const s of variable) {
+      const name = s.kind === 'gig' ? `Your ${s.label} pay` : `Your pay from ${s.key}`;
+      out.push(ask('variable_income', s.key,
+        `${name} changes a lot, so I'll plan on ${formatMoney(s.weeklyEstimate)} a week (your quieter weeks). OK?`,
+        ["Yes, that works", 'Use a different amount'],
+        [incomeEffect(s, 'confirmed', true), { type: 'ask_free_text' }], s.weeklyEstimate));
+    }
   }
 
   // --- 6. few_sightings: only two sightings of a possible cycle (not a person) ---
@@ -255,7 +348,17 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       [obligationEffect(o, 'confirmed', true), obligationEffect(o, 'excluded', false)], o.weeklyEquivalent));
   }
   for (const s of incomes) {
-    if (s.txnIds.length !== 2 || s.cadence === 'irregular' || s.kind === 'person' || hasRule(rules, s.key, 'in')) continue;
+    if (s.kind === 'person' || hasRule(rules, s.key, 'in')) continue;
+    // A pay seen once (still waiting): its own wording; the answer is the same two options as for two sightings.
+    if (isSinglePay(s)) {
+      if (s.status !== 'needs_answer') continue;
+      out.push(ask('few_sightings', s.key,
+        `${s.key} paid you ${formatMoney(s.typicalAmount)}, and I've only seen it once. Is it your regular pay?`,
+        ["Yes, it's my regular pay", 'No, a one-off'],
+        [incomeEffect(s, 'confirmed', true), incomeEffect(s, 'excluded', false)], s.weeklyEstimate));
+      continue;
+    }
+    if (s.txnIds.length !== 2 || s.cadence === 'irregular') continue;
     out.push(ask('few_sightings', s.key,
       `I've only seen the ${formatMoney(s.typicalAmount)} from ${s.key} twice. Is it a regular payment?`,
       ["Yes, it's regular", 'No, a one-off'],
@@ -323,7 +426,7 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       const category = t.category ?? categorise(t, rules).category;
       if (!isDiscretionarySpend({ ...t, category }, obligationIds)) continue;
       discretionary += -t.amount;
-      if (t.type === 'card' && categorise(t, rules).confidence < 0.5) {
+      if (t.type === 'card' && t.categoryFrom !== 'library' && categorise(t, rules).confidence < 0.5) {
         const e = unknown.get(key);
         if (e) { e.total += -t.amount; if (t.date >= e.latest.date) e.latest = t; }
         else unknown.set(key, { total: -t.amount, latest: t });
@@ -344,6 +447,8 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
       const big = new Map<string, Txn[]>();
       for (const t of i.txns) {
         if (t.amount >= 0 || t.type === 'atm' || !inLast(t.date, asOf, ONE_OFF_DAYS)) continue;
+        // A card bill is the card's own purchases, and a transfer already being asked about is not asked about twice.
+        if (isCardCompanyPayment(t) || t.unsure) continue;
         if (-t.amount <= threshold) continue;
         const category = t.category ?? categorise(t, rules).category;
         if (!isDiscretionarySpend({ ...t, category }, obligationIds)) continue;
@@ -363,11 +468,11 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
     }
   }
 
-  return merge(out, prior);
+  return merge(out, prior, asOf);
 }
 
 /** Carry state over from `prior`, drop duplicates, keep answered/skipped history after the live ones. */
-function merge(generated: Question[], prior: Question[]): Question[] {
+function merge(generated: Question[], prior: Question[], asOf: IsoDay): Question[] {
   const priorById = new Map<string, Question>();
   for (const p of prior) priorById.set(p.id, p);
 
@@ -378,10 +483,22 @@ function merge(generated: Question[], prior: Question[]): Question[] {
     if (p && (p.status === 'answered' || p.status === 'skipped')) continue; // stays in history, not re-asked
     live.set(q.id, p ? { ...q, status: p.status, ...(p.askedAt ? { askedAt: p.askedAt } : {}) } : q);
   }
+  // Task 10.2: a basket question is raised by brain/basketAsk.ts, not from the history, so a waiting one is carried over as it is
+  // (none exists with BASKETS_ENABLED unset). A queued one older than BASKET_QUEUE_DAYS is dropped unasked.
+  const stale: Question[] = [];
+  for (const p of prior) {
+    // Task 11.4: a split_paid question is raised by brain/splitPaid.ts, not from the history, so a waiting one is carried over as it is
+    // (none exists with SPLIT_ENABLED unset); splitPaid.ts closes it when its share is settled another way.
+    if (p.kind === 'split_paid' && (p.status === 'queued' || p.status === 'asked') && !live.has(p.id)) { live.set(p.id, p); continue; }
+    if (p.kind !== 'basket' || (p.status !== 'queued' && p.status !== 'asked') || live.has(p.id)) continue;
+    const day = p.basket?.day;
+    if (p.status === 'queued' && (!day || diffDays(day, asOf) >= BASKET_QUEUE_DAYS)) stale.push({ ...p, status: 'skipped' });
+    else live.set(p.id, p);
+  }
 
   const history: Question[] = [];
   const seen = new Set<string>();
-  for (const p of prior) {
+  for (const p of [...prior, ...stale]) {
     if ((p.status !== 'answered' && p.status !== 'skipped') || seen.has(p.id)) continue;
     seen.add(p.id);
     history.push(p);

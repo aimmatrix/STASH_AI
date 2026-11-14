@@ -3,27 +3,12 @@
 ## Mon 9 Nov 2026
 
 **09:00 Stash · welcome**
-> Hey Priya 👋 I'm Stash. I've read your last 12 months so you don't have to.
->
-> *You've got £187 to spend this week*
-> That's about £26 a day, Mon to Sun.
->
-> 💼 Money in:
-> Student loan £2,900 3 times a year
-> BEAN THERE CAFE LTD about £206 every 2 weeks
-> Money from Mum £50 every week
-> 🏠 Already taken care of (£135 a week set aside):
-> Rent £1,650 every 3 months, giffgaff £10, Apple Music £5.99, Spotify £5.99, Duolingo £2.99 every week
->
-> Where it usually goes:
-> 🍔 Food £36 a week · 🎬 Entertainment £17 · 🚆 Transport £13
->
-> Each Sunday I'll tell you how your week went and what you've got next.
-> Text me anytime, like "what can I spend today?" or "I spent £12 on lunch".
+> Hey Priya 👋 I'm Stash: you've got *£187 to spend this week*, about £26 a day.
+> Text me anytime, like "what can I spend today?", and I'll send a recap each Sunday.
 
 **09:00 Stash · question**
 > One thing so I get this right (1 of 2):
-> Your pay from BEAN THERE CAFE LTD changes a lot. I'll plan on £83 a week, your quieter weeks. OK?
+> Your pay from BEAN THERE CAFE LTD changes a lot, so I'll plan on £83 a week (your quieter weeks). OK?
 > 1 Yes, that works
 > 2 Use a different amount
 
@@ -35,7 +20,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll plan on £83 a week from BEAN THERE CAFE LTD. Your week stays *£187*.
+> Got it, I'll plan on £83 a week from BEAN THERE CAFE LTD. Your week stays *£187*.
 
 **09:00 Stash · question**
 > One thing so I get this right (2 of 2):
@@ -47,7 +32,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll keep counting both. Your week stays *£187*.
+> Got it, I'll keep counting both. Your week stays *£187*.
 
 _Normal day (Monday)_
 
@@ -79,8 +64,8 @@ _Morning_
 ## Wed 11 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Priya ☀️ *£22 to spend today.* £110 left this week.
-> Spotify £5.99 goes out tomorrow.
+> Morning Priya ☀️ Spotify £5.99 goes out tomorrow.
+> *£22 to spend today.* £110 left this week.
 
 _Set a goal_
 
@@ -88,7 +73,7 @@ _Set a goal_
 > I want to save £400 for a holiday by March
 
 **08:30 Stash · goal_confirm**
-> £400 by 1 Mar is *£25 a week*. Your week goes from £187 to £162.
+> Holiday: £400 by 1 Mar is *£25 a week*. Your week goes from £187 to £162.
 > 1 Yes, start it
 > 2 Make it smaller
 > 3 Cancel
@@ -117,8 +102,8 @@ _Under-budget week, then Sunday 18:00_
 ## Thu 12 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Priya ☀️ *£19 to spend today.* £79 left this week.
-> Spotify £5.99 goes out today.
+> Morning Priya ☀️ Spotify £5.99 goes out today.
+> *£19 to spend today.* £79 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £7.60. Your new daily amount is *£23* for the next 3 days.
@@ -128,22 +113,16 @@ _Under-budget week, then Sunday 18:00_
 **08:30 Stash · daily_reminder**
 > Morning Priya ☀️ *£23 to spend today.* £71 left this week.
 
-**20:30 Stash · eod_rebalance**
-> Today: £9.20. Your new daily amount is *£30* for the next 2 days.
-
 ## Sat 14 Nov 2026
 
 **08:30 Stash · daily_reminder**
 > Morning Priya ☀️ *£30 to spend today.* £62 left this week.
 
-**20:30 Stash · eod_rebalance**
-> Today: £12. Your new daily amount is *£49* for tomorrow.
-
 ## Sun 15 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Priya ☀️ *£49 to spend today.* It's the last day of your week.
-> Duolingo £2.99 goes out tomorrow.
+> Morning Priya ☀️ Duolingo £2.99 goes out tomorrow.
+> *£49 to spend today.* It's the last day of your week.
 
 **18:00 Stash · weekly_review**
 > Your week: *£113 of £162* 🎉 £49 left.

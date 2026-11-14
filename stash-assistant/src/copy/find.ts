@@ -1,0 +1,209 @@
+// Wording for Atlas search in the chat (task 10.1). Same rules as the rest of copy: pure functions, every figure comes in as an
+// argument, one '?' at most, kind plain words, no shame words. Nothing here is written by a model: the result is composed from
+// the checked offers and the engine's own figure (rule A, BUILD-LOOP-RESUME-4).
+import type { Pence } from '../types';
+import { formatDayMonth, formatDayShort } from '../clock';
+import { formatExact } from '../money';
+import { maskAccountLike } from '../engine/categoryLibrary';
+import { moneyTokens } from '../search/offers';
+import { FIND_LIMIT, bold, checkMessage, money } from './format';
+
+/** The offer at the end of a "can I afford it" answer that fits (asked once per item, through the ledger). */
+export const FIND_OFFER_LINE = 'Want me to find some?';
+
+/** The first of the two replies: sent at once, before the search runs. */
+export function lookingNow(): string {
+  return 'Looking now.';
+}
+
+/**
+ * An item Stash will not search for: adult products, weapons, vapes and tobacco, alcohol, gambling products (search/blocked.ts; one
+ * line for all of them, task 15.2). Advice never gets here: it gets the usual "can't advise" line.
+ */
+export function findBlocked(): string {
+  return "That's not something I can look for, sorry.";
+}
+
+/** The sentence asked for a search but named nothing to search for. */
+export function findWhat(): string {
+  return 'What should I look for? Try "find me running shoes under £60".';
+}
+
+/** A typed limit that could not be read whole ("under £ 1 500", "£10-ish"). No limit is guessed. */
+export function findUnclearAmount(): string {
+  return 'I couldn\'t read that limit. Try "under £60" or "£30 to £50".';
+}
+
+/** Not a UK pound account: search only covers UK shops for now. */
+export function findOnlyUk(): string {
+  return 'I can only search UK shops in pounds for now.';
+}
+
+/** Search is switched off, has no key, has no model to read pages, or is paused after a provider error. */
+export function findOff(): string {
+  return "I can't search shops right now. Try again later.";
+}
+
+/** The person's own daily count is spent. */
+export function findQuotaUsed(): string {
+  return "That's all the searching I can do for you today. Try again tomorrow.";
+}
+
+/** The search failed on our side (the person's count was given back). */
+export function findFailed(): string {
+  return "I couldn't reach the shops just now. Try again in a bit.";
+}
+
+/** Nothing passed the checks: one line and one suggestion, never a made-up option. `cap` is the limit the person typed, if any. */
+export function findNothing(i: { cap: Pence | null; inclusive?: boolean }): string {
+  return i.cap !== null
+    ? `Nothing ${i.inclusive ? 'up to' : 'under'} ${money(i.cap)} passed my checks, so I won't guess. A higher limit might find some.`
+    : 'Nothing I found passed my checks, so I won\'t guess. A plainer name, like "air fryer", might find some.';
+}
+
+/** One checked option. `price` is the amount the page text shows (evidence.priceText), `seen` the day the page was read (YYYY-MM-DD),
+ *  `total` item + delivery + fees when every part is confirmed, else null. */
+export interface FindOptionView {
+  title: string;
+  price: Pence;
+  shop: string;
+  url: string;
+  seen: string;
+  delivery: 'free' | 'extra' | 'unknown';
+  total: Pence | null;
+}
+
+const MAX_TITLE = 60;
+const MAX_SHOP = 30;
+
+/** A title or shop name from a page, tidied: no line breaks, no '?', no markdown, kept short. (shownName adds the money rules.) */
+export function tidyName(s: string, max: number): string {
+  const one = String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[?*#|_`<>]/g, '').replace(/\s+/g, ' ').trim();
+  if (one.length <= max) return one;
+  const cut = one.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, '')}…`;
+}
+
+/** One figure, and a range of two ("10-12", "10 to 12"). */
+const NUM = String.raw`\d[\d,]*(?:\.\d+)?`;
+const RANGE = String.raw`${NUM}(?:\s*(?:-|–|—|to)\s*${NUM})?`;
+/**
+ * An amount written with a currency sign or code ("£39.99", "~£10", "£10-£12", "GBP 20", "$15"), with a money word after it
+ * ("20 pounds", "10–12 quid"), or in pence ("99p", "999p", "9.99p"; a screen resolution such as "1080p" is not pence).
+ */
+const AMOUNT = String.raw`(?:[~≈]\s*)?(?:(?:[£$€₦]|\b(?:gbp|usd|eur|ngn)\b)\s?${NUM}(?:\s?[km]\b)?(?:\s*(?:-|–|—|to)\s*(?:[£$€₦]\s?)?${NUM}(?:\s?[km]\b)?)?|\b${RANGE}\s?(?:pounds?|quid|pence|gbp|usd|eur|ngn|naira|dollars?|euros?)\b|\b(?!(?:480|576|720|1080|1440|2160|4320)p\b)${NUM}p\b)`;
+/** Price words: "was £39.99", "only 9.99", "save £5", "save 20%", "RRP 20". */
+const PRICE_WORD = String.raw`(?:was|now|only|just|save|from|rrp|reduced\s+to|down\s+to)`;
+/** Each amount becomes CUT, so a figure left touching where one was cut ("9." of "9.99p", "10" of "10-12 quid") can be seen. */
+const CUT = '\u0001';
+const AMOUNT_RE = new RegExp(String.raw`(?:\b${PRICE_WORD}\s*|\b(?:for|at)\s+)?${AMOUNT}`, 'gi');
+const WORD_NUMBER_RE = new RegExp(String.raw`\b${PRICE_WORD}\s+[~≈]?\s*${RANGE}(?:\s?%)?(?:\s+off)?`, 'gi');
+/** A figure left right next to a cut amount (joined by nothing, a dash, "to", "or", "and"). */
+const LEFT_BESIDE_CUT = new RegExp(String.raw`\d[\d.,]*\s*(?:[-–—~≈/]|to|or|and)?\s*${CUT}|${CUT}\s*(?:[-–—~≈/.,]|to|or|and)?\s*\d`, 'i');
+/** A size unit that may follow a decimal: short ones only touching the figure (9.99in, 1.7L), words with or without a space. */
+const UNIT_TOUCH = String.raw`(?:l|ml|g|kg|m|cm|mm|in|w|kw|v|oz|lbs?|gb|tb|mah|ghz|mhz|"|”)`;
+const UNIT_WORD = String.raw`(?:litres?|liters?|millilitres?|inch(?:es)?|cm|mm|kg|ml|grams?|kilograms?|watts?|volts?|metres?|meters?|ghz|mhz|mah|kw)`;
+/** A bare price-shaped figure ("9.99") that is not a size. */
+const BARE_PRICE_RE = new RegExp(String.raw`(?<![\d.])\d+\.\d{2}(?![\d.])(?!${UNIT_TOUCH}(?![a-z])|\s?${UNIT_WORD}\b)`, 'i');
+
+/**
+ * A page title or shop name as it may be shown beside a checked price (rule A), or null when it cannot be. The model wrote it, so
+ * every money amount in it is taken out ("Quest Kettle, was £39.99, only £9.99 today" -> "Quest Kettle, today"), and so are phone
+ * numbers, emails and account-like numbers (maskAccountLike). FAIL-SAFE: the option is left out, never shown with an amount nothing
+ * checked, when anything that still looks like a price is left: a sign beside a figure, a money token, a bare "9.99" that is not a
+ * size, a figure left beside a cut amount ("9." of "9.99p", "10" of "10–12 quid"), or a figure ending in a bare point.
+ */
+export function shownName(s: string, max: number): string | null {
+  const cut = maskAccountLike(String(s ?? ''))
+    .replace(/\[(?:number|phone|email)\]/g, ' ')
+    .replace(AMOUNT_RE, ` ${CUT} `)
+    .replace(WORD_NUMBER_RE, ` ${CUT} `);
+  if (LEFT_BESIDE_CUT.test(cut)) return null;
+  const stripped = cut
+    .split(CUT).join(' ')
+    // Symbols left on their own once their figure went ("save 20%" -> "%", "~£10" -> "~").
+    .replace(/(^|\s)[~≈%+*/]+(?=\s|$)/g, '$1')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+([,;:.!])/g, '$1')
+    .replace(/([,;:])(?:\s*[,;:.])+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,;:.\-–—/~≈%]+|[\s,;:\-–—/~≈%]+$/g, '');
+  const name = tidyName(stripped, max);
+  if (!name) return null;
+  if (/[£$€₦]\s?\d|\d\s?[£$€₦]/.test(name) || moneyTokens(name, 'GBP').length > 0 || BARE_PRICE_RE.test(name) || /(?<![\d.])\d+\.(?!\d)/.test(name)) return null;
+  return name;
+}
+
+/** Query words that only track the click: dropped from a shown link. Any other query word keeps the link out (see showableLink). */
+const TRACKING_PARAM = /^(?:utm_[a-z_]+|gclid|gclsrc|dclid|fbclid|msclkid|mc_cid|mc_eid|ref|ref_|referrer|tag|affid|aff_id|cmpid|cm_mmc|srsltid|_ga)$/i;
+
+/**
+ * The link as it can be shown: https only, tracking words dropped. Null when anything else is left in the query: a '?' would be a
+ * second question mark in the message (one '?' a message, PLAN.md 1.2 rule 3), and dropping a real query word ("variant=…") could
+ * land on a different product at another price. FAIL-SAFE: that option is left out, never shown with a changed link.
+ */
+export function showableLink(raw: string): string | null {
+  let u: URL;
+  try { u = new URL(raw); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  for (const key of [...u.searchParams.keys()]) if (TRACKING_PARAM.test(key)) u.searchParams.delete(key);
+  u.hash = '';
+  const text = u.toString();
+  return text.includes('?') ? null : text;
+}
+
+/** 'Quest Kettle: £14.99 at Kettle Shop, plus delivery (seen 12 Nov) https://…'. Null when the link cannot be shown. */
+export function optionLine(o: FindOptionView): string | null {
+  const link = showableLink(o.url);
+  const title = shownName(o.title, MAX_TITLE);
+  const shop = shownName(o.shop, MAX_SHOP);
+  if (!link || !title || !shop) return null;
+  const delivery = o.delivery === 'free' ? ', free delivery' : o.delivery === 'extra' ? ', plus delivery' : ', delivery not shown';
+  return `${title}: ${formatExact(o.price)} at ${shop}${delivery} (seen ${formatDayMonth(o.seen)}) ${link}`;
+}
+
+/** The engine's own line: what the cheapest option, delivery included, leaves this week. Only when it fits. */
+export function findLeaves(i: { left: Pence; single: boolean }): string {
+  return `${i.single ? 'That' : 'The cheapest'}, with delivery, would leave you ${bold(money(i.left))} for the rest of the week.`;
+}
+
+/**
+ * Task 16.2: the head's note on a find answered from memory, by when its prices were checked in the person's own time zone: an earlier
+ * calendar day ('yesterday', or the day itself when 2 or more days back), or the same day more than 12 hours ago ('today').
+ */
+export type FindChecked = 'today' | 'yesterday' | { day: string };
+export const FIND_CHECKED_YESTERDAY = ', prices checked yesterday';
+export const FIND_CHECKED_EARLIER_TODAY = ', prices checked earlier today';
+
+/** The note itself (', prices checked on Tue 10 Nov' for a day 2 or more days back). */
+export function findCheckedNote(c: FindChecked): string {
+  return c === 'today' ? FIND_CHECKED_EARLIER_TODAY : c === 'yesterday' ? FIND_CHECKED_YESTERDAY : `, prices checked on ${formatDayShort(c.day)}`;
+}
+
+/**
+ * The second reply: up to 3 options, one per line, then the engine's leave line when every shown option has a confirmed total and the
+ * cheapest fits what is left this week (`remainingWeek`, the engine's figure read when the reply is sent; null = no leave line). Kept inside FIND_LIMIT by dropping options from the
+ * end; `checked` (a find answered from memory, task 16.2) adds findCheckedNote to the head; an option line that would break a copy rule on its own (a banned word or a broken value in a page title) is left out, never
+ * rewritten. Null when no option can be shown (the caller then sends findNothing).
+ */
+export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence | null; checked?: FindChecked }): string | null {
+  const lines: { o: FindOptionView; line: string }[] = [];
+  for (const o of i.options) {
+    const line = optionLine(o);
+    // (Length is FIND_LIMIT's job below, not the 600 of an ordinary reply.)
+    if (line && checkMessage(line, 'reply').filter((p) => !p.startsWith('too long')).length === 0) lines.push({ o, line });
+    if (lines.length === 3) break;
+  }
+  for (let n = lines.length; n > 0; n--) {
+    const shown = lines.slice(0, n);
+    const totals = shown.map((x) => x.o.total);
+    const cheapest = totals.every((t): t is Pence => t !== null) ? Math.min(...totals) : null;
+    const week = i.remainingWeek;
+    const left = cheapest !== null && week !== null && week > 0 && week - cheapest >= 0 ? week - cheapest : null;
+    const head = `${n === 1 ? 'Here is one I found' : `Here are ${n} I found`}${i.checked ? findCheckedNote(i.checked) : ''}:`;
+    const text = [head, ...shown.map((x) => x.line), ...(left !== null ? [findLeaves({ left, single: n === 1 })] : [])].join('\n');
+    if (text.length <= FIND_LIMIT) return text;
+  }
+  return null;
+}

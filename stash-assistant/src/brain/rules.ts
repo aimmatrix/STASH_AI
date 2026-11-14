@@ -1,43 +1,59 @@
 // The deterministic rules parser (PLAN.md 7.1 step 2): covers the bulk of real
 // traffic with no LLM. Pure functions only: the date comes in through ctx.today.
 import type { Category, FlowState, Intent, IntentResult, IsoDay, Pence, Question } from '../types';
-import { daysInMonth, addDays } from '../clock';
-import { parseMoney } from '../money';
+import { daysInMonth, addDays, weekdayOf } from '../clock';
+import { MONEY_SOURCE, hasUnclearMoney, moneyMentions, parseMoney } from '../money';
+import type { MoneyMention } from '../money';
 import { guessCategory, intentKey } from './intents';
+import type { NotSpendKind } from '../copy/replies';
+import { RECIPIENT_WORDS } from '../search/contract';
 
 // ---------------------------------------------------------------------------
 // Text helpers
 // ---------------------------------------------------------------------------
 
-/** Lower-case, tidy punctuation. Keeps £, decimals, thousands commas and apostrophes. */
+/**
+ * Lower-case, tidy punctuation. Keeps £, ₦, decimals, thousands commas, apostrophes and '&' (an amount read from this text must see
+ * what parseMoney sees: '£1m&s' is M&S, not a million, and turning the '&' into a space would make it '£1m s').
+ */
 export function normaliseText(s: string): string {
   return s
     .toLowerCase()
     .replace(/[’‘`]/g, "'")
-    .replace(/[^\p{L}\p{N}£$€.,'%/:\s-]/gu, ' ')
+    // A dash or tilde between two figures is a range ('£10–15', '£10 ~ £15'): kept as '-', so money.ts still sees it (task 8.6).
+    .replace(/(?<=\d)\s*[–—~]\s*(?=[£₦]?\d)/g, '-')
+    .replace(/[^\p{L}\p{N}£₦$€.,'%/:&\s-]/gu, ' ')
     .replace(/[.,]+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-const LEADING_FILLER = /^(?:hey|hi|hello|hiya|yo|ok|okay|so|um|erm|well|stash|please|pls|just|quick question|can you tell me|could you tell me|can you|could you|tell me|i want to know|i'?d like to know|id like to know)\s+/;
+const LEADING_FILLER = /^(?:hey|hi|hello|hiya|yo|ok|okay|so|um|erm|well|stash|please|pls|just|lol|haha+|lmao|right so|quick question|help me(?: to)?|can you tell me|could you tell me|can you|could you|tell me|i want to know|i'?d like to know|id like to know)\s+/;
 const TRAILING_FILLER = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
 
-function stripFiller(t: string): string {
+/** The text without leading and trailing filler, and where it starts in `t` (so a position in it can be found in `t`). */
+function stripFillerAt(t: string): { text: string; start: number } {
   let out = t;
+  let start = 0;
   for (let i = 0; i < 3; i++) {
-    const next = out.replace(LEADING_FILLER, '').replace(TRAILING_FILLER, '');
+    const lead = out.replace(LEADING_FILLER, '');
+    const next = lead.replace(TRAILING_FILLER, '');
     if (next === out || next.length === 0) break;
+    start += out.length - lead.length;
     out = next;
   }
-  return out;
+  return { text: out, start };
+}
+
+function stripFiller(t: string): string {
+  return stripFillerAt(t).text;
 }
 
 const NUMBER_WORDS: Record<string, number> = {
   a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
 
-const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|may|might|any)\b/;
+const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|any)\b/;
 
 /** True when the text reads as a question rather than a statement or command. */
 export function isOpenQuestion(raw: string): boolean {
@@ -52,41 +68,57 @@ export function isOpenQuestion(raw: string): boolean {
 
 const BARE_FOLLOW = '(?=\\s+(?:on|for|at|in|into|to|towards?|cash|card|today|earlier|yesterday|this|last|and|just|so)\\b|$)';
 const NOT_AMOUNT_AFTER = '(?!\\s*(?:st|nd|rd|th|am|pm|%|days?|weeks?|months?|years?|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))';
+// A bare number read by the patterns below must be the WHOLE number written: never the '12' of '12,500', '12.505' or (a naira user's
+// spaced thousands) '15 000'. FAIL-SAFE (a user's sentence): when more of the number follows, read nothing (the caller asks).
+const NOT_CUT = "(?![.,'’]\\d|\\s\\d{3}(?!\\d))";
 
-/** First money amount in text: '£12', '4.50', '12 quid', or a bare number after 'spent/paid/...'. */
+/**
+ * First money amount in text: '£12', '4.50', '12 quid', or a bare number after 'spent/paid/...'. Null when the text has no amount, or
+ * when readAmount says the amount cannot be taken as typed (task 8.6: one it cannot read whole, '£10-15', '£1.5 m'; or a price each with
+ * no total, '£5 per person'). The router checks a model's log against this figure, so a null here means no model reading can log it.
+ * FAIL-SAFE (a user's sentence): unsure means no amount, never the nearest figure.
+ */
 export function amountOf(raw: string): Pence | null {
+  const reading = readAmount(normaliseText(raw ?? ''));
+  // (and for two figures offered: no model reading may pick one of them, rework round 1)
+  if (reading && (reading.unclear || reading.ask || reading.offer)) return null;
   const direct = parseMoney(raw);
   if (direct !== null) return direct;
   const t = normaliseText(raw);
-  const m = t.match(new RegExp(`\\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\\s+(?:up\\s+)?(?:about |around |roughly |only |just )?(\\d{1,6}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
+  const m = t.match(new RegExp(`\\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\\s+(?:up\\s+)?(?:about |around |roughly |only |just )?(\\d{1,9}(?:\\.\\d{1,2})?)\\b${NOT_CUT}${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`));
   if (!m) return null;
   const p = Math.round(Number(m[1]) * 100);
   return p > 0 ? p : null;
 }
 
-/** A reply that is just an amount ('£400', '400', '12.50', '£2k'). */
+/** A reply that is just an amount ('£400', '400', '12.50', '£2k', '₦1.5m', 'NGN 500000', '₦ 500 000'), money.ts decides what an amount is. */
 export function parseBareAmount(raw: string): Pence | null {
   const t = normaliseText(raw).replace(/^(?:about|around|roughly|like|it'?s|its|maybe)\s+/, '');
-  if (!/^(?:£\s?)?\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp)?(?:\s+(?:a|per)\s+week)?$/.test(t)) return null;
-  const direct = parseMoney(t);
-  if (direct !== null) return direct;
-  const m = t.match(/^(\d[\d,]*)(?:\.(\d{1,2}))?/);
+  const body = t.replace(/\s+(?:a|per)\s+week$/, '');
+  const found = moneyMentions(body)[0];
+  if (found && found.index === 0 && found.end === body.length) return found.pence;
+  // Commas only as thousands ('1,500,000'): '2,50' or '1,2,3' is unclear, so nothing (FAIL-SAFE: never 250 for what may be 2.50).
+  if (!/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(body)) return null;
+  const m = body.match(/^(\d[\d,]*)(?:\.(\d{1,2}))?/);
   if (!m) return null;
   const p = Number(m[1].replace(/,/g, '')) * 100 + (m[2] ? Number(m[2].padEnd(2, '0')) : 0);
   return p > 0 ? p : null;
 }
 
-const AMOUNT_TOKEN = /£\s?\d[\d,]*(?:\.\d{1,2})?\s*k?\b|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:k|quid|pounds?|gbp)\b|\b\d+(?:\.\d{1,2})?\b/g;
+/** Any amount (money.ts MONEY_SOURCE, so it always agrees with parseMoney) or a bare number. */
+const AMOUNT_TOKEN = new RegExp(`(?:${MONEY_SOURCE})|\\b\\d+(?:\\.\\d{1,2})?\\b`, 'gi');
 
 const LABEL_STOP = new Set([
   'i', "i've", 'ive', "i'd", 'just', 'spent', 'spend', 'spending', 'paid', 'pay', 'bought', 'buy', 'got', 'had', 'cost', 'costs', 'me',
   'cash', 'card', 'on', 'for', 'at', 'a', 'an', 'some', 'the', 'my', 'about', 'around', 'roughly', 'today', 'earlier', 'this',
   'morning', 'afternoon', 'tonight', 'only', 'it', 'was', 'that', 'in', 'of', 'to', 'and', 'with', 'quid', 'pounds', 'pound', 'gbp', 'k',
-  'picked', 'up', 'grabbed', 'treated', 'myself', 'log', 'add', 'put', 'down',
+  'picked', 'up', 'grabbed', 'treated', 'myself', 'log', 'add', 'put', 'down', 'were', 'is', 'are',
 ]);
 
 function labelFrom(t: string): string | undefined {
-  const words = t.replace(AMOUNT_TOKEN, ' ').replace(/£/g, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+  // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch',
+  // '£12&change') is not part of the label.
+  const words = t.replace(AMOUNT_TOKEN, ' ').replace(/[£₦]/g, ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
   if (words.length === 0) return undefined;
   const label = words.join(' ').slice(0, 30).trim();
   return label.length > 0 ? label : undefined;
@@ -157,7 +189,7 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
     result = iso(ty + 1, 1, 1);
   } else if (/\bend of (?:the )?year\b|\byear end\b/.test(t)) {
     result = iso(ty, 12, 31);
-  } else if (/\bsummer\b/.test(t)) {
+  } else if (/\bsummer\b/.test(t) || /\b(?:next|this|by|for|in)\s+summ(?:ary|ery)\b/.test(t)) {
     result = nextOccurrence(6, 1, today);
   } else if ((m = t.match(new RegExp(`(?:\\b(?:by|before|until|till|in|for|from|around|early|late|end of|of)\\s+(?:the\\s+)?|^)${MONTH_RE}\\b(?:\\s+(\\d{4}))?(?:\\s|$)`)))) {
     const month = MONTHS[m[1]];
@@ -171,30 +203,70 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
 // Goals in text
 // ---------------------------------------------------------------------------
 
-export function cleanGoalName(raw: string): string | undefined {
-  let n = raw.toLowerCase().replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * A short goal name from the words given. Amounts are dropped, it is cut at a whole word
+ * (never mid-number), and the user's own capitals are kept ("Abu Dhabi", "iPhone").
+ * `original` is the text as typed, for the capitals when `raw` was already lower-cased.
+ */
+export function cleanGoalName(raw: string, original: string = raw): string | undefined {
+  let n = raw.toLowerCase()
+    .replace(new RegExp(`${MONEY_SOURCE}|(?:\\$|€)\\s*\\d[\\d,]*(?:\\.\\d+)?\\s*k?\\b`, 'gi'), ' ')
+    .replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/^(?:it'?s |its |that'?s |for |a |an |my |the |our |some )+/, '');
   n = n.replace(/\s+(?:goal|fund|pot|savings?)$/, '').trim();
   if (!/\p{L}/u.test(n) || n.length === 0) return undefined;
   if (['it', 'goal', 'goals', 'savings', 'saving', 'that', 'this'].includes(n)) return undefined;
-  n = n.slice(0, 30).trim();
-  return n.charAt(0).toUpperCase() + n.slice(1);
+  if (n.length > 30) {
+    const cut = n.slice(0, 31);
+    n = (cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut.slice(0, 30)).trim();
+  }
+  const words = n.split(' ').map((w) => {
+    const typed = original.match(new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu'));
+    return typed && /\p{Lu}/u.test(typed[0]) ? typed[0] : w;
+  });
+  const out = words.join(' ');
+  return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
 /** Pulls name / target / date out of a goal phrase. Each part is undefined when not said. */
-export function parseGoalPhrase(raw: string, today: IsoDay): { name?: string; target?: Pence; targetDate?: IsoDay } {
+export function parseGoalPhrase(raw: string, today: IsoDay, original: string = raw): { name?: string; target?: Pence; targetDate?: IsoDay } {
   const t = normaliseText(raw);
   const out: { name?: string; target?: Pence; targetDate?: IsoDay } = {};
-  let target = parseMoney(t);
-  if (target === null) {
-    const m = t.match(new RegExp(`\\b(?:save|saving|aside|goal(?: of)?|target(?: of)?|need|want)\\s+(?:up\\s+)?(?:about |around |roughly )?(\\d{2,6}(?:\\.\\d{1,2})?)\\b${NOT_AMOUNT_AFTER}`));
+  // A target we cannot read whole ('£ 1 500', '£10-15k') is not set: it is asked for (FAIL-SAFE, task 8.6: never a smaller figure).
+  const unclear = hasUnclearMoney(t);
+  let target = unclear ? null : parseMoney(t);
+  if (target === null && !unclear) {
+    const m = t.match(new RegExp(`\\b(?:save|saving|aside|goal(?: of)?|target(?: of)?|need|want)\\s+(?:up\\s+)?(?:about |around |roughly )?(\\d{2,9}(?:\\.\\d{1,2})?)\\b${NOT_CUT}${NOT_AMOUNT_AFTER}`));
     if (m) target = Math.round(Number(m[1]) * 100);
   }
-  if (target !== null && target > 0) out.target = target;
-  const nm = t.match(/\b(?:for|towards?)\s+(?:a |an |my |the |our |some )?(.+?)(?=\s+(?:by|before|until|till|in\s+\d|in\s+(?:a|an|one|two|three|four|five|six)\b|on|from|next|this|for|that|and|so)\b|$)/);
-  if (nm) {
-    const name = cleanGoalName(nm[1].replace(AMOUNT_TOKEN, ' '));
+  // "£50 a week for a wedding" is how fast, not how much: leave the target to be asked.
+  const perPeriod = new RegExp(`(?:${AMOUNT_TOKEN.source})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight)\\b|\\b(?:weekly|monthly)\\b`).test(t);
+  if (target !== null && target > 0 && !perPeriod) out.target = target;
+  const stop = '(?=\\s+(?:by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|on|from|next|this|for|that|and|so)\\b|$)';
+  // "so I can go to Italy", "to go Italy", "so we can buy a car"
+  {
+    const lead = '\\b(?:so (?:that )?(?:i|we) can|so i could|in order to|to)\\s+';
+    const purpose = t.match(new RegExp(`${lead}(?:go|travel|fly|head|get away)\\s+(?:to |on |for )?(?:a |an |my |the |our )?(.+?)${stop}`))
+      ?? t.match(new RegExp(`${lead}(?:buy|get|afford|pay for|treat (?:myself|me|us) to)\\s+(?:a |an |my |the |our |some )?(.+?)${stop}`));
+    const name = purpose ? cleanGoalName(purpose[1].replace(AMOUNT_TOKEN, ' '), original) : undefined;
     if (name) out.name = name;
+  }
+  const nm = t.match(new RegExp(`\\b(?:for|towards?)\\s+(?:a |an |my |the |our |some )?(.+?)${stop}`));
+  if (nm && !out.name) {
+    const name = cleanGoalName(nm[1].replace(AMOUNT_TOKEN, ' '), original);
+    if (name) out.name = name;
+  }
+  // "goal: £800 holiday", "new pot £300 christmas": the words left over are the name.
+  if (!out.name) {
+    const bare = t.match(/^(?:new |start (?:a )?|set (?:a )?)?(?:savings? )?(?:goal|pot|fund)\b:?\s*(.+)$/);
+    if (bare) {
+      const words = bare[1].replace(AMOUNT_TOKEN, ' ').replace(/[£₦]/g, ' ').split(/\s+/)
+        .filter((w) => w && !['for', 'of', 'to', 'a', 'an', 'my', 'the', 'by', 'in'].includes(w) && !MONTHS[w]);
+      if (words.length >= 1 && words.length <= 3) {
+        const name = cleanGoalName(words.join(' '), original);
+        if (name) out.name = name;
+      }
+    }
   }
   const date = parseTargetDate(t, today);
   if (date) out.targetDate = date;
@@ -213,9 +285,28 @@ export function isAdviceRequest(raw: string): boolean {
   return ADVICE_RE.test(t);
 }
 
-const AFFORD_RE = /\b(afford|can i (?:buy|get|spend|have|treat)|could i (?:buy|get|spend)|should i (?:buy|get|spend)|is it (?:ok|okay|alright|fine) to (?:buy|spend|get)|am i (?:ok|okay) to (?:buy|spend|get)|enough (?:for|to buy)|worth buying)\b/;
+// "is £12 ok for lunch?", "would £40 be too much?": asking, never logging (task 4.1).
+const AFFORD_RE = /\b(afford|can i (?:buy|get|spend|have|treat)|could i (?:buy|get|spend)|should i (?:buy|get|spend)|is it (?:ok|okay|alright|fine) to (?:buy|spend|get)|am i (?:ok|okay) to (?:buy|spend|get)|enough (?:for|to buy)|worth buying)\b|^(?:is|are|would|will|does|do)\b.{0,30}\b(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b/;
 const TIME_WORD = /^(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\b/;
 const LABEL_END = '(?=\\s+(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\\b|$)';
+
+/** Words that only describe a card or a bank account ("my card ends", "sort code"): never an item to afford or find. */
+const DETAIL_ITEM_WORDS = new Set([
+  'my', 'the', 'a', 'an', 'card', 'cards', 'debit', 'credit', 'end', 'ends', 'ending', 'in', 'with', 'account', 'acc', 'acct', 'number',
+  'no', 'sort', 'code', 'sortcode', 'nuban', 'iban', 'bank', 'details', 'detail', 'is', 'and', 'pin', 'long',
+]);
+/** A card or bank detail named in the message: "card ends 4821", "card ending in 4821", "sort code", "account number", "NUBAN". */
+const DETAIL_PHRASE = /(?:card (?:ends?|ending|number|no)|sort ?code|account (?:number|no)|acc(?:ount)? no|nuban|iban|bank details)/;
+
+/**
+ * Run 7 tester (cosmetic): an afford "item" that is only card or account words ("my card ends"), or any item in a message naming a
+ * card or bank detail ("…, my card ends 4821 and sort code 12 34 56"), is no item: the reply is about the amount alone and no find is
+ * offered for it. SAFE DIRECTION: a plainer reply ("Can I afford £30") never names the person's card or account as a thing to buy.
+ */
+function detailsNotItem(t: string, label: string): boolean {
+  if (DETAIL_PHRASE.test(t)) return true;
+  return label.split(/\s+/).every((w) => DETAIL_ITEM_WORDS.has(w));
+}
 
 export type Topic =
   | { kind: 'advice' }
@@ -226,17 +317,21 @@ export type Topic =
 export function detectTopic(raw: string): Topic | null {
   if (isAdviceRequest(raw)) return { kind: 'advice' };
   const t = normaliseText(raw);
-  const amount = parseMoney(t) ?? amountOf(t);
+  // An amount that cannot be taken as typed ('£10-15', 'tickets £40 each') is no afford figure (task 8.6): the question is answered as an
+  // open one. A price each with one count, or two amounts ('3 at £5 each', 'a £2 coffee and a £3 cake'), is asked about as its total.
+  const unsure = readAmount(t);
+  const amount = unsure && (unsure.unclear || unsure.ask) ? null : (unsure?.offer?.[0] ?? parseMoney(t) ?? amountOf(t));
   if (AFFORD_RE.test(t) && amount !== null) {
     let label: string | undefined;
     const after = t.slice(t.search(AMOUNT_TOKEN) >= 0 ? t.search(AMOUNT_TOKEN) : 0)
-      .replace(AMOUNT_TOKEN, ' ').replace(/^[\s£]+/, '');
+      .replace(AMOUNT_TOKEN, ' ').replace(/^[\s£₦]+/, '').replace(/^(?:be |a |is )?(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b\s*/, '');
     const m = after.match(new RegExp(`^(?:on |for )?(?:a |an |the |some )?([a-z][a-z' -]{1,30}?)${LABEL_END}`));
     if (m && !LABEL_STOP.has(m[1].trim()) && !TIME_WORD.test(m[1].trim())) label = m[1].trim();
     if (!label) {
       const b = t.match(/afford\s+(?:a |an |the |some |to buy |to get )?([a-z][a-z' -]{1,30}?)\s+(?:for|at|costing|that costs|which costs)\b/);
       if (b && !LABEL_STOP.has(b[1].trim())) label = b[1].trim();
     }
+    if (label && detailsNotItem(t, label)) label = undefined;
     return { kind: 'afford', amount, ...(label ? { label } : {}) };
   }
   if (isOpenQuestion(raw)) return { kind: 'open' };
@@ -247,12 +342,25 @@ export function detectTopic(raw: string): Topic | null {
 // The parser
 // ---------------------------------------------------------------------------
 
-export interface RulesContext { pendingQuestion?: Question; flow?: FlowState; today: IsoDay }
+export interface RulesContext {
+  pendingQuestion?: Question; flow?: FlowState; today: IsoDay;
+  /** Stash's last message (sent a moment ago) ended in a question that no question or flow object is waiting on: a short reply with a number is its answer, not a spend. */
+  justAsked?: boolean;
+}
 
-type Res = IntentResult & { alternatives?: Intent[] };
+/**
+ * `notSpend`: the text has an amount in it that is NOT a spend (a bill, money in, a plan...): nothing is logged and the router says why.
+ * `specific`: the alternatives are real readings of the text (a lone amount, "daily"), not guesses: with no model they are still offered.
+ */
+type Res = IntentResult & { alternatives?: Intent[]; notSpend?: { kind: NotSpendKind; amount?: Pence }; specific?: true; /** an amount the rules will not log and no model may read: the router sends the not-sure line */ unsure?: true };
 
-function res(intent: Intent, confidence: number, alternatives?: Intent[]): Res {
-  return { intent, confidence, source: 'rules', ...(alternatives && alternatives.length ? { alternatives } : {}) };
+function res(intent: Intent, confidence: number, alternatives?: Intent[], specific?: true): Res {
+  return { intent, confidence, source: 'rules', ...(alternatives && alternatives.length ? { alternatives } : {}), ...(specific ? { specific } : {}) };
+}
+
+/** An amount that is not a spend: unknown, so nothing acts on it, with the reason for the reply. */
+function notSpendRes(kind: NotSpendKind, amount?: Pence): Res {
+  return { intent: { type: 'unknown' }, confidence: 0.3, source: 'rules', notSpend: { kind, ...(amount !== undefined ? { amount } : {}) } };
 }
 
 const PAUSE_RE = /^(?:stop|pause|unsubscribe|mute|quit|opt out|stop it)(?:\s+(?:it|all|messages?|texts?|texting|texting me|messaging|messaging me|everything|please|now|for now|the messages|the texts))*$|^(?:stop|leave me alone|stop messaging me|stop texting me)$/;
@@ -266,8 +374,672 @@ const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: ple
 const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
 
-const INCOME_STORY = /\b(got paid|paid me|paying me|pay ?day|salary|wage|wages|received|earned|owes? me|owed me|gave me|sent me|transferred me|refund(?:ed)?|paid back|paying back)\b/;
 const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed)\b/;
+
+// ---------------------------------------------------------------------------
+// What counts as a spend (task 4.1). A sentence with an amount in it is a spend only when it says the person spent it: money in,
+// a bill they are describing, a debt, a plan and a day that is not today are not. Each rule matches a MEANING ("is my rent",
+// "went up to", "owes me"), not one sentence.
+// FAIL-SAFE (a user's sentence): when it might not be a spend it logs NOTHING and gets one short line (copy/replies.ts notASpend).
+// Nothing is dropped quietly, and no amount is ever invented or changed.
+// ---------------------------------------------------------------------------
+
+/** Money coming in: pay, a bonus, a refund, "mum sent me", "got £15 back from Amazon". Held out of spending (money in is never a spend). */
+const MONEY_IN = /\b(?:got paid|get paid|gets paid|paid me|pays me|paying me|pay ?day|salary|wages?|bonus|received|earned|gave me|sent me|transferred me|refund(?:ed)?|cash ?back|reimburse\w*|money back|pocket money|earn(?:s|ed|ing)?|i'?m paid|i am paid|my (?:pay|income|allowance|stipend|pension|benefits?|earnings|commission)|back from)\b|\bgot\b.{0,30}\bback\b|\bgave\b.{0,15}\bback\b/;
+/**
+ * Task 8.6: money that came from selling, winning, finding or returning something ("sold my bike for £100", "won £50", "found £10",
+ * "made £40 in tips", "got sent £20", "took the shoes back, got £60"). Each is read by meaning and NOT when the speaker's own doing word
+ * owns the amount ("sold my bike and spent £20 on lunch" logs the £20). Rework round 1: "spent £5 in tips", "found a £15 top in the sale",
+ * "made a £20 donation" are spends (a tip, an item's price, a payment): "in tips" needs a getting word, "found" needs a note or a place,
+ * "won/made" need the amount straight after them.
+ */
+const MONEY_IN_86 = new RegExp(
+  // (fixer follow-up: "they sold me a £30 ticket" is money out, and "got sent a £60 fine" / "was sent a bill" is a thing, not money)
+  "\\b(?:sold|flogged|pawned)\\b(?!\\s+(?:out|me|us)\\b)|\\b(?:winnings|prize money|inherit\\w*|bursary|scholarship)\\b|\\b(?:got|get|gets|was|were|been)\\s+sent\\b(?!\\s+(?:a|an|the|my|another|some)\\b)"
+  + "|\\b(?:made|earned|got|took home|received)\\b.{0,25}\\bin tips\\b"
+  + "|\\b(?:venmoed|paypall?ed|revoluted|e-?transferred) me\\b"
+  + `|\\b(?:won|made|raised|inherited)\\s+(?:(?:about|around|another|an extra|me|us)\\s+)?(?:${MONEY_SOURCE})`
+  + `|\\bfound\\s+(?:(?:a|an|another|about|around)\\s+)?(?:${MONEY_SOURCE})(?=\\s*$|[.,!]|\\s+(?:note|coin|on the (?:floor|street|ground|pavement|bus|train)|in (?:my|a|an|the|his|her|an old) (?:pocket|coat|jacket|jeans|bag|wallet|purse|drawer)|down (?:the|a|my) |lying|today|yesterday|earlier|this morning)\\b)`
+  + "|\\bwon\\b(?!').{0,30}\\b(?:prize|raffle|bet|lottery|lotto|competition|scratch ?card|bingo|quiz)\\b"
+  // "took the shoes back, got £60": something returned and money got for it ("took the train back, £12" stays a spend).
+  + `|\\b(?:took|brought|sent|returned|taken)\\b.{0,30}\\bback\\b.{0,15}\\bgot\\s+(?:${MONEY_SOURCE})`,
+);
+/**
+ * "got £20 from mum", "got £100 for my old phone": money received. ("got a coffee £3", "got lunch for £8" and "got £20 for petrol" are
+ * spends: only an amount straight after "got", then "from" / "for my..." / "as a gift", counts.)
+ */
+const GOT_FROM = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+from\\b`);
+// Rework round 2: "got £X for my …" is money in only for an occasion or a thing sold ("for my birthday", "for my old phone", "for my bike").
+// "got £8 for my lunch", "got £30 for my mum's present" could be a spend: GOT_FOR_UNSURE asks (the not-sure line), never the money-in line.
+// Fixer: the occasion or the thing must END the phrase. "got £30 for my phone bill", "got £45 for my watch strap", "got £30 for my christmas
+// shopping", "got £20 for her birthday present" are things paid for, so they ask. Only filler may follow ("today", "lol"), a person after an
+// occasion ("for my birthday from nan"), or a selling site after a thing ("for my bike on ebay"). An occasion is "my" only ("got £20 for her
+// birthday" may be a present bought); a thing is "my" or "our". FAIL-SAFE (a user's sentence): anything else after the word is not money
+// in; GOT_FOR_UNSURE asks, so real money out is never told it was not counted.
+const GOT_FOR_TAIL = "(?:\\s+(?:today|tonight|yesterday|earlier|finally|at last|this (?:morning|afternoon|evening|week)|last (?:night|week)|lol|haha+|lmao|yay|woo+|x+|innit|please|pls|thanks|ta|mate|stash))*$";
+const GOT_FOR_PERSON = "from (?:(?:my|our|the) )?(?:mum|mom|mam|mummy|dad|daddy|parents|nan|nana|nanna|gran|granny|grandma|grandad|grandpa|grandparents|aunt|auntie|aunty|uncle|cousin|brother|sister|bro|sis|family|godmother|godfather|godparents|boyfriend|girlfriend|partner|husband|wife|friends?|mates?|boss|work)";
+const GOT_FOR_SITE = "(?:on|at|from|to|through) (?:ebay|vinted|depop|gumtree|cex|(?:facebook |fb )?marketplace)";
+const GOT_FOR_MINE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:`
+  + `for my (?:\\d+(?:st|nd|rd|th) )?(?:birthday|bday|b'?day|christmas|xmas|eid|graduation|anniversary)(?: ${GOT_FOR_PERSON})?`
+  + `|for (?:my|our) (?:(?:old|used|second-?hand) )?(?:bike|phone|iphone|car|laptop|ps\\d|xbox|console|camera|guitar|tv|sofa|bed|desk|watch|ipad|tablet|trainers|clothes)(?: ${GOT_FOR_SITE})?`
+  + `|as a (?:gift|present)(?: ${GOT_FOR_PERSON})?)${GOT_FOR_TAIL}`);
+const GOT_FOR_UNSURE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+for (?:my|our|his|her) `);
+/**
+ * "£50 back", "£1,800 landed", "it went into my account": money coming back or in, unless the sentence also says the person paid.
+ * (Rework round 1: "landed at Heathrow", "returned to work", "came in on the train" are about a trip, not money: the money must be what lands.)
+ */
+const BACK_IN = new RegExp(`(?:${MONEY_SOURCE})\\s+(?:back|(?:has\\s+|just\\s+)?(?:came in|come in|landed|arrived|cleared))\\b|\\b(?:landed|went|came|arrived|cleared) (?:in|into) my (?:account|bank)\\b|\\bhit my (?:account|bank)\\b`);
+/** Doing words that say the person paid: then "back" or "returned" is about a debt or a trip, not money in ("paid £20 back to Sam"). */
+const STRONG_SPEND = /\b(?:spent|spend|spending|paid|pay|paying|repaid|repay|bought|buy|cost me|ordered|grabbed|treated|splashed|gave|give|sent|send|lent|owe|owed)\b/;
+/** Money between people: owed, lent, borrowed, paid back to someone. Neither the person's income nor their spending until they say so. */
+const OWED = /\b(?:owes? me|owed me|i owe|owe|lent|lend(?:ing)?|loaned?|borrow(?:ed|ing)?|iou)\b|\b(?:paid|pay|paying|repaid|repay)\b.{0,20}\bback\b/;
+/** The speaker's own doing word owns the amount: "spent £20", "and paid £30", "I bought a £5 coffee" (never "Jo paid £12"). */
+const SPEAKER_OWNS = /(?:^|\b(?:i|we|i've|ive|we've|just|also|then|and|already|so|but|i also|i just|finally)\s+)(?:spent|paid|bought|cost me|ordered|grabbed|splashed)\s+(?:out\s+)?(?:(?:a|an|the|some|my|another|about|around|roughly|only|just)\s+)*$/;
+/**
+ * Someone else moved the money (task 8.6): "Sam sent £15 for the pizza", "my mum paid £20", "he bought the drinks, £30". The doer is the
+ * first word of the sentence (after "my/the..."), or of a part after "and/but/then/so", or he/she/they anywhere; it is never the speaker
+ * ("I", "we", "just", "already"...). Sending or giving is money in. Paying or buying is money between people ONLY when the doer is a
+ * person (a family or friend word, he/she/they) or the sentence says it was for the speaker ("Jo paid £12 for my lunch"): rework round 1,
+ * "lunch paid £12", "card paid £30 for petrol", "uber paid £20" are the speaker's spends. A sentence where the speaker also paid ("me and
+ * Sam paid £30", "he paid for drinks and I paid £20 for food") is the speaker's. FAIL-SAFE: unsure who paid means it is read as a spend
+ * (money out is counted), never dropped with a line.
+ */
+const OTHER_DOER = /(?:^|\b(?:and|but|then|so|because|cos|coz)\s+)(?:(?:my|our|his|her|their|the)\s+)?([a-z][a-z']*)\s+(?:(?:just|already|also|kindly|finally|then)\s+)?(sent|transferred|e-?transferred|venmoed|paypall?ed|gave|paid|bought|covered|chipped in|treated)\b|\b(he|she|they)\s+(?:(?:just|already|also|kindly)\s+)?(sent|transferred|gave|paid|bought|covered|chipped in|treated)\b/;
+const SPEAKER = new Set(['i', 'we', "i've", 'ive', "we've", 'weve', "i'd", 'id', "i'm", 'im', 'just', 'already', 'also', 'finally', 'then', 'and', 'so', 'only',
+  'actually', 'literally', 'have', 'had', 'today', 'earlier', 'yesterday', 'you', 'u', 'ok', 'okay', 'oh', 'lol', 'never', 'not', 'still', 'once', 'twice',
+  'it', 'that', 'this', 'which', 'who', 'what', 'when', 'well', 'yeah', 'yes', 'no', 'me']);
+/** Words for a person who is not the speaker. */
+const PERSON = new Set(['mum', 'mom', 'mam', 'mummy', 'mommy', 'mother', 'dad', 'daddy', 'father', 'parents', 'nan', 'nana', 'nanna', 'gran', 'granny', 'grandma',
+  'grandad', 'granddad', 'grandpa', 'brother', 'bro', 'sister', 'sis', 'aunt', 'auntie', 'aunty', 'uncle', 'cousin', 'son', 'daughter', 'wife', 'husband', 'partner',
+  'gf', 'bf', 'girlfriend', 'boyfriend', 'fiance', 'fiancee', 'friend', 'mate', 'mates', 'pal', 'bestie', 'flatmate', 'housemate', 'roommate', 'colleague', 'boss',
+  'someone', 'somebody', 'everyone', 'he', 'she', 'they', 'him', 'her', 'them']);
+/** The speaker paid too, or with them: "I paid", "we spent", "me and Sam". */
+const SPEAKER_TOO = /\b(?:i|we|i've|ive|we've)\s+(?:(?:just|also|then|already|only|finally)\s+)?(?:paid|spent|bought|got|had|grabbed|ordered|picked up|treated myself)\b|\bme and\b|\band me\b|\band i\b/;
+/** 'in' when another person sent or gave the money, 'between' when another person paid or bought, null when the speaker did. */
+function otherDoer(t: string): 'in' | 'between' | null {
+  if (SPEAKER_TOO.test(t)) return null;
+  const m = t.match(OTHER_DOER);
+  if (!m) return null;
+  const who = m[1] ?? m[3];
+  const verb = m[2] ?? m[4];
+  if (m[1] !== undefined && SPEAKER.has(who)) return null;
+  if (/^(?:sent|transferred|e-?transferred|venmoed|paypall?ed|gave)$/.test(verb)) return 'in';
+  return PERSON.has(who) || /\b(?:for|bought|treated|got) (?:me|my|us|our)\b/.test(t) ? 'between' : null;
+}
+/**
+ * Things people pay on a regular cycle. A sentence ABOUT one of these ("is my rent", "the broadband is", "rent went up to") WITHOUT a doing
+ * word describes a bill. Just the words and an amount ("rent £600") is not a statement and is read as it always was (a log).
+ */
+const BILL = '(?:rent|mortgage|bills?|council tax|broadband|wifi|internet|electric(?:ity)?|(?:gas|water|phone) bill|insurance|subscriptions?|membership|season ticket|direct debit|standing order|tuition|childcare)';
+const REGULAR_NOUN = new RegExp(
+  `\\b(?:my|our|the|his|her|their|your)\\s+(?:[a-z]+\\s+)?${BILL}\\b`
+  + `|\\b${BILL}(?:\\s+(?:is|are|was|were|went|goes|going|has|have|rose|rises|increased|dropped|now|will|comes?|costs?)|'s)\\b`
+  + `|\\b(?:is|are|was|were)\\s+(?:a\\s+)?${BILL}\\b`,
+);
+/** "£650 a month", "£50 every week": an amount with a cycle is a regular amount. */
+const RECURRING = new RegExp(`(?:${MONEY_SOURCE})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight|year)\\b`);
+/** A price or amount being described, not paid: "went up to", "is now", "now costs". */
+const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
+const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
+/**
+ * A day that is not today: Stash logs spends for today only, so it never files "last friday" under today. Task 8.6: "the night before",
+ * "the other day" and "at the weekend" are not today either (they used to log today): not logged, one line. "yesterday" and "last night"
+ * alone are dated yesterday (DATED_SPEND above). "this morning", "earlier", "tonight" and "today" are today.
+ */
+/**
+ * DATED_SPEND (task 8.6 follow-up): "yesterday", "yesterday evening", "last night" name the day before today. A sentence that names it and
+ * no other day is a spend on yesterday (the router logs it there when yesterday is a counted day of this budget week, and asks otherwise).
+ * Not "the day before yesterday", and not "the night before" (before what?): those stay other days, which ask. FAIL-SAFE: never today.
+ */
+const YESTERDAY = /\b(?<!before )(?:yesterday(?:'s)?(?:\s+(?:morning|afternoon|evening|night))?|last night)\b/g;
+/**
+ * Fixer (follow-up): "yesterday" dates a spend only when it is the time of the spending. "spent £20 on lunch, same as yesterday", "like
+ * yesterday", "unlike last night", "cheaper than yesterday" compare with yesterday: the spend is today, and the comparison is dropped before
+ * the day is read (and from the label). "since yesterday", "until yesterday", "from yesterday" and "£20 more than yesterday" do not say
+ * which day the money went (or whether £20 is the spend or the difference): YESTERDAY_UNCLEAR asks. FAIL-SAFE (a user's sentence): a day
+ * that is not clear logs nothing and gets the not-sure line, never today and never yesterday.
+ */
+const YESTERDAY_REF = /\b(?:(?:just |exactly )?(?:the )?same as|(?:just )?like|unlike|as|(?<!(?:more|less|extra|over|under) )than|compared (?:to|with))\s+(?:(?:i did|we did|it was|on)\s+)?(?:yesterday(?:'s)?|last night)\b/g;
+const YESTERDAY_UNCLEAR = /\b(?:since|until|till|from)\s+(?:yesterday|last night)\b|\b(?:more|less|extra|over|under)\s+than\s+(?:yesterday|last night)\b/;
+const withoutYesterdayRef = (t: string): string => t.replace(YESTERDAY_REF, ' ').replace(/\s+/g, ' ').trim();
+const withoutYesterday = (t: string): string => withoutYesterdayRef(t).replace(YESTERDAY, ' ').replace(/\s+/g, ' ').trim();
+/** Words that say today. A sentence naming both yesterday and today ("£10 yesterday and £5 today") asks (rework round 1). */
+const TODAY_WORD = /\b(?:today|tonight|this (?:morning|afternoon|evening|lunchtime)|earlier today|just now)\b/;
+/** Yesterday's day when the sentence names yesterday (as the time of the spend) and no other day (not today either), else undefined. */
+function yesterdayIn(t: string, today: IsoDay): IsoDay | undefined {
+  if (YESTERDAY_UNCLEAR.test(t)) return undefined;
+  const own = withoutYesterdayRef(t);
+  const rest = withoutYesterday(t);
+  return rest !== own && !OTHER_DAY.test(rest) && !TODAY_WORD.test(rest) ? addDays(today, -1) : undefined;
+}
+/**
+ * The day a spend in this text is on, for a reading that did not come from these rules (a model's log, router.ts verifyLlm): `{ day }` for
+ * yesterday only, `{}` for today, 'other' when the text names another day, yesterday and today together, or a yesterday that is not clear
+ * (YESTERDAY_UNCLEAR). FAIL-SAFE: a model's log for 'other' is not accepted (never filed under today).
+ */
+export function spendDayIn(raw: string, today: IsoDay): { day?: IsoDay } | 'other' {
+  const t = normaliseText(raw ?? '');
+  if (YESTERDAY_UNCLEAR.test(t)) return 'other';
+  const day = yesterdayIn(t, today);
+  if (day) return { day };
+  return OTHER_DAY.test(withoutYesterdayRef(t)) ? 'other' : {};
+}
+const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|night|${WEEKDAY})\\b|\\byesterday'?s?\\b|\\b(?:the )?(?:night|day|evening) before(?: last| yesterday)?\\b|\\bthe other (?:day|night)\\b|\\b(?:over|at) the weekend\\b|\\bthe previous (?:day|night|evening)\\b|\\bearlier (?:this|in the) week\\b|\\b(?:\\d+|a|an|one|two|three|few|couple of) (?:days?|nights?|weeks?|months?|years?) ago\\b|\\b(?:in|last|next|this|since|back in|during) ${MONTH_NAME}\\b|\\bon ${WEEKDAY}s?\\b|\\bon the \\d{1,2}(?:st|nd|rd|th)\\b`);
+/** The person did it: they spent, paid, bought, had. (Not "cost"/"costs": "my rent costs £650" describes a bill.) */
+const ACTION = /\b(?:spent|spend|spending|paid|pay|bought|buy|got|grabbed|picked up|had|treated|splashed|cost me|ordered)\b/;
+
+// Task 8.6: amounts that are not spent, read from the words around the amount itself (so "spent £12, saved £5" still logs the £12).
+/** "saved £50", "put aside £20", "stashed £30": the doing word owns the amount. */
+const SAVE_BEFORE = /\b(?:saved|stashed|squirrell?ed|banked|(?:put|set|stuck|tucked|kept|moved|popped|chucked)\s+(?:aside|away|by))\s+(?:(?:up|about|around|another|an extra|extra|only|just|roughly)\s+)*$/;
+/** "put £20 aside", "kept £10 by", "popped £5 in the jar". */
+const PUT_BEFORE = /\b(?:put|set|stuck|tucked|kept|keep|moved|popped|chucked|squirrell?ed|stashed|putting|setting)\s+(?:(?:about|around|another|an extra|extra|only|just)\s+)*$/;
+const ASIDE_AFTER = /^\s+(?:aside|away|by|to one side|in (?:my |the |a )?(?:savings|piggy bank|jar|pot)|into (?:my |the |a )?(?:savings|piggy bank|jar|pot))\b/;
+/** "£340 in my account", "£20 left", "£50 on me": money the person HAS. (Also how a "left" amount is kept out of two-amount spends.) */
+const BALANCE_AFTER = /^\s+(?:left|remaining|spare|to last|to spend|to my name|in (?:my |the )?(?:account|bank|wallet|purse|pocket|current account|savings)|on me|in hand|cash (?:left|on me|in hand))\b/;
+/** "I've got £50 in cash", "I have £20", "down to £15", "there's £300". */
+const HAVE_BEFORE = /\b(?:i'?ve got|i have|i'?ve still got|i still have|have got|still got|only got|i'?m down to|down to|there'?s|there is|i'?m left with|left with)\s+(?:(?:only|about|around|just|still|like|roughly|exactly)\s+)*$/;
+/**
+ * "took out £50 cash", "withdrew £100", "got £20 out", "£50 from the cashpoint": cash taken out is not spent yet. Read at the amount itself
+ * (rework round 1): "took out £50 and spent £30 on drinks" logs the £30, and "cash withdrawal fee £2" is a spend (the fee).
+ */
+const WITHDRAW_BEFORE = /\b(?:withdr[ae]w\w*|cash ?withdrawals?(?: of)?|(?:took|take|taken|taking|got|get|getting|drew|draw|drawn)\s+out)\s+(?:(?:about|around|another|an extra|some)\s+)?$/;
+const OUT_VERB_BEFORE = /\b(?:took|take|taken|got|get|drew|draw)\s+(?:(?:about|around|another)\s+)?$/;
+const OUT_AFTER = /^\s+(?:in cash\s+|cash\s+)?out\b/;
+const ATM_AFTER = /^\s+(?:in cash\s+|cash\s+)?(?:out\s+)?(?:from|at|out of) (?:the |an? )?(?:atm|cash ?point|cash machine|hole in the wall)\b/;
+function withdrawnAt(t: string, a: { index: number; end: number }): boolean {
+  const before = t.slice(0, a.index);
+  const after = t.slice(a.end);
+  return WITHDRAW_BEFORE.test(before) || (OUT_VERB_BEFORE.test(before) && OUT_AFTER.test(after)) || ATM_AFTER.test(after);
+}
+/** "a pint is £6 here", "the tickets are £40 each", "it's £5 to get in": a price quoted, with no doing word in the sentence. */
+const PRICE_BEFORE = /\b(?:is|are|it'?s|its|they'?re|theyre|costs|goes for|go for|sells for|priced at)\s+(?:(?:only|about|around|like|just|roughly|still)\s+)*$/;
+/**
+ * A price for ONE of several (task 8.6): "£2.50 each", "£5 per ticket", "£10 a head", "£80 a night". ("£50 per week" is a regular amount,
+ * not a unit price.) Never logged as the amount spent.
+ */
+const UNIT_AFTER = /^\s*(?:each|apiece|a piece|a pop|a head|per head|pp|ea|a go|a person|a ticket|a pint|a bottle|a glass|a night|a plate|per (?!(?:week|wk|month|year|annum|fortnight)\b)[a-z]+)(?![a-z])/;
+/** A count written with a times sign: "x2", "2x", "x 3". */
+const X_COUNT = /(?<![a-z0-9])(?:x\s?(\d{1,2})|(\d{1,2})\s?x)(?![a-z0-9])/g;
+const COUNT_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+/** After an amount: change or a discount ("paid £20, £5 change", "£5 off"): what was spent is not either figure. */
+const CHANGE_AFTER = /^\s+(?:change|off|discount)\b/;
+/** Before an amount: "not £9", "instead of £9": that figure is the one NOT meant ("it was £15 not £9"). */
+const NOT_BEFORE = /\b(?:not|instead of|rather than)\s+$/;
+/**
+ * GLUED_AMPERSAND_RULE: an amount with '&' straight after it ('spent £20&£10 on lunch', 'rent £600&bills £100') is read as it was before
+ * task 8.6: the first amount, in full. test/naira.spec.ts (1c) pins that reading. OWNER QUESTION: should these ask, like "£20 and £10"?
+ */
+const GLUED_AMPERSAND = /^&/;
+
+/**
+ * How many were bought, when the text says it once and only once: "3 coffees", "two tickets", "x2". Numbers inside an amount, and numbers
+ * that are days, times or percentages, are not counts. Null when there is none, or more than one (then the total is not known).
+ */
+function countIn(t: string, mentions: MoneyMention[]): number | null {
+  const free = (i: number) => !mentions.some((m) => i >= m.index && i < m.end);
+  const seen = new Set<number>();
+  for (const x of t.matchAll(X_COUNT)) if (free(x.index ?? 0)) seen.add(Number(x[1] ?? x[2]));
+  for (const n of t.matchAll(/(?<![\d.,:£₦'’])\b(\d{1,2})\b(?![\d]|[.,:'’]\d|\s?x\b|\s*(?:st|nd|rd|th|am|pm|%|k\b|days?|nights?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|o'?clock))/g)) {
+    if (free(n.index ?? 0)) seen.add(Number(n[1]));
+  }
+  for (const w of t.matchAll(/\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/g)) seen.add(COUNT_WORDS[w[1]]);
+  const counts = [...seen];
+  return counts.length === 1 && counts[0] >= 2 ? counts[0] : null;
+}
+
+// ---------------------------------------------------------------------------
+// WHICH AMOUNT WAS SPENT (task 4.1, task 8.6). One decision, read top to bottom. A sentence has at most one amount the person SPENT, picked
+// by where it sits: after a doing word, before or after a plan word, in the same part of the sentence as "tomorrow".
+// FAIL-SAFE (a user's sentence): never a count ("bought 4 for £12"), never a planned amount ("will spend £30 tonight"), never a figure
+// the person did not say they spent, never part of a figure. Anything unclear logs NOTHING: one line, or a two-option "Did you mean" menu.
+//
+//  Words:  PLAN WORD    going to, might, will, I'll, fancy, could, maybe... ("spent maybe £20" is a guess at the price, not a plan)
+//          FUTURE TIME  tomorrow, later, next week/month/friday..., and "tonight" with a not-yet doing word ("spend £30 tonight")
+//          PAST DOING   spent, paid, bought, cost me, got (not "got to"), grabbed, treated, had (not "had to"), ordered, picked up
+//          DOING        spent, spend, paid, pay, bought, buy, cost (me), put, save, saved, saving, add, aside (amountOf's own list)
+//          A PART       of the sentence: the words between commas, full stops, '?', '!' or ';' ("got a coffee, £30 dinner tomorrow")
+//          EACH         a price for one: '£2.50 each', 'per ticket', 'a head', 'a night', or a count 'x2' / '2x' (UNIT_AFTER, X_COUNT)
+//          SAVED        an amount a saving word owns: 'saved £5', 'put £20 aside' (SAVE_BEFORE, PUT_BEFORE + ASIDE_AFTER)
+//
+//  Can the figure be read whole?                                               -> nothing logged, the router asks (no figure named)
+//   U1  an amount money.ts cannot read whole (hasUnclearMoney): digits left     "£ 1 500 on rent", "£1.5 m", "₦5 thousands", "£1'500",
+//       after a space, a scale word not taken, a range or a choice             "£10-15", "£10 to £15", "between £10 and £15", "£10 or £15"
+//       (money.ts reads "£1 500", "£5 000", "₦5 thousand", "₦2 billion", "£3 grand" whole: those go on down the table)
+//  Is it a plan?                                                              -> nothing logged, the plan line
+//   P1  a plan word, and no past doing word before it                         "might buy a £50 jacket", "I'll pay £30 tomorrow"
+//   P2  an amount after a plan word is planned                                "bought lunch for £8, will spend £30 tonight": £30
+//   P3  an amount in the same part as a future-time word is planned, unless   "got a coffee, £30 dinner tomorrow": £30
+//       it comes straight after a past doing word ("spent £12 ... tomorrow")
+//   P4  every amount is planned                                               "got a haircut, might buy a £60 jacket"
+//  Which amount did they spend? (only amounts P2/P3 kept, only doing words before the first plan word)
+//   LB  a bare figure listed after another, once a doing word has a bare     "spent 12 on lunch and 5 on coffee": 12 and 5; "paid 30 for
+//       number of its own: after and/plus/then/also, or straight after a      petrol, 5 for parking": 30 and 5 (LISTED_BARE; feeds M2)
+//       word, then "on"/"for" and a word
+//   IN1 money in at its own amount (inAt: "won £5", "got £20 from mum",       "won £5 but spent £10 on tickets": £10; "got £20 from mum, lunch
+//       "sold it for £100", "£500 bonus") and money HELD (heldAt: "£20         £8": £8; "spent £10 on lunch and got £5 back": ask; "got £30
+//       left", "I've got £20", "balance is £300") are never summed or         for my birthday and spent £10": ask; "my balance is £300 after
+//       picked beside a spend. Money back, change, or "got £X for my ..."     paying £50": £50
+//       beside a spend leaves the amount spent unknown: ask
+//   E1  an EACH price: never the price on its own. One count and no other     "3 coffees at £2.50 each": offer £7.50 or £2.50; "£3 coffee x2":
+//       amount -> offer the total (count x price) first and the price          £6 or £3; "bought 4 at £3 each": £12 or £3
+//       second; otherwise ask                                                  "tickets £40 each", "£5 per person for 2 or 3 of us": ask
+//   S1  a real money mention (sign, currency word, k, or two decimals)        "spent 12.50 on lunch, only £20 left": £12.50
+//       straight after the first doing word that has a number after it         "paid £8 for parking till 6.30": £8
+//       (not a SAVED amount)
+//   S2  a bare whole number straight after that doing word: the amount,       "spent 20 on lunch": £20; "bought 2 coffees for £7": £7 (S3:
+//       but if a DIFFERENT signed amount was also spent -> conflict (menu)      "2 coffees" is not a bare amount); "bought 4 for £12": menu
+//   M1  two or more signed amounts spent (not one that is held or IN1, not a  "a £2 coffee and a £3 cake": offer £5 or £2; "spent £20 on lunch
+//       SAVED one, not one after "not"): offer the sum first and, second, the  and £5 on parking": £25 or £20; "£12 lunch, £12 drinks": £24 or
+//       amount the doing word owns (else the first); with "change"/"off"       £12; "paid £20, £5 change": ask; "it was £15 not £9": S3, £15;
+//       after one of them, ask. An amount glued to '&' keeps S1/S3             "spent £20&£10 on lunch": £20 (pinned); "£50 jacket, paid £30 in
+//       (GLUED_AMPERSAND_RULE)                                                 the sale": £80 or £30 (never £50 alone)
+//   M2  no signed amount, two or more plain figures spent (bare after a        "spent 12 on lunch and 5 on coffee": £17 or £12; "lunch 8.99 and
+//       doing word, LB, or two-decimal): the sum first and, second, the        coffee 3.50": £12.49 or £8.99; "paid 1500 for transport and 700
+//       one the doing word owns (else the first); "change"/"off" -> ask        for data": ₦2,200 or ₦1,500
+//   S3  no doing word decides: the first signed amount (not a held, IN1 or     "caught the 7.45 train, cost me £12": £12; "coffee 4.50 and a
+//       SAVED one, when there is another); a different unsigned one ->         £3 muffin": menu; "I've got £20 left after spending £15 on
+//       conflict (menu)                                                         lunch": £15
+//   S4  the first unsigned amount ('4.50', '5k'): the caller logs it only with a doing word
+// Whether the amount picked was spent at all (money in, a debt, a bill, a saving, a balance, cash taken out, a price quoted, a plan,
+// another day) is notSpendKind's, read after this table.
+// ---------------------------------------------------------------------------
+
+const PLAN_WORD = /\b(?:going to|gonna|about to|planning to|planning on|plan to|thinking of|thinking about|considering|hoping to|want to|wanna|need to|have to|might|(?<!\b(?:spent|paid|bought|cost|cost me|was|were) )(?:maybe|perhaps)|may(?! \d)|could|fancy|i'?ll|i will|will|would like to|i'?d like to)\b(?=.{0,40}\b[a-z]{2,}\b)/;
+const FUTURE_TIME = new RegExp(`\\b(?:tomorrow|later|next (?:week|month|year|weekend|${WEEKDAY}))\\b`);
+const NOT_YET_DOING = /\b(?:spend|spending|pay|paying|buy|buying)\b/;
+const PAST_DOING = /\b(?:spent|paid|bought|cost me|got(?! to\b)|grabbed|treated|had(?! to\b)|ordered|picked up)\b/;
+/** An amount owned by a past doing word: "spent £12", "had a £30 dinner", "bought another 2 pints" (the text before the amount ends so). */
+const PAST_OWNS = /\b(?:spent|paid|bought|cost me|got|grabbed|had|ordered|picked up|treated myself to)\s+(?:(?:a|an|the|some|my|another|about|around|roughly|only|just|maybe|perhaps)\s+)*$/;
+const DOING = /\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\s+(?:(?:about|around|roughly|only|just|up|maybe|perhaps)\s+)*/g;
+const BARE_AT = new RegExp(`^(\\d{1,9}(?:\\.\\d{1,2})?)\\b${NOT_CUT}${NOT_AMOUNT_AFTER}${BARE_FOLLOW}`);
+/** Where the parts of a sentence break: ", ", ". ", "? ", "! ", "; " (not before a digit: '₦500, 000' stays one number). */
+const PART_BREAK = /(?:[,;!?]+|\.)\s+(?!\d)/;
+
+/**
+ * The start of each part after the first, as positions in `t` (the normalised text from `start` on). Each part is normalised on its own;
+ * if they do not join back into exactly the whole normalised text, the sentence is read as one part (FAIL-SAFE: P3 then reaches every
+ * amount next to a future-time word, so it only ever logs less).
+ */
+function partStarts(raw: string, base: string, start: number): number[] {
+  const parts = raw.split(PART_BREAK).map(normaliseText).filter(Boolean);
+  if (parts.join(' ') !== base) return [];
+  const out: number[] = [];
+  let at = 0;
+  for (const p of parts) {
+    if (at - start > 0) out.push(at - start);
+    at += p.length + 1;
+  }
+  return out;
+}
+
+type Amount = { pence: Pence; index: number; end: number; signed: boolean; unsigned: boolean; afterDoing: boolean };
+/**
+ * What readAmount found. `pence` is the amount picked as typed (`at`/`end`: where it sits in the text). `plan`: every amount was planned
+ * (P1-P4). `conflict`: two spent amounts disagree (S2, S3). `offer`: log nothing and offer these two figures (E1, M1). `unclear`: a figure
+ * that cannot be read whole (U1; `pence` is 0 and never shown). `ask`: log nothing and ask, naming no figure (E1, M1).
+ */
+type Reading = { pence: Pence; signed: boolean; at: number; end: number; conflict?: Pence; plan?: true; offer?: [Pence, Pence]; unclear?: true; ask?: true };
+
+/** Does a saving word own this amount ("saved £5", "put £20 aside")? */
+function savedAt(t: string, a: { index: number; end: number }): boolean {
+  const before = t.slice(0, a.index);
+  return SAVE_BEFORE.test(before) || (PUT_BEFORE.test(before) && ASIDE_AFTER.test(t.slice(a.end)));
+}
+/** An amount that is not spent where it stands: saved, or cash taken out. */
+const keptAt = (t: string, a: { index: number; end: number }): boolean => savedAt(t, a) || withdrawnAt(t, a);
+
+// ---------------------------------------------------------------------------
+// MONEY IN AT AN AMOUNT, and THE SPEND SIGNAL (task 8.6 fixer follow-up). One rule for every not-spend reason that is not a debt, a bill, a
+// plan or another day (money in, "back", won, sold, a balance, cash taken out, a saving): when the text ALSO says the person spent, the
+// reason never says "haven't counted". If the amount picked is the one spent it is logged; otherwise the not-sure line. "haven't counted"
+// stays only for a text with no spend signal at all.
+// FAIL-SAFE (a user's sentence): a missed money in costs one question (accepted); money out dropped with "haven't counted" is not.
+// ---------------------------------------------------------------------------
+
+/** Money that is not a purchase, said as a noun. */
+const INCOME_NOUN = "(?:pocket money|birthday money|salary|wages?|bonus|refund|allowance|stipend|pension|benefits|earnings|commission|winnings|cash ?back|income|pay ?(?:check|cheque|packet|slip))";
+/** Words before an amount that make it money coming in: "won £5", "sold my bike for £100", "mum sent me £50", "a refund of £12". */
+const IN_BEFORE = new RegExp(
+  "\\b(?:won|made|raised|earned|received|inherited|got paid|get paid|gets paid|was paid|were paid|i'?m paid|(?:paid|pays|paying) (?:me|us)"
+  + "|(?:sent|gave|given|transferred|venmoed|paypall?ed|revoluted|e-?transferred) (?:me|us)|refund(?:ed)?(?: of)?|cash ?back(?: of)?"
+  + "|(?:got|get|gets|was|were|been) sent|(?:sold|flogged|pawned) (?!(?:me|us)\\b).{0,30}?\\bfor)\\s+(?:(?:about|around|another|an extra|extra|only|just|like)\\s+)*$"
+  // "won a £50 voucher", "found a £10 note": an article is allowed only here ("got sent a £60 fine" is a bill, not money).
+  + "|\\b(?:won|found)\\s+(?:(?:a|an|another|about|around)\\s+)*$"
+  // "pocket money £10", "my salary of ₦150,000", "bonus was £500" (not "tip": "left a £5 tip" is money out)
+  + `|\\b${INCOME_NOUN}(?:\\s+(?:of|was|is|were|came to))?\\s+(?:(?:about|around|only|just)\\s+)*$`,
+);
+/** "£500 bonus", "£10 pocket money": the amount names money coming in. */
+const INCOME_AFTER = new RegExp(`^\\s+(?:(?:a|my)\\s+)?${INCOME_NOUN}\\b`);
+/** "got £20 from mum", "got £15 back", "got £40 in tips": money got. ("got £8 for my lunch" is not known either way: GOT_FOR_MAYBE.) */
+const GOT_BEFORE = /\b(?:got|get|gets|getting|was given|been given|given)\s+(?:(?:about|around|another|an extra|extra|only|just)\s+)*$/;
+const GOT_IN_AFTER = /^\s+(?:back|from|in tips|refund(?:ed)?|cash ?back|as a (?:gift|present))\b/;
+const GOT_FOR_MAYBE = /^\s+for (?:my|our|his|her)\b/;
+/** "£1,800 landed", "£12 refunded": the money itself came in. (Not "£6 back": "£6 there and £6 back" is a trip.) */
+const LANDED_AFTER = /^\s+(?:(?:has\s+|just\s+)?(?:came in|come in|landed|arrived|cleared)|refunded)\b/;
+/** Is this amount money coming in, by the words right around it? */
+function inAt(t: string, a: { index: number; end: number }): boolean {
+  const before = t.slice(0, a.index);
+  const after = t.slice(a.end);
+  return IN_BEFORE.test(before) || (GOT_BEFORE.test(before) && GOT_IN_AFTER.test(after)) || LANDED_AFTER.test(after) || INCOME_AFTER.test(after);
+}
+/** "got £30 for my birthday": money in or a spend, not known (GOT_FOR_MINE / GOT_FOR_UNSURE read the whole sentence). */
+const gotForAt = (t: string, a: { index: number; end: number }): boolean => GOT_BEFORE.test(t.slice(0, a.index)) && GOT_FOR_MAYBE.test(t.slice(a.end));
+
+/**
+ * Words that may stand right next to an amount without saying what it bought: joining words, the speaker, doing words (read by
+ * SPEND_BEFORE instead), time words, and words for money that is not a purchase ("bonus", "back", "left", "cash"). ANY OTHER word right
+ * before or after the amount in its part of the sentence ("taxi £12", "£6 bus", "£10 of petrol", "a £60 parking fine", "balance bike
+ * £40") is a thing paid for: the spend signal. FAIL-SAFE: a word not on this list makes the sentence ask, never drop money out.
+ */
+const NEUTRAL = new Set([
+  'a', 'an', 'the', 'some', 'another', 'about', 'around', 'roughly', 'only', 'just', 'like', 'over', 'under', 'nearly', 'almost', 'exactly',
+  'maybe', 'perhaps', 'extra', 'more', 'less', 'whole', 'full', 'total', 'all', 'both', 'each', 'apiece', 'per', 'every', 'worth', 'of', 'in', 'into',
+  'on', 'at', 'by', 'from', 'to', 'for', 'with', 'without', 'and', 'or', 'but', 'so', 'then', 'plus', 'also', 'still', 'too', 'already', 'again',
+  'now', 'here', 'there', 'today', 'tonight', 'yesterday', 'earlier', 'later', 'tomorrow', 'week', 'month', 'year', 'day', 'night', 'morning',
+  'afternoon', 'evening', 'lol', 'haha', 'x', 'xx', 'yay', 'ok', 'okay', 'nice', 'finally', 'innit', 'mate', 'please', 'thanks', 'ta', 'stash',
+  "there's", 'theres', "here's", 'heres', 'balance', 'current',
+  'i', "i've", 'ive', "i'm", 'im', "i'd", 'we', "we've", 'you', 'me', 'us', 'my', 'our', 'his', 'her', 'their', 'your', 'it', "it's", 'its',
+  'that', "that's", 'thats', 'this', 'is', 'are', 'be', 'been', 'being', 'am', 'has', 'have', 'had', 'got', 'get', 'gets', 'getting', 'gotten',
+  'back', 'left', 'remaining', 'spare', 'cash', 'quid', 'pounds', 'pound', 'naira', 'k', 'away', 'aside', 'out', 'up', 'down', 'off', 'not',
+  // doing words: what they say is read by SPEND_BEFORE (spend) or IN_BEFORE (money in), never by the word list
+  'spent', 'spend', 'spending', 'paid', 'pay', 'paying', 'pays', 'bought', 'buy', 'cost', 'costs', 'ordered', 'grabbed', 'splashed', 'treated',
+  'was', 'were', 'won', 'win', 'made', 'make', 'earned', 'earn', 'earning', 'received', 'receive', 'found', 'find', 'sold', 'flogged', 'pawned',
+  'sent', 'send', 'transferred', 'gave', 'give', 'given', 'venmoed', 'raised', 'inherited', 'refunded', 'reimbursed', 'saved', 'save', 'stashed',
+  'banked', 'withdrew', 'withdrawn', 'took', 'taken', 'take', 'drew', 'put', 'set', 'kept', 'keep', 'moved', 'popped', 'stuck', 'chucked',
+  'owe', 'owes', 'owed', 'lent', 'lend', 'borrowed', 'came', 'come', 'landed', 'arrived', 'cleared', 'went', 'hit',
+  // money that is not a purchase
+  'salary', 'wage', 'wages', 'pay', 'bonus', 'refund', 'tip', 'tips', 'cashback', 'winnings', 'prize', 'pension', 'allowance', 'stipend',
+  'benefits', 'income', 'earnings', 'commission', 'change', 'money', 'note', 'notes', 'coin', 'savings', 'account', 'bank', 'wallet', 'purse',
+  'pocket', 'note', 'hand', 'transfer',
+]);
+/**
+ * A doing word in the same part of the sentence, before the amount, that says the person spent ("spent", "paid", "bought", "cost",
+ * "topped up", "sold me", "charged me"), or "was/were" straight before it ("drinks were £30"). Not "got paid", "paid me", "my pay", "pay day",
+ * "paid back" (money in, or a debt).
+ */
+const SPEND_BEFORE = new RegExp(
+  "(?<!\\b(?:got|get|gets|getting|was|were|been|be|being|am|i'?m|im|is|are|my|the|our|your|his|her|their|take home|sick|holiday)\\s)"
+  + "\\b(?:spent|spend|spending|paid|pay|paying|bought|buy|buying|ordered|cost|costs|cost me|splashed out|topped up|top up|topup|treated myself)\\b"
+  + "(?!\\s+(?:me|us|back|day|slip|rise|packet|cheque)\\b)"
+  + "|\\b(?:sold|charged|billed|fined) (?:me|us)\\b"
+  + "|\\b(?:was|were)(?:\\s+(?:only|about|around|like|just|roughly))*$",
+);
+/** Where the part of `t` holding position `i` starts and ends (partStarts). */
+function partAround(t: string, parts: number[], i: number): [number, number] {
+  let s = 0;
+  let e = t.length;
+  for (const p of parts) {
+    if (p <= i) s = p;
+    else { e = p; break; }
+  }
+  return [s, e];
+}
+/** Does the text say this amount was spent: a thing paid for right next to it, or a spending doing word before it in its part? */
+function spendAt(t: string, parts: number[], a: { index: number; end: number }): boolean {
+  const [s, e] = partAround(t, parts, a.index);
+  const before = t.slice(s, a.index).trim();
+  const after = t.slice(a.end, Math.max(a.end, e)).trim().replace(/^(?:worth\s+)?of\s+/, '');
+  const thing = (w: string | undefined) => w !== undefined && /^\p{L}[\p{L}'-]*$/u.test(w) && !NEUTRAL.has(w);
+  // A word beside the amount is no spend signal when money coming in or held follows within two words ("£12 uber refund", "£500 christmas
+  // bonus", "£30 lunch money", "there's £80 in my account"). A spending doing word still is.
+  // FAIL-SAFE: such a text keeps its money-in or balance reading (held, never logged as a spend).
+  const near = !INCOME_NEAR.test(t.slice(a.end, Math.max(a.end, e)));
+  return (near && (thing(before.split(' ').pop()) || thing(after.split(' ')[0]))) || SPEND_BEFORE.test(before);
+}
+/** Money in or held named within two words after an amount (spendAt). */
+const INCOME_NEAR = new RegExp(`^(?:\\s+[\\p{L}'-]+){0,2}?\\s+(?:${INCOME_NOUN}|rebate|bursary|scholarship|grant|student loan|refunded|reimburse\\w*|[\\p{L}]+ money|in (?:my|the) (?:account|bank))(?![\\p{L}])`, 'u');
+/** "my balance is £300", "I've got £20", "£20 left": money the person HAS at this amount. Never summed with, or picked over, a spend. */
+const BALANCE_BEFORE = /\bbalance\s+(?:is|was|of|now|is now|says)\s+(?:(?:only|about|around|just|still)\s+)*$/;
+const heldAt = (t: string, a: { index: number; end: number }): boolean => {
+  const before = t.slice(0, a.index);
+  return BALANCE_AFTER.test(t.slice(a.end)) || HAVE_BEFORE.test(before) || BALANCE_BEFORE.test(before);
+};
+/** "£5 on me", "£15 cash in hand": money held, or paid ("drinks on me", "paid cash in hand"). */
+const PAID_HELD_AFTER = /^\s+(?:on me|(?:in )?cash in hand)\b/;
+/** "took £5 out of my wallet for a coffee", "took out £50 for drinks": cash out FOR something is about to be, or was, spent. */
+const CASH_FOR_AFTER = /^\s+(?:(?:in\s+)?cash\s+)?(?:out\s+)?(?:of (?:my|the|his|her|a) (?:wallet|purse|pocket)\b|(?:from|at|out of) (?:the |an? )?(?:atm|cash ?point|cash machine|hole in the wall)\s+for\b|for\b)/;
+/** After a bare number: another figure as a range or a choice ('spent 10 to 15', 'paid 20-25', '10 or 12'). */
+const BARE_RANGE_AFTER = /^\s*(?:-|to|or|\/)\s*(?:£|₦)?\d/;
+/** A bare figure listed after another one: 'spent 12 on lunch and 5 on coffee', 'paid 30 for petrol, 5 for parking'. */
+// (after a joining word, or straight after a word: the normalised text has lost the comma of 'lunch, 5 on coffee')
+const LISTED_BARE = /(?:\b(?:and|plus|then|also)\s+(?:another\s+)?|(?<=[a-z] ))(\d{1,9}(?:\.\d{1,2})?)(?![\d.,'’])\s+(?:on|for)\s+(?=[a-z])/g;
+
+/** The decision in the table above. `parts`: where the parts of `t` start (partStarts). */
+function readAmount(t: string, parts: number[] = []): Reading | null {
+  // U1: an amount we cannot read whole. Nothing else in the sentence is read either: a part of it would be a smaller figure than written.
+  if (hasUnclearMoney(t)) return { pence: 0, signed: false, at: 0, end: 0, unclear: true };
+  // Every amount, left to right: a money mention, or a bare number straight after a doing word ('spent 20', 'bought 4').
+  const mentions = moneyMentions(t);
+  const amounts: Amount[] = mentions.map((x) => ({ pence: x.pence, index: x.index, end: x.end, signed: x.currency !== undefined, unsigned: x.currency === undefined, afterDoing: false }));
+  DOING.lastIndex = 0;
+  for (let m = DOING.exec(t); m; m = DOING.exec(t)) {
+    const at = m.index + m[0].length;
+    const mention = amounts.find((a) => a.index === at);
+    if (mention) { mention.afterDoing = true; continue; }
+    const bare = t.slice(at).match(BARE_AT);
+    if (bare && Number(bare[1]) > 0) {
+      // U1 for a bare number: 'spent 10 to 15 on lunch' is a range, never the 10.
+      if (BARE_RANGE_AFTER.test(t.slice(at + bare[1].length))) return { pence: 0, signed: false, at: 0, end: 0, unclear: true };
+      amounts.push({ pence: Math.round(Number(bare[1]) * 100), index: at, end: at + bare[1].length, signed: false, unsigned: false, afterDoing: true });
+    }
+  }
+  // A bare figure listed after another ('... and 5 on coffee', 'spent 12 on lunch, 5 on coffee'): a second amount
+  // spent (M2). Only once a doing word has a bare number of its own.
+  if (amounts.some((a) => a.afterDoing)) {
+    // (the joining words hold no digit, so the first place the figure appears in the match is the figure)
+    const listed = [...t.matchAll(LISTED_BARE)].map((m) => ({ at: (m.index ?? 0) + m[0].indexOf(m[1]), n: m[1] }));
+    for (const { at, n } of listed) {
+      if (Number(n) > 0 && !amounts.some((a) => at >= a.index && at < a.end)) {
+        amounts.push({ pence: Math.round(Number(n) * 100), index: at, end: at + n.length, signed: false, unsigned: false, afterDoing: false });
+      }
+    }
+  }
+  if (amounts.length === 0) return null;
+  amounts.sort((a, b) => a.index - b.index);
+  const pick = (a: Amount): Reading => ({ pence: a.pence, signed: a.signed, at: a.index, end: a.end });
+
+  const planWord = PLAN_WORD.exec(t);
+  const planAt = planWord ? planWord.index : Infinity;
+  // P1: a plan word with no past doing word before it: the whole sentence is not done yet.
+  if (planWord && !PAST_DOING.test(t.slice(0, planAt))) return { ...pick(amounts[0]), plan: true };
+
+  const partOf = (i: number) => parts.filter((p) => p <= i).length;
+  const ends = [...parts, t.length + 1];
+  const partText = (k: number) => t.slice(k === 0 ? 0 : parts[k - 1], ends[k] - 1);
+  const futurePart = (k: number) => {
+    const words = partText(k);
+    return FUTURE_TIME.test(words) || (/\btonight\b/.test(words) && NOT_YET_DOING.test(words) && !PAST_DOING.test(words));
+  };
+  const planned = (a: Amount) => a.index > planAt // P2
+    || (futurePart(partOf(a.index)) && !PAST_OWNS.test(t.slice(0, a.index))); // P3
+  const spent = amounts.filter((a) => !planned(a));
+  // P4: nothing left that was spent.
+  if (spent.length === 0) return { ...pick(amounts[0]), plan: true };
+
+  const money = spent.filter((a) => a.signed || a.unsigned);
+  // E1: a price for one of several. Never logged on its own: the total (one clear count, no other amount) is offered first, else ask.
+  const each = money.find((a) => UNIT_AFTER.test(t.slice(a.end)));
+  const xCount = [...t.matchAll(X_COUNT)].length > 0;
+  if (each || (xCount && money.length > 0)) {
+    const price = each ?? money[0];
+    const others = money.filter((a) => a !== price && !BALANCE_AFTER.test(t.slice(a.end)));
+    const count = others.length === 0 && (each || money.length === 1) ? countIn(t, mentions) : null;
+    return count !== null ? { ...pick(price), offer: [price.pence * count, price.pence] } : { ...pick(price), ask: true };
+  }
+
+  // IN1 (fixer follow-up): money coming in at its own amount ("won £5", "got £20 from mum", "sold it for £100") is never summed or picked
+  // beside a spend. Beside a spend, money back ("got £5 back"), change, or "got £X for my ..." leaves the amount spent unknown: ask.
+  const incoming = (a: Amount) => inAt(t, a) || gotForAt(t, a);
+  const going = spent.filter((a) => !incoming(a) && !keptAt(t, a) && !heldAt(t, a));
+  if (going.length > 0 && spent.some((a) => (inAt(t, a) && /^\s+(?:back|change)\b/.test(t.slice(a.end))) || gotForAt(t, a))) {
+    return { ...pick(going[0]), ask: true };
+  }
+  // S1 / S2: the first doing word (before any plan word) with a number straight after it, that is not a saving (nor money in, when
+  // another doing word has one: "won 5 but spent 10").
+  const doing = spent.find((a) => a.afterDoing && !keptAt(t, a) && !incoming(a)) ?? spent.find((a) => a.afterDoing && !keptAt(t, a));
+  const bareDoing = doing !== undefined && !doing.unsigned && !doing.signed;
+  if (doing && bareDoing) {
+    // S2: a bare whole number. A different signed amount that was also spent ("bought 4 for £12", "spent 20 on lunch, £5 left"): ask.
+    // (The signed amount is offered first; the bare number second. Neither is logged until the person picks.)
+    const other = spent.find((a) => a.signed && a.pence !== doing.pence && !incoming(a));
+    if (other) return { ...pick(other), signed: true, conflict: doing.pence };
+  }
+  // M1: two or more signed amounts spent ("a £2 coffee and a £3 cake"): never only the first. The sum is offered first, the first second.
+  // Not M1: an amount that is "left", a saving, a figure said NOT to be it ("£15 not £9"), or one glued to '&' (GLUED_AMPERSAND_RULE).
+  const counted = (a: Amount) => !heldAt(t, a) && !keptAt(t, a) && !NOT_BEFORE.test(t.slice(0, a.index)) && !incoming(a);
+  const several = spent.filter((a) => a.signed && counted(a));
+  if (several.length >= 2 && !several.some((a) => GLUED_AMPERSAND.test(t.slice(a.end)))) {
+    const first = doing && doing.signed ? doing : several[0];
+    if (spent.some((a) => CHANGE_AFTER.test(t.slice(a.end)))) return { ...pick(first), ask: true };
+    const sum = several.reduce((n, a) => n + a.pence, 0);
+    // The second option is the amount the doing word owns, when one does ("£50 jacket, paid £30 in the sale": £80 or £30, never £50).
+    return { ...pick(first), offer: [sum, first.pence] };
+  }
+  // M2 (rework round 1): no signed amount, and two or more plain figures spent ("spent 12 on lunch and 5 on coffee", "lunch 8.99 and
+  // coffee 3.50", "paid 1500 for transport and 700 for data"): the sum first, the first second. Never only the first.
+  const plain = spent.filter((a) => !a.signed && counted(a));
+  if (!spent.some((a) => a.signed) && plain.length >= 2) {
+    const firstPlain = doing && plain.includes(doing) ? doing : plain[0];
+    if (spent.some((a) => CHANGE_AFTER.test(t.slice(a.end)))) return { ...pick(firstPlain), ask: true };
+    return { ...pick(firstPlain), offer: [plain.reduce((n, a) => n + a.pence, 0), firstPlain.pence] };
+  }
+  if (doing) return pick(doing); // S1
+  // S3: the first signed amount (not a saving, when there is another); a different unsigned one ('coffee 4.50 and a £3 muffin') is a conflict.
+  // (fixer follow-up: not one that is "left" or "on me" when another was spent: "I've got £20 left after spending £15 on lunch" is the £15)
+  const signed = spent.find((a) => a.signed && !keptAt(t, a) && !incoming(a) && !heldAt(t, a))
+    ?? spent.find((a) => a.signed && !keptAt(t, a) && !incoming(a)) ?? spent.find((a) => a.signed && !keptAt(t, a)) ?? spent.find((a) => a.signed);
+  const unsigned = spent.find((a) => a.unsigned);
+  if (signed) return { ...pick(signed), ...(unsigned && unsigned.pence !== signed.pence ? { conflict: unsigned.pence } : {}) };
+  // S4
+  return unsigned ? pick(unsigned) : null;
+}
+
+/**
+ * Why this text is not a spend, or null when it may be one. `acts`: the text has a doing word. `reading`: readAmount's decision (its
+ * `at`/`end` say where the amount picked sits, so a saving, a balance or a quoted price is read from the words around THAT amount).
+ * FAIL-SAFE (a user's sentence): each kind logs nothing and gets one line (copy/replies.ts notASpend). Task 8.6 added savings, balances,
+ * cash taken out and quoted prices; they reuse the 'answer' line ("Thanks. I haven't counted £50 as spending.").
+ */
+function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[] = []): NotSpendKind | 'unsure' | null {
+  const before = t.slice(0, reading.at);
+  const after = t.slice(reading.end);
+  const strong = STRONG_SPEND.test(t);
+  // The 8.6 readings (money in by meaning, another person paying) never take an amount the speaker's own doing word owns ("sold my bike,
+  // spent £20 on lunch" logs the £20). FAIL-SAFE: money out the person says they spent is counted, never dropped with a line.
+  const owned = SPEAKER_OWNS.test(before);
+  const other = owned ? null : otherDoer(t);
+  // THE SPEND SIGNAL (see spendAt). `here`: the amount picked is itself spent (and not money in, saved or taken out where it stands).
+  // `anywhere`: some amount in the text is. A money-in or 'answer' reason with a spend signal never says "haven't counted": with `here`
+  // the reason is passed over (the amount goes on to be logged, or offered), otherwise the not-sure line.
+  const at = { index: reading.at, end: reading.end };
+  const here = !reading.unclear && spendAt(t, parts, at) && !inAt(t, at) && !gotForAt(t, at) && !keptAt(t, at);
+  const anywhere = here || moneyMentions(t).some((m) => spendAt(t, parts, m) && !inAt(t, m) && !gotForAt(t, m) && !keptAt(t, m));
+  const held = (kind: NotSpendKind): NotSpendKind | 'unsure' | null | undefined => (!anywhere ? kind : here ? undefined : 'unsure');
+  if (MONEY_IN.test(t) || GOT_FROM.test(t) || (!owned && (MONEY_IN_86.test(t) || GOT_FOR_MINE.test(t))) || (BACK_IN.test(t) && !strong) || other === 'in') {
+    const k = held('money_in');
+    if (k !== undefined) return k;
+  }
+  if (OWED.test(t) || other === 'between') return 'owed';
+  if (!acts && (REGULAR_NOUN.test(t) || RECURRING.test(t) || PRICE_CHANGE.test(t))) return 'regular';
+  // Task 8.6, only where the amount would otherwise be logged (a signed amount, or a doing word): a bare '12.05' stays "not sure".
+  if (reading.signed || acts) {
+    const [, partEnd] = partAround(t, parts, reading.at);
+    let k: NotSpendKind | 'unsure' | null | undefined;
+    if (SAVE_BEFORE.test(before) || (PUT_BEFORE.test(before) && ASIDE_AFTER.test(after))) k = held('answer'); // saved, not spent
+    else if (withdrawnAt(t, at)) { // cash taken out, not spent yet; "took £5 out of my wallet for a coffee" asks
+      k = CASH_FOR_AFTER.test(t.slice(reading.end, Math.max(reading.end, partEnd))) ? 'unsure' : held('answer');
+    } else if (!strong && (/\bbalance\b/.test(t) || BALANCE_AFTER.test(after) || HAVE_BEFORE.test(before))) { // money the person has
+      // "£5 on me for the bus", "£15 cash in hand": maybe paid, maybe held. Without "I've got / I have" before it, ask.
+      k = !HAVE_BEFORE.test(before) && PAID_HELD_AFTER.test(after) && !here ? 'unsure' : held('answer');
+    } else if (!acts && PRICE_BEFORE.test(before)) k = held('answer'); // a price quoted ("a pint is £6 here"; "my balance is £300 after paying £50" asks)
+    if (k !== undefined) return k;
+  }
+  if (reading.plan) return 'plan';
+  if (OTHER_DAY.test(withoutYesterday(t))) return 'other_day'; // a yesterday-only sentence is dated instead (DATED_SPEND)
+  return null;
+}
+
+/** Words that may start a sentence or stand for the speaker: never a payee. */
+const NOT_A_PAYEE = new Set(['i', "i'm", 'im', "i've", 'ive', "i'd", "i'll", 'my', 'the', 'a', 'an', 'our', 'his', 'her', 'their', 'me', 'him', 'them', 'us', 'it', 'that', 'this']);
+
+/**
+ * May a sentence that is not a spend ("£650 is my rent", "my salary is £2000 a month", "she owes me £30") be taken as the answer to the
+ * question that is waiting? Only when it is about THAT question's money:
+ *  - every figure in it is a figure the question itself names ("that £200 was my wages" to "J SMITH has sent you £200 ..."), and
+ *  - every payee it names (a capitalised name, or the word after "from") is named in the question too.
+ * (A sentence with no figure never reaches here: "that's my salary" / "it's pay from work" answer as free text, as they always did.)
+ * FAIL-SAFE (a remembered answer): a sentence about other money applied to the waiting question would file the wrong payee (J SMITH
+ * counted as income because "my salary is £2000"). Unsure means NOT an answer: the sentence gets its own one-line not-spend reply, nothing
+ * is recorded and the question stays asked (it can be answered next). A question that names no amount takes no figure.
+ */
+function answersWaiting(raw: string, t: string, q: Question, reading: Reading): boolean {
+  const asked = normaliseText(q.prompt);
+  const named = new Set(moneyMentions(asked).map((m) => m.pence));
+  const figures = [reading.pence, ...(reading.conflict !== undefined ? [reading.conflict] : []), ...moneyMentions(t).map((m) => m.pence)];
+  if (!figures.every((p) => named.has(p))) return false;
+  const askedWords = new Set(asked.split(' '));
+  const words = String(raw).trim().split(/\s+/);
+  const payees = [
+    ...words.slice(1).filter((w) => /^\p{Lu}/u.test(w)).map((w) => normaliseText(w)),
+    ...[...t.matchAll(/\bfrom\s+(?:(?:my|the|a|an|our|his|her|their)\s+)?([\p{L}'&-]+)/gu)].map((m) => m[1]),
+  ].filter((w) => w && !NOT_A_PAYEE.has(w));
+  if (!payees.every((w) => askedWords.has(w))) return false;
+  return namesNobodyElse(raw, askedWords);
+}
+
+/** Doing words for money passing between people: whoever stands next to one is a payee. */
+const GIVING_VERB = /^(?:pay|pays|paying|paid|send|sends|sending|sent|give|gives|giving|gave|owe|owes|owing|owed|lend|lends|lending|lent|loan|loans|loaned|transfer|transfers|transferred|transferring)$/;
+/** Words that name nobody: the speaker, "it/that/this", articles and a few fillers. */
+const NOBODY = new Set(['i', "i'm", 'im', 'me', 'my', 'it', "it's", 'its', 'that', "that's", 'thats', 'this', 'the', 'a', 'an', 'our', 'us', 'back', 'also', 'still', 'usually', 'always', 'just', 'now',
+  'is', 'was', 'are', 'were', 'be', 'been']);
+/** A job or pay word, allowed only straight after "my", "the" or "our" ("my job pays me", "the rent"). */
+const OWN_MONEY_WORD = new Set(['job', 'work', 'employer', 'company', 'workplace', 'firm', 'wages', 'wage', 'salary', 'pay', 'rent', 'allowance', 'bills']);
+const POSSESSIVE = new Set(['my', 'the', 'our']);
+
+/**
+ * Does a sentence that passes money between people ("Tesco pays me £200", "Sam owes me £200", "I owe Sam £200") name only the speaker
+ * and the question's own payee? Every word before a giving word (in the same part of the sentence) and every word after it up to the
+ * amount must name nobody (NOBODY), be "my/the/our <job or pay word>", or be a word of the question itself ("J Smith pays me £200").
+ * FAIL-SAFE (a remembered answer): no list of names can be complete and people type names in lowercase, so this does not look for
+ * names; it allows only words known to name nobody else. Unsure means NOT an answer: the sentence gets its own line and the question
+ * stays asked (at worst the person is asked once more). A sentence with no giving word ("that £200 was my wages") is not affected.
+ */
+function namesNobodyElse(raw: string, askedWords: Set<string>): boolean {
+  for (const part of String(raw).split(/[,;!?]+|\.(?=\s|$)/)) {
+    const words = normaliseText(part).split(' ').filter(Boolean);
+    const ok = (k: number) => {
+      const w = words[k];
+      return NOBODY.has(w) || askedWords.has(w) || /^[£₦$€\d]/.test(w) || (OWN_MONEY_WORD.has(w) && k > 0 && POSSESSIVE.has(words[k - 1]));
+    };
+    for (let i = 0; i < words.length; i++) {
+      if (!GIVING_VERB.test(words[i])) continue;
+      for (let k = 0; k < i; k++) if (!ok(k)) return false;
+      for (let k = i + 1; k < words.length && !/^[£₦$€\d]/.test(words[k]); k++) if (!ok(k)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * "Yeah that works, and I want to set a goal…": a yes or no to the waiting
+ * question followed by something else. Returns the reply and the rest (raw), or
+ * null when the message isn't shaped like that.
+ */
+export function splitLeadingReply(raw: string): { reply: 'confirm' | 'decline'; rest: string } | null {
+  const words = String(raw ?? '').trim().split(/\s+/);
+  for (let k = Math.min(4, words.length - 2); k >= 1; k--) {
+    const head = normaliseText(words.slice(0, k).join(' '));
+    const rest = words.slice(k).join(' ').replace(/^[\s,.;:!-]+/, '').replace(/^(?:and|also|plus|but|then|oh and)\s+/i, '');
+    if (rest.split(/\s+/).filter(Boolean).length < 2) continue;
+    const reply = YES_RE.test(head) ? 'confirm' : NO_RE.test(head) ? 'decline' : null;
+    if (!reply) continue;
+    // "yeah that works": both words are a yes, so drop any further yes (or no) words too.
+    const more = splitLeadingReply(rest);
+    return { reply, rest: more && more.reply === reply ? more.rest : rest };
+  }
+  return null;
+}
 
 /** Likely meanings of a message the rules were not sure about (best first). */
 function weakSignals(t: string, amount: Pence | null): Intent[] {
@@ -289,7 +1061,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   const base = normaliseText(raw ?? '');
   if (!base) return res({ type: 'unknown' }, 0);
   const hasQ = (raw ?? '').includes('?');
-  const t = stripFiller(base);
+  const { text: t, start } = stripFillerAt(base);
   const amount = amountOf(t);
   const hasContext = Boolean(ctx.pendingQuestion || ctx.flow);
 
@@ -305,7 +1077,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     && !/\b(amount|allowance|budget|spend|limit|figure|number|how much|what)\b/.test(t)) {
     if (/\b(off|disable|stop|cancel|no more|don'?t|dont|unsubscribe|quit|switch off|turn off|not)\b/.test(t)) return res({ type: 'daily_off' }, 0.95);
     if (/\b(on|enable|start|yes|switch on|turn on|please|send|want|give)\b/.test(t)) return res({ type: 'daily_on' }, 0.95);
-    return res({ type: 'unknown' }, 0.35, [{ type: 'daily_on' }, { type: 'daily_off' }]);
+    return res({ type: 'unknown' }, 0.35, [{ type: 'daily_on' }, { type: 'daily_off' }], true);
   }
 
   // Numbered replies and yes/no
@@ -329,8 +1101,8 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   // Putting money into a goal (before goal creation: 'put £20 in holiday')
   if (amount !== null) {
-    const amt = '(?:£\\s?\\d[\\d,]*(?:\\.\\d{1,2})?\\s*k?|\\d[\\d,]*(?:\\.\\d{1,2})?\\s*(?:k|quid|pounds?|gbp)?)';
-    const put = t.match(new RegExp(`\\b(?:put|add|move|pop|stick|transfer|chuck|throw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
+    const amt = `(?:${MONEY_SOURCE}|\\d[\\d,]*(?:\\.\\d{1,2})?)`;
+    const put = t.match(new RegExp(`\\b(?:put|add(?:ed)?|mov(?:e|ed)|pop(?:ped)?|stick|stuck|transfer(?:red)?|chuck(?:ed)?|throw|threw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`\\b(?:save|set aside|put aside|stash)\\s+${amt}\\s+(?:into|towards?)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`^${amt}\\s+(?:in|into|to|towards?)\\s+(?:my\\s+|the\\s+)?(.+?)(?:\\s+(?:goal|pot|fund))?$`));
     if (put && !hasQ) {
@@ -372,8 +1144,14 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (/^(?:new|start|set|create|add|make)(?: me)?(?: a| another| my)?(?: new)?(?: savings?)? goal$|^(?:i )?(?:want|need|would like|'?d like) (?:to )?(?:set|start|make|create) (?:a )?(?:new )?(?:savings? )?goal$/.test(t)) {
     return res({ type: 'set_goal' }, 0.92);
   }
-  if (!questionish && /\b(?:save|saving|savings goal|put aside|set aside|stash away|squirrel away|save up)\b/.test(t) && !INCOME_STORY.test(t)) {
-    const g = parseGoalPhrase(t, ctx.today);
+  const startsGoal = /\b(?:set|start|make|create|open)\s+(?:me\s+)?(?:up\s+)?(?:a\s+|an\s+|another\s+|my\s+)?(?:new\s+)?(?:savings?\s+)?(?:goal|pot|fund)\b/.test(t)
+    || (amount !== null && /^(?:new\s+)?(?:savings?\s+)?(?:goal|pot)\b/.test(t));
+  // "I need £200 for my mum's birthday", "want to go to Italy, need about £500": money wanted, not spent.
+  const wantsMoneyFor = (parseMoney(t) ?? amount) !== null && /\b(?:need|needs|want|wanna|hoping|trying|gotta)\b/.test(t)
+    && /\b(?:for|towards?|to (?:go|travel|fly|visit|get away))\b/.test(t) && !SPEND_VERB.test(t);
+  const saveWords = /\b(?:save|saving|savings goal|put aside|set aside|put away|putting away|stash away|squirrel away|save up)\b/.test(t);
+  if (!questionish && (startsGoal || saveWords || wantsMoneyFor) && !MONEY_IN.test(t) && !OWED.test(t)) {
+    const g = parseGoalPhrase(t, ctx.today, raw);
     const intent: Intent = {
       type: 'set_goal',
       ...(g.name ? { name: g.name } : {}),
@@ -389,20 +1167,65 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     return res({ type: 'answer', questionId: ctx.pendingQuestion.id, freeText: raw.trim() }, 0.75);
   }
 
-  // Logging a spend
-  if (amount !== null && !questionish) {
-    if (INCOME_STORY.test(t)) return res({ type: 'unknown' }, 0.3, weakSignals(t, amount));
-    const label = labelFrom(t);
+  // What counts as a spend (task 4.1). FAIL-SAFE: unsure means nothing is logged; the router says so in one line.
+  const readParts = partStarts(raw ?? '', base, start);
+  const reading = readAmount(t, readParts);
+  const acts = ACTION.test(t);
+  // U1 (task 8.6): a figure that cannot be read whole ('£10-15', '£ 1 500', '£1.5 m') logs nothing, and no line names a part of it. The
+  // router asks (amountOf is null for it, so no model reading can log it either). FAIL-SAFE (a user's sentence).
+  if (reading?.unclear && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+  if (reading && !questionish) {
+    const why = notSpendKind(t, acts, reading, readParts);
+    // A not-spend reason beside a spend that is not the amount picked (THE SPEND SIGNAL): ask, never "haven't counted".
+    if (why === 'unsure') return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+    // "got £8 for my lunch": got it, or spent it? Not said: ask (FAIL-SAFE: never the money-in line, never dropped).
+    if (!why && GOT_FOR_UNSURE.test(t) && !SPEAKER_OWNS.test(t.slice(0, reading.at))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+    // Two days in one sentence ("£10 yesterday and £5 today"): which amount is which day is not said, so ask (rework round 1).
+    if (!why && withoutYesterday(t) !== withoutYesterdayRef(t) && TODAY_WORD.test(withoutYesterday(t))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+    // "spent £50 since yesterday", "£20 more than yesterday": which day, or which figure, is not said (YESTERDAY_UNCLEAR): ask.
+    if (!why && YESTERDAY_UNCLEAR.test(t)) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+    // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads
+    // it, but only when the sentence is about THAT question's money (answersWaiting). Otherwise it gets its own not-spend line and the
+    // question stays asked.
+    if (why && ctx.pendingQuestion && !acts && answersWaiting(raw ?? '', t, ctx.pendingQuestion, reading)) {
+      return res({ type: 'answer', questionId: ctx.pendingQuestion.id, freeText: raw.trim() }, 0.7);
+    }
+    if (why) return notSpendRes(why, reading.pence);
+  }
+  // Stash just asked something ("How much is your rent?") and nothing is waiting for the answer: "£650" or "650 rent" is that
+  // answer, not a spend. FAIL-SAFE: a short reply with a number, right after a question, is never logged.
+  if (ctx.justAsked && !acts && !questionish && /\d/.test(t) && t.split(' ').length <= 4) {
+    return notSpendRes('answer', reading?.pence);
+  }
+
+  // A bare amount and a signed amount that disagree, and no doing word says which is the spend: log NOTHING and ask (both are offered).
+  // The same for a price each (E1: the total, then the price) and two amounts spent (M1: the sum, then the first).
+  // FAIL-SAFE: never pick one of two amounts for the person.
+  const pair = reading?.offer ?? (reading?.conflict !== undefined ? [reading.pence, reading.conflict] : undefined);
+  if (pair && !questionish) {
+    const on = yesterdayIn(t, ctx.today);
+    const both: Intent[] = [{ type: 'log_spend', amount: pair[0], ...(on ? { day: on } : {}) }, { type: 'log_spend', amount: pair[1], ...(on ? { day: on } : {}) }];
+    return res({ type: 'unknown' }, 0.4, both, true);
+  }
+  // E1 / M1 with no figure worth offering ('tickets £40 each', '£5 per person', 'paid £20, £5 change'): log nothing and ask. amountOf is
+  // null for these, so no model reading can log the price on its own. FAIL-SAFE (a user's sentence).
+  if (reading?.ask && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+
+  // Logging a spend. A bare number ('8.30', '5k', '12.05') says nothing about what it is: it needs a doing word ('spent 4.50').
+  const loggable = reading && !reading.unclear && !reading.ask && !reading.offer && (reading.signed || acts) ? reading.pence : null;
+  if (loggable !== null && !questionish) {
+    const on = yesterdayIn(t, ctx.today);
+    const label = labelFrom(on ? withoutYesterday(t) : withoutYesterdayRef(t));
     const labelWords = label ? label.split(' ').length : 0;
-    const intent: Intent = { type: 'log_spend', amount, ...(label ? { label, category: guessCategory(label) as Category } : {}) };
+    const intent: Intent = { type: 'log_spend', amount: loggable, ...(label ? { label, category: guessCategory(label) as Category } : {}), ...(on ? { day: on } : {}) };
     if (SPEND_VERB.test(t)) return res(intent, 0.9);
     if (labelWords >= 1 && labelWords <= 3) return res(intent, 0.85);
     if (labelWords === 0) {
-      const others = weakSignals(t, amount).filter((i) => i.type !== 'log_spend');
-      const alts: Intent[] = [{ type: 'goal_add_money', amount }, ...others];
-      return res(intent, 0.55, alts.slice(0, 2));
+      const others = weakSignals(t, loggable).filter((i) => i.type !== 'log_spend');
+      const alts: Intent[] = [{ type: 'goal_add_money', amount: loggable }, ...others];
+      return res(intent, 0.55, alts.slice(0, 2), true);
     }
-    return res({ type: 'unknown' }, 0.4, weakSignals(t, amount));
+    return res({ type: 'unknown' }, 0.4, weakSignals(t, loggable), true);
   }
 
   // Free text answering a question or flow
@@ -412,6 +1235,476 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, freeText: raw.trim() }, 0.7);
   }
 
-  const alternatives = weakSignals(t, amount);
+  const alternatives = weakSignals(t, loggable);
   return res({ type: 'unknown' }, alternatives.length ? 0.3 : 0.15, alternatives);
+}
+
+// ---------------------------------------------------------------------------
+// Undo and correct (task 4.2)
+// ---------------------------------------------------------------------------
+//
+// "undo", "that's wrong", "that was rent, not spending", "make that £15", "the £12 was food, not transport", "that was yesterday".
+// Read by rules only (no model), and only whole short sentences: a correction changes the person's own record, so a sentence that is
+// merely LIKE one ("it was my rent" as the answer to a question) must not be taken for it. Every amount a correction names is read
+// by the existing bare-amount reader (parseBareAmount), never invented. FAIL-SAFE (a user's sentence): anything these patterns do not
+// match as a whole is not a correction; the router then treats it as it always did.
+
+/** What the item really was, when it was not spending. */
+export type CorrectionKind = 'rent' | 'bill' | 'income' | 'savings' | 'own' | 'other';
+export type TxnCorrection =
+  | { type: 'kind'; kind: CorrectionKind; amount?: Pence; explicit: boolean }
+  | { type: 'amount'; to: Pence; from?: Pence; explicit: boolean }
+  | { type: 'category'; to: Category; from?: Category; amount?: Pence; explicit: boolean }
+  | { type: 'day'; day: IsoDay; word: string; amount?: Pence; explicit: boolean };
+/**
+ * `explicit`: the sentence carries enough to be a correction even while a question is waiting (it names the amount, says "not spending",
+ * "not X", "make that", "should be"). A bare "it was £15" or "it was for food" is not: with a question waiting it is that question's answer.
+ */
+export type Correction =
+  | { type: 'undo'; older: boolean }
+  /** "undo the £12 lunch", "undo the £20 in Holiday", "undo my answer": names the change, so it need not be the last thing that happened. */
+  | { type: 'undo_ref'; amount?: Pence; words: string[] }
+  | { type: 'wrong'; fix?: TxnCorrection }
+  | TxnCorrection;
+
+const UNDO_RE = new RegExp(
+  "^(?:undo(?: (?:that|it|this|the last(?: one| thing| entry| change)?|last (?:one|thing|entry|change)|my last(?: one| entry)?))?"
+  + "|take (?:that|it) back"
+  + "|(?:delete|remove) (?:that|it|the last(?: one| thing| entry)?|last (?:one|entry))"
+  + "|scrap that"
+  + "|that was a mistake(?: sorry| my bad)?)$",
+);
+const UNDO_OLDER_RE = /^undo (?:the )?(?:(?:one|thing|entry|change) before(?: that| the last(?: one)?| it| this)?|previous(?: one| thing| entry| change)?)$/;
+const WRONG_RE = new RegExp(
+  "^(?:(?:no|nope|nah)\\s+)?(?:(?:that|it)(?:'?s|\\s+(?:is|was))\\s+(?:wrong|incorrect|not right|not correct|not what i (?:said|meant))"
+  + "|(?:that|it)\\s+(?:isn'?t|wasn'?t|is not|was not)\\s+(?:right|correct|what i (?:said|meant)))(?:\\s+(.*))?$",
+);
+
+const AMT_SRC = `(?:[£₦$€]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?[km]?|\\d[\\d,]*(?:\\.\\d{1,2})?(?:\\s?(?:quid|pounds?|naira|gbp|ngn))?)`;
+const AMT = `(${AMT_SRC})`;
+const UNDO_REF_RE = new RegExp(`^(?:undo|delete|remove|scrap|take back)\\s+(?:the\\s+|my\\s+)?(?:${AMT}(?:\\s+(.+))?|(.+\\s+goal)|(answer))$`);
+const REF_STOP = new Set(['on', 'in', 'for', 'to', 'into', 'the', 'a', 'an', 'my', 'some', 'of']);
+const BE = "(?:that|it|this)(?:'?s|\\s+(?:is|was))?";
+
+const amountToken = (tok: string | undefined): Pence | undefined => (tok === undefined ? undefined : (parseBareAmount(tok) ?? undefined));
+
+const AMOUNT_FORMS: { re: RegExp; to: number; from?: number; explicit: boolean }[] = [
+  // "make that £15", "change it to £15"
+  { re: new RegExp(`^(?:make|change|set|update|correct|fix|amend)\\s+(?:that|it|this|the last one)(?:\\s+(?:to|be|into|as))?\\s+${AMT}$`), to: 1, explicit: true },
+  // "it was £15 not £12"
+  { re: new RegExp(`^${BE}\\s+(?:(?:actually|really|only|about)\\s+)?${AMT}\\s+not\\s+${AMT}$`), to: 1, from: 2, explicit: true },
+  // "it should be £15 (not £12)"
+  { re: new RegExp(`^(?:(?:that|it|this)\\s+)?(?:should be|should have been|should'?ve been|shouldve been|was meant to be|is meant to be)\\s+${AMT}(?:\\s+not\\s+${AMT})?$`), to: 1, from: 2, explicit: true },
+  // "actually £15", "it was actually £15"
+  { re: new RegExp(`^(?:${BE}\\s+)?actually\\s+${AMT}$`), to: 1, explicit: true },
+  // "the £12 should be £15", "the £12 was actually £15"
+  { re: new RegExp(`^(?:the\\s+)?${AMT}\\s+(?:should be|should have been|should'?ve been|was actually|is actually|was really)\\s+${AMT}$`), to: 2, from: 1, explicit: true },
+  // "it was £15": bare, so not a correction while a question is waiting
+  { re: new RegExp(`^${BE}\\s+${AMT}$`), to: 1, explicit: false },
+];
+
+const CAT_NAMES: [RegExp, Category][] = [
+  [/^foods?$/, 'Food'], [/^transport$/, 'Transport'], [/^housing$/, 'Housing'], [/^bills?$/, 'Bills'], [/^shopping$/, 'Shopping'],
+  [/^entertainment$/, 'Entertainment'], [/^health$/, 'Health'], [/^subscriptions?$/, 'Subscriptions'], [/^savings?$/, 'Savings'], [/^other$/, 'Other'],
+];
+/** A word or two for a category: a category's own name, or what guessCategory knows ('taxi', 'lunch'). Anything else is undefined: never guessed. */
+function categoryFromWords(words: string | undefined): Category | undefined {
+  const w = (words ?? '').trim().replace(/^(?:the|a|an|my|some)\s+/, '');
+  if (!w) return undefined;
+  for (const [re, c] of CAT_NAMES) if (re.test(w)) return c;
+  const guessed = guessCategory(w);
+  return guessed === 'Other' ? undefined : guessed;
+}
+const CAT_LEAD = '(?:for\\s+|under\\s+|in\\s+|as\\s+|a\\s+|an\\s+|the\\s+)?';
+const CAT_FORMS: { re: RegExp; to: number; from?: number; amount?: number; explicit: boolean }[] = [
+  // "the £12 was for food, not transport"
+  { re: new RegExp(`^the\\s+${AMT}\\s+(?:was|is|were)\\s+(?:actually\\s+)?${CAT_LEAD}([a-z]+(?: [a-z]+)?)(?:\\s+not\\s+${CAT_LEAD}([a-z]+(?: [a-z]+)?))?$`), amount: 1, to: 2, from: 3, explicit: true },
+  // "that was food, not transport"
+  { re: new RegExp(`^${BE}\\s+(?:actually\\s+)?${CAT_LEAD}([a-z]+(?: [a-z]+)?)\\s+not\\s+${CAT_LEAD}([a-z]+(?: [a-z]+)?)$`), to: 1, from: 2, explicit: true },
+  // "make that food", "put it under transport"
+  { re: new RegExp(`^(?:make|put|file|move|change)\\s+(?:that|it|this)\\s+(?:(?:under|in|into|to|as)\\s+)?([a-z]+(?: [a-z]+)?)$`), to: 1, explicit: true },
+  // "it was for food": bare
+  { re: new RegExp(`^${BE}\\s+(?:for|under|in)\\s+([a-z]+(?: [a-z]+)?)$`), to: 1, explicit: false },
+];
+
+const KIND_WORDS: [CorrectionKind, string][] = [
+  ['rent', '(?:rent|mortgage)(?: payment)?'],
+  ['bill', '(?:bills?|direct debits?|standing orders?|subscriptions?|council tax|utility bills?|utilit(?:y|ies))'],
+  ['income', '(?:income|pay|wages?|salary|money (?:coming )?in|paid in)'],
+  ['savings', '(?:(?:a )?(?:transfer|payment|move) (?:to|into) (?:my )?(?:savings(?: pot| account)?|saving|pot|isa)|(?:savings(?: pot| account)?|saving|pot|isa))'],
+  ['own', '(?:(?:a )?(?:transfer|move)(?: (?:to|between) (?:my )?(?:own|other|another)(?: accounts?)?)?|(?:to|into) (?:my )?(?:own|other) account|between my accounts|my own (?:account|money))'],
+];
+const NOT_SPEND = '(?:a\\s+)?(?:spend|spending|spent)';
+const KIND_HEAD = new RegExp(
+  `^(?:the\\s+${AMT}\\s+(?:was|is)|(?:that|it|this)(?:'?s|\\s+(?:was|is))|(?:that|it|this)\\s+(?:wasn'?t|isn'?t|was not|is not))\\s+(.+)$`,
+);
+const KIND_HEAD_NEG = /^(?:that|it|this)\s+(?:wasn'?t|isn'?t|was not|is not)\s/;
+
+function kindFrom(t: string): TxnCorrection | null {
+  const head = t.match(KIND_HEAD);
+  if (!head) return null;
+  const amount = amountToken(head[1]);
+  const rest = head[2].replace(/^(?:actually|really|just)\s+/, '');
+  // "that wasn't spending", "that's not spending": nothing says what it was, so it is only taken out of spending.
+  if (KIND_HEAD_NEG.test(t) || /^not\s/.test(rest)) {
+    if (new RegExp(`^(?:not\\s+)?${NOT_SPEND}$`).test(rest)) return { type: 'kind', kind: 'other', ...(amount !== undefined ? { amount } : {}), explicit: true };
+    return null;
+  }
+  for (const [kind, words] of KIND_WORDS) {
+    const re = new RegExp(`^(?:(?:a|an|my|the|for|to|just|actually)\\s+)*${words}(?:\\s+(?:payment|transfer|money))?(?:\\s+(?:and\\s+)?(?:is\\s+)?not\\s+${NOT_SPEND}(?:\\s+for spending)?)?$`);
+    if (re.test(rest)) return { type: 'kind', kind, ...(amount !== undefined ? { amount } : {}), explicit: amount !== undefined || /\bnot\s/.test(rest) };
+  }
+  return null;
+}
+
+const WEEKDAYS: Record<string, number> = { monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, sunday: 7 };
+const DAY_FORM = new RegExp(
+  `^(?:${BE}|the\\s+${AMT}\\s+(?:was|is)|make\\s+(?:that|it|this))\\s+(?:actually\\s+)?(?:on\\s+)?(yesterday|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$`,
+);
+
+function dayFrom(t: string, today: IsoDay): TxnCorrection | null {
+  const m = t.match(DAY_FORM);
+  if (!m) return null;
+  const word = m[2];
+  let day: IsoDay;
+  if (word === 'today') day = today;
+  else if (word === 'yesterday') day = addDays(today, -1);
+  else day = addDays(today, -((weekdayOf(today) - WEEKDAYS[word] + 7) % 7)); // the latest such day up to today: never one still to come
+  const amount = amountToken(m[1]);
+  return { type: 'day', day, word, ...(amount !== undefined ? { amount } : {}), explicit: true };
+}
+
+function bodyCorrection(t: string, today: IsoDay): TxnCorrection | null {
+  for (const f of AMOUNT_FORMS) {
+    const m = t.match(f.re);
+    if (!m) continue;
+    const to = amountToken(m[f.to]);
+    if (to === undefined) return null; // an amount we cannot read for certain: not a correction
+    const from = f.from ? amountToken(m[f.from]) : undefined;
+    return { type: 'amount', to, ...(from !== undefined ? { from } : {}), explicit: f.explicit };
+  }
+  // A kind ("rent, not spending") is read before a category: 'bill' is both a kind and a category's name, and the kind wins.
+  const kind = kindFrom(t);
+  if (kind) return kind;
+  const day = dayFrom(t, today);
+  if (day) return day;
+  for (const f of CAT_FORMS) {
+    const m = t.match(f.re);
+    if (!m) continue;
+    const to = categoryFromWords(m[f.to]);
+    if (!to) return null; // a word that is no category: not a correction (never guessed)
+    const from = f.from ? categoryFromWords(m[f.from]) : undefined;
+    const amount = f.amount ? amountToken(m[f.amount]) : undefined;
+    return { type: 'category', to, ...(from ? { from } : {}), ...(amount !== undefined ? { amount } : {}), explicit: f.explicit || amount !== undefined };
+  }
+  return null;
+}
+
+/** Is this text an undo or a correction? Pure; `today` is the user's own day. Null means it is not one: route it as usual. */
+export function parseCorrection(raw: string, today: IsoDay): Correction | null {
+  const base = normaliseText(raw ?? '');
+  if (!base) return null;
+  const t = stripFiller(base);
+  if (!t) return null;
+  if (UNDO_OLDER_RE.test(t)) return { type: 'undo', older: true };
+  if (UNDO_RE.test(t)) return { type: 'undo', older: false };
+  const ref = t.match(UNDO_REF_RE);
+  if (ref) {
+    const amount = amountToken(ref[1]);
+    const words = (ref[2] ?? ref[3] ?? ref[4] ?? '').split(/\s+/).filter((w) => w && !REF_STOP.has(w));
+    if (ref[1] !== undefined && amount === undefined) return null; // an amount we cannot read for certain: nothing is named
+    return { type: 'undo_ref', ...(amount !== undefined ? { amount } : {}), words };
+  }
+  const wrong = /^(?:(?:no|nope|nah)\s+)?wrong$/.test(t) ? ([t, ''] as RegExpMatchArray) : t.match(WRONG_RE);
+  if (wrong) {
+    const rest = stripFiller((wrong[1] ?? '').trim());
+    if (!rest) return { type: 'wrong' };
+    // "no that's wrong, it was £15": the sentence says what it should be, so that is applied (and it is explicit by being said as a fix).
+    const fix = bodyCorrection(rest, today);
+    if (fix) return { type: 'wrong', fix: { ...fix, explicit: true } };
+    // "that's wrong, sorry" is just "that's wrong". But "that's wrong of him" / "it's wrong to spend so much" is a remark about something
+    // else, not an undo: it is not a correction at all (FAIL-SAFE: nothing is removed on a sentence that only starts like one).
+    return /^(?:sorry|my bad|i'?m sorry)$/.test(rest) ? { type: 'wrong' } : null;
+  }
+  return bodyCorrection(t, today);
+}
+
+// ---------------------------------------------------------------------------
+// Find sentences (task 10.1). Read only when SEARCH_ENABLED=1: the router's find hook (brain/findTurn.ts) is the only caller, and it
+// returns before calling this with the flag off.
+// ---------------------------------------------------------------------------
+
+/**
+ * Leads that ask Stash to look for something to buy: "find me running shoes under £60", "where's cheapest for an air fryer",
+ * "any good headphones up to £40". Matched on the text with its case kept (a capitalised name still reads as a name later), at the
+ * very start of the sentence after a greeting or "can you". Each lead is followed by the rest of the sentence, which is returned.
+ */
+const FIND_LEADS: RegExp[] = [
+  /^(?:find|search for|search|look for|shop for|track down|hunt down)\s+(?:(?:me|us)\s+)?(.+)$/i,
+  /^(?:i'?m\s+|i am\s+|im\s+)?(?:looking|searching|shopping) for\s+(.+)$/i,
+  /^where(?:'s|s| is)?\s+(?:the\s+)?cheapest(?:\s+(?:place|shop|website|site))?(?:\s+(?:for|to buy|to get))?\s+(.+)$/i,
+  /^where can i (?:buy|get|find)\s+(.+?\s+(?:cheap|cheaper|cheapest|for less)\b.*)$/i,
+  /^(?:what'?s|whats|what is)\s+(?:the\s+)?cheapest\s+(.+)$/i,
+  /^cheapest\s+(.+)$/i,
+  /^any good\s+(.+)$/i,
+  /^recommend\s+(?:(?:me|us)\s+)?(.+)$/i,
+  /^(?:the\s+)?best\s+(.+?\s+(?:under|below|up to|upto|for under|for less than)\s+.+)$/i,
+];
+
+/** Openers taken off the front before a lead is looked for ("hey, can you help me find…"). */
+const FIND_OPENER = /^(?:(?:hey|hi|hello|hiya|ok|okay|so|um|right|stash|please|pls)[,!.]?\s+|(?:can|could|would|will) you\s+(?:please\s+)?|help me(?: to)?\s+)/i;
+
+/** "find my receipt", "look for my keys": a possessive is only who it is for when a person follows it ("find my mum a scarf"). */
+const OWNER_WORD = /^(?:my|our|your|his|her|their)\s+(\S+)/i;
+
+/**
+ * The words after a find lead, case kept, or null when the sentence is not a find. FAIL-SAFE (a user's sentence): null whenever it is
+ * not plainly a request to look for something to buy; the cost is that the person words it again, never a search they did not ask for.
+ * Not finds: "find my receipt", "I can't find my card", "found £10", "where's my money gone", "find out what I spent", "search my
+ * spending". (Whether what follows names a product is decided after this, in findTurn.ts.)
+ */
+export function findPhrase(raw: string): string | null {
+  let t = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
+  for (let i = 0; i < 4; i++) {
+    const next = t.replace(FIND_OPENER, '');
+    if (next === t) break;
+    t = next;
+  }
+  for (const re of FIND_LEADS) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const rest = m[1].trim();
+    if (!rest) return null;
+    const owner = OWNER_WORD.exec(rest);
+    // "find my card" names the person's own thing, not one to buy. FAIL-SAFE: only a person word after it keeps it a find.
+    if (owner && !RECIPIENT_WORDS.has(owner[1].toLowerCase().replace(/['’]s$/, ''))) return null;
+    return rest;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Splitting a bill (task 11.1, SPLIT_ENABLED=1 only: brain/splitTurn.ts is the only caller, and only with the flag on)
+// ---------------------------------------------------------------------------
+//
+//   "split £60 dinner with Jay and Priya"   -> new: £60, dinner, [Jay, Priya] (three ways: the person always has a share)
+//   "split 45 between me and Sam"           -> new: £45, [Sam]
+//   "split that with Jay"                   -> new: the spend just logged or the receipt just read, [Jay]
+//   "Jay owes me 25 for the gig"            -> owed: Jay, £25, gig
+//   "who owes me"                           -> list
+//   "Jay paid me" / "Jay paid 10"           -> paid: Jay (all of it) / Jay, £10 (a part)
+//   "cancel the dinner split"               -> cancel: dinner
+//   "I owe Jay £20"                         -> i_owe (out of scope: one line, nothing saved)
+//   "split £90 three ways", "split the bill" -> who (no names: Stash asks who with, nothing saved)
+//
+// Each pattern matches the WHOLE sentence (after a short polite lead such as "can you" or "please"), so anything extra means it is
+// not a split sentence and the router reads it exactly as it did before task 11.1. Names are FIRST NAMES only: "Jay Smith" is
+// "Jay" (a surname is never kept). A name must look like a name: a word of letters that is not a pronoun, a group, a family or
+// relationship word, or a money word ("split my time between work and uni", "split it between savings and spending" are not splits).
+// FAIL-SAFE (a user's sentence): null whenever it is not plainly one of the sentences above; null costs the person one rewording,
+// a wrong reading would save a split nobody asked for. Look-alikes that stay null: "split shift", "we split up", "banana split £4",
+// "my split ends", "spilt my coffee", "split the difference", "split pea soup £3", "a split second", "flight to Split £120".
+
+export type SplitSentence =
+  | { kind: 'new'; totalMinor?: Pence; names: string[]; label?: string; ref?: 'that' }
+  | { kind: 'who'; totalMinor?: Pence; label?: string; ref?: 'that' }
+  | { kind: 'owed'; name: string; amountMinor: Pence; label?: string }
+  | { kind: 'i_owe' }
+  | { kind: 'list' }
+  | { kind: 'paid'; name: string; amountMinor?: Pence; label?: string }
+  | { kind: 'cancel'; label?: string; name?: string };
+
+const SPLIT_LEAD = /^(?:(?:hey|hi|hiya|ok|okay|so|right|please|pls|stash|can you|could you|can we|could we|let'?s|lets|i want to|i'?d like to|id like to|i need to|we need to|help me|i wanna|wanna|need to|just)\s+)+/;
+const SPLIT_TAIL = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
+/** A day other than today: a split is of a bill being split now; any other day is read as before (FAIL-SAFE). */
+const SPLIT_OTHER_DAY = /\b(?:yesterday|yday|last night|the night before|tomorrow|tmrw|tonight|next (?:week|month|time)|last (?:week|month|time)|on (?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\w*)\b/;
+/** "Jay", "Priya", "O'Neill", "Anne-Marie". */
+const NAME_WORD = /^\p{L}[\p{L}'-]{0,29}$/u;
+/** Words that are never a first name on a split (FAIL-SAFE: a sentence with one is not a split). No relationship or family word is ever kept as a contact. */
+const NOT_A_NAME = new Set([
+  'me', 'myself', 'i', 'you', 'your', 'yours', 'my', 'our', 'ours', 'the', 'a', 'an', 'his', 'her', 'hers', 'their', 'theirs', 'him', 'them',
+  'they', 'he', 'she', 'us', 'we', 'it', 'its', 'that', 'this', 'these', 'those', 'who', 'what', 'which', 'some', 'any', 'one', 'someone',
+  'somebody', 'anyone', 'everyone', 'everybody', 'nobody', 'none', 'all', 'both', 'each', 'other', 'others', 'another', 'people', 'person',
+  'friends', 'friend', 'mates', 'mate', 'guys', 'lads', 'girls', 'boys', 'team', 'group', 'squad', 'crew', 'family', 'flatmates', 'flatmate',
+  'housemates', 'housemate', 'roommates', 'roommate', 'colleagues', 'colleague', 'coworkers', 'coworker', 'boss', 'neighbour', 'neighbours',
+  'mum', 'mom', 'mam', 'mummy', 'dad', 'daddy', 'parents', 'nan', 'nana', 'gran', 'granny', 'grandma', 'grandad', 'grandpa', 'aunt', 'auntie',
+  'aunty', 'uncle', 'cousin', 'cousins', 'brother', 'sister', 'bro', 'sis', 'son', 'daughter', 'kids', 'children', 'baby', 'boyfriend',
+  'girlfriend', 'partner', 'husband', 'wife', 'hubby', 'wifey', 'bf', 'gf', 'ex', 'fiance', 'fiancee', 'date',
+  'savings', 'saving', 'isa', 'pot', 'pots', 'account', 'accounts', 'bank', 'bills', 'bill', 'rent', 'spending', 'food', 'groceries', 'budget',
+  'work', 'uni', 'school', 'college', 'home', 'job', 'jobs', 'time', 'everything', 'nothing', 'cash', 'card', 'money', 'half', 'halves',
+  'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'and', 'or', 'with', 'for', 'on', 'at', 'in', 'to', 'from', 'of',
+  'today', 'tonight', 'now', 'later', 'again', 'too', 'also', 'still', 'please', 'thanks', 'evenly', 'equally', 'fairly',
+]);
+/** "split it between us", "split with everyone": a split, but who with is not said. */
+const GROUP_NAMES = /^(?:us|us all|all of us|the (?:two|three|four|five|six) of us|everyone|everybody|the group|the lads|the girls|the team|my mates|my friends|friends|mates|them|the others)$/;
+/** A bill the person points back at: "split that", "split the bill" (the spend just logged or the receipt just read). */
+const SPLIT_REF = /^(?:that|this|it|that one|this one|the bill|that bill|this bill|the cost|the total|the receipt|that receipt|the shopping|the lot|the tab)$/;
+/** What a split is never of, when no amount is said ("split shift", "split ends", "split the difference", "split my time"). */
+const NOT_A_SPLIT_LABEL = /\b(?:shifts?|ends?|screens?|seconds?|decisions?|peas?|lips?|personality|personalities|hairs?|difference|time|times|week|weekend|days?|votes?|atoms?|woods?|logs?|rocks?|seams?|trousers|jeans|pants|heads?|nails?|lanes?|squats?|workouts?|routines?|legs?|sides?|group|team|class|room|up)\b/;
+const WAY_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+
+/** The text with each amount replaced by '§' (lower case and as typed, the same length), and the amounts in order. Null when an amount cannot be read whole. */
+function splitAmounts(o: string): { o: string; t: string; amounts: Pence[] } | null {
+  const t = o.toLowerCase();
+  if (t.length !== o.length || hasUnclearMoney(t)) return null;
+  const spans: { index: number; end: number; pence: Pence }[] = moneyMentions(t).map((m) => ({ index: m.index, end: m.end, pence: m.pence }));
+  const bare = /(?<![\d.,£₦\p{L}])\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?(?![\d.,]*\d)|(?<![\d.,£₦\p{L}])\d+(?:\.\d{1,2})?(?![\d.,]*\d)/gu;
+  for (const m of t.matchAll(bare)) {
+    const index = m.index ?? 0;
+    const end = index + m[0].length;
+    if (spans.some((s) => index < s.end && end > s.index)) continue;
+    const pence = parseBareAmount(m[0]);
+    if (pence === null) return null;
+    spans.push({ index, end, pence });
+  }
+  spans.sort((a, b) => a.index - b.index);
+  let lo = '';
+  let oo = '';
+  let at = 0;
+  for (const s of spans) {
+    lo += `${t.slice(at, s.index)}§`;
+    oo += `${o.slice(at, s.index)}§`;
+    at = s.end;
+  }
+  return { o: oo + o.slice(at), t: lo + t.slice(at), amounts: spans.map((s) => s.pence) };
+}
+
+/** "Jay", "jay" -> "Jay"; "O'Neill" stays. */
+function asFirstName(word: string): string {
+  return word === word.toLowerCase() ? word.charAt(0).toLocaleUpperCase('en-GB') + word.slice(1) : word;
+}
+
+/** One person as typed ("Jay", "Jay Smith") -> their first name, or null when it is not a person's name. */
+function firstNameOf(chunk: string): string | null {
+  const words = chunk.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 3) return null;
+  if (words.some((w) => !NAME_WORD.test(w) || NOT_A_NAME.has(w.toLowerCase()))) return null;
+  return asFirstName(words[0]);
+}
+
+/** "Jay and Priya", "Jay, Priya & Sam", "me and Sam" -> first names (the person's own "me" left out). Null when any part is not a name. */
+function namesOf(text: string): string[] | 'group' | null {
+  const flat = text.trim();
+  if (GROUP_NAMES.test(flat.toLowerCase())) return 'group';
+  const chunks = flat.split(/\s*,\s*(?:and\s+)?|\s+(?:and|plus)\s+|\s*[&+]\s*/i).map((c) => c.trim()).filter(Boolean);
+  const names: string[] = [];
+  for (const c of chunks) {
+    if (/^(?:me|myself|i|me too)$/i.test(c)) continue;
+    const name = firstNameOf(c);
+    if (!name) return null;
+    names.push(name);
+  }
+  return names.length ? names : null;
+}
+
+/** A short label of letters ("dinner", "the gig tickets" -> "gig tickets"), or undefined; null when it is not a label. */
+function labelOf(words: string): string | undefined | null {
+  const w = words.replace(/^(?:the|our|my|a|an|that|this|for|on)\s+/, '').replace(/\s+/g, ' ').trim();
+  if (!w) return undefined;
+  if (!/^\p{L}[\p{L}' -]{0,29}$/u.test(w) || w.split(' ').length > 4) return null;
+  return w;
+}
+
+/** What is split ("£60 dinner", "the £60 dinner", "that", "the taxi"): its amount, label and whether it points back. Null when it is none of these. */
+function splitWhat(what: string, amounts: Pence[]): { totalMinor?: Pence; label?: string; ref?: 'that' } | null {
+  const count = (what.match(/§/g) ?? []).length;
+  if (count > 1) return null;
+  const rest = what.replace(/§/, ' ').replace(/\b(?:for|on)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const ref = SPLIT_REF.test(rest) || /^(?:that|this|the)$/.test(rest) ? 'that' as const : undefined;
+  const label = ref ? undefined : labelOf(rest);
+  if (label === null) return null;
+  if (count === 0 && !ref && !label) return null;
+  if (label && NOT_A_SPLIT_LABEL.test(label)) return null;
+  return {
+    ...(count === 1 ? { totalMinor: amounts[0] } : {}),
+    ...(label ? { label } : {}),
+    ...(ref && count === 0 ? { ref } : {}),
+  };
+}
+
+/** Reads a split sentence (see the table above), or null. Pure: the router decides what an amount belongs to. */
+export function parseSplit(raw: string): SplitSentence | null {
+  const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
+  if (!typed || typed.length > 160) return null;
+  const lead = typed.toLowerCase().match(SPLIT_LEAD)?.[0].length ?? 0;
+  let core = typed.slice(lead);
+  for (let i = 0; i < 2; i++) core = core.replace(new RegExp(SPLIT_TAIL.source, 'i'), '');
+  const read = splitAmounts(core);
+  if (!read) return null;
+  const { o, t, amounts } = read;
+  if (SPLIT_OTHER_DAY.test(t) || /\beach\b|\bper (?:person|head)\b|\b(?:half|halves|percent|%)/.test(t)) return null;
+  const at = (m: RegExpMatchArray, name: string): string => {
+    const g = m.indices?.groups?.[name];
+    return g ? o.slice(g[0], g[1]) : '';
+  };
+
+  // "who owes me", "who hasn't paid me back"
+  if (/^(?:who owes me(?: money| anything)?|who still owes me(?: money| anything)?|who(?:'s| has|s)? (?:not |n't )?paid(?: me)?(?: back)?(?: yet)?|who hasn'?t paid(?: me)?(?: back)?(?: yet)?|what am i owed|what'?s owed to me|what do people owe me|(?:show |see |list )?(?:me )?my splits|my open splits|open splits|splits)$/.test(t)) {
+    return { kind: 'list' };
+  }
+  // "I owe Jay £20", "I still owe £20 to Jay": money the person owes (out of scope, owner question).
+  if (/^i (?:still )?owe\b/.test(t) && amounts.length === 1) return { kind: 'i_owe' };
+
+  // "cancel the dinner split", "delete the split with Jay", "cancel the split for dinner"
+  const cancel = t.match(/^(?:cancel|delete|remove|scrap|drop|close|forget(?: about)?)\s+(?:the |my |that |this |our )?(?:(?<label>\p{L}[\p{L}' ]{0,29}?) )?split(?: (?:with (?<name>\p{L}[\p{L}'-]{0,29})|for (?:the |my |our )?(?<label2>\p{L}[\p{L}' ]{0,29})))?$/du);
+  if (cancel) {
+    const label = cancel.groups?.label ?? cancel.groups?.label2;
+    const name = cancel.groups?.name ? firstNameOf(at(cancel, 'name')) : undefined;
+    if (cancel.groups?.name && !name) return null;
+    if (label && (NOT_A_SPLIT_LABEL.test(label) || labelOf(label) === null)) return null;
+    return { kind: 'cancel', ...(label ? { label: labelOf(label) ?? undefined } : {}), ...(name ? { name } : {}) };
+  }
+
+  // "Jay owes me 25 for the gig"
+  const owed = t.match(/^(?<name>\p{L}[\p{L}'-]{0,29}(?: \p{L}[\p{L}'-]{0,29})?) (?:still )?owes me (?:another )?§(?: (?:for|from) (?<label>.+))?$/du);
+  if (owed && amounts.length === 1) {
+    const name = firstNameOf(at(owed, 'name'));
+    const label = owed.groups?.label !== undefined ? labelOf(owed.groups.label) : undefined;
+    if (!name || label === null || (label && NOT_A_SPLIT_LABEL.test(label))) return null;
+    return { kind: 'owed', name, amountMinor: amounts[0], ...(label ? { label } : {}) };
+  }
+
+  // "Jay paid me", "Jay's paid", "Jay paid 10", "Jay paid me back £10 for dinner", "Jay sent me £20"
+  const paid = t.match(/^(?<name>\p{L}[\p{L}-]{0,29})(?<has>'s| has| just| finally| already| now)* (?:paid|payed|sent|transferred|gave)(?<me> me back| me| back| up)?(?: (?<amt>§))?(?: back)?(?: (?:for|towards) (?<label>.+))?$/du);
+  if (paid && amounts.length <= 1) {
+    const name = firstNameOf(at(paid, 'name'));
+    const label = paid.groups?.label !== undefined ? labelOf(paid.groups.label) : undefined;
+    // "Jay paid for dinner" (Jay covered it) and "Jay gave" are not repayments: a repayment says "me", "back", an amount or "has paid".
+    const repays = !!paid.groups?.me || !!paid.groups?.amt || (!!paid.groups?.has && !paid.groups?.label);
+    if (!name || label === null || !repays || (amounts.length === 1 && !paid.groups?.amt)) return null;
+    return { kind: 'paid', name, ...(paid.groups?.amt ? { amountMinor: amounts[0] } : {}), ...(label ? { label } : {}) };
+  }
+
+  // New splits. "split £90 three ways" / "split it 3 ways": who with is not said.
+  const ways = t.match(/^split(?:ting)? (?<what>.+?) (?<n>§|two|three|four|five|six|seven|eight|nine|ten) ways$/du);
+  if (ways) {
+    const n = ways.groups?.n;
+    // ("3 ways" read the 3 as an amount: it is a count, and the amount is the other one)
+    const own = n === '§' ? amounts.slice(0, -1) : amounts;
+    const count = n === '§' ? Math.round(amounts[amounts.length - 1] / 100) : WAY_WORDS[n ?? ''];
+    if (!count || count < 2 || count > 10 || (n === '§' && amounts[amounts.length - 1] % 100 !== 0)) return null;
+    const what = splitWhat(ways.groups?.what ?? '', own);
+    return what ? { kind: 'who', ...what } : null;
+  }
+  // "split that", "split the bill": who with is not said.
+  if (/^split(?:ting)? (?:that|this|it|the bill|that bill|the cost|the total|the receipt)$/.test(t)) return { kind: 'who', ref: 'that' };
+
+  // "split £60 dinner with Jay and Priya", "split 45 between me and Sam", "split £60 with Jay for dinner", "split that with Jay"
+  const verbFirst = t.match(/^split(?:ting)? (?<what>.+?) (?:with|between|among|amongst) (?<names>.+?)(?: (?:for|on) (?<label2>[^§]+))?$/du);
+  // "dinner £60, split with Jay", "£60 taxi split between me and Sam" (an amount must be in the first part)
+  const verbAfter = verbFirst ? null : t.match(/^(?<what>[^]*§[^]*?),? split(?: it| that)? (?:with|between) (?<names>.+)$/du);
+  const m = verbFirst ?? verbAfter;
+  if (!m) return null;
+  if (/^up\b/.test(m.groups?.what ?? '')) return null; // "split up with ..."
+  const what = splitWhat(m.groups?.what ?? '', amounts);
+  if (!what) return null;
+  if (m.groups?.label2 !== undefined) {
+    const label2 = labelOf(m.groups.label2);
+    if (!label2 || what.label || NOT_A_SPLIT_LABEL.test(label2)) return null;
+    what.label = label2;
+  }
+  const names = namesOf(at(m, 'names'));
+  if (names === 'group') return { kind: 'who', ...what };
+  if (!names) return null;
+  return { kind: 'new', names, ...what };
 }

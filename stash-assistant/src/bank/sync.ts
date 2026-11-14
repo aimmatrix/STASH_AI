@@ -1,0 +1,519 @@
+// Live bank data (task 2.1): spending stays current from the bank.
+//
+// syncBank(deps, userId, now, opts) is THE one function that reads a linked bank again. The scheduler calls it
+// from its 13:00 bank-feed slot (the virtual clock and the real one alike) and the router calls it on demand
+// ("what did I spend today"). It opens the sealed credential (bank/vault.ts), asks the provider for everything
+// since the last good sync (plus SYNC_OVERLAP_DAYS of overlap, so late and changed payments are caught), and
+// lands it with mergeFetched (pure, below):
+//   - a payment already stored is never added twice (the provider's own id);
+//   - a pending payment and its booked copy are one payment (same id, same provider reference, or the same
+//     merchant within PENDING_MATCH_WINDOW_DAYS: the same amount once the hold has left the bank's full pending
+//     list, or a fuel/hotel/car hire hold settled for another amount); a pending payment that vanished is dropped;
+//   - a cash log ("I spent 12 on lunch") is merged into the bank payment of the same amount that arrives within
+//     MANUAL_MERGE_WINDOW_DAYS of it (either side), when exactly one pairing is possible; with two candidates
+//     both are kept, because Stash never assumes (the safe side: the spend is counted, never dropped). No count of
+//     these is kept: nothing ever read it (task 4.4 removed BankSync.ambiguousMerges).
+// Days before today land silently (no message about old days, as in Phase 1's catch-up); only a payment dated
+// today goes through the usual reactive rules (over-budget alert, pay landed, a question).
+//
+// One account the bank cannot read never stops the others (the last good day then stays put, so it catches up later);
+// "not found" for EVERY account on syncs ACCOUNTS_GONE_DAYS apart counts as a consent that has ended.
+// A sync whose user record was removed or replaced while it was out at the bank saves nothing.
+//
+// When the bank says the consent has ended (TrueLayer invalid_grant / 401, Mono reauthorisation required) the
+// user is marked 'needs_relink', syncing stops, and the re-link text is owed ONCE (BankSync.relinkOwed): the
+// scheduler sends it through the daily rule (scheduler/proactive.ts), never repeats it, and linking again
+// (brain/linking.ts completeRelink) starts syncing again without touching their cash logs.
+//
+// Tokens are never logged: this file logs a user id, a provider and a status, nothing else.
+import type { Deps, IsoDay, OutboundMessage, Txn, UserState } from '../types';
+import { addDays, diffDays, toLocalIsoDay } from '../clock';
+import { categoriseWithLibrary } from '../engine/categoryLibrary';
+import { merchantName, normaliseKey } from '../engine/normalise';
+import { afterNewTxns } from '../brain/events';
+import { newToken } from '../brain/identity';
+import { revokeLinked, stillThere } from '../brain/stop';
+import { maskUserId, safeText } from '../log';
+import { timeZoneFor } from './countries';
+import * as lc from '../copy/linking';
+import { bankStateFrom } from './state';
+import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
+import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
+import { KEY_ENV, VaultError, type Vault } from './vault';
+
+/** A cash log and a bank payment of the same amount this many days apart (either way) are the same payment. Bank dates are often a day or three later (weekends). */
+export const MANUAL_MERGE_WINDOW_DAYS = 3;
+/** A pending payment that settles for a different amount (a fuel pre-authorisation, a tip) is still the same payment when the booked amount is between these shares of the hold. */
+export const PRE_AUTH_MIN_RATIO = 0.2;
+export const PRE_AUTH_MAX_RATIO = 1.3;
+/** A pending payment still stored after this many days, which the bank does not list, is dropped even when its pending list could not be read in full. */
+export const PENDING_MAX_DAYS = 7;
+/** Each sync re-reads this many days before the last good sync, so a late or changed payment is not missed. */
+export const SYNC_OVERLAP_DAYS = 7;
+/** A pending payment and a booked one with different ids are the same payment when amount and wording match within this many days. */
+export const PENDING_MATCH_WINDOW_DAYS = 5;
+/** A sync never reads further back than this, however long an account has been failing (the last good day only moves on when every account was read). */
+export const MAX_SYNC_WINDOW_DAYS = 90;
+/** The bank answering "not found" (404) for EVERY account on syncs this many days apart means the link is gone: treated as a consent that has ended. */
+export const ACCOUNTS_GONE_DAYS = 3;
+/** "What did I spend today" reads the bank again, but not more often than this. */
+export const ON_DEMAND_MIN_MINUTES = 10;
+/** A whole sync (all the calls to the bank) is given up on after this long. The scheduler never waits longer, so a hung bank cannot stall the ticker. */
+export const SYNC_DEADLINE_MS = 60_000;
+/** A sync that has been "running" longer than this is treated as dead, so a user is never stuck behind one (it is longer than SYNC_DEADLINE_MS). */
+export const SYNC_STALE_MS = 90_000;
+/** "What did I spend today" answers from what Stash already has when the bank has not answered within this long. */
+export const ON_DEMAND_WAIT_MS = 4_000;
+
+export type SyncStatus = 'ok' | 'needs_relink' | 'failed' | 'skipped';
+
+export interface SyncOptions {
+  reason: 'daily' | 'on_demand';
+  /** Land everything without a message (the ticker's first sight of a user, and the on-demand read, whose reply carries the figure). */
+  silent?: boolean;
+}
+
+export interface SyncOutcome {
+  status: SyncStatus;
+  /** New payments landed. */
+  added: number;
+  /** Cash logs merged into a bank payment. */
+  merged: number;
+  /** Any message the reactive rules sent (an over-budget alert, a pay-landed note, a question). */
+  messages: OutboundMessage[];
+}
+
+const NOTHING = (status: SyncStatus): SyncOutcome => ({ status, added: 0, merged: 0, messages: [] });
+
+// ---------------------------------------------------------------------------
+// Landing fetched payments (pure)
+// ---------------------------------------------------------------------------
+
+const words = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const isCash = (t: Txn) => t.type === 'cash_manual';
+const within = (a: IsoDay, b: IsoDay, days: number) => Math.abs(diffDays(a, b)) <= days;
+
+/**
+ * Merchants whose card hold (a pre-authorisation) is routinely settled for another amount: fuel, hotels, car hire. Only for these
+ * may a booked payment of a different amount stand in for a pending one. Everywhere else a different amount is a different payment.
+ */
+export const PRE_AUTH_MERCHANTS = [
+  'shell', 'bp', 'esso', 'texaco', 'jet', 'gulf', 'murco', 'fuel', 'petrol', 'filling station', 'motorway services',
+  'hotel', 'hilton', 'marriott', 'travelodge', 'premier inn', 'holiday inn', 'hyatt', 'ibis', 'radisson',
+  'hertz', 'avis', 'enterprise', 'europcar', 'sixt', 'car hire', 'car rental', 'airbnb',
+] as const;
+const preAuthKind = (t: Txn): boolean => {
+  const w = ` ${words(`${t.description} ${t.counterparty ?? ''}`)} `;
+  return PRE_AUTH_MERCHANTS.some((m) => w.includes(` ${m} `));
+};
+/**
+ * Is this the same merchant? The engine's merchant key groups some brands under one heading (Shell, BP, Esso and Texaco are
+ * all 'PETROL'), so the first word of the merchant's own cleaned name must match as well: Shell and BP are two merchants.
+ */
+const brand = (t: Txn): string => merchantName(t).split(' ')[0] ?? '';
+const sameMerchant = (p: Txn, b: Txn): boolean => normaliseKey(p) === normaliseKey(b) && brand(p) === brand(b);
+const direction = (p: Txn, b: Txn) => Math.sign(p.amount) === Math.sign(b.amount);
+const aroundTheSameTime = (p: Txn, b: Txn) => diffDays(p.date, b.date) >= -1 && diffDays(p.date, b.date) <= PENDING_MATCH_WINDOW_DAYS;
+
+/**
+ * A fuel, hotel or car hire hold that settled for less (or a bit more): same merchant, a booked amount in the range of a
+ * hold being settled, in the days after it. The hold may well still be listed by the bank.
+ */
+function settlesPreAuth(p: Txn, b: Txn): boolean {
+  if (!p.pending || b.pending || !direction(p, b) || p.amount === b.amount || !aroundTheSameTime(p, b)) return false;
+  const ratio = Math.abs(b.amount) / Math.abs(p.amount);
+  return ratio >= PRE_AUTH_MIN_RATIO && ratio <= PRE_AUTH_MAX_RATIO && preAuthKind(p) && preAuthKind(b) && sameMerchant(p, b);
+}
+
+/**
+ * The same amount at the same merchant (sameMerchant: the engine's merchant key and the merchant's own name, not a shared word), after the hold has gone from the
+ * bank's pending list: the hold became this payment. Not while the hold is still listed beside it: then they are two purchases.
+ */
+function settlesSameAmount(p: Txn, b: Txn): boolean {
+  return p.pending === true && !b.pending && direction(p, b) && p.amount === b.amount && aroundTheSameTime(p, b) && sameMerchant(p, b);
+}
+
+export interface MergeOptions {
+  /** The provider listed ALL of its pending payments, so a stored pending one that is missing from it is gone. */
+  pendingComplete: boolean;
+  /** The bank's currency is the user's: a cash log may be merged into a payment. */
+  mergeCash: boolean;
+  /**
+   * Linking again: the provider may give the same payments new ids (a new connection), so a payment with the same day,
+   * amount and wording as one already stored (counted one for one) is the same payment.
+   */
+  contentDedupe?: boolean;
+  /** The user's local day. A stored pending payment older than PENDING_MAX_DAYS that the bank does not list is dropped even when the list was incomplete. */
+  today?: IsoDay;
+}
+
+export interface MergeResult {
+  /** What the user's transactions are after the transitions, removals and merges, WITHOUT the new payments. */
+  kept: Txn[];
+  /** The new payments to add (a payment that replaced its pending copy is not new). */
+  added: Txn[];
+  /** Cash logs merged away. */
+  merged: number;
+}
+
+export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], o: MergeOptions): MergeResult {
+  const list: Txn[] = [...existing];
+  const added: Txn[] = [];
+  const booked = fetched.filter((t) => !t.pending);
+  const pending = fetched.filter((t) => t.pending);
+  const seenPending = new Set<string>();
+  /** The pending payments the bank lists in this very fetch. */
+  const listed = new Set(pending.map((t) => t.id));
+  const ids = () => new Set([...list.map((t) => t.id), ...added.map((t) => t.id)]);
+
+  // How many booked payments of each day, amount and wording are already stored (for the relink de-duplication).
+  const stored = new Map<string, number>();
+  // By the day the bank booked it (a settled payment keeps its spend day in `date`; a new connection reports the booking day).
+  const contentKey = (t: Txn) => `${t.bookedOn ?? t.date}|${t.amount}|${words(t.description)}`;
+  if (o.contentDedupe) for (const t of existing) if (!isCash(t) && !t.pending) stored.set(contentKey(t), (stored.get(contentKey(t)) ?? 0) + 1);
+
+  /**
+   * The stored pending payment this booked one settles, or -1. Never assumed: the bank's own link first (reference); then, only when
+   * the bank's pending list was read in full, the same amount at the same merchant once the hold is gone from that list, or a
+   * pre-authorisation settled for another amount. With an incomplete pending list there is no guessing: the 7-day expiry deals with it.
+   */
+  const pendingFor = (b: Txn): number => {
+    if (b.ref !== undefined) {
+      const byRef = list.findIndex((x) => x.pending && x.ref === b.ref);
+      if (byRef >= 0) return byRef;
+    }
+    if (!o.pendingComplete) return -1;
+    let best = -1;
+    let bestGap = Infinity;
+    list.forEach((x, i) => {
+      if (!(settlesPreAuth(x, b) || (settlesSameAmount(x, b) && !listed.has(x.id)))) return;
+      const gap = Math.abs(diffDays(x.date, b.date));
+      if (gap < bestGap) { best = i; bestGap = gap; }
+    });
+    return best;
+  };
+  const settle = (at: number, b: Txn) => {
+    const p = list[at];
+    // It keeps its category, and a cash log already merged into the hold stays merged into the booked payment. It also keeps the
+    // day it was spent (the hold's day): moved to the booking day it would count in two days, or two weeks.
+    const bookedOn = b.bookedOn ?? b.date;
+    list[at] = {
+      ...b, date: p.date, ...(bookedOn !== p.date ? { bookedOn } : {}),
+      ...(p.category ? { category: p.category } : {}), ...(p.cashMatched ? { cashMatched: true as const } : {}),
+      supersedes: [...(p.supersedes ?? []), p.id],
+    };
+  };
+
+  for (const b of booked) {
+    const at = list.findIndex((x) => x.id === b.id);
+    if (at >= 0) {
+      // The same payment again. If we had it as pending it is booked now: keep its category, take the booked facts.
+      if (list[at].pending) settle(at, b);
+      continue;
+    }
+    if (added.some((x) => x.id === b.id)) continue;
+    // Pending then booked with a different id (and perhaps other wording or amount): the pending copy is replaced, not counted twice.
+    const pi = pendingFor(b);
+    if (pi >= 0) { settle(pi, b); continue; }
+    if (o.contentDedupe) {
+      const n = stored.get(contentKey(b)) ?? 0;
+      if (n > 0) { stored.set(contentKey(b), n - 1); continue; }
+    }
+    added.push(b);
+  }
+
+  for (const p of pending) {
+    seenPending.add(p.id);
+    if (ids().has(p.id)) continue;
+    // It was booked already and the bank still lists the hold: never count it again.
+    if (list.some((x) => x.supersedes?.includes(p.id))) continue;
+    // It was booked in the meantime (already stored, or in this very batch).
+    if (p.ref !== undefined && (list.some((x) => !x.pending && x.ref === p.ref) || booked.some((x) => x.ref === p.ref))) continue;
+    if (o.pendingComplete && added.some((x) => !x.pending && settlesPreAuth(p, x))) continue;
+    added.push(p);
+  }
+
+  // A pending payment the bank no longer lists was cancelled or booked under another id. When the bank's pending list could
+  // not be read in full it cannot be told, so only a pending payment older than PENDING_MAX_DAYS is dropped.
+  let kept = list.filter((t) => {
+    if (!t.pending || seenPending.has(t.id)) return true;
+    if (o.pendingComplete) return false;
+    return !(o.today && diffDays(t.date, o.today) > PENDING_MAX_DAYS);
+  });
+
+  // Cash logs and bank payments: merge only when exactly one pairing is possible.
+  let merged = 0;
+  if (o.mergeCash) {
+    const cash = kept.filter((t) => isCash(t) && t.amount < 0);
+    const newIds = new Set(added.map((t) => t.id));
+    const bank = [...kept.filter((t) => !isCash(t) && t.amount < 0 && !t.cashMatched), ...added.filter((t) => t.amount < 0)]
+      .filter((t) => t.type !== 'transfer_own');
+    const fits = (c: Txn, n: Txn) => c.amount === n.amount && within(c.date, n.date, MANUAL_MERGE_WINDOW_DAYS);
+    const gone = new Set<string>();
+    for (const c of cash) {
+      const hits = bank.filter((n) => fits(c, n));
+      // Only a payment that arrived in this sync can be merged into a log; one already here is left alone.
+      if (!hits.some((n) => newIds.has(n.id))) continue;
+      const only = hits[0];
+      // Two payments could be this log, or two logs could be this payment, or the payment was already here before the
+      // log was made: not sure, so both are kept.
+      if (hits.length > 1 || cash.filter((x) => fits(x, only)).length > 1) {
+        continue;
+      }
+      gone.add(c.id);
+      const at = added.findIndex((x) => x.id === only.id);
+      added[at] = { ...added[at], cashMatched: true };
+      merged += 1;
+    }
+    if (gone.size > 0) kept = kept.filter((t) => !(isCash(t) && gone.has(t.id)));
+  }
+  return { kept, added, merged };
+}
+
+/**
+ * A cash log that has just been made, and the one bank payment already synced that it may be (same amount, within
+ * MANUAL_MERGE_WINDOW_DAYS, not matched to a log already). Exactly one candidate or none: with several Stash cannot tell
+ * which to ask about, so it does not ask. The caller asks the user (router: the "same_payment" yes/no).
+ */
+export function lookalikeFor(cash: Txn, txns: readonly Txn[]): Txn | undefined {
+  const hits = txns.filter((t) => !isCash(t) && !t.cashMatched && !t.pending && t.type !== 'transfer_own'
+    && t.amount === cash.amount && within(t.date, cash.date, MANUAL_MERGE_WINDOW_DAYS));
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// One sync
+// ---------------------------------------------------------------------------
+
+/** Users whose sync is running now, and since when: a tick and an on-demand read never overlap for one user, and a sync that never came back stops blocking after SYNC_STALE_MS. */
+const inFlight = new Map<string, { at: number }>();
+
+/** Per vault (so per process): has the key problem been reported, and which users are paused until it is fixed. */
+const keyTrouble = new WeakMap<Vault, { reported: boolean; paused: Set<string> }>();
+
+/** Runs `work` but gives up (rejects) after `ms`. The work itself is left to finish or fail on its own; its late result is ignored. */
+function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new SyncError(`${what} timed out`)), ms); });
+  work.catch(() => {}); // a failure after the deadline is not an unhandled rejection
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** The bank ended the consent: stop syncing and owe the user ONE re-link text. */
+export function consentEnded(state: UserState, now: Date): void {
+  const bank = state.bank;
+  if (!bank || bank.status === 'needs_relink') return;
+  bank.status = 'needs_relink';
+  bank.relinkToken = newToken();
+  bank.relinkTokenAt = now.toISOString();
+  bank.relinkOwed = true;
+  bank.relinkSentAt = undefined;
+}
+
+export async function syncBank(
+  deps: Deps, userId: string, now: Date, o: SyncOptions = { reason: 'daily' },
+): Promise<SyncOutcome> {
+  const state = deps.store.get(userId);
+  const bank = state?.bank;
+  const kit = deps.bank;
+  if (!state || !bank || !kit) return NOTHING('skipped');
+  if (bank.status !== 'ok' || !bank.credential) return NOTHING('skipped');
+  if (o.reason === 'on_demand' && bank.lastSyncAt && now.getTime() - new Date(bank.lastSyncAt).getTime() < ON_DEMAND_MIN_MINUTES * 60_000) return NOTHING('skipped');
+  // A user whose stored credential cannot be opened (the key was lost or changed) is left alone until the key works.
+  if (keyTrouble.get(kit.vault)?.paused.has(userId)) return NOTHING('skipped');
+  // One sync at a time for a user; one that has been running for longer than it can have been is dead and no longer blocks.
+  const running = inFlight.get(userId);
+  if (running && Date.now() - running.at < SYNC_STALE_MS) return NOTHING('skipped');
+  const mine = { at: Date.now() };
+  inFlight.set(userId, mine);
+  try {
+    return await withDeadline(runSync(deps, userId, now, o, () => inFlight.get(userId) === mine), SYNC_DEADLINE_MS, 'bank sync');
+  } catch (err) {
+    // The bank did not answer in time (or something unexpected broke): the data stays as it was, the next sync tries again.
+    deps.log?.(`bank sync ${maskUserId(userId)} (${bank.provider}): ${err instanceof SyncError ? safeText(err.message) : 'sync failed'}`);
+    return NOTHING('failed');
+  } finally {
+    if (inFlight.get(userId) === mine) inFlight.delete(userId);
+  }
+}
+
+/**
+ * `stillMine()` is false once this sync has been given up on (its deadline passed, perhaps a newer sync has started): from then on
+ * it lands nothing and decides nothing. The one thing it may still do is keep a new credential the bank issued to it, and only when
+ * the stored credential is still the one this sync holds (a newer one is never overwritten with an older one).
+ */
+async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, stillMine: () => boolean): Promise<SyncOutcome> {
+  const state = deps.store.require(userId);
+  const bank = state.bank!;
+  const kit = deps.bank!;
+  const log = (line: string) => deps.log?.(`bank sync ${maskUserId(userId)} (${bank.provider}): ${line}`);
+  /**
+   * Is the store's record for this user still the one this sync read? A panel reset (store.remove) or a fresh sign-up for the
+   * same id while the sync was out at the bank replaces it: then nothing this sync learned may be saved (it would bring the
+   * removed user, and their sealed credential, back). The store hands out the live object, so this is an identity check.
+   */
+  const sameRecord = () => deps.store.get(userId) === state;
+  const discarded = () => { log('the user record was removed or replaced during the sync; its result is dropped'); return NOTHING('failed'); };
+  const tz = timeZoneFor(state.profile);
+  const today = toLocalIsoDay(now, tz);
+  let clear: string;
+  try {
+    clear = kit.vault.open(bank.credential!, userId);
+  } catch {
+    // The key is lost, changed or missing. One clear operator line for the whole process (never a text to a user, never per user per day),
+    // and this user's sync waits until the key works (a restart with the right key starts it again).
+    const t = keyTrouble.get(kit.vault) ?? { reported: false, paused: new Set<string>() };
+    keyTrouble.set(kit.vault, t);
+    t.paused.add(userId);
+    if (!t.reported) {
+      t.reported = true;
+      deps.log?.(`OPERATOR: stored bank credentials cannot be opened with ${KEY_ENV} (it is missing, lost or changed). Live bank sync is paused for the users it affects until it is fixed and the server restarted. Nobody is messaged.`);
+    }
+    return NOTHING('failed');
+  }
+
+  /** The credential in the store right now, opened (undefined when there is none or it cannot be opened). */
+  const stored = (): string | undefined => {
+    const b = deps.store.get(userId)?.bank;
+    try { return b?.credential ? kit.vault.open(b.credential, userId) : undefined; } catch { return undefined; }
+  };
+  /**
+   * The credential this sync holds now: the one it began with, then each one the bank issued to it that it stored. A stored
+   * credential that is not this one was put there by someone else (a newer sync, a re-link): this sync has been overtaken.
+   */
+  let held = clear;
+  /** Keep a credential the bank has just issued, unless a newer sync (or a re-link) has moved the stored one on already. */
+  const keep = (next: string) => {
+    const live = deps.store.get(userId);
+    const current = stored();
+    if (live !== state || !live.bank || current !== held || next === current) return;
+    try {
+      live.bank.credential = kit.vault.seal(next, userId);
+      deps.store.put(live);
+      held = next;
+    } catch (err) {
+      log(err instanceof VaultError ? safeText(err.message) : 'the new credential was not stored');
+    }
+  };
+
+  let res: SyncResult;
+  try {
+    const earliest = addDays(today, -MAX_SYNC_WINDOW_DAYS);
+    const from = addDays(bank.lastSyncDay ?? today, -SYNC_OVERLAP_DAYS);
+    res = await kit.providers[bank.provider].sync({
+      credential: clear, accounts: bank.accounts, ownNames: bank.ownNames,
+      from: from < earliest ? earliest : from, to: today, tz, onCredential: keep,
+    });
+  } catch (err) {
+    if (err instanceof ConsentError) {
+      // Only if this sync still holds the live credential (the one it began with, or the one the bank rotated to for it and it
+      // stored): an older sync whose token was replaced by someone else would get "invalid" from the bank for that reason alone,
+      // and the user must not be told to link again for it.
+      if (!stillMine() || stored() !== held) {
+        log('an older sync was refused because the credential has moved on; ignored');
+        return NOTHING('failed');
+      }
+      if (!sameRecord()) return discarded();
+      consentEnded(state, now);
+      deps.store.put(state);
+      log('the bank consent has ended; waiting for the user to link again');
+      return NOTHING('needs_relink');
+    }
+    log(err instanceof SyncError ? safeText(err.message) : 'sync failed');
+    return NOTHING('failed');
+  }
+
+  if (res.credential) keep(res.credential);
+  if (!stillMine()) return NOTHING('failed'); // given up on while it was waiting: a newer sync owns the data now
+  if (!sameRecord()) return discarded();
+
+  // Accounts the bank could not read this time. The others still land; the last good day only moves on when all were read.
+  const failed = res.failedAccounts ?? [];
+  const total = Math.max(1, bank.accounts.length);
+  if (failed.length > 0) {
+    const statuses = [...new Set(failed.map((st) => (st === undefined ? 'no answer' : String(st))))].join(', ');
+    deps.log?.(`OPERATOR: bank sync ${maskUserId(userId)} (${bank.provider}): ${Math.min(failed.length, total)} of ${total} accounts could not be read (${statuses}).`);
+  }
+  if (failed.length >= total) {
+    // Nothing was read. "Not found" for every account, day after day, means the link is gone (closed or unlinked at the bank).
+    if (failed.every((st) => st === 404)) {
+      bank.accountsGoneSince ??= today;
+      if (diffDays(bank.accountsGoneSince, today) >= ACCOUNTS_GONE_DAYS) {
+        consentEnded(state, now);
+        deps.store.put(state);
+        log('every account has been "not found" for days; waiting for the user to link again');
+        return NOTHING('needs_relink');
+      }
+    } else {
+      bank.accountsGoneSince = undefined;
+    }
+    deps.store.put(state);
+    return NOTHING('failed');
+  }
+  bank.accountsGoneSince = undefined;
+
+  const m = mergeFetched(state.txns, res.txns, { pendingComplete: res.pendingComplete, mergeCash: res.currency === state.profile.currency, today });
+  state.txns = m.kept;
+  let fresh = m.added;
+  if (deps.library && fresh.length > 0) {
+    fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
+  }
+  if (!sameRecord()) return discarded();
+  if (failed.length === 0) bank.lastSyncDay = today;
+  bank.lastSyncAt = now.toISOString();
+  deps.store.put(state);
+
+  // Old days land silently; what is dated today goes through the reactive rules (unless the caller wants it quiet).
+  const old = fresh.filter((t) => t.date < today);
+  const current = fresh.filter((t) => t.date >= today);
+  const messages: OutboundMessage[] = [];
+  if (old.length > 0) await afterNewTxns(deps, userId, old, { source: 'bank', silent: true });
+  if (current.length > 0) messages.push(...await afterNewTxns(deps, userId, current, { source: 'bank', ...(o.silent ? { silent: true } : {}) }));
+  return { status: 'ok', added: fresh.length, merged: m.merged, messages };
+}
+
+// ---------------------------------------------------------------------------
+// Linking again
+// ---------------------------------------------------------------------------
+
+/**
+ * The user linked their bank again after the consent ended (the same bank or a new one). Their cash logs stay;
+ * every payment already stored stays once (by id, and by day, amount and wording when the new connection gives
+ * the same payments new ids); only what is new lands, silently (old days). Syncing starts again from today, and
+ * the one re-link text is cleared so a later expiry can send its own. Throws LinkError when the account is in
+ * another currency (the history in the store would stop adding up).
+ */
+export async function completeRelink(deps: Deps, state: UserState, linked: LinkedBank): Promise<{ added: number; merged: number }> {
+  // A user linked before live sync existed has no bank state yet: linking again is how they get one.
+  if (linked.currency !== state.profile.currency) {
+    throw new LinkError("That account isn't in the same currency as your Stash, so I can't use it. Pick an account in your usual currency.");
+  }
+  const userId = state.profile.userId;
+  // Deleted (or replaced) while the bank page was open (task 5.1): nothing is saved or sent, and the new consent is ended at the provider.
+  if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
+  const now = deps.clock.now();
+  const today = toLocalIsoDay(now, timeZoneFor(state.profile));
+  const m = mergeFetched(state.txns, linked.txns.filter((t) => t.date <= today), { pendingComplete: false, mergeCash: true, contentDedupe: true, today });
+  state.txns = m.kept;
+  let fresh = m.added;
+  if (deps.library && fresh.length > 0) {
+    fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
+    if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
+  }
+  const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
+  if (next) state.bank = next;
+  if (state.onboarding) {
+    state.onboarding.provider = linked.provider;
+    state.onboarding.institution = linked.institution;
+    state.onboarding.accounts = linked.accounts.length;
+  }
+  deps.store.put(state);
+  if (fresh.length > 0) await afterNewTxns(deps, userId, fresh, { source: 'bank', silent: true });
+  if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
+  // Possibly sent without a recent text from them (they finished the bank page from the re-link button): outside the WhatsApp window it
+  // goes as its template (task 8.1). If it cannot go it is only logged: the syncing itself is what matters, and nothing else is owed.
+  const done = await deps.send(userId, 'reply', lc.relinkDone(), { template: bankRelinkedTemplate() ?? undefined });
+  if (deliveryNotSent(done)) deps.log?.(`relinked ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);
+  if (stillThere(deps, state)) deps.store.put(state);
+  return { added: fresh.length, merged: m.merged };
+}

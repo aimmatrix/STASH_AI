@@ -1,4 +1,4 @@
-// Jay, 31, gig worker. PLAN.md section 6.
+// Jay, 31, gig worker. PLAN.md section 1.1.
 import type { IsoDay, Persona } from '../../types';
 import { diffDays, weekStartOf } from '../../clock';
 import {

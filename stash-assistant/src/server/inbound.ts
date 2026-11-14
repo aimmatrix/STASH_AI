@@ -1,0 +1,311 @@
+// One inbound text from any app, before the brain sees it.
+import { handleInbound } from '../brain/router';
+import { hasHeld, type Sender } from '../transport';
+import { recordDelivery, recordInbound, recordOutbound } from '../transport/outbox';
+import { handleDeleteOnly, isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
+import { betaOpen, founderList, isFounder, type FounderEnv, type FounderProfile } from '../billing/founders';
+import { signUpFirst, waitlistFirst } from '../copy/replies';
+import { imessageAllowList, loopConfig, sendIMessage } from '../transport/loopmessage';
+import { allowList, sendWhatsApp, twilioConfig } from '../transport/twilio';
+import { allowListAdmits, type AllowList } from '../transport/trust';
+import { maskUserId } from '../log';
+import { normalisePhone } from '../store/store';
+import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage } from '../types';
+import { waitlistMode } from '../waitlist/holding';
+import type { MediaFetchResult } from '../media/fetch';
+import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/lines';
+import { canReadImages } from '../media/read';
+import { trialPhase } from '../brain/trial';
+import { isLinking } from '../brain/linking';
+import { bankStanding } from '../brain/bankRequired';
+import { priceForUser } from '../billing/price';
+
+/**
+ * Task 9.4 (MEDIA_ENABLED=1 only: with the flag off the routes never set it, and a message is exactly what it was before).
+ * `media` is where the pictures are (the provider's URLs, or `simulator:<n>`); `loadImages` fetches them into memory (server/routes.ts
+ * builds it with the provider's allow-list and credentials, media/fetch.ts). It runs inside the person's lane, so a photo and the text
+ * after it keep their order. The bytes are never written anywhere: not the store, the inbox, the outbox or a log.
+ */
+export interface InboundPhotos {
+  media: InboundMedia[];
+  loadImages: () => Promise<MediaFetchResult>;
+}
+
+/** One inbound message from a route. `photos` only with MEDIA_ENABLED=1 and at least one attachment. */
+export interface InboundInput {
+  userId?: string; phone?: string; text: string; channel: InboundMessage['channel'];
+  photos?: InboundPhotos;
+}
+
+/**
+ * What the brain (brain/router.ts handleInbound) is handed. `media` and `images` ride beside the text: the router does not read them yet
+ * (tasks 10.3 and 13.1 hook in and call media/read.ts readImage(images, llm)). recordInbound stores only the text, so neither reaches
+ * the saved inbox.
+ */
+export type BrainInbound = Parameters<typeof handleInbound>[1] & { media?: InboundMedia[]; images?: VisionImage[] };
+
+/**
+ * Someone's first text ("Hi Stash") releases the sign-up messages held for them since sign-up (the welcome and first
+ * question, or the intro and bank link): it is their way of starting, not a question for the brain, and it is also what
+ * makes their number trusted (recordInbound stamps it; transport/trust.ts). Everything else goes to the brain as usual.
+ * If nothing could be sent (the app the held messages wait on is not set up for them), the text is read as normal.
+ */
+/**
+ * Texts from one person are handled one at a time, in the order they arrived: two first texts at once ("Hi", "Stash") cannot both
+ * release the held welcome, and a reply never overtakes the welcome. (flushHeld also claims what it sends, so this is a second lock.)
+ */
+const lanes = new WeakMap<object, Map<string, Promise<void>>>();
+
+/** Runs `work` after whatever this person's lane already holds (one text at a time, in the order they arrived). */
+function inLane(store: Store, id: string, work: () => Promise<void>): Promise<void> {
+  let lane = lanes.get(store);
+  if (!lane) { lane = new Map(); lanes.set(store, lane); }
+  const mine = lane;
+  const run = (mine.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
+  mine.set(id, run);
+  const clear = () => { if (mine.get(id) === run) mine.delete(id); };
+  run.then(clear, clear);
+  return run;
+}
+
+export function receiveInbound(
+  deps: Deps,
+  send: Pick<Sender, 'flushHeld'>,
+  i: InboundInput,
+): Promise<void> {
+  const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
+  if (!id) return handleOne(deps, send, i);
+  return inLane(deps.store, id, () => handleOne(deps, send, i));
+}
+
+/** What became of a holding-mode text handed to the delete step: the person was removed, or they are still there. */
+export type HoldingDeleteResult = 'deleted' | 'kept';
+
+/**
+ * Waitlist holding mode (WAITLIST_MODE=1): "delete my data", and the answer to its ask, from a number that HAS an account (made before
+ * holding mode, or by hand). The brain never reads a text in this mode, so waitlist/holding.ts hands exactly these texts here and only
+ * the delete step runs (brain/stop.ts handleDeleteOnly): the ask, DELETE inside the confirm window, the bank link ended, the subscription
+ * cancelled, removeUser, the one confirmation. Never a model (llm is null here), never the rest of the brain, no held sign-up flush.
+ *
+ * The replies go straight to the provider on the app the text came in on, the way the holding reply does: holding mode does not read the
+ * allow-lists, and the number has just texted on that app, so it is proven and its WhatsApp window is open. They are recorded in the
+ * person's thread like any other message. FAIL-SAFE: only the delete flow's own lines ('optout') are ever sent from here; anything else
+ * is recorded and not sent.
+ */
+export function receiveHoldingDelete(
+  deps: Deps,
+  o: { env: FounderEnv; fetchImpl?: typeof fetch },
+  i: { phone: string; text: string; channel: 'whatsapp' | 'imessage' },
+): Promise<HoldingDeleteResult> {
+  const first = deps.store.findByPhone(i.phone);
+  if (!first) return Promise.resolve('kept');
+  const userId = first.profile.userId;
+  let result: HoldingDeleteResult = 'kept';
+  return inLane(deps.store, userId, async () => {
+    const state = deps.store.get(userId);
+    if (!state) return; // removed by an earlier text in the lane (a second DELETE): nothing to do
+    recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
+    const phone = normalisePhone(state.profile.phone);
+    const fetchImpl = o.fetchImpl ?? fetch;
+    const send = (async (to: string, kind: OutboundKind, text: string): Promise<OutboundMessage> => {
+      const message = recordOutbound(deps.store, deps.clock, to, kind, text);
+      const none: NonNullable<OutboundMessage['delivery']> = { channel: i.channel, ok: false, status: 'unverified' };
+      if (kind !== 'optout') return { ...message, delivery: none };
+      const r = i.channel === 'whatsapp'
+        ? await (async () => { const cfg = twilioConfig(o.env); return cfg ? sendWhatsApp(cfg, phone, text, fetchImpl) : null; })()
+        : await (async () => { const cfg = loopConfig(o.env); return cfg ? sendIMessage(cfg, phone, text, fetchImpl) : null; })();
+      const delivery: NonNullable<OutboundMessage['delivery']> = r
+        ? { channel: i.channel, ok: r.ok, ...(r.providerId ? { providerId: r.providerId } : {}), ...(r.error ? { error: r.error } : {}), ...(!r.ok && r.refused ? { status: 'refused' as const } : {}) }
+        : none;
+      deps.log?.(`${i.channel} ${kind} to ${maskUserId(to)}: ${r?.ok ? 'sent' : `not sent${r?.code ? ` (${r.code})` : ''}`}`);
+      if (deps.store.get(to)) recordDelivery(deps.store, to, message.id, delivery);
+      return { ...message, delivery };
+    }) as Deps['send'];
+    try {
+      if ((await handleDeleteOnly({ ...deps, llm: null, send }, state, i.text)).deleted) result = 'deleted';
+    } finally {
+      // A person removed during this turn must not be saved back (the same guard as the router's).
+      if (result !== 'deleted' && deps.store.get(userId) === state) deps.store.put(state);
+    }
+  }).then(() => result);
+}
+
+async function handleOne(
+  deps: Deps,
+  send: Pick<Sender, 'flushHeld'>,
+  i: InboundInput,
+): Promise<void> {
+  const { photos, ...message } = i;
+  const real = message.channel === 'imessage' || message.channel === 'whatsapp';
+  const held = real && message.phone ? deps.store.findByPhone(message.phone) : undefined;
+  // STOP and "delete my data" (and everything from someone who has stopped) are never the "first text" that releases held sign-up
+  // messages: they go to the brain's first step, which drops the held messages instead (task 5.1).
+  if (held && hasHeld(held) && !isOptOutInput(held, message.text)) {
+    recordInbound(deps.store, deps.clock, held.profile.userId, message.text, message.channel);
+    if ((await send.flushHeld(held.profile.userId)) > 0) return;
+    await toBrain(deps, { ...message, alreadyRecorded: true }, photos);
+    return;
+  }
+  await toBrain(deps, message, photos);
+}
+
+/**
+ * The brain, with the pictures when there are any (task 9.4). Without `photos` this is exactly handleInbound, as before.
+ * With them: the pictures are loaded into memory, handed to the brain beside the text, and, for a message with NO text that the
+ * brain did not answer, one written line goes back through the normal sender as a reply (never a proactive message):
+ *  - every picture refused: what Stash can read (a HEIC, a video, a voice note, a PDF), or that it could not open it;
+ *  - read, but no model can read images (no key): MEDIA_NO_MODEL_LINE;
+ *  - read and a model can read them: nothing yet (tasks 10.3 and 13.1 act on media/read.ts readImage in the router).
+ * FAIL-SAFE: a stopped or paused person, or one removed this turn, gets no line; a message with words is answered by the brain alone
+ * (one reply per message, never a second line beside it).
+ */
+/**
+ * Would the brain act on this person's message, so a picture with it is worth fetching? It mirrors the router's early exits (run 7
+ * final review, finding 4): no for a stopped person (only STOP / START / HELP get through), a STOP / START / "delete my data" text
+ * (brain/stop.ts reads the words alone), a paused person (only RESUME gets through, router.ts route step 1) and one whose free week
+ * or paid time has ended with a price to restart with (brain/trial.ts trialReply answers every text with the pay link). An unknown
+ * number never gets here (toBrain checks first). PRIVACY: a picture that will not be read is never downloaded.
+ */
+export function photosRead(state: Parameters<typeof isOptOutInput>[0], text: string, now: Date): boolean {
+  const p = state.profile;
+  if (p.stopped || p.paused || isStopText(text) || isDeleteAskText(text)) return false;
+  // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, always 'linked'): no bank yet, or a broken link past its grace period, gets the link
+  // step whatever the message holds (brain/bankRequired.ts), so its pictures are never fetched.
+  const standing = bankStanding(state, now).kind;
+  if (standing === 'unlinked' || standing === 'locked') return false;
+  return !trialEnded(state, now) && !signingUpPhotoOnly(state, text);
+}
+
+/** The free week or paid time has ended with a price to restart with: trialReply answers every text with the pay link. */
+function trialEnded(state: Parameters<typeof isOptOutInput>[0], now: Date): boolean {
+  return trialPhase(state.profile, now) === 'ended' && !!priceForUser(state.profile);
+}
+
+/**
+ * Still signing up and the message is pictures only: the router answers "I'll read photos once you're set up." without reading them
+ * (router.ts routeAll, PHOTO_DURING_SIGNUP_LINE). With words, linking reads the words and the pictures may still be read, as before.
+ */
+function signingUpPhotoOnly(state: Parameters<typeof isOptOutInput>[0], text: string): boolean {
+  return isLinking(state) && String(text ?? '').trim() === '';
+}
+
+async function toBrain(deps: Deps, message: Parameters<typeof handleInbound>[1], photos: InboundPhotos | undefined): Promise<void> {
+  if (!photos) { await handleInbound(deps, message); return; }
+  // The pictures are not even fetched when the brain would not read them (the brain gets the text exactly as before): photosRead.
+  const who = message.userId ? deps.store.get(message.userId) : message.phone ? deps.store.findByPhone(message.phone) : undefined;
+  if (!who) { await handleInbound(deps, message); return; }
+  if (!photosRead(who, message.text, deps.clock.now())) {
+    // Not fetched. A picture-only message from someone whose free week ended, or who is still signing up, still gets the reply it got
+    // when the pictures were fetched (the pay link; the signing-up line): the router is told pictures came (unreadPhotos).
+    const answered = trialEnded(who, deps.clock.now()) || signingUpPhotoOnly(who, message.text);
+    await handleInbound(deps, answered ? { ...message, unreadPhotos: true } : message);
+    return;
+  }
+  let loaded: MediaFetchResult;
+  try { loaded = await photos.loadImages(); } catch { loaded = { images: [], refused: photos.media.map((_m, index) => ({ index, why: 'failed' as const })) }; }
+  if (loaded.refused.length > 0) deps.log?.(`media: ${loaded.refused.length} of ${photos.media.length} picture(s) not read (${[...new Set(loaded.refused.map((r) => r.why))].join(', ')})`);
+  const input: BrainInbound = { ...message, media: photos.media, images: loaded.images };
+  const sent = await handleInbound(deps, input);
+  if (message.text.trim() !== '' || sent.length > 0) return;
+  const userId = who.profile.userId;
+  const state = deps.store.get(userId);
+  if (!state || state.profile.stopped || state.profile.paused) return;
+  const line = loaded.images.length === 0
+    ? (loaded.refused.length > 0 ? refusedLine(loaded.refused.map((r) => r.why)) : MEDIA_FAILED_LINE)
+    : !canReadImages(deps.llm) ? MEDIA_NO_MODEL_LINE : null;
+  if (line) await deps.send(userId, 'reply', line);
+}
+
+// ---- who may come in (task 8.2) ------------------------------------------------------------------------------------------------------
+
+/**
+ * What happens to a text from `phone` on a real app, decided BEFORE the replay check, the rate limit and the brain:
+ *  - 'brain'          read it as today;
+ *  - 'signup_line'    no account: at most one short line a day with the sign-up address, nothing else (no account is made);
+ *  - 'waitlist_line'  the beta is on and this is not a founder: at most one short line a day with the waitlist address, nothing else;
+ *  - 'ignore'         nothing at all (an empty 200), as an unlisted number is today;
+ *  - 'holding'        WAITLIST_MODE=1 (task 8.9): the holding path only (waitlist/holding.ts), for every number, never the brain.
+ */
+export type InboundDoor = 'brain' | 'signup_line' | 'waitlist_line' | 'ignore' | 'holding';
+
+const E164 = /^\+\d{8,15}$/;
+
+/** The app's allow-list (ALLOWED_WHATSAPP_NUMBERS or ALLOWED_IMESSAGE_NUMBERS; `*` opens it, transport/trust.ts). */
+export function appAllowList(env: FounderEnv, app: 'whatsapp' | 'imessage'): AllowList {
+  return app === 'imessage' ? imessageAllowList(env) : allowList(env);
+}
+
+/** Is the number written in the app's list by hand (not only let in by `*`)? Those are the owner's own picks and skip the beta gate. */
+export function listedByHand(list: AllowList, phone: string): boolean {
+  return list.indexOf(phone) >= 0;
+}
+
+/**
+ * May this person in through the OPEN allow-list (`*`) right now? From LAUNCH_DATE on, anyone. While the beta is on (billing/founders.ts
+ * betaOpen), only a founder: a paid-waitlist buyer matched EXACTLY by phone (by email only if FOUNDER_MATCH_BY_EMAIL), or someone with
+ * `paidAt` only (isFounder).
+ * Assumption F: a buyer is let in the moment they sign up or text in; Stash never messages them first.
+ * FAIL-SAFE: unsure (no list, a read error keeps the last list, an odd LAUNCH_DATE keeps the beta on) means not a founder unless matched.
+ */
+export function openDoorLetsIn(env: FounderEnv, now: Date, who: FounderProfile): boolean {
+  if (!betaOpen(now, env)) return true;
+  return isFounder(who, founderList(env, now.getTime()));
+}
+
+/**
+ * The door for one inbound text. With the app's list unset or a plain list of numbers this is exactly today's rule (listed: the brain;
+ * not listed: ignored). Only `*` adds the two one-line answers, and only a number that is not listed by hand meets the beta gate.
+ * A person who has texted STOP is never sent a line (their texts go to the brain only when they are let in, which handles START).
+ * FAIL-SAFE: a number that is not a whole E.164 number is ignored; when unsure, nothing is created and nothing is sent.
+ */
+export function admitInbound(o: { env: FounderEnv; store: Store; now: Date; app: 'whatsapp' | 'imessage'; phone: string; text?: string }): InboundDoor {
+  if (!E164.test(o.phone)) return 'ignore';
+  // Task 8.9: in waitlist holding mode every whole number gets the same treatment, buyer or not, listed or not (the reply never shows
+  // whether a number is on the waitlist). FAIL-SAFE: nothing reaches the brain; holding.ts sends at most one line per number, ever.
+  if (waitlistMode(o.env)) return 'holding';
+  const list = appAllowList(o.env, o.app);
+  if (listedByHand(list, o.phone)) return 'brain';
+  if (!list.all) return 'ignore';
+  const account = o.store.findByPhone(o.phone);
+  if (account) {
+    if (allowListAdmits(o.env, list, o.phone, account.profile, o.now)) return 'brain';
+    // STOP, START after a STOP, "delete my data" and its confirmation ALWAYS reach the brain from an existing account, let in or not:
+    // opting out must never be swallowed (the brain records it; the sender lets only its 'optout' answer through to a number not let in).
+    if (o.text !== undefined && isOptOutInput(account, o.text)) return 'brain';
+    return account.profile.stopped ? 'ignore' : 'waitlist_line';
+  }
+  return openDoorLetsIn(o.env, o.now, { phone: o.phone }) ? 'signup_line' : 'waitlist_line';
+}
+
+/** A sign-up or waitlist address from env: an absolute http(s) URL, or null (FAIL-SAFE: no address = the line is not sent). */
+function pageUrl(raw: string | undefined): string | null {
+  const s = raw?.trim();
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
+  } catch { return null; }
+}
+
+/** SIGNUP_PAGE_URL: the public sign-up form (the marketing site). Unset = a number with no account gets no line at all. */
+export function signupPageUrl(env: FounderEnv): string | null {
+  return pageUrl(env.SIGNUP_PAGE_URL);
+}
+
+/** WAITLIST_PAGE_URL, else this server's own /waitlist page under PUBLIC_BASE_URL; null when neither is set. */
+export function waitlistPageUrl(env: FounderEnv): string | null {
+  const own = env.PUBLIC_BASE_URL?.trim() ? `${env.PUBLIC_BASE_URL.trim().replace(/\/+$/, '')}/waitlist` : undefined;
+  return pageUrl(env.WAITLIST_PAGE_URL) ?? pageUrl(own);
+}
+
+/**
+ * The one line for a door, or null when nothing should go. A user's sentence decides nothing here except one thing, and the safe
+ * direction is silence: a STOP or "delete my data" text from someone without access gets no line at all.
+ */
+export function doorLine(env: FounderEnv, door: InboundDoor, text: string): string | null {
+  if (door !== 'signup_line' && door !== 'waitlist_line') return null;
+  if (isStopText(text) || isDeleteAskText(text)) return null;
+  const url = door === 'signup_line' ? signupPageUrl(env) : waitlistPageUrl(env);
+  if (!url) return null;
+  return door === 'signup_line' ? signUpFirst(url) : waitlistFirst(url);
+}

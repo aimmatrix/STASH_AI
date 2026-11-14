@@ -1,12 +1,16 @@
-// Turn an answer to a question into rules (PLAN.md section 4: "Answers are
+// Turn an answer to a question into rules (PLAN.md section 2, "Questions": "Answers are
 // stored as rules so the same thing is never asked twice"), and read free-text
 // answers ("it's my rent", "mate paying me back", "£150 a week").
 // Pure: no I/O, no clock reads (the answer time is passed in).
 import { QUESTION_OPTION_KEYS } from '../types';
-import type { Analysis, AnswerRule, Category, IsoTime, Pence, Question, QuestionKind, Txn } from '../types';
+import type { Analysis, AnswerRule, Category, IncomeStream, IsoTime, Pence, Question, QuestionKind, Txn } from '../types';
 import { formatExact, formatMoney, parseMoney } from '../money';
 import { normaliseKey, slugKey } from './normalise';
-import { bankName } from './questions';
+import { transferKey } from './moves';
+import { bankName, joinList } from './questions';
+import { basketNoted } from '../copy/basket';
+import { answerNote as splitAnswerNote } from '../copy/splitPaid';
+import { decodeSplitAsk } from './splitMatch';
 
 export type AnswerResult =
   | { ok: true; question: Question; rules: AnswerRule[]; note: string }   // rules = FULL new rule list (old + new)
@@ -19,8 +23,10 @@ export type AnswerResult =
 const GENERIC_YES = /^(?:yes|yeah|yea|yep|yup|ya|y|sure|ok|okay|correct|right|definitely|absolutely|of course|fine|that'?s (?:right|fine|ok|okay|correct)|sounds good|go ahead|please do)\b/;
 const GENERIC_NO = /^(?:no|nope|nah|n|not really|not quite|negative)\b/;
 /** Kinds whose prompt is a yes/no question (the open "what is it?" ones are not). */
-const YES_NO_KINDS = new Set<QuestionKind>([
+export const YES_NO_KINDS = new Set<QuestionKind>([
   'amount_changed', 'maybe_refund', 'variable_income', 'few_sightings', 'missing_payment', 'duplicate_sub', 'large_one_off',
+  // Task 11.4 ("Is that Jay's £20 for dinner?", "Has Jay paid the £20?"): none exists with SPLIT_ENABLED unset.
+  'split_paid',
 ]);
 
 function keyFor(kind: QuestionKind, meaning: string): string | undefined {
@@ -85,7 +91,7 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
 
   switch (kind) {
     case 'p2p_in': {
-      if (has(PAYBACK) || has(/\bsplit(?:ting)?\b/)) return pick('payback');
+      if (has(PAYBACK) || has(/\bsplit(?:ting)?\b/) || has(/\brefund(?:ed)?\b|\bmoney back\b/)) return pick('payback');
       if (has(NEG_INCOME) || has(GIFT)) return pick('something_else');
       if (has(INCOME_WORDS)) return pick('income');
       if (has(SOMETHING_ELSE)) return pick('something_else');
@@ -140,6 +146,32 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
       if (has(SOMETHING_ELSE)) return pick('Other');
       return null;
     }
+    case 'own_or_spend': {
+      if (has(/\bnot (?:for )?(?:spend|spending|spent)\b|\bmy own\b|\bmy (?:account|savings|pot|isa)\b/)) return pick('own');
+      if (has(/\b(?:spend|spent|spending|bought|paid|paying|someone else|somebody else|not (?:mine|my own))\b/)) return pick('spending');
+      if (has(/\b(?:own|mine|savings?|saving|pot|isa|moved)\b/)) return pick('own');
+      return null;
+    }
+    case 'basket': {
+      // Only the "Same as usual?" question has options to pick (a yes or a no). Anything else is no option: applyAnswer then takes
+      // the words as the person's list (basketWords below).
+      const usualKey = keyFor('basket', 'same_as_usual');
+      if (usualKey && keys.includes(usualKey)) {
+        if (no || has(/\b(?:different|something else|not (?:the )?same|not (?:the )?usual|other stuff)\b/)) return pick('something_else');
+        if (yes || has(/\b(?:same|usual|as always|the lot|everything)\b/)) return { optionKey: usualKey };
+      }
+      return null;
+    }
+    case 'split_paid': {
+      // FAIL-SAFE (a user's sentence, and money in): only a plain yes marks a share paid. A no, "not yet", "hasn't", "something else"
+      // leaves it open; anything else is not understood (asked once more, then let go), so it never marks anything paid.
+      if (no || has(/\b(?:not yet|not (?:that|them|him|her|it|paid|arrived|in)|hasn'?t|haven'?t|didn'?t|isn'?t|wasn'?t|never|nothing|someone else|something else|no sign|still waiting)\b/)) return pick('not_repayment');
+      // Rework round 1: a yes with a part word or an amount ("yes half of it", "yes 10", "yeah most of it") is NOT a plain yes: it never
+      // closes the whole share here (brain/splitPaid.ts readSplitPaidReply records the part, or asks how much, before this is reached).
+      if (/\d/.test(t) || /\b(?:half|some|part|partly|partially|most|bit|little|only)\b|\bnot all\b/.test(t)) return null;
+      if (yes || has(/^(?:it has|they have|(?:he|she|they)(?:'s|'ve| has| have) paid|paid|it'?s (?:arrived|in|there)|arrived|came in|yes it is|that'?s (?:them|him|her|it))\b/)) return pick('repayment');
+      return null;
+    }
     case 'large_one_off': {
       if (has(/\bnot (?:a )?one[- ]?off\b/) || has(/\b(?:regular|regularly|often|every (?:month|week)|monthly|weekly|keep (?:buying|paying)|usual|normal)\b/) || no) return pick('regular');
       if (has(/\b(?:one[- ]?off|once|just once|single|one time|one-time|treat|special|never again)\b/) || yes) return pick('one_off');
@@ -189,27 +221,35 @@ export function applyAnswer(i: {
   // Pick the option: an explicit key wins, otherwise read the free text.
   let optionKey = i.optionKey?.trim();
   let amount: Pence | null = null;
+  const fromText = optionKey === undefined || optionKey === '';
   if (optionKey === undefined || optionKey === '') {
     if (!i.freeText) return { ok: false, reason: 'unclear', question: q };
-    const m = matchFreeText(q, i.freeText);
+    // FAIL-SAFE (a user's sentence): a basket answer only keeps the person's own words on the question (answerText below); it adds
+    // no rule and changes no figure, so words that pick no option are taken as their list (the open "What did you get?" has none).
+    const m = matchFreeText(q, i.freeText)
+      ?? (q.kind === 'basket' && i.freeText.trim() ? { optionKey: keyFor('basket', 'something_else') ?? '2' } : null);
     if (!m) return { ok: false, reason: 'unclear', question: q };
     if ('amount' in m) {
       optionKey = keyFor(q.kind, 'different_amount');
       amount = m.amount;
     } else optionKey = m.optionKey;
   }
-  if (!optionKey || !q.options.some((o) => o.key === optionKey)) return { ok: false, reason: 'unknown_option', question: q };
+  // A basket question's own words answer it even when it shows no options (the open "What did you get?").
+  const basketWords = q.kind === 'basket' && fromText && QUESTION_OPTION_KEYS.basket.some((o) => o.key === optionKey);
+  if (!optionKey || (!q.options.some((o) => o.key === optionKey) && !basketWords)) return { ok: false, reason: 'unknown_option', question: q };
   const meaning = QUESTION_OPTION_KEYS[q.kind].find((o) => o.key === optionKey)?.meaning ?? '';
+  const answerText = q.kind === 'basket' ? basketAnswerText(q, meaning, fromText ? i.freeText : undefined) : undefined;
 
-  if (q.kind === 'variable_income' && meaning === 'different_amount' && amount === null) {
+  // A merged question (several payers, engine/questions.ts) takes no amount: its second option asks about them one by one.
+  if (q.kind === 'variable_income' && meaning === 'different_amount' && amount === null && mergedStreams(analysis, q).length < 2) {
     amount = i.freeText ? weeklyAmountFrom(i.freeText) : null;
     if (amount === null) return { ok: false, reason: 'need_amount', question: q };
   }
 
-  const outcome = outcomeFor(analysis, q, meaning, amount);
+  const outcome = outcomeFor(analysis, q, meaning, amount, answerText);
   return {
     ok: true,
-    question: { ...q, status: 'answered', answer: optionKey, answeredAt: i.at },
+    question: { ...q, status: 'answered', answer: optionKey, answeredAt: i.at, ...(answerText ? { answerText } : {}) },
     rules: addRules(analysis.rules, outcome.rules),
     note: outcome.note,
   };
@@ -217,7 +257,40 @@ export function applyAnswer(i: {
 
 const IN_KINDS = new Set<QuestionKind>(['p2p_in', 'maybe_refund', 'variable_income']);
 
-function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | null): Outcome {
+/**
+ * The pay streams a MERGED variable_income question is about (subjectId 'ROOFOODS LTD+UBER BV'), or [] for an ordinary one. A subject that
+ * is exactly one stream's key is never split, even if that key has a '+' in it. FAIL-SAFE: when the parts do not name at least two known
+ * streams, nothing is treated as merged and the ordinary single-stream path runs (one pinned figure, never a guess for another payer).
+ */
+function mergedStreams(a: Analysis, q: Question): IncomeStream[] {
+  if (q.kind !== 'variable_income' || a.incomes.some((s) => s.key === q.subjectId)) return [];
+  const keys = q.subjectId.split('+');
+  const streams = keys.map((k) => a.incomes.find((s) => s.key === k));
+  return streams.length >= 2 && streams.every((s): s is IncomeStream => s !== undefined) ? streams : [];
+}
+
+/** The longest basket answer kept (task 10.4 reads it as a list). */
+export const BASKET_ANSWER_MAX = 300;
+/** A reply that says nothing about what they got ("no", "nothing", "dunno"): kept as no list. */
+const NO_LIST = /^(?:no|nope|nah|n|nothing|nothing much|not much|dunno|don'?t know|not sure|no idea|can'?t remember|forgot|skip|pass|ok|okay|yes|yeah|yep)$/;
+/** "stop asking about Tesco", "don't ask me that": an instruction, never a list (brain/knowledge.ts keeps the stop itself). */
+const STOP_ASKING = /^(?:(?:please|pls|plz|ok|okay|can you|could you) )*(?:stop|quit|don'?t|do not|never|no more)\b.*\b(?:ask|asking|questions?)\b/;
+
+/**
+ * What a basket answer keeps for task 10.4: the usual items for "same as usual", the person's own words for anything else
+ * (whitespace tidied, at most BASKET_ANSWER_MAX characters), or undefined when the words name nothing (no letters, or only
+ * "no" / "nothing" / "dunno").
+ */
+function basketAnswerText(q: Question, meaning: string, text: string | undefined): string | undefined {
+  if (meaning === 'same_as_usual') return q.basket?.usual?.length ? q.basket.usual.join(', ') : undefined;
+  const t = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!/\p{L}/u.test(t)) return undefined;
+  const said = normaliseText(t).replace(/[.!?,\s]+$/g, '');
+  if (NO_LIST.test(said) || STOP_ASKING.test(said)) return undefined;
+  return t.slice(0, BASKET_ANSWER_MAX);
+}
+
+function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | null, text?: string): Outcome {
   const key = q.subjectId;
   const obligation = a.obligations.find((o) => o.key === key);
   const income = a.incomes.find((s) => s.key === key);
@@ -250,10 +323,17 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const amt = credit ? formatMoney(credit.amount) : 'that credit';
       return meaning === 'refund'
         ? { rules: [rule('ignore')], note: `I won't count the ${amt} as income.` }
-        : { rules: [rule('income')], note: `One payment on its own won't change your week.` };
+        : { rules: [rule('income')], note: `I'll count it, but one payment on its own won't change your week.` };
     }
 
     case 'variable_income': {
+      const many = mergedStreams(a, q);
+      if (many.length >= 2) {
+        if (meaning !== 'accept_estimate') return { rules: [], note: `I'll ask about them one by one.` };
+        // "Yes": each stream is pinned at the figure the question showed for it (the same pin as the single question), and only its own key.
+        const said = many.map((s, n) => `${formatMoney(s.weeklyEstimate)}${n === 0 ? ' a week' : ''} from ${s.label.replace(/^(?:salary|wages|pay|money|payouts?) from /i, '')}`);
+        return { rules: many.map((s) => rule('income', { weeklyEstimate: s.weeklyEstimate }, s.key)), note: `I'll plan on ${joinList(said)}.` };
+      }
       const label = (income?.label ?? key).replace(/^(?:salary|wages|pay|money|payouts?) from /i, "");
       if (meaning === 'accept_estimate') {
         const w = income ? formatMoney(income.weeklyEstimate) : 'the quieter weeks';
@@ -292,12 +372,40 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       return { rules: [rule('category', { category })], note: `I'll put ${t ? bankName(t) : key} under ${category}.` };
     }
 
+    case 'own_or_spend': {
+      // Only the transfers this question is about: payments out under the same TRANSFER_ANSWER_KEY (engine/moves.ts), never a
+      // card purchase at a shop of a similar name ('TESCO STORES' is not 'TESCO BANK'). The answer's meaning ('own_account' or
+      // 'spending') is read by engine/moves.ts alone, so it never turns a shop into a bill or savings.
+      const latest = a.txns.filter((t) => t.amount < 0 && t.type !== 'card' && slugKey(transferKey(t)) === slugKey(key))
+        .reduce<Txn | undefined>((m, x) => (!m || x.date >= m.date ? x : m), undefined);
+      const what = latest ? `the ${formatMoney(-latest.amount)} to ${bankName(latest).replace(/^(?:TO|FROM)\s+/, '')}` : `the ${key} payment`;
+      return meaning === 'own'
+        ? { rules: [rule('own_account')], note: `I won't count ${what} as spending.` }
+        : { rules: [rule('spending')], note: `I'll count ${what} as spending.` };
+    }
+
     case 'large_one_off': {
       const big = debitsFor(a, key).reduce<Txn | undefined>((m, x) => (!m || x.amount < m.amount ? x : m), undefined);
       const what = big ? `the ${formatMoney(-big.amount)} ${big.type === 'card' ? 'at' : 'to'} ${bankName(big)}` : `the ${key} payment`;
       return meaning === 'one_off'
         ? { rules: [rule('one_off', { txnIds: oneOffIds(q, big) })], note: `I'll leave ${what} out of your usual spending.` }
         : { rules: [], note: `I'll treat ${big ? bankName(big) : key} as part of your usual spending.` };
+    }
+
+    // Task 10.2: a basket answer adds no rule and changes no figure (a habit is never a bill); the words are kept on the question
+    // (answerText) for task 10.4 to price.
+    case 'basket': {
+      const shop = q.basket?.shop ?? 'the shop';
+      const how = meaning === 'same_as_usual' && text ? 'usual' : text ? 'list' : 'nothing';
+      return { rules: [], note: basketNoted({ shop, how }) };
+    }
+
+    // Task 11.4: the answer is kept on the question itself, for that one credit (or claim, or nudge): it adds NO rule, so it never
+    // applies to another credit from the same payer. brain/splitPaid.ts settleSplits applies it to the share (and the figures) when the
+    // plan is worked out again straight after this answer. A question whose record cannot be read marks nothing.
+    case 'split_paid': {
+      const ask = decodeSplitAsk(q.subjectId);
+      return { rules: [], note: ask ? splitAnswerNote(ask, meaning === 'repayment') : '' };
     }
   }
 }

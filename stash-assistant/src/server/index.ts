@@ -1,67 +1,187 @@
 // Entry point for `npm run dev` / `npm start` (scripts/run.sh sources .env first).
 // Wires store, virtual clock, LLM, sender and the brain to the HTTP server.
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildView } from '../brain/context';
-import { createLlm } from '../brain/llm';
+import { configuredProviders, createLlm } from '../brain/llm';
 import { onboardUser } from '../brain/onboard';
-import { handleInbound } from '../brain/router';
-import { createClock } from '../clock';
+import { clockModeFrom, createClock, createRealClock, liveClockWarning } from '../clock';
 import { runScenario } from '../scheduler/scenarios';
 import { advance, setTime } from '../scheduler/scheduler';
-import { createStore, normalisePhone } from '../store/store';
-import { createSender, whatsappStatus } from '../transport';
+import { createTicker } from '../scheduler/ticker';
+import { migrateJsonToSqlite } from '../store/migrate';
+import { createSqliteStore, DATA_DB_ENV, StoreError, type SqliteStore } from '../store/sqlite';
+import { normalisePhone } from '../store/store';
+import { channelOf, createSender, imessageStatus, whatsappStatus } from '../transport';
+import { imessageAllowList, loopConfig } from '../transport/loopmessage';
 import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
+import { receiveHoldingDelete, receiveInbound } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
+import { versionFrom } from './health';
+import { createProviders } from '../bank';
+import { createVault, KEY_ENV } from '../bank/vault';
+import { removeAllUsers, removeUser } from '../brain/identity';
+import { handleStripeEvent } from '../billing/stripeEvents';
+import { createBilling } from '../billing/portal';
+import { createCategoryLibrary } from '../engine/categoryLibrary';
+import { registerLinkRoutes } from './linkRoutes';
+import { splitClaimedHook } from '../brain/splitPaid';
+import { FOUNDERS_REFRESH_MS, startFoundersRefresh } from './foundersRefresh';
+import { adminSecretProblem, simulatorOn } from './adminAuth';
+import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = process.env as Record<string, string | undefined>;
 
-const store = createStore({
-  file: join(ROOT, 'data', 'state.json'),
-  onWarn: (m) => console.warn(m),
-});
-const clock = createClock(store.getMeta().clockIso || env.START_AT || undefined);
-const llm = createLlm(env);
+/** Every line this process writes is one JSON object (src/log.ts): the start-up and shutdown lines go through here, the rest through the sinks below. */
+function say(level: LogLevel, area: string, msg: string): void {
+  const line = structuredLine(msg, new Date().toISOString(), { level, area });
+  if (level === 'error') console.error(line);
+  else if (level === 'warn') console.warn(line);
+  else console.log(line);
+}
 
+// SIMULATOR=1 turns on the control panel and the admin routes, which need ADMIN_SECRET. Refuse to start half-set.
+const adminProblem = simulatorOn(env) ? adminSecretProblem(env) : null;
+if (adminProblem) {
+  say('error', 'startup', adminProblem);
+  process.exit(1);
+}
+
+// The saved data lives in one SQLite file (DATA_DB, default data/stash.sqlite), encrypted with STORE_KEY (store/sqlite.ts).
+// There is no silent fallback to another store: no key outside SIMULATOR=1, an unreadable database, or a Node without
+// node:sqlite stops the server here with one line, and nothing is changed. The old data/state.json is moved in once, on the
+// first start with an empty database (store/migrate.ts); the file is renamed state.json.migrated, never deleted.
+let store: SqliteStore;
+try {
+  store = createSqliteStore({ file: env[DATA_DB_ENV]?.trim() || join(ROOT, 'data', 'stash.sqlite'), env, onWarn: (m) => say('warn', 'store', m) });
+  const legacy = join(ROOT, 'data', 'state.json');
+  const moved = migrateJsonToSqlite(legacy, store);
+  if (moved.status === 'migrated') say('info', 'store', `Moved ${moved.users} user(s) from data/state.json into the database${moved.renamedTo ? ' (the JSON file is now state.json.migrated)' : ''}.`);
+} catch (err) {
+  // A StoreError is already a plain sentence with no secret in it; anything else is named, never printed in full.
+  say('error', 'startup', err instanceof StoreError ? err.message : 'The database could not be started, so Stash did not start.');
+  process.exit(1);
+}
+// Anything changed in memory that no put has saved yet is saved about once a minute, and at shutdown.
+const flushTimer = setInterval(() => { try { store.flush(); } catch (err) { say('warn', 'store', `The periodic save failed: ${safeError(err)}`); } }, 60_000);
+flushTimer.unref();
+// CLOCK_MODE=real: wall time, and a ticker runs the scheduler about once a minute. Anything else is the
+// virtual (simulator) clock, which only moves from the control panel.
+const clockMode = clockModeFrom(env);
+if (clockMode.unknown) say('warn', 'startup', `CLOCK_MODE "${safeEcho(clockMode.unknown)}" is not "real" or "virtual", so the virtual clock is used.`);
+const realClock = clockMode.mode === 'real';
+const clockWarning = liveClockWarning(clockMode.mode, simulatorOn(env));
+if (clockWarning) say('warn', 'startup', clockWarning);
+const clock = realClock ? createRealClock() : createClock(store.getMeta().clockIso || env.START_AT || undefined);
+const llm = createLlm(env);
+say('info', 'startup', `LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
+
+// Every log line goes to stdout, redacted (src/log.ts). With SIMULATOR=1 (the demo and the control panel) the lines, and the full text of
+// any model reply the guard rejected, are also appended to out/guard.log. A live server (no SIMULATOR) never writes message text to disk.
 const logFile = join(ROOT, 'out', 'guard.log');
-const log = (line: string) => {
-  try {
+const { log, guardLog } = createLogSinks({
+  simulator: simulatorOn(env),
+  now: () => clock.now(),
+  out: (line) => console.log(line),
+  appendFile: (line) => {
     mkdirSync(dirname(logFile), { recursive: true });
-    appendFileSync(logFile, `${clock.now().toISOString()} ${line}\n`);
-  } catch { /* logging must never break a request */ }
-};
+    appendFileSync(logFile, line);
+  },
+});
 
 const send = createSender({ store, clock, env, log });
-const deps: Deps = { store, clock, llm, send, log };
+const port = Number(env.PORT) || 4400;
+const baseUrl = (env.PUBLIC_BASE_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, '');
+const library = createCategoryLibrary({ file: join(ROOT, 'data', 'category-library.json') });
+// Bank data is fetched in real time (the providers don't know about the virtual clock). Their credentials are
+// kept encrypted with BANK_TOKEN_KEY (bank/vault.ts); without it nothing is stored and the bank is read only once, at link time.
+const providers = createProviders(env);
+const vault = createVault(env);
+if (!vault.keyed && !vault.canStore) {
+  say('warn', 'startup', `${KEY_ENV} is not set: a linked bank is read once, at link time, and live bank sync is off. Set it to 32 random bytes (openssl rand -hex 32).`);
+}
+const deps: Deps = { store, clock, llm, send, log, guardLog, library, baseUrl, bank: { providers, vault }, billing: createBilling({ env, baseUrl }) };
 
 const handlers: AppHandlers = {
   onboard: (i) => onboardUser(deps, {
     ...i,
-    sendToWhatsApp: i.consent && allowList(env).includes(normalisePhone(i.phone)) && twilioConfig(env) !== null,
+    sendToWhatsApp: i.channel === 'whatsapp' && i.consent
+      && allowList(env).includes(normalisePhone(i.phone)) && twilioConfig(env) !== null,
+    sendToIMessage: i.channel === 'imessage' && i.consent
+      && imessageAllowList(env).includes(normalisePhone(i.phone)) && loopConfig(env) !== null,
   }),
-  inbound: async (i) => { await handleInbound(deps, i); },
+  inbound: (i) => receiveInbound(deps, send, i),
+  // Waitlist holding mode: a "delete my data" from a number with an account still runs the normal delete flow (and only that).
+  holdingDelete: (i) => receiveHoldingDelete(deps, { env }, i),
   view: (userId) => {
     const state = store.require(userId);
     const now = clock.now();
-    return { ...buildView(state, now), whatsapp: whatsappStatus(state, env, now) };
+    return {
+      ...buildView(state, now),
+      whatsapp: whatsappStatus(state, env, now),
+      imessage: imessageStatus(state, env),
+      channel: channelOf(state),
+    };
   },
   scenario: (userId, id) => runScenario(deps, userId, id),
   // The scheduler fires whatever is due in the window, saves the virtual time and tells the chat page.
   setClock: async (iso) => { await setTime(deps, iso); },
   advanceClock: async (minutes) => { await advance(deps, minutes); },
-  reset: async (userId) => { if (userId) store.remove(userId); else store.clear(); },
+  reset: async (userId) => { if (userId) removeUser(deps, userId); else removeAllUsers(deps); },
   setWhatsApp: (userId, on) => {
     const state = store.require(userId);
     state.flags.sendToWhatsApp = on;
     store.put(state);
   },
+  setIMessage: (userId, on) => {
+    const state = store.require(userId);
+    state.flags.sendToIMessage = on;
+    store.put(state);
+  },
 };
 
-const app = await buildServer({ store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log });
-const port = Number(env.PORT) || 4400;
+// Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
+const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`) }) : null;
+/** The git commit the host built from, else the package version: shown on /api/health. */
+const packageVersion = (() => { try { return String((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version?: unknown }).version ?? ''); } catch { return ''; } })();
+
+const app = await buildServer({
+  store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
+  health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured } },
+  // Task 11.4: the request page's first "I've paid" queues "Jay says they've paid the £20. Has it arrived?" (SPLIT_ENABLED=1 only).
+  register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log, onSplitClaimed: splitClaimedHook(deps) }),
+  // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).
+  onStripeEvent: (event) => handleStripeEvent(deps, env, event),
+});
+if (ticker) app.addHook('onClose', async () => { await ticker.stop(); });
+// The founders list (the early-access buyers CSV) refreshes itself from Stripe: once now, then about every ten minutes (foundersRefresh.ts).
+// Started, never awaited: it cannot hold start-up or a request. No STRIPE_SECRET_KEY: nothing runs, the file is the by-hand script's.
+const foundersRefresh = startFoundersRefresh({ env, log });
+if (foundersRefresh) app.addHook('onClose', async () => { await foundersRefresh.stop(); });
+let closing = false;
+const shutDown = () => {
+  if (closing) return;
+  closing = true;
+  app.close().then(() => { store.close(); process.exit(0); }, () => { try { store.close(); } catch { /* exiting anyway */ } process.exit(1); });
+};
+process.on('SIGINT', shutDown);
+process.on('SIGTERM', shutDown);
 const host = env.HOST || '127.0.0.1';
 await app.listen({ port, host });
-console.log(`Stash Assistant on http://localhost:${port} (WhatsApp: ${twilioConfig(env) ? 'on' : 'off'}, LLM: ${llm ? 'on' : 'off'})`);
+say('info', 'startup', `Stash Assistant on http://localhost:${port} (WhatsApp: ${twilioConfig(env) ? 'on' : 'off'}, iMessage: ${loopConfig(env) ? 'on' : 'off'}, LLM: ${llm ? 'on' : 'off'})`);
+if (ticker) {
+  ticker.start();
+  say('info', 'startup', 'Clock: real time (the scheduler ticks about once a minute)');
+} else {
+  say('info', 'startup', 'Clock: virtual (moves only from the control panel)');
+}
+say('info', 'startup', simulatorOn(env)
+  ? 'Simulator and control panel: ON, behind ADMIN_SECRET (open / and enter the secret)'
+  : 'Simulator and control panel: off (SIMULATOR is not 1); webhooks, /waitlist and the link pages only');
+say('info', 'startup', foundersRefresh
+  ? `Founders list: refreshed from Stripe now and every ${Math.round(FOUNDERS_REFRESH_MS / 60_000)} minutes`
+  : 'Founders list: not refreshed (no STRIPE_SECRET_KEY); it is the file scripts/early-access-buyers.ts last wrote');
+say('info', 'startup', `Bank linking: UK ${providers.truelayer.configured ? 'TrueLayer ready' : 'not set up'}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}; category library: ${library.size()} entries`);

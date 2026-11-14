@@ -1,0 +1,44 @@
+{
+  "accounts": [
+    {
+      "account_id": "acc_current_0000000000000000001",
+      "balances": { "available": 1203.42, "current": 1210.17, "iso_currency_code": "GBP", "limit": null, "unofficial_currency_code": null },
+      "mask": "0000",
+      "name": "Current Account",
+      "official_name": "Monzo Current Account",
+      "subtype": "checking",
+      "type": "depository"
+    },
+    {
+      "account_id": "acc_savings_0000000000000000002",
+      "balances": { "available": 5000, "current": 5000, "iso_currency_code": "GBP", "limit": null, "unofficial_currency_code": null },
+      "mask": "1111",
+      "name": "Rainy Day Pot",
+      "official_name": null,
+      "subtype": "savings",
+      "type": "depository"
+    },
+    {
+      "account_id": "acc_card_00000000000000000003",
+      "balances": { "available": 1590.5, "current": 409.5, "iso_currency_code": "GBP", "limit": 2000, "unofficial_currency_code": null },
+      "mask": "3333",
+      "name": "Credit Card",
+      "official_name": "Monzo Flex",
+      "subtype": "credit card",
+      "type": "credit"
+    }
+  ],
+  "item": {
+    "available_products": ["balance"],
+    "billed_products": ["auth", "transactions"],
+    "consent_expiration_time": "2027-02-12T09:04:05Z",
+    "error": null,
+    "institution_id": "ins_117243",
+    "institution_name": "Monzo",
+    "item_id": "M5eVJqLnv3tbzdngLDp9FL5OlDNxlNhlE55op",
+    "update_type": "background",
+    "webhook": null,
+    "auth_method": null
+  },
+  "request_id": "qk5Bxes3gDfv4F2"
+}

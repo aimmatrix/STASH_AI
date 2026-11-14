@@ -3,7 +3,7 @@
 // (the shared rule in filters.ts, with every detected obligation's txn ids).
 import type { Category, CategorySpend, IsoDay, Obligation, Pence, Txn } from '../types';
 import { addDays, diffDays, weekStartOf } from '../clock';
-import { isDiscretionarySpend } from './filters';
+import { spendEffect } from './filters';
 import { categorise, merchantOf } from './categorise';
 import { normaliseKey, titleCaseKey } from './normalise';
 
@@ -40,14 +40,21 @@ export function spendingProfile(txns: Txn[], obligations: Obligation[], asOf: Is
     if (t.date < start || t.date > end) continue;
     // Categorise first: the Savings exclusion in isDiscretionarySpend reads the category.
     const category = t.category ?? categorise(t).category;
-    if (!isDiscretionarySpend({ ...t, category }, obligationIds)) continue;
-    const spent = -t.amount;
+    const spent = spendEffect({ ...t, category }, obligationIds); // a refund takes off what it was bought under (REFUND_RULE)
+    if (spent === 0) continue;
     let entry = byCategory.get(category);
     if (!entry) { entry = { total: 0, merchants: new Map() }; byCategory.set(category, entry); }
     entry.total += spent;
     const label = merchantLabel(t);
     entry.merchants.set(label, (entry.merchants.get(label) ?? 0) + spent);
     grand += spent;
+  }
+  // A refund in the window can leave a category or merchant below nothing: it counts as nothing, not as negative spending.
+  grand = 0;
+  for (const [category, entry] of byCategory) {
+    for (const [label, total] of entry.merchants) if (total <= 0) entry.merchants.delete(label);
+    if (entry.total <= 0) { byCategory.delete(category); continue; }
+    grand += entry.total;
   }
 
   const result: CategorySpend[] = [];

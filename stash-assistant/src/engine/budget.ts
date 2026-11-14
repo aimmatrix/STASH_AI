@@ -1,4 +1,4 @@
-// Weekly budget (PLAN.md 8.2). Pure: today is always passed in.
+// Weekly budget (PLAN.md section 2, "The week"). Pure: today is always passed in.
 import { diffDays, weekEndOf, weekStartOf } from '../clock';
 import { floorToPound } from '../money';
 import type { Goal, IncomeStream, IsoDay, Obligation, Pence, WeekPlan } from '../types';

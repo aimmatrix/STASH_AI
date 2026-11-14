@@ -1,31 +1,184 @@
-// LLM entry points: createLlm (null without a key, so the rules-only path is the
+// LLM entry points: createLlm (null without any key, so the rules-only path is the
 // default) and a scripted FakeLlm for tests. Nothing here touches the network
-// unless a Gemini client is built with a real fetch.
-import type { ChatContext, IntentResult, LlmClient } from '../types';
+// unless a provider client is built with a real fetch.
+import { featureOn } from '../features';
+import { safeEcho, structuredLine } from '../log';
+import type { CategoriseItem, ChatContext, IntentResult, LlmClient, VisionImage } from '../types';
+import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
 import { DEFAULT_MODEL, createGeminiClient } from './gemini';
+import { DEFAULT_OPENAI_MODEL, createOpenAiClient } from './openai';
 
 export type { LlmClient } from '../types';
 
-/** A real Gemini client when GEMINI_API_KEY is set, else null (the router then uses rules and templates only). */
-export function createLlm(env: Record<string, string | undefined>, fetchImpl?: typeof fetch): LlmClient | null {
+export type Provider = 'claude' | 'openai' | 'gemini';
+/**
+ * Preference order when LLM_PROVIDERS is unset: the FIRST of these with a key is the one provider
+ * used (no fallback). OpenAI is first because the owner chose gpt-4o-mini for wording and every
+ * existing setup already runs on it. A lone key always selects its own provider.
+ */
+export const DEFAULT_PROVIDER_ORDER: Provider[] = ['openai', 'claude', 'gemini'];
+type Env = Record<string, string | undefined>;
+
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+function build(p: Provider, env: Env, fetchImpl?: typeof fetch): LlmClient | null {
+  const f = fetchImpl ? { fetchImpl } : {};
+  if (p === 'claude') {
+    const apiKey = env.ANTHROPIC_API_KEY?.trim();
+    if (!apiKey) return null;
+    const e = env.ANTHROPIC_EFFORT?.trim() as (typeof EFFORTS)[number] | undefined;
+    return createClaudeClient({
+      apiKey,
+      model: env.ANTHROPIC_MODEL?.trim() || DEFAULT_CLAUDE_MODEL,
+      ...(e && EFFORTS.includes(e) ? { effort: e } : {}),
+      ...f,
+    });
+  }
+  if (p === 'openai') {
+    const apiKey = env.OPENAI_API_KEY?.trim();
+    if (!apiKey) return null;
+    return createOpenAiClient({
+      apiKey,
+      model: env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL,
+      ...(env.OPENAI_REASONING_EFFORT !== undefined ? { reasoningEffort: env.OPENAI_REASONING_EFFORT.trim() } : {}),
+      ...f,
+    });
+  }
   const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
-  const model = env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
-  return createGeminiClient({ apiKey, model, ...(fetchImpl ? { fetchImpl } : {}) });
+  return createGeminiClient({ apiKey, model: env.GEMINI_MODEL?.trim() || DEFAULT_MODEL, ...f });
+}
+
+/**
+ * The providers wanted, in order. LLM_PROVIDERS="claude,openai" picks and orders them (names are
+ * case-insensitive, unknown names ignored). Unset, or with no valid name, it is DEFAULT_PROVIDER_ORDER.
+ */
+export function providerOrder(env: Env): Provider[] {
+  return explicitProviders(env) ?? DEFAULT_PROVIDER_ORDER;
+}
+
+/** The valid names in LLM_PROVIDERS, or null when it is unset or names nothing valid. */
+function explicitProviders(env: Env): Provider[] | null {
+  const raw = env.LLM_PROVIDERS?.trim();
+  if (!raw) return null;
+  const picked = raw.split(',').map((s) => s.trim().toLowerCase())
+    .filter((s): s is Provider => (DEFAULT_PROVIDER_ORDER as string[]).includes(s));
+  return picked.length > 0 ? [...new Set(picked)] : null;
+}
+
+/**
+ * Which providers will be used, in the order they are tried (for start-up logs; no secrets).
+ * LLM_PROVIDERS set: every listed provider with a key (a fallback chain). Unset: exactly ONE
+ * provider, the first of openai, claude, gemini that has a key, as before the multi-model merge.
+ */
+export function configuredProviders(env: Env): Provider[] {
+  const keyed = (list: Provider[]) => list.filter((p) => build(p, env) !== null);
+  const explicit = explicitProviders(env);
+  return explicit ? keyed(explicit) : keyed(DEFAULT_PROVIDER_ORDER).slice(0, 1);
+}
+
+/** Tries each client in turn; the first non-null answer wins. A client that throws counts as null. */
+export function chainLlm(clients: LlmClient[]): LlmClient {
+  const categorisers = clients.filter((c) => typeof c.categorise === 'function');
+  const structurers = clients.filter((c) => typeof c.structured === 'function');
+  const readers = clients.filter((c) => typeof c.vision === 'function');
+  const firstAnswer = async <T>(list: LlmClient[], ask: (c: LlmClient) => Promise<T | null>): Promise<T | null> => {
+    for (const c of list) {
+      try {
+        const out = await ask(c);
+        if (out !== null) return out;
+      } catch { /* a provider that throws is a provider that gave nothing */ }
+    }
+    return null;
+  };
+  return {
+    classify: (text, ctx) => firstAnswer(clients, (c) => c.classify(text, ctx)),
+    reply: (text, ctx) => firstAnswer(clients, (c) => c.reply(text, ctx)),
+    ...(categorisers.length > 0
+      ? { categorise: (items: CategoriseItem[]) => firstAnswer(categorisers, (c) => c.categorise!(items)) }
+      : {}),
+    // Task 9.4: present only when at least one client has them, so "no client can read images" stays visible (media/read.ts canReadImages).
+    ...(structurers.length > 0
+      ? { structured: (system: string, user: string) => firstAnswer(structurers, (c) => c.structured!(system, user)) }
+      : {}),
+    ...(readers.length > 0
+      ? { vision: (images: VisionImage[], system: string) => firstAnswer(readers, (c) => c.vision!(images, system)) }
+      : {}),
+  };
+}
+
+/**
+ * Images reach a model only when MEDIA_ENABLED=1 (BUILD-LOOP-RESUME-4 privacy lines): without it the client has no `vision` at all,
+ * a second lock behind the routes, which never fetch a picture with the flag off. FAIL-SAFE: unset or anything but '1' = no vision.
+ */
+export function withMediaGate(llm: LlmClient, env: Env): LlmClient {
+  if (featureOn(env, 'MEDIA_ENABLED') || typeof llm.vision !== 'function') return llm;
+  const { vision: _vision, ...rest } = llm;
+  return rest;
+}
+
+/**
+ * Unset LLM_PROVIDERS: ONE provider, OpenAI if its key is set, else Claude, else Gemini, with no
+ * fallback (exactly what the product branch did). LLM_PROVIDERS="openai,gemini" (valid names,
+ * in order) turns on the fallback chain. Null when no listed provider has a key (the router then
+ * uses rules and templates only). A set but unusable LLM_PROVIDERS warns once and counts as unset.
+ */
+export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: string) => void = (line) => console.warn(structuredLine(line, new Date().toISOString(), { level: 'warn', area: 'llm' }))): LlmClient | null {
+  const raw = env.LLM_PROVIDERS?.trim();
+  const explicit = raw ? explicitProviders(env) : null;
+  if (raw && explicit === null) {
+    // The value is echoed only as plain names (src/log.ts safeEcho): a key pasted into this variable by mistake must never reach a log.
+    warn(`LLM_PROVIDERS="${safeEcho(raw)}" has no valid provider name (use claude, openai, gemini, comma separated); using the default: one provider, OpenAI first.`);
+  }
+  const clients = configuredProviders(env)
+    .map((p) => build(p, env, fetchImpl))
+    .filter((c): c is LlmClient => c !== null);
+  if (explicit && clients.length === 0) {
+    // A valid list whose providers have no key: the model is off, and the rules and templates answer everything.
+    warn(`LLM_PROVIDERS lists only ${explicit.join(', ')}, and no key is set for ${explicit.length === 1 ? 'it' : 'them'}, so no model is used (rules and templates only). Set the key, or change LLM_PROVIDERS.`);
+  }
+  if (clients.length === 0) return null;
+  return withMediaGate(clients.length === 1 ? clients[0] : chainLlm(clients), env);
 }
 
 export interface FakeLlmScript {
   /** A fixed result, or a function of the text. null = "the model gave nothing useful". */
   classify?: IntentResult | null | ((text: string, ctx: ChatContext) => IntentResult | null);
   reply?: string | null | ((text: string, ctx: ChatContext) => string | null);
+  /** Task 9.4. Set = the fake HAS `structured` (a fixed JSON value, or a function); unset = it has none, like a client without it. */
+  structured?: unknown | ((system: string, user: string) => unknown);
+  /** Task 9.4. Set = the fake HAS `vision` (a fixed JSON value, or a function); unset = it cannot read images (like no key). */
+  vision?: unknown | ((images: VisionImage[], system: string) => unknown);
 }
 
 /** Scripted stand-in for tests. Records every call so a test can assert what was (not) asked. */
 export class FakeLlm implements LlmClient {
   classifyCalls: { text: string; ctx: ChatContext }[] = [];
   replyCalls: { text: string; ctx: ChatContext }[] = [];
+  structuredCalls: { system: string; user: string }[] = [];
+  visionCalls: { images: VisionImage[]; system: string }[] = [];
+  structured?: (system: string, user: string) => Promise<unknown | null>;
+  vision?: (images: VisionImage[], system: string) => Promise<unknown | null>;
 
-  constructor(public script: FakeLlmScript = {}) {}
+  constructor(public script: FakeLlmScript = {}) {
+    // Only a script that names them gives the fake these methods, so an existing FakeLlm stays a client that cannot read images.
+    if ('structured' in script) {
+      this.structured = async (system, user) => {
+        this.structuredCalls.push({ system, user });
+        const s = this.script.structured;
+        const out = typeof s === 'function' ? (s as (a: string, b: string) => unknown)(system, user) : s;
+        return out === undefined ? null : out;
+      };
+    }
+    if ('vision' in script) {
+      this.vision = async (images, system) => {
+        this.visionCalls.push({ images, system });
+        const s = this.script.vision;
+        const out = typeof s === 'function' ? (s as (a: VisionImage[], b: string) => unknown)(images, system) : s;
+        return out === undefined ? null : out;
+      };
+    }
+  }
 
   async classify(text: string, ctx: ChatContext): Promise<IntentResult | null> {
     this.classifyCalls.push({ text, ctx });

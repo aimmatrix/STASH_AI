@@ -14,6 +14,7 @@ const env = {
   ALLOWED_WHATSAPP_NUMBERS: ALLOWED,
 };
 
+// These tests are about delivery, so the person has already texted Stash (a number is only sent to once it has: task 3.2, test/identity.spec.ts).
 function setup(phone: string, opts: { sendToWhatsApp: boolean; env?: Record<string, string | undefined>; respond?: () => Response }) {
   const store: Store = createStore();
   const clock = createClock('2026-11-09T10:00:00.000Z');
@@ -22,6 +23,7 @@ function setup(phone: string, opts: { sendToWhatsApp: boolean; env?: Record<stri
     dailyReminders: false, paused: false, consentAt: '', joinedAt: '',
   }, []);
   state.flags.sendToWhatsApp = opts.sendToWhatsApp;
+  state.flags.lastInboundAt = '2026-11-09T09:00:00.000Z';
   store.put(state);
   const calls: { url: string; body: URLSearchParams }[] = [];
   const fetchImpl = (async (url: string, init: RequestInit) => {
@@ -120,8 +122,10 @@ describe('whatsappStatus', () => {
     const s = base();
     s.flags.lastInboundAt = '2026-11-08T12:00:01.000Z'; // 23h59m59s ago
     expect(whatsappStatus(s, env, now).sessionOpen).toBe(true);
+    // Exactly 24h: CLOSED (task 8.1). WhatsApp's window is 24 hours from their last message; at the boundary Stash is not sure it is still
+    // open, and the safe direction is closed (transport/templates.ts windowOpen). The sender uses the same rule.
     s.flags.lastInboundAt = '2026-11-08T12:00:00.000Z'; // exactly 24h
-    expect(whatsappStatus(s, env, now).sessionOpen).toBe(true);
+    expect(whatsappStatus(s, env, now).sessionOpen).toBe(false);
     s.flags.lastInboundAt = '2026-11-08T11:59:59.000Z'; // just over
     const closed = whatsappStatus(s, env, now);
     expect(closed.sessionOpen).toBe(false);

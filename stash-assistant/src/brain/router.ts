@@ -1,25 +1,65 @@
-// Routes one inbound text (PLAN.md 7.1 and 7.2). Order: paused, active flow,
+// Routes one inbound text (PLAN.md sections 8.1 and 8.7). Order: paused, active flow,
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import type {
-  Category, Deps, FlowState, Goal, GoalProposal, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
-  Txn, UserState,
+  AnswerRule, Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
+  LlmClient, Txn, UndoChange, UndoRecord, UserState, VisionImage,
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
+import { limitFor, weekChange } from '../copy/format';
 import { tomorrowDaily } from '../engine/day';
+import { obligationTxnIds } from '../engine/analyse';
+import { isDiscretionarySpend } from '../engine/filters';
 import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
-import { applyAnswer, skipQuestion } from '../engine/answers';
-import { nextQuestion } from '../engine/questions';
-import { floorToPound, formatExact, formatMoney } from '../money';
-import { toIsoDay } from '../clock';
+import { YES_NO_KINDS, applyAnswer, skipQuestion } from '../engine/answers';
+import { bankName, nextQuestion } from '../engine/questions';
+import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, threshold, withCurrency } from '../money';
+import { addDays, toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
+import { track } from '../analytics';
 import { buildChatContext, recomputePlan, refresh } from './context';
 import { afterNewTxns } from './events';
+import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
+import { bankRequiredTurn, givesFigure } from './bankRequired';
+import { adoptEarlyLink } from '../bank/state';
+import { lookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
+import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
+import { trialReply } from './trial';
+import { billingReply } from './billingText';
+import { learnFromUser } from '../engine/categoryLibrary';
+import { hasBankDetails, userTextForModel } from './prompt';
+import { normaliseKey, slugKey } from '../engine/normalise';
+import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
+import { findOfferFor, findTurn, withFindOffer } from './findTurn';
+import { closeForgetAll, forgetAllWaiting, knowledgeOn } from './knowledge';
+import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
+import { neverMind } from '../copy/memory';
+import { photoNoteAlone, withPhotoNote, type PhotoNote } from '../copy/photo';
+import { canReadImages, parseImageRead } from '../media/read';
+import { sendableImages } from '../media/vision';
+import { basketSpendCheck, basketSpendPlan, type BasketSpendCheck } from './basketAsk';
+import { basketLoyaltyAnswer, isBareBasketReply, startBasketPricing } from './basketTurn';
+import * as basketCopy from '../copy/basket';
+import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
+import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, screenshotYes, undoScreenshotBatch } from './screenshotTurn';
+import * as receiptCopy from '../copy/receipt';
+import { handleOptOut } from './stop';
+import { createSplit, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
+import * as splitCopy from '../copy/split';
+import * as splitPaidCopy from '../copy/splitPaid';
+import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
+import { payeeTurn } from './payeeTurn';
+import { runwayOn, runwayTurn } from './runwayTurn';
+import { describeOwe, oweTurn, undoOwe } from './oweTurn';
+import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
+import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseRules, parseTargetDate, type Topic,
+  amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
+  type Correction, type CorrectionKind, type Topic, type TxnCorrection,
 } from './rules';
 
 type Rules = ReturnType<typeof parseRules>;
@@ -30,9 +70,57 @@ interface Ctx {
   userId: string;
   now: Date;
   sent: OutboundMessage[];
+  /** Set while answering the "yes" of "yes, and also…", so the next question waits until the rest is handled. */
+  holdNextQuestion?: boolean;
+  /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
+  stamp?: boolean;
+  /** The person asked to delete their data and was removed this turn: their state is not saved again. */
+  removed?: boolean;
+  /** Task 10.3: the message's pictures, in memory only (MEDIA_ENABLED=1; never saved). Absent for a message without any. */
+  images?: VisionImage[];
+  /** Run 7 final review: the message had pictures that were not fetched (server/inbound.ts photosRead); a picture-only one is still answered. */
+  unreadPhotos?: boolean;
+  /**
+   * Run 8, question 128 (MEDIA_ENABLED=1 only: set only when the message's pictures were handed to the reader): the photo could not be
+   * read and the message has words. The next message Stash sends this turn (the reply to the words) carries the photo line; if the
+   * words got no reply at all, the line goes alone at the end of the turn. Never a second message. Run 8 review (finding 4): why it was
+   * not read ('no_model': no model that reads images is set up, so the line is the "can't read photos just now" one).
+   */
+  photoNote?: PhotoNote;
+  /**
+   * Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use is answered as before, and that answer (the
+   * first message of the turn, when it asks nothing itself) ends with the one offer "Want a budget built from your spending?". Never a
+   * second message: an answer that cannot carry it goes as it is.
+   */
+  planOffer?: boolean;
+  /**
+   * Run 8 task 18.1 (BANK_REQUIRED=1 only): the bank link is broken and in its grace period. The first message of the turn that gives a
+   * figure ends with "(My figures are as of Tuesday, …)": the day of the last figures the bank gave. Never a second message.
+   */
+  asOf?: string;
+  /** Run 8 task 18.1 review round 1 (finding 4): this turn is answering with Stash's own figures (FIGURE_ANSWERS): only then is asOf added. */
+  figures?: boolean;
 }
 
-/** The best-guess threshold below which Stash asks instead of acting (PLAN.md 7.1). */
+/** Run 8 task 18.1: the answers that state Stash's figures from the bank (the day, the week, the bills, how it was worked out). */
+const FIGURE_ANSWERS = new Set<Intent['type']>(['spend_today', 'week_status', 'upcoming_bills', 'explain', 'resume']);
+
+/**
+ * How long after Stash asks something a bare reply ("1", "2", "yes", "no", "£650") still answers it (task 4.1). A question older than
+ * this goes back to the queue and a leftover menu or goal question is dropped, so an old question cannot capture a number.
+ * OWNER QUESTION: 30 minutes is the build default; change it here.
+ */
+export const OPEN_QUESTION_MS = 30 * 60 * 1000;
+
+/**
+ * How long after Stash changed something from a text "undo" and "that's wrong" can still put it back (task 4.2). Older than this, or from
+ * before the last Sunday review, is left alone and the person is told. OWNER QUESTION: 24 hours is the build default; change it here.
+ */
+export const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** How many changes are kept to undo: the newest, and "the one before" a few times over. */
+const UNDO_KEEP = 6;
+
+/** The best-guess threshold below which Stash asks instead of acting (PLAN.md section 8.1). */
 const ACT_ABOVE = 0.6;
 const RULES_SURE = 0.7;
 /** Intents that mean "something else" even in the middle of a flow. */
@@ -45,24 +133,146 @@ const SIDE_REQUESTS = new Set<Intent['type']>([
 // ---------------------------------------------------------------------------
 
 export async function handleInbound(
-  deps: Deps, i: { userId?: string; phone?: string; text: string; channel: 'whatsapp' | 'simulator' },
+  deps: Deps, i: {
+    userId?: string; phone?: string; text: string; channel: InboundMessage['channel']; /** receiveInbound already put it in the thread. */ alreadyRecorded?: boolean;
+    /** Task 9.4 / 10.3: the pictures, in memory (server/inbound.ts hands them over only with MEDIA_ENABLED=1). Never recorded or saved. */
+    images?: VisionImage[];
+    /**
+     * Run 7 final review: the message had pictures that server/inbound.ts did not fetch because they would not be read (a free week
+     * that has ended, someone still signing up). A picture-only message then still gets the reply it got when they were fetched
+     * (the pay link, or "I'll read photos once you're set up.").
+     */
+    unreadPhotos?: boolean;
+  },
 ): Promise<OutboundMessage[]> {
   const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
   if (!found) return [];
   const userId = found.profile.userId;
-  recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
+  if (!i.alreadyRecorded) recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
   const state = deps.store.require(userId);
-  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [] };
+  // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
+  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
+    ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
   try {
-    await route(c, String(i.text ?? '').trim());
+    // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
+    // reply, pause, undo, questions and memory. A stopped person's other texts end here too, with no reply.
+    const opt = await handleOptOut(deps, state, String(i.text ?? ''));
+    if (opt.handled) {
+      c.sent.push(...opt.sent);
+      if (opt.deleted) c.removed = true;
+    } else {
+      await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
+      if (c.photoNote) {
+        const line = photoNoteAlone(c.photoNote);
+        c.photoNote = undefined; // said alone: not added to itself
+        await say(c, 'reply', line);
+      }
+    }
   } finally {
-    deps.store.put(state);
+    if (c.stamp) state.undoTurn = { inbox: state.inbox.length, outbox: state.outbox.length };
+    // A person removed during this turn (DELETE) must not be saved back: put() would bring them back.
+    if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
   }
   return c.sent;
 }
 
+/**
+ * Before the usual routing: the ended trial, bank linking in the chat, and the
+ * reminder switch. After it: a goal set during linking hands back to linking.
+ */
+async function routeAll(c: Ctx, raw: string): Promise<void> {
+  // A picture-only message whose pictures were not fetched (unreadPhotos) goes on to the ended-trial reply and the signing-up line
+  // below, and stops there (the guard after the signing-up line): nothing else reads an empty text.
+  if (!raw && !c.images && !c.unreadPhotos) return;
+  const { deps, state } = c;
+  const sayIt: Say = (kind, text) => say(c, kind, text);
+  // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
+  // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
+  if (await billingReply(deps, state, raw, c.now, sayIt)) return;
+  if (await trialReply(deps, state, raw, c.now, sayIt)) return;
+  const hooks: LinkingHooks = { say: sayIt, startGoal: (seed) => startGoal(c, refresh(state, c.now), seed) };
+  // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, null before reading anything): with no linked bank, or a broken link past its grace
+  // period, every message gets the link step and nothing else. STOP / delete, CANCEL / BILLING and the pay link are answered above;
+  // HELP gets one line. In the grace period everything works, and a figure says its day.
+  const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: () => relinkUrl(deps, state) });
+  if (gate && 'reply' in gate) return sayIt(gate.kind, gate.reply);
+  if (gate && 'linkStep' in gate) {
+    if (!(isLinking(state) && (await linkingReply(deps, state, raw, c.now, hooks)))) await sayIt('reply', bankRequiredHelp());
+    return;
+  }
+  if (gate && gate.asOf) c.asOf = gate.asOf;
+  // Task 11.2 (SPLIT_ENABLED=1 only; unset, payeeTurn returns false before reading anything): the person's own bank details and pay
+  // link are read here by rules alone, in their own step, BEFORE the foreign-money check, linking, undo, splits, memory, the flows and
+  // parseRules, so no rule can read their digits as a spend and they never reach a model. While the payee flow is open (or its question
+  // waits) every message that could hold a bank detail ends here.
+  if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
+  // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
+  // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
+  // gets one short line. A bare number has no currency, so it uses the account's. A paused user is not written to (route() handles
+  // that), so the line is not sent to them.
+  const mine = currentCurrency();
+  const foreign = state.profile.paused ? null : foreignMoney(raw, mine);
+  if (foreign) return sayIt('reply', afford.currencyMismatch({ typed: foreign.currency, mine, amount: foreign.pence }));
+  // Task 10.3: a picture with no words while signing up is not read (one line); with words, linking reads the words as before.
+  if (!raw && isLinking(state)) return receiptsOn() ? sayIt('reply', receiptCopy.PHOTO_DURING_SIGNUP_LINE) : undefined;
+  if (!raw && !c.images) return;
+  if (isLinking(state)) {
+    const used = await linkingReply(deps, state, raw, c.now, hooks);
+    if (!used) await route(c, raw);
+  } else if (!(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
+    await route(c, raw);
+  }
+  if (state.onboarding?.step === 'goal_flow' && !state.flow) await continueAfterGoal(deps, state, c.now, sayIt);
+}
+
+/** Their bank link has ended and they ask for the link again ("link", "reconnect"): it is sent, and the unprompted text is no longer owed. */
+async function relinkRequest(c: Ctx, raw: string): Promise<boolean> {
+  if (!/^(?:link|re-?link|reconnect|new link|send (?:it|the link) again|resend|again)$/.test(normaliseText(raw))) return false;
+  adoptEarlyLink(c.state, c.now); // linked before live sync existed: this is their way to it
+  const bank = c.state.bank;
+  if (!bank || bank.status !== 'needs_relink' || !bank.relinkToken) return false;
+  bank.relinkOwed = false;
+  bank.relinkSentAt = c.now.toISOString();
+  await say(c, 'link', relinkMessage(c.deps, c.state));
+  return true;
+}
+
+/**
+ * "What did I spend today": a user with a real bank gets the bank read again first (not more often than
+ * ON_DEMAND_MIN_MINUTES), so the figure is current. The new payments land quietly: the reply carries the figure.
+ */
+async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
+  if (!c.state.bank) return snap;
+  // The bank may be slow or down: wait only ON_DEMAND_WAIT_MS, then answer from what Stash already has. A slow sync carries on
+  // by itself (it is bounded too) and its payments are there for the next question.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ON_DEMAND_WAIT_MS); });
+  const read = syncBank(c.deps, c.userId, c.now, { reason: 'on_demand', silent: true }).catch(() => null);
+  try {
+    const out = await Promise.race([read, slow]);
+    return out && out.status === 'ok' ? refresh(c.state, c.now) : snap;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
-  c.sent.push(await c.deps.send(c.userId, kind, text));
+  // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
+  const note = c.photoNote;
+  if (note) c.photoNote = undefined;
+  let out = note ? withPhotoNote(text, note) : text;
+  // Run 8, question 175: the plan offer rides the first message of the turn, only a plain reply that asks nothing (planTurn withPlanOffer).
+  if (c.planOffer === true) {
+    c.planOffer = false;
+    const offered = kind === 'reply' ? withPlanOffer(c.state, out, c.now) : undefined;
+    if (offered) { out = offered; kind = 'question'; }
+  }
+  // Run 8 task 18.1 (BANK_REQUIRED=1, grace period only): the first message with a figure says the figures' day, when it fits.
+  if (c.asOf && c.figures && kind === 'reply' && givesFigure(out) && `${out}\n${asOfLine(c.asOf)}`.length <= limitFor(kind)) {
+    out = `${out}\n${asOfLine(c.asOf)}`;
+    c.asOf = undefined;
+  }
+  c.sent.push(await c.deps.send(c.userId, kind, out));
 }
 
 function nowIso(c: Ctx): string {
@@ -73,11 +283,140 @@ function askedQuestion(state: UserState): Question | undefined {
   return state.questions.find((q) => q.status === 'asked');
 }
 
+function recent(at: string | undefined, now: Date, maxMs: number = OPEN_QUESTION_MS): boolean {
+  const t = at ? Date.parse(at) : NaN;
+  return Number.isFinite(t) && now.getTime() - t >= 0 && now.getTime() - t <= maxMs;
+}
+
+/**
+ * A sentence that answers a question in its own words ("it's my mum paying me back", "£150") is taken by the latest question for as long
+ * as it stays asked, as it always was (the 24 h skip in context.ts retires old ones). Only a BARE reply ("1", "yes") needs it to be recent.
+ */
+const FREE_TEXT_ANSWER_MS = Number.POSITIVE_INFINITY;
+
+/**
+ * The LATEST question Stash asked that was asked within `maxMs`. Every sender stamps `askedAt`; one with no time at all (a save from
+ * before the stamp existed) cannot be shown to be old, so it behaves as it always did and stays open (context.ts releaseStaleQuestion
+ * leaves it alone for the same reason).
+ */
+function latestAsked(state: UserState, now: Date, maxMs: number): Question | undefined {
+  let latest: Question | undefined;
+  for (const q of state.questions) if (q.status === 'asked' && (!latest || (q.askedAt ?? '') > (latest.askedAt ?? ''))) latest = q;
+  return latest && (!latest.askedAt || recent(latest.askedAt, now, maxMs)) ? latest : undefined;
+}
+
+/**
+ * The one question a bare reply ("1", "2", "yes", "no") may answer: the LATEST question Stash asked, and only while it is recent
+ * (OPEN_QUESTION_MS). FAIL-SAFE (a user's sentence): an older leftover question never captures a number; with none open the reply is
+ * just noted and nothing changes. (The question itself is left as it is: the 24 h skip in context.ts retires it, it is never re-asked.)
+ */
+function openQuestion(state: UserState, now: Date): Question | undefined {
+  // Run 8 task 17.1 (owner question 147): "Is this from Max?" takes a bare yes or no for 24 hours, or until Stash's next question
+  // (brain/splitPaid.ts checkAnswerOpen). Every other question keeps OPEN_QUESTION_MS. Nothing with SPLIT_ENABLED unset.
+  return latestAsked(state, now, OPEN_QUESTION_MS) ?? checkAnswerOpen(state, now);
+}
+
+/**
+ * A flow that must not take this reply. FAIL-SAFE (a user's sentence): one open question at a time, the newest wins.
+ *  - a question Stash asked AFTER the flow's own question (the daily "Quick one: ..." that came later) closes the flow, for any reply;
+ *  - for a bare "1" / "yes" / "no" the flow must also be younger than OPEN_QUESTION_MS (its own `at`; with none, Stash's last message).
+ */
+function flowSuperseded(state: UserState, now: Date, bare: boolean): boolean {
+  const flow = state.flow;
+  if (!flow) return false;
+  const at = flow.at ?? lastSent(state)?.at;
+  if (flow.at && state.questions.some((q) => q.status === 'asked' && q.askedAt && q.askedAt > flow.at!)) return true;
+  return bare && !recent(at, now);
+}
+
+function lastSent(state: UserState): OutboundMessage | undefined {
+  return state.outbox[state.outbox.length - 1];
+}
+
+/** Stash's last message, sent within OPEN_QUESTION_MS, ends in a question mark ("How much is your rent?"). */
+function askedJustNow(state: UserState, now: Date): boolean {
+  const last = lastSent(state);
+  return !!last && recent(last.at, now) && /\?[\s"'”’)\p{Extended_Pictographic}]*$/u.test(last.text.trim());
+}
+
+/**
+ * Run 8, question 122: a reply while "Reply yes to forget all of it." waits. The ask is closed whatever the reply. Returns the line to
+ * send, or null when the text is routed as usual (it forgot nothing).
+ *  - exactly "yes" (any case, end punctuation), inside OPEN_QUESTION_MS, and Stash's last message is still the ask: everything goes
+ *    (a photo line on the ask goes before it, copy/photo.ts withPhotoNote, so the ask still ends the message);
+ *  - a plain no ("no", "cancel", "never mind"): "No problem, I've left everything as it is.";
+ *  - a near-yes ("yeah", "yes please", "ok"): nothing goes, and one line says so (FAIL-SAFE: never forget on a guess, and never let an
+ *    older question take a yes meant for this ask);
+ *  - anything else: nothing goes, and the text is routed as if no ask were waiting ("forget everything" then "spent £5 on lunch" logs
+ *    the lunch and forgets nothing).
+ */
+function forgetAllReply(c: Ctx, raw: string): string | null {
+  const { state } = c;
+  const ask = forgetAllWaiting(state);
+  if (!ask) return null;
+  const t = normaliseText(raw);
+  const last = lastSent(state);
+  const live = recent(ask.at, c.now) && !!last && last.text.trim().endsWith(FORGET_ALL_ASK_END) && !c.images;
+  if (live && t === 'yes') {
+    closeForgetAll(state, 'answered');
+    return forgetEverythingNow(state, c.now);
+  }
+  closeForgetAll(state, 'declined');
+  if (!live || !t) return null;
+  if (/^(?:no|nope|nah|no thanks|no thank you|cancel|stop|don'?t|do not|never ?mind|nevermind|leave it|keep it|keep them|forget it)$/.test(t)) return neverMind();
+  if (/^(?:y|ya|ye|yeah|yep|yup|yes+|sure|ok|okay|go on|go ahead|do it|confirm|correct|please)(?: (?:please|pls|do it|go ahead|thanks|thank you|mate|forget it all|all of it))*$/.test(t)) return FORGET_ALL_NOT_DONE;
+  return null;
+}
+
+/**
+ * Run 8, question 128: watches the one vision call receiptTurn makes for a message with words, so the router can tell afterwards that
+ * the photo could not be read (media/read.ts readImage's 'unread': no usable picture, no model that reads images, no answer, or an
+ * answer off the schema). The client is wrapped, never changed: every other property is the real client's. A photo receiptTurn did
+ * not try to read at all (with a model there) is not called unread: only what was actually tried is spoken about.
+ */
+function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; unread: () => PhotoNote | null } {
+  const llm = deps.llm;
+  const seen: { called: boolean; answer: unknown } = { called: false, answer: null };
+  // Run 8 review (finding 4): in readImage's order, no usable picture is 'unread'; no model that reads images is 'no_model' (a clearer
+  // photo would not help, so the line is the "can't read photos just now" one, as the photo-only reply says).
+  const unread = (): PhotoNote | null => {
+    if (sendableImages(images).length === 0) return 'unread';
+    if (!canReadImages(llm)) return 'no_model';
+    if (!seen.called) return null;
+    return seen.answer === null || seen.answer === undefined || parseImageRead(seen.answer) === null ? 'unread' : null;
+  };
+  if (!llm || typeof llm.vision !== 'function') return { deps, unread };
+  const vision = llm.vision.bind(llm);
+  const watched = new Proxy(llm, {
+    get(target, prop) {
+      if (prop === 'vision') {
+        return async (imgs: VisionImage[], system: string): Promise<unknown> => {
+          if (seen.called) return vision(imgs, system);
+          seen.called = true;
+          const answer = await vision(imgs, system);
+          seen.answer = answer;
+          return answer;
+        };
+      }
+      const v: unknown = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  }) as LlmClient;
+  return { deps: { ...deps, llm: watched }, unread };
+}
+
 async function route(c: Ctx, raw: string): Promise<void> {
-  if (!raw) return;
+  if (!raw && !c.images) return;
   const { state } = c;
   const snap = refresh(state, c.now);
-  const rr = parseRules(raw, { pendingQuestion: askedQuestion(state), flow: state.flow, today: snap.today });
+  expireSamePayment(c, snap.today);
+  const open = openQuestion(state, c.now);
+  const waiting = latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
+  const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked: !waiting && !state.flow && askedJustNow(state, c.now) });
+  // A menu or question left from earlier cannot take "1", "yes" or "no" now: the old flow is dropped and the reply is just noted.
+  // (A "same payment" question keeps its own lifetime: it ends with the user's day or a newer question, see expireSamePayment.)
+  const bare = rr.intent.type === 'confirm' || rr.intent.type === 'decline' || (rr.intent.type === 'answer' && !!rr.intent.optionKey);
+  if (state.flow && state.flow.type !== 'same_payment' && flowSuperseded(state, c.now, bare)) state.flow = undefined;
 
   // 1. Paused: only RESUME / START gets through.
   if (state.profile.paused) {
@@ -92,10 +431,124 @@ async function route(c: Ctx, raw: string): Promise<void> {
     return;
   }
 
-  // 2. An active flow gets first go.
+  // 1-forget. Run 8, question 122 (knowledge on only: BASKETS_ENABLED or SPLIT_ENABLED): "Reply yes to forget all of it." is waiting.
+  //     Only an exact "yes" inside OPEN_QUESTION_MS, with nothing said by Stash since, forgets; anything else closes the ask and
+  //     leaves everything in place (a plain no gets one line, a near-yes says nothing went, any other text is routed as usual).
+  if (knowledgeOn() && forgetAllWaiting(state)) {
+    const done = forgetAllReply(c, raw);
+    if (done) return say(c, 'reply', done);
+  }
+
+  // 1-photo. A picture (task 10.3, MEDIA_ENABLED=1 only): read once by the model. A receipt that adds up is kept, shared to the price book
+  //     and linked to its payment (or "Add this £15.20 to today's spending?"); anything else gets one line, or, when the message has words,
+  //     the words are routed as usual. Unset, or no picture, receiptTurn returns false before reading anything.
+  //     Run 8, question 128: with words, the one vision call is watched, so a photo that could not be read adds one line to the reply.
+  const watch = c.images && raw ? watchVision(c.deps, c.images) : null;
+  if (c.images && (await receiptTurn(state, raw, {
+    deps: watch?.deps ?? c.deps, userId: c.userId, snap, now: c.now, images: c.images, say: (kind, text) => say(c, kind, text),
+    canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
+  }))) return;
+  const why = watch?.unread();
+  if (why) c.photoNote = why;
+  if (!raw) return;
+
+  if (await planAutoTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return; // run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): "undo" a small plan change, "stop changing my budget"
+  // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
+  // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
+  const correction = parseCorrection(raw, snap.today) ?? splitUndoRef(raw); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
+  if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
+  if (correction && (await correct(c, correction, snap))) return;
+
+  // 1b. "Yes, and I also spent 5 on coffee" to "Is that the £12 Pret from the bank?": the yes is answered, then the rest is handled as its own message.
+  if (state.flow?.type === 'same_payment' && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline') {
+    const sp = splitLeadingReply(raw);
+    if (sp) {
+      // ("I also spent 5 on coffee": the "also" is only there to join it to the yes, it is not part of the label.)
+      const text = sp.rest.replace(/\balso\s+/gi, '');
+      const rest = parseRules(text, { today: snap.today });
+      if (rest.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(rest.intent.type)) {
+        await resolveSamePayment(c, state.flow, sp.reply === 'confirm');
+        return dispatch(c, text, rest, refresh(state, c.now));
+      }
+    }
+  }
+
+  // 1c-owe. Run 8 task 17.3 (OWE_ENABLED=1 only): "I owe Jay £20" and its two questions, "paid Jay", "what do I owe", "cancel what I owe
+  //     Jay", and a yes or no to "Looks like you paid Jay £20. Mark it done?". Unset, oweTurn returns null before reading anything.
+  const owe = oweTurn(state, raw, { snap, now: c.now, currency: currentCurrency(), answer: rr.intent.type === 'confirm' ? 'yes' : rr.intent.type === 'decline' ? 'no' : null });
+  if (owe) { if (owe.undo) remember(c, owe.undo); return say(c, owe.kind, owe.reply); }
+
+  // 1c. Task 11.4 (SPLIT_ENABLED=1, a split_paid question waiting): "yes half of it", "yes 10", "paid 10", "Jay paid £10" are read for
+  //     that one share first: a part is recorded (never logged as a spend), a part word with no amount asks once how much, a plain
+  //     "he paid me back" answers yes. Anything else returns null and is routed as usual. Unset, none waits, so nothing changes.
+  if (waiting?.kind === 'split_paid' && (!state.flow || state.flow.type === 'free_text_answer')) {
+    const howMuchAsked = state.flow?.type === 'free_text_answer' && state.flow.questionId === waiting.id && state.flow.attempts >= 1;
+    const read = readSplitPaidReply(state, waiting, raw, { howMuchAsked });
+    if (read) return splitPaidReplyTurn(c, waiting, read);
+  }
+
+  // 2. "Yes that works, and I want to…" (or "yes, going out friday"): answer the waiting question
+  // first, then handle the rest: memory (brain/memory.ts) and, when it is clearly a request of its
+  // own, the usual routing. The next question waits its turn. Only for yes/no questions: a "yes"
+  // to "what is this payment?" would just be asked again.
+  const pending = open;
+  const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline'
+    ? splitLeadingReply(raw) : null;
+  if (split) {
+    const rest = parseRules(split.rest, { flow: state.flow, today: snap.today });
+    const own = rest.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(rest.intent.type);
+    if (own || touchesMemory(state, split.rest, snap.today, c.now)) {
+      c.holdNextQuestion = true;
+      await answerOrStray(c, { type: split.reply });
+      c.holdNextQuestion = false;
+      const after = refresh(state, c.now);
+      const remembered = memoryTurn(state, split.rest, { snap: after, now: c.now, flowActive: !!state.flow, rulesSure: rest.confidence >= RULES_SURE, intent: rest.intent.type, knowledge: knowledgeOn() });
+      if (remembered) return say(c, 'reply', remembered);
+      // Memory had nothing to say: a request or a question in the rest ("can I afford drinks
+      // tomorrow?") still gets its normal answer. A rest that only told Stash something ("I'm at
+      // uni") was noted quietly and the yes was the whole reply.
+      if (own || detectTopic(split.rest)) return dispatch(c, split.rest, rest, after);
+      return;
+    }
+  }
+
+  // 2-split. Splitting a bill (task 11.1): "split £60 dinner with Jay and Priya", "who owes me", "Jay paid me", "cancel the dinner split".
+  //     SPLIT_ENABLED=1 only: unset, splitTurn returns false before reading anything.
+  if (await splitTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change) })) return;
+
+  // 2a. Atlas search (task 10.1): a find sentence, or a yes to "Want me to find some?". SEARCH_ENABLED=1 only: unset, findTurn returns
+  //     false before reading anything.
+  if (await findTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: rr.intent.type, say: (kind, text) => say(c, kind, text) })) return;
+
+  // 2b. A typed spend while a basket question waits (task 10.2, BASKETS_ENABLED=1 only): never logged on top of the bank payment.
+  //     Run 7 final review, finding 1: count, then ask. A spend naming the visit's shop is logged first (only a sure log_spend reading;
+  //     an unsure one is routed as usual and the "did you mean" menu logs it); only the visit's own amount is asked about unlogged.
+  const basketSpend = basketSpendCheck(state, raw, rr, c.now);
+  if (basketSpend && (basketSpend.how !== 'log_ask' || sureSpend(rr))) return basketSpendTurn(c, raw, basketSpend, rr);
+
+  // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
+  //    was about memory itself or just told Stash about a plan.
+  const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type, knowledge: knowledgeOn() });
+  if (remembered) return say(c, 'reply', remembered);
+
+  // 4. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
 
-  // 3 to 6.
+  // 4a. Task 13.2 (RUNWAY_ENABLED=1 only; run 8, question 167: its own switch): "I've got £120 until the 15th", "£80 has to last till Friday" and, here only, a bare
+  //     "£120 until Friday" get the engine's daily figure in one line; nothing is logged or stored. A sentence with a spending word stays a
+  //     spend (runwayTurn returns null and the rules read it as before). Unset, runwayOn is false and nothing is read.
+  if (runwayOn()) { const rw = runwayTurn(state, raw, { now: c.now, timeZone: timeZoneFor(state.profile), currency: currentCurrency(), bare: true }); if (rw) return say(c, rw.reply.includes('?') ? 'question' : 'reply', rw.reply); }
+  // 4b. Task 12.2 (CATEGORY_PLAN_ENABLED=1 only): "build my budget from my spending" (read back, "Use this?"), "how's food" (against the
+  //     saved target). Unset, planTurn returns false before reading anything.
+  if (await planTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
+  // 4c. Task 12.3 (CATEGORY_PLAN_ENABLED=1 and a plan saved only): "any suggestions" gets the engine's suggestion or one line saying
+  //     there is nothing to change. Otherwise planSuggestTurn returns false before anything is said and the text is routed as before.
+  if (await planSuggestTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
+  // 4d. Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use is routed exactly as before, and its answer
+  //     may carry the one offer to build a plan (asked once, through the ask-once ledger). Unset, planOfferDue is false.
+  if (planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
+
+  // 5 to 8.
   await dispatch(c, raw, rr, snap);
 }
 
@@ -107,14 +560,24 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   const { deps, state } = c;
   let rr: Rules = first;
 
+  // The text has an amount that is not a spend (a bill, money in, a plan...): never logged, never sent to a model to guess at; one line says why.
+  if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
+  // An amount the rules cannot take as typed ('£10-15', '£ 1 500', 'tickets £40 each'): never sent to a model to guess a figure; the
+  // not-sure line asks the person to say it again (task 8.6). FAIL-SAFE (a user's sentence): nothing logged.
+  if (first.unsure) return say(c, 'reply', copy.notSure());
+
   if (rr.confidence < RULES_SURE) {
     // Advice and "can I afford" are recognised by rules and never guessed at by a model.
     const topic = detectTopic(raw);
     if (topic && topic.kind !== 'open') return handleTopic(c, raw, topic, snap);
 
-    if (deps.llm && normaliseText(raw)) {
-      const result = await deps.llm.classify(raw, buildChatContext(state, snap));
-      const verified = result ? verifyLlm(result, raw) : null;
+    // PRIVACY (run 7 tester, defect 4): a text holding a sort code with an account number, or a NUBAN, never goes to a model, in any
+    // flag state: the rules alone answer it. Any other text goes masked (userTextForModel), as the providers mask it again.
+    if (deps.llm && normaliseText(raw) && !rulesHaveTheAnswer(first) && !hasBankDetails(raw)) {
+      // A text with an amount in it is most likely a spend log: the model gets the last message only (prompt.ts THREAD_TURNS).
+      const ctx = buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify');
+      const result = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
+      const verified = result ? verifyLlm(result, raw, snap.today) : null;
       if (verified && verified.intent.type !== 'unknown' && verified.confidence > rr.confidence) {
         rr = { ...verified, alternatives: first.alternatives };
       }
@@ -123,16 +586,45 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (topic && (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown')) return handleTopic(c, raw, topic, snap);
   }
 
-  if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') return clarify(c, raw, rr);
+  if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') {
+    // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses. A text
+    // holding bank details was not read by a model either (above), so it gets the same line.
+    if ((!deps.llm || hasBankDetails(raw)) && !rr.specific) return say(c, 'reply', copy.notSure());
+    return clarify(c, raw, rr);
+  }
   return execute(c, rr.intent, raw, snap);
 }
 
-/** An LLM intent is only trusted when it is valid and its figures are ones the user actually typed. */
-function verifyLlm(r: IntentResult, raw: string): IntentResult | null {
-  const intent = parseIntent(r.intent);
+/**
+ * SKIP_MODEL_RULE (task 8.4): the model is not asked to classify when the rules' reply is already confident and complete. That is
+ * the case when the text holds two amounts that disagree and no doing word says which was spent ("coffee 4.50 and a £3 muffin",
+ * "bought 4 for £12"): the rules are sure the only right reply is to offer both and log nothing (rules.ts FAIL-SAFE: never pick one
+ * of two amounts for the person). A model reading could only pick one, and the router would then log it, so the call costs money
+ * and can only make the reply worse. Rules sure at RULES_SURE or more, a "not a spend" line, advice and an afford question that does
+ * not fit never reach a model either (dispatch, handleTopic).
+ * SAFE DIRECTION (a user's sentence): nothing is logged; the person gets the one "did you mean" question.
+ */
+function rulesHaveTheAnswer(rr: Rules): boolean {
+  const alts = rr.alternatives ?? [];
+  return rr.intent.type === 'unknown' && rr.specific === true && alts.length === 2
+    && alts.every((a) => a.type === 'log_spend') && new Set(alts.map((a) => (a.type === 'log_spend' ? a.amount : -1))).size === 2;
+}
+
+/**
+ * An LLM intent is only trusted when it is valid and its figures are ones the user actually typed. A log's DAY is never the model's: the
+ * rules read it from the text (rework round 1 of 8.6): yesterday only puts it on yesterday (logSpend checks the week), another day (or
+ * yesterday and today together) refuses the model's log. FAIL-SAFE: never filed under today.
+ */
+function verifyLlm(r: IntentResult, raw: string, today: IsoDay): IntentResult | null {
+  let intent = parseIntent(r.intent);
   if (!intent) return null;
   const typed = amountOf(raw);
   if ((intent.type === 'log_spend' || intent.type === 'goal_add_money') && intent.amount !== typed) return null;
+  if (intent.type === 'log_spend') {
+    const when = spendDayIn(raw, today);
+    if (when === 'other') return null;
+    intent = { ...intent, ...(when.day ? { day: when.day } : {}) };
+  }
   if (intent.type === 'set_goal' && intent.target !== undefined && intent.target !== typed) return null;
   let confidence = Math.max(0, Math.min(1, r.confidence));
   // Pausing someone's messages on a guess would be a bad surprise.
@@ -156,7 +648,7 @@ async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
     options.push(intent);
     if (options.length === 2) break;
   }
-  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0 };
+  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0, at: nowIso(c) };
   await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
 }
 
@@ -164,41 +656,61 @@ async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
 // Topics: advice, "can I afford", other open questions
 // ---------------------------------------------------------------------------
 
-function figures(...pence: Pence[]): string[] {
-  return pence.flatMap((p) => [formatMoney(p), formatExact(p)]);
-}
-
 async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): Promise<void> {
   if (topic.kind === 'advice') return say(c, 'reply', copy.cantAdvise());
 
   if (topic.kind === 'afford') {
+    // Run 7 tester (cosmetic): a message holding bank details names no item (rules.ts detailsNotItem reads the card and account words).
+    if (topic.label && hasBankDetails(raw)) topic = { kind: 'afford', amount: topic.amount };
     const remaining = snap.day.remainingWeek;
     const left = remaining - topic.amount;
     const days = snap.day.daysLeftIncludingToday;
     const perDay = left > 0 && days > 1 ? floorToPound(Math.floor(left / days)) : 0;
     const template = afford.afford({ amount: topic.amount, label: topic.label, remainingWeek: remaining, daysLeft: days });
-    return llmOrTemplate(c, raw, snap, figures(topic.amount, Math.abs(left), perDay, Math.max(0, remaining)), template);
+    // Each figure goes in with what it IS (task 4.3): the number guard then rejects a reply that says "yes, you can afford the £60 jacket"
+    // when the engine says it does not fit, or calls the amount over "left". Both forms of each figure ('£60' and '£60.00'-style exact).
+    const fit = remaining > 0 && left >= 0;
+    // STRUCTURAL FAIL-SAFE (task 4.3, fixer round 2): when the engine says it does NOT fit, the model is not asked at all. No list of
+    // words can catch every way a reply takes "no" back ("...but you're sorted", "said nobody", "get it anyway"), and the one unsafe
+    // answer here is a yes, so the rules' own afford reply goes out. A fitting ask still goes to the model and the guard.
+    if (!fit) return say(c, 'reply', template);
+    const tagged = (p: Pence, word: string) => [formatMoney(p), formatExact(p)].map((f) => `${f} ${word}`);
+    const extra = [
+      ...tagged(topic.amount, fit ? 'fits' : "doesn't fit"),
+      ...tagged(Math.abs(left), left >= 0 ? 'left' : 'over'),
+      ...tagged(perDay, 'left'),
+      ...tagged(Math.max(0, remaining), 'left'),
+    ];
+    // Task 10.1 (SEARCH_ENABLED=1 only): an item that fits may get "Want me to find some?" on the end, asked once per item.
+    const findKey = findOfferFor(c.state, topic, { deps: c.deps, snap, now: c.now });
+    return llmOrTemplate(c, raw, snap, extra, template, 'afford', findKey ? (text) => withFindOffer(c.state, findKey, text, c.now) : undefined);
   }
 
   // Any other open question: the LLM may answer from the context, otherwise what we know.
-  return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }));
+  return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }), 'open');
 }
 
 /** Ask the LLM (guarded). A missing, failed or rejected reply falls back to the deterministic template. */
-async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string): Promise<void> {
+async function llmOrTemplate(
+  c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string, topic: 'afford' | 'open', finish: (text: string) => string = (text) => text,
+): Promise<void> {
   const { deps, state } = c;
-  if (deps.llm) {
-    const ctx = buildChatContext(state, snap, extra);
-    const reply = await deps.llm.reply(raw, ctx);
+  // PRIVACY (run 7 tester, defect 4): a text holding bank details gets the template, never a model reply; any other goes masked.
+  if (deps.llm && !hasBankDetails(raw)) {
+    const ctx = buildChatContext(state, snap, extra, topic);
+    const reply = await deps.llm.reply(userTextForModel(raw, ctx), ctx);
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);
-      if (verdict.ok) return say(c, 'reply', verdict.text);
+      if (verdict.ok) return say(c, 'reply', finish(verdict.text));
       const at = nowIso(c);
       state.guardLog.push({ at, reply, reason: verdict.reason });
-      deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
+      // The rejected reply is model text: a live server must not keep it. Whoever builds `deps` decides where it may go: `guardLog`
+      // (the server sends it to a file only with SIMULATOR=1) or, when only `log` is given (the demo and the tests), the full line.
+      if (deps.guardLog) deps.guardLog({ at, userId: c.userId, reason: verdict.reason, reply });
+      else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
     }
   }
-  return say(c, 'reply', template);
+  return say(c, 'reply', finish(template));
 }
 
 // ---------------------------------------------------------------------------
@@ -207,11 +719,19 @@ async function llmOrTemplate(c: Ctx, raw: string, snap: Snapshot, extra: string[
 
 async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Promise<void> {
   const { state } = c;
+  // AMOUNT_CAP (task 2.4): whatever parsed it (rules or a model), an amount above THRESHOLDS.amount_cap is never logged or saved.
+  const typed = intent.type === 'log_spend' || intent.type === 'goal_add_money' ? intent.amount : intent.type === 'set_goal' ? intent.target : undefined;
+  if (typed !== undefined && typed > threshold('amount_cap')) return say(c, 'reply', intent.type === 'set_goal' ? afford.goalTooLarge() : afford.amountTooLarge());
+  if (c.asOf && FIGURE_ANSWERS.has(intent.type)) c.figures = true; // run 8 18.1 (BANK_REQUIRED=1, grace period only)
   switch (intent.type) {
-    case 'spend_today':
-      return say(c, 'reply', copy.spendToday({ day: snap.day }));
-    case 'week_status':
-      return say(c, 'reply', copy.weekStatus({ day: snap.day, plan: snap.plan }));
+    case 'spend_today': {
+      const now = await currentSnapshot(c, snap);
+      return say(c, 'reply', copy.spendToday({ day: now.day }));
+    }
+    case 'week_status': {
+      const now = await currentSnapshot(c, snap);
+      return say(c, 'reply', copy.weekStatus({ day: now.day, plan: now.plan }));
+    }
     case 'upcoming_bills':
       return say(c, 'reply', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }));
     case 'help':
@@ -249,12 +769,17 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return answerOrStray(c, intent);
     case 'unknown':
       return clarify(c, raw, { intent, confidence: 0, source: 'rules' });
+    // Run 7 (task 9.1): declared, never produced yet. Until the task that owns one wires it in, it is answered exactly as 'unknown'.
+    case 'find': case 'basket_items': case 'split_new': case 'split_list': case 'split_paid': case 'split_cancel':
+    case 'plan_build': case 'category_status': case 'suggestions': case 'runway':
+      return clarify(c, raw, { intent: { type: 'unknown' }, confidence: 0, source: 'rules' });
   }
 }
 
 /** A number, yes, no or free text with a question waiting. With nothing waiting it is just acknowledged. */
 async function answerOrStray(c: Ctx, intent: Intent): Promise<void> {
-  const q = askedQuestion(c.state);
+  // "1", "yes" and "no" need the question to be open and recent; a sentence in the person's own words is taken for up to a day.
+  const q = intent.type === 'answer' && !intent.optionKey ? latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS) : openQuestion(c.state, c.now);
   if (!q) return say(c, 'reply', afford.noted());
   if (intent.type === 'answer') {
     const skip = !intent.optionKey && intent.freeText !== undefined && /^skip$/i.test(intent.freeText.trim());
@@ -278,7 +803,9 @@ async function skipPending(c: Ctx, q: Question): Promise<void> {
 }
 
 async function answerPending(
-  c: Ctx, q: Question, input: { optionKey?: string; freeText?: string }, mode: { attempts: number; amountAsked: boolean },
+  c: Ctx, q: Question, input: { optionKey?: string; freeText?: string },
+  /** `lead`: a line put before the acknowledgement (run 7 final review: "Okay, I've taken the £5 back out."). */
+  mode: { attempts: number; amountAsked: boolean; lead?: string },
 ): Promise<void> {
   const { state } = c;
   const analysis = state.analysis;
@@ -286,39 +813,212 @@ async function answerPending(
     state.flow = undefined;
     return say(c, 'reply', afford.noted());
   }
+  // Task 10.4 (10.2 reviewer note a): a bare "1" or "yes" to the open "What did you get?" (no options) is asked once more plainly,
+  // with its one '?', then let go. Only a basket question can be one (BASKETS_ENABLED=1).
+  if (isBareBasketReply(q, input)) {
+    if (mode.attempts >= 1) return skipPending(c, q);
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
+    return say(c, 'question', basketCopy.basketWhatAgain({ photos: receiptsOn() }));
+  }
+  const rulesBefore = state.rules.map((x) => ({ ...x }));
   const r = applyAnswer({ analysis, questionId: q.id, optionKey: input.optionKey, freeText: input.freeText, at: nowIso(c) });
 
   if (r.ok) {
+    // What THIS answer changed in the rules, and only that: "undo the one before" must not wipe a newer answer's rules.
+    const same = (a: AnswerRule, b: AnswerRule) => JSON.stringify(a) === JSON.stringify(b);
+    remember(c, {
+      kind: 'answer', question: { ...q }, label: q.options.find((o) => o.key === r.question.answer)?.label ?? 'that',
+      added: r.rules.filter((x) => !rulesBefore.some((b) => same(b, x))), displaced: rulesBefore.filter((b) => !r.rules.some((x) => same(x, b))),
+    });
+    // "That's food": the answer applies to this user at once (it is their rule, below). It counts toward other users in the same
+    // country only through the library's promotion rule, and only for a key that is safe to share (merchant questions only).
+    // `bankTypes` are the payment types this user has under that key; the library refuses anything but card or direct debit.
+    if (c.deps.library && q.kind === 'unknown_merchant') {
+      for (const rule of r.rules) {
+        if (rule.meaning !== 'category' || !rule.category || state.rules.includes(rule)) continue;
+        const bankTypes = state.txns.filter((t) => t.amount < 0 && slugKey(normaliseKey(t)) === slugKey(rule.key)).map((t) => t.type);
+        learnFromUser(c.deps.library, { userId: c.userId, country: state.profile.country ?? 'GB', key: rule.key, category: rule.category, now: c.now, bankTypes });
+      }
+    }
     state.rules = r.rules;
     state.questions = state.questions.map((x) => (x.id === r.question.id ? r.question : x));
     state.flow = undefined;
+    // Once per question (its id is the key): only the kind of question is kept, never what it was about. A skipped question is not counted.
+    track(c.deps, state, 'question_answered', { kind: q.kind }, q.id);
     const change = recomputePlan(state, c.now);
-    await say(c, 'answer_ack', copy.answerAck({ before: change.before, after: change.after, note: r.note }));
+    const ack = copy.answerAck({ before: change.before, after: change.after, note: r.note });
+    await say(c, 'answer_ack', mode.lead ? `${mode.lead} ${ack}` : ack);
+    // Task 10.4 (BASKETS_ENABLED=1): a basket answer with words is priced after this turn, and the priced lines follow as one reply.
+    if (r.question.kind === 'basket') startBasketPricing(state, r.question, { deps: c.deps, userId: c.userId });
     return askNextDuringOnboarding(c);
   }
 
   // Asking for the amount for the first time. Once asked, "need an amount" is just "not understood".
   if (r.reason === 'need_amount' && !mode.amountAsked && mode.attempts < 1) {
-    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 0 };
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 0, at: nowIso(c) };
     return say(c, 'question', afford.askWeeklyAmount());
   }
 
   // Not understood: ask once more in simpler words, then let it go.
   if (mode.attempts < 1) {
-    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1 };
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
     return say(c, 'question', mode.amountAsked || r.reason === 'need_amount' ? afford.amountAgain() : copy.askAgainSimpler(q));
   }
   return skipPending(c, q);
+}
+
+/** Task 11.4: a reply to a waiting split_paid question that brain/splitPaid.ts readSplitPaidReply read (see there). */
+async function splitPaidReplyTurn(c: Ctx, q: Question, read: SplitPaidReply): Promise<void> {
+  const { state } = c;
+  const a = splitAskOf(q);
+  if (!a) return say(c, 'reply', afford.noted());
+  if (read.kind === 'yes') return answerPending(c, q, { optionKey: '1' }, { attempts: 0, amountAsked: false });
+  if (read.kind === 'how_much') {
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
+    return say(c, 'question', splitPaidCopy.howMuch(a));
+  }
+  state.flow = undefined;
+  if (read.kind === 'let_go') {
+    letSplitQuestionGo(state, q, c.now);
+    return say(c, 'reply', splitPaidCopy.leftAsIs(a));
+  }
+  const person = state.splits?.find((s) => s.id === a.s)?.people.find((p) => p.ref === a.r);
+  const label = a.label || undefined;
+  if (read.kind === 'too_much' || !person) {
+    return say(c, 'reply', person ? splitCopy.paidTooMuch({ name: a.name, left: splitLeft(person), label, currency: a.cur }) : afford.noted());
+  }
+  const done = recordSplitPart(state, q, read.amount, c.now);
+  if (!done) return say(c, 'reply', splitCopy.paidTooMuch({ name: a.name, left: splitLeft(person), label, currency: a.cur }));
+  remember(c, { kind: 'split_paid', splitId: done.split.id, label: done.split.label, before: done.before });
+  return say(c, 'reply', splitCopy.paidPart({ name: a.name, amount: read.amount, left: splitLeft(done.person), label, currency: a.cur }));
+}
+
+/** A log_spend the rules are sure enough of to act on (execute's own bar). */
+function sureSpend(rr: { intent: Intent; confidence: number }): boolean {
+  return rr.intent.type === 'log_spend' && rr.confidence >= ACT_ABOVE;
+}
+
+/**
+ * Task 10.2, reworked by the run 7 final review (finding 1: count, then ask; basketAsk.ts basketSpendPlan). A typed spend while the
+ * basket question waits:
+ *  - 'answer': a priced list answers the basket question (kept with its prices for task 10.4, nothing logged);
+ *  - 'ask': the visit's own amount ("spent 15.20 at tesco"): the bank's payment already counts it, so nothing is logged (never a
+ *    double count); "Is that part of the £15.20 at Tesco?", and a no logs it;
+ *  - 'log_ask': logged now like any typed spend, with "Is that part of the £15.20 at Tesco?" on the end of that one reply. A yes
+ *    takes exactly that log back out (basketLoggedSpend) and keeps the words as the answer; a no, or no answer, leaves it counted.
+ */
+async function basketSpendTurn(c: Ctx, raw: string, check: BasketSpendCheck, rr?: Rules): Promise<void> {
+  if (check.how === 'answer') return answerPending(c, check.q, { freeText: raw }, { attempts: 0, amountAsked: false });
+  const b = check.q.basket!;
+  const flow = (): FlowState => ({ type: 'basket', awaiting: 'part_of', shop: b.shop, shopKey: b.shopKey, questionId: check.q.id, txnId: b.txnId, text: raw, at: nowIso(c) });
+  const partOf = () => withCurrency(b.currency, () => basketCopy.basketPartOf({ shop: b.shop, amount: b.amountMinor }));
+  if (check.how === 'log_ask' && rr && rr.intent.type === 'log_spend') {
+    let asked = false;
+    // FAIL-SAFE (money out): counted first. The question rides the log's own reply (one message, one question); a reply that already
+    // asks something else (the same-payment question) gets no second one and no flow.
+    await logSpend(c, rr.intent, raw, { tail: (asking) => (asking ? { text: '', asks: false } : (asked = true, { text: partOf(), asks: true })) });
+    if (asked && basketLoggedSpend(c.state, nowIso(c))) c.state.flow = flow();
+    return;
+  }
+  c.state.flow = flow();
+  return say(c, 'question', partOf());
+}
+
+/** The spend logged by basketSpendTurn at `at` (its undo record has the same time), while it is still in the spending. */
+function basketLoggedSpend(state: UserState, at: string): { txn: Txn; index: number } | undefined {
+  const list = state.undo ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const rec = list[i];
+    if (rec.at !== at || rec.change.kind !== 'spend') continue;
+    const id = rec.change.txn.id;
+    const txn = state.txns.find((t) => t.id === id);
+    return txn ? { txn, index: i } : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Task 11.1: the answer to a split's read-back. A save that owes a new spend logs it through logSpend (the same-payment question and the
+ * figures as for any typed spend), with the "Split saved" line inside that one reply; then the one message to forward. One undo takes
+ * back the split and the spend its yes logged together (the spend's own undo entry is folded into the split's).
+ */
+async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>, answer: SplitAnswer, snap: Snapshot): Promise<void> {
+  const { state } = c;
+  state.flow = undefined;
+  const draft = flow.draft;
+  const plan = splitAnswer(state, draft, answer, { today: snap.today });
+  if (plan.kind === 'say') return say(c, 'reply', plan.text);
+  const made = createSplit(state, draft, { now: c.now, today: snap.today, ...(plan.spendTxnId ? { spendTxnId: plan.spendTxnId } : {}) });
+  const { split } = made;
+  let lines: ReturnType<typeof splitSavedMessages> | undefined;
+  let logged: Txn | undefined;
+  if (plan.log) {
+    const undoBefore = state.undo?.length ?? 0;
+    await withCurrency(draft.currency, () => logSpend(c, { amount: draft.totalMinor, ...(draft.label ? { label: draft.label } : {}) }, '', {
+      exact: true, noQuestion: true, ...(plan.notSameAs ? { notSameAs: plan.notSameAs } : {}),
+      tail: (asking) => { lines = splitSavedMessages(state, split, { deps: c.deps, now: c.now, asking }); return { text: lines.saved, asks: lines.asks }; },
+    }));
+    const rec = state.undo?.[state.undo.length - 1];
+    if (rec && (state.undo?.length ?? 0) >= undoBefore && rec.at === nowIso(c) && rec.change.kind === 'spend' && rec.change.txn.amount === -draft.totalMinor
+      && state.txns.some((t) => t.id === (rec.change as { txn: Txn }).txn.id)) {
+      logged = rec.change.txn;
+      state.undo!.pop();
+      split.spendTxnId = logged.id;
+      skipOneOffAsk(state, logged.id, c.now);
+    }
+  }
+  if (!lines) {
+    lines = splitSavedMessages(state, split, { deps: c.deps, now: c.now, asking: false });
+    await say(c, lines.asks ? 'question' : 'reply', lines.saved);
+  }
+  remember(c, {
+    kind: 'split_new', splitId: split.id, label: split.label, ...(logged ? { txn: { ...logged } } : {}), contacts: made.contacts,
+    ...(made.noSplitsBefore ? { noSplitsBefore: true as const } : {}), ...(made.noKnowledgeBefore ? { noKnowledgeBefore: true as const } : {}),
+  });
+  await say(c, 'reply', lines.forward);
+}
+
+/**
+ * Run 7 tester, defect 3: the person just told Stash what this spend is (a bill they split), so "Was the £1,200 to … a one-off?" is
+ * not asked about it, now or later: a waiting large_one_off question about this spend is closed (skipped, nothing applied). SAFE
+ * DIRECTION (money out): the spend stays counted as usual spending; only the question goes.
+ */
+function skipOneOffAsk(state: UserState, txnId: string, now: Date): void {
+  for (const q of state.questions) {
+    if (q.kind !== 'large_one_off' || q.status !== 'queued') continue;
+    if (!q.options.some((o) => o.effect.type === 'mark_one_off' && o.effect.txnIds.includes(txnId))) continue;
+    q.status = 'skipped';
+    q.answeredAt = now.toISOString();
+  }
+}
+
+/**
+ * Task 10.3: the yes to "Add this £15.20 to today's spending?". Its payment may have come in since (then it is linked, nothing logged);
+ * otherwise the receipt's total is logged by logSpend like a typed spend, and the basket is linked to that log.
+ */
+async function receiptLogTurn(c: Ctx, flow: Extract<FlowState, { type: 'receipt_log' }>, yes: boolean, snap: Snapshot): Promise<void> {
+  const r = receiptFlowAnswer(c.state, flow, yes, {
+    deps: c.deps, now: c.now, today: snap.today,
+    canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
+  });
+  if (r.kind === 'say') return say(c, r.out, r.text);
+  // The question named the receipt's exact total ("Add this £15.20…?"), so the confirmation does too.
+  await logSpend(c, { amount: r.amount, label: r.label, day: r.day }, '', { exact: true });
+  const rec = c.state.undo?.[c.state.undo.length - 1];
+  if (rec && rec.at === nowIso(c) && rec.change.kind === 'spend' && rec.change.txn.amount === -r.amount && c.state.txns.some((t) => t.id === (rec.change as { txn: Txn }).txn.id)) {
+    linkLoggedSpend(c.state, flow.basketId, rec.change.txn.id, { deps: c.deps, now: c.now });
+  }
 }
 
 /** During the first chat (up to 3 questions) the next question follows each answer as its own message. */
 async function askNextDuringOnboarding(c: Ctx): Promise<void> {
   const { state } = c;
   const asked = state.flags.onboardingQuestionsAsked;
-  if (asked >= 3 || askedQuestion(state)) return;
-  const q = nextQuestion(state.questions);
+  if (c.holdNextQuestion || asked >= 3 || askedQuestion(state)) return;
+  // A basket question (task 10.2) only rides a message going out anyway: never sent here as its own message, nor counted.
+  const q = nextQuestion(state.questions.filter((x) => x.kind !== 'basket'));
   if (!q) return;
-  const queued = state.questions.filter((x) => x.status === 'queued').length;
+  const queued = state.questions.filter((x) => x.status === 'queued' && x.kind !== 'basket').length;
   const total = Math.min(3, asked + queued);
   await say(c, 'question', copy.question(q, asked + 1, total));
   q.status = 'asked';
@@ -364,13 +1064,46 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return false;
     }
 
+    case 'shortfall': {
+      // "Is there money coming in that I'm missing? 1 Yes 2 No". Anything else is a fresh message and the question is let go (not asked twice).
+      const answered = yes || optionKey === '1' ? copy.shortfallYes() : no || optionKey === '2' ? copy.shortfallNo() : null;
+      state.flow = undefined;
+      if (!answered) return false;
+      await say(c, 'reply', answered);
+      await askNextDuringOnboarding(c);
+      return true;
+    }
+
+    case 'same_payment': {
+      if (!yes && !no) { state.flow = undefined; return false; } // anything else is a fresh message; both stay as they are
+      await resolveSamePayment(c, flow, yes);
+      return true;
+    }
+
     case 'goal': {
+      // A fresh goal request ("make me a goal for £1500 Abu Dhabi") is not the answer to
+      // "What's it for?": a named goal with an amount replaces the half-finished one, and
+      // a single new piece (just a name, just an amount) fills in the draft.
+      if (rr.intent.type === 'set_goal' && rr.confidence >= 0.85 && (rr.intent.name || rr.intent.target !== undefined)) {
+        const i = rr.intent;
+        flow.draft = i.name && i.target !== undefined
+          ? { name: i.name, target: i.target, ...(i.targetDate ? { targetDate: i.targetDate } : {}) }
+          : {
+            ...flow.draft,
+            ...(i.name ? { name: i.name } : {}),
+            ...(i.target !== undefined ? { target: i.target } : {}),
+            ...(i.targetDate ? { targetDate: i.targetDate } : {}),
+          };
+        flow.proposal = undefined;
+        await advanceGoal(c, snap);
+        return true;
+      }
       if (flow.awaiting === 'confirm') {
         if (yes || optionKey === '1') return confirmGoal(c, snap, 'start');
         if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
         if (no || optionKey === '3') return confirmGoal(c, snap, 'cancel');
         if (side) return false;
-        if (flow.proposal) await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal));
+        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal)); }
         return true;
       }
       if (side) return false;
@@ -379,21 +1112,147 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return true;
     }
 
+    case 'redo':
+      return false; // read before any flow (redoFlow); never left open here
+
     case 'free_text_answer': {
       const q = state.questions.find((x) => x.id === flow.questionId);
       if (!q || q.status !== 'asked') { state.flow = undefined; return false; }
       if (side) return false;
       const skip = !optionKey && rr.intent.type === 'answer' && /^skip$/i.test((rr.intent.freeText ?? '').trim());
       if (skip) { await skipPending(c, q); return true; }
+      // Task 10.4 (10.2 reviewer note b): in a basket question's own free-text flow, a spend that is clearly something else ("spent
+      // £40 on a taxi") is logged as usual, never kept as the list; one that may be the same shopping is asked about first.
+      // Run 7 final review, finding 1: the same count-then-ask plan as a typed spend outside the flow (basketAsk.ts basketSpendPlan).
+      const read = q.kind === 'basket' && q.basket ? parseRules(raw, { today: snap.today }) : null;
+      const spend = read && q.basket ? basketSpendPlan(q.basket, raw, read) : null;
+      if (read && (spend === 'log' || (spend === 'log_ask' && !sureSpend(read)))) {
+        state.flow = undefined;
+        await dispatch(c, raw, read, snap);
+        return true;
+      }
+      if (read && (spend === 'ask' || spend === 'log_ask')) { state.flow = undefined; await basketSpendTurn(c, raw, { q, how: spend }, read); return true; }
       const input = yes ? { freeText: 'yes' } : no ? { freeText: 'no' } : { optionKey, freeText: optionKey ? undefined : raw };
       await answerPending(c, q, input, { attempts: flow.attempts, amountAsked: flow.attempts === 0 });
+      return true;
+    }
+
+    case 'basket': {
+      // Task 10.2: "Is that part of the £15.20 at Tesco?". Yes: the words answer the basket question (nothing logged). No: they are
+      // read again as a spend and logged as usual. Anything else, or any other basket flow: dropped, the message is read fresh, and the
+      // earlier words are not logged (FAIL-SAFE, a user's sentence).
+      // Task 10.4: "Do you have a Clubcard?" (the priced reply's one question): a yes or a no is saved as knowledge; anything else
+      // drops the flow and the text is read fresh (nothing saved).
+      if (flow.awaiting === 'loyalty') {
+        state.flow = undefined;
+        const line = basketLoyaltyAnswer(state, flow, raw, rr.intent.type, c.now);
+        if (!line) return false;
+        await say(c, 'reply', line);
+        return true;
+      }
+      const text = flow.awaiting === 'part_of' ? flow.text : undefined;
+      // Run 7 final review, finding 1: when the words were logged first (count, then ask), a yes takes exactly that log back out (and
+      // its undo entry, so "undo" cannot act on a spend that is gone) and a no keeps it counted.
+      const logged = text !== undefined ? basketLoggedSpend(state, flow.at) : undefined;
+      if (text !== undefined && (yes || optionKey === '1')) {
+        state.flow = undefined;
+        let lead: string | undefined;
+        if (logged) {
+          state.txns = state.txns.filter((t) => t.id !== logged.txn.id);
+          state.undo!.splice(logged.index, 1);
+          lead = basketCopy.basketPartOfTakenOut({ amount: -logged.txn.amount });
+        }
+        const q = state.questions.find((x) => x.id === flow.questionId && x.status === 'asked');
+        if (!q) { await say(c, 'reply', lead ? `${lead} ${afford.noted()}` : afford.noted()); return true; }
+        await answerPending(c, q, { freeText: text }, { attempts: 0, amountAsked: false, ...(lead ? { lead } : {}) });
+        return true;
+      }
+      if (text !== undefined && (no || optionKey === '2')) {
+        state.flow = undefined;
+        if (logged) { await say(c, 'reply', basketCopy.basketPartOfKept({ amount: -logged.txn.amount })); return true; }
+        await dispatch(c, text, parseRules(text, { today: snap.today }), snap);
+        return true;
+      }
+      state.flow = undefined;
+      return false;
+    }
+
+    case 'receipt_log': {
+      // Task 10.3: "Add this £15.20 to today's spending?" or "Is this the £15.20 taxi you told me about?". Yes / no go to the receipt's
+      // own answer (receiptTurn.ts receiptFlowAnswer); a spend is logged through the usual log path (undo and the same-payment check
+      // apply). Anything else: dropped and the message is read fresh; nothing is logged (FAIL-SAFE, a user's sentence).
+      state.flow = undefined;
+      if (yes || optionKey === '1') { await receiptLogTurn(c, flow, true, snap); return true; }
+      if (no || optionKey === '2') { await receiptLogTurn(c, flow, false, snap); return true; }
+      return false;
+    }
+
+    case 'split': {
+      // Task 11.1: the read-back of a split ("… Shall I save it?" or "Is this the £60 … already in your spending?"). "cancel" / "never
+      // mind" save nothing whatever was asked; anything else drops the flow and the message is read fresh (FAIL-SAFE, a user's sentence).
+      // With SPLIT_ENABLED unset (a read-back saved while it was on) the flow is dropped as before task 11.1: nothing is saved.
+      if (!splitOn()) { state.flow = undefined; return false; }
+      if (/\b(?:cancel|never ?mind|forget it|don'?t split|do not split|stop)\b/.test(normaliseText(raw)) && !yes) { await splitConfirm(c, flow, 'cancel', snap); return true; }
+      if (yes || optionKey === '1') { await splitConfirm(c, flow, 'yes', snap); return true; }
+      if (no || optionKey === '2') { await splitConfirm(c, flow, 'no', snap); return true; }
+      state.flow = undefined;
+      return false;
+    }
+
+    case 'payee':
+      // Task 11.2: payeeTurn (routeAll, before parseRules) takes every message this flow can use and drops the flow for any other, so
+      // one reaches here only when it was not run (SPLIT_ENABLED unset, a picture with no words). FAIL-SAFE: dropped, nothing saved,
+      // the message read as a fresh one (as before the task).
+      state.flow = undefined;
+      return false;
+
+    case 'plan_build':
+      // Task 12.2: "Use this?" after a budget by category was read back. Yes saves it (one undo entry); no saves nothing; anything else
+      // drops the flow and the text is read fresh (FAIL-SAFE, a user's sentence: nothing saved). Flag unset: dropped, as before.
+      return planFlowTurn(state, flow, yes || optionKey === '1' ? 'yes' : no || optionKey === '2' ? 'no' : 'other', {
+        say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change),
+      });
+
+    case 'plan_offer':
+      // Run 8, question 175: "Want a budget built from your spending?". Yes gives the build read-back ("Use this?": nothing saved yet);
+      // no gets one line and the offer is never made again; anything else drops the flow and the text is read fresh. Like a suggestion,
+      // it shows no numbered options, so only yes / no WORDS answer it. Flag unset: dropped, as before.
+      return planOfferFlowTurn(state, yes ? 'yes' : no ? 'no' : 'other', { snap, now: c.now, say: (kind, text) => say(c, kind, text) });
+
+    case 'plan_suggest':
+      // Task 12.3: a plan suggestion (the Sunday review's one prompt, or the answer to "any suggestions"). Yes applies it (one undo
+      // entry); no changes nothing and rests suggestions; anything else drops the flow and the text is read fresh (FAIL-SAFE, a user's
+      // sentence: nothing changed). Flag unset: dropped, as before. Rework 12.3: only yes / no WORDS answer it; the suggestion shows no
+      // numbered options, so a bare "1" or "2" is never read as its answer (it is read fresh: it may be meant for a money question).
+      return planSuggestFlowTurn(state, flow, yes ? 'yes' : no ? 'no' : 'other', {
+        snap, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change),
+      });
+
+    case 'owe':
+      // Run 8 task 17.3: oweTurn (route, step 1c-owe) takes every message this flow can use and drops it for any other, so one reaches
+      // here only when it was not run (OWE_ENABLED unset: a question saved while it was on). Dropped; the message is read fresh.
+      state.flow = undefined;
+      return false;
+
+    case 'screenshot': {
+      // Task 13.1: "I read 6 payments, £84.20, … Add them?". Yes adds the rows as one batch (screenshotTurn.ts screenshotFlowTurn: checked
+      // again against what is counted now; one undo takes the whole batch back); no adds nothing. Anything else, or SCREENSHOT_ENABLED
+      // unset (a question saved while it was on): dropped and the message is read fresh; nothing is added (FAIL-SAFE, a user's sentence).
+      state.flow = undefined;
+      if (!screenshotsOn()) return false;
+      const answer = yes || optionKey === '1' || screenshotYes(raw) ? true : no || optionKey === '2' ? false : null;
+      if (answer === null) return false;
+      await screenshotFlowTurn({
+        deps: c.deps, userId: c.userId, state, now: c.now, say: (kind, text) => say(c, kind, text), remember: (ch) => remember(c, ch),
+        canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
+      }, flow, answer);
       return true;
     }
   }
 }
 
 // ---------------------------------------------------------------------------
-// Goals (PLAN.md 7.2)
+// Goals (PLAN.md section 8.7)
 // ---------------------------------------------------------------------------
 
 type GoalFlow = Extract<FlowState, { type: 'goal' }>;
@@ -404,6 +1263,7 @@ async function startGoal(
   c.state.flow = {
     type: 'goal', awaiting: 'name',
     draft: { name: seed.name, target: seed.target, ...(seed.targetDate ? { targetDate: seed.targetDate } : {}) },
+    at: nowIso(c),
   };
   await advanceGoal(c, snap);
 }
@@ -411,10 +1271,12 @@ async function startGoal(
 /** Ask for the next missing piece (name, then amount, then date), or show the plan once there is enough. */
 async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
   const flow = c.state.flow as GoalFlow;
+  flow.at = nowIso(c); // every goal question is a new question: the flow's clock starts again
   const d = flow.draft;
-  if (!d.name) { flow.awaiting = 'name'; return say(c, 'reply', copy.goalAsk('name')); }
-  if (!d.target) { flow.awaiting = 'target'; return say(c, 'reply', copy.goalAsk('target')); }
-  if (d.targetDate === undefined) { flow.awaiting = 'date'; return say(c, 'reply', copy.goalAsk('date')); }
+  const known = { name: d.name, target: d.target };
+  if (!d.name) { flow.awaiting = 'name'; return say(c, 'reply', copy.goalAsk('name', known)); }
+  if (!d.target) { flow.awaiting = 'target'; return say(c, 'reply', copy.goalAsk('target', known)); }
+  if (d.targetDate === undefined) { flow.awaiting = 'date'; return say(c, 'reply', copy.goalAsk('date', known)); }
 
   const proposal = proposeGoal({
     name: d.name, target: d.target, ...(d.targetDate ? { targetDate: d.targetDate } : {}), today: snap.today,
@@ -428,12 +1290,14 @@ async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
 async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): Promise<void> {
   const norm = normaliseText(raw);
   if (flow.awaiting === 'name') {
-    const name = cleanGoalName(raw);
+    // "it's for Abu Dhabi", "a trip to Italy": the phrase parser finds the name inside a
+    // sentence; a bare reply ("Abu Dhabi") is the name as typed.
+    const name = parseGoalPhrase(raw, snap.today).name ?? cleanGoalName(raw);
     if (!name) return say(c, 'reply', copy.goalAsk('name'));
     flow.draft.name = name;
   } else if (flow.awaiting === 'target') {
     const target = parseBareAmount(raw) ?? amountOf(raw);
-    if (!target || target > 100_000_000) return say(c, 'reply', afford.goalTargetAgain());
+    if (!target || target > threshold('amount_cap')) return say(c, 'reply', afford.goalTargetAgain());
     flow.draft.target = target;
   } else if (flow.awaiting === 'date') {
     if (/^(?:skip|no rush|none|no date|not sure|dont know|don't know|later|whenever|no|nope|n\/a)$/.test(norm)) {
@@ -448,9 +1312,15 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
   return advanceGoal(c, snap);
 }
 
+/**
+ * A goal named while linking (the first chat): the budget message that follows says what the goal does to the week (and the goal's own
+ * line), so its own "Done, it's on" text would be a third message in a row. Only then is it left out (brain/linking.ts continueAfterGoal).
+ */
+const linkingGoal = (c: Ctx): boolean => c.state.onboarding?.step === 'goal_flow';
+
 async function cancelGoalFlow(c: Ctx): Promise<boolean> {
   c.state.flow = undefined;
-  await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled' }));
+  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled' }));
   return true;
 }
 
@@ -485,8 +1355,9 @@ async function activate(c: Ctx, proposal: GoalProposal): Promise<void> {
   const goal = activateGoal(proposal, `g_${c.now.getTime().toString(36)}_${state.goals.length}`, nowIso(c));
   state.goals.push(goal);
   state.flow = undefined;
+  remember(c, { kind: 'goal_new', goalId: goal.id, goalName: goal.name });
   const change = recomputePlan(state, c.now);
-  await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget }));
+  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget }));
 }
 
 async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Pence): Promise<void> {
@@ -505,11 +1376,12 @@ async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Penc
   } else {
     // More than one goal and none named: ask which, never pick one.
     const options: Intent[] = open.slice(0, 4).map((g) => ({ type: 'goal_add_money', goalName: g.name, amount }));
-    state.flow = { type: 'clarify', originalText: '', options, attempts: 0 };
+    state.flow = { type: 'clarify', originalText: '', options, attempts: 0, at: nowIso(c) };
     return say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
   }
   const updated = addToGoal(goal, amount);
   state.goals = state.goals.map((g) => (g.id === goal.id ? updated : g));
+  remember(c, { kind: 'goal_add', goalId: goal.id, goalName: goal.name, amount, wasStatus: goal.status });
   if (updated.status === 'done') {
     const change = recomputePlan(state, c.now);
     return say(c, 'goal_update', copy.goalUpdate({ kind: 'done', goal: updated, budgetNow: change.snapshot.plan.budget }));
@@ -529,6 +1401,7 @@ async function moveLeftover(c: Ctx, amount: Pence, goalId: string): Promise<void
   if (!goal) return say(c, 'reply', copy.leftoverKept({ amount }));
   const updated = addToGoal(goal, amount);
   state.goals = state.goals.map((g) => (g.id === goal.id ? updated : g));
+  remember(c, { kind: 'goal_add', goalId: goal.id, goalName: goal.name, amount, wasStatus: goal.status });
   if (updated.status === 'done') {
     const change = recomputePlan(state, c.now);
     return say(c, 'goal_update', copy.goalUpdate({ kind: 'done', goal: updated, budgetNow: change.snapshot.plan.budget }));
@@ -540,27 +1413,620 @@ async function moveLeftover(c: Ctx, amount: Pence, goalId: string): Promise<void
 // Cash spends
 // ---------------------------------------------------------------------------
 
-async function logSpend(c: Ctx, intent: { amount: Pence; label?: string; category?: Category }, raw = ''): Promise<void> {
+type SamePaymentFlow = Extract<FlowState, { type: 'same_payment' }>;
+
+/** The answer to "Is that the £12 Pret from the bank?": yes keeps one payment, no keeps both; either way it is not asked again. */
+async function resolveSamePayment(c: Ctx, flow: SamePaymentFlow, yes: boolean): Promise<void> {
+  const { state } = c;
+  state.flow = undefined;
+  const bank = state.txns.find((t) => t.id === flow.bankId);
+  const cash = state.txns.find((t) => t.id === flow.cashId);
+  if (!bank || !cash) return say(c, 'reply', afford.noted());
+  bank.cashMatched = true;
+  if (yes) state.txns = state.txns.filter((t) => t.id !== flow.cashId);
+  // The figure the question held back, as it stands after the answer (yes counts the payment once, no keeps both).
+  const after = refresh(state, c.now);
+  const figure = copy.spendFigure({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) });
+  await say(c, 'reply', `${yes ? samePaymentYes() : samePaymentNo()} ${figure}`);
+  overSaid(state, after);
+}
+
+/** A reply that carried the over-budget line counts as today's over alert (and the week's, when it said the week is over). */
+function overSaid(state: UserState, after: Snapshot): void {
+  // spendFigure says the week is over whenever it is, so that counts as the week's alert even when today is not over (a spend dated
+  // yesterday that takes the week over, DATED_SPEND). For a spend today, over the week always means over today too, as before.
+  if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
+  if (!after.day.overToday) return;
+  state.flags.overAlertDay = after.today;
+}
+
+/**
+ * The question goes stale: when the user's local day ends, or when a newer question has been asked since (a "yes" must answer that one,
+ * not this). Nothing is merged either way.
+ */
+function expireSamePayment(c: Ctx, today: IsoDay): void {
+  const flow = c.state.flow;
+  if (flow?.type !== 'same_payment') return;
+  if (flow.day !== today || c.state.questions.some((q) => q.status === 'asked' && (q.askedAt ?? '') >= flow.at)) c.state.flow = undefined;
+}
+
+/** 'PRET A MANGER 4821' -> 'Pret A Manger' for a sentence: capitals and card numbers are the bank's, not how a person says it. */
+function sentenceCase(raw: string): string {
+  const w = raw.toLowerCase().replace(/[^a-z' &-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return w.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()) || 'payment';
+}
+
+/**
+ * DATED_SPEND (task 8.6 follow-up): may a spend the person dated ("yesterday") go on that day? Only a day of this budget week that Stash
+ * counts: not before the week's first counted day (the week start, or the join day), not on or before the last Sunday review, never after
+ * today. The same rule as moving a spend's day ("that was yesterday").
+ */
+function datedSpendAllowed(c: Ctx, day: IsoDay, snap: Snapshot): boolean {
+  const reviewed = lastReviewDay(c);
+  return day >= snap.plan.countFrom && day >= snap.plan.weekStart && day <= snap.today && !(reviewed !== undefined && day <= reviewed);
+}
+
+/** A run of 6 or more digits, with at most one space, dot or hyphen between two: a sort code, an account number, a NUBAN. */
+const DETAIL_DIGITS = /\d(?:[ .-]?\d){5,}/g;
+
+/**
+ * SPEND_LABEL_PRIVACY (run 7 tester, defect 4): a logged spend's label never keeps bank details, in any flag state. When the message
+ * held a sort code with an account number, or a NUBAN (prompt.ts hasBankDetails), the label is only the spend words after "on" at
+ * its end ("…87654321 and I spent £4 on coffee" -> 'coffee'), else none (the plain cash spend): the account name typed beside the
+ * numbers is never kept, shown or said back. Any other label loses runs of 6 or more digits. The amount is untouched (money out is
+ * still counted).
+ */
+function spendLabel(label: string | undefined, raw: string): string | undefined {
+  const l = label?.trim();
+  if (!l) return undefined;
+  if (hasBankDetails(raw) || hasBankDetails(l)) {
+    const on = raw.toLowerCase().trim().replace(/[.!?]+$/, '').match(/\bon ((?:an? |the |some |my )?[a-z][a-z' ]{0,28})$/)?.[1]?.trim();
+    return on?.replace(/^(?:an?|the|some|my) /, '') || undefined;
+  }
+  DETAIL_DIGITS.lastIndex = 0;
+  if (!DETAIL_DIGITS.test(l)) return l;
+  return l.replace(DETAIL_DIGITS, ' ').replace(/(?:^|\s)[-.]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || undefined;
+}
+
+async function logSpend(
+  c: Ctx, intent: { amount: Pence; label?: string; category?: Category; day?: IsoDay }, raw = '',
+  /** Task 10.3: the amount is shown exactly ('£15.20', not '£15') in the reply, as the receipt question showed it. */
+  o: {
+    exact?: boolean;
+    /**
+     * Task 11.1: a line to put in this reply (the "Split saved" line), made once the reply's shape is known: `asking` is true when the
+     * reply holds the same-payment question (the line then goes before it, and must not ask). `asks`: the line is the reply's question.
+     */
+    tail?: (asking: boolean) => { text: string; asks: boolean };
+    /** Task 11.1: the person just said this spend is not that payment ("Is this the £60 Dishoom payment…?" "no"): not asked about it again. */
+    notSameAs?: string;
+    /**
+     * Run 7 tester, defect 3: the log raises no question of its own in this turn (afterNewTxns `silent`: for a cash log that only
+     * holds back step 3, "I spotted something new…"). A split's yes sets it: that reply already holds the split's own question.
+     */
+    noQuestion?: boolean;
+  } = {},
+): Promise<void> {
   const { state, deps } = c;
-  const label = intent.label?.trim() || undefined;
+  const shown$ = (text: string): string => (o.exact ? text.replace(`Got it, ${formatMoney(intent.amount)}`, `Got it, ${formatExact(intent.amount)}`) : text);
+  const label = spendLabel(intent.label, raw);
+  const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
+  // A day that is not today and not a counted day of this week: nothing is logged, one line (FAIL-SAFE: never filed under today).
+  const dated = intent.day !== undefined && intent.day !== today ? intent.day : undefined;
+  if (dated !== undefined && !datedSpendAllowed(c, dated, refresh(state, c.now))) {
+    return say(c, 'reply', copy.notASpend('other_day', { amount: intent.amount }));
+  }
   const txn: Txn = {
     id: `cash_${c.now.getTime().toString(36)}_${state.txns.length}`,
-    date: toIsoDay(c.now),
+    date: dated ?? today,
     amount: -Math.abs(intent.amount),
     description: (label ?? 'cash spend').toUpperCase(),
     type: 'cash_manual',
     category: intent.category ?? guessCategory(label),
   };
   // Source 'cash': events sends no separate over alert, this reply says it.
-  await afterNewTxns(deps, c.userId, [txn], { source: 'cash' });
+  await afterNewTxns(deps, c.userId, [txn], { source: 'cash', ...(o.noQuestion ? { silent: true } : {}) });
   const after = refresh(state, c.now);
   const tomorrow = tomorrowDaily(after.plan, after.day);
   // Echo their own words ('on a haircut', not 'on haircut') when the label ends their message.
   const onPhrase = raw.toLowerCase().trim().replace(/[.!]+$/, '').match(/\bon ((?:an? |the |some |my )?[a-z][a-z' ]{0,28})$/)?.[1]?.trim();
   const shown = label && onPhrase && onPhrase.endsWith(label.toLowerCase()) ? onPhrase : label;
-  await say(c, 'reply', copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow }));
-  if (after.day.overToday) {
-    state.flags.overAlertDay = after.today;
-    if (after.day.overWeek) state.flags.overWeekAlertWeek = after.plan.weekStart;
+  remember(c, { kind: 'spend', txn: { ...txn }, ...(shown ? { shown } : {}) });
+  // A real bank is linked and the same payment is already there: one message, the short acknowledgement and the one question
+  // (yes keeps one, no keeps both). Never assumed; until they answer both count.
+  const same = state.bank && !state.flow && !askedQuestion(state) ? lookalikeFor(txn, state.txns.filter((t) => t.id !== txn.id && t.id !== o.notSameAs)) : undefined;
+  if (same) {
+    // The figure (and any over-budget line) waits for the answer, which changes it: the yes or no reply says it.
+    state.flow = { type: 'same_payment', cashId: txn.id, bankId: same.id, at: nowIso(c), day: after.today };
+    const ask = samePaymentAsk({ amount: formatMoney(intent.amount), what: sentenceCase(same.counterparty ?? same.description) });
+    const tail = o.tail ? ` ${o.tail(true).text}` : '';
+    await say(c, 'question', shown$(`${copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) })}${tail} ${ask}`));
+    return;
+  }
+  // A spend put on yesterday says so ("Got it, £20 on lunch yesterday."); the figure after it is today's, with yesterday's spend counted.
+  const logged = copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) });
+  const tail = o.tail?.(false);
+  await say(c, tail?.asks ? 'question' : 'reply', shown$(dated ? `${logged.replace(/\.$/, ' yesterday.')} ${copy.spendFigure({ day: after.day, tomorrow })}`
+    : copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow })) + (tail ? ` ${tail.text}` : ''));
+  overSaid(state, after);
+}
+
+// ---------------------------------------------------------------------------
+// Undo and correct (task 4.2)
+// ---------------------------------------------------------------------------
+//
+// What Stash changes from a person's own text is kept in `state.undo` (the newest UNDO_KEEP, each UNDO_WINDOW_MS old at most): a logged
+// spend, an edit to one, money put into a goal, a goal started, an answer to a question. "undo" puts back the NEWEST one and only that
+// one; once it is undone, a second "undo" says so and touches nothing, and only "undo the one before" goes further back.
+// FAIL-SAFE (a user's sentence): when it is not certain which item "that" is, NOTHING changes and one short line names the likely one.
+// Never more than one item per message. A bank payment is never removed and its amount and day are the bank's (a bank payment may be
+// re-categorised or marked as not spending, which only changes how Stash counts it). Nothing before the last Sunday review is touched.
+// A new amount comes only from the person's sentence (the existing amount reader); the engine recomputes every other figure.
+
+/** Add the change to what can be undone; the oldest fall off. */
+function remember(c: Ctx, change: UndoChange): void {
+  const list = c.state.undo ?? (c.state.undo = []);
+  list.push({ at: nowIso(c), change });
+  c.stamp = true;
+  if (list.length > UNDO_KEEP) list.splice(0, list.length - UNDO_KEEP);
+}
+
+/** When the last Sunday review went out (it locks everything before it), or undefined when none has. */
+function lastReviewAt(state: UserState): number | undefined {
+  for (let i = state.outbox.length - 1; i >= 0; i--) {
+    if (state.outbox[i].kind === 'weekly_review') {
+      const t = Date.parse(state.outbox[i].at);
+      return Number.isFinite(t) ? t : undefined;
+    }
+  }
+  return undefined;
+}
+
+/** The local day of the last review (items dated on or before it belong to a reviewed week), or undefined. */
+function lastReviewDay(c: Ctx): IsoDay | undefined {
+  const at = lastReviewAt(c.state);
+  return at === undefined ? undefined : toLocalIsoDay(new Date(at), timeZoneFor(c.state.profile));
+}
+
+/** Can this change still be undone? 'old': outside the window. 'review': from before the last Sunday review. */
+function recordLimit(c: Ctx, rec: UndoRecord): 'ok' | 'old' | 'review' {
+  const at = Date.parse(rec.at);
+  if (!Number.isFinite(at) || c.now.getTime() - at > UNDO_WINDOW_MS || at > c.now.getTime()) return 'old';
+  const review = lastReviewAt(c.state);
+  return review !== undefined && at < review ? 'review' : 'ok';
+}
+
+/** When a cash log was made, read from its id (`cash_<time in base 36>_<n>`), or undefined when it cannot be read. */
+function loggedAt(t: Txn): number | undefined {
+  const m = t.id.match(/^cash_([0-9a-z]+)_\d+$/);
+  const ms = m ? parseInt(m[1], 36) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
+/**
+ * A payment the person may correct: money out, not from a reviewed week, and inside the window EXACTLY as undo has it
+ * (UNDO_WINDOW_MS): a cash log by the time it was logged. A bank payment has only its day, so it counts only when its whole day is
+ * after the day the window starts (FAIL-SAFE: a payment that may be older than the window is not touched).
+ */
+function correctable(c: Ctx, t: Txn): boolean {
+  if (t.amount >= 0) return false;
+  const reviewed = lastReviewDay(c);
+  if (reviewed !== undefined && t.date <= reviewed) return false;
+  const at = isOwnEntry(t) ? loggedAt(t) : undefined;
+  if (at !== undefined) return c.now.getTime() - at <= UNDO_WINDOW_MS;
+  return t.date > toLocalIsoDay(new Date(c.now.getTime() - UNDO_WINDOW_MS), timeZoneFor(c.state.profile));
+}
+
+/**
+ * Is the newest change the LAST thing that happened? Nothing from them and nothing from Stash (of any kind) since the turn that made it
+ * (state.undoTurn), apart from the message being read now. Otherwise "that" is not certain: nothing changes and Stash asks which one.
+ */
+function isLastThing(c: Ctx): boolean {
+  const t = c.state.undoTurn;
+  return !!t && t.inbox === c.state.inbox.length - 1 && t.outbox === c.state.outbox.length;
+}
+
+/** One the person logged themselves by text (cash): its amount and day are theirs to change. A bank payment is not. */
+const isOwnEntry = (t: Txn): boolean => t.id.startsWith('cash_') && t.account === undefined;
+
+/** What to call an item in a reply: the person's own words for a log ('a haircut'; "cash spend" has no name), the bank's cleaned name for a bank payment. */
+function itemLabel(c: Ctx, t: Txn): string | undefined {
+  if (isOwnEntry(t)) {
+    const said = (c.state.undo ?? []).find((r) => r.change.kind === 'spend' && r.change.txn.id === t.id)?.change;
+    if (said && said.kind === 'spend' && said.shown) return said.shown;
+    const d = t.description.toLowerCase();
+    return d === 'cash spend' ? undefined : d;
+  }
+  return sentenceCase(bankName(t));
+}
+
+/** Where today stands now (the engine's own line), for the end of an undo or correction. */
+function standing(c: Ctx): string {
+  return copy.todayLine(refresh(c.state, c.now).day);
+}
+
+/**
+ * Returns true when the text was an undo or correction and has been answered; false when it is not one in this situation and
+ * must be routed as usual (a bare "it was £15" while a question or a flow is open, or with nothing recent to change).
+ */
+async function correct(c: Ctx, cor: Correction, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  if (cor.type === 'undo') { await undoLast(c, { older: cor.older, ask: false }); return true; }
+  if (cor.type === 'undo_ref') return undoNamed(c, cor);
+  if (cor.type === 'wrong' && !cor.fix) { await undoLast(c, { older: false, ask: true }); return true; }
+  const fix: TxnCorrection = cor.type === 'wrong' ? (cor.fix as TxnCorrection) : cor;
+  // A goal is being set up ("make that £1500" is its target) or a weekly amount is being asked for: that flow has the sentence. Any other
+  // flow (a menu, a "same payment?" question) cannot be answered by one of these. ("that's wrong, it was £15" says it is a correction.)
+  if (cor.type !== 'wrong' && (state.flow?.type === 'goal' || state.flow?.type === 'free_text_answer')) return false;
+  // A bare "it was £15" / "it was for food" with a question waiting is that question's answer. It must name the amount, say "not X",
+  // "make that" or "should be" to be a correction then.
+  if (!fix.explicit && latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) return false;
+  return fixItem(c, fix, snap);
+}
+
+// ---- undo -------------------------------------------------------------------
+
+/** What a change is called, and the words that name it exactly ("undo the £12 on lunch"): for "Do you mean...?" and for matching a named undo. */
+function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; amount?: Pence; text: string } {
+  const ch = rec.change;
+  // (a top-up is named by its amount and the goal's name; the words "<name> goal" belong to the goal being STARTED, so "delete my holiday goal" never undoes a top-up)
+  const goalLine = (name: string, amount: Pence) => ({ what: `the ${formatExact(amount)} you put in ${name}`, say: `undo the ${formatExact(amount)} in ${name}`, amount, text: name.toLowerCase() });
+  switch (ch.kind) {
+    case 'spend':
+    case 'txn_edit': {
+      const was = ch.kind === 'spend' ? ch.txn : ch.after;
+      const txn = c.state.txns.find((t) => t.id === was.id) ?? was; // as it stands now (a changed amount is the one to name)
+      const label = itemLabel(c, txn);
+      const amount = -txn.amount;
+      const tail = label ? ` on ${label}` : '';
+      return { what: `the ${formatExact(amount)}${tail}`, say: `undo the ${formatExact(amount)}${tail}`, amount, text: `${label ?? ''} ${txn.description}`.toLowerCase() };
+    }
+    case 'goal_add': return goalLine(ch.goalName, ch.amount);
+    case 'goal_new': return { what: `your ${ch.goalName} goal`, say: `undo the ${ch.goalName} goal`, text: `${ch.goalName} goal`.toLowerCase() };
+    case 'answer': return { what: `your answer "${ch.label}"`, say: 'undo my answer', text: `answer ${ch.label}`.toLowerCase() };
+    case 'split_new': case 'split_cancel': return splitCopy.splitChangeName(ch.kind, ch.label);
+    case 'split_paid': return splitCopy.splitChangeName(ch.kind, ch.label, ch.before.name);
+    case 'category_plan': return { what: 'your budget by category', say: 'undo the budget by category', text: 'budget by category plan' };
+    case 'screenshot_batch': return describeScreenshotBatch(ch);
+    case 'owe': return describeOwe(c.state, ch);
+  }
+}
+
+async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<void> {
+  const list = c.state.undo ?? [];
+  const nothing = () => say(c, 'reply', o.ask ? copy.wrongNothing() : copy.nothingToUndo());
+  const newest = list[list.length - 1];
+  if (!newest || recordLimit(c, newest) === 'old') return nothing();
+  let rec: UndoRecord | undefined = newest;
+  if (o.older) {
+    rec = list.slice(0, -1).reverse().find((r) => !r.undone);
+    if (!rec) { c.stamp = true; return say(c, 'reply', copy.nothingBefore()); }
+    if (recordLimit(c, rec) === 'old') return nothing();
+  } else if (newest.undone) {
+    c.stamp = true; // "undo the one before" may follow this line
+    return say(c, 'reply', copy.alreadyUndone());
+  }
+  if (recordLimit(c, rec) === 'review') return say(c, 'reply', copy.beforeReview());
+  // FAIL-SAFE: only the last thing that happened is undone on "undo" / "that's wrong". With a text or a message of Stash's in between,
+  // "that" may be anything: nothing changes, the likely one is named, and the person says it in full.
+  if (!isLastThing(c)) {
+    const d = describeChange(c, rec);
+    return say(c, 'reply', copy.didYouMeanUndo({ what: d.what, say: d.say }));
+  }
+  const out = performUndo(c, rec, o.ask);
+  if (!out.blocked) { rec.undone = true; c.stamp = true; }
+  await say(c, out.kind, out.text);
+}
+
+/** "undo the £12 lunch", "undo the £20 in Holiday", "undo my answer": the named change (the newest that fits), wherever it is in the list. */
+async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[] }): Promise<boolean> {
+  const list = c.state.undo ?? [];
+  const rec = [...list].reverse().find((r) => {
+    const d = describeChange(c, r);
+    // "undo the £20 in Holiday goal" says the amount, so the word "goal" adds nothing; without an amount "<name> goal" is the goal itself.
+    const words = ref.amount === undefined ? ref.words : ref.words.filter((w) => w !== 'goal');
+    return (ref.amount === undefined || d.amount === ref.amount) && words.every((w) => d.text.includes(w));
+  });
+  if (!rec) {
+    // "undo the £12 lunch" with no such change says so. Something that only looks like it ("delete my savings goal") is routed as usual.
+    if (ref.amount === undefined) return false;
+    await say(c, 'reply', copy.noSuchChange());
+    return true;
+  }
+  const limit = recordLimit(c, rec);
+  if (limit === 'old') await say(c, 'reply', copy.nothingToUndo());
+  else if (rec.undone) { c.stamp = true; await say(c, 'reply', copy.alreadyUndone()); }
+  else if (limit === 'review') await say(c, 'reply', copy.beforeReview());
+  else {
+    const out = performUndo(c, rec, false);
+    if (!out.blocked) { rec.undone = true; c.stamp = true; }
+    await say(c, out.kind, out.text);
+  }
+  return true;
+}
+
+/** Put one change back. Returns the one line to say (and, for a re-opened question with `ask`, its kind). */
+function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKind; text: string; /** nothing was changed: the change is still there to undo */ blocked?: true } {
+  const { state } = c;
+  // "that's wrong": the undone line, then the one question. With an item that can be put right by an amount, the next bare amount does it
+  // (a redo flow, stamped now); otherwise the person is asked to say it in full.
+  const reply = (undone: string, redo?: { item: Extract<FlowState, { type: 'redo' }>['item']; left: string; was: Pence }) => {
+    if (!ask) return { kind: 'reply' as const, text: undone };
+    if (!redo) return { kind: 'reply' as const, text: copy.thenTellMe(undone) };
+    state.flow = { type: 'redo', at: nowIso(c), ...redo };
+    return { kind: 'reply' as const, text: copy.thenAskWhat(undone) };
+  };
+  const ch = rec.change;
+  switch (ch.kind) {
+    case 'spend': {
+      const here = state.txns.find((t) => t.id === ch.txn.id);
+      if (!here) return { kind: 'reply', text: copy.alreadyGone() };
+      state.txns = state.txns.filter((t) => t.id !== ch.txn.id);
+      // "Is that the £12 Pret from the bank?" was about this log: with it gone there is nothing to answer.
+      if (state.flow?.type === 'same_payment' && state.flow.cashId === ch.txn.id) state.flow = undefined;
+      const label = itemLabel(c, ch.txn);
+      const d = ch.txn.description.toLowerCase();
+      return reply(copy.undoneSpend({ amount: -ch.txn.amount, label, figure: standing(c) }), {
+        item: { kind: 'spend', ...(d !== 'cash spend' ? { label: d } : {}), ...(ch.txn.category ? { category: ch.txn.category } : {}),
+          ...(ch.txn.date !== toLocalIsoDay(c.now, timeZoneFor(state.profile)) ? { day: ch.txn.date } : {}) },
+        left: copy.staysRemoved({ what: `the ${formatExact(-ch.txn.amount)}${label ? ` on ${label}` : ''}` }), was: -ch.txn.amount,
+      });
+    }
+    case 'txn_edit': {
+      const here = state.txns.find((t) => t.id === ch.before.id);
+      if (!here) return { kind: 'reply', text: copy.alreadyGone() };
+      // Only the field this change touched goes back (a newer change to the same payment, reached by "the one before", stays).
+      const b = ch.before;
+      state.txns = state.txns.map((t) => (t.id !== b.id ? t : ch.what === 'amount' ? { ...t, amount: b.amount } : ch.what === 'day' ? { ...t, date: b.date }
+        : ch.what === 'category' ? withCategory(t, b.category) : { ...withCategory(t, b.category), type: b.type }));
+      if (state.flow?.type === 'same_payment' && state.flow.cashId === ch.before.id) state.flow = undefined;
+      return reply(copy.undoneEdit({ amount: -ch.before.amount, label: itemLabel(c, ch.before), what: ch.what, figure: ch.what === 'category' ? undefined : standing(c) }),
+        ch.what === 'amount' ? { item: { kind: 'amount', from: -ch.before.amount }, left: copy.staysAt({ amount: -ch.before.amount }), was: -ch.before.amount } : undefined);
+    }
+    case 'goal_add': {
+      const goal = state.goals.find((g) => g.id === ch.goalId);
+      if (!goal) return { kind: 'reply', text: copy.alreadyGone() };
+      const back = { ...goal, saved: Math.max(0, goal.saved - ch.amount), status: goal.status === 'done' && ch.wasStatus !== 'done' ? ch.wasStatus : goal.status };
+      state.goals = state.goals.map((g) => (g.id === goal.id ? back : g));
+      if (back.status !== goal.status) recomputePlan(state, c.now); // a goal that was finished had freed its weekly part: it is taken again
+      return reply(copy.undoneGoalAdd({ amount: ch.amount, goal: back }), {
+        item: { kind: 'goal_add', goalName: ch.goalName }, left: copy.staysOutOfGoal({ amount: ch.amount, name: ch.goalName }), was: ch.amount,
+      });
+    }
+    case 'goal_new': {
+      if (!state.goals.some((g) => g.id === ch.goalId)) return { kind: 'reply', text: copy.alreadyGone() };
+      // Money has been put in since: taking the goal away would lose it. The top-up is undone first (one change at a time); nothing changes now.
+      if ((state.undo ?? []).some((r) => !r.undone && r.change.kind === 'goal_add' && r.change.goalId === ch.goalId && r.at >= rec.at && r !== rec)) {
+        return { kind: 'reply', text: copy.goalHasMoney({ name: ch.goalName }), blocked: true };
+      }
+      state.goals = state.goals.filter((g) => g.id !== ch.goalId);
+      recomputePlan(state, c.now);
+      return reply(copy.undoneGoalNew({ name: ch.goalName }));
+    }
+    case 'answer': {
+      // The rules and the question go back exactly as they were: the question is open again (asked now, so a "1" can answer it).
+      const same = (a: AnswerRule, b: AnswerRule) => JSON.stringify(a) === JSON.stringify(b);
+      const kept = state.rules.filter((x) => !ch.added.some((a) => same(a, x)));
+      state.rules = [...kept, ...ch.displaced.filter((d) => !kept.some((x) => same(x, d))).map((d) => ({ ...d }))];
+      const reopened: Question = { ...ch.question, status: 'asked', askedAt: nowIso(c) }; // (kept as it stood before the answer: no answer on it)
+      // (an answered question may no longer be in the list once its answer applies: it is put back, then the engine re-reads everything.)
+      state.questions = state.questions.some((x) => x.id === reopened.id) ? state.questions.map((x) => (x.id === reopened.id ? reopened : x)) : [...state.questions, reopened];
+      const change = recomputePlan(state, c.now);
+      const week = weekChange(change.before, change.after);
+      const undone = copy.undoneAnswer({ label: ch.label, week });
+      // "that's wrong": ask the question again, as the one question of this message. A plain undo only says it is open again.
+      if (ask) return { kind: 'question', text: `${undone}\n\n${copy.question(reopened, 0, 0)}` };
+      return { kind: 'reply', text: `${undone} The question is open again.` };
+    }
+    // Task 11.1: a split saved by a yes (and the spend that yes logged), "Jay paid", "cancel the dinner split": each put back exactly.
+    case 'split_new': {
+      if (!undoSplitNew(state, ch)) return { kind: 'reply', text: copy.alreadyGone() };
+      const txn = ch.txn && state.txns.find((t) => t.id === ch.txn!.id);
+      if (txn) {
+        state.txns = state.txns.filter((t) => t.id !== txn.id);
+        if (state.flow?.type === 'same_payment' && state.flow.cashId === txn.id) state.flow = undefined;
+      }
+      const shownLabel = txn ? itemLabel(c, ch.txn!) : undefined;
+      return reply(splitCopy.undoneSplitNew({
+        label: ch.label || undefined,
+        ...(txn ? { spend: { amount: -txn.amount, ...(shownLabel ? { label: shownLabel } : {}), currency: currentCurrency() }, figure: standing(c) } : {}),
+      }));
+    }
+    case 'split_paid': {
+      const person = undoSplitPaid(state, ch);
+      if (!person) return { kind: 'reply', text: copy.alreadyGone() };
+      return reply(splitCopy.undonePaid({ name: person.name, left: splitLeft(person), label: ch.label || undefined, currency: currentCurrency() }));
+    }
+    case 'split_cancel': {
+      if (!undoSplitCancel(state, ch)) return { kind: 'reply', text: copy.alreadyGone() };
+      return reply(splitCopy.undoneCancel(ch.label || undefined));
+    }
+    // Task 12.2: a budget by category saved by a yes: the one before it back (or none), only while it is still the one saved.
+    case 'category_plan': {
+      const done = undoCategoryPlan(state, ch);
+      if (done === 'changed') return { kind: 'reply', text: planCopy.planChangedSince(), blocked: true };
+      return reply(planCopy.undonePlan(done === 'restored'));
+    }
+    // Task 13.1: the spends one yes added from a bank-app screenshot, all of them, and nothing else.
+    case 'screenshot_batch': {
+      const line = undoScreenshotBatch(state, ch, c.now);
+      return line ? reply(line) : { kind: 'reply', text: copy.alreadyGone() };
+    }
+    // Run 8 task 17.3: "I owe Jay £20", "paid Jay" or "cancel what I owe Jay": the record exactly as it was (a new one removed).
+    case 'owe': {
+      const line = undoOwe(state, ch);
+      return line ? reply(line) : { kind: 'reply', text: copy.alreadyGone() };
+    }
+  }
+}
+
+// ---- correct ----------------------------------------------------------------
+
+/**
+ * The reply to "What should it be?" after "that's wrong" took something back: a bare amount puts it right on the same item (the spend is
+ * logged again, the money goes into the goal again, the payment gets that amount); "it was rent" or anything else that is not an answer
+ * leaves it as it is, with one line. The flow lapses with the next message, or after OPEN_QUESTION_MS (or a newer question from Stash),
+ * and then the person is told too. Returns false when the text is not for this flow and must be routed as usual.
+ */
+async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const flow = state.flow as Extract<FlowState, { type: 'redo' }>;
+  state.flow = undefined; // used up by this message, whatever it is
+  if (cor && (cor.type === 'undo' || cor.type === 'undo_ref' || cor.type === 'wrong')) return false;
+  // A lone digit is a menu number, not an amount ("1" is not £1).
+  let amount = /^\s*(?:option\s*|#)?\d\s*[.)]?\s*$/.test(raw) ? null : parseBareAmount(raw);
+  // "it was £15", "make that £15", "it should be £15 not £12": an amount correction is the answer too, when it is about the amount taken back
+  // (a "not £9" that is not the amount taken back is about something else: not an answer).
+  if (amount === null && cor?.type === 'amount' && (cor.from === undefined || cor.from === flow.was)) amount = cor.to;
+  const answering = amount !== null || cor?.type === 'kind';
+  const fresh = recent(flow.at, c.now) && !state.questions.some((q) => q.status === 'asked' && q.askedAt && q.askedAt > flow.at);
+  if (!fresh || amount === null) {
+    if (answering) { await say(c, 'reply', flow.left); return true; }
+    const own = rr.confidence >= RULES_SURE && !['unknown', 'smalltalk', 'answer', 'confirm', 'decline'].includes(rr.intent.type);
+    if (own || !fresh) return false;
+    await say(c, 'reply', flow.left);
+    return true;
+  }
+  if (amount > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
+  const item = flow.item;
+  if (item.kind === 'spend') await logSpend(c, { amount, ...(item.label ? { label: item.label } : {}), ...(item.category ? { category: item.category } : {}), ...(item.day ? { day: item.day } : {}) });
+  else if (item.kind === 'goal_add') await addMoneyToGoal(c, item.goalName, amount);
+  else await fixItem(c, { type: 'amount', to: amount, from: item.from, explicit: true }, snap);
+  return true;
+}
+
+/** The payment with its category set, or with none (a payment that had none gets none back). */
+function withCategory(t: Txn, category: Category | undefined): Txn {
+  const { category: _was, ...rest } = t;
+  return category ? { ...rest, category } : rest;
+}
+
+/** `line` is said when it is not a correction in this place (`pass`: route it as usual instead); `ask`: it is said even for a bare sentence (it names the likely item). */
+type Found = { txn: Txn } | { line: string; pass?: true; ask?: true };
+
+/** Which payment a correction is about: the one named by its amount (the newest such), else the one Stash just changed. */
+function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Found {
+  const { state } = c;
+  const ref = fix.type === 'amount' ? fix.from : fix.amount;
+  const categoryNow = (t: Txn): Category | undefined => snap.analysis.txns.find((x) => x.id === t.id)?.category ?? t.category;
+  const from = fix.type === 'category' ? fix.from : undefined;
+  if (ref !== undefined) {
+    // Newest first: by day, then the later one in the list. FAIL-SAFE: a payment from the reviewed past or older than the window is not
+    // touched, even when it is the only one with that amount.
+    const same = state.txns.map((t, i) => ({ t, i })).filter((x) => x.t.amount === -ref)
+      .sort((a, b) => (a.t.date === b.t.date ? b.i - a.i : a.t.date < b.t.date ? 1 : -1));
+    const ok = same.filter((x) => correctable(c, x.t));
+    // "the £12 was for food, not transport": only a payment that IS in the category it is said not to be can be the one. None: nothing is
+    // changed and the person is asked; several: the newest.
+    const named = from ? ok.filter((x) => categoryNow(x.t) === from) : ok;
+    if (named.length) return { txn: named[0].t };
+    if (ok.length && from) return { line: copy.noneInCategory({ amount: ref, category: from }) };
+    const reviewed = lastReviewDay(c);
+    if (same.length && reviewed !== undefined && same[0].t.date <= reviewed) return { line: copy.beforeReview() };
+    // "the £650 is rent" with no £650 payment at all is a statement or an answer, not a correction of anything: it is routed as it always was.
+    // (Only "the £12 should be £15" says it is a correction, so only that gets "I can't find one".)
+    return same.length === 0 && fix.type !== 'amount' ? { line: '', pass: true } : { line: copy.noSuchPayment({ amount: ref }) };
+  }
+  const list = state.undo ?? [];
+  const newest = list[list.length - 1];
+  if (!newest || recordLimit(c, newest) === 'old') return { line: copy.nothingToChange() };
+  if (recordLimit(c, newest) === 'review') return { line: copy.beforeReview() };
+  const ch = newest.change;
+  // The likely one, named when "that" is not certain.
+  const likely = (): Found => {
+    const own = [...state.txns].reverse().find((t) => isOwnEntry(t) && correctable(c, t) && t.type === 'cash_manual');
+    return { line: copy.whichOne(own ? { amount: -own.amount, label: itemLabel(c, own) } : {}), ask: true };
+  };
+  if (!newest.undone && (ch.kind === 'spend' || ch.kind === 'txn_edit')) {
+    const id = ch.kind === 'spend' ? ch.txn.id : ch.after.id;
+    const txn = state.txns.find((t) => t.id === id);
+    if (!txn) return { line: copy.alreadyGone() };
+    // FAIL-SAFE: "make that £15" / "that was rent" is about the last thing that happened. With anything since, which one is not certain.
+    if (!isLastThing(c) || (from && categoryNow(txn) !== from)) return { line: copy.whichOne({ amount: -txn.amount, label: itemLabel(c, txn) }), ask: true };
+    return { txn };
+  }
+  // The last thing was not one payment (an answer, a goal, or it was undone): which one "that" is is not certain. Name the likely one.
+  return likely();
+}
+
+const KIND_CATEGORY: Partial<Record<CorrectionKind, Category>> = { rent: 'Housing', bill: 'Bills', savings: 'Savings' };
+
+/** Applies one correction to one payment. Returns false to let the text be routed as usual (a bare sentence with nothing to change). */
+async function fixItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  // "make that savings" would take it out of spending without saying so: it is the same as "that was a transfer to my savings".
+  if (fix.type === 'category' && fix.to === 'Savings') fix = { type: 'kind', kind: 'savings', ...(fix.amount !== undefined ? { amount: fix.amount } : {}), explicit: fix.explicit };
+  const found = findItem(c, fix, snap);
+  if ('line' in found) {
+    if (found.pass || (!fix.explicit && !found.ask)) return false;
+    await say(c, 'reply', found.line);
+    return true;
+  }
+  const txn = found.txn;
+  const amount = -txn.amount;
+  const label = itemLabel(c, txn);
+  const put = async (after: Txn, what: 'amount' | 'category' | 'kind' | 'day'): Promise<void> => {
+    state.txns = state.txns.map((t) => (t.id === txn.id ? after : t));
+    // "Is that the £12 Pret from the bank?" was about the old figure or day: it is not asked about this one any more.
+    if (what === 'amount' || what === 'day') if (state.flow?.type === 'same_payment' && state.flow.cashId === txn.id) state.flow = undefined;
+    remember(c, { kind: 'txn_edit', what, before: txn, after });
+  };
+  const revert = (): void => { state.txns = state.txns.map((t) => (t.id === txn.id ? txn : t)); if (state.undo) state.undo.pop(); };
+
+  switch (fix.type) {
+    case 'amount': {
+      if (!isOwnEntry(txn)) { await say(c, 'reply', copy.bankIsTheBanks({ amount, what: 'amount' })); return true; }
+      if (fix.to > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
+      if (fix.to === amount) { await say(c, 'reply', copy.alreadyThat({ what: formatExact(amount) })); return true; }
+      await put({ ...txn, amount: -fix.to }, 'amount');
+      await say(c, 'reply', copy.changedAmount({ label, from: amount, to: fix.to, figure: standing(c) }));
+      return true;
+    }
+    case 'category': {
+      const now = snap.analysis.txns.find((t) => t.id === txn.id)?.category ?? txn.category ?? 'Other';
+      if (now === fix.to) { await say(c, 'reply', copy.alreadyThat({ what: `under ${fix.to}` })); return true; }
+      await put({ ...txn, category: fix.to }, 'category');
+      // An answer the person gave before about this payee can outrank a category set on one payment: then it did not change, and it says so.
+      if (refresh(state, c.now).analysis.txns.find((t) => t.id === txn.id)?.category !== fix.to) {
+        revert();
+        await say(c, 'reply', copy.cantChangeThatOne({ amount }));
+        return true;
+      }
+      await say(c, 'reply', copy.changedCategory({ amount, label, from: now, to: fix.to }));
+      return true;
+    }
+    case 'kind': {
+      const seen = snap.analysis.txns.find((t) => t.id === txn.id) ?? txn;
+      if (!isDiscretionarySpend(seen, obligationTxnIds(snap.analysis))) {
+        // Not counted as spending already: either the person's own earlier answer / this kind of change, or a bill Stash already sets aside.
+        // (Re-typing a detected bill would take it out of the week's set-aside and make the week look bigger: never done.)
+        await say(c, 'reply', seen.type === 'transfer_own' || seen.category === 'Savings' || seen.amount >= 0 ? copy.alreadyNotSpending({ amount }) : copy.alreadyABill({ amount }));
+        return true;
+      }
+      const category = KIND_CATEGORY[fix.kind] ?? txn.category;
+      await put({ ...txn, type: 'transfer_own', ...(category ? { category } : {}) }, 'kind');
+      const after = refresh(state, c.now);
+      const still = after.analysis.txns.find((t) => t.id === txn.id);
+      if (still && isDiscretionarySpend(still, obligationTxnIds(after.analysis))) {
+        revert();
+        await say(c, 'reply', copy.cantChangeThatOne({ amount }));
+        return true;
+      }
+      await say(c, 'reply', copy.takenOutOfSpending({ amount, label, kind: fix.kind, figure: copy.todayLine(after.day) }));
+      return true;
+    }
+    case 'day': {
+      if (!isOwnEntry(txn)) { await say(c, 'reply', copy.bankIsTheBanks({ amount, what: 'day' })); return true; }
+      const reviewed = lastReviewDay(c);
+      if (fix.day < snap.plan.countFrom || (reviewed !== undefined && fix.day <= reviewed) || fix.day > snap.today) {
+        await say(c, 'reply', copy.dayNotAllowed());
+        return true;
+      }
+      const word = fix.word === 'today' || fix.word === 'yesterday' ? fix.word : fix.word.replace(/^./, (ch) => ch.toUpperCase());
+      if (fix.day === txn.date) { await say(c, 'reply', copy.alreadyThat({ what: fix.word === 'today' || fix.word === 'yesterday' ? fix.word : `on ${word}` })); return true; }
+      await put({ ...txn, date: fix.day }, 'day');
+      await say(c, 'reply', copy.changedDay({ amount, label, word, figure: standing(c) }));
+      return true;
+    }
   }
 }

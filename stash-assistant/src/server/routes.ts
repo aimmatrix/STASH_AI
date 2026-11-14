@@ -1,5 +1,36 @@
-// HTTP API + pages (PLAN.md 10.2 / 10.4). All JSON in/out; every error is
+// HTTP API + pages (PLAN.md sections 4, 9.2, 11 and 12.4). All JSON in/out; every error is
 // `{ error: '<one plain sentence>' }`. Business logic lives behind AppHandlers.
+//
+// ROUTE TABLE (Phase 3 task 3.1). Every route belongs to exactly one group; a new route must be added here.
+//
+//   PUBLIC (always on; no user data)
+//     GET  /api/health                       status flags only
+//     GET  /waitlist                         the paid-waitlist page, and /assets/* (the panel's own scripts excepted)
+//     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
+//     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
+//     GET  /link/:token, /link/:token/back, the TrueLayer redirect path, GET /pay/:token   (server/linkRoutes.ts; the token is the key)
+//     POST /api/signup                       the public sign-up (task 8.2): rate limited per IP and per phone, SIGNUP_BODY_LIMIT,
+//     OPTIONS /api/signup                    SIGNUP_ALLOWED_ORIGINS (CORS); the same answer for everyone, never a user id
+//
+//   WEBHOOK (always on; the provider's signature is checked first, a bad or missing one changes nothing)
+//     POST /webhooks/twilio                  X-Twilio-Signature, HMAC-SHA1 over the public URL + sorted params
+//     POST /webhooks/loopmessage             shared secret in the Authorization header   (scheme UNVERIFIED, see below)
+//                                            MEDIA_ENABLED=1 (task 9.4): both also read pictures; a message with pictures and no
+//                                            text then reaches the brain (only through the 'brain' door), the pictures fetched in
+//                                            memory by media/fetch.ts. Unset: pictures are not read, a picture-only message is dropped.
+//     POST /webhooks/stripe                  Stripe-Signature, HMAC-SHA256 over `t.rawBody`, 5 minute tolerance
+//
+//   ADMIN (NOT REGISTERED unless SIMULATOR=1; even then the admin secret is needed; see server/adminAuth.ts)
+//     GET  /  and  GET /chat                 the sign-up simulator page and the control panel
+//     GET  /assets/app.js, /assets/onboard.js   the panel's scripts (cookie or header)
+//     POST /admin/login                      trades the secret for the panel cookie (the one admin route that is not behind the guard)
+//     GET  /api/start-links  /api/personas  /api/scenarios
+//     POST /api/onboard  /api/sim/inbound  /api/scenario  /api/reset
+//     GET  /api/users  /api/users/:id/state  /api/users/:id/thread
+//     POST /api/users/:id/whatsapp  /api/users/:id/imessage
+//     GET  /api/clock   POST /api/clock
+//     GET  /api/stream                       (server-sent events; the panel cookie carries the secret, never the URL)
+//     POST /pay/:token/test                  the "pretend I paid" button (server/linkRoutes.ts, same rule)
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -7,27 +38,62 @@ import fastifyStatic from '@fastify/static';
 import formbody from '@fastify/formbody';
 import { ZodError, z } from 'zod';
 import { isQuietHours, toIsoDay } from '../clock';
+import { errorName } from '../log';
 import { PERSONA_LIST } from '../fixtures/personas';
-import { normalisePhone } from '../store/store';
-import { allowList, twilioConfig, verifySignature } from '../transport/twilio';
-import { SCENARIOS } from '../types';
-import type { Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
-import { attachSse, inboundToItem, outboundToItem } from './sse';
+import { normaliseEmail, normalisePhone } from '../store/store';
+import { TEXT_FIRST_LINE } from '../copy/linking';
+import { betaSignupNote } from '../copy/replies';
+import { displayName } from '../copy/format';
+import { BANK_IN_CHAT } from '../brain/onboard';
+import { betaOpen } from '../billing/founders';
+import { COUNTRIES } from '../bank/countries';
 import {
-  CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, StripeError, createCheckoutSession, retrieveCheckoutSession,
-  stripeConfig, verifyStripeSignature, type CheckoutSession, type Fetch,
+  imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
+} from '../transport/loopmessage';
+import { recordFailureByProviderId } from '../transport/outbox';
+import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
+import { featureOn } from '../features';
+import { MAX_IMAGES, MAX_IMAGE_BYTES, decodeSimImage, fetchMedia, type MediaFetchResult } from '../media/fetch';
+import { SCENARIOS } from '../types';
+import type { Channel, Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
+import { ADMIN_LOGIN_PATH, adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
+import {
+  DOOR_LINES_PER_DAY, DOOR_LINE_PER_PHONE, INBOUND_PER_SENDER, SIGNUP_BODY_LIMIT, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP,
+  WAITLIST_PER_PHONE, createRateLimiter,
+} from './rateLimit';
+import {
+  admitInbound, appAllowList, doorLine, listedByHand, openDoorLetsIn, waitlistPageUrl, type InboundDoor, type InboundInput, type InboundPhotos,
+} from './inbound';
+import { trustProxyFn } from './proxy';
+import { createReplayGuard } from './replayGuard';
+import { BILLING_EVENT_TYPES, type StripeEvent } from '../billing/stripeEvents';
+import { attachSse, inboundToItem, outboundToItem } from './sse';
+import { buildHealth, type TickerStatus } from './health';
+import {
+  CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, createCheckoutSession, retrieveCheckoutSession,
+  stripeConfig, stripeWhy, verifyStripeSignature, type CheckoutSession, type Fetch,
 } from './stripe';
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
+import { createHolding, waitlistMode, type WaitlistApp } from '../waitlist/holding';
+import { waitlistSignupNote } from '../copy/waitlist';
 
 export interface AppHandlers {
-  onboard(i: { name: string; phone: string; personaId: string; consent: boolean }): Promise<{ userId: string }>;
-  inbound(i: { userId?: string; phone?: string; text: string; channel: 'whatsapp' | 'simulator' }): Promise<void>;
+  onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
+  /** `photos` only with MEDIA_ENABLED=1 and at least one picture (task 9.4, server/inbound.ts InboundInput). */
+  inbound(i: InboundInput): Promise<void>;
   view(userId: string): UserView;
   scenario(userId: string, id: ScenarioId): Promise<string | void>; // optional one-line note for the panel
   setClock(iso: IsoTime): Promise<void>;
   advanceClock(minutes: number): Promise<void>;
   reset(userId?: string): Promise<void>;
   setWhatsApp(userId: string, on: boolean): void;
+  setIMessage(userId: string, on: boolean): void;
+  /**
+   * Waitlist holding mode only (WAITLIST_MODE=1): "delete my data" and the answer to its ask, from a number that has an account. Runs ONLY
+   * the brain's delete step (server/inbound.ts receiveHoldingDelete), never the rest of the brain and never a model. Absent: such a
+   * request only opts the number out and nothing is sent (waitlist/holding.ts).
+   */
+  holdingDelete?(i: { phone: string; text: string; channel: 'whatsapp' | 'imessage' }): Promise<'deleted' | 'kept'>;
 }
 
 export interface BuildServerOptions {
@@ -38,23 +104,74 @@ export interface BuildServerOptions {
   webDir: string;
   /** Whether an LLM is configured; only shown on /api/health. */
   llm?: boolean;
-  /** Longest the Twilio webhook waits for the brain before answering (Twilio gives up at 15s). */
+  /** What /api/health reports beyond the settings it can read itself (src/server/health.ts). */
+  health?: {
+    /** The git commit or package version. Default 'unknown'. */
+    version?: string;
+    /** Which clock the server runs on, shown as "real" or "virtual". Default: "real" when a ticker runs, else "virtual". */
+    clock?: 'real' | 'virtual';
+    /** The real-time ticker, when one runs. Absent: the virtual clock, nothing ticks by itself. */
+    ticker?: TickerStatus | null;
+    /** Which bank providers are configured (booleans only). */
+    bank?: { truelayer: boolean; mono: boolean };
+  };
+  /** Longest a messaging webhook waits for the brain before answering (Twilio and LoopMessage give up at 15s). */
   webhookWaitMs?: number;
   log?: (line: string) => void;
   /** Waitlist store; defaults to data/waitlist.json beside webDir. */
   waitlist?: Waitlist;
   /** fetch used for Stripe calls (tests pass a fake; nothing in tests reaches the network). */
   stripeFetch?: Fetch;
+  /** Extra routes (bank linking and payment pages, server/linkRoutes.ts). */
+  register?: (app: FastifyInstance) => void;
+  /**
+   * Every signed subscription event (checkout completed, subscription created / updated / deleted, invoice paid / payment failed, charge
+   * refunded) after the signature and replay checks (task 5.2: billing/stripeEvents.ts decides what each one means). A throw is logged by
+   * name only and answered 200: the replay guard has recorded the id, so a retry would be dropped anyway.
+   */
+  onStripeEvent?: (event: StripeEvent) => Promise<unknown>;
+  /**
+   * LEGACY hook, called for a subscription checkout that carries the pay token (by the pay token in its metadata and the user id in
+   * client_reference_id). It checks nothing: production wiring uses onStripeEvent, which does. Kept for the two route tests that use it.
+   */
+  onSubscriptionPaid?: (payToken: string, userId?: string) => Promise<void>;
+  /** Wall-clock milliseconds for rate limits and the replay memory (tests pass a fake they move by hand). Default Date.now. */
+  now?: () => number;
+  /**
+   * fetch for the one-line answers to numbers Stash does not let in (task 8.2), which have no account and so no sender of their own.
+   * Default the global fetch; tests pass a fake (nothing in tests reaches the network).
+   */
+  providerFetch?: typeof fetch;
+  /** fetch for the pictures people send (task 9.4, MEDIA_ENABLED=1). Default providerFetch; tests pass a fake. */
+  mediaFetch?: typeof fetch;
 }
+
+/** Files under /assets that belong to the simulator / panel: served only to an admin, and only with SIMULATOR=1. */
+const PANEL_ASSETS = ['app.js', 'onboard.js', 'chat.html', 'onboard.html'];
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 const WEBHOOK_PATH = '/webhooks/twilio';
+const LOOP_WEBHOOK_PATH = '/webhooks/loopmessage';
+/** What a new person sends to start, unless the WhatsApp sandbox needs its join code. */
+const START_TEXT = 'Hi Stash';
+
+/** The "open a chat with Stash" link for one app, or null when that app is not set up. */
+function startLink(env: Record<string, string | undefined>, app: Channel): { href: string; to: string; text: string } | null {
+  if (app === 'whatsapp') {
+    const wa = twilioConfig(env);
+    const join = env.TWILIO_WHATSAPP_JOIN_TEXT?.trim() || START_TEXT;
+    return wa ? { href: `https://wa.me/${wa.from.replace(/\D/g, '')}?text=${encodeURIComponent(join)}`, to: wa.from, text: join } : null;
+  }
+  const loop = loopConfig(env);
+  return loop?.handle ? { href: imessageStartHref(loop.handle, START_TEXT), to: loop.handle, text: START_TEXT } : null;
+}
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
 const unknownUser = () => new HttpError(404, 'We could not find that user.');
+const tooManyTries = () => new HttpError(429, 'That is too many tries. Please wait a little and try again.');
 
 // Plain-sentence validation messages (zod's defaults read like code).
 const need = (what: string) => `Please send ${what}.`;
@@ -66,9 +183,45 @@ const onboardBody = z.object({
   name: text('your name', 80),
   phone: text('your phone number', 40),
   personaId: id('which bank to link'),
-  consent: z.boolean({ error: need('whether you agree to WhatsApp messages') }),
+  email: z.string().max(254, 'That email is too long.').optional(),
+  consent: z.boolean({ error: need('whether you agree to text messages from Stash') }),
+  channel: z.enum(['whatsapp', 'imessage'], { error: 'Choose iMessage or WhatsApp.' }).default('whatsapp'),
 });
 const simInboundBody = z.object({ userId: id('a user'), text: text('a message', 1600) });
+/** Base64 of one MAX_IMAGE_BYTES picture, with room for a data: prefix. */
+const SIM_IMAGE_CHARS = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64;
+/** The simulator's body limit with MEDIA_ENABLED=1: MAX_IMAGES pictures plus the text. Without the flag the route keeps the default. */
+const SIM_MEDIA_BODY_LIMIT = MAX_IMAGES * SIM_IMAGE_CHARS + 64 * 1024;
+const simImage = z.object({
+  data: z.string({ error: need('the picture as base64') }).min(1, need('the picture as base64')).max(SIM_IMAGE_CHARS, 'That picture is too big.'),
+  contentType: z.string().max(100).optional(),
+});
+/**
+ * The simulator's inbound with MEDIA_ENABLED=1 (task 9.4): the text may be empty when a picture comes with it. One picture (`image`)
+ * or up to MAX_IMAGES (`images`), base64. They are decoded in memory, handed to the brain and never stored.
+ */
+const simInboundMediaBody = z.object({
+  userId: id('a user'),
+  text: z.string().max(1600, 'That message is too long.').optional(),
+  image: simImage.optional(),
+  images: z.array(simImage).max(MAX_IMAGES, `Send at most ${MAX_IMAGES} pictures.`).optional(),
+}).refine((b) => (b.text ?? '').trim().length > 0 || b.image !== undefined || (b.images?.length ?? 0) > 0, need('a message'));
+
+/** The simulator's pictures as an InboundPhotos: decoded (size and magic bytes, media/fetch.ts) in memory, nothing fetched. */
+function simPhotos(items: z.infer<typeof simImage>[]): InboundPhotos | undefined {
+  if (items.length === 0) return undefined;
+  const decoded = items.map((it) => decodeSimImage(it.data));
+  const loaded: MediaFetchResult = { images: [], refused: [] };
+  decoded.forEach((d, index) => { if (d.ok) loaded.images.push(d.image); else loaded.refused.push({ index, why: d.why }); });
+  return {
+    // Never a data: URL: the picture is named by its place only.
+    media: items.map((it, k) => {
+      const d = decoded[k];
+      return { url: `simulator:${k + 1}`, contentType: d.ok ? d.image.contentType : (it.contentType ?? '').trim().toLowerCase().slice(0, 100) };
+    }),
+    loadImages: async () => loaded,
+  };
+}
 const whatsappBody = z.object({ on: z.boolean({ error: need('on as true or false') }) });
 const scenarioBody = z.object({
   userId: id('a user'),
@@ -80,6 +233,43 @@ const waitlistBody = z.object({
   channel: z.enum(['whatsapp', 'imessage']).optional().catch(undefined),
 });
 const resetBody = z.object({ userId: id('a user').optional() });
+// The public sign-up form (task 8.2). Unknown keys (a userId, a personaId) are dropped: only these reach onboarding.
+const signupBody = z.object({
+  name: text('your name', 80),
+  phone: text('your phone number', 40),
+  email: text('your email', 254),
+  app: z.enum(['whatsapp', 'imessage'], { error: 'Choose iMessage or WhatsApp.' }),
+  country: z.enum(['GB', 'NG'], { error: 'Choose the country you bank in.' }),
+  consent: z.literal(true, { error: 'Tick the box so Stash can message you.' }),
+});
+
+/**
+ * The number as E.164 from the form: a national number ("07700 900123", "0803 123 4567") takes the chosen country's code; a number
+ * already written with + or 00 is kept. Anything else is returned as typed and fails the E.164 check (FAIL-SAFE: never guessed).
+ */
+export function signupPhone(raw: string, country: 'GB' | 'NG'): string {
+  const s = raw.trim().replace(/^whatsapp:/i, '').replace(/[\s().-]/g, '');
+  if (s.startsWith('+')) return s;
+  if (s.startsWith('00')) return `+${s.slice(2)}`;
+  if (/^0\d+$/.test(s)) return `+${COUNTRIES[country].dial}${s.slice(1)}`;
+  return s;
+}
+
+/** SIGNUP_ALLOWED_ORIGINS: a comma list of site origins (https://stashai.co.uk). `*` and anything that is not an http(s) origin is skipped. */
+export function signupOrigins(env: Record<string, string | undefined>): Set<string> {
+  const out = new Set<string>();
+  const add = (raw: string | undefined) => {
+    const v = raw?.trim();
+    if (!v || v === '*') return;
+    try {
+      const u = new URL(v);
+      if (u.protocol === 'https:' || u.protocol === 'http:') out.add(u.origin);
+    } catch { /* not an origin: skipped */ }
+  };
+  for (const part of (env.SIGNUP_ALLOWED_ORIGINS ?? '').split(',')) add(part);
+  add(env.PUBLIC_BASE_URL); // this server's own pages
+  return out;
+}
 const clockBody = z.object({
   set: z.string({ error: 'That time is not valid.' }).optional(),
   advanceMinutes: z.number({ error: 'Minutes must be a number.' }).optional(),
@@ -122,8 +312,40 @@ export function mergeThread(inbox: InboundMessage[], outbox: Parameters<typeof o
 export async function buildServer(o: BuildServerOptions): Promise<FastifyInstance> {
   const { store, clock, handlers, env, webDir } = o;
   const log = o.log ?? (() => {});
+  const now = o.now ?? Date.now;
+  // The simulator and every admin route exist only with SIMULATOR=1 AND a usable ADMIN_SECRET. A half-set
+  // server does not start: that is safer than one that starts open.
+  const simulator = simulatorOn(env);
+  if (simulator) {
+    const problem = adminSecretProblem(env);
+    if (problem) throw new Error(problem);
+  }
+  const admin = simulator ? createAdminAuth(env, { now }) : null;
+  const replay = createReplayGuard(store, now);
+  const signupByIp = createRateLimiter({ ...SIGNUP_PER_IP, now });
+  const signupByPhone = createRateLimiter({ ...SIGNUP_PER_PHONE, now });
+  const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now });
+  const waitlistByPhone = createRateLimiter({ ...WAITLIST_PER_PHONE, now });
+  const inboundBySender = createRateLimiter({ ...INBOUND_PER_SENDER, now });
+  const doorLineByPhone = createRateLimiter({ ...DOOR_LINE_PER_PHONE, now });
+  const doorLinesAll = createRateLimiter({ ...DOOR_LINES_PER_DAY, now });
+  const providerFetch = o.providerFetch ?? fetch;
+  // Task 9.4: pictures in, only with MEDIA_ENABLED=1. FAIL-SAFE: unset or anything but '1' leaves every route exactly as before.
+  const mediaOn = featureOn(env, 'MEDIA_ENABLED');
+  const mediaFetch = o.mediaFetch ?? providerFetch;
+  // Waitlist holding mode (task 8.9, WAITLIST_MODE=1; admitInbound gives the door 'holding'). It never waits: the webhook answers 200 at
+  // once, and the reply is claimed in the ledger before the provider is asked, so a provider retry or a second text cannot send it twice.
+  const holding = createHolding({
+    store, clock, env, fetchImpl: providerFetch, log,
+    accountDelete: handlers.holdingDelete ? (i) => handlers.holdingDelete!(i) : undefined,
+  });
+  const runHolding = (app: WaitlistApp, phone: string, text: string): void => {
+    void holding.receive({ app, phone, text }).catch((err) => { log(`waitlist holding on ${app} failed (${errorName(err)})`); });
+  };
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
-  const app = fastify({ logger: false, bodyLimit: 256 * 1024 });
+  // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=<hops> makes the rate limits use the address the
+  // last trusted proxy saw (server/proxy.ts). Never the left-most X-Forwarded-For: the caller writes that one. Off by default.
+  const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY) });
 
   await app.register(formbody);
   // JSON parser that accepts an empty body (e.g. POST /api/reset with nothing) as {}.
@@ -141,7 +363,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const status = err.statusCode ?? 500;
     if (status === 413) return reply.code(413).send({ error: 'That request is too big.' });
     if (status >= 400 && status < 500) return reply.code(400).send({ error: 'That request could not be read.' });
-    log(`server error: ${err.message}`);
+    log(`server error: ${errorName(err)}`);
     return reply.code(500).send({ error: 'Something went wrong on our side.' });
   });
   app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'That page does not exist.' }));
@@ -155,15 +377,24 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       dotfiles: 'ignore',
       cacheControl: false,
       setHeaders: (reply) => { reply.header('Cache-Control', 'no-cache'); },
+      // The panel's own scripts are not for the public (a 404, as if they were not there).
+      allowedPath: (pathName, _root, request) => {
+        if (!PANEL_ASSETS.includes(pathName.replace(/^\/+/, '').toLowerCase())) return true;
+        return admin !== null && admin.isAdmin(request);
+      },
     });
     const page = (file: string) => (_req: FastifyRequest, reply: FastifyReply) => {
       if (!existsSync(join(webDir, file))) return reply.code(404).send({ error: 'That page does not exist.' });
       return reply.sendFile(file);
     };
-    app.get('/', page('onboard.html'));
-    app.get('/chat', page('chat.html'));
+    // The waitlist page is public. The sign-up simulator (/) and the control panel (/chat) are admin only.
     app.get('/waitlist', page('waitlist.html'));
+    if (admin) {
+      app.get('/', { onRequest: admin.guard }, page('onboard.html'));
+      app.get('/chat', { onRequest: admin.guard }, page('chat.html'));
+    }
   }
+  if (admin) app.post(ADMIN_LOGIN_PATH, admin.login);
 
   // ---- API ------------------------------------------------------------------
   const userOr404 = (userId: string) => {
@@ -173,19 +404,25 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   };
   const clockState = () => {
     const now = clock.now();
+    // LONDON values, for the panel header only (the field names are fixed by the panel and its tests).
+    // Each user's own zone drives what Stash actually sends; see timeZoneFor.
     return { now: now.toISOString(), today: toIsoDay(now), quiet: isQuietHours(now) };
   };
 
-  app.get('/api/health', async () => ({
-    ok: true,
-    whatsapp: { configured: twilioConfig(env) !== null },
-    llm: o.llm === true,
-  }));
-
-  app.get('/api/personas', async () => ({
-    personas: PERSONA_LIST.map((p) => ({ id: p.id, name: p.name, age: p.age, blurb: p.blurb })),
-  }));
-  app.get('/api/scenarios', async () => ({ scenarios: SCENARIOS }));
+  // Public: flags, a version, an uptime and ages, nothing about anyone (src/server/health.ts). It reads settings and asks the store one
+  // cheap question; it never calls a provider.
+  const startedAt = now();
+  app.get('/api/health', async (_req, reply) => {
+    let storeOk = false;
+    try { storeOk = store.ping ? store.ping() === true : true; } catch { storeOk = false; }
+    const h = buildHealth({
+      now: now(), startedAt, version: o.health?.version ?? 'unknown', storeOk, ticker: o.health?.ticker ?? null,
+      clock: o.health?.clock ?? (o.health?.ticker ? 'real' : 'virtual'),
+      whatsapp: twilioConfig(env) !== null, imessage: loopConfig(env) !== null, llm: o.llm === true,
+      stripe: stripeConfig(env) !== null, truelayer: o.health?.bank?.truelayer === true, mono: o.health?.bank?.mono === true,
+    });
+    return reply.code(h.ok ? 200 : 503).send(h);
+  });
 
   // ---- paid waitlist (Stripe Checkout) ---------------------------------------
   // The number and email are never sent back: the page only needs the place in line.
@@ -193,7 +430,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const paymentsDown = () => new HttpError(502, "Payments aren't working right now. Try again in a minute.");
   const stripeCall = async <T>(fn: () => Promise<T>): Promise<T> => {
     try { return await fn(); } catch (err) {
-      log(`stripe: ${err instanceof StripeError ? err.message : String(err)}`);
+      log(`stripe call failed: ${errorName(err)}${stripeWhy(err)}`);
       throw paymentsDown();
     }
   };
@@ -203,9 +440,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   /** Record a paid session against its entry. Only the full early-access price counts. */
   const settle = (s: CheckoutSession): WaitlistEntry | undefined => {
     const entry = waitlist.bySession(s.id) ?? (s.client_reference_id ? waitlist.byId(s.client_reference_id) : undefined);
-    if (!entry) { log(`stripe: paid session ${s.id} matches no waitlist entry`); return undefined; }
+    if (!entry) { log('stripe: a paid session matches no waitlist entry'); return undefined; }
     if (s.payment_status !== 'paid' || (s.amount_total ?? 0) < EARLY_ACCESS_PENCE || s.currency !== EARLY_ACCESS_CURRENCY) {
-      log(`stripe: session ${s.id} not counted (${s.payment_status}, ${s.amount_total} ${s.currency})`);
+      log(`stripe: a session was not counted (${s.payment_status === 'paid' ? 'amount or currency differs' : 'not paid'})`);
       return undefined;
     }
     waitlist.attachSession(entry.id, s.id);
@@ -218,9 +455,11 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   app.post('/api/waitlist/checkout', async (req) => {
     const cfg = stripeConfig(env);
     if (!cfg) throw new HttpError(503, "Payments aren't switched on yet.");
+    if (!waitlistByIp.take(req.ip).ok) throw tooManyTries();
     const b = parse(waitlistBody, req.body);
     const phone = toWaitlistPhone(b.phone);
     if (!phone) throw new HttpError(400, 'Enter your mobile number, like 07700 900123.');
+    if (!waitlistByPhone.take(phone).ok) throw tooManyTries();
     const { entry, alreadyPaid } = waitlist.start(phone, new Date(), b.channel);
     if (alreadyPaid) return { already: true };
     const session = await stripeCall(() =>
@@ -246,143 +485,317 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     return { status: s.status === 'expired' ? 'expired' : 'pending' };
   });
 
+  // ---- public sign-up (task 8.2) ---------------------------------------------------------------------------------------------
+  // FAIL-SAFE throughout: when unsure, create nothing and send nothing. And THE ANSWER IS THE SAME FOR EVERYONE who gets past the checks
+  // that read only the request (origin, the rate limits, the form): the text-first line, the link that opens a chat with Stash, and in the
+  // beta one fixed note. Never a user id, a token, whether the number has an account, or whether the number or email is on the waitlist
+  // (a page that said "you're in" for a typed number would tell anyone who is a founder). A founder simply finds that Stash answers when
+  // they text from their own phone; anyone else who texts gets one line a day pointing to the waitlist (only their own phone sees it).
+  // The account is made after the answer has gone, so how long the answer takes says nothing either (an existing, trusted number may be
+  // sent "You're already set up", which is a network call).
+  const origins = signupOrigins(env);
+  /** CORS for the marketing site. No Origin header (not a browser page) passes; a page on any other site is refused. */
+  const signupOrigin = (req: FastifyRequest, reply: FastifyReply): boolean => {
+    const origin = req.headers.origin;
+    if (origin === undefined) return true;
+    if (typeof origin !== 'string' || !origins.has(origin)) return false;
+    reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');
+    return true;
+  };
+  const signupsInFlight = new Set<Promise<unknown>>();
+  app.addHook('onClose', async () => { await Promise.allSettled([...signupsInFlight]); });
+  app.options('/api/signup', async (req, reply) => {
+    if (!signupOrigin(req, reply)) return reply.code(403).send({ error: 'Sign up from the Stash website.' });
+    return reply.code(204)
+      .header('Access-Control-Allow-Methods', 'POST')
+      .header('Access-Control-Allow-Headers', 'content-type')
+      .header('Access-Control-Max-Age', '600')
+      .send();
+  });
+  app.post('/api/signup', {
+    bodyLimit: SIGNUP_BODY_LIMIT,
+    onRequest: async (req, reply) => {
+      if (!signupOrigin(req, reply)) return reply.code(403).send({ error: 'Sign up from the Stash website.' });
+      if (!signupByIp.take(req.ip).ok) throw tooManyTries();
+    },
+  }, async (req) => {
+    const b = parse(signupBody, req.body);
+    // The checks onboardUser makes, made here first: the account is made after the answer, so it must not fail for a reason we could have said.
+    const name = displayName(b.name);
+    if (name.length === 0) throw new HttpError(400, 'Add the name you would like me to use.');
+    if (name.length > 40) throw new HttpError(400, 'Use a shorter name, up to 40 letters.');
+    const phone = signupPhone(b.phone, b.country);
+    if (!/^\+\d{8,15}$/.test(phone)) throw new HttpError(400, 'Enter your mobile number, like 07700 900123.');
+    const email = normaliseEmail(b.email);
+    if (!email) throw new HttpError(400, 'Check your email address, like sam@example.com.');
+    if (!signupByPhone.take(phone).ok) throw tooManyTries();
+
+    const at = clock.now();
+    // WAITLIST HOLDING MODE (WAITLIST_MODE=1; owner decision of 11 Nov 2026, question 105): Stash is not open, so the form makes no
+    // account and sends nothing, for anyone (a founder, a number listed by hand, a number that already has an account: all the same).
+    // The answer keeps its shape, with one fixed note in `beta`. FAIL-SAFE: nothing is created, nothing is sent, nothing is looked up
+    // about the number or the email, so the answer and its timing say nothing about either.
+    if (waitlistMode(env)) {
+      log('public sign-up: waitlist holding mode (no account made)');
+      return {
+        ok: true, holding: true, waitlist: waitlistPageUrl(env),
+        textFirst: TEXT_FIRST_LINE, chat: startLink(env, b.app), beta: waitlistSignupNote(waitlistPageUrl(env)),
+      };
+    }
+    const list = appAllowList(env, b.app);
+    // Who may be made an account: a number written in the app's list by hand (as today), or anyone through `*` (from launch; in the beta
+    // only a founder, matched by this phone or this email). Nobody else: nothing is made. A known number is never changed beyond what
+    // onboardUser's signUpAgain allows (a trusted number keeps everything; it may get one "already set up" line on its own phone).
+    const letIn = listedByHand(list, phone) || (list.all && openDoorLetsIn(env, at, { phone, email }));
+    if (letIn) {
+      const job = Promise.resolve()
+        .then(() => handlers.onboard({ name: b.name.trim(), phone, email, personaId: BANK_IN_CHAT, consent: true, channel: b.app }))
+        .catch((err) => { log(`public sign-up failed (${errorName(err)})`); });
+      signupsInFlight.add(job);
+      void job.finally(() => signupsInFlight.delete(job));
+    } else {
+      log('public sign-up: not let in (no account made)');
+    }
+    const beta = betaOpen(at, env);
+    return {
+      ok: true,
+      textFirst: TEXT_FIRST_LINE,
+      chat: startLink(env, b.app),
+      ...(beta ? { beta: betaSignupNote(waitlistPageUrl(env)) } : {}),
+    };
+  });
+
+  /**
+   * The one line a number that is not let in may get (InboundDoor 'signup_line' / 'waitlist_line'): at most DOOR_LINE_PER_PHONE (one a day
+   * per number) and DOOR_LINES_PER_DAY in all, sent straight to the provider because there is no account (none is made). Nothing is
+   * recorded about the number. FAIL-SAFE: no address configured, a STOP text, a limit reached, or the app not set up: nothing goes.
+   */
+  const sendDoorLine = async (door: InboundDoor, app: 'whatsapp' | 'imessage', phone: string, text: string): Promise<void> => {
+    const line = doorLine(env, door, text);
+    if (!line) return;
+    if (!doorLinesAll.peek('all') || !doorLineByPhone.take(phone).ok) return;
+    doorLinesAll.take('all');
+    const result = app === 'whatsapp'
+      ? await (async () => { const cfg = twilioConfig(env); return cfg ? sendWhatsApp(cfg, phone, line, providerFetch) : null; })()
+      : await (async () => { const cfg = loopConfig(env); return cfg ? sendIMessage(cfg, phone, line, providerFetch) : null; })();
+    log(`${door.replace('_', ' ')} on ${app}: ${result?.ok ? 'sent' : `not sent${result?.code ? ` (${result.code})` : ''}`}`);
+  };
+
   // Stripe signs the exact bytes it sends, so this route reads the body raw.
   await app.register(async (sub) => {
     sub.removeContentTypeParser('application/json');
     sub.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));
     sub.post('/webhooks/stripe', async (req, reply) => {
       const cfg = stripeConfig(env);
+      // No endpoint secret = refuse (never "accept unsigned"), in the simulator too.
       if (!cfg?.webhookSecret) return reply.code(503).send({ error: 'Stripe webhooks are not set up.' });
       const raw = typeof req.body === 'string' ? req.body : '';
       const sig = req.headers['stripe-signature'];
       if (!verifyStripeSignature(raw, typeof sig === 'string' ? sig : undefined, cfg.webhookSecret)) {
         return reply.code(400).send({ error: 'This request was not signed by Stripe.' });
       }
-      let event: { type?: string; data?: { object?: Record<string, unknown> } };
+      let event: StripeEvent;
       try { event = JSON.parse(raw); } catch { return reply.code(400).send({ error: 'That request was not valid JSON.' }); }
+      // A delivery seen before (Stripe retries, or a captured request replayed inside the signature window) is
+      // answered 200 and does nothing. Real Stripe events always carry an id; one without is still processed, because
+      // everything below is idempotent (a paid entry keeps its place), and it is only reachable with a valid signature.
+      if (typeof event.id === 'string' && event.id && !replay.firstTime('stripe', event.id)) return { received: true };
       const obj = event.data?.object ?? {};
-      if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+      const subToken = (obj.metadata as Record<string, unknown> | undefined)?.stash_pay_token;
+      const type = typeof event.type === 'string' ? event.type : '';
+      const billing = async () => {
+        try { await o.onStripeEvent?.(event); } catch (err) { log(`stripe event handler failed: ${errorName(err)}`); }
+      };
+      const sessionEvent = type === 'checkout.session.completed' || type === 'checkout.session.async_payment_succeeded';
+      if (sessionEvent && obj.mode === 'subscription') {
+        if (typeof subToken === 'string') await o.onSubscriptionPaid?.(subToken, typeof obj.client_reference_id === 'string' ? obj.client_reference_id : undefined);
+        await billing();
+      } else if (BILLING_EVENT_TYPES.has(type) && !sessionEvent && type !== 'charge.refunded') {
+        await billing();
+      } else if (sessionEvent) {
         const e = settle(obj as unknown as CheckoutSession);
         if (e) log(`stripe: waitlist entry ${e.id} paid, place ${e.position}`);
-      } else if (event.type === 'charge.refunded' && obj.refunded === true && typeof obj.payment_intent === 'string') {
-        const e = waitlist.markRefunded(obj.payment_intent);
-        if (e) log(`stripe: waitlist entry ${e.id} refunded`);
+      } else if (type === 'charge.refunded') {
+        // A refund is for the paid waitlist (an early-access entry) or for a subscriber: each looks its own up and the other finds nothing.
+        if (obj.refunded === true && typeof obj.payment_intent === 'string') {
+          const e = waitlist.markRefunded(obj.payment_intent);
+          if (e) log(`stripe: waitlist entry ${e.id} refunded`);
+        }
+        await billing();
       }
       return { received: true };
     });
   });
 
-  app.post('/api/onboard', async (req) => {
-    const b = parse(onboardBody, req.body);
-    const { userId } = await run(() => handlers.onboard({ ...b, name: b.name.trim(), phone: b.phone.trim() }));
-    return { userId };
-  });
+  // ---- admin / simulator routes: only registered with SIMULATOR=1, and every one needs the admin secret -----------
+  if (admin) {
+    await app.register(async (sub) => {
+      sub.addHook('onRequest', admin.guard);
 
-  app.post('/api/sim/inbound', async (req) => {
-    const b = parse(simInboundBody, req.body);
-    userOr404(b.userId);
-    await run(() => handlers.inbound({ userId: b.userId, text: b.text, channel: 'simulator' }));
-    return { ok: true };
-  });
+    // The "Text Stash to start" buttons on the sign-up page: one per app that is set up.
+    sub.get('/api/start-links', async () => ({ whatsapp: startLink(env, 'whatsapp'), imessage: startLink(env, 'imessage') }));
 
-  app.get('/api/users', async () => ({
-    users: store.list().map((u) => ({
-      userId: u.profile.userId, name: u.profile.name, personaId: u.profile.personaId, phone: u.profile.phone,
-    })),
-  }));
+    sub.get('/api/personas', async () => ({
+      personas: PERSONA_LIST.map((p) => ({ id: p.id, name: p.name, age: p.age, blurb: p.blurb })),
+    }));
+    sub.get('/api/scenarios', async () => ({ scenarios: SCENARIOS }));
 
-  app.get<{ Params: { id: string } }>('/api/users/:id/state', async (req) => {
-    userOr404(req.params.id);
-    return run(() => handlers.view(req.params.id));
-  });
-
-  app.get<{ Params: { id: string } }>('/api/users/:id/thread', async (req) => {
-    const u = userOr404(req.params.id);
-    return { items: mergeThread(u.inbox, u.outbox) };
-  });
-
-  app.post<{ Params: { id: string } }>('/api/users/:id/whatsapp', async (req) => {
-    const b = parse(whatsappBody, req.body);
-    userOr404(req.params.id);
-    await run(() => handlers.setWhatsApp(req.params.id, b.on));
-    return { ok: true, enabled: b.on };
-  });
-
-  app.post('/api/scenario', async (req) => {
-    const b = parse(scenarioBody, req.body);
-    userOr404(b.userId);
-    const note = await run(() => handlers.scenario(b.userId, b.scenario));
-    return note ? { ok: true, note } : { ok: true };
-  });
-
-  app.get('/api/clock', async () => clockState());
-  app.post('/api/clock', async (req) => {
-    const b = parse(clockBody, req.body);
-    const hasSet = b.set !== undefined;
-    const hasAdvance = b.advanceMinutes !== undefined;
-    if (hasSet === hasAdvance) throw new HttpError(400, 'Send either a time to set or minutes to advance, not both.');
-    if (hasSet) {
-      const ms = Date.parse(b.set as string);
-      if (!Number.isFinite(ms)) throw new HttpError(400, 'That time is not valid.');
-      await run(() => handlers.setClock(new Date(ms).toISOString()));
-    } else {
-      const m = b.advanceMinutes as number;
-      if (!Number.isFinite(m) || m <= 0 || m > 525_600) {
-        throw new HttpError(400, 'Minutes must be more than 0 and no more than a year.');
-      }
-      await run(() => handlers.advanceClock(m));
-    }
-    return clockState();
-  });
-
-  app.post('/api/reset', async (req) => {
-    const b = parse(resetBody, req.body);
-    if (b.userId) userOr404(b.userId);
-    await run(() => handlers.reset(b.userId));
-    return { ok: true };
-  });
-
-  app.get<{ Querystring: { userId?: string } }>('/api/stream', (req, reply) => {
-    const userId = typeof req.query.userId === 'string' && req.query.userId ? req.query.userId : undefined;
-    reply.hijack();
-    const raw = reply.raw;
-    raw.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
+    sub.post('/api/onboard', async (req) => {
+      if (!signupByIp.take(req.ip).ok) throw tooManyTries();
+      const b = parse(onboardBody, req.body);
+      if (!signupByPhone.take(normalisePhone(b.phone.trim())).ok) throw tooManyTries();
+      const { userId } = await run(() => handlers.onboard({ ...b, name: b.name.trim(), phone: b.phone.trim() }));
+      // Whether the number already had a Stash is never said here (it would tell a stranger who is a customer). Everyone is told the same thing:
+      // nothing is sent to a number until it has texted Stash first.
+      return { userId, textFirst: TEXT_FIRST_LINE };
     });
-    attachSse(store, {
-      write: (chunk) => { raw.write(chunk); },
-      end: () => { raw.end(); },
-      // Only the response's 'close': on Node 16+ the request's 'close' fires as soon as the (empty) request body is read.
-      onClose: (cb) => { raw.on('close', cb); },
-    }, userId);
-  });
+
+    if (mediaOn) {
+      sub.post('/api/sim/inbound', { bodyLimit: SIM_MEDIA_BODY_LIMIT }, async (req) => {
+        const b = parse(simInboundMediaBody, req.body);
+        userOr404(b.userId);
+        const photos = simPhotos(b.image ? [b.image, ...(b.images ?? [])].slice(0, MAX_IMAGES) : (b.images ?? []));
+        await run(() => handlers.inbound({ userId: b.userId, text: b.text ?? '', channel: 'simulator', ...(photos ? { photos } : {}) }));
+        return { ok: true };
+      });
+    } else {
+      sub.post('/api/sim/inbound', async (req) => {
+        const b = parse(simInboundBody, req.body);
+        userOr404(b.userId);
+        await run(() => handlers.inbound({ userId: b.userId, text: b.text, channel: 'simulator' }));
+        return { ok: true };
+      });
+    }
+
+    sub.get('/api/users', async () => ({
+      users: store.list().map((u) => ({
+        userId: u.profile.userId, name: u.profile.name, personaId: u.profile.personaId, phone: u.profile.phone,
+      })),
+    }));
+
+    sub.get<{ Params: { id: string } }>('/api/users/:id/state', async (req) => {
+      userOr404(req.params.id);
+      return run(() => handlers.view(req.params.id));
+    });
+
+    sub.get<{ Params: { id: string } }>('/api/users/:id/thread', async (req) => {
+      const u = userOr404(req.params.id);
+      return { items: mergeThread(u.inbox, u.outbox) };
+    });
+
+    sub.post<{ Params: { id: string } }>('/api/users/:id/whatsapp', async (req) => {
+      const b = parse(whatsappBody, req.body);
+      userOr404(req.params.id);
+      await run(() => handlers.setWhatsApp(req.params.id, b.on));
+      return { ok: true, enabled: b.on };
+    });
+
+    sub.post<{ Params: { id: string } }>('/api/users/:id/imessage', async (req) => {
+      const b = parse(whatsappBody, req.body);
+      userOr404(req.params.id);
+      await run(() => handlers.setIMessage(req.params.id, b.on));
+      return { ok: true, enabled: b.on };
+    });
+
+    sub.post('/api/scenario', async (req) => {
+      const b = parse(scenarioBody, req.body);
+      userOr404(b.userId);
+      const note = await run(() => handlers.scenario(b.userId, b.scenario));
+      return note ? { ok: true, note } : { ok: true };
+    });
+
+    sub.get('/api/clock', async () => clockState());
+    sub.post('/api/clock', async (req) => {
+      const b = parse(clockBody, req.body);
+      const hasSet = b.set !== undefined;
+      const hasAdvance = b.advanceMinutes !== undefined;
+      if (hasSet === hasAdvance) throw new HttpError(400, 'Send either a time to set or minutes to advance, not both.');
+      if (hasSet) {
+        const ms = Date.parse(b.set as string);
+        if (!Number.isFinite(ms)) throw new HttpError(400, 'That time is not valid.');
+        await run(() => handlers.setClock(new Date(ms).toISOString()));
+      } else {
+        const m = b.advanceMinutes as number;
+        if (!Number.isFinite(m) || m <= 0 || m > 525_600) {
+          throw new HttpError(400, 'Minutes must be more than 0 and no more than a year.');
+        }
+        await run(() => handlers.advanceClock(m));
+      }
+      return clockState();
+    });
+
+    sub.post('/api/reset', async (req) => {
+      const b = parse(resetBody, req.body);
+      if (b.userId) userOr404(b.userId);
+      await run(() => handlers.reset(b.userId));
+      return { ok: true };
+    });
+
+    sub.get<{ Querystring: { userId?: string } }>('/api/stream', (req, reply) => {
+      const userId = typeof req.query.userId === 'string' && req.query.userId ? req.query.userId : undefined;
+      reply.hijack();
+      const raw = reply.raw;
+      raw.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      attachSse(store, {
+        write: (chunk) => { raw.write(chunk); },
+        end: () => { raw.end(); },
+        // Only the response's 'close': on Node 16+ the request's 'close' fires as soon as the (empty) request body is read.
+        onClose: (cb) => { raw.on('close', cb); },
+      }, userId);
+    });
+    });
+  }
 
   // ---- Twilio webhook -------------------------------------------------------
+  // Order matters, and every step before the work refuses by changing nothing:
+  //   signature -> allow-list -> replay (MessageSid) -> per-sender rate limit -> the brain (WAITLIST_MODE=1: the holding path instead).
+  // The signed URL comes from PUBLIC_BASE_URL. Only the simulator (SIMULATOR=1) may fall back to the request's own
+  // Host / X-Forwarded-Proto headers; a live server with no PUBLIC_BASE_URL refuses every Twilio webhook.
   app.post(WEBHOOK_PATH, async (req, reply) => {
     const cfg = twilioConfig(env);
     const params = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, string | string[]>;
     const sig = req.headers['x-twilio-signature'];
-    const base = env.PUBLIC_BASE_URL?.trim()
-      ? env.PUBLIC_BASE_URL.trim().replace(/\/+$/, '')
-      : `${String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim()}://${req.headers.host ?? 'localhost'}`;
-    if (!cfg || typeof sig !== 'string' || !verifySignature(cfg.authToken, base + WEBHOOK_PATH, params, sig)) {
+    const configured = env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
+    const base = configured
+      || (simulator ? `${String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim()}://${req.headers.host ?? 'localhost'}` : '');
+    if (!cfg || !base || typeof sig !== 'string' || !verifySignature(cfg.authToken, base + WEBHOOK_PATH, params, sig)) {
       return reply.code(403).send({ error: 'This request was not signed by Twilio.' });
     }
     const xml = (r: FastifyReply) => r.code(200).header('Content-Type', 'text/xml; charset=utf-8').send(EMPTY_TWIML);
 
     const from = typeof params.From === 'string' ? normalisePhone(params.From) : '';
     const body = typeof params.Body === 'string' ? params.Body : '';
-    if (!from || !allowList(env).includes(from)) return xml(reply); // not on the allow-list: ignored
-    if (body.trim() === '') return xml(reply); // media-only message: nothing to read
+    // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
+    const door = from ? admitInbound({ env, store, now: clock.now(), app: 'whatsapp', phone: from, text: body }) : 'ignore';
+    if (door === 'ignore') return xml(reply);
+    // Pictures are read only with MEDIA_ENABLED=1 (task 9.4), and a picture-only message goes only through the 'brain' door (never a
+    // door line or the holding reply). Unset: a media-only message is dropped, as it always was.
+    const media = mediaOn ? twilioMedia(params) : [];
+    if (body.trim() === '' && (media.length === 0 || door !== 'brain')) return xml(reply); // media-only message: nothing to read
+    // A message Twilio sent before (its retry, or a captured request replayed): 200 and nothing else. Twilio always
+    // sends a MessageSid, and it is inside the signed data, so a replay cannot shed it.
+    const sid = typeof params.MessageSid === 'string' ? params.MessageSid : '';
+    if (sid && !replay.firstTime('twilio', sid)) return xml(reply);
+    // Too many texts from one number in a minute: dropped, no reply (a "slow down" text could itself be a loop or land in quiet hours).
+    if (!inboundBySender.take(from).ok) { log('inbound rate limit: dropped a whatsapp text'); return xml(reply); }
+    if (door === 'holding') { runHolding('whatsapp', from, body); return xml(reply); } // task 8.9: never the brain
 
     // Replies go out through the REST API (so they land in the outbox), not TwiML.
     // Wait for the brain, but never past the cap: Twilio times out at 15 seconds.
     const work = Promise.resolve()
-      .then(() => handlers.inbound({ phone: from, text: body, channel: 'whatsapp' }))
-      .catch((err) => { log(`webhook inbound failed: ${err instanceof Error ? err.message : String(err)}`); });
+      .then(() => door === 'brain'
+        ? handlers.inbound({
+          phone: from, text: body, channel: 'whatsapp',
+          // The pictures are fetched inside the person's lane (server/inbound.ts), with the account's basic auth sent to api.twilio.com only.
+          ...(media.length > 0 ? { photos: { media, loadImages: () => fetchMedia(media, { provider: 'twilio', fetchImpl: mediaFetch, auth: twilioMediaAuth(cfg) }) } } : {}),
+        })
+        : sendDoorLine(door, 'whatsapp', from, body))
+      .catch((err) => { log(`webhook inbound failed (${errorName(err)})`); });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
     await Promise.race([work, cap]);
@@ -390,5 +803,52 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     return xml(reply);
   });
 
+  // ---- LoopMessage (iMessage) webhook ----------------------------------------
+  // UNVERIFIED scheme: this assumes LoopMessage sends back, as the Authorization header, the exact value typed into
+  // its dashboard's webhook settings (compared in constant time with LOOPMESSAGE_WEBHOOK_SECRET). Re-check against
+  // LoopMessage's current docs before going live; if it signs the body instead, change verifyLoopWebhook only.
+  // No secret configured = refuse everything (403), in the simulator too. Anything that isn't for Stash still gets a
+  // 200 after the check, or LoopMessage retries it up to 30 times. Replay: webhook_id, and for a text its message_id.
+  app.post(LOOP_WEBHOOK_PATH, async (req, reply) => {
+    const cfg = loopConfig(env);
+    if (!cfg || !verifyLoopWebhook(cfg.webhookSecret, req.headers.authorization)) {
+      return reply.code(403).send({ error: 'This request was not sent by LoopMessage.' });
+    }
+    const ev = parseLoopWebhook(req.body, { media: mediaOn });
+    if (ev.webhookId && !replay.firstTime('loopmessage', `hook:${ev.webhookId}`)) return { ok: true };
+    if (ev.type === 'failed') {
+      recordFailureByProviderId(store, ev.messageId, `iMessage didn't deliver this${ev.errorCode ? ` (code ${ev.errorCode})` : ''}.`);
+      log(`imessage delivery failed${ev.errorCode ? ` (code ${ev.errorCode})` : ''}`);
+      return { ok: true };
+    }
+    if (ev.type === 'ignore') return { ok: true };
+    // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
+    const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone, text: ev.text });
+    if (door === 'ignore') return { ok: true };
+    // MEDIA_ENABLED=1 only (task 9.4): a picture-only message goes only through the 'brain' door. Unset, parseLoopWebhook never
+    // returns one (a message with no text is ignored there, as before).
+    const media = ev.media ?? [];
+    if (!ev.text.trim() && (media.length === 0 || door !== 'brain')) return { ok: true };
+    if (ev.messageId && !replay.firstTime('loopmessage', `msg:${ev.messageId}`)) return { ok: true }; // same text, new webhook id
+    if (!inboundBySender.take(ev.phone).ok) { log('inbound rate limit: dropped an imessage text'); return { ok: true }; }
+    if (door === 'holding') { runHolding('imessage', ev.phone, ev.text); return { ok: true }; } // task 8.9: never the brain
+
+    const work = Promise.resolve()
+      .then(() => door === 'brain'
+        ? handlers.inbound({
+          phone: ev.phone, text: ev.text, channel: 'imessage',
+          // NOT VERIFIED: LoopMessage's attachment URLs are assumed fetchable without the API key (it is never sent with them).
+          ...(media.length > 0 ? { photos: { media, loadImages: () => fetchMedia(media, { provider: 'loopmessage', fetchImpl: mediaFetch }) } } : {}),
+        })
+        : sendDoorLine(door, 'imessage', ev.phone, ev.text))
+      .catch((err) => { log(`imessage inbound failed (${errorName(err)})`); });
+    let timer: NodeJS.Timeout | undefined;
+    const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
+    await Promise.race([work, cap]);
+    clearTimeout(timer);
+    return { ok: true };
+  });
+
+  o.register?.(app);
   return app;
 }

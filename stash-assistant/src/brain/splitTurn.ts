@@ -1,0 +1,602 @@
+// Splitting a bill in the chat (task 11.1). SPLIT_ENABLED=1 only: with the flag unset `splitTurn` returns false before reading
+// anything and the router behaves exactly as before.
+//
+//   "split £60 dinner with Jay and Priya" -> "Split £60 for dinner: £20 each for you, Jay and Priya. Shall I save it?"
+//   yes                                   -> the split is saved (page token, refs, the spend it belongs to), then ONE message to
+//                                            forward: "Dinner, £20 each. Pay me here: <link>"
+//   "Jay owes me 25 for the gig"          -> "Jay owes you £25 for the gig. Shall I save it?"
+//   "who owes me", "Jay paid me", "Jay paid 10", "cancel the dinner split" -> one line each (and undo for each, router.ts)
+//   "I owe Jay £20"                       -> one line, nothing saved (owner question: not built)
+//
+// Money (PLAN.md rule 1, BUILD-LOOP-RESUME-4 11.1): the person's own share is their spending, and the WHOLE payment stays counted as
+// spending until money comes back. Nothing here takes anything out of spending or counts anything as income: a share marked paid
+// ("Jay paid me") is only the split's record (task 11.4 nets a repayment that is SURE against the spend, the way a refund is).
+// A split sentence never logs a spend twice. Its amount is a new spend only when no payment for it is in Stash:
+//   - "split that" points at the spend just logged or the receipt just read (within SPLIT_REF_MS): that one, nothing logged;
+//   - a payment with the same amount today or yesterday that is surely this bill (the spend logged just now; a receipt just linked;
+//     the only text log with the same amount and a matching word) is used, nothing logged;
+//   - FAIL-SAFE (money out): a payment with the same amount that may or may not be this bill is ASKED about in the read-back's one
+//     question ("Is this the £60 Dishoom payment already in your spending?"): yes uses it, no logs the bill as a new spend;
+//   - none: the yes logs the amount through the usual log path (the same-payment question and undo apply), so it is counted.
+// FAIL-SAFE (a user's sentence): anything that is not plainly a split sentence (rules.ts parseSplit) is not read here; a split that
+// cannot be made (a limit, a name, no amount) gets one line and saves nothing. Stash never moves or holds money (run 7 rule C) and
+// never messages the people who owe: the person forwards the one message themselves.
+// PRIVACY: names are FIRST NAMES only (rules.ts keeps the first word of "Jay Smith"). Contacts are written through knowledge.ts
+// setContact, which keeps them out of every model prompt.
+import type { CurrencyCode, Deps, IsoDay, KnowledgeItem, OutboundKind, Pence, Snapshot, SplitBill, SplitDraft, SplitPerson, Txn, UndoChange, UserState } from '../types';
+import { featureOn } from '../features';
+import { addDays, diffDays } from '../clock';
+import { MANUAL_MERGE_WINDOW_DAYS } from '../bank/sync';
+import { currentCurrency } from '../money';
+import { bankName } from '../engine/questions';
+import { owedShare, splitEvenly, SPLITS_PER_DAY, type SplitRefusal, type SplitShares } from '../engine/split';
+import { newSplitToken, splitLinkFor } from '../split/token';
+import { paymentReference } from '../split/rails';
+import * as copy from '../copy/split';
+import { getKnowledge, setContact } from './knowledge';
+import { payeeAsk, payeeUsable } from './payeeTurn';
+import { basketTxn } from './receiptTurn';
+import { normaliseText, parseSplit, type Correction, type SplitSentence } from './rules';
+
+type Env = Record<string, string | undefined>;
+
+/** Splitting is on only when SPLIT_ENABLED is exactly '1' (features.ts). */
+export function splitOn(env: Env = process.env): boolean {
+  return featureOn(env, 'SPLIT_ENABLED');
+}
+
+/** "split that" points back at a spend logged or a receipt read this recently: the router's OPEN_QUESTION_MS (kept here to avoid an import cycle). */
+export const SPLIT_REF_MS = 30 * 60 * 1000;
+
+export interface SplitTurnCtx {
+  deps: Deps;
+  userId: string;
+  snap: Snapshot;
+  now: Date;
+  say: (kind: OutboundKind, text: string) => Promise<void>;
+  /** The router's undo list (UNDO_KEEP, UNDO_WINDOW_MS). */
+  remember: (change: UndoChange) => void;
+}
+
+const currencyOf = (state: UserState): CurrencyCode => state.profile.currency ?? currentCurrency();
+const sameFirst = (a: string, b: string): boolean => a.toLocaleLowerCase('en-GB') === b.toLocaleLowerCase('en-GB');
+const words = (s: string | undefined): string[] => (s ?? '').toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
+const shareWord = (a: string | undefined, b: string | undefined): boolean => words(a).some((w) => words(b).includes(w));
+const recent = (at: string | undefined, now: Date): boolean => {
+  const t = at ? Date.parse(at) : NaN;
+  return Number.isFinite(t) && now.getTime() - t >= 0 && now.getTime() - t <= SPLIT_REF_MS;
+};
+
+/**
+ * The payment a split belongs to, as it stands: by id, else (its text log merged away into the bank payment by a sync, bank/sync.ts
+ * mergeFetched, which deletes the log and marks the payment `cashMatched`) the one bank payment it became: same amount, cashMatched,
+ * within the merge window of the day the split was made, held by no other split by id. The same read-side fallback as receipts
+ * (receiptTurn.ts basketTxn), so bank/sync.ts is untouched. Two such payments: not sure which, undefined.
+ */
+export function splitTxn(state: UserState, split: SplitBill): Txn | undefined {
+  if (!split.spendTxnId) return undefined;
+  const direct = state.txns.find((t) => t.id === split.spendTxnId);
+  if (direct) return direct;
+  const merged = state.txns.filter((t) => t.cashMatched && t.amount === -split.totalMinor
+    && Math.abs(diffDays(split.createdDay, t.date)) <= MANUAL_MERGE_WINDOW_DAYS + 1
+    && !(state.splits ?? []).some((o) => o !== split && !o.cancelledAt && o.spendTxnId === t.id));
+  return merged.length === 1 ? merged[0] : undefined;
+}
+
+/** A payment a split still holds (a cancelled split lets its payment go), the merged bank payment of a split's text log included. */
+function heldBySplit(state: UserState, txnId: string): boolean {
+  return (state.splits ?? []).some((s) => !s.cancelledAt && (s.spendTxnId === txnId || splitTxn(state, s)?.id === txnId));
+}
+
+/** One the person logged by text (cash): its words are theirs. A bank payment's words are the bank's. */
+const isOwnLog = (t: Txn): boolean => t.type === 'cash_manual' && t.id.startsWith('cash_') && t.account === undefined;
+const ownWords = (t: Txn): string | undefined => {
+  const d = t.description.toLowerCase().trim();
+  return d && d !== 'cash spend' ? d : undefined;
+};
+
+/** Splits saved today (the person's local day), cancelled ones included. */
+export function splitsToday(state: UserState, today: IsoDay): number {
+  return (state.splits ?? []).filter((s) => s.createdDay === today).length;
+}
+
+// ---------------------------------------------------------------------------
+// Which payment a split belongs to
+// ---------------------------------------------------------------------------
+
+/** The spend just logged (the newest change Stash made, a text log) or the receipt just read and linked, whichever is newer. */
+export function justLogged(state: UserState, now: Date): Txn | null {
+  const list = state.undo ?? [];
+  const last = list[list.length - 1];
+  let best: { txn: Txn; at: string } | null = null;
+  if (last && !last.undone && last.change.kind === 'spend' && recent(last.at, now)) {
+    const id = last.change.txn.id;
+    const txn = state.txns.find((t) => t.id === id);
+    if (txn && txn.amount < 0) best = { txn, at: last.at };
+  }
+  for (const b of state.baskets ?? []) {
+    if (!b.txnId || !recent(b.at, now)) continue;
+    const txn = basketTxn(state, b);
+    if (txn && txn.amount < 0 && (!best || b.at > best.at)) best = { txn, at: b.at };
+  }
+  return best?.txn ?? null;
+}
+
+export type SpendLink = { spendTxnId: string } | { askTxnId: string; ask: copy.AskAbout } | { logOnYes: true };
+
+/**
+ * The payment a typed bill belongs to (see the money note at the top). Candidates: money out of exactly `totalMinor` today or
+ * yesterday. FAIL-SAFE (money out, rework round 1): every one of them is either used (only when surely this bill) or asked about in
+ * the read-back's one question; none is ever skipped, because skipping one would log the bill a second time. A text log in other
+ * words ("food", "at Dishoom", "a meal out" for a "dinner" split) may well be the same bill: asked ("Is this the £60 you logged for
+ * food?"), never assumed different.
+ *   - the spend just logged: used when its words fit (or there are none to compare), else asked about;
+ *   - only payments another split already holds: the newest is asked about (yes: already split, nothing saved; no: a new spend);
+ *   - the only text log with a matching word: used;
+ *   - anything else: the newest is asked about.
+ */
+export function linkFor(state: UserState, totalMinor: Pence, label: string | undefined, o: { now: Date; today: IsoDay }): SpendLink {
+  const yesterday = addDays(o.today, -1);
+  const same = state.txns.filter((t) => t.amount === -totalMinor && (t.date === o.today || t.date === yesterday) && t.type !== 'transfer_own');
+  if (same.length === 0) return { logOnYes: true };
+  const differs = (t: Txn): boolean => isOwnLog(t) && !!label && !!ownWords(t) && !shareWord(ownWords(t), label);
+  const just = justLogged(state, o.now);
+  if (just && same.some((t) => t.id === just.id)) {
+    return differs(just) || heldBySplit(state, just.id) ? { askTxnId: just.id, ask: askAbout(just) } : { spendTxnId: just.id };
+  }
+  const candidates = same.filter((t) => !heldBySplit(state, t.id));
+  if (candidates.length === 0) return { askTxnId: same[same.length - 1].id, ask: askAbout(same[same.length - 1]) };
+  const only = candidates.length === 1 ? candidates[0] : undefined;
+  if (only && isOwnLog(only) && label && shareWord(ownWords(only), label)) return { spendTxnId: only.id };
+  // Not sure which (or whether): ask about the newest.
+  const newest = [...candidates].sort((a, b) => (a.date === b.date ? state.txns.indexOf(b) - state.txns.indexOf(a) : a.date < b.date ? 1 : -1))[0];
+  return { askTxnId: newest.id, ask: askAbout(newest) };
+}
+
+function askAbout(t: Txn): copy.AskAbout {
+  return isOwnLog(t) ? { kind: 'cash', ...(ownWords(t) ? { label: ownWords(t) } : {}) } : { kind: 'bank', name: titleCase(bankName(t)) };
+}
+
+function titleCase(raw: string): string {
+  const w = raw.toLowerCase().replace(/[^a-z' &-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return w.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()) || 'bank';
+}
+
+/** A recent payment that matches a label only ("split the taxi with Sam", "Jay owes me 25 for the gig"): exactly one, or null. */
+function byLabel(state: UserState, label: string, o: { now: Date; today: IsoDay }): Txn | null {
+  const yesterday = addDays(o.today, -1);
+  const hits = state.txns.filter((t) => t.amount < 0 && (t.date === o.today || t.date === yesterday) && !heldBySplit(state, t.id) && t.type !== 'transfer_own'
+    && shareWord(isOwnLog(t) ? ownWords(t) : bankName(t), label));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+// ---------------------------------------------------------------------------
+// The turn
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Family words as names (run 8, owner question 143)
+// ---------------------------------------------------------------------------
+
+/**
+ * Family words a person splits with, and the name the split keeps: "mum", "my mum", "mom" -> "Mum"; "my brother", "bro" -> "Brother".
+ * The bank match (engine/splitMatch.ts, task 17.1) cannot agree a bank name with "Mum", so the first repayment asks "Is this from
+ * Mum?" and the yes remembers the payer's name (a payer alias), so later ones do not ask.
+ * Partners, friends and other relationship words are not here (rules.ts NOT_A_NAME still refuses them).
+ */
+export const FAMILY_NAMES: Readonly<Record<string, string>> = {
+  mum: 'Mum', mom: 'Mum', mam: 'Mum', mummy: 'Mum', mommy: 'Mum', mother: 'Mum',
+  dad: 'Dad', daddy: 'Dad', father: 'Dad',
+  brother: 'Brother', bro: 'Brother', sister: 'Sister', sis: 'Sister',
+  nan: 'Nan', nana: 'Nan', nanna: 'Nan', gran: 'Gran', granny: 'Gran', grandma: 'Grandma', grandmother: 'Grandma',
+  grandad: 'Grandad', granddad: 'Grandad', grandpa: 'Grandpa', grandfather: 'Grandad',
+  auntie: 'Auntie', aunty: 'Auntie', aunt: 'Auntie', uncle: 'Uncle', cousin: 'Cousin', son: 'Son', daughter: 'Daughter',
+};
+
+/** The name a family word is kept as ('Mum'), or null. */
+export function familyName(word: string): string | null {
+  return FAMILY_NAMES[String(word ?? '').trim().toLowerCase()] ?? null;
+}
+
+/** True when a split name is one of the family names (it is kept as said, never as a contact: no relationship is stored as knowledge). */
+export function isFamilyName(name: string): boolean {
+  return Object.values(FAMILY_NAMES).includes(String(name ?? '').trim());
+}
+
+/** Stand-ins rules.ts parseSplit reads as first names (letters only, never a real name), one per family name. */
+const STAND_IN = 'Qxzfam';
+const standInFor = (name: string): string => `${STAND_IN}${name.toLowerCase()}`;
+const FAMILY_WORDS = Object.keys(FAMILY_NAMES).join('|');
+/** Where one person's name starts in a split sentence: the sentence start, after "with", "between", "among", "and", "plus", a comma, "&", "+". */
+const CHUNK_START = String.raw`(?<=^|\b(?:with|between|among|amongst|and|plus)\s+|[,&+]\s*)`;
+/** Words that end a name chunk (the next name, the label, the verb of "Mum owes me", the polite tail), so they are never a name themselves. */
+const CHUNK_END_WORDS = 'and|plus|for|on|owes|owe|still|paid|payed|sent|transferred|gave|has|just|finally|already|now|me|too|please|pls|thanks|thank|ta|mate|stash';
+/** Where the chunk must end: the sentence end, a comma, "&", "+", one of CHUNK_END_WORDS, or "'s" before a verb ("Mum's paid me"). */
+const CHUNK_END = String.raw`(?=\s*[?.!]*\s*$|\s*[,&+]|\s+(?:${CHUNK_END_WORDS})\b|'s\s+(?:paid|payed|sent|transferred|gave|just|finally|already|now)\b)`;
+/**
+ * A WHOLE name chunk that is a family word, with an optional "my"/"our" ("mum", "my mum", "our dad"; group 1), the family word (group
+ * 2), and the one word after it, if any (group 3: "my uncle Bob", "aunt Sue", or a sign-off such as "my mum x"). A family word inside
+ * another chunk ("Jay's son", "the mum present") is never matched (review of 17.2, finding 2).
+ */
+const FAMILY_CHUNK = new RegExp(
+  String.raw`${CHUNK_START}(?:(my|our)\s+)?(${FAMILY_WORDS})(?:\s+(?!(?:${CHUNK_END_WORDS}|${FAMILY_WORDS})\b)(\p{L}[\p{L}'-]{0,29}))?${CHUNK_END}`,
+  'giu',
+);
+
+/**
+ * Words people end a text with. Never a name, in any case ("my mum x", "my sister X", "dad lol"): the family name is kept (rework 2).
+ */
+const SIGN_OFFS = new Set(['x', 'xx', 'xxx', 'xxxx', 'lol', 'lmao', 'haha', 'hahaha', 'ha', 'ok', 'okay', 'k', 'kk', 'yeah', 'yea', 'yep', 'yh',
+  'ya', 'tho', 'though', 'babe', 'babes', 'hun', 'asap', 'pls', 'plz', 'please', 'mate', 'thx', 'ty', 'ta', 'innit', 'fr', 'tbh', 'btw',
+  'cheers', 'thanks', 'bro', 'fam', 'love', 'luv', 'hon', 'dear', 'sorry', 'soz']);
+
+/**
+ * The word after a family word is the person's name ("my uncle Bob" -> "Bob") only when it is typed with a capital, is not a sign-off,
+ * and rules.ts reads it as a first name on its own (its firstNameOf / NOT_A_NAME, asked through parseSplit so the rule is the same one).
+ * FAIL-SAFE: anything else keeps the family name ("my sister x" -> "Sister"), never a stray word as a name or a contact.
+ */
+function nameAfterFamily(word: string | undefined): boolean {
+  if (!word || !/^\p{Lu}/u.test(word) || SIGN_OFFS.has(word.toLowerCase())) return false;
+  const probe = parseSplit(`split £1 with ${word}`);
+  return probe?.kind === 'new' && probe.names.length === 1 && probe.names[0] === word;
+}
+
+/** "Nana" typed with a capital and no "my" is a first name (common in Ghana and Nigeria): kept as "Nana", never "Nan" (rework 2). */
+const NANA_NAME = `${STAND_IN}keepnana`;
+
+/** The name a split keeps for a parsed name: a stand-in back to its family name, a bare family word ("Father") to its name ("Dad"). */
+function keptName(n: string): string {
+  if (n.toLowerCase() === NANA_NAME.toLowerCase()) return 'Nana';
+  const hit = Object.values(FAMILY_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
+  return hit ?? familyName(n) ?? n;
+}
+
+function withNames(s: SplitSentence): SplitSentence {
+  switch (s.kind) {
+    case 'new': return { ...s, names: s.names.map(keptName) };
+    case 'owed': case 'paid': return { ...s, name: keptName(s.name) };
+    case 'cancel': return s.name ? { ...s, name: keptName(s.name) } : s;
+    default: return s;
+  }
+}
+
+/**
+ * parseSplit with family words read as names (owner question 143). A name chunk that is wholly a family word ("mum", "my mum") becomes
+ * a stand-in name and is kept as the family name ("Mum"); "my uncle Bob" keeps "Bob". That reading is used only when every stand-in
+ * landed in a name (never in a label); otherwise the sentence is read exactly as before. A family word rules.ts reads as a name
+ * ("father", "mother", "nanna") is kept as its family name too ("Dad", "Mum", "Nan"), the same as "my father". Pure.
+ */
+export function parseSplitFamily(raw: string): SplitSentence | null {
+  const text = String(raw ?? '');
+  const swapped = text.replace(FAMILY_CHUNK, (_m, my: string | undefined, word: string, after?: string) => {
+    if (after && nameAfterFamily(after)) return after; // "my uncle Bob": Bob
+    const stand = !my && word === 'Nana' ? NANA_NAME : standInFor(familyName(word) ?? word);
+    // Any other word after it stays in the sentence, beside the stand-in, as rules.ts would read it (a sign-off is dropped there as a
+    // second word of the name; "tomorrow" still makes it not a split, as before).
+    return after ? `${stand} ${after}` : stand;
+  });
+  if (swapped !== text) {
+    const s = parseSplit(swapped);
+    const label = s && 'label' in s ? s.label : undefined;
+    const inLabel = !!label && label.toLowerCase().includes(STAND_IN.toLowerCase());
+    if (s && !inLabel && (s.kind === 'new' || s.kind === 'owed' || s.kind === 'paid' || s.kind === 'cancel')) return withNames(s);
+  }
+  const plain = parseSplit(text);
+  return plain ? withNames(plain) : null;
+}
+
+/** Returns true when the text was a split sentence and has been answered. SPLIT_ENABLED unset: false at once. */
+export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx): Promise<boolean> {
+  if (!splitOn()) return false;
+  const s = parseSplitFamily(raw);
+  if (!s) return false;
+  const reply = async (text: string) => { await c.say('reply', text); return true; };
+  switch (s.kind) {
+    case 'i_owe': return reply(copy.iOwe());
+    case 'list': return reply(copy.whoOwes(owedRows(state), currencyOf(state)));
+    case 'paid': return paidTurn(state, s, c);
+    case 'cancel': return cancelTurn(state, s, c);
+    case 'who': {
+      if (s.ref === 'that' && !justLogged(state, c.now)) return reply(copy.whichSpend());
+      return reply(copy.whoWith());
+    }
+    case 'new':
+    case 'owed':
+      return startSplit(state, s, c);
+  }
+}
+
+function refusal(r: SplitRefusal, o: { currency: CurrencyCode; name?: string; totalMinor?: Pence }): string {
+  switch (r) {
+    case 'too_big': return copy.tooBig(o.currency);
+    case 'too_many_people': return copy.tooManyPeople();
+    case 'no_people': return copy.whoWith();
+    case 'same_name': return copy.sameName();
+    case 'share_zero': return copy.shareZero();
+    case 'share_over_total': return copy.shareOverTotal({ name: o.name ?? 'Their', totalMinor: o.totalMinor ?? 0, currency: o.currency });
+  }
+}
+
+async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'new' | 'owed' }>, c: SplitTurnCtx): Promise<boolean> {
+  const today = c.snap.today;
+  const currency = currencyOf(state);
+  const reply = async (text: string) => { await c.say('reply', text); return true; };
+  if (splitsToday(state, today) >= SPLITS_PER_DAY) return reply(copy.tooManyToday());
+
+  let shares: SplitShares | { refused: SplitRefusal };
+  let link: SpendLink | null = null;
+  let label = s.label;
+  if (s.kind === 'owed') {
+    // Money owed is never a new spend: it is linked to a recent payment it names ("for the gig"), or stands on its own.
+    const paidFor = label ? byLabel(state, label, { now: c.now, today }) : null;
+    shares = owedShare(s.name, s.amountMinor, currency, paidFor ? -paidFor.amount : undefined);
+    if (paidFor) link = { spendTxnId: paidFor.id };
+    if ('refused' in shares) return reply(refusal(shares.refused, { currency, name: s.name, totalMinor: paidFor ? -paidFor.amount : s.amountMinor }));
+  } else {
+    let total = s.totalMinor;
+    if (total === undefined) {
+      const txn = s.ref === 'that' ? justLogged(state, c.now) : label ? byLabel(state, label, { now: c.now, today }) : null;
+      if (!txn) return reply(s.ref === 'that' ? copy.whichSpend() : copy.howMuch(label));
+      if (heldBySplit(state, txn.id)) return reply(copy.alreadySplit());
+      total = -txn.amount;
+      link = { spendTxnId: txn.id };
+      if (!label && isOwnLog(txn)) label = ownWords(txn);
+    }
+    shares = splitEvenly(total, s.names, currency);
+    if ('refused' in shares) return reply(refusal(shares.refused, { currency }));
+    if (!link) link = linkFor(state, total, label, { now: c.now, today });
+  }
+
+  const draft: SplitDraft = {
+    ...(label ? { label } : {}), currency, totalMinor: shares.totalMinor, ownShareMinor: shares.ownShareMinor, people: shares.people,
+    ...(link && 'spendTxnId' in link ? { spendTxnId: link.spendTxnId } : {}),
+    ...(link && 'logOnYes' in link ? { logOnYes: true as const } : {}),
+    ...(link && 'askTxnId' in link ? { askTxnId: link.askTxnId } : {}),
+  };
+  state.flow = { type: 'split', awaiting: 'confirm', draft, at: c.now.toISOString() };
+  await c.say('question', copy.readBack({ ...draft, owed: s.kind === 'owed' }, link && 'ask' in link ? link.ask : undefined));
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// The answer to the read-back (the router logs a spend when one is owed, then calls createSplit and splitSavedMessages)
+// ---------------------------------------------------------------------------
+
+export type SplitAnswer = 'yes' | 'no' | 'cancel';
+export type SplitPlan = { kind: 'say'; text: string } | {
+  kind: 'save'; log: boolean; spendTxnId?: string;
+  /** The person just said the new spend is NOT this payment: the same-payment check of that one log does not ask about it again. */
+  notSameAs?: string;
+};
+
+/**
+ * What the answer does. Yes saves (with a new spend logged when none is in Stash); to "Is this the £60 … already in your spending?"
+ * yes uses that payment and no logs the bill as a new spend; "no" to a plain read-back, or "cancel", saves nothing (FAIL-SAFE, a
+ * user's sentence). The day's limit is checked again (two read-backs can be open in a row).
+ */
+export function splitAnswer(state: UserState, draft: SplitDraft, answer: SplitAnswer, o: { today: IsoDay }): SplitPlan {
+  if (answer === 'cancel' || (answer === 'no' && !draft.askTxnId)) return { kind: 'say', text: copy.notSaved() };
+  if (splitsToday(state, o.today) >= SPLITS_PER_DAY) return { kind: 'say', text: copy.tooManyToday() };
+  if (draft.askTxnId) {
+    const there = state.txns.some((t) => t.id === draft.askTxnId);
+    // Yes to a payment another split holds: it is that bill, already split; nothing saved, nothing logged.
+    if (answer === 'yes' && there && heldBySplit(state, draft.askTxnId)) return { kind: 'say', text: copy.alreadySplit() };
+    if (answer === 'yes' && there) return { kind: 'save', log: false, spendTxnId: draft.askTxnId };
+    // No (or the payment has gone since): a new spend, counted.
+    return { kind: 'save', log: true, ...(answer === 'no' && there ? { notSameAs: draft.askTxnId } : {}) };
+  }
+  if (draft.spendTxnId) {
+    // The payment went (undone, or another split took it) while the question waited: say so, nothing saved.
+    if (!state.txns.some((t) => t.id === draft.spendTxnId) || heldBySplit(state, draft.spendTxnId)) return { kind: 'say', text: copy.whichSpend() };
+    return { kind: 'save', log: false, spendTxnId: draft.spendTxnId };
+  }
+  return { kind: 'save', log: draft.logOnYes === true };
+}
+
+let seq = 0;
+
+/** A reference no other share of this person's has (paymentReference is deterministic per bill and person; a clash is re-drawn). */
+function uniqueRef(splitId: string, index: number, name: string, taken: Set<string>): string {
+  for (let salt = 0; salt < 50; salt++) {
+    const ref = paymentReference(splitId, `${index}:${name}${salt ? `:${salt}` : ''}`);
+    if (!taken.has(ref)) { taken.add(ref); return ref; }
+  }
+  // (50 clashes in a row cannot happen with a 31^4 space and at most a few hundred refs; kept total, never a duplicate)
+  let n = 0;
+  while (taken.has(`STASH-${String(n).padStart(4, '0')}`)) n += 1;
+  const ref = `STASH-${String(n).padStart(4, '0')}`;
+  taken.add(ref);
+  return ref;
+}
+
+/**
+ * Saves the split (state.splits) and its contacts (first names, knowledge.ts setContact). Returns the split and, for undo, each contact
+ * as it was before (null: there was none).
+ */
+export function createSplit(state: UserState, draft: SplitDraft, o: { now: Date; today: IsoDay; spendTxnId?: string }): {
+  split: SplitBill; contacts: { key: string; before: KnowledgeItem | null }[]; noSplitsBefore?: true; noKnowledgeBefore?: true;
+} {
+  const noSplitsBefore = state.splits === undefined;
+  const noKnowledgeBefore = state.knowledge === undefined;
+  seq = (seq + 1) % 1_000_000;
+  const id = `sp_${o.now.getTime().toString(36)}_${seq.toString(36)}`;
+  const taken = new Set((state.splits ?? []).flatMap((s) => s.people.map((p) => p.ref)));
+  const people: SplitPerson[] = draft.people.map((p, i) => ({ name: p.name, owedMinor: p.owedMinor, status: 'open', ref: uniqueRef(id, i, p.name, taken) }));
+  const at = o.now.toISOString();
+  const split: SplitBill = {
+    id, label: draft.label ?? '', currency: draft.currency, totalMinor: draft.totalMinor, ownShareMinor: draft.ownShareMinor, people,
+    token: newSplitToken(), tokenAt: at, createdDay: o.today, createdAt: at, ...(o.spendTxnId ? { spendTxnId: o.spendTxnId } : {}),
+  };
+  (state.splits ??= []).push(split);
+  const contacts: { key: string; before: KnowledgeItem | null }[] = [];
+  for (const p of people) {
+    const key = p.name.toLowerCase();
+    if (isFamilyName(p.name)) continue; // run 8 (143): "Mum" is a name on the split, never a contact (no relationship is kept as knowledge)
+    if (contacts.some((x) => x.key === key)) continue;
+    const was = getKnowledge(state, 'contact', key);
+    const before = was ? structuredClone(was) : null;
+    if (setContact(state, p.name, id, o.now)) contacts.push({ key, before });
+  }
+  return { split, contacts, ...(noSplitsBefore ? { noSplitsBefore: true as const } : {}), ...(noKnowledgeBefore ? { noKnowledgeBefore: true as const } : {}) };
+}
+
+/**
+ * PAYEE_HOOK (task 11.2). Called once a split is saved, before the forward message goes. Returns the line that ends the "Split saved"
+ * message (`asks`: it is that message's one question), or null for nothing. Confirmed payee details: nothing to add. Otherwise
+ * payeeTurn.ts payeeAsk: the one "How should people pay you back?" question (or "Use your Monzo account ending 4821…?"), asked once
+ * through the ask-once ledger; or, when `asking` (the message already holds the same-payment question of a spend just logged) or it
+ * was asked before, one plain line with no question mark, so a message never carries a second '?'.
+ */
+export function afterSplitSaved(state: UserState, split: SplitBill, o: { now: Date; asking: boolean }): { text: string; asks: boolean } | null {
+  // Run 8 (task 17.2): a saved pay link the pages no longer show (Paystack, Flutterwave, or one this currency cannot use) counts as
+  // none, so the person is asked for bank details (payeeAsk, once).
+  if (payeeUsable(state)) return null;
+  return payeeAsk(state, { now: o.now, asking: o.asking, splitId: split.id });
+}
+
+/** "https://…/s/<token>" from the configured public address (Deps.baseUrl, PUBLIC_BASE_URL on the server; as linking.ts reads it). */
+export function splitLink(deps: Deps, split: SplitBill): string {
+  return splitLinkFor(deps.baseUrl ?? 'http://localhost:4400', split.token);
+}
+
+/** The "Split saved" line (with the payee hook's line) and the one message to forward. */
+export function splitSavedMessages(state: UserState, split: SplitBill, o: { deps: Deps; now: Date; asking: boolean }): { saved: string; asks: boolean; forward: string } {
+  const hook = afterSplitSaved(state, split, { now: o.now, asking: o.asking });
+  const asks = !!hook?.asks && !o.asking;
+  const saved = `${copy.savedLine({ people: split.people, currency: split.currency })}${hook && (!hook.asks || asks) ? ` ${hook.text}` : ''}`;
+  const forward = copy.forwardText({ ...(split.label ? { label: split.label } : {}), people: split.people, currency: split.currency, link: splitLink(o.deps, split) });
+  return { saved, asks, forward };
+}
+
+// ---------------------------------------------------------------------------
+// Who owes me, Jay paid, cancel
+// ---------------------------------------------------------------------------
+
+const leftOf = (p: SplitPerson): Pence => Math.max(0, p.owedMinor - Math.max(0, p.paidMinor ?? 0));
+const owing = (p: SplitPerson): boolean => (p.status === 'open' || p.status === 'claimed') && leftOf(p) > 0;
+
+export function owedRows(state: UserState): copy.OwedRow[] {
+  const rows: copy.OwedRow[] = [];
+  for (const s of state.splits ?? []) {
+    if (s.cancelledAt) continue;
+    for (const p of s.people) if (owing(p)) rows.push({ name: p.name, leftMinor: leftOf(p), ...(s.label ? { label: s.label } : {}), claimed: p.status === 'claimed' });
+  }
+  return rows;
+}
+
+/**
+ * "Jay paid me" / "Jay paid 10" / "Jay paid me for dinner". Only a share Jay still owes on a split not cancelled, and (when a label
+ * is said) on a split with that word in its label. None: false, and the router reads the text exactly as before (FAIL-SAFE: "Jay
+ * paid £10 for drinks" with no drinks split is not a repayment). More than one and nothing says which: one line, nothing changed.
+ */
+async function paidTurn(state: UserState, s: Extract<SplitSentence, { kind: 'paid' }>, c: SplitTurnCtx): Promise<boolean> {
+  const currency = currencyOf(state);
+  const hits: { split: SplitBill; person: SplitPerson }[] = [];
+  for (const split of state.splits ?? []) {
+    if (split.cancelledAt || (s.label && !shareWord(split.label, s.label))) continue;
+    for (const person of split.people) if (owing(person) && sameFirst(person.name, s.name)) hits.push({ split, person });
+  }
+  if (hits.length === 0) return false;
+  let hit = hits.length === 1 ? hits[0] : undefined;
+  if (!hit && s.amountMinor !== undefined) {
+    const exact = hits.filter((h) => leftOf(h.person) === s.amountMinor);
+    if (exact.length === 1) hit = exact[0];
+  }
+  if (!hit) {
+    await c.say('reply', copy.paidWhich({ name: hits[0].person.name, labels: [...new Set(hits.map((h) => h.split.label).filter(Boolean))] }));
+    return true;
+  }
+  const { split, person } = hit;
+  const left = leftOf(person);
+  const label = split.label || undefined;
+  const amount = s.amountMinor ?? left;
+  if (amount <= 0 || amount > left) {
+    await c.say('reply', copy.paidTooMuch({ name: person.name, left, label, currency }));
+    return true;
+  }
+  const before = structuredClone(person);
+  person.paidMinor = Math.max(0, person.paidMinor ?? 0) + amount;
+  const now = c.now.toISOString();
+  if (leftOf(person) === 0) { person.status = 'paid'; person.paidAt = now; }
+  c.remember({ kind: 'split_paid', splitId: split.id, label: split.label, before });
+  if (person.status === 'paid') {
+    const everyone = split.people.every((p) => p.status === 'paid' || p.status === 'cancelled');
+    await c.say('reply', copy.paidAll({ name: person.name, amount: person.owedMinor, label, everyone, currency }));
+  } else {
+    await c.say('reply', copy.paidPart({ name: person.name, amount, left: leftOf(person), label, currency }));
+  }
+  return true;
+}
+
+/** "cancel the dinner split", "cancel the split with Jay". The split's page stops working (split/token.ts splitLinkLive); its spend stays. */
+async function cancelTurn(state: UserState, s: Extract<SplitSentence, { kind: 'cancel' }>, c: SplitTurnCtx): Promise<boolean> {
+  const open = (state.splits ?? []).filter((x) => !x.cancelledAt
+    && (!s.label || shareWord(x.label, s.label))
+    && (!s.name || x.people.some((p) => sameFirst(p.name, s.name!))));
+  if (open.length === 0) { await c.say('reply', copy.cancelNone()); return true; }
+  if (open.length > 1) { await c.say('reply', copy.cancelWhich(open.map((x) => x.label))); return true; }
+  const split = open[0];
+  const before = structuredClone(split);
+  split.cancelledAt = c.now.toISOString();
+  for (const p of split.people) if (p.status === 'open' || p.status === 'claimed') p.status = 'cancelled';
+  c.remember({ kind: 'split_cancel', splitId: split.id, label: split.label, before });
+  await c.say('reply', copy.cancelled(split.label || undefined));
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Undo (router.ts performUndo calls these; each puts back exactly what the change saved)
+// ---------------------------------------------------------------------------
+
+/**
+ * "undo the dinner split", "undo cancelling the dinner split", "undo Jay's payment": a named undo of a split change, read only with
+ * SPLIT_ENABLED=1 (rules.ts parseCorrection does not read these, so with the flag unset the router is exactly as before). The words
+ * are matched against the change's own words (copy/split.ts splitChangeName); nothing matching: routed as usual (undoNamed).
+ */
+export function splitUndoRef(raw: string): Correction | null {
+  if (!splitOn()) return null;
+  const t = normaliseText(raw).replace(/^(?:please|pls|can you|could you)\s+/, '');
+  const m = t.match(/^(?:undo|take back)\s+(?:the\s+|my\s+)?((?:cancelling\s+(?:the\s+)?)?(?:[\p{L}' ]{1,30}\s+)?split|\p{L}[\p{L}'-]{0,29}'s\s+payment(?:\s+for\s+(?:the\s+)?[\p{L}' ]{1,30})?)$/u);
+  if (!m) return null;
+  const words = m[1].split(/\s+/).filter((w) => w && !['the', 'for', 'my', 'a'].includes(w));
+  return { type: 'undo_ref', words };
+}
+
+/** Removes a saved split and puts its contacts back as they were. The spend logged with it is removed by the router (it owns the txns). */
+export function undoSplitNew(state: UserState, ch: Extract<UndoChange, { kind: 'split_new' }>): boolean {
+  if (!(state.splits ?? []).some((s) => s.id === ch.splitId)) return false;
+  state.splits = (state.splits ?? []).filter((s) => s.id !== ch.splitId);
+  for (const { key, before } of ch.contacts) {
+    const list = state.knowledge ?? [];
+    const at = list.findIndex((k) => k.kind === 'contact' && k.status === 'active' && k.key.toLowerCase() === key);
+    if (before) {
+      if (at >= 0) list[at] = structuredClone(before);
+      else if (!list.some((k) => k.id === before.id)) list.push(structuredClone(before));
+    } else if (at >= 0) {
+      list.splice(at, 1);
+    }
+  }
+  if (ch.noSplitsBefore && state.splits.length === 0) delete state.splits;
+  if (ch.noKnowledgeBefore && state.knowledge && state.knowledge.length === 0) delete state.knowledge;
+  return true;
+}
+
+/** Puts one person back exactly as they were before "Jay paid". */
+export function undoSplitPaid(state: UserState, ch: Extract<UndoChange, { kind: 'split_paid' }>): SplitPerson | null {
+  const split = (state.splits ?? []).find((s) => s.id === ch.splitId);
+  const i = split ? split.people.findIndex((p) => p.ref === ch.before.ref) : -1;
+  if (!split || i < 0) return null;
+  split.people[i] = structuredClone(ch.before);
+  return split.people[i];
+}
+
+/** Puts a cancelled split back exactly as it was. */
+export function undoSplitCancel(state: UserState, ch: Extract<UndoChange, { kind: 'split_cancel' }>): boolean {
+  const list = state.splits ?? [];
+  const i = list.findIndex((s) => s.id === ch.splitId);
+  if (i < 0) return false;
+  list[i] = structuredClone(ch.before);
+  return true;
+}
+
+export { leftOf as splitLeft };

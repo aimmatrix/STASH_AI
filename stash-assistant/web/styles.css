@@ -160,7 +160,8 @@ a { color: var(--green-deep); }
 }
 
 .field input[type="text"],
-.field input[type="tel"] {
+.field input[type="tel"],
+.field input[type="email"] {
   width: 100%;
   min-height: 48px;
   padding: 10px 14px;
@@ -221,6 +222,26 @@ a { color: var(--green-deep); }
 .primary[aria-busy="true"] { cursor: progress; }
 
 .actions .link-button { align-self: center; }
+
+a.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+}
+
+.channels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.channels legend { padding: 0; margin-bottom: 8px; }
+.channels .field-error { grid-column: 1 / -1; }
 
 .bank-intro { color: var(--muted); margin: 4px 0 16px; }
 

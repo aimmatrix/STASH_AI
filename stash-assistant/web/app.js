@@ -143,6 +143,7 @@ const els = {
   send: $('send'), sendError: $('send-error'),
   clockTime: $('clock-time'), clockQuiet: $('clock-quiet'),
   userPick: $('user-pick'), waToggle: $('wa-toggle'), waStatus: $('wa-status'),
+  imToggle: $('im-toggle'), imStatus: $('im-status'),
   scenarios: $('scenarios'), scenarioError: $('scenario-error'),
   hood: $('hood'),
 };
@@ -195,6 +196,29 @@ function showThreadEmptyNote() {
 
 function tickFor(item) {
   const d = item.delivery;
+  if (d && d.status === 'sending') {
+    const why = 'Sending now';
+    return h('span', { class: 'tick grey', title: why }, '…', h('span', { class: 'sr-only' }, why));
+  }
+  if (d && d.status === 'unverified') {
+    const why = 'Not sent: this number has not texted Stash first';
+    return h('span', { class: 'tick grey', title: why }, '…', h('span', { class: 'sr-only' }, why));
+  }
+  if (d && (d.channel === 'imessage' || d.channel === 'whatsapp') && d.status === 'held') {
+    const why = `Waiting for them to text Stash on ${d.channel === 'imessage' ? 'iMessage' : 'WhatsApp'}`;
+    return h('span', { class: 'tick grey', title: why }, '…', h('span', { class: 'sr-only' }, why));
+  }
+  if (d && d.channel === 'imessage' && d.status === 'queued') {
+    const why = 'Queued: first iMessages go out a couple of minutes apart';
+    return h('span', { class: 'tick grey', title: why }, '…', h('span', { class: 'sr-only' }, why));
+  }
+  if (d && d.channel === 'imessage' && d.ok) {
+    return h('span', { class: 'tick blue', title: 'Delivered to iMessage' }, '✓✓', h('span', { class: 'sr-only' }, 'Delivered to iMessage'));
+  }
+  if (d && d.channel === 'imessage' && !d.ok) {
+    const why = d.error ? `iMessage didn't deliver this: ${d.error}` : "iMessage didn't deliver this.";
+    return h('span', { class: 'tick fail', title: why }, '!', h('span', { class: 'sr-only' }, why));
+  }
   if (d && d.channel === 'whatsapp' && d.ok) {
     return h('span', { class: 'tick blue', title: 'Delivered to WhatsApp' }, '✓✓', h('span', { class: 'sr-only' }, 'Delivered to WhatsApp'));
   }
@@ -386,7 +410,37 @@ function renderWhatsApp() {
   els.waStatus.textContent = status;
   els.waToggle.checked = !!w.enabled;
   els.waToggle.disabled = !(w.configured && w.allowed);
+  renderIMessage();
 }
+
+function renderIMessage() {
+  if (!view) return;
+  const m = view.imessage || {};
+  let status;
+  if (!m.configured) status = 'iMessage not set up: messages show here only';
+  else if (!m.allowed) status = "This number isn't on the iMessage allow-list";
+  else if (!m.started) status = "Waiting for them to text Stash on iMessage";
+  else status = view.channel === 'imessage' ? 'iMessage: Stash answers here' : 'iMessage: they last texted on WhatsApp';
+  els.imStatus.textContent = status;
+  els.imToggle.checked = !!m.enabled;
+  els.imToggle.disabled = !(m.configured && m.allowed);
+}
+
+els.imToggle.addEventListener('change', async () => {
+  const on = els.imToggle.checked;
+  els.imToggle.disabled = true;
+  setLine(els.scenarioError, '');
+  try {
+    const r = await api('POST', `/api/users/${enc}/imessage`, { on });
+    const enabled = r && typeof r.enabled === 'boolean' ? r.enabled : on;
+    if (view) view.imessage = { ...view.imessage, enabled };
+  } catch (err) {
+    setLine(els.scenarioError, err.message);
+    if (view) view.imessage = { ...view.imessage, enabled: !on };
+  }
+  renderIMessage();
+  scheduleState();
+});
 
 els.waToggle.addEventListener('change', async () => {
   const on = els.waToggle.checked;

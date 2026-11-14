@@ -1,0 +1,117 @@
+// OpenAI (ChatGPT) REST client behind the same LlmClient interface as Gemini and Claude.
+// Same prompts (brain/prompt.ts), same rules: every call returns null on timeout, network
+// error, a non-2xx reply, a refusal, a cut-off answer or unusable output, and the router
+// (or the next provider in the chain) then takes over. The API key only ever goes in the
+// Authorization header and is never logged.
+import type { CategoriseItem, LlmClient, VisionImage } from '../types';
+import { DEFAULT_TIMEOUT_MS } from './gemini';
+import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USER_TEXT, parseModelJson, sendableImages, toBase64 } from '../media/vision';
+import {
+  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
+} from './prompt';
+
+/** Same model the app's AI fallback uses. */
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+export const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
+/** Reasoning models (gpt-5, o-series) think before they answer, so they get a longer wait. */
+export const DEFAULT_OPENAI_REASONING_TIMEOUT_MS = 12000;
+/** Extra output tokens a reasoning model needs for its thinking; they count against max_completion_tokens. */
+const REASONING_TOKEN_HEADROOM = 1700;
+
+export interface OpenAiOptions {
+  apiKey: string;
+  model: string;
+  /**
+   * Sent as reasoning_effort, for reasoning models only (a chat model such as gpt-4o-mini rejects
+   * it, so it is ignored there). Only minimal, low, medium or high are sent; anything else falls
+   * back to 'low'. '' leaves it out.
+   */
+  reasoningEffort?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  /** The wait for an image call (task 9.4). Default VISION_TIMEOUT_MS. */
+  visionTimeoutMs?: number;
+}
+
+interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[] }
+
+const EFFORTS = ['minimal', 'low', 'medium', 'high'];
+
+/** gpt-5*, o1, o3 ...: models that accept reasoning_effort and reject a custom temperature. */
+const isReasoningModel = (model: string): boolean => /^(gpt-5|o\d)/i.test(model.trim());
+
+export function createOpenAiClient(o: OpenAiOptions): LlmClient {
+  const reasoning = isReasoningModel(o.model);
+  const timeoutMs = o.timeoutMs ?? (reasoning ? DEFAULT_OPENAI_REASONING_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+  const asked = o.reasoningEffort?.trim().toLowerCase();
+  const effort = !reasoning || asked === '' ? '' : asked !== undefined && EFFORTS.includes(asked) ? asked : 'low';
+
+  /** `user` is the user turn: text, or (vision, task 9.4) a list of content parts with the images as base64 data URLs. */
+  async function call(system: string, user: string | unknown[], json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+    const fetchImpl = o.fetchImpl ?? fetch;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<null>((resolve) => {
+      timer = setTimeout(() => { controller.abort(); resolve(null); }, waitMs);
+    });
+    const run = (async (): Promise<string | null> => {
+      const res = await fetchImpl(OPENAI_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${o.apiKey}` },
+        body: JSON.stringify({
+          model: o.model,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          ...(reasoning ? {} : { temperature: 0.3 }),
+          max_completion_tokens: reasoning ? maxTokens + REASONING_TOKEN_HEADROOM : maxTokens,
+          ...(effort ? { reasoning_effort: effort } : {}),
+          ...(json ? { response_format: { type: 'json_object' } } : {}),
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as ChatResponse;
+      const choice = body?.choices?.[0];
+      if (!choice || choice.message?.refusal || choice.finish_reason === 'length') return null;
+      const text = choice.message?.content;
+      return typeof text === 'string' && text.trim() !== '' ? text : null;
+    })().catch(() => null);
+    try {
+      return await Promise.race([run, timedOut]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  return {
+    async classify(text, ctx) {
+      const out = await call(buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
+      return out === null ? null : parseClassification(out);
+    },
+    async reply(text, ctx) {
+      const out = await call(buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
+      return out === null ? null : out.trim();
+    },
+    async categorise(items: CategoriseItem[]) {
+      if (items.length === 0) return [];
+      // Same prompt, token budget and 30s wait as the Gemini client: a batch runs while the user waits for the digest.
+      const out = await call(CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
+      return out === null ? null : parseCategorisation(out);
+    },
+    // Task 9.4: JSON out, the caller validates. Any failure (timeout, non-2xx, refusal, cut off, not JSON) is null.
+    async structured(system: string, user: string) {
+      const out = await call(system, user, true, STRUCTURED_MAX_TOKENS);
+      return out === null ? null : parseModelJson(out);
+    },
+    // Task 9.4: the images go as base64 data URLs inside this one request, in memory; nothing else is kept.
+    async vision(images: VisionImage[], system: string) {
+      const usable = sendableImages(images);
+      if (usable.length === 0) return null;
+      const parts = [
+        ...usable.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.contentType};base64,${toBase64(i.bytes)}` } })),
+        { type: 'text', text: VISION_USER_TEXT },
+      ];
+      const out = await call(system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      return out === null ? null : parseModelJson(out);
+    },
+  };
+}

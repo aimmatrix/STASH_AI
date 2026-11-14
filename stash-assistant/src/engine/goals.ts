@@ -1,6 +1,6 @@
-// Goals in chat (PLAN.md 8.6). Pure: today is always passed in.
+// Goals in chat (PLAN.md section 2, "Goals"). Pure: today is always passed in.
 import { addDays, diffDays } from '../clock';
-import { ceilToPound } from '../money';
+import { ceilToPound, threshold } from '../money';
 import type { Goal, GoalProposal, IncomeStream, IsoDay, IsoTime, Obligation, Pence } from '../types';
 import { activeGoalsWeekly, weeklyBudgetFigures } from './budget';
 
@@ -31,7 +31,7 @@ export function proposeGoal(i: {
     weeklyContribution = remaining === 0 ? 0 : ceilToPound(remaining / weeks);
   } else {
     suggested = true;
-    weeklyContribution = Math.max(100, ceilToPound(budgetBefore * 0.1));
+    weeklyContribution = Math.max(threshold('goal_min_weekly'), ceilToPound(budgetBefore * 0.1));
     weeks = Math.max(1, Math.ceil(remaining / weeklyContribution));
   }
 

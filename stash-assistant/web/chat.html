@@ -48,7 +48,7 @@
       <div class="panel">
         <div class="clock-label">Stash's clock</div>
         <div class="clock-time" id="clock-time">…</div>
-        <div class="badge" id="clock-quiet" hidden>Quiet hours</div>
+        <div class="badge" id="clock-quiet" hidden title="London time. Each person gets their own quiet hours in their own time zone.">Quiet hours (London)</div>
       </div>
 
       <div class="panel picker">
@@ -66,6 +66,12 @@
           <span class="switch-label">Send to my real WhatsApp</span>
         </label>
         <p class="wa-status" id="wa-status"></p>
+        <label class="switch" for="im-toggle">
+          <input type="checkbox" id="im-toggle" role="switch" disabled>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="switch-label">Send to my real iMessage</span>
+        </label>
+        <p class="wa-status" id="im-status"></p>
       </div>
 
       <div id="scenarios"></div>

@@ -1,9 +1,9 @@
 // Short replies to things people text (kind 'reply' unless noted). Pure functions.
 // Every figure comes from the engine objects passed in.
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
-import { floorToPound } from '../money';
+import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, dueWhen, money, optionLines, singleQuestionMark } from './format';
+import { bold, billAmount, displayName, dueWhen, exampleMoney, money, optionLines, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -13,7 +13,7 @@ export function todayLine(d: DayState): string {
     return `You're ${bold(`${money(-d.remainingWeek)} past this week's amount`)}. ${NEXT_WEEK}`;
   }
   if (d.remainingWeek === 0) {
-    return `${bold('£0 to spend today.')} You've used all of this week's amount. ${NEXT_WEEK}`;
+    return `${bold(`${money(0)} to spend today.`)} You've used all of this week's amount. ${NEXT_WEEK}`;
   }
   if (d.overToday) {
     return `You've spent ${money(d.spentToday)} today, ${money(d.spentToday - d.allowanceToday)} over today's ${money(d.allowanceToday)}. `
@@ -62,27 +62,34 @@ export function upcomingBills(i: { bills: { label: string; amount: Pence; due: I
   return `Coming out this week:\n${lines.join('\n')}\nAll already set aside.`;
 }
 
-/** After 'I spent £8 on a haircut'. */
-export function spendLogged(i: {
-  amount: Pence; label?: string; day: DayState; tomorrow: { amount: Pence; days: number } | null;
-}): string {
+/** Just the acknowledgement: "Got it, £12 on lunch." (when a question follows in the same message). */
+export function spendLoggedShort(i: { amount: Pence; label?: string }): string {
+  return `Got it, ${money(i.amount)}${i.label ? ` on ${i.label}` : ''}.`;
+}
+
+/** Where today stands after a spend: "£20 left for today.", the over-today line, or the over-the-week line (engine figures). */
+export function spendFigure(i: { day: DayState; tomorrow: { amount: Pence; days: number } | null }): string {
   const d = i.day;
-  const what = i.label ? ` on ${i.label}` : '';
-  const got = `Got it, ${money(i.amount)}${what}.`;
   if (d.overWeek) {
     const tail = i.tomorrow ? 'Keeping the rest of the week light will help.' : NEXT_WEEK;
-    return `${got} That puts you ${money(-d.remainingWeek)} past this week's amount. ${tail}`;
+    return `That puts you ${money(-d.remainingWeek)} past this week's amount. ${tail}`;
   }
   if (d.overToday) {
     const over = `That's ${money(d.spentToday - d.allowanceToday)} over today's ${money(d.allowanceToday)}.`;
     if (i.tomorrow && i.tomorrow.amount > 0) {
       const when = i.tomorrow.days === 1 ? 'tomorrow' : 'a day from tomorrow';
-      return `${got} ${over} About ${money(i.tomorrow.amount)} ${when}.`;
+      return `${over} About ${money(i.tomorrow.amount)} ${when}.`;
     }
-    return `${got} ${over}`;
+    return over;
   }
-  const left = Math.max(0, d.allowanceToday - d.spentToday);
-  return `${got} ${money(left)} left for today.`;
+  return `${money(Math.max(0, d.allowanceToday - d.spentToday))} left for today.`;
+}
+
+/** After 'I spent £8 on a haircut'. */
+export function spendLogged(i: {
+  amount: Pence; label?: string; day: DayState; tomorrow: { amount: Pence; days: number } | null;
+}): string {
+  return `${spendLoggedShort(i)} ${spendFigure(i)}`;
 }
 
 function goalLine(g: Goal): string {
@@ -96,18 +103,24 @@ function goalLine(g: Goal): string {
 
 export function goalsList(i: { goals: Goal[] }): string {
   const goals = i.goals.filter((g) => g.status !== 'pending_confirm');
-  if (goals.length === 0) return 'No goals yet. Text something like "save £400 for a holiday by March".';
+  if (goals.length === 0) return `No goals yet. Text something like "save ${exampleMoney('goal')} for a holiday by March".`;
   const shown = goals.slice(0, 5);
   const lines = shown.map(goalLine);
   if (goals.length > shown.length) lines.push(`and ${goals.length - shown.length} more`);
   return `Your goals:\n${lines.join('\n')}`;
 }
 
-/** The one question each missing goal piece needs. */
-export function goalAsk(field: 'name' | 'target' | 'date'): string {
-  if (field === 'name') return "What's it for?";
-  if (field === 'target') return 'How much do you want to save?';
-  return 'By when? Reply with a month, like "March", or SKIP.';
+/**
+ * The one question each missing goal piece needs. With `known`, it first says back
+ * what was understood ("£500 for Italy, got it."), so the user can see they were heard.
+ */
+export function goalAsk(field: 'name' | 'target' | 'date', known: { name?: string; target?: number } = {}): string {
+  const heard = known.name && known.target ? `${money(known.target)} for ${known.name}`
+    : known.target ? money(known.target) : known.name ?? '';
+  const lead = heard ? `${heard}, got it. ` : '';
+  if (field === 'name') return `${lead}What's it for?`;
+  if (field === 'target') return `${lead}How much do you want to save?`;
+  return `${lead}By when? Reply with a month, like "March", or SKIP.`;
 }
 
 export function dailyOn(): string {
@@ -127,6 +140,41 @@ export function resumed(i: { day: DayState }): string {
   return `Welcome back 👋 ${todayLine(i.day)}`;
 }
 
+// ---- STOP, START and "delete my data" (task 5.1; brain/stop.ts). One short line each, never a question except the DELETE ask. ----
+
+/** The one and only message after STOP. */
+export function optedOut(): string {
+  return "You're opted out. I won't message you again. Text START to turn me back on.";
+}
+
+/** After START: one line, nothing missed is replayed. */
+export function optedBackIn(): string {
+  return "You're back on. I'll text you again from now.";
+}
+
+/** The only answer to anything but START or DELETE while stopped: HELP. */
+export function stoppedHelp(): string {
+  return 'Stash is switched off for this number. Text START to turn it back on.';
+}
+
+/** "Delete my data" asked: the one confirmation. A paying person is told first that billing is separate. */
+export function deleteAsk(i: { paid: boolean }): string {
+  return `This deletes everything Stash knows about you and can't be undone.${i.paid ? ' Billing continues until you cancel it: text BILLING.' : ''} Reply DELETE to confirm.`;
+}
+
+/** The last message a deleted person is ever sent. `bank` says what happened at the bank when they had one linked. */
+export function deleteDone(i: { paid: boolean; bank: 'none' | 'done' | 'failed' }): string {
+  const lines = ['Done, everything Stash knew about you is deleted.'];
+  if (i.bank === 'failed') lines.push("I couldn't reach your bank, so please remove Stash in your banking app too.");
+  if (i.paid) lines.push('Billing continues until you cancel it: text BILLING.');
+  return lines.join(' ');
+}
+
+/** They answered the DELETE ask with a plain no. */
+export function deleteCancelled(): string {
+  return 'Okay, nothing was deleted.';
+}
+
 /** Sent once while paused and they text something else. */
 export function pausedNotice(): string {
   return "I'm paused. Text RESUME to start again.";
@@ -139,9 +187,11 @@ export function help(): string {
     '"what can I spend today" for today\'s amount',
     '"how am I doing" for your week so far',
     '"what\'s coming out" for bills due this week',
-    '"I spent £12 on lunch" to log cash',
-    '"save £400 for a holiday by March" to start a goal',
+    '"how did you work that out" for the money in and the bills set aside',
+    `"I spent ${exampleMoney('lunch')} on lunch" to log cash`,
+    `"save ${exampleMoney('goal')} for a holiday by March" to start a goal`,
     '"daily on" for a morning text, or "pause" to stop messages',
+    'I send a recap of your week every Sunday.',
   ].join('\n');
 }
 
@@ -160,7 +210,7 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
   if (p.goalsWeekly > 0) lines.push(`🎯 Set aside for goals: ${money(p.goalsWeekly)} a week`);
   lines.push(`🛟 Small cushion: ${money(p.buffer)}`);
   if (p.shortfall || p.budget <= 0) {
-    lines.push('Your bills come to more than I can see coming in, so I\'ve set your week at £0 for now.');
+    lines.push(`Your bills come to more than I can see coming in, so I've set your week at ${money(0)} for now.`);
   }
   if (p.prorated) {
     lines.push(`You joined part way through the week, so ${money(p.available)} is left of it.`);
@@ -171,7 +221,7 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
 }
 
 export function smalltalk(i: { name: string }): string {
-  return `Hi ${i.name} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
+  return `Hi ${displayName(i.name) || 'there'} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
 }
 
 /** Exactly one '?'. */
@@ -205,10 +255,208 @@ export function leftoverKept(i: { amount: Pence }): string {
   return `Okay, ${bold(money(i.amount))} stays with you.`;
 }
 
+/**
+ * PLAN.md section 2 ("The week"): when bills and goals come to more than the money Stash can see (the week is set at nothing), it asks this, once, straight
+ * after the welcome (or, for a user who linked a bank in the chat, where the first question would go). Same wording as the plan.
+ * OWNER QUESTION: the welcome / budget message has just said the first sentence too; drop it here if that reads as saying it twice.
+ */
 export function shortfallQuestion(): string {
   return "Your bills come to more than I can see coming in. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now";
 }
 
+/** "1 Yes" to the shortfall question. Nothing is counted on a word: Stash only counts money it can see (OWNER QUESTION: should "yes" ask for an amount?). */
+export function shortfallYes(): string {
+  return "Thanks for telling me. I can only count money I can see, so your week stays at nothing for now, but I'll keep track of what you spend.";
+}
+
+/** "2 No, it's tight right now". */
+export function shortfallNo(): string {
+  return "That's tough. I'll keep your week at nothing for now and keep track of what you spend, so you can see where it goes.";
+}
+
+/**
+ * Why a text with an amount in it was NOT logged as a spend (task 4.1). One short line, never a question, and it says plainly that
+ * nothing was counted. FAIL-SAFE (a user's sentence): when it might not be a spend it logs nothing and says so; it is never dropped quietly.
+ */
+export type NotSpendKind = 'regular' | 'money_in' | 'owed' | 'plan' | 'other_day' | 'answer';
+export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): string {
+  // The amount exactly as typed ('£12.99', not '£13'): this line says what was NOT counted, so it must not round it.
+  const it = i.amount === undefined ? 'that' : formatExact(i.amount);
+  switch (kind) {
+    case 'regular': return `That sounds like a regular bill, not spending, so I haven't counted ${it}.`;
+    case 'money_in': return `That's money coming in, not spending, so I haven't counted ${it}.`;
+    case 'owed': return `That's money between you and someone else, so I haven't counted ${it} as spending.`;
+    case 'plan': return `That sounds like a plan, so I haven't counted ${it} yet. Text me once you've spent it.`;
+    case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I only add what you spend today.`;
+    case 'answer': return `Thanks. I haven't counted ${it} as spending.`;
+  }
+}
+
+/** Nothing matched and no model is there to help: say what Stash can do, with an example in the user's currency (task 4.1). */
+export function notSure(): string {
+  return `I'm not sure what you mean. Try "I spent ${exampleMoney('lunch')} on lunch" or "what can I spend today".`;
+}
+
 export function system(text: string): string {
   return text.trim();
+}
+
+// ---------------------------------------------------------------------------
+// Undo and correct (task 4.2). One short line each: what was changed, with its figure. Never a question unless one is needed to get
+// it right (one at most), never a figure the engine did not give. Amounts show as typed ('£12.50'), not rounded.
+// ---------------------------------------------------------------------------
+
+const exact = (p: Pence): string => formatExact(p);
+const onWhat = (label?: string): string => (label ? ` on ${label}` : '');
+
+/** "undo" with nothing of Stash's own to undo (or nothing recent). Nothing was changed. */
+export function nothingToUndo(): string {
+  return "I haven't changed anything for you lately, so there's nothing to undo.";
+}
+/** "that's wrong" with nothing to put back: it asks what looks wrong, and changes nothing. */
+export function wrongNothing(): string {
+  return "Sorry about that. I haven't changed anything lately. What looks wrong?";
+}
+/** A correction ("make that £15") with nothing recent to change. */
+export function nothingToChange(): string {
+  return "I haven't logged anything lately, so there's nothing to change.";
+}
+export function alreadyUndone(): string {
+  return `That's already undone. Say "undo the one before" to go back one more.`;
+}
+export function nothingBefore(): string {
+  return "There's nothing before that to undo.";
+}
+/** The change was made before last Sunday's review: it is left alone. */
+export function beforeReview(): string {
+  return "That was before your Sunday review, so I've left it as it is.";
+}
+export function alreadyGone(): string {
+  return "That one's already gone, so I haven't changed anything.";
+}
+
+export function undoneSpend(i: { amount: Pence; label?: string; figure: string }): string {
+  return `Removed: ${exact(i.amount)}${onWhat(i.label)}. ${i.figure}`;
+}
+export function undoneEdit(i: { amount: Pence; label?: string; what: 'amount' | 'category' | 'kind' | 'day'; figure?: string }): string {
+  const put = i.what === 'amount' ? 'the old amount back' : i.what === 'category' ? 'the old category back' : i.what === 'day' ? 'the old day back' : 'it back as spending';
+  return `Put ${put}: ${exact(i.amount)}${onWhat(i.label)}.${i.figure ? ` ${i.figure}` : ''}`;
+}
+export function undoneGoalAdd(i: { amount: Pence; goal: Goal }): string {
+  return `Took ${exact(i.amount)} back out of ${i.goal.name}. It's at ${money(i.goal.saved)} of ${money(i.goal.target)}.`;
+}
+export function undoneGoalNew(i: { name: string }): string {
+  return `Removed your ${i.name} goal.`;
+}
+/** `week`: the engine's week line after the answer is taken back. */
+export function undoneAnswer(i: { label: string; week: string }): string {
+  return `Undone: your answer "${i.label}". ${i.week}`;
+}
+/** "that's wrong": what was undone, then the one question that gets it right. */
+export function thenAskWhat(undone: string): string {
+  return `${undone} What should it be?`;
+}
+
+export function changedAmount(i: { label?: string; from: Pence; to: Pence; figure: string }): string {
+  return `Changed ${i.label ?? 'it'} from ${exact(i.from)} to ${exact(i.to)}. ${i.figure}`;
+}
+export function changedCategory(i: { amount: Pence; label?: string; from: string; to: string }): string {
+  return `Moved the ${exact(i.amount)}${onWhat(i.label)} from ${i.from} to ${i.to}.`;
+}
+export function changedDay(i: { amount: Pence; label?: string; word: string; figure: string }): string {
+  return `Moved the ${exact(i.amount)}${onWhat(i.label)} to ${i.word}. ${i.figure}`;
+}
+/** Taken out of spending. `kind` says what the person called it; income is never counted, it is only not spending. */
+export function takenOutOfSpending(i: { amount: Pence; label?: string; kind: 'rent' | 'bill' | 'income' | 'savings' | 'own' | 'other'; figure: string }): string {
+  const what = i.kind === 'rent' ? 'rent' : i.kind === 'bill' ? 'a bill' : i.kind === 'savings' ? 'savings' : i.kind === 'own' ? 'a transfer' : i.kind === 'income' ? 'income' : '';
+  const head = what && i.kind !== 'income'
+    ? `Done: the ${exact(i.amount)}${onWhat(i.label)} is ${what} now, not spending.`
+    : i.kind === 'income'
+      ? `Done: the ${exact(i.amount)}${onWhat(i.label)} is out of your spending. I haven't counted it as income.`
+      : `Done: the ${exact(i.amount)}${onWhat(i.label)} is not counted as spending now.`;
+  return `${head} ${i.figure}`;
+}
+export function alreadyNotSpending(i: { amount: Pence }): string {
+  return `The ${exact(i.amount)} isn't counted as spending already, so I haven't changed anything.`;
+}
+export function alreadyABill(i: { amount: Pence }): string {
+  return `The ${exact(i.amount)} is already set aside as a bill, not counted as spending, so I've left it.`;
+}
+export function alreadyThat(i: { what: string }): string {
+  return `It's already ${i.what}, so I haven't changed anything.`;
+}
+/** A payment that came from the bank: its amount and day are the bank's. */
+export function bankIsTheBanks(i: { amount: Pence; what: 'amount' | 'day' }): string {
+  return `The ${exact(i.amount)} came from your bank, so its ${i.what} is the bank's. I've left it.`;
+}
+export function cantChangeThatOne(i: { amount: Pence }): string {
+  return `I can't change the ${exact(i.amount)} on its own, so I've left it.`;
+}
+export function noSuchPayment(i: { amount: Pence }): string {
+  return `I can't find a ${exact(i.amount)} payment from the last day, so I haven't changed anything.`;
+}
+export function dayNotAllowed(): string {
+  return "I can only move it to a day this week that I'm counting, so I've left it.";
+}
+/** Not sure which item "that" is: nothing is changed; the likely one is named. */
+export function whichOne(i: { amount?: Pence; label?: string }): string {
+  if (i.amount === undefined) return `I'm not sure which one you mean. Try "the ${exampleMoney('lunch')} was food" with its amount.`;
+  return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Say it with the amount, like "the ${exact(i.amount)} was food".`;
+}
+
+// Task 4.2, rework round 1.
+
+/** "undo" when other things have happened since: nothing changes, the likely one is named and the person says it in full. */
+export function didYouMeanUndo(i: { what: string; say: string }): string {
+  return `Do you mean ${i.what}? Say "${i.say}".`;
+}
+/** "undo the £12 lunch" when no change like that is there to undo. */
+export function noSuchChange(): string {
+  return "I can't find that to undo, so I haven't changed anything.";
+}
+/** "that's wrong" for something that cannot be put right by one amount: undone, and the person is asked to say it in full. */
+export function thenTellMe(undone: string): string {
+  return `${undone} Tell me what it should be.`;
+}
+/** The reply to "What should it be?" was not an answer (or came too late): the item stays as it is now. */
+export function staysRemoved(i: { what: string }): string {
+  return `Okay, ${i.what} stays removed.`;
+}
+export function staysOutOfGoal(i: { amount: Pence; name: string }): string {
+  return `Okay, the ${exact(i.amount)} stays out of ${i.name}.`;
+}
+export function staysAt(i: { amount: Pence }): string {
+  return `Okay, it stays at ${exact(i.amount)}.`;
+}
+/** "the £12 was for food, not transport" and no £12 payment is in Transport: nothing is changed, and it is asked. */
+export function noneInCategory(i: { amount: Pence; category: string }): string {
+  return `I can't find a ${exact(i.amount)} payment under ${i.category}. Which one do you mean?`;
+}
+
+// Task 4.2, rework round 2.
+/** Taking back a goal that has had money put in since would lose it: nothing changes. */
+export function goalHasMoney(i: { name: string }): string {
+  return `You've put money in ${i.name} since, so I've left the goal. Undo that top-up first.`;
+}
+
+// ---- people Stash does not know yet (task 8.2). Sent at most once a day to a number that texted in; never to anyone else. ----
+
+/** A number with no account texted Stash: where to sign up. */
+export function signUpFirst(url: string): string {
+  return `Hi, I'm Stash. Sign up here first and I'll be ready for you: ${url}`;
+}
+
+/** The beta is on and this number is not an early-access member: where the waitlist is. */
+export function waitlistFirst(url: string): string {
+  return `Hi, I'm Stash. I'm only open to early-access members for now, so join the waitlist here: ${url}`;
+}
+
+/**
+ * The note on the public sign-up page's answer while the beta is on. The SAME words for everyone, founder or not, so the page never says
+ * whether a typed number or email is on the waitlist: a founder simply finds that Stash answers when they text from their own phone.
+ */
+export function betaSignupNote(waitlistUrl: string | null): string {
+  return waitlistUrl
+    ? `Stash is open to early-access members until launch: if that's you, text from the number you joined with. Not on it yet? Join the waitlist: ${waitlistUrl}`
+    : "Stash is open to early-access members until launch: if that's you, text from the number you joined with.";
 }

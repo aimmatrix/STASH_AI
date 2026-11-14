@@ -1,6 +1,8 @@
 // Stash Assistant prototype: sign-up page (/).
-// Step 1: name, phone, WhatsApp consent -> "Link your bank".
-// Step 2: demo bank personas -> "Start" -> POST /api/onboard -> /chat?user=<id>.
+// Step 1: name, phone, which app (iMessage or WhatsApp), consent -> "Link your bank".
+// Step 2: demo bank personas -> "Start" -> POST /api/onboard.
+// Step 3: when that app is set up, "Text Stash to start" (Stash can't text first
+// on iMessage, so the person sends the first message); otherwise /chat?user=<id>.
 // Every piece of server text is rendered with textContent / createTextNode, never as HTML.
 
 const $ = (id) => document.getElementById(id);
@@ -12,18 +14,33 @@ const els = {
   bankTitle: $('bank-title'),
   name: $('name'),
   phone: $('phone'),
+  email: $('email'),
   consent: $('consent'),
   personas: $('personas'),
   personasNote: $('personas-note'),
   bankError: $('bank-error'),
   start: $('start'),
   back: $('back'),
+  channels: Array.from(document.querySelectorAll('input[name="channel"]')),
+  consentLabel: $('consent-label'),
 };
+const startEls = {
+  section: $('start-step'),
+  title: $('start-title'),
+  hint: $('start-hint'),
+  open: $('start-open'),
+  demo: $('start-demo'),
+};
+
+const APP_NAME = { imessage: 'iMessage', whatsapp: 'WhatsApp' };
+let startLinks = null; // { whatsapp: {href,to,text}|null, imessage: ... } once loaded
 
 const FIELD_ERRORS = {
   name: $('name-error'),
   phone: $('phone-error'),
+  email: $('email-error'),
   consent: $('consent-error'),
+  channel: $('channel-error'),
 };
 
 let personas = null;        // loaded list, or null when not loaded yet
@@ -83,9 +100,18 @@ function clearFieldErrors() {
   for (const [key, node] of Object.entries(FIELD_ERRORS)) {
     node.hidden = true;
     node.textContent = '';
-    if (key !== 'consent') els[key].removeAttribute('aria-invalid');
+    if (key !== 'consent' && key !== 'channel') els[key].removeAttribute('aria-invalid');
   }
   els.consent.removeAttribute('aria-invalid');
+}
+
+function selectedChannel() {
+  const c = els.channels.find((x) => x.checked);
+  return c ? c.value : null;
+}
+
+function updateConsentLabel() {
+  els.consentLabel.textContent = `Send my messages on ${APP_NAME[selectedChannel() || 'whatsapp']}`;
 }
 
 /** Shows ONE problem, under the field that has it, and moves focus there. */
@@ -93,8 +119,9 @@ function fail(key, message) {
   clearFieldErrors();
   FIELD_ERRORS[key].textContent = message;
   FIELD_ERRORS[key].hidden = false;
-  els[key].setAttribute('aria-invalid', 'true');
-  els[key].focus();
+  const target = key === 'channel' ? els.channels[0] : els[key];
+  target.setAttribute('aria-invalid', 'true');
+  target.focus();
   return null;
 }
 
@@ -103,17 +130,29 @@ function validateDetails() {
   if (!name) return fail('name', 'Tell me what to call you.');
   const phone = normalisePhone(els.phone.value);
   if (!phone) return fail('phone', 'Enter your number like +44 7700 900123.');
-  if (!els.consent.checked) return fail('consent', 'Tick the box so I can text you on WhatsApp.');
+  const email = els.email.value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)*\.[a-z]{2,}$/.test(email)) return fail('email', 'Enter your email, like sam@example.com.');
+  const channel = selectedChannel();
+  if (!channel) return fail('channel', 'Choose iMessage or WhatsApp.');
+  if (!els.consent.checked) return fail('consent', `Tick the box so I can text you on ${APP_NAME[channel]}.`);
   clearFieldErrors();
-  return { name, phone };
+  return { name, phone, email, channel };
 }
 
-for (const key of ['name', 'phone']) {
+for (const key of ['name', 'phone', 'email']) {
   els[key].addEventListener('input', () => {
     FIELD_ERRORS[key].hidden = true;
     els[key].removeAttribute('aria-invalid');
   });
 }
+for (const input of els.channels) {
+  input.addEventListener('change', () => {
+    FIELD_ERRORS.channel.hidden = true;
+    els.channels.forEach((x) => x.removeAttribute('aria-invalid'));
+    updateConsentLabel();
+  });
+}
+
 els.consent.addEventListener('change', () => {
   FIELD_ERRORS.consent.hidden = true;
   els.consent.removeAttribute('aria-invalid');
@@ -158,7 +197,9 @@ function renderPersonas() {
     els.personasNote.textContent = 'No demo banks yet.';
     els.personasNote.hidden = false;
   } else if (personasState === 'ready') {
-    for (const p of personas) {
+    // The launch flow: no demo bank here, Stash texts a link to a real (sandbox) bank.
+    const choices = [{ id: 'bank', name: 'Link my bank in the chat', age: '', blurb: 'The launch flow: Stash texts you a bank link (UK or Nigeria sandbox, or a demo bank)' }, ...personas];
+    for (const p of choices) {
       const input = el('input', { type: 'radio', name: 'persona', value: p.id, required: true });
       input.addEventListener('change', () => { setBankError(''); updateStart(); });
       els.personas.append(
@@ -166,7 +207,7 @@ function renderPersonas() {
           input,
           el('div', { class: 'persona-card' },
             el('div', { class: 'persona-text' },
-              el('div', { class: 'persona-name' }, String(p.name), ' ', el('span', { class: 'persona-age' }, `${p.age}`)),
+              el('div', { class: 'persona-name' }, String(p.name), ...(p.age === '' ? [] : [' ', el('span', { class: 'persona-age' }, `${p.age}`)])),
               el('div', { class: 'persona-blurb' }, String(p.blurb || ''))),
             el('span', { class: 'persona-dot', 'aria-hidden': 'true' }))));
     }
@@ -222,11 +263,19 @@ els.bank.addEventListener('submit', async (event) => {
     const data = await api('POST', '/api/onboard', {
       name: details.name,
       phone: details.phone,
+      email: details.email,
       personaId,
       consent: true,
+      channel: details.channel,
     });
     if (!data || !data.userId) throw new Error('Something went wrong. Try again.');
-    window.location.href = `/chat?user=${encodeURIComponent(data.userId)}`;
+    const chat = `/chat?user=${encodeURIComponent(data.userId)}`;
+    const link = startLinks && startLinks[details.channel];
+    if (link && link.href) {
+      showStart(details.channel, link, chat, data.textFirst);
+      return;
+    }
+    window.location.href = chat;
     return; // leave the loading state on while the browser navigates
   } catch (err) {
     setBankError(err.message);
@@ -239,6 +288,33 @@ els.bank.addEventListener('submit', async (event) => {
   updateStart();
 });
 
-// Warm the persona list so the bank step opens instantly.
+// ---------------------------------------------------------------- step 3
+
+function showStart(channel, link, chatHref, textFirst) {
+  els.details.hidden = true;
+  els.bank.hidden = true;
+  startEls.section.hidden = false;
+  startEls.open.href = link.href;
+  startEls.open.textContent = `Open ${APP_NAME[channel]}`;
+  // On a laptop the button may do nothing, so say exactly what to send and where.
+  const how = `Or send “${link.text}” to ${link.to} on ${APP_NAME[channel]} from your phone.`;
+  // The server's one line: Stash only texts a number after that number has texted it first.
+  startEls.hint.textContent = textFirst ? `${textFirst} ${how}` : how;
+  startEls.demo.href = chatHref;
+  startEls.title.focus();
+}
+
+async function loadStartLinks() {
+  try { startLinks = await api('GET', '/api/start-links'); } catch { startLinks = null; }
+}
+
+// iPhone, iPad and Mac people get iMessage picked for them; everyone else WhatsApp.
+const apple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+const preset = els.channels.find((x) => x.value === (apple ? 'imessage' : 'whatsapp'));
+if (preset) preset.checked = true;
+updateConsentLabel();
+
+// Warm the persona list (and the start links) so the next steps open instantly.
 loadPersonas();
+loadStartLinks();
 els.name.focus();

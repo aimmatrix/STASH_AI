@@ -1,4 +1,4 @@
-// The four synthetic personas (PLAN.md section 6). Persona code lives in ./personas/*.
+// The four synthetic personas (PLAN.md section 1.1). Persona code lives in ./personas/*.
 import type { Persona, PersonaId } from '../types';
 import { sam } from './personas/sam';
 import { priya } from './personas/priya';

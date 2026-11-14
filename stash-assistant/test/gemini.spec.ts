@@ -70,10 +70,12 @@ describe('gemini client: request shape', () => {
     expect(system).toContain('CONTEXT:');
   });
 
-  it('the system prompt is the PLAN 7.4 text', () => {
+  it('the system prompt is the PLAN.md section 1.3 text, in the user\'s currency (£ or ₦)', () => {
     expect(SYSTEM_PROMPT).toBe(
-      'You are Stash, a friendly money assistant inside WhatsApp. British English, £. '
-      + 'Use ONLY the figures in CONTEXT; never calculate new ones. One idea per message, under 80 words, at most one question. '
+      'You are Stash, a friendly money assistant people text on WhatsApp or iMessage. British English, and the currency the CONTEXT figures use (£ or ₦). '
+      + 'Use ONLY the figures in CONTEXT; never calculate new ones. Answer first in 1-2 short sentences, under 35 words, '
+      + 'like a text from a mate: no lists, no recap, no sign-off, at most one question. '
+      + 'knownAboutUser is what they told you before: use it only when it helps, in a few words, never "I remember". '
       + "Never give investment, credit or tax advice. If you're unsure what the user means, ask them.",
     );
   });
@@ -88,7 +90,9 @@ describe('gemini client: request shape', () => {
     expect(json.today.todaysAmount).toBe('£32');
     expect(json.today.leftThisWeek).toBe('£218');
     expect(json.week.billsThisWeek[0]).toEqual({ what: 'Rent', amount: '£850', due: '2026-11-12' });
-    expect(json.allowedNumbers).toEqual(['£230', '£32', '£60']);
+    // Task 8.4: a figure already written in the week or today block is not listed again; every allowed figure is still in the CONTEXT.
+    expect(json.allowedNumbers).toEqual(['£60']);
+    for (const n of ['£230', '£32', '£60']) expect(JSON.stringify(json), n).toContain(`"${n}"`);
     expect(json.recent).toEqual(ctx.recent);
     // The phone number is never sent.
     expect(system).not.toContain('+447700900123');

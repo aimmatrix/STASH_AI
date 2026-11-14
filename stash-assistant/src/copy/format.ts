@@ -1,17 +1,32 @@
-// Formatting helpers and the message checker for chat copy (PLAN.md section 9).
+// Formatting helpers and the message checker for chat copy (PLAN.md sections 1.2 and 1.3).
 // Pure functions only: no I/O, no clock reads, no randomness.
-import type { Category, IsoDay, OutboundKind, Pence, Question } from '../types';
+import type { Category, CurrencyCode, IsoDay, OutboundKind, Pence, Question } from '../types';
 import { diffDays, formatDayShort } from '../clock';
-import { formatExact, formatMoney } from '../money';
+import { currentCurrency, formatExact, formatMoney, threshold } from '../money';
 
 /** House money format: '£260', '£4.50'. */
 export function money(p: Pence): string {
   return formatMoney(p);
 }
 
-/** Bills under £20 show their pence ('Netflix £12.99'); £20 and over use the house format ('PureGym £25'). */
+/** Bills under £20 show their pence ('Netflix £12.99'); £20 and over use the house format ('PureGym £25'). (Naira shows whole naira either way.) */
 export function billAmount(p: Pence): string {
-  return p < 2000 ? formatExact(p) : formatMoney(p);
+  return p < threshold('bill_exact_below') ? formatExact(p) : formatMoney(p);
+}
+
+/**
+ * An example amount for a "like £150" hint, in the user's currency: the pound figure exactly as it was written, and a typical
+ * naira figure for the same thing (a naira user must never be told to text "£400"). Minor units; show it with money().
+ */
+const EXAMPLE_AMOUNTS = {
+  weekly: { GBP: 15_000, NGN: 7_500_000 },
+  goal: { GBP: 40_000, NGN: 20_000_000 },
+  lunch: { GBP: 1_200, NGN: 500_000 },
+  haircut: { GBP: 800, NGN: 400_000 },
+  jacket: { GBP: 6_000, NGN: 3_000_000 },
+} as const satisfies Record<string, Record<CurrencyCode, Pence>>;
+export function exampleMoney(name: keyof typeof EXAMPLE_AMOUNTS): string {
+  return formatMoney(EXAMPLE_AMOUNTS[name][currentCurrency()]);
 }
 
 /** 'Fri 14 Nov' */
@@ -39,6 +54,13 @@ export const CATEGORY_EMOJI: Record<Category, string> = {
 };
 
 export const LIMITS = { welcome: 1000, weekly_review: 700, default: 600 } as const;
+
+/**
+ * Task 10.1: the length limit for the find result (up to 3 options with their links, then one line), the brief's `LIMITS.find`.
+ * Kept beside LIMITS rather than in it, so the existing exact check of LIMITS (test/copy.spec.ts) stays untouched; limitFor() is
+ * unchanged (every other reply keeps 600). Only copy/find.ts findResult reads it.
+ */
+export const FIND_LIMIT = 900;
 
 /** Shame and jargon. Whole-word, case-insensitive. */
 export const BANNED_WORDS: string[] = [
@@ -109,6 +131,19 @@ export function plural(n: number, one: string, many: string): string {
 
 export function bold(s: string): string {
   return `*${s}*`;
+}
+
+/**
+ * THE name rule (one place, used at sign-up and by every text that greets someone). A name is written the way the person typed
+ * it, with spaces tidied: 'Sam', 'McDonald', 'DJ' and 'AMMAD' are left alone. Only a name typed ALL in lower case gets a capital
+ * on the first letter of each word (and of each part after a hyphen): 'sam' -> 'Sam', 'mary-jane smith' -> 'Mary-Jane Smith'.
+ * A letter after an apostrophe is left as typed ("o'brien" -> "O'brien"), and a name is never lower-cased or re-cased otherwise.
+ * Idempotent, so a name already stored in lower case reads the same as one cleaned at sign-up.
+ */
+export function displayName(raw: string): string {
+  const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (name !== name.toLowerCase()) return name;
+  return name.replace(/(^|[\s-])(\p{L})/gu, (_m, lead: string, ch: string) => `${lead}${ch.toLocaleUpperCase('en-GB')}`);
 }
 
 /** 'today', 'tomorrow', or 'on Mon 1 Dec' (as a clause) / 'Mon 1 Dec' (as a list label). */

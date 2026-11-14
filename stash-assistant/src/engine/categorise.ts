@@ -39,7 +39,7 @@ export function categorise(t: Txn, rules: AnswerRule[] = []): Categorised {
 
   const text = `${t.description ?? ''} ${t.counterparty ?? ''}`;
   if (t.type === 'transfer_own') {
-    return /savings?|\bpot\b|\bisa\b|vault/i.test(text)
+    return /savings?|\bsavers?\b|\bpots?\b|\bisa\b|vault/i.test(text)
       ? { category: 'Savings', confidence: 0.9 }
       : { category: 'Other', confidence: 0.9 };
   }

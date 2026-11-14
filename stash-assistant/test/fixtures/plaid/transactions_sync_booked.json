@@ -1,0 +1,29 @@
+{
+  "accounts": [],
+  "added": [
+    {
+      "account_id": "acc_current_0000000000000000001",
+      "amount": 4.5,
+      "iso_currency_code": "GBP",
+      "unofficial_currency_code": null,
+      "date": "2026-11-14",
+      "datetime": "2026-11-14T06:00:00Z",
+      "authorized_date": "2026-11-12",
+      "authorized_datetime": null,
+      "name": "PRET A MANGER LONDON",
+      "merchant_name": "Pret A Manger",
+      "payment_channel": "in store",
+      "pending": false,
+      "pending_transaction_id": "txn_pret_pending_0003",
+      "personal_finance_category": { "primary": "FOOD_AND_DRINK", "detailed": "FOOD_AND_DRINK_COFFEE", "confidence_level": "VERY_HIGH" },
+      "transaction_id": "txn_pret_booked_0008",
+      "transaction_code": "purchase"
+    }
+  ],
+  "modified": [],
+  "removed": [],
+  "next_cursor": "wVUUL15lYQN5rBnfDIc1I8xudpGdIlw9nsgeXWvhOfkECvUeR663i3Dt1uf/95S0",
+  "has_more": false,
+  "request_id": "Yvhy9PZHQLV8njG",
+  "transactions_update_status": "HISTORICAL_UPDATE_COMPLETE"
+}

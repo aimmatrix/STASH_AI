@@ -1,0 +1,46 @@
+{
+  "_note": "Offline fixtures for test/searchGrocery.spec.ts (task 9.5). Shapes follow Parallel's /v1/extract result objects (url, title, publish_date, excerpts, full_content, acquired_at) as checked live on 12 Nov 2026; the page text is written for these tests in the shape of real Tesco, Sainsbury's and Trolley pages, not copied from them. No live call was made.",
+  "acquired_at": "2026-11-12T08:15:00Z",
+  "pages": {
+    "tesco-clubcard": {
+      "url": "https://www.tesco.com/groceries/en-GB/products/254656543",
+      "title": "Tesco British Semi Skimmed Milk 2.272L, 4 Pints - Tesco Groceries",
+      "full_content": "# Tesco British Semi Skimmed Milk 2.272L, 4 Pints\n\n![Tesco British Semi Skimmed Milk](https://digitalcontent.api.tesco.com/v2/media/ghs/milk.jpeg)\n\n£2.00 Clubcard Price £2.50\n\n£0.88/litre\n\nOffer valid for delivery from 05/11/2026 until 25/11/2026\n\nQuantity\n\nAdd\n\n## Product description\n\nPasteurised semi skimmed milk.\n\n## You may also like\n\n[Tesco Whole Milk 2.272L, 4 Pints](https://www.tesco.com/groceries/en-GB/products/254656514)\n\n£1.65 Clubcard Price £1.80\n",
+      "excerpts": [
+        "Tesco British Semi Skimmed Milk 2.272L, 4 Pints\n£2.00 Clubcard Price £2.50\n£0.88/litre\nOffer valid for delivery from 05/11/2026 until 25/11/2026"
+      ]
+    },
+    "sainsburys-nectar": {
+      "url": "https://www.sainsburys.co.uk/gol-ui/product/lurpak-slightly-salted-spreadable-500g",
+      "title": "Lurpak Spreadable Slightly Salted Blend 500g | Sainsbury's",
+      "full_content": "# Lurpak Spreadable Slightly Salted Blend 500g\n\nNectar Price £4.50\n\n£5.75\n\n£11.50 / kg\n\nNectar Prices end 18/11/2026\n\nAdd\n\n## Description\n\nSlightly salted spreadable blend of butter and rapeseed oil.\n",
+      "excerpts": [
+        "Lurpak Spreadable Slightly Salted Blend 500g\nNectar Price £4.50\n£5.75\n£11.50 / kg\nNectar Prices end 18/11/2026"
+      ]
+    },
+    "tesco-multibuy": {
+      "url": "https://www.tesco.com/groceries/en-GB/products/299346588",
+      "title": "Heinz Baked Beanz In Tomato Sauce 4 X 415G - Tesco Groceries",
+      "full_content": "# Heinz Baked Beanz In Tomato Sauce 4 X 415G\n\nAny 2 for £4 Clubcard Price\n\n£2.50\n\n£0.15/100g\n\nOffer valid for delivery from 01/11/2026 until 30/11/2026\n\nAdd\n",
+      "excerpts": [
+        "Heinz Baked Beanz In Tomato Sauce 4 X 415G\nAny 2 for £4 Clubcard Price\n£2.50\n£0.15/100g"
+      ]
+    },
+    "tesco-expired": {
+      "url": "https://www.tesco.com/groceries/en-GB/products/281938447",
+      "title": "Warburtons Medium Sliced White Bread 800G - Tesco Groceries",
+      "full_content": "# Warburtons Medium Sliced White Bread 800G\n\n£1.25 Clubcard Price\n\n£1.55\n\n£0.19/100g\n\nOffer valid for delivery from 15/10/2026 until 04/11/2026\n\nAdd\n",
+      "excerpts": [
+        "Warburtons Medium Sliced White Bread 800G\n£1.25 Clubcard Price\n£1.55"
+      ]
+    },
+    "trolley-comparison": {
+      "url": "https://www.trolley.co.uk/product/hovis-soft-white-medium-bread/ABC123",
+      "title": "Hovis Soft White Medium Bread 800g - Compare Prices - Trolley.co.uk",
+      "full_content": "# Hovis Soft White Medium Bread 800g\n\nCompare prices\n\nTesco £1.45\n\nSainsbury's £1.50\n\nAsda £1.40\n\nMorrisons £1.45\n\nPrices checked today.\n",
+      "excerpts": [
+        "Hovis Soft White Medium Bread 800g\nTesco £1.45\nSainsbury's £1.50\nAsda £1.40\nMorrisons £1.45"
+      ]
+    }
+  }
+}

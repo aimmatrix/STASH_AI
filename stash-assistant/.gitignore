@@ -2,3 +2,5 @@ data/
 out/
 .env
 node_modules/
+# npm run waitlist:welcome: buyers not reached (emails). Already under data/, listed so it is never committed.
+data/waitlist-unreached.csv

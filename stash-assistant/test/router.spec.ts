@@ -3,7 +3,7 @@ import { createStore } from '../src/store/store';
 import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
-import { onboardUser } from '../src/brain/onboard';
+import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { FakeLlm } from '../src/brain/llm';
 import * as afford from '../src/copy/afford';
@@ -16,7 +16,7 @@ async function setup(opts: { persona?: PersonaId; llm?: LlmClient | null; startI
   const clock = createClock(opts.startIso ?? '2026-11-09T09:00:00Z');
   const logs: string[] = [];
   const deps: Deps = { store, clock, llm: opts.llm ?? null, send: createRecordingSender(store, clock), log: (l) => logs.push(l) };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: opts.persona ?? 'sam', consent: true });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: opts.persona ?? 'sam', consent: true });
   const state = store.require(userId);
   // 'settled': no question waiting, so unclear text is not read as an answer to one.
   if (opts.settled) for (const q of state.questions) q.status = 'skipped';
@@ -127,9 +127,10 @@ describe('answering questions', () => {
     expect(state.questions.find((q) => q.kind === 'variable_income')?.status).toBe('answered');
   });
 
-  it('three questions during onboarding, one per message, and the rest stay queued', async () => {
-    const { say, state } = await setup({ persona: 'jay' }); // Jay has four
-    expect(state.questions.filter((q) => q.status !== 'answered')).toHaveLength(4);
+  it('three questions during onboarding, one per message', async () => {
+    // task 6.3: Jay's Deliveroo and Uber pay are ONE question now, so he has three (not four). "The fourth waits" is kept in test/onboardingTrim.spec.ts.
+    const { say, state } = await setup({ persona: 'jay' });
+    expect(state.questions.filter((q) => q.status !== 'answered')).toHaveLength(3);
     const second = await say('1');
     expect(kinds(second)).toEqual(['answer_ack', 'question']);
     expect(second[1].text).toContain('(2 of 3)');
@@ -137,9 +138,9 @@ describe('answering questions', () => {
     expect(kinds(third)).toEqual(['answer_ack', 'question']);
     expect(third[1].text).toContain('(3 of 3)');
     const last = await say('1');
-    expect(kinds(last)).toEqual(['answer_ack']); // the fourth is left for the scheduler to piggyback
+    expect(kinds(last)).toEqual(['answer_ack']);
     expect(state.flags.onboardingQuestionsAsked).toBe(3);
-    expect(state.questions.filter((q) => q.status === 'queued')).toHaveLength(1);
+    expect(state.questions.filter((q) => q.status === 'queued')).toHaveLength(0);
     expect(state.questions.filter((q) => q.status === 'asked')).toHaveLength(0);
   });
 
@@ -149,7 +150,7 @@ describe('answering questions', () => {
     expect(kinds(first)).toEqual(['question']);
     expect(first[0].text).toContain("I'll ask that another way");
     expect(first[0].text).toContain('1 Part of my income');
-    expect(state.flow).toEqual({ type: 'free_text_answer', questionId: 'q_p2p_in_j_smith', attempts: 1 });
+    expect(state.flow).toEqual({ type: 'free_text_answer', questionId: 'q_p2p_in_j_smith', attempts: 1, at: '2026-11-09T09:00:00.000Z' }); // task 4.1 rework: every flow is stamped with when it asked
     const second = await say('blah again');
     expect(second[0].text).toContain("I'll leave that out for now");
     expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('skipped');
@@ -232,8 +233,18 @@ describe('did you mean', () => {
     expect(state.flow).toBeUndefined();
   });
 
-  it('gibberish offers the two most useful things', async () => {
+  // Task 4.1 (item 4): with no model, gibberish gets a useful line (what Stash can do, with an example), not a menu of guesses.
+  // With a model the menu is still the fallback (the LLM tests below), so the two most useful things stay one tap away there.
+  it('gibberish with no model says what Stash can do, with an example', async () => {
     const { say, state } = await setup({ settled: true });
+    const out = await say('asdfgh');
+    expect(out[0].text).toBe('I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".');
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('gibberish with a model that offers nothing still gets the two most useful things', async () => {
+    const llm = new FakeLlm({ classify: null });
+    const { say, state } = await setup({ settled: true, llm });
     const out = await say('asdfgh');
     expect(out[0].text).toBe('Did you mean one of these?\n1 What you can spend today\n2 How your week is going');
     const picked = await say('2');
@@ -310,9 +321,10 @@ describe('did you mean', () => {
 });
 
 describe('pause and resume', () => {
-  it('stop pauses, one notice after that, then quiet until resume', async () => {
+  it('pause pauses, one notice after that, then quiet until resume', async () => {
+    // (STOP is no longer a pause: it is the full opt-out, task 5.1, test/stop.spec.ts. The soft pause is "pause".)
     const { say, state } = await setup();
-    const paused = await say('STOP');
+    const paused = await say('pause');
     expect(kinds(paused)).toEqual(['system']);
     expect(paused[0].text).toContain('Text RESUME');
     expect(state.profile.paused).toBe(true);
@@ -359,9 +371,9 @@ describe('goals', () => {
     const nameAsk = await say('I want to save up');
     expect(nameAsk[0].text).toBe("What's it for?");
     const targetAsk = await say('a holiday');
-    expect(targetAsk[0].text).toBe('How much do you want to save?');
+    expect(targetAsk[0].text).toBe('Holiday, got it. How much do you want to save?');
     const dateAsk = await say('£400');
-    expect(dateAsk[0].text).toBe('By when? Reply with a month, like "March", or SKIP.');
+    expect(dateAsk[0].text).toBe('£400 for Holiday, got it. By when? Reply with a month, like "March", or SKIP.');
     const confirm = await say('march');
     expect(kinds(confirm)).toEqual(['goal_confirm']);
     expect(confirm[0].text).toContain('£400 by 1 Mar is *£25 a week*');
@@ -644,7 +656,7 @@ describe('open questions: can I afford...', () => {
     });
     expect(state.guardLog[0].reason).toContain('£999');
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toBe(`2026-11-09T09:00:00.000Z u_447700900123 ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
+    expect(logs[0]).toBe(`2026-11-09T09:00:00.000Z ${state.profile.userId} ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
   });
 
   it('with the LLM giving nothing (timeout): the template, no guard log', async () => {
@@ -772,5 +784,111 @@ describe('copy/afford wording', () => {
     expect(text).toBe(expected);
     expect(checkMessage(text, 'reply'), text).toEqual([]);
     expect((text.match(/\?/g) ?? []).length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('real iMessage test, 9 Nov (jay)', () => {
+  it('"Yeah that works I want set a goal…" answers the question AND starts the goal, holding the next question', async () => {
+    const { say, state } = await setup({ persona: 'jay', startIso: '2026-11-09T16:41:00Z' });
+    const asked = state.questions.find((q) => q.status === 'asked');
+    expect(asked).toBeDefined();
+    const out = await say('Yeah that works I want set a goal for £500 next summary to go Italy');
+    expect(kinds(out)).toEqual(['answer_ack', 'goal_confirm']);
+    expect(state.questions.find((q) => q.id === asked!.id)?.status).toBe('answered');
+    expect(state.questions.some((q) => q.status === 'asked')).toBe(false); // question 2 waits its turn
+    expect(texts(out)).toContain('Italy');
+    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm', draft: { name: 'Italy', target: 50000, targetDate: '2027-06-01' } });
+  });
+
+  it('"I want to set a goal to save £500 so I can go to Italy" knows what it is for', async () => {
+    const { say, state } = await setup({ persona: 'jay', settled: true });
+    const out = await say('I want to set a goal to save £500 so I can go to Italy');
+    expect(texts(out)).not.toContain("What's it for?");
+    expect(state.flow).toMatchObject({ type: 'goal', draft: { name: 'Italy', target: 50000 } });
+  });
+
+  it('a plain yes still just answers, and "yes thanks" is not split', async () => {
+    const { say } = await setup({ persona: 'jay' });
+    expect(kinds(await say('yes thank you so much'))).toEqual(['answer_ack', 'question']);
+  });
+});
+
+describe('more natural goal phrasings (9 Nov)', () => {
+  const goalDraft = async (text: string) => {
+    const { say, state } = await setup({ settled: true });
+    const out = await say(text);
+    return { out, flow: state.flow, state };
+  };
+
+  it.each([
+    ['I need £200 for my mums birthday', { name: 'Mums birthday', target: 20000 }],
+    ['help me save up £1000 for a new laptop by march', { name: 'New laptop', target: 100000, targetDate: '2027-03-01' }],
+    ['can you help me save for a car', { name: 'Car' }],
+    ['goal: £800 holiday', { name: 'Holiday', target: 80000 }],
+    ['start a pot for a holiday', { name: 'Holiday' }],
+    ['I want to go to Italy next summer, need about £500', { name: 'Italy', target: 50000, targetDate: '2027-06-01' }],
+  ] as const)('"%s" starts a goal, never logs a spend', async (text, draft) => {
+    const { out, flow, state } = await goalDraft(text);
+    expect(flow).toMatchObject({ type: 'goal', draft });
+    expect(state.txns.some((t) => t.type === 'cash_manual')).toBe(false);
+    expect(texts(out)).not.toContain('Did you mean');
+  });
+
+  it('"£50 a week for a wedding" is a pace, not the target, so the target is asked', async () => {
+    const { out, flow } = await goalDraft('id like to put away £50 a week for a wedding');
+    expect(flow).toMatchObject({ type: 'goal', awaiting: 'target', draft: { name: 'Wedding' } });
+    expect(out[0].text).toBe('Wedding, got it. How much do you want to save?');
+  });
+
+  it('a follow-up question says back what it already understood', async () => {
+    const { out } = await goalDraft('I need £200 for my mums birthday');
+    expect(out[0].text).toBe('£200 for Mums birthday, got it. By when? Reply with a month, like "March", or SKIP.');
+  });
+
+  it('a new goal request replaces a half-finished one instead of becoming its name (9 Nov iMessage)', async () => {
+    const { say, state } = await setup();
+    await say('1');
+    await say('1');
+    const ask = await say('I want to save £500 so I can go to Italy');
+    expect(ask[0].text).toContain('£500 for Italy');
+    state.flow = { type: 'goal', awaiting: 'name', draft: { target: 50000 } };
+    await say('Hey stash ?');
+    const out = await say('Can you make me a goal for £1500 Abu Dhabi');
+    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'date', draft: { name: 'Abu Dhabi', target: 150000 } });
+    expect(out[0].text).toBe('£1,500 for Abu Dhabi, got it. By when? Reply with a month, like "March", or SKIP.');
+  });
+
+  it('a sentence answering "What\'s it for?" gives a short name, never a cut-off sentence', async () => {
+    const { say, state } = await setup();
+    await say('1');
+    await say('1');
+    await say('I want to save up');
+    await say('its for a trip to see my family in Pakistan next year');
+    const name = (state.flow as { draft: { name?: string } }).draft.name ?? '';
+    expect(name.length).toBeLessThanOrEqual(30);
+    expect(name).not.toMatch(/\d/);
+    expect(name.endsWith(' ')).toBe(false);
+  });
+
+  it('"lol ok" is an acknowledgement, not a "Did you mean"', async () => {
+    const { out } = await goalDraft('lol ok');
+    expect(texts(out)).not.toContain('Did you mean');
+  });
+
+  it('a spend is still a spend', async () => {
+    const { say, state } = await setup({ settled: true });
+    await say('spent 12 on lunch');
+    await say('just paid £8.50 for a cab');
+    expect(state.txns.filter((t) => t.type === 'cash_manual')).toHaveLength(2);
+    expect(state.flow).toBeUndefined();
+  });
+
+  it('"yes, and…" to a question that is not yes/no does not answer it with "yes"', async () => {
+    const { say, state } = await setup({ persona: 'sam' });
+    const asked = state.questions.find((q) => q.status === 'asked')!;
+    const out = await say('Yeah that works I want set a goal for £500 next summary to go Italy');
+    expect(texts(out)).not.toContain("I'll ask that another way");
+    expect(state.questions.find((q) => q.id === asked.id)?.status).toBe('asked');
+    expect(state.flow).toMatchObject({ type: 'goal', draft: { name: 'Italy', target: 50000 } });
   });
 });

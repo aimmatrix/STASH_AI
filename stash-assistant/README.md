@@ -1,35 +1,105 @@
-# Stash Assistant (prototype)
+# Stash Assistant
 
-Stash as an assistant you text instead of an app you open. This folder is a
-standalone prototype: synthetic bank data, real WhatsApp via the Twilio sandbox,
-a local chat simulator and a control panel that simulates any moment of the week.
+Stash as an assistant you text instead of an app you open. A person signs up, links their bank
+(read-only), and then talks to Stash on WhatsApp (Twilio) or iMessage (LoopMessage). Stash works out
+what they can spend this week and about a day, sends a recap every Sunday, warns when a day goes over,
+and answers short texts ("what can I spend today?", "spent 12 on lunch", "undo"). When it is not sure
+what a payment is, it asks. It never moves money.
 
-- `PLAN.md`: the full spec and build plan.
-- `ORCHESTRATOR_PROMPT.md`: paste into a fresh Opus session to build it overnight.
-- `REPORT.md`: what was built, how it was verified, open blockers and a 5-minute walkthrough. **Read this first.**
+It is one Node process (Fastify web server, one SQLite file, one timer) in this folder. Nothing in it
+imports the app. A model (OpenAI, Claude or Gemini) is optional; with no key the rules and the written
+templates answer everything. The demo uses four made-up people (Sam, Priya, Jay, Alex).
 
-## Before the overnight run (optional, ~10 minutes, for real WhatsApp)
-Without these the build still finishes and works in the local simulator.
-
-1. Create a free Twilio account → Messaging → Try it out → **WhatsApp sandbox**.
-2. From your phone, send the sandbox's join code (e.g. `join some-words`) to the
-   sandbox number.
-3. Create `stash-assistant/.env` with:
-   ```
-   TWILIO_ACCOUNT_SID=AC...
-   TWILIO_AUTH_TOKEN=...
-   TWILIO_WHATSAPP_FROM=whatsapp:+14155238886   # the sandbox number Twilio shows you
-   ALLOWED_WHATSAPP_NUMBERS=+44...              # your own number only
-   ```
-4. `brew install cloudflared` (for the public webhook URL).
+- `PLAN.md`: how it works now (read this to understand the product).
+- `REPORT.md`: where it stands, the known limits, and a 5-minute walkthrough.
+- `reports/`: the phase-by-phase build record. `docs/whatsapp-templates.md`: the WhatsApp template texts.
 
 ## Run it
-Real WhatsApp needs a **paid (upgraded) Twilio account**: trial accounts refuse
-free-form WhatsApp messages (error 21654). Everything else runs locally.
 
-`cd stash-assistant && npm install && npm run dev` → open http://localhost:4400.
-For real WhatsApp: `npm run tunnel`, paste the printed URL + `/webhooks/twilio`
-into the sandbox's "When a message comes in" field. Full walkthrough in REPORT.md.
+You need Node 22.5 or newer (the store uses `node:sqlite`).
+
+1. `npm ci`
+2. `cp .env.example .env`. `.env` is git-ignored: never print or commit it. A server without `SIMULATOR=1` refuses to start unless `STORE_KEY` is set (32 random bytes, for example `openssl rand -hex 32`); with `STORE_KEY` set and nothing else it starts with no control panel and no sign-up page.
+3. For the demo, simulator and control panel set `SIMULATOR=1` and an `ADMIN_SECRET` of at least 16 characters (for example `openssl rand -hex 24`) in `.env`. With `SIMULATOR=1`, a missing or short `ADMIN_SECRET` stops the server at start; `STORE_KEY` is then optional (values are kept unencrypted and marked). `ADMIN_SECRET` without `SIMULATOR=1` does nothing. Without `SIMULATOR=1` only the webhooks, `/waitlist` and the link pages are served.
+4. `npm run dev` (restarts on change) or `npm start`, then open http://localhost:4400 and enter the admin secret once.
+5. For a live server set `CLOCK_MODE=real`, plus `STORE_KEY` (32 random bytes, for example `openssl rand -hex 32`), `PUBLIC_BASE_URL`, `TRUST_PROXY` and the provider keys you use. Without `CLOCK_MODE=real` nothing ticks, so no reminder or scheduled message is sent; a live server (no `SIMULATOR=1`) on the virtual clock logs a warning at start, and `GET /api/health` shows the clock as `real` or `virtual`. Without `STORE_KEY` the server refuses to start (except with `SIMULATOR=1`).
+
+Real WhatsApp needs a **paid (upgraded) Twilio account**: trial accounts refuse free-form WhatsApp
+messages (error 21654). For a sandbox test: join the Twilio WhatsApp sandbox from your phone, set the
+four Twilio settings below (your own number in `ALLOWED_WHATSAPP_NUMBERS`), run `npm run tunnel`
+(needs `cloudflared`), set `PUBLIC_BASE_URL` to the printed URL, paste that URL + `/webhooks/twilio`
+into the sandbox's "When a message comes in" field, and text "Hi Stash" first: Stash sends nothing to a
+number until that number has texted it. More in `PLAN.md` sections 4 and 12 and `REPORT.md`.
+
+## Settings (`.env`)
+
+Names and meanings are in `.env.example`; `PLAN.md` section 12.5 explains them.
+
+| Group | Settings |
+|---|---|
+| Live server | `CLOCK_MODE`, `STORE_KEY`, `DATA_DB`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, `HOST`, `PORT`, `GIT_SHA`, `ANALYTICS_KEY` |
+| Demo and panel | `SIMULATOR`, `ADMIN_SECRET`, `ALLOW_TEST_PAY`, `START_AT` (virtual clock start) |
+| WhatsApp (Twilio) | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `ALLOWED_WHATSAPP_NUMBERS`, `TWILIO_WHATSAPP_JOIN_TEXT` |
+| WhatsApp templates | `WA_TEMPLATE_<NAME>_EN_GB` and `WA_TEMPLATE_<NAME>_EN`: one Twilio Content SID per template (en_GB for everyone, en for Nigerian numbers), listed in `.env.example`; a template with no SID is never sent |
+| iMessage (LoopMessage) | `LOOPMESSAGE_API_KEY`, `LOOPMESSAGE_WEBHOOK_SECRET`, `LOOPMESSAGE_HANDLE`, `LOOPMESSAGE_SENDER`, `ALLOWED_IMESSAGE_NUMBERS`, `LOOPMESSAGE_CAN_INITIATE` |
+| Public sign-up | `SIGNUP_ALLOWED_ORIGINS`, `SIGNUP_PAGE_URL`, `WAITLIST_PAGE_URL` |
+| Beta and launch | `LAUNCH_DATE`, `WAITLIST_MODE`, `EARLY_ACCESS_BUYERS_FILE`, `WA_TEMPLATE_WAITLIST_WELCOME_EN_GB` / `_EN` |
+| Banks | `BANK_TOKEN_KEY`, `TRUELAYER_CLIENT_ID`, `TRUELAYER_CLIENT_SECRET`, `TRUELAYER_REDIRECT_URI`, `TRUELAYER_ENV`, `MONO_SECRET_KEY`, `BANK_PROVIDER_<COUNTRY>` |
+| Billing (Stripe) | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PORTAL_RETURN_URL`, `PRICE_NG_MONTHLY` (kobo; default N6,000) |
+| A model (optional) | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_REASONING_EFFORT`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ANTHROPIC_EFFORT`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `LLM_PROVIDERS` |
+
+`WAITLIST_MODE=1` is the holding mode for the time the system is live but the beta is not open: every
+text, from anyone, gets one holding reply ever and then nothing (no model, no account). In that mode the
+public sign-up (`POST /api/signup`) makes no account and answers with one fixed note in its `beta` field
+("Stash isn't open yet. If you're on the waitlist, we'll message you as soon as it opens."), and "delete
+my data" is actioned: a number with an account gets the normal delete flow, a number with none has its
+record cut down to its opt-out and gets one confirmation.
+
+## Commands
+
+Run from this folder.
+
+| Command | What it does |
+|---|---|
+| `npm run dev` / `npm start` | Start the server (`dev` restarts on change); both load `.env` through `scripts/run.sh`. |
+| `npm test` | The tests (vitest). |
+| `npm run typecheck` | TypeScript check, no output files. |
+| `npm run e2e` | The scripted week for each demo person, offline; rewrites `out/demo-*.md` and `out/guard.log`. |
+| `npm run migrate:json -- <state.json> <db>` | Copy an old JSON state file into the database (the file is renamed `.migrated`). Stop the server first. |
+| `npm run backup -- <dest>` | A consistent, still-encrypted copy of the database, safe while the server runs. |
+| `npm run metrics` | Activation and week-2 reply rate from the stored events (reads the database read-only). |
+| `npm run eval:replies` | Reply-quality check of the 12 fixed prompts. Prints prompt sizes with no key; with a model key it makes 12 real model calls, so it is for the owner only. |
+| `npm run waitlist:welcome` | A dry run of the one welcome to each paid-waitlist buyer; add `-- --send` to really send. Stop the server first. |
+| `npm run tunnel` | `cloudflared` tunnel to http://localhost:4400, for webhooks. |
+
+## iMessage (LoopMessage)
+Stash answers on whichever app the person last texted it on: WhatsApp (Twilio) or
+iMessage (LoopMessage). Sign-up asks which one ("Where should I text you?") and then
+shows **Text Stash to start**: an "Open iMessage" / "Open WhatsApp" button with the
+first message ready, plus the number for people signing up on a laptop.
+
+iMessage can't be texted first, so Stash **holds** the welcome and first question
+until the person sends "Hi Stash", then sends them in order. Replies to someone who
+texted in the last 24 hours go at once; messages to someone quieter than that are
+spaced 2 minutes apart (LoopMessage's limit), so the scheduler never waits on them.
+
+Set up (free sandbox, up to 5 contacts):
+1. Sign up at dashboard.loopmessage.com → API → Settings: copy the API key into
+   `.env` as `LOOPMESSAGE_API_KEY`.
+2. Sandbox: add your own mobile number as a sandbox contact, and put it in
+   `ALLOWED_IMESSAGE_NUMBERS`. Put the sandbox sender's address (or a paid sender's
+   number) in `LOOPMESSAGE_HANDLE`.
+3. Webhooks: `npm run tunnel`, then set the inbound webhook to
+   `<tunnel URL>/webhooks/loopmessage` and give it an Authorization header of your
+   choosing; put the same value in `LOOPMESSAGE_WEBHOOK_SECRET`.
+4. Restart, sign up at http://localhost:4400 choosing iMessage, tap **Open iMessage**
+   (or text "Hi Stash" from your iPhone). The welcome arrives in Messages.
+
+Limits to know: the sandbox only lets Stash reply within 24 hours of your last
+message (a paid sender doesn't have that window). For the beta, a shared sender for
+AI assistants is about $20/month for 50 contacts; check current prices. LoopMessage
+is not an Apple product: it runs real Apple devices, and people tapping "Report Junk"
+can stop delivery, so only text people who signed up.
 
 ## Paid waitlist (early access, £4.99)
 http://localhost:4400/waitlist: a 3D phone with an example chat, shown as WhatsApp
@@ -61,13 +131,26 @@ different one.
 
 ## Early access buyers (stashai.co.uk/early-access)
 The live page sells early access through a Stripe Payment Link, so the list of
-who paid lives in Stripe. To pull it (read-only):
+who paid lives in Stripe. The buyers are the founders (matched by phone only).
+
+The running server keeps the list fresh by itself: with `STRIPE_SECRET_KEY` set it
+reads the buyers from Stripe at start and about every 10 minutes (read-only) and
+rewrites `data/early-access-buyers.csv` (or `EARLY_ACCESS_BUYERS_FILE`), so a new
+buyer is let in without anyone running anything. A refresh that fails, or comes
+back empty while the file holds buyers, keeps the last good list.
+
+A founder who already has a live subscription is not charged during the founder
+period: the server pauses collection on it at Stripe until the end of their last
+free day (not yet checked against real Stripe).
+
+To pull the list by hand (read-only):
 
 `npx tsx scripts/early-access-buyers.ts` → prints e.g. "12 paid, 1 refunded, 11
 owed beta access + 3 free months (WhatsApp 8, iMessage 3, unknown 0)" and writes
-`data/early-access-buyers.csv` (gitignored: it holds numbers and emails). Needs
-`STRIPE_SECRET_KEY`; a restricted key with read access to Payment Links,
-Checkout Sessions and Charges is enough.
+`data/early-access-buyers.csv` (gitignored: it holds numbers and emails; or
+`EARLY_ACCESS_BUYERS_FILE`). Needs `STRIPE_SECRET_KEY`; for this script a restricted
+key with read access to Payment Links, Checkout Sessions and Charges is enough (the
+server's key also needs to update and cancel Subscriptions).
 
 What each buyer is owed (the page's terms, `/early-access#terms`):
 1. **Beta invite** by text to the number they gave Stripe, before public launch.

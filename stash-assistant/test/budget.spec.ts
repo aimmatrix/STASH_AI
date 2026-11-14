@@ -21,7 +21,7 @@ function goal(weeklyContribution: number, status: Goal['status'] = 'active'): Go
   return { id: `g${weeklyContribution}`, name: 'Holiday', target: 100000, saved: 0, weeklyContribution, status, createdAt: '2026-11-01T09:00:00.000Z' };
 }
 
-// Sam: PLAN.md section 9 welcome numbers.
+// Sam: PLAN.md section 5.2 welcome numbers.
 const samIncomes = [income({ weeklyEstimate: 49385 })];
 const samObligations = [
   ob('Rent', 19615, { kind: 'housing', amount: 85000, dayOfMonth: 1, nextDue: '2026-12-01' }),

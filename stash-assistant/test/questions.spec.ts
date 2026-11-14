@@ -105,7 +105,7 @@ describe('personas raise exactly their expected questions', () => {
   it('Jay: Deliveroo, Uber, K AHMED and the ASOS credit', () => {
     const { questions } = run('jay');
     expect(questions.map((q) => q.kind)).toEqual(['variable_income', 'variable_income', 'p2p_in', 'maybe_refund']);
-    expect(questions[0].prompt).toBe("Your Deliveroo pay changes a lot. I'll plan on £194 a week, your quieter weeks. OK?");
+    expect(questions[0].prompt).toBe("Your Deliveroo pay changes a lot, so I'll plan on £194 a week (your quieter weeks). OK?"); // task 6.3: two sentences
     expect(questions[1].prompt).toContain('Your Uber pay');
     expect(questions[2].subjectId).toBe('K AHMED');
     expect(questions[3].prompt).toBe('ASOS.COM paid you £45. Was it a refund?');

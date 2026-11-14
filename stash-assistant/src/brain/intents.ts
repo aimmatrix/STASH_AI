@@ -4,6 +4,8 @@
 import { z } from 'zod';
 import type { Category, Intent } from '../types';
 import { money } from '../copy/format';
+import { currentCurrency, formatExact, threshold } from '../money';
+import { featureOn } from '../features';
 
 const CATEGORIES = [
   'Food', 'Transport', 'Housing', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Other',
@@ -11,9 +13,13 @@ const CATEGORIES = [
 
 /** Optional text field that tolerates null from a model and drops it. */
 const optText = z.string().nullish().transform((v) => v ?? undefined);
-const pence = z.number().int().positive().max(100_000_000);
+// The largest amount a user can type: per currency (THRESHOLDS.amount_cap), read when the model's JSON is checked, inside the user's currency.
+const pence = z.number().int().positive().refine((n) => n <= threshold('amount_cap', currentCurrency()), 'too large');
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+// The run 7 intents (types.ts IntentRun7: find, basket_items, split_*, plan_build, category_status, suggestions, runway) are deliberately
+// NOT listed here: a model answer naming one fails parseIntent and counts as "the model gave nothing", the same as 'unknown' today.
+// The task that wires each intent adds it here, with its own checks.
 export const IntentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('answer'), questionId: optText, optionKey: optText, freeText: optText }),
   z.object({ type: z.literal('spend_today') }),
@@ -66,12 +72,34 @@ const CATEGORY_WORDS: [Category, RegExp][] = [
   ['Bills', /\b(bill|electric|electricity|gas|water|broadband|internet|insurance)\b/],
 ];
 
-/** Best guess at a spending category from a short label. Never confident, so only used to file cash. */
-export function guessCategory(label: string | undefined): Category {
+/** Run 8, question 170: drinks out. With CATEGORY_PLAN_ENABLED=1, "how's drinks" is Entertainment, so cash drinks are filed there too. */
+const DRINKS_OUT = /\b(pub|drink|drinks)\b/;
+/** The Food words other than the drinks-out ones (and beer and wine, which go with them): "lunch and drinks" is still Food. */
+const FOOD_NOT_DRINKS = new RegExp(CATEGORY_WORDS.find(([c]) => c === 'Food')![1].source.replace('pub|drink|drinks|beer|wine|', ''));
+
+/**
+ * Drinks out: "pub", "drink" or "drinks", with no other Food word, no "soft drink(s)", and no word of another category but Entertainment
+ * ("gym drinks" stays where it was: Food; "cinema drinks" is Entertainment). Review round 2.
+ */
+function drinksOut(text: string): boolean {
+  if (!DRINKS_OUT.test(text) || FOOD_NOT_DRINKS.test(text) || /\bsoft\s+drinks?\b/.test(text)) return false;
+  return !CATEGORY_WORDS.some(([c, re]) => c !== 'Food' && c !== 'Entertainment' && re.test(text));
+}
+
+/**
+ * Best guess at a spending category from a short label. Never confident, so only used to file cash.
+ * Run 8, question 170: with CATEGORY_PLAN_ENABLED=1 only, a label read as Food only because of "pub", "drink" or "drinks" is filed as
+ * Entertainment (where "how's drinks" looks). Unset, every label is filed exactly as before.
+ */
+export function guessCategory(label: string | undefined, env: Record<string, string | undefined> = process.env): Category {
   if (!label) return 'Other';
   const text = label.toLowerCase();
   // 'ticket' is in two lists; transport words win only when travel-ish context exists.
-  for (const [category, re] of CATEGORY_WORDS) if (re.test(text)) return category;
+  for (const [category, re] of CATEGORY_WORDS) {
+    if (!re.test(text)) continue;
+    if (category === 'Food' && featureOn(env, 'CATEGORY_PLAN_ENABLED') && drinksOut(text)) return 'Entertainment';
+    return category;
+  }
   return 'Other';
 }
 
@@ -84,9 +112,10 @@ export function intentLabel(intent: Intent): string {
     case 'spend_today': return 'What you can spend today';
     case 'week_status': return 'How your week is going';
     case 'upcoming_bills': return "What's coming out this week";
-    case 'log_spend': return intent.label
-      ? `Log ${money(intent.amount)} on ${intent.label}`
-      : `Log ${money(intent.amount)} you spent`;
+    // The exact figure that would be logged ('£12.49', never '£12' for it): a menu offers what it will save (rework round 1 of 8.6).
+    case 'log_spend': return `${intent.label
+      ? `Log ${formatExact(intent.amount)} on ${intent.label}`
+      : `Log ${formatExact(intent.amount)} you spent`}${intent.day ? ' yesterday' : ''}`; // (the rules set a day only for yesterday)
     case 'set_goal': return 'Start a savings goal';
     case 'goals_list': return 'See your goals';
     case 'goal_add_money': return intent.goalName
@@ -103,6 +132,11 @@ export function intentLabel(intent: Intent): string {
     case 'smalltalk': return 'Just saying hi';
     case 'answer': return 'Answer my last question';
     case 'unknown': return 'Something else';
+    // Run 7 (task 9.1): declared, never produced yet (not in IntentSchema, not read by the rules). Labelled as 'unknown' until the task
+    // that produces one gives it its own words.
+    case 'find': case 'basket_items': case 'split_new': case 'split_list': case 'split_paid': case 'split_cancel':
+    case 'plan_build': case 'category_status': case 'suggestions': case 'runway':
+      return 'Something else';
   }
 }
 

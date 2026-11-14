@@ -6,10 +6,15 @@
 //    their own WhatsApp before the sandbox can message them.
 //  - Free-form (non-template) messages are only allowed within 24 hours of
 //    that person's last message to us. Outside the window Twilio rejects the
-//    send (error 63016); the control panel shows the session as closed.
+//    send (error 63016); the control panel shows the session as closed. Stash
+//    itself sends only an approved template there (transport/templates.ts).
 //  - Sandbox membership expires after a few days; the person must re-join.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
+import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
+import { contentVariables } from './templates';
+import { parseAllowList, type AllowList } from './trust';
+import type { InboundMedia } from '../types';
 
 export interface TwilioConfig {
   accountSid: string;
@@ -29,17 +34,17 @@ export function twilioConfig(env: Env): TwilioConfig | null {
   return { accountSid, authToken, from: normalisePhone(from) };
 }
 
-/** ALLOWED_WHATSAPP_NUMBERS: comma list -> E.164 numbers. Only these can ever be texted. */
-export function allowList(env: Env): string[] {
-  return (env.ALLOWED_WHATSAPP_NUMBERS ?? '')
-    .split(',')
-    .map((s) => normalisePhone(s.trim()))
-    .filter((s) => s.length > 0);
+/** ALLOWED_WHATSAPP_NUMBERS: comma list -> E.164 numbers. Only these can ever be texted; `*` opens it to everyone signed up (transport/trust.ts AllowList). */
+export function allowList(env: Env): AllowList {
+  return parseAllowList(env.ALLOWED_WHATSAPP_NUMBERS, normalisePhone);
 }
 
-export interface SendResult { ok: boolean; providerId?: string; error?: string }
-
-const SEND_TIMEOUT_MS = 10_000;
+/**
+ * `code` is a short, safe word for logs ("Twilio 63016", "HTTP 502", "timed out", "no answer"); `error` is the longer text kept with the message.
+ * `refused`: the provider answered and said no (an HTTP 4xx), so the message certainly did not go. A 5xx, a timeout or no answer is NOT
+ * refused: it may have gone (FAIL-SAFE: the scheduler then counts the day as used, task 8.1).
+ */
+export interface SendResult { ok: boolean; providerId?: string; error?: string; code?: string; refused?: true }
 
 /** POST one WhatsApp message through Twilio's REST API. Never throws; never puts the token in `error`. */
 export async function sendWhatsApp(
@@ -48,41 +53,67 @@ export async function sendWhatsApp(
   body: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<SendResult> {
+  return postMessage(cfg, toE164, { Body: body }, fetchImpl);
+}
+
+/**
+ * POST one approved WhatsApp template through Twilio's Content API (task 8.1): `ContentSid` and `ContentVariables` ({"1": "£198"}),
+ * no Body. Used only outside the 24-hour window (transport/templates.ts). Never throws; never puts the token in `error`.
+ */
+export async function sendWhatsAppTemplate(
+  cfg: TwilioConfig,
+  toE164: string,
+  contentSid: string,
+  vars: readonly string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<SendResult> {
+  // A template with no variables is sent with its SID alone.
+  const content: Record<string, string> = vars.length > 0 ? { ContentSid: contentSid, ContentVariables: contentVariables(vars) } : { ContentSid: contentSid };
+  return postMessage(cfg, toE164, content, fetchImpl);
+}
+
+async function postMessage(
+  cfg: TwilioConfig,
+  toE164: string,
+  content: Record<string, string>,
+  fetchImpl: typeof fetch,
+): Promise<SendResult> {
   const scrub = (s: string) => (cfg.authToken ? s.split(cfg.authToken).join('[hidden]') : s);
   const url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.accountSid)}/Messages.json`;
   const form = new URLSearchParams({
     From: `whatsapp:${normalisePhone(cfg.from)}`,
     To: `whatsapp:${normalisePhone(toE164)}`,
-    Body: body,
+    ...content,
   });
   const auth = Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${auth}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-      },
-      body: form.toString(),
-      signal: controller.signal,
+    return await withSendTimeout(async (signal) => {
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+        },
+        body: form.toString(),
+        signal,
+      });
+      let json: { sid?: unknown; code?: unknown; message?: unknown } = {};
+      try { json = (await res.json()) as typeof json; } catch { /* non-JSON error page */ }
+      if (res.ok) {
+        return { ok: true, providerId: typeof json.sid === 'string' ? json.sid : undefined } as SendResult;
+      }
+      const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
+      const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
+      const short = typeof json.code === 'number' || (typeof json.code === 'string' && /^\d{1,6}$/.test(json.code)) ? `Twilio ${json.code}` : `HTTP ${res.status}`;
+      const r: SendResult = { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`), code: short };
+      if (res.status >= 400 && res.status < 500) r.refused = true;
+      return r;
     });
-    let json: { sid?: unknown; code?: unknown; message?: unknown } = {};
-    try { json = (await res.json()) as typeof json; } catch { /* non-JSON error page */ }
-    if (res.ok) {
-      return { ok: true, providerId: typeof json.sid === 'string' ? json.sid : undefined };
-    }
-    const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
-    const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
-    return { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`) };
   } catch (err) {
-    const aborted = err instanceof Error && err.name === 'AbortError';
-    const message = aborted ? 'timed out after 10 seconds' : err instanceof Error ? err.message : 'unknown error';
-    return { ok: false, error: scrub(`Could not reach Twilio: ${message}`) };
-  } finally {
-    clearTimeout(timer);
+    const timedOut = isTimeout(err);
+    const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
+    return { ok: false, error: scrub(`Could not reach Twilio: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
   }
 }
 
@@ -110,4 +141,31 @@ export function verifySignature(authToken: string, url: string, params: Signatur
   const got = Buffer.from(signature);
   if (expected.length !== got.length) return false;
   return timingSafeEqual(expected, got);
+}
+
+/** Twilio sends at most 10 media items with one message. */
+const TWILIO_MAX_MEDIA = 10;
+
+/**
+ * The pictures (or other files) on one Twilio webhook (task 9.4): NumMedia, then MediaUrl<n> and MediaContentType<n> for each.
+ * Only read when MEDIA_ENABLED=1 (server/routes.ts). The URLs are Twilio's (api.twilio.com, fetched with the account's basic auth by
+ * media/fetch.ts); a missing or odd entry is left out. FAIL-SAFE: an unreadable NumMedia means no media.
+ */
+export function twilioMedia(params: Record<string, unknown>): InboundMedia[] {
+  const raw = typeof params.NumMedia === 'string' ? params.NumMedia.trim() : '';
+  if (!/^\d{1,2}$/.test(raw)) return [];
+  const n = Math.min(Number(raw), TWILIO_MAX_MEDIA);
+  const out: InboundMedia[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const url = params[`MediaUrl${i}`];
+    const type = params[`MediaContentType${i}`];
+    if (typeof url !== 'string' || !url.trim()) continue;
+    out.push({ url: url.trim(), contentType: typeof type === 'string' ? type.trim().toLowerCase() : '' });
+  }
+  return out;
+}
+
+/** The Authorization header for fetching this account's media from api.twilio.com (never sent to any other host: media/fetch.ts). */
+export function twilioMediaAuth(cfg: TwilioConfig): string {
+  return `Basic ${Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64')}`;
 }

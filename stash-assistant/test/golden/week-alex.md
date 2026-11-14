@@ -3,20 +3,8 @@
 ## Mon 9 Nov 2026
 
 **09:00 Stash · welcome**
-> Hey Alex 👋 I'm Stash. I've read your last 12 months so you don't have to.
->
-> *You've got £283 to spend this week*
-> That's about £40 a day, Mon to Sun.
->
-> 💼 Money in: NORTHWIND PLC £3,050 every 4 weeks
-> 🏠 Already taken care of (£441 a week set aside):
-> Mortgage £1,120, R Jones £650, Energy £110, Broadband £32
->
-> Where it usually goes:
-> 🛍️ Shopping £199 a week · 🍔 Food £108 · 🚆 Transport £67
->
-> Each Sunday I'll tell you how your week went and what you've got next.
-> Text me anytime, like "what can I spend today?" or "I spent £12 on lunch".
+> Hey Alex 👋 I'm Stash: you've got *£283 to spend this week*, about £40 a day.
+> Text me anytime, like "what can I spend today?", and I'll send a recap each Sunday.
 
 **09:00 Stash · question**
 > One thing so I get this right (1 of 3):
@@ -34,7 +22,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll keep setting £650 aside for R JONES. Your week stays *£283*.
+> Got it, I'll keep setting £650 aside for R JONES. Your week stays *£283*.
 
 **09:00 Stash · question**
 > One thing so I get this right (2 of 3):
@@ -46,7 +34,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I'll leave the £900 at CURRYS ONLINE out of your usual spending. Your week stays *£283*.
+> Got it, I'll leave the £900 at CURRYS ONLINE out of your usual spending. Your week stays *£283*.
 
 **09:00 Stash · question**
 > One thing so I get this right (3 of 3):
@@ -58,7 +46,7 @@ _Answer the questions_
 > 1
 
 **09:00 Stash · answer_ack**
-> Got it. I've stopped setting money aside for Disney+. Your week stays *£283*.
+> Got it, I've stopped setting money aside for Disney+. Your week stays *£283*.
 
 _Normal day (Monday)_
 
@@ -98,7 +86,7 @@ _Set a goal_
 > I want to save £400 for a holiday by March
 
 **08:30 Stash · goal_confirm**
-> £400 by 1 Mar is *£25 a week*. Your week goes from £283 to £258.
+> Holiday: £400 by 1 Mar is *£25 a week*. Your week goes from £283 to £258.
 > 1 Yes, start it
 > 2 Make it smaller
 > 3 Cancel
@@ -121,24 +109,16 @@ _Ask a question_
 
 _Under-budget week, then Sunday 18:00_
 
-**20:30 Stash · eod_rebalance**
-> Today: £11. Your new daily amount is *£32* for the next 4 days.
-
 ## Thu 12 Nov 2026
 
 **08:30 Stash · daily_reminder**
 > Morning Alex ☀️ *£32 to spend today.* £128 left this week.
 
-**20:30 Stash · eod_rebalance**
-> Today: £13. Your new daily amount is *£38* for the next 3 days.
->
-> Heads up: Energy £110 goes out on Sat 14 Nov. It's already set aside, nothing to do.
-
 ## Fri 13 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Alex ☀️ *£38 to spend today.* £116 left this week.
-> Energy £110 goes out tomorrow.
+> Morning Alex ☀️ Energy £110 goes out tomorrow.
+> *£38 to spend today.* £116 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £15. Your new daily amount is *£50* for the next 2 days.
@@ -146,8 +126,8 @@ _Under-budget week, then Sunday 18:00_
 ## Sat 14 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Alex ☀️ *£50 to spend today.* £100 left this week.
-> Energy £110 goes out today.
+> Morning Alex ☀️ Energy £110 goes out today.
+> *£50 to spend today.* £100 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £20. Your new daily amount is *£80* for tomorrow.

@@ -1,0 +1,375 @@
+// Plaid (UK), run 8 task 18.3: chosen only with BANK_PROVIDER_GB=plaid (bank/countries.ts providerFor); TrueLayer stays the UK
+// default and Mono stays for Nigeria. Built from Plaid's public docs (read 14 Nov 2026, pages listed in
+// reports/PHASE-18-notes-18.3.md) and proven on recorded-shape fixtures only: there are no Plaid keys yet. NOT VERIFIED against the
+// live API.
+//
+// The flow, polling only (no webhooks, so there is nothing unverified to accept):
+//   start   POST /link/token/create with `hosted_link` (Plaid's hosted Link page, opened from the chat), GB, transactions (365 days)
+//           and Auth where the bank supports it (required_if_supported_products: a bank without Auth can still be linked). The
+//           link_token rides in `meta`; Plaid sends the person back to `completion_redirect_uri` (our /link/<token>/back) whether
+//           they finished or left.
+//   finish  POST /link/token/get -> the session's public_token (results.item_add_results, else the older on_success);
+//           POST /item/public_token/exchange -> the access_token (the credential, sealed by bank/state.ts, never logged);
+//           POST /accounts/balance/get (accounts, balances, item.consent_expiration_time -> LinkedBank.consentExpiresAt);
+//           POST /auth/get (numbers.bacs: the sort code and account number for "how to pay me", in memory only, as task 11.2);
+//           POST /transactions/sync with no cursor (the history).
+//   sync    POST /transactions/sync with no cursor, every time: Plaid hands back the Item's whole current list, so a pending payment
+//           missing from it is gone (pendingComplete) and nothing needs a stored cursor beside the credential. Rows are kept to the
+//           asked days and the linked accounts.
+//   revoke  POST /item/remove ("delete my data", and a link finished by someone who has gone or opted out).
+//
+// Plaid amounts are POSITIVE for money OUT (all products but Income), so the sign is flipped for Txn. "Needs approving again"
+// (ITEM_LOGIN_REQUIRED and the other ITEM_ERRORs that only the person can fix) is a ConsentError, which starts task 18.1's grace
+// period; a bank or Plaid outage (INSTITUTION_DOWN, INSTITUTION_NOT_RESPONDING, API_ERROR, a timeout) is a SyncError and never does.
+import { createHash } from 'node:crypto';
+import type { IsoDay, Pence, TimeZone, Txn } from '../types';
+import { toLocalIsoDay } from '../clock';
+import { cardNameOf, mapTrueLayerTxn, tlOwnDetails, type TlAccountRef, type TlTxn } from './truelayer';
+import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
+
+export interface PlaidConfig { clientId: string; secret: string; production: boolean }
+
+/** PLAID_CLIENT_ID and PLAID_SECRET, both needed; PLAID_ENV=production for real banks, anything else is Plaid's sandbox. */
+export function plaidConfig(env: Record<string, string | undefined>): PlaidConfig | null {
+  const clientId = env.PLAID_CLIENT_ID?.trim();
+  const secret = env.PLAID_SECRET?.trim();
+  if (!clientId || !secret) return null;
+  return { clientId, secret, production: env.PLAID_ENV?.trim().toLowerCase() === 'production' };
+}
+
+const HISTORY_DAYS = 365;
+/** /transactions/sync page size (Plaid allows 1 to 500). */
+const PAGE_SIZE = 500;
+/** A stop against a provider that never says "last page". */
+const MAX_PAGES = 40;
+/** Plaid: a TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION means restarting the whole loop from its first cursor. */
+const MAX_RESTARTS = 2;
+const LONG_DAY = 'Europe/London';
+
+/** Plaid's error body (every ITEM_ERROR and INSTITUTION_ERROR answers HTTP 400; the code, not the status, says which). */
+interface PlaidErrorBody { error_type?: string; error_code?: string }
+
+/**
+ * ITEM_ERROR codes that only the person can put right, at their bank or by linking again: the consent ended or was withdrawn, the
+ * login changed, the accounts were taken away. ITEM_LOGIN_REQUIRED is what an expired UK consent becomes (Plaid's OAuth guide).
+ */
+export const PLAID_CONSENT_CODES: ReadonlySet<string> = new Set([
+  'ITEM_LOGIN_REQUIRED', 'ACCESS_NOT_GRANTED', 'INSUFFICIENT_CREDENTIALS', 'INVALID_CREDENTIALS', 'INVALID_UPDATED_USERNAME',
+  'ITEM_LOCKED', 'ITEM_NOT_FOUND', 'PASSWORD_RESET_REQUIRED', 'USER_SETUP_REQUIRED', 'NO_ACCOUNTS', 'USER_PERMISSION_REVOKED',
+]);
+
+const plaidCode = (err: unknown): string => String((errorBody(err) as PlaidErrorBody | null)?.error_code ?? '');
+
+/**
+ * A failed Plaid call as the sync sees it: the person's consent (they must link again) or something that may pass. Only an ITEM_ERROR
+ * whose code is in PLAID_CONSENT_CODES is consent; an outage (INSTITUTION_ERROR), an API_ERROR, a rate limit, a timeout or anything
+ * unknown is a SyncError. The message carries the status and Plaid's code only, never a token or a URL.
+ */
+export function plaidFailure(err: unknown): ConsentError | SyncError {
+  if (err instanceof ConsentError || err instanceof SyncError) return err;
+  const body = errorBody(err) as PlaidErrorBody | null;
+  if (body?.error_type === 'ITEM_ERROR' && PLAID_CONSENT_CODES.has(String(body.error_code))) return new ConsentError();
+  const status = errorStatus(err);
+  const code = /^[A-Z_]{1,64}$/.test(String(body?.error_code ?? '')) ? ` (${body!.error_code})` : '';
+  return new SyncError(status ? `Plaid answered ${status}${code}` : 'Plaid could not be reached', status);
+}
+
+export interface PlaidAccount {
+  account_id: string; name?: string; official_name?: string | null; mask?: string | null;
+  type?: string; subtype?: string | null;
+  balances?: { available?: number | null; current?: number | null; iso_currency_code?: string | null };
+}
+interface PlaidItem { institution_name?: string | null; consent_expiration_time?: string | null }
+
+export interface PlaidTxn {
+  transaction_id: string; account_id: string;
+  /** Positive = money OUT of the account (Plaid's convention); negative = money in. */
+  amount: number;
+  iso_currency_code?: string | null;
+  /** Posted day (or the day it happened, while pending), YYYY-MM-DD. */
+  date: string;
+  datetime?: string | null; authorized_date?: string | null; authorized_datetime?: string | null;
+  pending?: boolean; pending_transaction_id?: string | null;
+  name?: string | null; merchant_name?: string | null; original_description?: string | null;
+  /** European banks: 'purchase', 'direct debit', 'standing order', 'atm', ... (null elsewhere). */
+  transaction_code?: string | null;
+  personal_finance_category?: { primary?: string | null; detailed?: string | null } | null;
+}
+
+/** Plaid's European transaction_code, as the TrueLayer category the shared mapper reads (truelayer.ts typeOf). */
+const CODE_TO_CATEGORY: Record<string, string> = {
+  adjustment: 'CORRECTION', atm: 'ATM', 'bank charge': 'FEE_CHARGE', 'bill payment': 'BILL_PAYMENT', cash: 'CASH',
+  cashback: 'CASHBACK', cheque: 'CHEQUE', 'direct debit': 'DIRECT_DEBIT', interest: 'INTEREST', purchase: 'PURCHASE',
+  'standing order': 'STANDING_ORDER', transfer: 'TRANSFER',
+};
+
+const validStamp = (s: string | null | undefined): s is string => !!s && Number.isFinite(Date.parse(s));
+
+/**
+ * The day a payment belongs to, in the person's time zone: when it was authorised (the day they spent, which a pending payment and
+ * its booked copy share), else when it posted. A timestamp is turned into their local day; a bare date is already a calendar day.
+ */
+export function plaidDay(t: PlaidTxn, tz: TimeZone = LONG_DAY): IsoDay {
+  if (validStamp(t.authorized_datetime)) return toLocalIsoDay(new Date(t.authorized_datetime), tz);
+  if (t.authorized_date) return t.authorized_date;
+  if (validStamp(t.datetime)) return toLocalIsoDay(new Date(t.datetime), tz);
+  return t.date;
+}
+
+/**
+ * One Plaid transaction in the engine's shape. The sign is flipped (Plaid: + is money out; Txn: + is money in). How it is read
+ * (card, direct debit, refund, a person's transfer) is the TrueLayer mapper's, fed Plaid's European transaction_code as the category,
+ * so the two UK providers read a payment the same way. A pending row keeps its own id as `ref`; its booked copy carries the same value
+ * in pending_transaction_id, so bank/sync.ts lands them as one payment, exactly as TrueLayer's pending rows are handled.
+ */
+export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAccountRef, tz: TimeZone = LONG_DAY): Txn {
+  const primary = String(t.personal_finance_category?.primary ?? '').toUpperCase();
+  const asTl: TlTxn = {
+    transaction_id: t.transaction_id,
+    timestamp: '1970-01-01T00:00:00Z', // unused: the day is plaidDay's
+    description: (t.name ?? t.original_description ?? t.merchant_name ?? '').trim() || undefined,
+    amount: Math.abs(t.amount),
+    transaction_type: t.amount > 0 ? 'DEBIT' : 'CREDIT',
+    transaction_category: CODE_TO_CATEGORY[String(t.transaction_code ?? '').toLowerCase()] ?? '',
+    ...(t.merchant_name ? { merchant_name: t.merchant_name } : {}),
+    ...(primary.startsWith('TRANSFER_') ? { transaction_classification: ['Transfers'] } : {}),
+  };
+  const base = mapTrueLayerTxn(asTl, ownNames, account);
+  const ref = t.pending ? t.transaction_id : t.pending_transaction_id ?? undefined;
+  return {
+    ...base,
+    id: `plaid_${t.transaction_id}`,
+    date: plaidDay(t, tz),
+    ...(ref ? { ref } : {}),
+    ...(t.pending ? { pending: true } : {}),
+  };
+}
+
+/** Which accounts feed the budget: current accounts (and the like) and credit cards; savings, ISAs, loans and investments do not. */
+const SPENDING_SUBTYPES = new Set(['checking', 'cash management', 'prepaid', 'paypal', '']);
+export function plaidAccountKind(a: Pick<PlaidAccount, 'type' | 'subtype'>): { used: boolean; type: string } {
+  const type = String(a.type ?? '').toLowerCase();
+  const subtype = String(a.subtype ?? '').toLowerCase();
+  if (type === 'credit') return { used: true, type: 'CREDIT_CARD' };
+  if (type === 'depository' && SPENDING_SUBTYPES.has(subtype)) return { used: true, type: 'TRANSACTION' };
+  return { used: false, type: (subtype || type || 'other').toUpperCase() };
+}
+
+const toMinor = (major: number): Pence => Math.round(major * 100);
+
+export function createPlaid(
+  cfg: PlaidConfig | null,
+  f: Fetch = fetch,
+  o: { sleep?: (ms: number) => Promise<void>; pollTries?: number } = {},
+): BankProvider {
+  const base = cfg?.production ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const tries = Math.max(1, o.pollTries ?? 5);
+  /** Every Plaid call is a JSON POST; the keys go in Plaid's headers, the access token in the body (never in a URL). */
+  const post = <T>(path: string, body: Record<string, unknown>): Promise<T> => fetchJson<T>(f, `${base}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'PLAID-CLIENT-ID': cfg?.clientId ?? '', 'PLAID-SECRET': cfg?.secret ?? '' },
+    body: JSON.stringify(body),
+  });
+
+  /**
+   * The Item's whole transaction list (no cursor): every page, restarted from the top when Plaid says the list changed mid-way.
+   * `complete` is true only when Plaid says its update has run (INITIAL or HISTORICAL_UPDATE_COMPLETE): only then is a missing pending
+   * payment really gone.
+   */
+  async function readAll(access: string): Promise<{ rows: PlaidTxn[]; complete: boolean; notReady: boolean }> {
+    for (let attempt = 0; ; attempt++) {
+      const rows = new Map<string, PlaidTxn>();
+      let cursor: string | undefined;
+      try {
+        for (let page = 0; page < MAX_PAGES; page++) {
+          const body = await post<{ added?: PlaidTxn[]; modified?: PlaidTxn[]; has_more?: boolean; next_cursor?: string; transactions_update_status?: string }>(
+            '/transactions/sync', { access_token: access, count: PAGE_SIZE, ...(cursor ? { cursor } : {}) },
+          );
+          for (const t of [...(body?.added ?? []), ...(body?.modified ?? [])]) if (t?.transaction_id) rows.set(t.transaction_id, t);
+          const status = String(body?.transactions_update_status ?? '');
+          if (!body?.has_more || !body.next_cursor) {
+            return { rows: [...rows.values()], complete: status === 'INITIAL_UPDATE_COMPLETE' || status === 'HISTORICAL_UPDATE_COMPLETE', notReady: status === 'NOT_READY' };
+          }
+          cursor = body.next_cursor;
+        }
+        throw new SyncError('Plaid kept paging');
+      } catch (err) {
+        if (plaidCode(err) === 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION' && attempt < MAX_RESTARTS) continue;
+        throw err;
+      }
+    }
+  }
+
+  /** Best effort: an Item made by a link that then failed is removed, so nothing is left reading their bank. */
+  const drop = async (access: string): Promise<void> => {
+    try { await post('/item/remove', { access_token: access }); } catch { /* the link failed anyway; nothing to tell */ }
+  };
+
+  return {
+    id: 'plaid',
+    label: 'Plaid',
+    configured: cfg !== null,
+
+    async start(i) {
+      if (!cfg) throw new LinkError('UK bank linking is not set up yet.', false);
+      if (i.country !== 'GB') throw new LinkError('Plaid links UK banks only here.', false);
+      const body = await post<{ link_token?: string; hosted_link_url?: string }>('/link/token/create', {
+        client_name: 'Stash',
+        language: 'en',
+        country_codes: ['GB'],
+        // Plaid asks for no personal data here: a stable hash of the internal id, never a name, phone or email.
+        user: { client_user_id: createHash('sha256').update(`stash-plaid|${i.userId}`).digest('hex').slice(0, 32) },
+        products: ['transactions'],
+        required_if_supported_products: ['auth'],
+        transactions: { days_requested: HISTORY_DAYS },
+        hosted_link: { completion_redirect_uri: i.callbackUrl },
+      });
+      if (!body?.hosted_link_url || !body.link_token) throw new LinkError("Plaid didn't give me a link. Try again in a minute.");
+      return { url: body.hosted_link_url, meta: { link_token: body.link_token } };
+    },
+
+    async finish(i) {
+      if (!cfg) throw new LinkError('UK bank linking is not set up yet.', false);
+      const linkToken = i.meta?.link_token;
+      if (!linkToken) throw new LinkError("I couldn't find the start of this link. Use the link again from the start.");
+
+      // Plaid sends them back whether they finished or left: the session itself says which.
+      type Session = { finished_at?: string | null; results?: { item_add_results?: { public_token?: string; institution?: { name?: string } | null }[] }; on_success?: { public_token?: string } | null; exit?: { error?: unknown } | null };
+      let publicToken: string | undefined;
+      let institution: string | undefined;
+      let finished: Session | undefined;
+      for (let n = 0; n < tries && !publicToken; n++) {
+        if (n > 0) await sleep(2000);
+        let sessions: Session[];
+        try {
+          sessions = (await post<{ link_sessions?: Session[] }>('/link/token/get', { link_token: linkToken }))?.link_sessions ?? [];
+        } catch {
+          throw new LinkError("The bank link didn't finish. Try again in a minute.");
+        }
+        for (const s of [...sessions].reverse()) {
+          const added = s.results?.item_add_results?.find((r) => r?.public_token);
+          const token = added?.public_token ?? s.on_success?.public_token;
+          if (token) { publicToken = token; institution = added?.institution?.name ?? undefined; break; }
+          if (s.finished_at) finished ??= s;
+        }
+        if (!publicToken && finished) break;
+      }
+      if (!publicToken) {
+        if (finished && !finished.exit?.error) throw new LinkError('You cancelled at your bank.');
+        throw new LinkError("Your bank didn't finish the link.");
+      }
+
+      let access: string;
+      try {
+        access = (await post<{ access_token?: string }>('/item/public_token/exchange', { public_token: publicToken }))?.access_token ?? '';
+      } catch {
+        throw new LinkError('That link expired before it finished.');
+      }
+      if (!access) throw new LinkError('That link expired before it finished.');
+
+      try {
+        const tz = i.tz ?? LONG_DAY;
+        let accounts: PlaidAccount[];
+        let item: PlaidItem | null;
+        try {
+          const b = await post<{ accounts?: PlaidAccount[]; item?: PlaidItem }>('/accounts/balance/get', { access_token: access });
+          accounts = b?.accounts ?? [];
+          item = b?.item ?? null;
+        } catch (err) {
+          if (plaidFailure(err) instanceof ConsentError) throw err;
+          // Live balances are a separate Plaid product: the cached list still names the accounts.
+          const b = await post<{ accounts?: PlaidAccount[]; item?: PlaidItem }>('/accounts/get', { access_token: access });
+          accounts = b?.accounts ?? [];
+          item = b?.item ?? null;
+        }
+        // Task 11.2: the account's own sort code and number (Auth, where the bank supports it). Nothing else depends on it.
+        const bacs = await post<{ numbers?: { bacs?: { account_id?: string; account?: string; sort_code?: string }[] } }>('/auth/get', { access_token: access })
+          .then((b) => b?.numbers?.bacs ?? [])
+          .catch(() => [] as { account_id?: string; account?: string; sort_code?: string }[]);
+
+        let read = await readAll(access);
+        for (let n = 1; n < tries && read.notReady; n++) { await sleep(3000); read = await readAll(access); }
+
+        const bankName = (item?.institution_name ?? institution ?? '').trim() || 'your bank';
+        const ownNames = accounts.map((a) => a.name ?? '').filter(Boolean);
+        const linked: LinkedAccount[] = [];
+        const refs = new Map<string, TlAccountRef>();
+        for (const a of accounts) {
+          const kind = plaidAccountKind(a);
+          const card = kind.type === 'CREDIT_CARD';
+          const current = a.balances?.current;
+          // Plaid: a credit account's positive balance is what is owed, so it is money the person owes (negative), as TrueLayer's cards.
+          const balance = typeof current === 'number' ? (card ? -Math.abs(toMinor(current)) : toMinor(current)) : null;
+          const n = bacs.find((x) => x.account_id === a.account_id);
+          const own = kind.used && !card && n ? tlOwnDetails({ number: n.account, sort_code: n.sort_code }) : undefined;
+          linked.push({
+            id: a.account_id, name: a.name ?? (card ? 'Card' : 'Account'), type: kind.type,
+            currency: a.balances?.iso_currency_code ?? 'GBP', balance, used: kind.used,
+            ...(card && bankName !== 'your bank' ? { issuer: bankName } : {}), ...(own ? { own } : {}),
+          });
+          if (kind.used) {
+            const name = card ? cardNameOf(a.name, bankName) : undefined;
+            refs.set(a.account_id, { id: a.account_id, card, ...(name ? { name } : {}) });
+          }
+        }
+        if (linked.length === 0) throw new LinkError("Your bank linked, but I couldn't see any accounts.");
+
+        const seen = new Set<string>();
+        const txns = read.rows
+          .filter((t) => refs.has(t.account_id))
+          .map((t) => mapPlaidTxn(t, ownNames, refs.get(t.account_id), tz))
+          .filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+        const ends = item?.consent_expiration_time;
+        return {
+          provider: 'plaid',
+          institution: bankName,
+          currency: 'GBP',
+          accounts: linked,
+          txns,
+          credential: access,
+          ownNames,
+          ...(validStamp(ends) ? { consentExpiresAt: new Date(ends).toISOString() } : {}),
+        };
+      } catch (err) {
+        await drop(access);
+        if (err instanceof LinkError) throw err;
+        throw new LinkError(plaidFailure(err) instanceof ConsentError ? "Your bank didn't give access. Try the link again." : "Your bank didn't answer. Try again in a minute.");
+      }
+    },
+
+    async sync(i) {
+      if (!cfg) throw new SyncError('UK bank linking is not set up.');
+      let read: Awaited<ReturnType<typeof readAll>>;
+      try { read = await readAll(i.credential); } catch (err) { throw plaidFailure(err); }
+      const refs = new Map<string, TlAccountRef>(i.accounts.map((a) => {
+        const card = a.type === 'CREDIT_CARD';
+        const name = card ? cardNameOf(a.name, a.issuer) : undefined;
+        return [a.id, { id: a.id, card, ...(name ? { name } : {}) }];
+      }));
+      const seen = new Set<string>();
+      const txns = read.rows
+        .filter((t) => refs.has(t.account_id))
+        .map((t) => mapPlaidTxn(t, i.ownNames, refs.get(t.account_id), i.tz))
+        .filter((t) => t.date >= i.from && t.date <= i.to)
+        .filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+      return { txns, pendingComplete: read.complete, currency: 'GBP' };
+    },
+
+    /**
+     * "Delete my data" (and a link finished by someone who has gone): POST /item/remove. An Item Plaid no longer knows
+     * (ITEM_NOT_FOUND, INVALID_ACCESS_TOKEN) is already removed, which is what was asked for. Never logs the token.
+     */
+    async revoke(credential) {
+      if (!cfg) throw new SyncError('UK bank linking is not set up.');
+      try {
+        await post('/item/remove', { access_token: credential });
+      } catch (err) {
+        const code = plaidCode(err);
+        if (code === 'ITEM_NOT_FOUND' || code === 'INVALID_ACCESS_TOKEN') return;
+        const status = errorStatus(err);
+        throw new SyncError(status ? `Plaid answered ${status}` : 'Plaid could not be reached', status);
+      }
+    },
+  };
+}

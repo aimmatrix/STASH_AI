@@ -1,24 +1,35 @@
-// Virtual clock and Europe/London calendar helpers. DST-safe: calendar maths
-// is done on IsoDay strings via UTC dates; wall-clock maths goes through Intl.
-import type { Clock, IsoDay, IsoTime } from './types';
+// Virtual clock and time zone calendar helpers. DST-safe: calendar maths is done
+// on IsoDay strings via UTC dates; wall-clock maths goes through Intl. Every
+// wall-clock helper takes a time zone (a user's own, see timeZoneFor); the
+// London-named helpers are the same functions pinned to Europe/London.
+import type { Clock, IsoDay, IsoTime, TimeZone } from './types';
 
-export const TZ = 'Europe/London';
+export const TZ: TimeZone = 'Europe/London';
 
-const PARTS = new Intl.DateTimeFormat('en-GB', {
-  timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', weekday: 'short',
-});
+const FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+function formatterFor(tz: string): Intl.DateTimeFormat {
+  let f = FORMATTERS.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', weekday: 'short',
+    });
+    FORMATTERS.set(tz, f);
+  }
+  return f;
+}
 const WEEKDAYS: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FULL_DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-export interface LondonParts { year: number; month: number; day: number; hour: number; minute: number; second: number; weekday: number }
+export interface LocalParts { year: number; month: number; day: number; hour: number; minute: number; second: number; weekday: number }
+export type LondonParts = LocalParts;
 
-/** Wall-clock parts of an instant in London. weekday: 1 = Monday ... 7 = Sunday. */
-export function londonParts(d: Date): LondonParts {
+/** Wall-clock parts of an instant in a time zone. weekday: 1 = Monday ... 7 = Sunday. */
+export function localParts(d: Date, tz: string = TZ): LocalParts {
   const p: Record<string, string> = {};
-  for (const part of PARTS.formatToParts(d)) p[part.type] = part.value;
+  for (const part of formatterFor(tz).formatToParts(d)) p[part.type] = part.value;
   return {
     year: Number(p.year), month: Number(p.month), day: Number(p.day),
     hour: Number(p.hour), minute: Number(p.minute), second: Number(p.second),
@@ -26,26 +37,26 @@ export function londonParts(d: Date): LondonParts {
   };
 }
 
-/** London calendar day of an instant. */
-export function toIsoDay(d: Date): IsoDay {
-  const p = londonParts(d);
+/** The calendar day of an instant in a time zone. */
+export function toLocalIsoDay(d: Date, tz: string = TZ): IsoDay {
+  const p = localParts(d, tz);
   return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
 }
 
-/** Minutes since London midnight. */
-export function londonMinutes(d: Date): number {
-  const p = londonParts(d);
+/** Minutes since local midnight in a time zone. */
+export function localMinutes(d: Date, tz: string = TZ): number {
+  const p = localParts(d, tz);
   return p.hour * 60 + p.minute;
 }
 
-/** The instant at a London wall time, e.g. londonAt('2026-11-09', '08:30'). */
-export function londonAt(day: IsoDay, hhmm = '00:00'): Date {
+/** The instant at a wall time in a time zone, e.g. localAt('2026-11-09', '08:30', 'Africa/Lagos'). */
+export function localAt(day: IsoDay, hhmm = '00:00', tz: string = TZ): Date {
   const [y, m, dd] = day.split('-').map(Number);
   const [hh, mi] = hhmm.split(':').map(Number);
   const wanted = Date.UTC(y, m - 1, dd, hh, mi);
   let guess = wanted;
   for (let i = 0; i < 3; i++) {
-    const p = londonParts(new Date(guess));
+    const p = localParts(new Date(guess), tz);
     const shown = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
     const diff = wanted - shown;
     if (diff === 0) break;
@@ -53,6 +64,15 @@ export function londonAt(day: IsoDay, hhmm = '00:00'): Date {
   }
   return new Date(guess);
 }
+
+/** Wall-clock parts of an instant in London. */
+export const londonParts = (d: Date): LondonParts => localParts(d, TZ);
+/** London calendar day of an instant. */
+export const toIsoDay = (d: Date): IsoDay => toLocalIsoDay(d, TZ);
+/** Minutes since London midnight. */
+export const londonMinutes = (d: Date): number => localMinutes(d, TZ);
+/** The instant at a London wall time, e.g. londonAt('2026-11-09', '08:30'). */
+export const londonAt = (day: IsoDay, hhmm = '00:00'): Date => localAt(day, hhmm, TZ);
 
 function dayToUtc(day: IsoDay): Date {
   const [y, m, d] = day.split('-').map(Number);
@@ -112,9 +132,9 @@ export function weekdayName(day: IsoDay): string {
   return FULL_DAY_NAMES[weekdayOf(day) - 1];
 }
 
-/** Quiet hours are 21:30 to 08:00 London time: nothing proactive is sent. */
-export function isQuietHours(d: Date): boolean {
-  const m = londonMinutes(d);
+/** Quiet hours are 21:30 to 08:00 in the user's local time (London unless given): nothing proactive is sent. */
+export function isQuietHours(d: Date, tz: string = TZ): boolean {
+  const m = localMinutes(d, tz);
   return m >= 21 * 60 + 30 || m < 8 * 60;
 }
 
@@ -131,4 +151,35 @@ export function createClock(startIso?: IsoTime): Clock {
     },
     advanceMinutes: (n: number) => { t += n * 60_000; },
   };
+}
+
+/**
+ * Which clock the server runs on. 'virtual' (the default) only moves when the control panel or a test
+ * moves it, for the simulator. 'real' is wall time, driven by the ticker (scheduler/ticker.ts).
+ * Chosen by the CLOCK_MODE setting: exactly "real" turns real time on; anything else is virtual,
+ * and a value that is neither "real" nor "virtual" comes back in `unknown` so the server can warn.
+ */
+export type ClockMode = 'virtual' | 'real';
+export function clockModeFrom(env: Record<string, string | undefined>): { mode: ClockMode; unknown?: string } {
+  const raw = (env.CLOCK_MODE ?? '').trim();
+  const v = raw.toLowerCase();
+  if (v === 'real') return { mode: 'real' };
+  if (v === '' || v === 'virtual') return { mode: 'virtual' };
+  return { mode: 'virtual', unknown: raw };
+}
+
+/**
+ * The one line a live server (no SIMULATOR=1) logs at start when it is not on the real clock, or null when nothing is wrong.
+ * A live server on the virtual clock never sends a reminder by itself: nothing ticks, so the scheduler never runs. The simulator
+ * (SIMULATOR=1) is meant to run on the virtual clock, so it gets no warning. The line names the setting, never a value or a secret.
+ */
+export function liveClockWarning(mode: ClockMode, simulator: boolean): string | null {
+  if (simulator || mode === 'real') return null;
+  return 'This is a live server (SIMULATOR is not 1) but CLOCK_MODE is not "real", so the virtual clock is used: nothing ticks, and no reminder or scheduled message is ever sent. Set CLOCK_MODE=real for live.';
+}
+
+/** The real clock: wall time (or `source`, for tests). It cannot be set or advanced; the panel's controls fail. */
+export function createRealClock(source: () => Date = () => new Date()): Clock {
+  const refuse = (): never => { throw new Error('Stash is running on the real clock, so time cannot be moved. Start it with CLOCK_MODE=virtual to use the simulator clock.'); };
+  return { now: source, set: refuse, advanceMinutes: refuse };
 }
