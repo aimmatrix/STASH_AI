@@ -47,9 +47,12 @@ const LOOKALIKES = [
   'split shift', 'we split up', 'banana split £4', 'my split ends', 'spilt my coffee', 'split the difference with him', 'split up with my boyfriend',
   'split my time between work and uni', 'split £50 between savings and spending', 'split pea soup £3', 'a split second', 'flight to Split £120',
   'Split was lovely', 'split shift with Sam', 'cancel my split shift', 'Jay paid for dinner', 'Jay paid me a compliment', 'she owes me £30',
-  'Jay owes me', 'split £60 dinner with mum', 'split £60 with Jay yesterday', 'split £20 each with Jay', 'did a split shift £40',
+  'Jay owes me', 'split £60 with Jay yesterday', 'split £20 each with Jay', 'did a split shift £40',
   'should I split £60 with Jay?', 'I split my trousers', 'split screen',
 ];
+// Run 8 (owner question 143, task 17.2): 'split £60 dinner with mum' was a look-alike here; it is now a split with "Mum"
+// (brain/splitTurn.ts parseSplitFamily; test/run8SplitPages.spec.ts). rules.ts parseSplit itself still reads it as nothing.
+
 
 describe('parseSplit: the sentence table', () => {
   it(`reads ${SPLITS.length} split sentences`, () => {

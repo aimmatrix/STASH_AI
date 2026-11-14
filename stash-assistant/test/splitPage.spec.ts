@@ -165,7 +165,9 @@ describe('the request page: what it shows', () => {
     expect(r.body).toContain('Enter £20.');
   });
 
-  it('a Monzo link on a naira split: no amount in the link, "Open Monzo" and the amount to type', async () => {
+  // Run 8 (task 17.2, owner question 141): naira is bank transfer only, so a naira split shows no pay link at all (it used to open the
+  // bare Monzo link with the amount to type).
+  it('a Monzo link on a naira split: no link at all, the page says to ask how to pay', async () => {
     const { app, store } = await boot();
     const s = owner({
       name: 'Ada', payee: { kind: 'link', url: 'https://monzo.me/sam', savedAt: NOW, confirmedAt: NOW },
@@ -173,11 +175,9 @@ describe('the request page: what it shows', () => {
     });
     store.put(s);
     const r = await app.inject({ method: 'GET', url: `/s/${s.splits![0].token}/STASH-NG2A` });
-    expect(r.body).toContain('href="https://monzo.me/sam"');
-    expect(r.body).not.toContain('amount=');
-    expect(r.body).toContain('Open Monzo');
-    expect(r.body).not.toContain('Pay ₦5,000 with Monzo');
-    expect(r.body).toContain('Enter ₦5,000.');
+    expect(r.body).not.toContain('monzo.me');
+    expect(r.body).not.toContain('Open Monzo');
+    expect(r.body).toContain("Ask Ada how they'd like to be paid");
   });
 
   it('details not yet confirmed (no yes) and a link off the allow-list are never shown', async () => {

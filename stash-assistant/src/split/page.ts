@@ -11,7 +11,7 @@
 import type { CurrencyCode, Pence, PayeeDetails, SplitBill, UserState } from '../types';
 import { CURRENCY_SYMBOL } from '../money';
 import { displayName } from '../copy/format';
-import { payLinkFor } from './rails';
+import { payLinkAllowed, payLinkFor } from './rails';
 import { leftToPay, shownPeople } from './token';
 
 export const SAFETY_LINE = 'Only pay people you know. Stash does not handle the money.';
@@ -61,11 +61,16 @@ export function pageAmount(minor: Pence, currency: CurrencyCode): string {
   return `${CURRENCY_SYMBOL[currency] ?? ''}${new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 }).format(major)}${rest ? `.${String(rest).padStart(2, '0')}` : ''}`;
 }
 
-function publicPayee(p: PayeeDetails | undefined): PublicPayee | null {
+/**
+ * A pay link is shown only when it is on the allow-list and its kind is one the person's currency and the bill's currency may use
+ * (run 8 task 17.2, split/rails.ts PAY_LINK_RAILS): a saved Paystack or Flutterwave link, or a Cash App link on a pound account, is
+ * kept in the record but the page shows no link (it says to ask how to pay).
+ */
+function publicPayee(p: PayeeDetails | undefined, currencies: readonly (CurrencyCode | undefined)[]): PublicPayee | null {
   if (!p?.confirmedAt) return null;
   if (p.kind === 'gb_bank') return { kind: 'gb_bank', accountName: p.accountName, sortCode: p.sortCode, accountNumber: p.accountNumber };
   if (p.kind === 'ng_bank') return { kind: 'ng_bank', accountName: p.accountName, bankName: p.bankName, nuban: p.nuban };
-  return { kind: 'link', url: p.url };
+  return currencies.every((c) => !c || payLinkAllowed(p.url, c)) ? { kind: 'link', url: p.url } : null;
 }
 
 /** The only data the page gets. */
@@ -83,7 +88,7 @@ export function buildSplitView(state: UserState, split: SplitBill): SplitPageVie
       leftMinor: leftToPay(p),
       status: p.status === 'paid' ? 'paid' : p.status === 'claimed' ? 'claimed' : 'open',
     })),
-    payee: publicPayee(state.payee),
+    payee: publicPayee(state.payee, [state.profile.currency, split.currency]),
   };
 }
 

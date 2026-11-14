@@ -109,16 +109,17 @@ describe('validateBankFields (ported)', () => {
 });
 
 describe('the pay-link allow-list (service addition)', () => {
-  it('accepts the seven hosts, with their handles where the builder can use one', () => {
-    expect(PAY_LINK_HOSTS.map((h) => h.host)).toEqual(['monzo.me', 'paypal.me', 'revolut.me', 'wise.com', 'cash.app', 'paystack.com', 'flutterwave.com']);
+  // Run 8 (task 17.2, owner question 141): Paystack and Flutterwave are gone from the list (seven hosts became five).
+  it('accepts the five hosts, with their handles where the builder can use one', () => {
+    expect(PAY_LINK_HOSTS.map((h) => h.host)).toEqual(['monzo.me', 'paypal.me', 'revolut.me', 'wise.com', 'cash.app']);
     expect(payLinkRail('https://monzo.me/samc')).toEqual({ rail: 'monzo', handle: 'samc', url: 'https://monzo.me/samc' });
     expect(payLinkRail('https://www.paypal.me/samc')).toMatchObject({ rail: 'paypal', handle: 'samc' });
     expect(payLinkRail('https://revolut.me/samc')).toMatchObject({ rail: 'revolut', handle: 'samc' });
     expect(payLinkRail('https://wise.com/pay/me/samc')).toMatchObject({ rail: 'wise', handle: 'samc' });
     expect(payLinkRail('https://wise.com/pay/r/abc123')).toEqual({ rail: 'wise', url: 'https://wise.com/pay/r/abc123' });
     expect(payLinkRail('https://cash.app/$samc')).toMatchObject({ rail: 'cashapp', handle: 'samc' });
-    expect(payLinkRail('https://paystack.com/pay/sam-dinner')).toEqual({ rail: 'paystack', url: 'https://paystack.com/pay/sam-dinner' });
-    expect(payLinkRail('https://flutterwave.com/pay/abc')).toMatchObject({ rail: 'flutterwave' });
+    expect(payLinkRail('https://paystack.com/pay/sam-dinner')).toBeNull();
+    expect(payLinkRail('https://flutterwave.com/pay/abc')).toBeNull();
   });
 
   it('refuses anything else (fail-safe: never shown)', () => {
@@ -135,7 +136,7 @@ describe('the pay-link allow-list (service addition)', () => {
     expect(payLinkFor('https://paypal.me/samc', 2000, 'GBP', 'STASH-AB2C'))
       .toEqual({ url: 'https://www.paypal.me/samc/20GBP', amountFilled: true, railName: 'PayPal' });
     expect(payLinkFor('https://revolut.me/samc', 2000, 'GBP', 'STASH-AB2C')).toEqual({ url: 'https://revolut.me/samc', amountFilled: false, railName: 'Revolut' });
-    expect(payLinkFor('https://paystack.com/pay/sam', 500_000, 'NGN', 'STASH-AB2C')).toEqual({ url: 'https://paystack.com/pay/sam', amountFilled: false, railName: 'Paystack' });
+    expect(payLinkFor('https://paystack.com/pay/sam', 500_000, 'NGN', 'STASH-AB2C')).toBeNull(); // run 8: Paystack is gone
     // A handle the builder will not use (odd characters) falls back to the link as given, with nothing filled in.
     expect(payLinkFor('https://monzo.me/sa%22m', 2000, 'GBP', 'STASH-AB2C')).toEqual({ url: 'https://monzo.me/sa%22m', amountFilled: false, railName: 'Monzo' });
     expect(payLinkFor('https://evil.example/x', 2000, 'GBP', 'STASH-AB2C')).toBeNull();
@@ -153,8 +154,10 @@ describe('the pay-link allow-list (service addition)', () => {
     expect(payLinkFor('https://paypal.me/sam', 2050, 'GBP', 'STASH-AB2C')).toMatchObject({ url: 'https://www.paypal.me/sam/20.50GBP', amountFilled: true });
     expect(payLinkFor('https://paypal.me/sam', 500_000, 'NGN', 'STASH-AB2C')).toEqual({ url: 'https://www.paypal.me/sam', amountFilled: false, railName: 'PayPal' });
     // No amount in the link at all for these.
-    for (const url of ['https://revolut.me/sam', 'https://wise.com/pay/me/sam', 'https://paystack.com/pay/sam', 'https://flutterwave.com/pay/sam']) {
+    for (const url of ['https://revolut.me/sam', 'https://wise.com/pay/me/sam']) {
       for (const cur of ['GBP', 'NGN'] as const) expect(payLinkFor(url, 2000, cur, 'STASH-AB2C')?.amountFilled, `${url} ${cur}`).toBe(false);
     }
+    // Run 8: Paystack and Flutterwave links are no longer read at all.
+    for (const url of ['https://paystack.com/pay/sam', 'https://flutterwave.com/pay/sam']) expect(payLinkFor(url, 2000, 'NGN', 'STASH-AB2C'), url).toBeNull();
   });
 });

@@ -39,6 +39,8 @@ const NUBAN = '0198765432';
 const HANDLE = 'zqhandle';
 const MARKERS = [SORT, SORT_DIGITS, '40 11 62', ACC, NAME, 'Zebedee', 'Quartermain', NUBAN, HANDLE];
 const GB_DETAILS = `${NAME} ${SORT} ${ACC}`;
+/** Run 8 (task 17.2, owner question 149): the read-back shows the account name as typed beside the last four digits (it was the last four only). */
+const READ_BACK_4321 = `Got it: ${NAME}, account ending 4321. Put it on your split pages?`;
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -145,8 +147,9 @@ describe('pay links: https, on the allow-list, saved without a query or an amoun
     expect(payLinkToSave('https://cash.app/$zq/20')).toBe('https://cash.app/$zq');
     expect(payLinkToSave('https://revolut.me/zq?amount=500')).toBe('https://revolut.me/zq');
     expect(payLinkToSave('https://wise.com/pay/me/zq?amount=20')).toBe('https://wise.com/pay/me/zq');
-    expect(payLinkToSave('https://paystack.com/pay/ada-obi?amount=5000')).toBe('https://paystack.com/pay/ada-obi');
-    expect(payLinkToSave('https://flutterwave.com/pay/ada/5000')).toBe('https://flutterwave.com/pay/ada');
+    // Run 8 (task 17.2): Paystack and Flutterwave are off the allow-list, so they are never saved.
+    expect(payLinkToSave('https://paystack.com/pay/ada-obi?amount=5000')).toBeNull();
+    expect(payLinkToSave('https://flutterwave.com/pay/ada/5000')).toBeNull();
     // The page then fills each share's OWN amount where the rail allows.
     expect(payLinkFor(payLinkToSave('https://monzo.me/zq/99?d=old')!, 2000, 'GBP', 'STASH-ABCD')!.url).toBe('https://monzo.me/zq?amount=20&description=STASH-ABCD');
   });
@@ -180,7 +183,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     const txns = w.s().txns.length;
     const back = await w.say(GB_DETAILS);
     clean(back);
-    expect(texts(back)).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(back)).toEqual([READ_BACK_4321]);
     expect(w.s().payee).toBeUndefined(); // nothing used before the yes
     expect(w.s().inbox.at(-1)!.text).toBe(copy.INBOX_PLACEHOLDER); // never kept as typed
 
@@ -245,7 +248,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     expect(texts(bad)).toEqual([copy.refused('sort_code', 'GB')]);
     expect(w.s().payee).toBeUndefined();
     expect(w.s().inbox.at(-1)!.text).toBe(copy.INBOX_PLACEHOLDER);
-    expect(texts(await w.say(GB_DETAILS))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(await w.say(GB_DETAILS))).toEqual([READ_BACK_4321]);
   });
 
   it(`after ${PAYEE_TRIES} refused tries Stash leaves it (one line, nothing saved)`, async () => {
@@ -263,7 +266,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     const spent = w.spent();
     const txns = structuredClone(w.s().txns);
     const out = await w.say(`${GB_DETAILS} it's £20 each`);
-    expect(texts(out)).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(out)).toEqual([READ_BACK_4321]);
     await w.say('yes');
     expect(w.spent()).toBe(spent);
     expect(w.s().txns).toEqual(txns);
@@ -271,7 +274,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     const v = await world();
     const vtx = structuredClone(v.s().txns);
     const back = await v.say(`sort code 40-11-62 account number ${ACC} ${NAME} 20`);
-    expect(texts(back)).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(back)).toEqual([READ_BACK_4321]);
     expect(v.s().txns).toEqual(vtx);
   });
 
@@ -283,7 +286,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     expect(texts(out).join(' ')).toMatch(/Got it, £5 on coffee/);
     expect(w.spent() - spent).toBe(500);
     expect(askWaiting(w.s(), w.clock.now())).toBe(true);
-    expect(texts(await w.say(GB_DETAILS))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(await w.say(GB_DETAILS))).toEqual([READ_BACK_4321]);
   });
 
   it('pay links: allowed one read back by its app and saved without its amount; another host, a look-alike or http refused', async () => {
@@ -355,7 +358,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     w.s().profile.country = 'NG';
     await w.split();
     expect(texts(await w.say('GTBank 019876543 Ada Obi'))).toEqual([copy.refused('nuban', 'NG')]);
-    expect(texts(await w.say(`GTBank ${NUBAN} Ada Obi`))).toEqual(['Got it: the account ending 5432. Put it on your split pages?']);
+    expect(texts(await w.say(`GTBank ${NUBAN} Ada Obi`))).toEqual(['Got it: Ada Obi, account ending 5432. Put it on your split pages?']);
     await w.say('yes');
     expect(w.s().payee).toMatchObject({ kind: 'ng_bank', bankName: 'GTBank', nuban: NUBAN, accountName: 'Ada Obi' });
   });
@@ -379,7 +382,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     w.later(PAYEE_FLOW_MS / 60_000 + 1);
     expect(askWaiting(w.s(), w.clock.now())).toBe(false);
     // (complete bank details are still never logged: they are read back on their own)
-    expect(texts(await w.say(GB_DETAILS))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(await w.say(GB_DETAILS))).toEqual([READ_BACK_4321]);
   });
 });
 
@@ -619,7 +622,7 @@ describe('rework 1: a spend, an order, a date or a note is never read as bank de
     const w = await world();
     await w.split();
     const n = w.s().txns.length;
-    expect(texts(await w.say(`${GB_DETAILS} £20 each`))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(await w.say(`${GB_DETAILS} £20 each`))).toEqual([READ_BACK_4321]);
     expect(w.s().txns.length).toBe(n);
   });
 
@@ -629,7 +632,7 @@ describe('rework 1: a spend, an order, a date or a note is never read as bank de
     expect(texts(await w.say(`40-11-62 ${ACC}`))).toEqual([copy.ASK_NAME]);
     expect(texts(await w.say('Great'))).toEqual([copy.FULL_NAME]);
     expect(w.s().payee).toBeUndefined();
-    expect(texts(await w.say('zebedee quartermain'))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(await w.say('zebedee quartermain'))).toEqual(['Got it: zebedee quartermain, account ending 4321. Put it on your split pages?']);
     expect(w.s().payee).toBeUndefined(); // typed numbers: only after the yes
     await w.say('yes');
     expect(w.s().payee).toMatchObject({ kind: 'gb_bank', accountName: 'zebedee quartermain', accountNumber: ACC, sortCode: '401162' });
@@ -639,7 +642,7 @@ describe('rework 1: a spend, an order, a date or a note is never read as bank de
     const w = await world();
     expect(texts(await w.say(`sort code 40-11-62 account number ${ACC}`))).toEqual([copy.ASK_NAME]);
     expect(w.s().inbox.at(-1)!.text).toBe(copy.INBOX_PLACEHOLDER);
-    expect(texts(await w.say(NAME))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(await w.say(NAME))).toEqual([READ_BACK_4321]);
   });
 
   it('the bank offer: one word for the name ("Great") is refused with one line asking for the full name; nothing saved', async () => {
@@ -703,7 +706,7 @@ describe('rework 1: a spend, an order, a date or a note is never read as bank de
     expect(texts(await w.say('no problem'))).toEqual([copy.FULL_NAME]);
     expect(w.s().payee).toBeUndefined();
     w.s().flow = { ...(w.s().flow as Extract<UserState['flow'], { type: 'payee' }>), attempts: 0 };
-    expect(texts(await w.say(NAME))).toEqual(['Got it: the account ending 4321. Put it on your split pages?']);
+    expect(texts(await w.say(NAME))).toEqual([READ_BACK_4321]);
   });
 
   it('"forget my bank details" with only the bank\'s offer kept removes it and says so', async () => {

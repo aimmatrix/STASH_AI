@@ -11,6 +11,8 @@
 //   /assets/ are 404 too, so nothing about the page is served.
 // - A wrong, malformed, expired, cancelled or finished token, or an unknown ref, gets ONE page with ONE status (404): the same bytes
 //   whatever the reason, so the page says nothing about anyone. The lookup scans every split the same way for each of them.
+// - Run 8 (owner question 139): after STOP every page of that person is that same page. brain/stop.ts endSplitPages ends each token
+//   for good (START does not bring them back); a person who is stopped right now gets the same page here as well.
 // - "I've paid" needs the token in the form body as well as the path, and a request from another site (Origin or Sec-Fetch-Site) is
 //   refused, so no other page can make someone's browser tap it.
 // - Per-IP rate limit on every /s/ request. Never logs a token, a name, an amount or a payee detail.
@@ -85,7 +87,7 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
   /** The live split and the one person (when a ref is given), or nothing. */
   const lookup = (rawToken: unknown, rawRef?: unknown) => {
     const found = findSplitByToken(deps.store, cleanToken(rawToken), deps.clock.now());
-    if (!found) return undefined;
+    if (!found || found.state.profile.stopped) return undefined;
     if (rawRef === undefined) return { ...found, person: undefined };
     const person = personByRef(found.split, cleanToken(rawRef));
     if (!person || person.status === 'cancelled') return undefined;

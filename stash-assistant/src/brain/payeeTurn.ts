@@ -29,9 +29,18 @@
 // model may see (context.ts recentTurns) never holds the numbers or the account name. The account name is the person's own as they
 // typed it (it may hold a surname: it is what a payer's bank checks); it is shown only on the person's own split pages (split/page.ts).
 // Stash never moves or holds money (run 7 rule C): this only says how to pay the person.
-import type { CountryCode, Deps, FlowState, OutboundKind, PayeeDetails, UserState } from '../types';
+//
+// Run 8 (task 17.2, owner questions 141, 149; decision 162), all still SPLIT_ENABLED=1 only:
+//  - pay links go by the person's currency (split/rails.ts PAY_LINK_RAILS): pounds Monzo, PayPal, Revolut, Wise; naira none (a naira
+//    person who sends a pay link is told "For naira, send me your account details instead."); Cash App only for dollars. Paystack and
+//    Flutterwave are gone: a saved one is kept but never shown, and the next split asks once for bank details (PAYEE_BANK_ASK_KEY).
+//  - the read-back shows the account name as typed and the last four digits ("Got it: A KHAN, account ending 4821. …"). It goes to
+//    the person only: once sent, the thread keeps the masked form (keepMasked), so the name never reaches context.ts recentTurns (a
+//    model), a log line, an analytics event or a template.
+import type { CountryCode, CurrencyCode, Deps, FlowState, OutboundKind, PayeeDetails, UserState } from '../types';
 import { featureOn } from '../features';
-import { payLinkRail, payLinkToSave, railDisplayName, validateBankFields } from '../split/rails';
+import { currentCurrency } from '../money';
+import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, validateBankFields } from '../split/rails';
 import * as copy from '../copy/payee';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
@@ -46,6 +55,8 @@ export function payeeOn(env: Env = process.env): boolean {
 
 /** The ask-once ledger key of the one "How should people pay you back?" question. */
 export const PAYEE_ASK_KEY = 'payee:ask';
+/** Run 8 (task 17.2): the one "Your Paystack link can't go on your split pages any more…" question, asked once at the next split. */
+export const PAYEE_BANK_ASK_KEY = 'payee:bank_ask';
 /** A payee flow takes the person's next messages for this long (then a message is read as usual). */
 export const PAYEE_FLOW_MS = 60 * 60 * 1000;
 /** Refused tries in one flow before Stash leaves it (one line, nothing saved). */
@@ -64,6 +75,36 @@ export interface PayeeTurnCtx {
 export function countryOf(state: UserState): CountryCode {
   if (state.profile.country) return state.profile.country;
   return state.profile.currency === 'NGN' ? 'NG' : 'GB';
+}
+
+/** The account's currency (as splitTurn.ts reads it): which pay links it may use goes by this (split/rails.ts PAY_LINK_RAILS). */
+export function currencyOf(state: UserState): CurrencyCode {
+  return state.profile.currency ?? currentCurrency();
+}
+
+/**
+ * Run 8 (task 17.2): confirmed details that split pages still show. A saved pay link of a kind that is gone (Paystack, Flutterwave)
+ * or that this currency cannot use (Cash App on a pound account, any link on a naira one) is kept but is not usable: the page shows
+ * no link and the next split asks for bank details once.
+ */
+export function payeeUsable(state: UserState): boolean {
+  const p = state.payee;
+  if (!p?.confirmedAt) return false;
+  return p.kind !== 'link' || payLinkAllowed(p.url, currencyOf(state)) !== null;
+}
+
+/** The saved, confirmed pay link that split pages no longer show, or null. */
+function retiredLink(state: UserState): Extract<PayeeDetails, { kind: 'link' }> | null {
+  const p = state.payee;
+  return p?.kind === 'link' && p.confirmedAt && !payeeUsable(state) ? p : null;
+}
+
+/** 'Paystack' from a saved paystack.com link, 'Cash App' from cash.app: the app's name only, never the link. */
+function appNameOf(url: string): string {
+  const rail = payLinkRail(url)?.rail;
+  if (rail) return railDisplayName(rail);
+  const host = knownPayHost(url);
+  return host === 'paystack.com' ? 'Paystack' : host === 'flutterwave.com' ? 'Flutterwave' : '';
 }
 
 // ---------------------------------------------------------------------------
@@ -171,7 +212,10 @@ const NAME_MAX_CHARS = 60;
 const cleanWord = (w: string): string => (/s['’]$/i.test(w) ? w : w.replace(/^[.'’-]+|[.'’-]+$/g, ''));
 /** A possessive ("Mum's", "James’s", "parents'"): never part of the person's own account name (follow-up). */
 const POSSESSIVE = /['’]s$|s['’]$/i;
-const isNameWord = (w: string): boolean => NAME_WORD.test(w) && !POSSESSIVE.test(w) && !LABEL_WORDS.has(w.toLowerCase()) && !STOP_WORDS.has(w.toLowerCase());
+/** Run 8 (owner question 149, "A KHAN, account ending 4821"): a capital 'A' is an initial in a name, as banks write it; 'a' is still a word. */
+const INITIAL_A = (w: string): boolean => w === 'A';
+const isNameWord = (w: string): boolean => INITIAL_A(w)
+  || (NAME_WORD.test(w) && !POSSESSIVE.test(w) && !LABEL_WORDS.has(w.toLowerCase()) && !STOP_WORDS.has(w.toLowerCase()));
 /** An explicit cue for the account name: "name: …", "account name …", "name on the account is …", "in the name of …". */
 const NAME_CUE = /(?:^|[\s,;:])(?:account name|account holder|name on (?:the |that |my )?account|in the name of|(?:my )?name)\s*(?:is\b|:|-|=)?\s*/iu;
 
@@ -213,11 +257,13 @@ function nameFrom(rest: string, country: CountryCode): string {
 /** Bank details whose numbers read cleanly; `accountName` is '' when the message held no clear name (Stash then asks for it). */
 const complete = (p: PayeeParse): p is TypedPayee => !('refused' in p) && (p.kind === 'link' || p.accountName !== '');
 
-function parseLink(tok: string): PayeeParse {
+/** Naira (no pay link for its currency): any link is answered "For naira, send me your account details instead." */
+function parseLink(tok: string, currency: CurrencyCode): PayeeParse {
+  if (payLinkRailsFor(currency).length === 0) return { refused: 'link_naira' };
   if (/^http:\/\//i.test(tok)) return { refused: 'link_https' };
   const url = /^https:\/\//i.test(tok) ? tok : `https://${tok}`;
   const saved = payLinkToSave(url);
-  return saved ? { kind: 'link', url: saved } : { refused: 'link_host' };
+  return saved && payLinkAllowed(saved, currency) ? { kind: 'link', url: saved } : { refused: 'link_host' };
 }
 
 /**
@@ -294,12 +340,13 @@ function parseNg(text: string): PayeeParse {
 
 /**
  * Bank details or a pay link from one message, by rules alone. A link wins when there is one. Every refusal names what is wrong so the
- * one line can say it ("That sort code doesn't look right…"); nothing is ever half saved.
+ * one line can say it ("That sort code doesn't look right…"); nothing is ever half saved. `currency` decides which pay links are
+ * allowed (run 8 task 17.2); left out, it follows the country (NG naira, else pounds).
  */
-export function parsePayee(raw: string, country: CountryCode): PayeeParse {
+export function parsePayee(raw: string, country: CountryCode, currency: CurrencyCode = country === 'NG' ? 'NGN' : 'GBP'): PayeeParse {
   const s = String(raw ?? '').replace(/[   ]/g, ' ');
   const link = linkIn(s);
-  if (link) return parseLink(link);
+  if (link) return parseLink(link, currency);
   return country === 'NG' ? parseNg(s) : parseGb(s);
 }
 
@@ -321,12 +368,34 @@ function toPayee(p: TypedPayee, source: 'typed' | 'bank', at: string): PayeeDeta
   return { ...p, source, savedAt: at };
 }
 
-/** What the read-back and the saved line show: the last four digits, or the pay link's app. Never a full number, a bank or a name. */
-function shown(p: PayeeDetails | TypedPayee): { last4: string } | { railName: string } {
-  if (p.kind === 'gb_bank') return { last4: digitsOf(p.accountNumber).slice(-4) };
-  if (p.kind === 'ng_bank') return { last4: digitsOf(p.nuban).slice(-4) };
-  const rail = payLinkRail(p.url)?.rail;
-  return { railName: rail === 'paystack' ? 'Paystack' : rail === 'flutterwave' ? 'Flutterwave' : railDisplayName(rail ?? null) };
+/**
+ * What the read-back and the saved line show: the last four digits, or the pay link's app. Never a full number or a bank. The account
+ * name only with `withName`, for the read-back the person gets (owner question 149); the thread keeps the form without it.
+ */
+function shown(p: PayeeDetails | TypedPayee, withName = false): { last4: string; accountName?: string } | { railName: string } {
+  const name = withName && p.kind !== 'link' && p.accountName ? { accountName: p.accountName } : {};
+  if (p.kind === 'gb_bank') return { last4: digitsOf(p.accountNumber).slice(-4), ...name };
+  if (p.kind === 'ng_bank') return { last4: digitsOf(p.nuban).slice(-4), ...name };
+  return { railName: railDisplayName(payLinkRail(p.url)?.rail ?? null) };
+}
+
+/**
+ * The read-back with the account name, to the person (owner question 149), then the thread keeps the masked form: the stored message
+ * is replaced (a new object, so what was sent is unchanged) by the same words with no name. PRIVACY: context.ts recentTurns builds a
+ * model's thread from the outbox, so the name must not stay there.
+ */
+async function sayReadBack(state: UserState, p: PayeeDetails | TypedPayee, c: PayeeTurnCtx): Promise<void> {
+  const full = copy.readBack(shown(p, true));
+  await c.say('question', full);
+  keepMasked(state, full, copy.readBack(shown(p)));
+}
+
+function keepMasked(state: UserState, full: string, masked: string): void {
+  if (full === masked) return;
+  for (let i = state.outbox.length - 1; i >= 0; i--) {
+    const m = state.outbox[i];
+    if (m.text.includes(full)) { state.outbox[i] = { ...m, text: m.text.split(full).join(masked) }; return; }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -393,6 +462,13 @@ function mayAsk(state: UserState, now: Date): boolean {
  *    flow would also change how the rest of their texts are read (memory, the same-payment check) for as long as it stood.
  */
 export function payeeAsk(state: UserState, o: { now: Date; asking: boolean; splitId?: string }): { text: string; asks: boolean } {
+  // Run 8 (task 17.2): a saved pay link split pages no longer show. Asked once, at the next split that can carry a question.
+  const retired = payeeOn() ? retiredLink(state) : null;
+  if (retired) {
+    if (o.asking || state.flow || !shouldAsk(state, PAYEE_BANK_ASK_KEY, o.now)) return { text: copy.LATER, asks: false };
+    recordAsk(state, PAYEE_BANK_ASK_KEY, 'asked', o.now);
+    return { text: copy.linkRetired(appNameOf(retired.url), countryOf(state), currencyOf(state)), asks: true };
+  }
   if (o.asking || !payeeOn() || state.flow || !mayAsk(state, o.now)) return { text: copy.LATER, asks: false };
   const offer = state.bank?.payeeOffer;
   if (offer) state.flow = { type: 'payee', awaiting: 'use_bank', ...(o.splitId ? { splitId: o.splitId } : {}), at: o.now.toISOString() };
@@ -405,7 +481,7 @@ export function payeeAsk(state: UserState, o: { now: Date; asking: boolean; spli
  * asked after it. While it waits, a message that could hold details (detailsLike, or only a name) is taken as its answer.
  */
 export function askWaiting(state: UserState, now: Date): boolean {
-  const e = [...(state.asked ?? [])].reverse().find((x) => x.key === PAYEE_ASK_KEY);
+  const e = [...(state.asked ?? [])].reverse().find((x) => x.key === PAYEE_ASK_KEY || x.key === PAYEE_BANK_ASK_KEY);
   if (!e || e.outcome) return false;
   const at = Date.parse(e.at);
   if (!Number.isFinite(at) || now.getTime() - at > PAYEE_FLOW_MS) return false;
@@ -462,23 +538,32 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
     if ((flow && detailsLike(raw)) || strictDetails(raw, countryOf(state))) scrubInbox(state, raw);
     return false;
   }
+  const currency = currencyOf(state);
   if (START.test(t)) {
     const offer = state.payee?.confirmedAt ? undefined : state.bank?.payeeOffer;
     state.flow = { type: 'payee', awaiting: offer ? 'use_bank' : 'choice', at: nowIso };
     await c.say('question', offer ? copy.offerOwn(offer.label, offer.last4) : copy.askHow(countryOf(state)));
     return true;
   }
-  if (flow) return flowTurn(state, flow, raw, t, c);
+  if (flow) return flowTurn(state, flow, raw, t, c, currency);
   // The one question after a split is waiting: a message that could hold details (or only a name) is its answer. Anything else is
   // read as usual and the question stays waiting.
   if (!state.flow && askWaiting(state, c.now) && (detailsLike(raw) || nameOnly(raw))) {
     const pending: PayeeFlow = { type: 'payee', awaiting: 'choice', at: nowIso };
     state.flow = pending;
-    return flowTurn(state, pending, raw, t, c);
+    return flowTurn(state, pending, raw, t, c, currency);
   }
   // No payee flow: a message that is plainly bank details, or nothing but an allowed pay link, is read back here, never left for the
   // spend rules or a model.
-  const strict = strictDetails(raw, countryOf(state)) ?? onlyPayLink(raw);
+  const link = onlyPayLink(raw, currency);
+  if (link && 'refused' in link) {
+    // A pay link this currency cannot use (run 8 task 17.2): one line, nothing saved. Naira: "send me your account details instead",
+    // so the payee flow opens for the details that come next.
+    if (link.refused === 'link_naira') state.flow = { type: 'payee', awaiting: 'choice', at: nowIso };
+    await c.say('reply', copy.refused(link.refused, countryOf(state)));
+    return true;
+  }
+  const strict = strictDetails(raw, countryOf(state)) ?? link;
   if (!strict) return false;
   scrubInbox(state, raw);
   return readDetails(state, { type: 'payee', awaiting: 'confirm', at: nowIso }, strict, c);
@@ -491,19 +576,26 @@ async function readDetails(state: UserState, flow: PayeeFlow, p: TypedPayee, c: 
   flow.at = nowIso;
   flow.awaiting = p.kind !== 'link' && !p.accountName ? 'details' : 'confirm';
   state.flow = flow;
-  await c.say('question', flow.awaiting === 'details' ? copy.ASK_NAME : copy.readBack(shown(p)));
+  if (flow.awaiting === 'details') await c.say('question', copy.ASK_NAME);
+  else await sayReadBack(state, p, c);
   return true;
 }
 
-/** The whole message is one link and it is an allowed pay link ("monzo.me/sam"): read back. A link in a sentence is left alone. */
-function onlyPayLink(raw: string): Extract<TypedPayee, { kind: 'link' }> | null {
+/**
+ * The whole message is one link and it is an allowed pay link ("monzo.me/sam"): read back. A link in a sentence is left alone.
+ * Run 8 (task 17.2): a whole-message link on a pay host Stash knows (retired ones included) that this currency cannot use is a
+ * refusal ('link_naira' for naira, else 'link_host'); any other link is left alone, as before.
+ */
+function onlyPayLink(raw: string, currency: CurrencyCode): Extract<TypedPayee, { kind: 'link' }> | { refused: copy.PayeeRefusal } | null {
   const s = String(raw ?? '').trim().replace(/[.!]+$/, '');
   if (!s || /\s/.test(s) || linkIn(s) !== s) return null;
-  const p = parseLink(s);
-  return 'refused' in p || p.kind !== 'link' ? null : p;
+  const p = parseLink(s, currency);
+  if (!('refused' in p)) return p.kind === 'link' ? p : null;
+  if (p.refused === 'link_https') return null;
+  return knownPayHost(/^https?:\/\//i.test(s) ? s.replace(/^http:/i, 'https:') : `https://${s}`) ? p : null;
 }
 
-async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: string, c: PayeeTurnCtx): Promise<boolean> {
+async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: string, c: PayeeTurnCtx, currency: CurrencyCode): Promise<boolean> {
   const country = countryOf(state);
   const nowIso = c.now.toISOString();
   const yes = YES.test(t);
@@ -511,7 +603,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   const notNow = NOT_NOW.test(t);
   // FAIL-SAFE (money out, rework 1): a spend, an order, a date or a money amount is read here only when its digits make complete
   // details with a clear account name. Otherwise it is read as usual (exactly as before the task) and a spend in it is counted.
-  if (spendish(raw) && !complete(parsePayee(raw, country))) { state.flow = undefined; return false; }
+  if (spendish(raw) && !complete(parsePayee(raw, country, currency))) { state.flow = undefined; return false; }
   switch (flow.awaiting) {
     case 'details': {
       // "What name is on that account?" (the bank gave the numbers, or the message held no clear name; the name is the person's own,
@@ -528,7 +620,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       flow.draft = named;
       flow.awaiting = 'confirm';
       flow.at = nowIso;
-      await c.say('question', copy.readBack(shown(named)));
+      await sayReadBack(state, named, c);
       return true;
     }
     case 'use_bank':
@@ -559,7 +651,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   }
   if (detailsLike(raw)) {
     scrubInbox(state, raw);
-    const p = parsePayee(raw, country);
+    const p = parsePayee(raw, country, currency);
     if ('refused' in p) return retry(state, flow, c, copy.refused(p.refused, country));
     return readDetails(state, flow, p, c);
   }
@@ -581,8 +673,14 @@ async function retry(state: UserState, flow: PayeeFlow, c: PayeeTurnCtx, line: s
   return true;
 }
 
+/** The run 8 bank-details question (PAYEE_BANK_ASK_KEY) is settled only when it is the one waiting; the first question as before. */
+function settleBankAsk(state: UserState, outcome: 'answered' | 'declined' | 'ignored', now: Date): void {
+  if ((state.asked ?? []).some((e) => e.key === PAYEE_BANK_ASK_KEY && !e.outcome)) settleAsk(state, PAYEE_BANK_ASK_KEY, outcome, now);
+}
+
 async function close(state: UserState, c: PayeeTurnCtx, text: string, outcome: 'declined' | 'ignored'): Promise<boolean> {
   state.flow = undefined;
+  settleBankAsk(state, outcome, c.now);
   settleAsk(state, PAYEE_ASK_KEY, outcome, c.now);
   await c.say(kindOf(text), text);
   return true;
@@ -592,6 +690,7 @@ async function save(state: UserState, payee: PayeeDetails, c: PayeeTurnCtx): Pro
   state.payee = payee;
   state.flow = undefined;
   if (payee.kind !== 'link' && payee.source === 'bank' && state.bank?.payeeOffer) delete state.bank.payeeOffer;
+  settleBankAsk(state, 'answered', c.now);
   settleAsk(state, PAYEE_ASK_KEY, 'answered', c.now);
   await c.say('reply', copy.saved(shown(payee)));
   return true;

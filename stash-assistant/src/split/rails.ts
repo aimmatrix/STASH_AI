@@ -271,7 +271,9 @@ export function validateBankFields(
 
 /**
  * The pay-link hosts Stash accepts (task 11.2), each with the path it must start with. Anything else is refused.
- * OWNER QUESTION (BUILD-LOOP-RESUME-4 section 12): which pay links are allowed. Default: these seven.
+ * Run 8 (owner questions 141/162, task 17.2): Paystack and Flutterwave are gone. A link on one of them that a person saved before is
+ * kept in their record but never shown (payLinkRail no longer reads it), and they are asked for bank details at their next split.
+ * Which of these a person may use goes by their currency: PAY_LINK_RAILS.
  */
 export const PAY_LINK_HOSTS: readonly { host: string; pathPrefix: string; rail: PayLinkRail }[] = [
   { host: 'monzo.me', pathPrefix: '/', rail: 'monzo' },
@@ -279,16 +281,53 @@ export const PAY_LINK_HOSTS: readonly { host: string; pathPrefix: string; rail: 
   { host: 'revolut.me', pathPrefix: '/', rail: 'revolut' },
   { host: 'wise.com', pathPrefix: '/pay/', rail: 'wise' },
   { host: 'cash.app', pathPrefix: '/', rail: 'cashapp' },
-  { host: 'paystack.com', pathPrefix: '/pay/', rail: 'paystack' },
-  { host: 'flutterwave.com', pathPrefix: '/pay/', rail: 'flutterwave' },
 ];
 
-/** The rails the ported builder knows, plus two Nigerian payment pages it opens as they are (no amount, no reference). */
-export type PayLinkRail = Exclude<SettleRail, 'bank'> | 'paystack' | 'flutterwave';
+/** Hosts that were allowed before run 8 (task 17.2). Only used to know that a message is a pay link, never to show or save one. */
+export const RETIRED_PAY_LINK_HOSTS: readonly string[] = ['paystack.com', 'flutterwave.com'];
+
+/** The rails the ported builder knows. */
+export type PayLinkRail = Exclude<SettleRail, 'bank'>;
+
+/**
+ * The pay links a person may use, by their account's currency (owner question 141, decision 162). Pounds: Monzo, PayPal, Revolut,
+ * Wise. Naira: none, bank transfer only. Cash App only for a dollar account (no dollar account exists in this service today; the row
+ * is here so a dollar account never inherits the pound list). A currency not listed gets none. FAIL-SAFE: unsure = no pay link.
+ */
+export const PAY_LINK_RAILS: Readonly<Record<string, readonly PayLinkRail[]>> = {
+  GBP: ['monzo', 'paypal', 'revolut', 'wise'],
+  NGN: [],
+  USD: ['paypal', 'cashapp'],
+};
+
+/** The pay links this currency may use. */
+export function payLinkRailsFor(currency: string | null | undefined): readonly PayLinkRail[] {
+  return PAY_LINK_RAILS[String(currency ?? '').toUpperCase()] ?? [];
+}
+
+/** "Monzo, PayPal, Revolut or Wise" for pounds; '' when the currency takes no pay link. */
+export function payLinkNames(currency: string | null | undefined): string {
+  const names = payLinkRailsFor(currency).map((r) => railDisplayName(r));
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
+
+/** The link is on the allow-list AND its rail is one this currency may use; else null (never shown, never saved). */
+export function payLinkAllowed(raw: string, currency: string | null | undefined): PayLinkParts | null {
+  const parts = payLinkRail(raw);
+  return parts && payLinkRailsFor(currency).includes(parts.rail) ? parts : null;
+}
+
+/** The host of a link Stash knows as a pay link, retired ones included ('paystack.com'), or null. Read only to answer it, never to keep it. */
+export function knownPayHost(raw: string): string | null {
+  let u: URL;
+  try { u = new URL(String(raw ?? '').trim()); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  return PAY_LINK_HOSTS.some((h) => h.host === host) || RETIRED_PAY_LINK_HOSTS.includes(host) ? host : null;
+}
 
 export interface PayLinkParts {
   rail: PayLinkRail;
-  /** The handle, for the rails the builder can pre-fill ('sam' from monzo.me/sam). Absent for paystack/flutterwave and odd wise paths. */
+  /** The handle, for the rails the builder can pre-fill ('sam' from monzo.me/sam). Absent for odd wise paths. */
   handle?: string;
   /** The link as given, normalised (https, no credentials, no port). */
   url: string;
@@ -329,7 +368,7 @@ export interface PayLinkForResult {
  * The currency each rail reads a link amount in (rework 1, finding 1). A share is filled into a link only when this is the share's own
  * currency: monzo.me amounts are pounds, cash.app amounts are dollars, so a naira share on Monzo, or a pound share on Cash App, must
  * open the bare link and let the payer type the amount. PayPal writes its own currency code in the link, but only for a currency it
- * has (no naira). Revolut, Wise, Paystack and Flutterwave links carry no amount we are sure of. FAIL-SAFE: unsure = no amount filled.
+ * has (no naira). Revolut and Wise links carry no amount we are sure of. FAIL-SAFE: unsure = no amount filled.
  */
 export const RAIL_LINK_CURRENCY: Record<Exclude<SettleRail, 'bank'>, readonly string[]> = {
   monzo: ['GBP'],
@@ -347,8 +386,8 @@ export const RAIL_LINK_CURRENCY: Record<Exclude<SettleRail, 'bank'>, readonly st
 export function payLinkFor(raw: string, amountMinor: Pence, currency: CurrencyCode, reference: string): PayLinkForResult | null {
   const parts = payLinkRail(raw);
   if (!parts) return null;
-  const name = parts.rail === 'paystack' ? 'Paystack' : parts.rail === 'flutterwave' ? 'Flutterwave' : railDisplayName(parts.rail);
-  if (parts.rail === 'paystack' || parts.rail === 'flutterwave' || !parts.handle) {
+  const name = railDisplayName(parts.rail);
+  if (!parts.handle) {
     return { url: parts.url, amountFilled: false, railName: name };
   }
   const rail = parts.rail;
@@ -367,25 +406,17 @@ export function payLinkFor(raw: string, amountMinor: Pence, currency: CurrencyCo
   return { url: built.url, amountFilled: !built.omitAmountFromUrl && !built.showEquivalentNote, railName: name };
 }
 
-const LINK_SLUG = /^[A-Za-z0-9._-]{1,64}$/;
-
 /**
  * Task 11.2 (the 11.3 reviewer's follow-up): the form of an allowed pay link that Stash SAVES. https, the host, and the path down
  * to the handle only: the query string and anything after the handle (an amount such as monzo.me/sam/20 or paypal.me/sam/20GBP, a
  * note) are dropped, so an amount left in the person's own link can never prefill a payer's app (payLinkFor puts each share's own
- * amount in at page time). Paystack and Flutterwave keep /pay/<slug> and nothing after it.
+ * amount in at page time).
  * FAIL-SAFE: null when the link is not on the allow-list (payLinkRail), or it is on an allowed host but its path cannot be cut down
  * to a handle we can read (wise.com/pay/r/..., a handle with odd characters): it is refused, never saved as it came.
  */
 export function payLinkToSave(raw: string): string | null {
   const parts = payLinkRail(raw);
-  if (!parts) return null;
-  if (parts.rail === 'paystack' || parts.rail === 'flutterwave') {
-    const u = new URL(parts.url);
-    const slug = u.pathname.split('/').filter(Boolean)[1];
-    return slug && LINK_SLUG.test(slug) ? `https://${u.hostname}/pay/${slug}` : null;
-  }
-  if (!parts.handle) return null;
+  if (!parts?.handle) return null;
   const bare = railUrl(parts.rail, parts.handle, 0);
   return bare && payLinkRail(bare) ? bare : null;
 }

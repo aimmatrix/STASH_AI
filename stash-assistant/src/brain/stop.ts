@@ -11,7 +11,11 @@
 // sentence: neither is STOP. When unsure it is NOT STOP, because silencing a person who only asked a question is worse than one more
 // message to someone who meant a sentence. The same whole-message rule decides "delete my data", and nothing is ever deleted on that
 // text alone: it asks once, and only a fresh, in-window DELETE removes the person. Anything else cancels the request.
-import type { BankProviderId, Deps, OutboundMessage, UserState } from '../types';
+//
+// Run 8 (owner question 139, task 17.2): STOP also ends every open split request page of the person (endSplitPages): each page then
+// shows the same "This link isn't working" page as any dead link, and START does not bring them back. The splits themselves stay (a
+// repayment the bank shows is still matched); only the pages, and so the nudges that would carry their links, end.
+import type { BankProviderId, Deps, IsoTime, OutboundMessage, SplitBill, UserState } from '../types';
 import { removeUser } from './identity';
 import { maskUserId } from '../log';
 import { track } from '../analytics';
@@ -59,6 +63,24 @@ export function isOptOutInput(state: UserState, raw: string): boolean {
   return Boolean(state.profile.stopped) || Boolean(state.flags.deleteAskedAt) || isStopText(raw) || isDeleteAskText(raw);
 }
 
+/**
+ * The time a page ended by STOP carries as its token time: long past, so split/token.ts splitLinkLive (a token older than
+ * SPLIT_LINK_DAYS is dead) finds nothing and the route answers with the one generic page. Nothing ever sets a token time again, so
+ * START cannot revive it.
+ */
+export const SPLIT_PAGE_ENDED_AT = new Date(0).toISOString() as IsoTime;
+
+/**
+ * Run 8 (owner question 139): every request page of this person stops working, for good. Copies kept for an undo ("undo cancelling
+ * the dinner split" puts back a saved copy) are ended too, so no undo after STOP brings a page back. No split is cancelled and no
+ * share changes: the bank can still mark a share paid.
+ */
+export function endSplitPages(state: UserState): void {
+  const end = (s: SplitBill | undefined) => { if (s) s.tokenAt = SPLIT_PAGE_ENDED_AT; };
+  for (const s of state.splits ?? []) end(s);
+  for (const u of state.undo ?? []) if (u.change.kind === 'split_cancel') end(u.change.before);
+}
+
 /** What STOP clears so that nothing that was owed is sent after START (no backlog) and no sign-up message is released. */
 function clearOwed(state: UserState, now: Date): void {
   settleBillingNotes(state.profile, now); // a billing note that was due is not sent after START either (task 5.2)
@@ -94,6 +116,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
 
   // 1. STOP, from any state. Pending numbers, mid-link, mid-question, paused, trial, paid, unpaid: all the same.
   if (STOP_RE.test(t)) {
+    endSplitPages(state);
     if (state.profile.stopped) { clearOwed(state, now); return done(); } // already stopped: no second confirmation
     state.profile.stopped = true;
     state.profile.stoppedAt = now.toISOString();

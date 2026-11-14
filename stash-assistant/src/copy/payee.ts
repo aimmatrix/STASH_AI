@@ -1,21 +1,40 @@
 // Words for "how to pay me" (task 11.2): the one question after a split is saved, the masked read-back, and one line for each refusal.
-// PRIVACY: no line here ever holds a full sort code, account number, NUBAN, bank name or account name. The read-back shows the last
-// four digits only, so what Stash sends (and so what later sits in the thread a model may read) never carries the details.
+// PRIVACY: no line here ever holds a full sort code, account number, NUBAN or bank name. The read-back shows the last four digits
+// and, since run 8 (owner question 149, task 17.2), the account name as the person typed it, so they can check it: that one message
+// goes to the owner of the details only, and brain/payeeTurn.ts puts the masked form (readBack with no name) in the thread the moment
+// it has gone, so the name never sits where a model, a log or an event could read it. Every other line holds no name.
 // One '?' at most per message; kind, plain words (copy/format.ts checkMessage holds both).
-import type { CountryCode } from '../types';
+import type { CountryCode, CurrencyCode } from '../types';
+import { payLinkNames } from '../split/rails';
 import { PAYEE_NOT_YET } from './split';
 
-/** The pay links Stash accepts, in words (split/rails.ts PAY_LINK_HOSTS). */
-export const PAY_LINK_NAMES = 'Monzo, PayPal, Revolut, Wise, Cash App, Paystack or Flutterwave';
+/** The pay links a pound account may use, in words (split/rails.ts PAY_LINK_RAILS): "Monzo, PayPal, Revolut or Wise". */
+export const PAY_LINK_NAMES = payLinkNames('GBP');
+
+/** Run 8 (owner question 141): a naira account takes no pay link, only bank details. */
+export const NAIRA_LINK = 'For naira, send me your account details instead.';
 
 /** What the person's own message is replaced with in their inbox once Stash has read bank details from it (never kept as typed). */
 export const INBOX_PLACEHOLDER = '[bank details]';
 
-/** The one question: a pay link, or the account details. */
+/** The one question: a pay link, or the account details. Naira: bank details only (owner question 141, no pay link). */
 export function askHow(country: CountryCode): string {
   return country === 'NG'
-    ? 'How should people pay you back? Send a pay link like paystack.com/pay/yourname, or your bank, account number and the name on the account.'
+    ? 'How should people pay you back? Send your bank, account number and the name on the account.'
     : 'How should people pay you back? Send a pay link like monzo.me/yourname, or your sort code, account number and the name on the account.';
+}
+
+/**
+ * Run 8 (task 17.2): the saved pay link is of a kind split pages no longer show (Paystack, Flutterwave, or one the account's currency
+ * cannot use). Asked once, at the next split: the bank details instead. `railName` is the app's name ('Paystack'), never the link.
+ */
+export function linkRetired(railName: string, country: CountryCode, currency: CurrencyCode): string {
+  const which = railName ? `Your ${railName} link` : 'Your pay link';
+  const names = payLinkNames(currency);
+  const ask = country === 'NG' || !names
+    ? 'What bank, account number and name should people pay you back to?'
+    : `What sort code, account number and name should people pay you back to? A ${names} link works too.`;
+  return `${which} can't go on your split pages any more. ${ask}`;
 }
 
 /** The linked bank gave the account's own number: offered first. */
@@ -31,11 +50,16 @@ export const FULL_NAME = 'Please send the full name on the account, first name a
 /** "forget my bank details" when only the linked bank's offer was kept (nothing saved yet). */
 export const OFFER_FORGOTTEN = "Done. I won't offer your bank account for your split pages. Nothing else was saved.";
 
-/** The masked read-back, waiting for a yes. */
-export function readBack(d: { last4: string } | { railName: string }): string {
-  return 'last4' in d
-    ? `Got it: the account ending ${d.last4}. Put it on your split pages?`
-    : `Got it: your ${d.railName} link. Put it on your split pages?`;
+/**
+ * The read-back, waiting for a yes. With the account name (owner question 149): "Got it: A KHAN, account ending 4821. Put it on your
+ * split pages?", the name exactly as typed. Without one it is the masked form, which is also what the thread keeps (see the top).
+ */
+export function readBack(d: { last4: string; accountName?: string } | { railName: string }): string {
+  if (!('last4' in d)) return `Got it: your ${d.railName} link. Put it on your split pages?`;
+  const name = String(d.accountName ?? '').replace(/\s+/g, ' ').trim();
+  return name
+    ? `Got it: ${name}, account ending ${d.last4}. Put it on your split pages?`
+    : `Got it: the account ending ${d.last4}. Put it on your split pages?`;
 }
 
 /** After the yes. */
@@ -65,13 +89,14 @@ export function allTogether(country: CountryCode): string {
     : 'Send the sort code, account number and the name on the account together in one message.';
 }
 
-export type PayeeRefusal = 'link_host' | 'link_https' | 'sort_code' | 'account_number' | 'nuban' | 'name' | 'bank_name' | 'unclear';
+export type PayeeRefusal = 'link_host' | 'link_https' | 'link_naira' | 'sort_code' | 'account_number' | 'nuban' | 'name' | 'bank_name' | 'unclear';
 
 /** One line for each thing Stash refuses (nothing is saved). */
 export function refused(why: PayeeRefusal, country: CountryCode): string {
   switch (why) {
     case 'link_host': return `I can only use a pay link from ${PAY_LINK_NAMES}, so I haven't saved that.`;
     case 'link_https': return 'A pay link has to start with https, so I haven\'t saved that.';
+    case 'link_naira': return NAIRA_LINK;
     case 'sort_code': return "That sort code doesn't look right. It's 6 digits, like 12-34-56.";
     case 'account_number': return "That account number doesn't look right. It's 8 digits.";
     case 'nuban': return "That account number doesn't look right. It's 10 digits.";

@@ -34,7 +34,7 @@ import { newSplitToken, splitLinkFor } from '../split/token';
 import { paymentReference } from '../split/rails';
 import * as copy from '../copy/split';
 import { getKnowledge, setContact } from './knowledge';
-import { payeeAsk } from './payeeTurn';
+import { payeeAsk, payeeUsable } from './payeeTurn';
 import { basketTxn } from './receiptTurn';
 import { normaliseText, parseSplit, type Correction, type SplitSentence } from './rules';
 
@@ -174,10 +174,72 @@ function byLabel(state: UserState, label: string, o: { now: Date; today: IsoDay 
 // The turn
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Family words as names (run 8, owner question 143)
+// ---------------------------------------------------------------------------
+
+/**
+ * Family words a person splits with, and the name the split keeps: "mum", "my mum", "mom" -> "Mum"; "my brother", "bro" -> "Brother".
+ * The bank match (engine/splitMatch.ts, task 17.1) cannot agree a bank name with "Mum", so the first repayment asks "Is this from
+ * Mum?" and the yes remembers the payer's name (a payer alias), so later ones do not ask.
+ * Partners, friends and other relationship words are not here (rules.ts NOT_A_NAME still refuses them).
+ */
+export const FAMILY_NAMES: Readonly<Record<string, string>> = {
+  mum: 'Mum', mom: 'Mum', mam: 'Mum', mummy: 'Mum', mommy: 'Mum', mother: 'Mum',
+  dad: 'Dad', daddy: 'Dad', father: 'Dad',
+  brother: 'Brother', bro: 'Brother', sister: 'Sister', sis: 'Sister',
+  nan: 'Nan', nana: 'Nan', nanna: 'Nan', gran: 'Gran', granny: 'Gran', grandma: 'Grandma', grandmother: 'Grandma',
+  grandad: 'Grandad', granddad: 'Grandad', grandpa: 'Grandpa', grandfather: 'Grandad',
+  auntie: 'Auntie', aunty: 'Auntie', aunt: 'Auntie', uncle: 'Uncle', cousin: 'Cousin', son: 'Son', daughter: 'Daughter',
+};
+
+/** The name a family word is kept as ('Mum'), or null. */
+export function familyName(word: string): string | null {
+  return FAMILY_NAMES[String(word ?? '').trim().toLowerCase()] ?? null;
+}
+
+/** True when a split name is one of the family names (it is kept as said, never as a contact: no relationship is stored as knowledge). */
+export function isFamilyName(name: string): boolean {
+  return Object.values(FAMILY_NAMES).includes(String(name ?? '').trim());
+}
+
+/** Stand-ins rules.ts parseSplit reads as first names (letters only, never a real name), one per family name. */
+const STAND_IN = 'Qxzfam';
+const standInFor = (name: string): string => `${STAND_IN}${name.toLowerCase()}`;
+const FAMILY_RE = new RegExp(`(?<![\\p{L}'’-])(?:(?:my|our)\\s+)?(${Object.keys(FAMILY_NAMES).join('|')})(?![\\p{L}'’-])`, 'giu');
+
+/**
+ * parseSplit with family words read as names (owner question 143). The sentence is read as before first; only when it is not a split
+ * sentence is it read again with each family word ("my mum", "dad") as a stand-in name, and that reading is used only when every
+ * stand-in landed in a name (never in a label: "split the mum present with Jay" stays as before). Pure.
+ */
+export function parseSplitFamily(raw: string): SplitSentence | null {
+  const plain = parseSplit(raw);
+  if (plain) return plain;
+  const text = String(raw ?? '');
+  if (!FAMILY_RE.test(text)) return null;
+  FAMILY_RE.lastIndex = 0;
+  const swapped = text.replace(FAMILY_RE, (_m, word: string) => standInFor(familyName(word) ?? word));
+  const s = parseSplit(swapped);
+  if (!s) return null;
+  const back = (n: string): string => {
+    const hit = Object.values(FAMILY_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
+    return hit ?? n;
+  };
+  const label = 'label' in s ? s.label : undefined;
+  if (label && label.toLowerCase().includes(STAND_IN.toLowerCase())) return null;
+  switch (s.kind) {
+    case 'new': return { ...s, names: s.names.map(back) };
+    case 'owed': case 'paid': return { ...s, name: back(s.name) };
+    case 'cancel': return s.name ? { ...s, name: back(s.name) } : s;
+    default: return null; // a family word that did not land in a name: not read differently from before
+  }
+}
+
 /** Returns true when the text was a split sentence and has been answered. SPLIT_ENABLED unset: false at once. */
 export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx): Promise<boolean> {
   if (!splitOn()) return false;
-  const s = parseSplit(raw);
+  const s = parseSplitFamily(raw);
   if (!s) return false;
   const reply = async (text: string) => { await c.say('reply', text); return true; };
   switch (s.kind) {
@@ -320,6 +382,7 @@ export function createSplit(state: UserState, draft: SplitDraft, o: { now: Date;
   const contacts: { key: string; before: KnowledgeItem | null }[] = [];
   for (const p of people) {
     const key = p.name.toLowerCase();
+    if (isFamilyName(p.name)) continue; // run 8 (143): "Mum" is a name on the split, never a contact (no relationship is kept as knowledge)
     if (contacts.some((x) => x.key === key)) continue;
     const was = getKnowledge(state, 'contact', key);
     const before = was ? structuredClone(was) : null;
@@ -336,7 +399,9 @@ export function createSplit(state: UserState, draft: SplitDraft, o: { now: Date;
  * was asked before, one plain line with no question mark, so a message never carries a second '?'.
  */
 export function afterSplitSaved(state: UserState, split: SplitBill, o: { now: Date; asking: boolean }): { text: string; asks: boolean } | null {
-  if (state.payee?.confirmedAt) return null;
+  // Run 8 (task 17.2): a saved pay link the pages no longer show (Paystack, Flutterwave, or one this currency cannot use) counts as
+  // none, so the person is asked for bank details (payeeAsk, once).
+  if (payeeUsable(state)) return null;
   return payeeAsk(state, { now: o.now, asking: o.asking, splitId: split.id });
 }
 
