@@ -10,9 +10,9 @@ import { refresh } from '../src/brain/context';
 import { setContact } from '../src/brain/knowledge';
 import { FakeLlm } from '../src/brain/llm';
 import { handleInbound } from '../src/brain/router';
-import { findsSettled, resultText } from '../src/brain/findTurn';
+import { findsSettled, keptNote, resultText } from '../src/brain/findTurn';
 import { createClock } from '../src/clock';
-import { FIND_CHECKED_YESTERDAY, findLeaves, lookingNow } from '../src/copy/find';
+import { FIND_CHECKED_EARLIER_TODAY, FIND_CHECKED_YESTERDAY, findLeaves, lookingNow } from '../src/copy/find';
 import { money } from '../src/copy/format';
 import { withCurrency } from '../src/money';
 import type { ShoppingRequestV1 } from '../src/search/contract';
@@ -69,7 +69,7 @@ function fakeParallel(day = DAY) {
 }
 
 /** The model: pass 1 picks both pages, pass 2 reads each. `seen.n` counts its reads. */
-function fakeModel(seen: { n: number } = { n: 0 }): FakeLlm {
+function fakeModel(seen: { n: number } = { n: 0 }, titles: string[] = OFFERS.map((o) => o.title)): FakeLlm {
   return new FakeLlm({
     structured: (system: string, user: string) => {
       seen.n += 1;
@@ -79,7 +79,7 @@ function fakeModel(seen: { n: number } = { n: 0 }): FakeLlm {
       const idx = Number(/\[SOURCE (\d+)\]/.exec(user)?.[1] ?? 0);
       const o = OFFERS[idx];
       return { offer: {
-        sourceIndex: idx, isProductPage: true, title: o.title, merchant: o.merchant, productKey: null, condition: 'new', currency: 'GBP',
+        sourceIndex: idx, isProductPage: true, title: titles[idx], merchant: o.merchant, productKey: null, condition: 'new', currency: 'GBP',
         itemPrice: o.itemPrice, priceText: o.priceText, deliveryPrice: o.deliveryPrice, deliveryText: o.deliveryText, feesPrice: null,
         feesIncomplete: false, availability: 'in_stock', variantMatch: 'match', meetsMustHaves: null, isAccessory: false, isWantedItem: true,
         isAdultProduct: false, isInstallmentOnly: false, isAuction: false, conditionalPrice: false,
@@ -233,6 +233,30 @@ describe.each(STORES)('answered from memory (%s)', (_name, make) => {
     expect(store.finds.size()).toBe(0);
   });
 
+  it('a key word no kept title prints (an unrecognised name) is never kept; ordinary product keys are', async () => {
+    const store = make();
+    store.put(person('u1'));
+    // "find me kwabena boateng trainers": the person did not save Kwabena, so the name is still in the words searched.
+    const named = kettle({ query: 'kwabena boateng trainers', priceMax: null });
+    expect(findReuseKey(named)).not.toBeNull(); // the key alone would hold the name...
+    const r = await findOptions('u1', named, DAY, deps(store, { llm: fakeModel(undefined, ['Nike Revolution 7 Trainers', 'Adidas Runfalcon 3.0 Trainers']) }));
+    expect(r.status).toBe('ok'); // ...the person still gets their own answer...
+    expect(r.offers.length).toBeGreaterThan(0);
+    expect(store.finds.size()).toBe(0); // ...and nothing is kept for anyone
+    for (const [query, titles] of [
+      ['electric kettle', OFFERS.map((o) => o.title)],
+      ['wireless headphones', ['Sony WH-CH520 Wireless Headphones, Blue', 'JBL Tune 520BT Wireless On-Ear Headphones']],
+      ['running shoes', ['Nike Revolution 7 Men\'s Running Shoes', 'Adidas Runfalcon 3.0 Trainers']],
+    ] as [string, string[]][]) {
+      const before = store.finds.size();
+      const q = kettle({ query, priceMax: null });
+      const found = await findOptions('u1', q, DAY, deps(store, { llm: fakeModel(undefined, titles) }));
+      expect(found.status, query).toBe('ok');
+      expect(store.finds.size(), query).toBe(before + 1);
+      expect(store.finds.get(findReuseKey(q)!)?.options[0].title).toBe(titles[0]);
+    }
+  });
+
   it('a kept option outside the asker\'s range, or read too long ago, is not shown; none left means a search', async () => {
     const store = make();
     store.put(person('u1'));
@@ -285,7 +309,7 @@ describe('the switch off (SHARE_SEARCH_PRICES=0, or SEARCH_ENABLED unset): today
 });
 
 // =====================================================================================================================
-describe('the reply: "prices checked yesterday" after 12 hours, and each person\'s own leave line', () => {
+describe('the reply: when the prices were checked, by the person\'s calendar day, and each person\'s own leave line', () => {
   const kept = (hoursAgo: number, nowMs: number): FindResult => ({
     status: 'ok', offers: [], unconfirmedDelivery: [], request: kettle(),
     kept: { checkedAt: new Date(nowMs - hoursAgo * HOUR).toISOString(), options: [
@@ -293,18 +317,42 @@ describe('the reply: "prices checked yesterday" after 12 hours, and each person\
     ] },
   });
 
-  it('no note up to FIND_CHECKED_NOTE_HOURS; after it, the head says so', () => {
+  it('no note up to FIND_CHECKED_NOTE_HOURS on the same day; "earlier today" after it; "yesterday" for an earlier day', () => {
     expect(FIND_CHECKED_NOTE_HOURS).toBe(12);
     withCurrency('GBP', () => {
-      const fresh = resultText(kept(11, NOW), kettle(), 10_000, NOW);
-      expect(fresh.split('\n')[0]).toBe('Here is one I found:');
-      const old = resultText(kept(13, NOW), kettle(), 10_000, NOW);
-      expect(old.split('\n')[0]).toBe(`Here is one I found${FIND_CHECKED_YESTERDAY}:`);
-      expect(old.split('\n')[0]).toBe('Here is one I found, prices checked yesterday:');
+      // NOW is 10:00 London on 12 Nov: 11 hours back is 23:00 on 11 Nov (an earlier day), so it says yesterday.
+      const head = (hoursAgo: number, nowMs: number, tz = 'Europe/London') => resultText(kept(hoursAgo, nowMs), kettle(), 10_000, nowMs, tz).split('\n')[0];
+      const evening = Date.parse('2026-11-12T22:00:00Z');
+      expect(head(11, evening)).toBe('Here is one I found:'); // 11:00 the same day, 11 hours ago: no note
+      expect(head(13, evening)).toBe(`Here is one I found${FIND_CHECKED_EARLIER_TODAY}:`); // 09:00 the same day, 13 hours ago
+      expect(head(13, evening)).toBe('Here is one I found, prices checked earlier today:');
+      expect(head(11, NOW)).toBe(`Here is one I found${FIND_CHECKED_YESTERDAY}:`);
+      expect(head(13, NOW)).toBe('Here is one I found, prices checked yesterday:');
+      const old = resultText(kept(13, NOW), kettle(), 10_000, NOW, 'Europe/London');
       expect(old).toContain('Quest 1.7 Litre Electric Kettle: £14.99 at Kettle Shop, plus delivery (seen 12 Nov)');
       expect(old.split('\n').at(-1)).toBe(findLeaves({ left: 10_000 - 1898, single: true }));
-      expect(resultText(kept(13, NOW), kettle(), 1_000, NOW)).not.toContain('would leave you');
+      expect(resultText(kept(13, NOW), kettle(), 1_000, NOW, 'Europe/London')).not.toContain('would leave you');
     });
+  });
+
+  it('across midnight, by the person\'s own time zone: one hour back over midnight is yesterday; the same hour elsewhere is not', () => {
+    // 23:30 to 00:30 UTC: in London (GMT in November) that crosses midnight; in Lagos (UTC+1) both are on the 12th.
+    const checked = '2026-11-11T23:30:00.000Z';
+    const now = Date.parse('2026-11-12T00:30:00Z');
+    expect(keptNote(checked, now, 'Europe/London')).toBe('yesterday');
+    expect(keptNote(checked, now, 'Africa/Lagos')).toBeUndefined();
+    // 22:30 to 23:30 UTC: on the 11th in London (no note), across midnight in Lagos (yesterday).
+    expect(keptNote('2026-11-11T22:30:00.000Z', Date.parse('2026-11-11T23:30:00Z'), 'Europe/London')).toBeUndefined();
+    expect(keptNote('2026-11-11T22:30:00.000Z', Date.parse('2026-11-11T23:30:00Z'), 'Africa/Lagos')).toBe('yesterday');
+    // Two calendar days back (rare inside 24 hours, but possible to ask): the day itself.
+    expect(keptNote('2026-11-10T09:00:00.000Z', NOW, 'Europe/London')).toEqual({ day: '2026-11-10' });
+    withCurrency('GBP', () => {
+      const text = resultText({ ...kept(0, NOW), kept: { ...kept(0, NOW).kept!, checkedAt: '2026-11-10T09:00:00.000Z' } }, kettle(), 10_000, NOW, 'Europe/London');
+      expect(text.split('\n')[0]).toBe('Here is one I found, prices checked on Tue 10 Nov:');
+    });
+    // A time ahead of the clock or unreadable: no note.
+    expect(keptNote('2026-11-12T11:00:00.000Z', NOW, 'Europe/London')).toBeUndefined();
+    expect(keptNote('not a time', NOW, 'Europe/London')).toBeUndefined();
   });
 });
 

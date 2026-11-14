@@ -20,7 +20,7 @@
 // anyone: no Parallel request, nothing spent. Off: the store's `finds` is never even read off the store (run 7 exactly).
 
 import type { IsoDay, LlmClient, PriceEvidence } from '../types';
-import { itemKeyOf, shareableTypedLabel, searchedUrl, shareSearchPrices, shopKeyOf, type PriceBook } from '../prices/book';
+import { itemKeyOf, shareableTypedLabel, searchedUrl, shareSearchPrices, shopKeyOf, titleCoversItemKey, type PriceBook } from '../prices/book';
 import { hasAccountLikeText } from '../engine/categoryLibrary';
 import { activeKnowledge } from '../brain/knowledge';
 import { FIND_KEY_MAX, FIND_OPTIONS_KEPT, type FindMemory, type KeptFind, type KeptFindOption } from '../store/finds';
@@ -215,6 +215,11 @@ const boundKey = (b: PriceBound | null): string => (b ? `${b.minor}${b.inclusive
  * person's own, a contact's, a common given name), a family word or a person word, means no key: that find simply searches.
  */
 export function findReuseKey(request: ShoppingRequestV1, personNames: readonly string[] = []): string | null {
+    return reuseParts(request, personNames)?.key ?? null;
+}
+
+/** findReuseKey's key, with the product phrases it was made from (the query's, then each must-have's) for keepFind's title check. */
+function reuseParts(request: ShoppingRequestV1, personNames: readonly string[]): { key: string; phrases: string[] } | null {
     if (isBlockedFind(request.query)) return null;
     const words = findWords(request);
     const query = keyWords(words.query, personNames);
@@ -229,10 +234,10 @@ export function findReuseKey(request: ShoppingRequestV1, personNames: readonly s
         'find', request.country, request.currency, request.condition, request.quantity, query, [...new Set(must)].sort(), [...words.scopes].sort(),
         boundKey(request.priceMin), boundKey(request.priceMax),
     ]);
-    return key.length <= FIND_KEY_MAX ? key : null;
+    return key.length <= FIND_KEY_MAX ? { key, phrases: [query, ...must] } : null;
 }
 
-interface ReusePlace { key: string; request: ShoppingRequestV1 }
+interface ReusePlace { key: string; phrases: string[]; request: ShoppingRequestV1 }
 
 /** Where a find may be kept or read: the request as the search would see it, and its key; null when it would never be searched. */
 function findReusePlace(userId: string, raw: ShoppingRequestV1, store: SearchStore): ReusePlace | null {
@@ -240,8 +245,8 @@ function findReusePlace(userId: string, raw: ShoppingRequestV1, store: SearchSto
     if (!parsed.ok) return null;
     const request = parsed.request;
     if (!isSupportedMarket(request.country, request.currency) || !isSearchableQuery(request.query) || isBlockedFind(request.query)) return null;
-    const key = findReuseKey(request, personNamesOf(store, userId));
-    return key ? { key, request } : null;
+    const parts = reuseParts(request, personNamesOf(store, userId));
+    return parts ? { ...parts, request } : null;
 }
 
 /** The UTC day `ms` falls on (YYYY-MM-DD). */
@@ -282,6 +287,10 @@ function keepFind(memory: FindMemory, place: ReusePlace, result: { offers: Shopp
         });
     }
     if (options.length === 0) return;
+    // Review finding 1 (as 16.1's titleCoversItemKey): every word of the key's product phrases must stand in the title of at least one
+    // kept option, so a word the shops do not print (an unrecognised name: "kwabena boateng trainers") is never kept for others. Not
+    // covered: the person still gets their own answer; nothing is kept.
+    if (!place.phrases.every((phrase) => options.some((o) => titleCoversItemKey(phrase, o.title)))) return;
     try {
         memory.put({ key: place.key, checkedAt: new Date(nowMs).toISOString(), options }, new Date(nowMs - FIND_REUSE_HOURS * HOUR_MS).toISOString());
     } catch {

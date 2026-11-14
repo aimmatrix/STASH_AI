@@ -15,7 +15,8 @@
 // again (priceTextSupports) and composes the reply from copy, so no model writes a figure. Rule B (run 8, task 16.2): while
 // shareSearchPrices(env) is on, a find's checked options are kept under a key of cleaned product words, cap and scope, and the same
 // key within FIND_REUSE_HOURS is answered from there for anyone (search/service.ts keptFind): no request, nothing spent, "prices
-// checked yesterday" when older than 12 hours; the leave line is still the asker's own week. Off: run 7 exactly. Privacy: only the
+// checked yesterday" when checked on an earlier day in the person's time zone, "earlier today" when the same day and over 12 hours
+// (keptNote); the leave line is still the asker's own week. Off: run 7 exactly. Privacy: only the
 // item words and a limit the person typed leave (search/intent.ts); the
 // person's own first name and the first names of their contacts are taken out of the text first.
 //
@@ -24,6 +25,8 @@
 // each get one line and make no fetch.
 import type { Deps, Intent, OutboundKind, Pence, Snapshot, UserState } from '../types';
 import { featureOn, searchLimits } from '../features';
+import { TZ, diffDays, toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 import { currentCurrency } from '../money';
 import type { ShoppingOfferV1, ShoppingRequestV1 } from '../search/contract';
 import { buildShoppingRequest, findRequestFromText, itemFromPhrase, maskForSearch, type ShoppingIntentResult } from '../search/intent';
@@ -292,18 +295,20 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     } catch {
       remainingWeek = null;
     }
-    await deps.send(userId, 'reply', resultText(result, request, remainingWeek));
+    await deps.send(userId, 'reply', resultText(result, request, remainingWeek, Date.now(), timeZoneFor(fresh.profile)));
   })().catch(() => { deps.log?.('find: the second reply could not be sent'); });
   inFlight.add(job);
   void job.finally(() => inFlight.delete(job));
 }
 
 /**
- * The second reply for a search's result. Pure (`nowMs` only dates a find answered from memory). A find answered from memory shows its
- * kept options (each passed rule A when kept) with "prices checked yesterday" when older than FIND_CHECKED_NOTE_HOURS, and the leave
- * line from THIS person's week, worked out now.
+ * The second reply for a search's result. Pure (`nowMs` and `timeZone` only date a find answered from memory). A find answered from
+ * memory shows its kept options (each passed rule A when kept) with keptNote's note, and the leave line from THIS person's week, worked
+ * out now.
  */
-export function resultText(result: FindResult | null, request: ShoppingRequestV1, remainingWeek: Pence | null, nowMs: number = Date.now()): string {
+export function resultText(
+  result: FindResult | null, request: ShoppingRequestV1, remainingWeek: Pence | null, nowMs: number = Date.now(), timeZone: string = TZ,
+): string {
   if (!result || result.status === 'error') return copy.findFailed();
   if (result.status === 'rate_limited') return copy.findQuotaUsed();
   if (result.status === 'disabled') return copy.findOff();
@@ -312,9 +317,8 @@ export function resultText(result: FindResult | null, request: ShoppingRequestV1
   const nothing = copy.findNothing({ cap: cap?.minor ?? null, inclusive: cap?.inclusive });
   if (result.status !== 'ok' && result.status !== 'partial') return nothing;
   if (result.kept) {
-    const age = nowMs - Date.parse(result.kept.checkedAt);
-    const checkedYesterday = Number.isFinite(age) && age > FIND_CHECKED_NOTE_HOURS * 3_600_000;
-    return copy.findResult({ options: result.kept.options.filter((o) => o.priceMinor > 0).map(keptView), remainingWeek, checkedYesterday }) ?? nothing;
+    const checked = keptNote(result.kept.checkedAt, nowMs, timeZone);
+    return copy.findResult({ options: result.kept.options.filter((o) => o.priceMinor > 0).map(keptView), remainingWeek, checked }) ?? nothing;
   }
   const options = [...result.offers, ...result.unconfirmedDelivery]
     .filter((o) => checkedOffer(o, request))
@@ -328,6 +332,21 @@ export function resultText(result: FindResult | null, request: ShoppingRequestV1
  * (Lives in search/service.ts since task 16.2, which also checks every option it keeps with it.)
  */
 export { checkedOffer };
+
+/**
+ * Review finding 2: the note for a find answered from memory, by calendar day in the person's own time zone. Checked on an earlier day
+ * -> 'yesterday' (the day itself when 2 or more days back); the same day and more than FIND_CHECKED_NOTE_HOURS ago -> 'today' ("prices
+ * checked earlier today"); otherwise no note.
+ */
+export function keptNote(checkedAt: string, nowMs: number, timeZone: string): copy.FindChecked | undefined {
+  const at = Date.parse(checkedAt);
+  if (!Number.isFinite(at) || !Number.isFinite(nowMs)) return undefined;
+  const checkedDay = toLocalIsoDay(new Date(at), timeZone);
+  const days = diffDays(checkedDay, toLocalIsoDay(new Date(nowMs), timeZone));
+  if (days === 1) return 'yesterday';
+  if (days >= 2) return { day: checkedDay };
+  return days === 0 && nowMs - at > FIND_CHECKED_NOTE_HOURS * 3_600_000 ? 'today' : undefined;
+}
 
 const deliveryOf = (minor: number | null): copy.FindOptionView['delivery'] =>
   (minor === 0 ? 'free' : typeof minor === 'number' && minor > 0 ? 'extra' : 'unknown');

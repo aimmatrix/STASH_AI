@@ -2,7 +2,7 @@
 // argument, one '?' at most, kind plain words, no shame words. Nothing here is written by a model: the result is composed from
 // the checked offers and the engine's own figure (rule A, BUILD-LOOP-RESUME-4).
 import type { Pence } from '../types';
-import { formatDayMonth } from '../clock';
+import { formatDayMonth, formatDayShort } from '../clock';
 import { formatExact } from '../money';
 import { maskAccountLike } from '../engine/categoryLibrary';
 import { moneyTokens } from '../search/offers';
@@ -168,16 +168,26 @@ export function findLeaves(i: { left: Pence; single: boolean }): string {
   return `${i.single ? 'That' : 'The cheapest'}, with delivery, would leave you ${bold(money(i.left))} for the rest of the week.`;
 }
 
-/** Task 16.2: the head's note on a find answered from memory whose prices were checked more than 12 hours ago. */
+/**
+ * Task 16.2: the head's note on a find answered from memory, by when its prices were checked in the person's own time zone: an earlier
+ * calendar day ('yesterday', or the day itself when 2 or more days back), or the same day more than 12 hours ago ('today').
+ */
+export type FindChecked = 'today' | 'yesterday' | { day: string };
 export const FIND_CHECKED_YESTERDAY = ', prices checked yesterday';
+export const FIND_CHECKED_EARLIER_TODAY = ', prices checked earlier today';
+
+/** The note itself (', prices checked on Tue 10 Nov' for a day 2 or more days back). */
+export function findCheckedNote(c: FindChecked): string {
+  return c === 'today' ? FIND_CHECKED_EARLIER_TODAY : c === 'yesterday' ? FIND_CHECKED_YESTERDAY : `, prices checked on ${formatDayShort(c.day)}`;
+}
 
 /**
  * The second reply: up to 3 options, one per line, then the engine's leave line when every shown option has a confirmed total and the
  * cheapest fits what is left this week (`remainingWeek`, the engine's figure read when the reply is sent; null = no leave line). Kept inside FIND_LIMIT by dropping options from the
- * end; `checkedYesterday` (a find answered from memory, task 16.2) adds FIND_CHECKED_YESTERDAY to the head; an option line that would break a copy rule on its own (a banned word or a broken value in a page title) is left out, never
+ * end; `checked` (a find answered from memory, task 16.2) adds findCheckedNote to the head; an option line that would break a copy rule on its own (a banned word or a broken value in a page title) is left out, never
  * rewritten. Null when no option can be shown (the caller then sends findNothing).
  */
-export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence | null; checkedYesterday?: boolean }): string | null {
+export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence | null; checked?: FindChecked }): string | null {
   const lines: { o: FindOptionView; line: string }[] = [];
   for (const o of i.options) {
     const line = optionLine(o);
@@ -191,7 +201,7 @@ export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence 
     const cheapest = totals.every((t): t is Pence => t !== null) ? Math.min(...totals) : null;
     const week = i.remainingWeek;
     const left = cheapest !== null && week !== null && week > 0 && week - cheapest >= 0 ? week - cheapest : null;
-    const head = `${n === 1 ? 'Here is one I found' : `Here are ${n} I found`}${i.checkedYesterday ? FIND_CHECKED_YESTERDAY : ''}:`;
+    const head = `${n === 1 ? 'Here is one I found' : `Here are ${n} I found`}${i.checked ? findCheckedNote(i.checked) : ''}:`;
     const text = [head, ...shown.map((x) => x.line), ...(left !== null ? [findLeaves({ left, single: n === 1 })] : [])].join('\n');
     if (text.length <= FIND_LIMIT) return text;
   }
