@@ -9,8 +9,9 @@
 //               brain/trial.ts, both before this hook) and HELP (one line here).
 //   - grace:    the link stopped working because of the person's CONSENT (the bank asks them to approve again, about every 90 days in the
 //               UK; they changed a password; they removed Stash at the bank): bank/sync.ts marks that 'needs_relink'. For days 1 to
-//               RELINK_GRACE_DAYS (7) from the first failed read, Stash keeps answering from the last figures it read plus anything they
-//               type, and a reply that gives a figure says the figures' day ("as of Tuesday"). One line a day asks them to link again,
+//               RELINK_GRACE_DAYS (7) from the read that judged the consent ended, Stash keeps answering from the last figures it read
+//               plus anything they type, and an answer that states Stash's figures (the day, the week, the bills) says their day
+//               ("as of Tuesday"). One line a day asks them to link again,
 //               with the link (bankRequiredTick, from the scheduler's 13:00 bank slot, through the existing one re-link part).
 //   - locked:   after the grace period: only the re-link step (every message gets the link), STOP, delete, help and paying. Nothing
 //               proactive goes (scheduler liveFor / fireSlot ask bankLocked).
@@ -53,22 +54,25 @@ const localDay = (iso: string, state: UserState): IsoDay => toLocalIsoDay(new Da
  * Has this person a bank Stash can read (or could, before it broke)? A real bank (state.bank), a finished link (the demo bank leaves no
  * state.bank, only linkedAt), or a simulator persona whose feed is the demo bank (no website sign-up, so no onboarding).
  */
-export function hasLinkedBank(state: UserState): boolean {
+export function bankLinkedForGate(state: UserState): boolean {
   return !!state.bank || !!state.onboarding?.linkedAt || (!state.onboarding && state.profile.personaId !== 'bank');
 }
 
 /**
- * The first day of the grace period: the stored one, else what the record says (used once by noteBroken, and by a read before it ran):
- * the first day every account answered "not found" (sync.ts turns that into a consent that ended), else the day the re-link token was
- * made by consentEnded (only while no re-link text has gone since, which would have renewed it), else today.
+ * The first day of the grace period: the stored one, else the day the consent was JUDGED ended (used once by noteBroken, and by a read
+ * before it ran). Both the re-link token's time and the re-link text's time are set at or after that moment for THIS break (consentEnded
+ * and adoptEarlyLink make a fresh token and clear the send time), so the earlier of the two, or today, is used: never earlier than the
+ * judgement (a later token renewal can only make the start later, the lenient side). Review round 1 (finding 3): never the first
+ * "not found" day (accountsGoneSince): sync.ts judges the consent ended only ACCOUNTS_GONE_DAYS later, and those days may be the
+ * provider's fault, so dating the clock from them would cut the grace short.
  */
 function graceStart(state: UserState, bank: BankSync, today: IsoDay): IsoDay {
   if (bank.graceFrom) return bank.graceFrom;
   let from = today;
-  if (bank.accountsGoneSince && bank.accountsGoneSince < from) from = bank.accountsGoneSince;
-  if (!bank.relinkSentAt && bank.relinkTokenAt && Number.isFinite(Date.parse(bank.relinkTokenAt))) {
-    const made = localDay(bank.relinkTokenAt, state);
-    if (made < from) from = made;
+  for (const t of [bank.relinkTokenAt, bank.relinkSentAt]) {
+    if (!t || !Number.isFinite(Date.parse(t))) continue;
+    const d = localDay(t, state);
+    if (d < from) from = d;
   }
   return from;
 }
@@ -83,7 +87,7 @@ function lastFiguresDay(state: UserState): IsoDay | null {
 /** Where this person stands (see the top of the file). Pure: it reads, never writes. With the flag unset: always 'linked'. */
 export function bankStanding(state: UserState, now: Date, env: Env = process.env): BankStanding {
   if (!bankRequiredOn(env)) return { kind: 'linked' };
-  if (!hasLinkedBank(state)) return { kind: 'unlinked' };
+  if (!bankLinkedForGate(state)) return { kind: 'unlinked' };
   const bank = state.bank;
   if (!bank || bank.status !== 'needs_relink') return { kind: 'linked' };
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
@@ -152,10 +156,14 @@ export function bankRequiredTurn(state: UserState, raw: string, ctx: { now: Date
   }
 }
 
-/** Does this reply give a figure (an amount of money)? Then a grace-period reply says the figures' day. */
+/**
+ * Does this reply give Stash's own figures? Review round 1 (finding 4): the router asks this only for the answers that state figures
+ * read from the bank (the day, the week, the bills, "how did you work that out": router.ts FIGURE_ANSWERS), and only a plain reply: never
+ * a question, never a proactive message. Then a grace-period reply says the figures' day.
+ */
 const FIGURE_RE = /[£₦]\s?\d/;
 export function givesFigure(text: string): boolean {
-  return FIGURE_RE.test(text);
+  return FIGURE_RE.test(text) && !text.includes('?');
 }
 
 /**
@@ -169,7 +177,8 @@ export function bankRequiredRelinkText(state: UserState, now: Date, url: string,
   if (reapproving(bank, env) && bank!.consentExpiresAt) return lc.reapproveAsk(url, localDay(bank!.consentExpiresAt, state));
   const s = bankStanding(state, now, env);
   const asOf = s.kind === 'grace' || s.kind === 'locked' ? (s.asOf ? lc.asOfDay(s.asOf, today) : null) : null;
-  if (s.kind === 'grace') return lc.relinkGraceAsk(url, { asOf, daysLeft: s.daysLeft });
+  // Review round 1 (finding 5): linked before live sync existed ('upgrade'): their own "link once more" text in the grace period.
+  if (s.kind === 'grace') return bank?.relinkReason === 'upgrade' ? null : lc.relinkGraceAsk(url, { asOf, daysLeft: s.daysLeft });
   if (s.kind === 'locked') return lc.relinkLocked(url, { asOf, paying: paying(state, now) });
   return null;
 }

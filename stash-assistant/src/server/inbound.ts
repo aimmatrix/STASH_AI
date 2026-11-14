@@ -17,6 +17,7 @@ import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/li
 import { canReadImages } from '../media/read';
 import { trialPhase } from '../brain/trial';
 import { isLinking } from '../brain/linking';
+import { bankStanding } from '../brain/bankRequired';
 import { priceForUser } from '../billing/price';
 
 /**
@@ -168,6 +169,10 @@ async function handleOne(
 export function photosRead(state: Parameters<typeof isOptOutInput>[0], text: string, now: Date): boolean {
   const p = state.profile;
   if (p.stopped || p.paused || isStopText(text) || isDeleteAskText(text)) return false;
+  // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, always 'linked'): no bank yet, or a broken link past its grace period, gets the link
+  // step whatever the message holds (brain/bankRequired.ts), so its pictures are never fetched.
+  const standing = bankStanding(state, now).kind;
+  if (standing === 'unlinked' || standing === 'locked') return false;
   return !trialEnded(state, now) && !signingUpPhotoOnly(state, text);
 }
 

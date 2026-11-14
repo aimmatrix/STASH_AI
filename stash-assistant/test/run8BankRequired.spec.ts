@@ -8,7 +8,9 @@ import { addDays, localAt, toLocalIsoDay } from '../src/clock';
 import { onboardUser } from '../src/brain/onboard';
 import { handleInbound } from '../src/brain/router';
 import { findByRelinkToken } from '../src/brain/linking';
-import { bankStanding, bankRequiredTick, hasLinkedBank, noteBroken } from '../src/brain/bankRequired';
+import { bankLinkedForGate, bankStanding, bankRequiredTick, noteBroken } from '../src/brain/bankRequired';
+import { sendUrgent } from '../src/brain/urgent';
+import { photosRead } from '../src/server/inbound';
 import { bankStateFrom } from '../src/bank/state';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
@@ -114,7 +116,7 @@ describe('before a bank is linked (BANK_REQUIRED=1): every message gets the link
     const { w, userId } = await prelink();
     const s = w.store.require(userId);
     expect(s.onboarding!.step).toBe('link');
-    expect(hasLinkedBank(s)).toBe(false);
+    expect(bankLinkedForGate(s)).toBe(false);
     const before = holdings(s);
     for (const text of ENTRY_SENTENCES) {
       const reply = await sayAs(w, userId, text);
@@ -183,8 +185,11 @@ describe('the grace period (BANK_REQUIRED=1, fake clock)', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].text).toContain('Your bank link stopped working, so my figures are as of today. 7 days left before I pause.');
     expect(sent[0].text).toContain(`https://stash.test/link/${bank.relinkToken}`);
-    const reply = await say(w, 'I spent £5 on coffee');
+    // Review round 1 (finding 4): a typed spend's reply does not get the line; an answer with Stash's figures does.
+    const logged = await say(w, 'I spent £5 on coffee');
     expect(state(w).txns.some((t) => t.type === 'cash_manual' && t.amount === -500)).toBe(true);
+    expect(logged.map((m) => m.text).join('\n')).not.toContain('My figures are as of');
+    const reply = await say(w, 'what can I spend today');
     expect(reply[0].text).toContain('(My figures are as of today, when your bank last updated.)');
   });
 
@@ -296,6 +301,85 @@ describe('the grace period (BANK_REQUIRED=1, fake clock)', () => {
     w.bank.mode = 'ok';
     await advanceTo(w.deps, localAt(D(13), '13:30'));
     expect(state(w).bank!.lastSyncDay).toBe(D(13));
+  });
+
+  it('review round 1, finding 1: a locked person gets no owed reminder and no split note; both go after the re-link', async () => {
+    setEnv({ BANK_REQUIRED: '1', OWE_ENABLED: '1', URGENT_NOTES_ENABLED: '1', SPLIT_ENABLED: '1' });
+    const w = await broken();
+    await advanceTo(w.deps, localAt(D(7), '08:00')); // day 8: locked
+    const s = state(w);
+    s.owes = [{ id: 'ow_1', name: 'Jay', amountMinor: 2000, currency: 'GBP', createdDay: MON, createdAt: at(MON, '10:00'), status: 'open', need: 'no_rush', payOn: D(9), remindOn: D(9) }];
+    s.txns.push({ id: 'cr1', date: D(7), amount: 3000, description: 'MAX POWER', type: 'faster_payment' });
+    s.splits = [{
+      id: 'sp_1', label: 'dinner', currency: 'GBP', totalMinor: 6000, ownShareMinor: 3000, token: 'splittokensplittoken12', tokenAt: at(MON, '10:00'),
+      createdDay: MON, createdAt: at(MON, '10:00'),
+      people: [{ name: 'Max', owedMinor: 3000, status: 'paid', ref: 'STASH-AB12', paidAt: at(D(7), '07:00'), paidTxnId: 'cr1' }],
+    }];
+    w.store.put(s);
+    const before = state(w).outbox.length;
+    expect(await sendUrgent(w.deps, state(w), new Date(at(D(9), '10:00')))).toEqual([]);
+    await advanceTo(w.deps, localAt(D(10), '23:00')); // the reminder day passes while locked
+    expect(state(w).outbox.slice(before)).toEqual([]);
+    expect((await say(w, 'paid Jay'))[0].kind).toBe('link');
+
+    // The re-link: the overdue reminder and the "Max paid" note go at the next send.
+    const token = state(w).bank!.relinkToken!;
+    const server = fastify();
+    await server.register(formbody);
+    registerLinkRoutes(server, { deps: w.deps, providers: w.deps.bank!.providers, env: w.env, baseUrl: 'https://stash.test' });
+    w.setNow(at(D(11), '10:00'));
+    await server.inject({ method: 'GET', url: `/link/${token}` });
+    w.bank.mode = 'ok';
+    w.bank.refreshToken = TL_ROTATED;
+    expect((await server.inject({ method: 'GET', url: `/link/${token}/back?code=fresh&state=${token}` })).body).toContain('Bank linked again');
+    const out = await sendUrgent(w.deps, state(w), w.clock.now());
+    expect(out.map((m) => m.kind).sort()).toEqual(['owe_reminder', 'split_paid']);
+    await server.close();
+  });
+
+  it('review round 1, finding 3: "not found" for every account starts the clock the day the consent is judged ended, not the first 404', async () => {
+    const w = await bankWorld({ clock: 'virtual', start: at(MON, '09:00') });
+    setup.set(w, state(w).outbox.length);
+    w.bank.accountStatus = { cur: 404 };
+    await advanceTo(w.deps, localAt(D(2), '23:00'));
+    expect(state(w).bank!.status).toBe('ok');
+    expect(state(w).bank!.accountsGoneSince).toBe(MON);
+    await advanceTo(w.deps, localAt(D(3), '13:30'));
+    expect(state(w).bank!.status).toBe('needs_relink');
+    expect(state(w).bank!.graceFrom).toBe(D(3));
+    await advanceTo(w.deps, localAt(D(9), '23:00'));
+    expect(asks(w).map(dayOf)).toEqual([3, 4, 5, 6, 7, 8, 9].map(D));
+    expect(bankStanding(state(w), w.clock.now()).kind).toBe('grace');
+  });
+
+  it('review round 1, finding 5: linked before live sync existed: their own "link once more" text, not "stopped working"', async () => {
+    const w = await bankWorld({ clock: 'virtual', start: at(MON, '09:00') });
+    setup.set(w, state(w).outbox.length);
+    const s = state(w);
+    delete s.bank; // as a person linked before live sync existed (no bank record, onboarding says TrueLayer)
+    w.store.put(s);
+    await advanceTo(w.deps, localAt(D(1), '23:00'));
+    expect(state(w).bank).toMatchObject({ status: 'needs_relink', relinkReason: 'upgrade', graceFrom: MON });
+    const sent = asks(w);
+    expect(sent).toHaveLength(2);
+    for (const m of sent) {
+      expect(m.text).toContain('I need you to link your bank once more');
+      expect(m.text).not.toContain('stopped working');
+    }
+  });
+
+  it('review round 1, finding 2: pictures from a person who is not linked, or locked, are never fetched; flag unset: as before', async () => {
+    const w = await broken();
+    const { userId } = await onboardUser(w.deps, { name: 'Ana', phone: '+447700900456', personaId: 'bank', consent: true, email: 'ana@example.com' });
+    const ana = w.store.require(userId);
+    const grace = new Date(at(D(2), '10:00'));
+    const locked = new Date(at(D(8), '10:00'));
+    expect(photosRead(ana, 'is this right', grace)).toBe(false);
+    expect(photosRead(state(w), 'is this right', grace)).toBe(true);
+    expect(photosRead(state(w), 'is this right', locked)).toBe(false);
+    setEnv({ BANK_REQUIRED: undefined });
+    expect(photosRead(ana, 'is this right', grace)).toBe(true);
+    expect(photosRead(state(w), 'is this right', locked)).toBe(true);
   });
 
   it('the clock starts at the first failed read even when it is first seen later (the re-link token\'s day)', () => {

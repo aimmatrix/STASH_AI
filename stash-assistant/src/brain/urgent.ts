@@ -25,6 +25,7 @@ import { deliveryNotSent, templateOpts } from '../transport/templates';
 import { maskUserId } from '../log';
 import { isLinking } from './linking';
 import { updatesStopped } from './trial';
+import { bankLocked } from './bankRequired';
 import { splitUrgentDue } from './splitPaid';
 import { oweUrgentDue } from './oweTurn';
 
@@ -51,7 +52,9 @@ function urgentDue(deps: Deps, state: UserState, now: Date): UrgentNote[] {
 export async function sendUrgent(deps: Deps, state: UserState, now: Date): Promise<OutboundMessage[]> {
   if (!urgentNotesOn() && !oweOn()) return [];
   const { profile } = state;
-  if (profile.stopped || profile.paused || isLinking(state) || updatesStopped(profile, now)) return [];
+  // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, bankLocked is never true): nothing goes after a broken link's grace period. An owed
+  // reminder whose day passed meanwhile goes after the re-link (brain/oweTurn.ts oweUrgentDue: remindOn on or before today).
+  if (profile.stopped || profile.paused || isLinking(state) || updatesStopped(profile, now) || bankLocked(state, now)) return [];
   const tz = timeZoneFor(profile);
   if (isQuietHours(now, tz)) return [];
   const flags = state.flags;

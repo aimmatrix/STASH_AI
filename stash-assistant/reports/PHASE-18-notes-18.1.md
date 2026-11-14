@@ -62,8 +62,10 @@ figures the bank gave plus anything typed:
 - Router (one hook after CANCEL/BILLING and the trial reply, before payee details):
   - unlinked: HELP gets `bankRequiredHelp`; everything else goes to the link step (`linkingReply`). Payee details, the other-currency
     line and the sign-up photo line no longer get through.
-  - grace (days 1 to `RELINK_GRACE_DAYS`, default 7, counted from the first failed read): everything works; the first message of the
-    turn with a £/₦ figure ends "(My figures are as of Monday, when your bank last updated.)" when it fits the length limit.
+  - grace (days 1 to `RELINK_GRACE_DAYS`, default 7, counted from the read that judged the consent ended): everything works; an answer
+    that states Stash's own figures (the day, the week, the bills, "how did you work that out": router `FIGURE_ANSWERS`), as a plain
+    reply with no question, ends "(My figures are as of Monday, when your bank last updated.)" when it fits the length limit. A typed
+    spend's reply, a question, and every proactive message do not get it.
   - locked (after the grace period): every text gets the re-link link (`relinkLocked`, kind `link`); HELP gets `relinkLockedHelp`.
   - STOP, START, "delete my data", CANCEL/BILLING and the trial's pay link are answered before the hook, in every state.
 - Scheduler (four small marked edits in scheduler/scheduler.ts, all calls into bankRequired.ts):
@@ -72,9 +74,17 @@ figures the bank gave plus anything typed:
     link stopped working, so my figures are as of Monday. 4 days left before I pause. Link again here: <link>".
   - `fireSlot` and `liveFor`: nothing proactive once locked.
   - `relinkPart`: also sends a re-approval asked on a link that still works.
-- The clock: `BankSync.graceFrom` (types.ts) is written the first time the gate or the tick sees `needs_relink`. It is the day every
-  account first answered "not found" (when that is how it ended), else the day `consentEnded` made the re-link token (while no re-link
-  text has renewed it), else today. An outage never starts it: bank/sync.ts keeps `status: 'ok'` for a `SyncError` (500s, timeouts).
+- The clock: `BankSync.graceFrom` (types.ts) is written the first time the gate or the tick sees `needs_relink`: the day the consent was
+  judged ended (the earlier of the re-link token's time and the re-link text's time, both set at or after `consentEnded` /
+  `adoptEarlyLink` for this break), else today. Not the first "not found" day (`accountsGoneSince`): sync.ts judges the consent ended
+  only 3 days later, and those days may be the provider's fault. An outage never starts it: bank/sync.ts keeps `status: 'ok'` for a
+  `SyncError` (500s, timeouts).
+- Locked people also get no urgent notes (brain/urgent.ts `sendUrgent`: the owed reminder, "Max paid", "Is this from Max?", "Mark it
+  done?"). An owed reminder whose day passed while locked goes at the first send after the re-link; a split note likewise.
+- Pictures from a person who is not linked or is locked are never fetched (server/inbound.ts `photosRead`): the gate answers them with
+  the link step whatever they hold.
+- People linked before live sync existed (`relinkReason: 'upgrade'`) keep their own "link your bank once more" text in the grace
+  period (one a day); once locked they get the locked text like everyone.
 - A re-link at any point: bank/sync.ts `completeRelink` (unchanged) replaces the bank record (no `graceFrom`), lands the missed days from
   the provider's history with the content de-duplication, and syncing resumes. Tested through the real `/link/<token>` routes.
 - Warning before expiry: `LinkedBank.consentExpiresAt` (bank/types.ts), kept as `BankSync.consentExpiresAt` by bank/state.ts with the
@@ -86,6 +96,10 @@ figures the bank gave plus anything typed:
   "has ended": a template of its own would be better (owner, with 19.6).
 - `SCREENSHOT_ENABLED` code is untouched and stays off. With BANK_REQUIRED=1 a screenshot only reaches it from a linked person
   (who gets the "your bank sends these already" line) or in the grace period, where `state.bank` exists, so it is never offered.
+
+- Known and accepted (review round 1, notes 6 and 7): in the grace period the Sunday review and the evening messages carry no "as of"
+  line (their figures are as stale as a reply's); and a locked person still gets the trial and billing messages (the pay link, "your
+  payment did not go through"), which belongs with the billing owner question below.
 
 ## 3. Billing while a link is broken: what the code does
 
@@ -101,7 +115,9 @@ broken link during the free week extend the free week?
 
 ## 4. Tests
 
-- New: `test/run8BankRequired.spec.ts` (14 tests): the switches; before linking every feature's entry sentence (22 sentences and a
+- New: `test/run8BankRequired.spec.ts` (18 tests; review round 1 added: a locked person gets no owed reminder or split note and both
+  go after the re-link; "not found" for every account dates the clock from the judgement day with 7 asks; the "link once more" text
+  for people linked before live sync; pictures never fetched when not linked or locked): the switches; before linking every feature's entry sentence (22 sentences and a
   photo) gets the link step and changes nothing, with STOP, delete, HELP, BILLING and the pay link still working; the grace period with
   the virtual clock: day 1, "as of Monday", one line a day on each of days 1–7, day 7 still answers, day 8 locked with every entry
   sentence refused and nothing proactive, a paying person told plainly, `RELINK_GRACE_DAYS=3`, a re-link mid-grace with catch-up through

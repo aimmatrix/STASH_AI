@@ -98,7 +98,12 @@ interface Ctx {
    * figure ends with "(My figures are as of Tuesday, …)": the day of the last figures the bank gave. Never a second message.
    */
   asOf?: string;
+  /** Run 8 task 18.1 review round 1 (finding 4): this turn is answering with Stash's own figures (FIGURE_ANSWERS): only then is asOf added. */
+  figures?: boolean;
 }
+
+/** Run 8 task 18.1: the answers that state Stash's figures from the bank (the day, the week, the bills, how it was worked out). */
+const FIGURE_ANSWERS = new Set<Intent['type']>(['spend_today', 'week_status', 'upcoming_bills', 'explain', 'resume']);
 
 /**
  * How long after Stash asks something a bare reply ("1", "2", "yes", "no", "£650") still answers it (task 4.1). A question older than
@@ -263,7 +268,7 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
     if (offered) { out = offered; kind = 'question'; }
   }
   // Run 8 task 18.1 (BANK_REQUIRED=1, grace period only): the first message with a figure says the figures' day, when it fits.
-  if (c.asOf && kind !== 'link' && givesFigure(out) && `${out}\n${asOfLine(c.asOf)}`.length <= limitFor(kind)) {
+  if (c.asOf && c.figures && kind === 'reply' && givesFigure(out) && `${out}\n${asOfLine(c.asOf)}`.length <= limitFor(kind)) {
     out = `${out}\n${asOfLine(c.asOf)}`;
     c.asOf = undefined;
   }
@@ -717,6 +722,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
   // AMOUNT_CAP (task 2.4): whatever parsed it (rules or a model), an amount above THRESHOLDS.amount_cap is never logged or saved.
   const typed = intent.type === 'log_spend' || intent.type === 'goal_add_money' ? intent.amount : intent.type === 'set_goal' ? intent.target : undefined;
   if (typed !== undefined && typed > threshold('amount_cap')) return say(c, 'reply', intent.type === 'set_goal' ? afford.goalTooLarge() : afford.amountTooLarge());
+  if (c.asOf && FIGURE_ANSWERS.has(intent.type)) c.figures = true; // run 8 18.1 (BANK_REQUIRED=1, grace period only)
   switch (intent.type) {
     case 'spend_today': {
       const now = await currentSnapshot(c, snap);
