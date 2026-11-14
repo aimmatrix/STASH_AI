@@ -24,10 +24,10 @@
 import type { CurrencyCode, IsoDay, OweRecord, Pence, Snapshot, UndoChange, UserState } from '../types';
 import { oweOn } from '../features';
 import { hasUnclearMoney, moneyMentions } from '../money';
-import { addDays, localMinutes, toLocalIsoDay, weekdayOf, weekStartOf } from '../clock';
+import { addDays, diffDays, localMinutes, toLocalIsoDay, weekdayOf, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { SPLIT_MAX_MINOR } from '../engine/split';
-import { bankPaymentFor, bestPayDay, NAME_TITLES, nextPayday, notAPerson, oweLeft, OWE_MAX_OPEN, textPartLinks, type OweNeed } from '../engine/owe';
+import { bankPaymentFor, bestPayDay, NAME_TITLES, nextPayday, notAPerson, oweLeft, OWE_MAX_OPEN, PART_AFTER_DAYS, PART_SLACK_BEFORE_RECORD, textPartLinks, type OweNeed } from '../engine/owe';
 import { pageAmount } from '../split/page';
 import { oweReminderTemplate } from '../transport/templates';
 import * as copy from '../copy/owe';
@@ -344,16 +344,62 @@ function addPayment(r: OweRecord, p: NonNullable<OweRecord['payments']>[number],
   if (oweLeft(r) === 0) { r.status = 'paid'; r.closedAt = now.toISOString(); }
 }
 
+/**
+ * Follow-up C1/C2: a told part ("I paid Jay £10") of this amount, not linked to a bank payment yet, on ANY open record for this friend,
+ * whose window (engine/owe.ts: from the day before its debt was recorded to PART_AFTER_DAYS after the part's day) holds this bank
+ * payment's day: the one nearest that day. A bank payment that may be that part (an initial-only name such as 'J OKAFOR' is never linked
+ * silently) is asked about as THAT part, and a yes links it to the part: the paid total does not change (the part was counted when told).
+ */
+export function toldPartFor(state: UserState, name: string, minor: Pence, txnDay: IsoDay): { rec: OweRecord; index: number } | undefined {
+  let best: { rec: OweRecord; index: number; gap: number } | undefined;
+  for (const rec of openOwes(state)) {
+    if (!sameName(rec.name, name)) continue;
+    (rec.payments ?? []).forEach((p, index) => {
+      if (p.via !== 'text' || p.txnId || p.minor !== minor) return;
+      if (txnDay < addDays(rec.createdDay, -PART_SLACK_BEFORE_RECORD) || txnDay > addDays(p.day, PART_AFTER_DAYS)) return;
+      const gap = Math.abs(diffDays(p.day, txnDay));
+      if (!best || gap < best.gap) best = { rec, index, gap };
+    });
+  }
+  return best && { rec: best.rec, index: best.index };
+}
+
 function checkTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
   const r = openCheck(state, ctx.now);
   if (!r || !r.check) return null;
   const { txnId, amountMinor } = r.check;
-  const before = undoCopy(r, txnId);
-  delete r.check;
+  const txnDay = state.txns.find((t) => t.id === txnId)?.date ?? ctx.snap.today;
   if (ctx.answer === 'no') {
+    delete r.check;
     r.notTxnIds = [...(r.notTxnIds ?? []), txnId];
     return { kind: 'reply', reply: copy.checkNo(r.name) };
   }
+  // Follow-up C1/C2: the bank payment is a part the person already told Stash about (this record or another of this friend's): the yes
+  // links it to that part. Nothing is added to what is paid; the record stays as it is. (The link is kept as a payment the person
+  // confirmed, via 'bank', so the silent relinking of text parts never moves it; it is held from every other question.)
+  const told = toldPartFor(state, r.name, amountMinor, txnDay);
+  if (told) {
+    const before = undoCopy(told.rec, txnId);
+    delete r.check;
+    if (told.rec !== r) r.notTxnIds = [...(r.notTxnIds ?? []), txnId]; // settled as the other record's part: never asked about here again
+    const part = told.rec.payments![told.index];
+    part.txnId = txnId;
+    part.via = 'bank';
+    return {
+      kind: 'reply', reply: copy.toldPartLinked({ name: told.rec.name, amount: part.minor, left: oweLeft(told.rec), currency: told.rec.currency }),
+      undo: { kind: 'owe', oweId: told.rec.id, name: told.rec.name, what: 'paid', before },
+    };
+  }
+  // Asked as a told part, but that part has been linked to another payment since: the yes cannot add anything (it would count the same
+  // money twice). Nothing changes, and this payment is not asked about again.
+  const askedAsTold = (state.outbox ?? []).some((m) => m.id === r.check?.msgId && m.text.includes('you told me about'));
+  if (askedAsTold) {
+    delete r.check;
+    r.notTxnIds = [...(r.notTxnIds ?? []), txnId];
+    return { kind: 'reply', reply: copy.toldPartLinked({ name: r.name, amount: amountMinor, left: oweLeft(r), currency: r.currency }) };
+  }
+  const before = undoCopy(r, txnId);
+  delete r.check;
   // Review round 1, finding 1: a yes adds the bank amount to what is paid; the record closes only when the paid total reaches it all.
   const left = oweLeft(r);
   const amount = Math.min(left, amountMinor > 0 ? amountMinor : left);
@@ -486,8 +532,15 @@ export function oweUrgentDue(state: UserState, now: Date): UrgentNote[] {
   const ask = waiting ? undefined : open.find((r) => r.check && !r.check.askedAt);
   if (ask?.check) {
     const check = ask.check;
+    // Follow-up C1: a payment that may be a part they already told Stash about is asked about as that part ("Was that the £10 you told
+    // me about today?"), never as a new payment.
+    const txnDay = state.txns.find((t) => t.id === check.txnId)?.date ?? today;
+    const told = toldPartFor(state, ask.name, check.amountMinor, txnDay);
+    const text = told
+      ? copy.toldPartAsk({ name: ask.name, amount: check.amountMinor, currency: ask.currency, toldDay: told.rec.payments![told.index].day, today })
+      : copy.checkAsk({ name: ask.name, amount: check.amountMinor, currency: ask.currency });
     out.push({
-      kind: 'question', text: copy.checkAsk({ name: ask.name, amount: check.amountMinor, currency: ask.currency }), template: null,
+      kind: 'question', text, template: null,
       sent: (m) => { check.askedAt = now.toISOString(); check.msgId = m.id; },
     });
   }

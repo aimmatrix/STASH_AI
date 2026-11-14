@@ -97,6 +97,20 @@ export function checkAsk(i: { name: string; amount: Pence; currency: CurrencyCod
   return `Looks like you paid ${i.name} ${amt(i.amount, i.currency)}. Mark it done?`;
 }
 
+/** Follow-up C1: a bank payment that may be a part they told Stash about: "Looks like a £10 payment to Jay went through. Was that the £10 you told me about today?" */
+export function toldPartAsk(i: { name: string; amount: Pence; currency: CurrencyCode; toldDay: IsoDay; today: IsoDay }): string {
+  const a = amt(i.amount, i.currency);
+  const n = diffDays(i.toldDay, i.today);
+  const when = n === 0 ? 'today' : n === 1 ? 'yesterday' : `on ${formatDayShort(i.toldDay)}`;
+  return `Looks like a ${a} payment to ${i.name} went through. Was that the ${a} you told me about ${when}?`;
+}
+
+/** The yes to toldPartAsk: nothing more is counted as paid. */
+export function toldPartLinked(i: { name: string; amount: Pence; left: Pence; currency: CurrencyCode }): string {
+  const rest = i.left > 0 ? ` You still owe ${i.name} ${amt(i.left, i.currency)}.` : '';
+  return `Thanks, that's the ${amt(i.amount, i.currency)} you told me about.${rest}`;
+}
+
 export function checkNo(name: string): string {
   return `OK, it stays open. Say "paid ${name}" when it's done.`;
 }

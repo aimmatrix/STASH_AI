@@ -700,7 +700,8 @@ describe('review round 2', () => {
     await w.say('I paid Jay £10');
     const out = await w.land(payOut('p1', 'J OKAFOR', 1000));
     expect(w.s().owes![0].payments![0].txnId).toBeUndefined();
-    expect(out.filter((m) => m.kind === 'question').map((m) => m.text)).toEqual(['Looks like you paid Jay £10. Mark it done?']);
+    // (follow-up C1: it may be the £10 they told Stash about, so it is asked about as that part)
+    expect(out.filter((m) => m.kind === 'question').map((m) => m.text)).toEqual(['Looks like a £10 payment to Jay went through. Was that the £10 you told me about today?']);
   });
 
   it('B1: relink: a part linked to a later payment moves to one nearer its day when that shows, and the one it leaves is free (asked about)', async () => {
@@ -726,6 +727,66 @@ describe('review round 2', () => {
     await w.say('paid Jay');
     await w.say('undo');
     expect(w.s().owes![0]).toMatchObject({ status: 'open', notTxnIds: ['p1'] });
+    expect(await w.urgentNow()).toEqual([]);
+  });
+});
+
+describe('follow-up C1 / C2: a yes never counts a told part twice', () => {
+  it('C1: "I owe Jay £20", "I paid Jay £10", then £10 to J OKAFOR the same day: asked as the told part; yes links it, £10 still owed', async () => {
+    const w = await world({ owe: '1' });
+    await w.say('I owe Jay £20');
+    await w.say('today');
+    await w.say('I paid Jay £10');
+    const before = w.week();
+    const out = await w.land(payOut('p1', 'J OKAFOR', 1000));
+    const asked = out.filter((m) => m.kind === 'question').map((m) => m.text);
+    expect(asked).toEqual(['Looks like a £10 payment to Jay went through. Was that the £10 you told me about today?']);
+    clean(out.map((m) => ({ kind: m.kind, text: m.text })));
+    expect(await w.reply('yes')).toBe("Thanks, that's the £10 you told me about. You still owe Jay £10.");
+    const r = w.s().owes![0];
+    expect(r).toMatchObject({ status: 'open', paidMinor: 1000, payments: [{ minor: 1000, txnId: 'p1' }] });
+    expect(r.payments).toHaveLength(1);
+    expect(r.check).toBeUndefined();
+    expect(w.week()).toBe(before + 1000); // the bank payment counts once, the told part added nothing
+    expect(await w.urgentNow()).toEqual([]); // never asked again
+    // the link holds at every later tick (an initial-only line is never moved by the silent relinking)
+    w.set('2026-11-12', '12:00');
+    await w.urgentNow();
+    expect(w.s().owes![0].payments![0].txnId).toBe('p1');
+    expect(await w.reply('undo')).toBe('You owe Jay £10 again.');
+    expect(w.s().owes![0].payments![0].txnId).toBeUndefined();
+    expect(w.s().owes![0].paidMinor).toBe(1000);
+  });
+
+  it('C1: a no leaves the told part as it is and never asks about that payment again', async () => {
+    const w = await world({ owe: '1' });
+    await w.say('I owe Jay £20');
+    await w.say('today');
+    await w.say('I paid Jay £10');
+    await w.land(payOut('p1', 'J OKAFOR', 1000));
+    expect(await w.reply('no')).toBe('OK, it stays open. Say "paid Jay" when it\'s done.');
+    expect(w.s().owes![0]).toMatchObject({ paidMinor: 1000, notTxnIds: ['p1'] });
+    expect(await w.urgentNow()).toEqual([]);
+  });
+
+  it('C2: two debts to Jay, each with a told £10: the full-name line links to one, the initial-only line is asked as the other\'s told part; a yes never over-counts', async () => {
+    const w = await world({ owe: '1' });
+    await w.say('I owe Jay £20 for dinner');
+    await w.say('today');
+    await w.say('I owe Jay £20 for drinks');
+    await w.say('today');
+    await w.say('I paid Jay £10 for dinner');
+    await w.say('I paid Jay £10 for drinks');
+    const paid = () => w.s().owes!.map((r) => r.paidMinor);
+    expect(paid()).toEqual([1000, 1000]);
+    await w.land(payOut('p1', 'JAY OKAFOR', 1000));
+    expect(w.s().owes![0].payments![0].txnId).toBe('p1'); // silently: full first name
+    const out = await w.land(payOut('p2', 'J OKAFOR', 1000));
+    expect(out.filter((m) => m.kind === 'question').map((m) => m.text)).toEqual(['Looks like a £10 payment to Jay went through. Was that the £10 you told me about today?']);
+    expect(await w.reply('yes')).toBe("Thanks, that's the £10 you told me about. You still owe Jay £10.");
+    expect(paid()).toEqual([1000, 1000]);
+    expect(w.s().owes!.map((r) => r.status)).toEqual(['open', 'open']);
+    expect(w.s().owes!.flatMap((r) => r.payments!.map((p) => p.txnId))).toEqual(['p1', 'p2']);
     expect(await w.urgentNow()).toEqual([]);
   });
 });
