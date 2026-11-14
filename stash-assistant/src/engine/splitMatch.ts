@@ -6,10 +6,11 @@
 // Which share a credit pays, as rules only. Run 8 task 17.1 (owner question 146, which replaces run 7 fix N3 "a name is never enough"):
 // checked at every bank sync, no tap needed, a credit is SURE to be a share, and marks it paid with no question, when either
 //   1. its bank text carries that share's own reference ('STASH-AB12') and the amount is exactly what is left to pay; or
-//   2. its amount is exactly what is left on ONE open share, the payer is shaped like a person (payerShape: no business word, legal form,
-//      shop or brand name), the payer has not been seen in the person's history as a shop they paid or a regular payer
-//      (CreditIn.seen), and the friend's first name is the payer's FIRST name (after an optional title: 'JAY OKAFOR', 'MRS JAY SMITH';
-//      firstNameIs), or the payer is a bank name the person already confirmed for that friend ("Max pays as A SMITH", OpenShare.aliases);
+//   2. its amount is exactly what is left on ONE open share, the provider marks it a bank transfer (faster payment or standing order,
+//      never bacs: CreditIn.transfer), the payer has not been seen in the person's history as a shop or bill they paid (CreditIn.seen),
+//      and either the payer is shaped like a person by both rules (payerShape: no business word, legal form, shop or brand name; and
+//      engine/normalise.ts isPersonToPerson) with the friend's first name as its FIRST name (after an optional title: 'JAY OKAFOR',
+//      'MRS JAY SMITH'; firstNameIs), or the payer is a bank name the person already confirmed for that friend ("Max pays as A SMITH");
 // and in both cases the spend the share belongs to can still be found (or the split never had one). Everything else that could be a
 // share asks ONE question: the amount fits one share but the name is not the first name ('A SMITH', 'J OKAFOR', 'SMITH JAY', a bare
 // 'MAX'), the payer is a business ('BLUE JAY CAFE', 'JAY PLUMBER', 'UBER BV', 'JOHN LEWIS') or was seen as one, two open shares fit the
@@ -74,10 +75,14 @@ export interface CreditIn {
   /** The payer as the bank shows it ('J OKAFOR'), read for the first name. */
   payer: string;
   /**
-   * Run 8 review finding 1c: the person's own history shows this payer name as a shop they paid by card or direct debit, or as a regular
-   * payer (an income stream, or several credits that were not split repayments). Then the credit is never sure by name: it asks.
+   * Run 8 review finding 1c: the person's own history shows this payer name as a shop or bill they paid by card or direct debit. Then
+   * the credit is never sure, by name or by a remembered name: it asks.
    */
   seen?: boolean;
+  /** Run 8 re-review 3: the provider marks it a bank transfer (faster payment or standing order), not a bacs credit (pay, a payout). */
+  transfer?: boolean;
+  /** The engine's own "is this a person?" rule agrees (engine/normalise.ts isPersonToPerson), so the two rules never disagree. */
+  person?: boolean;
 }
 
 export type AskWhy = 'two' | 'name' | 'part' | 'ref_amount' | 'spend_lost' | 'business';
@@ -142,7 +147,7 @@ const BUSINESS_BASES = new Set([
   'PHOTOGRAPHY', 'DESIGN', 'MEDIA', 'PRINT', 'MARKET', 'MARKETING', 'ADVERTIS', 'ADVERTISING', 'EVENT', 'PRODUCTION', 'FILM', 'MUSIC',
   'ENTERTAINMENT', 'STUDIO', 'TECH', 'TECHNOLOGY', 'TECHNOLOGIES', 'DIGITAL', 'SOFTWARE', 'SYSTEM', 'COMPUTER', 'NETWORK', 'WEB', 'TELECOM',
   'MOBILE', 'PHONE', 'PROPERTY', 'ESTATE', 'LETTING', 'HOME', 'HOUSING', 'INSURANCE', 'INSURE', 'ENERGY', 'TUTOR', 'TUITION', 'LESSON',
-  'TRAINING', 'COACHING', 'ACADEMY', 'SCHOOL', 'COLLEGE', 'UNIVERSITY', 'NURSERY', 'NURSERIES', 'CHILDCARE', 'CARE', 'HEALTH', 'HEALTHCARE',
+  'TRAINING', 'COACHING', 'ACADEMY', 'SCHOOL', 'COLLEGE', 'UNIVERSITY', 'NURSERY', 'NURSERIES', 'CHILDCARE', 'CARE', 'HEALTHCARE',
   'MEDICAL', 'CLINIC', 'SURGERY', 'PHARMACY', 'PHARMAC', 'CHEMIST', 'DENTAL', 'DENTIST', 'OPTIC', 'OPTICAL', 'VET', 'VETS', 'VETERINARY',
   'HAIR', 'HAIRDRESS', 'BARBER', 'SALON', 'BEAUTY', 'NAIL', 'SPA', 'TATTOO', 'FITNESS', 'GYM', 'YOGA', 'LEISURE', 'CLUB',
   // Shops, food and places
@@ -150,7 +155,8 @@ const BUSINESS_BASES = new Set([
   'BUTCHER', 'DELI', 'GRILL', 'PIZZA', 'PIZZERIA', 'BURGER', 'KEBAB', 'TAKEAWAY', 'FOOD', 'FOODS', 'HOTEL', 'HOSTEL', 'LODGE', 'VILLA',
   'COTTAGE', 'HOLIDAY', 'FARM', 'FLORIST', 'FLOWER', 'JEWEL', 'JEWELLER', 'JEWELLERY', 'BOUTIQUE', 'FASHION', 'CLOTHING', 'CENTRE',
   'CENTER', 'BANK', 'COUNCIL', 'BOROUGH', 'GOVERNMENT', 'HMRC', 'DWP', 'NHS', 'GOV', 'GOVUK', 'ORG', 'CHARITY', 'FOUNDATION', 'SOCIETY',
-  'CHURCH', 'MINISTRY', 'TRUST',
+  'MINISTRY',
+  // (Run 8 review 2: HEALTH, CHURCH, TRUST and WISE came off: mostly surnames, rarely a trade on their own.)
   // Money words (a refund, a reward, pay, a loan)
   'REFUND', 'REVERSAL', 'REVERSE', 'REVERSED', 'RETURN', 'CHARGEBACK', 'CASHBACK', 'REWARD', 'PAYMENT', 'PAYROLL', 'SALARY', 'WAGE',
   'PENSION', 'BENEFIT', 'LOAN', 'CREDIT', 'MORTGAGE', 'DIVIDEND', 'INTEREST',
@@ -171,15 +177,31 @@ const BRANDS: readonly (readonly string[])[] = [
   ['DOROTHY', 'PERKINS'], ['BEN', 'SHERMAN'], ['MARTIN', 'MCCOLL'], ['HOLLAND', 'BARRETT'], ['TIM', 'HORTONS'], ['RONNIE', 'SCOTTS'],
   ['JOE', 'BROWNS'], ['JD', 'SPORTS'], ['SAINSBURY'], ['SAINSBURYS'], ['MORRISONS'], ['TESCO'], ['ASDA'], ['ALDI'], ['LIDL'], ['WAITROSE'],
   ['AMAZON'], ['ARGOS'], ['BOOTS'], ['CURRYS'], ['GREGGS'], ['PRIMARK'], ['UBER'], ['DELIVEROO'], ['JUSTEAT'], ['PAYPAL'], ['MONZO'],
-  ['REVOLUT'], ['STARLING'], ['WISE'], ['KLARNA'], ['CLEARPAY'], ['VINTED'], ['EBAY'], ['ETSY'], ['AIRBNB'], ['NETFLIX'], ['SPOTIFY'],
+  ['REVOLUT'], ['STARLING'], ['KLARNA'], ['CLEARPAY'], ['VINTED'], ['EBAY'], ['ETSY'], ['AIRBNB'], ['NETFLIX'], ['SPOTIFY'],
   ['APPLE'], ['GOOGLE'], ['STRIPE'], ['SUMUP'], ['ZETTLE'], ['SELFRIDGES'], ['HARRODS'], ['DEBENHAMS'], ['WILKO'], ['POUNDLAND'],
 ];
 
+/** The base a token is a business word for, if any (as BUSINESS_BASES reads: the base itself, -IES for -Y, or a base and an ending). */
+function businessBase(t: string): string | null {
+  if (BUSINESS_BASES.has(t)) return t;
+  if (t.endsWith('IES') && BUSINESS_BASES.has(`${t.slice(0, -3)}Y`)) return `${t.slice(0, -3)}Y`;
+  for (const suffix of BUSINESS_SUFFIXES) {
+    const base = t.slice(0, -suffix.length);
+    // Review 2: an ending other than a plain -S needs a base of four letters or more ('INNES' is not INN + ES).
+    if (t.length > suffix.length + 1 && t.endsWith(suffix) && (suffix === 'S' || base.length >= 4) && BUSINESS_BASES.has(base)) return base;
+  }
+  return null;
+}
+
+/** What makes a token a business word: a legal form, a business base (BUSINESS_BASES), or a trading-name ending. */
+function businessKind(t: string): 'legal' | 'base' | 'compound' | null {
+  if (LEGAL_FORMS.has(t)) return 'legal';
+  if (businessBase(t)) return 'base';
+  return t.length >= 7 && COMPOUND_ENDINGS.some((e) => t.endsWith(e) && t.length - e.length >= 3) ? 'compound' : null;
+}
+
 function businessToken(t: string): boolean {
-  if (LEGAL_FORMS.has(t) || BUSINESS_BASES.has(t)) return true;
-  if (t.endsWith('IES') && BUSINESS_BASES.has(`${t.slice(0, -3)}Y`)) return true;
-  for (const suffix of BUSINESS_SUFFIXES) if (t.length > suffix.length + 1 && t.endsWith(suffix) && BUSINESS_BASES.has(t.slice(0, -suffix.length))) return true;
-  return t.length >= 7 && COMPOUND_ENDINGS.some((e) => t.endsWith(e) && t.length - e.length >= 3);
+  return businessKind(t) !== null;
 }
 
 function hasBrand(words: readonly string[]): boolean {
@@ -205,6 +227,32 @@ export function payerShape(payer: string): 'person' | 'business' | 'other' {
   const words = raw.length > 0 && TITLES.has(raw[0]) ? raw.slice(1) : raw;
   if (words.length < 2 || words.length > 3 || !words.every((w) => /^\p{L}[\p{L}'-]*$/u.test(w))) return 'other';
   return words[words.length - 1].length >= 2 || words.every((w) => w.length === 1) ? 'person' : 'other';
+}
+
+/** The payer's words of letters after an optional title, or null when a word is not plain letters (as payerShape reads them). */
+function nameWords(payer: string): string[] | null {
+  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const words = raw.length > 0 && TITLES.has(raw[0]) ? raw.slice(1) : raw;
+  return words.every((w) => /^\p{L}[\p{L}'-]*$/u.test(w)) ? words : null;
+}
+
+/** Trade words that are also ordinary surnames (re-review 2). A place or a shop ('CAFE', 'BAR', 'PLUMBING') is never one. */
+const SURNAME_TRADES = new Set([
+  'BAKER', 'BANKS', 'FARMER', 'PAINTER', 'BUTCHER', 'FLOWERS', 'GARDENER', 'JOINER', 'BARBER', 'HOMES', 'TRADER', 'PARTNER', 'GLAZIER',
+  'CARPENTER', 'PRINTER',
+]);
+
+/**
+ * Review 2: the only business sign is ONE trade word that is also an ordinary surname, as the last word of a two- or three-word name
+ * ('JAY BANKS', 'JAY BAKER', 'MAX FARMER'). Still asked about the first time (it may be a trade), but a yes may remember it for the
+ * friend. Never with a legal form, a brand, a trading-name ending, a company / public / money word, a shop or place word ('BLUE JAY
+ * CAFE'), or a trade word anywhere but the last place.
+ */
+export function tradeSurnameOnly(payer: string): boolean {
+  const words = nameWords(payer);
+  if (!words || words.length < 2 || words.length > 3 || hasBrand(tokens(payer))) return false;
+  const last = words[words.length - 1];
+  return SURNAME_TRADES.has(last) && words.slice(0, -1).every((w) => businessKind(w.replace(/['-]/g, '')) === null);
 }
 
 /** The payer's first word after an optional title ('MRS JAY SMITH' -> 'JAY'). */
@@ -278,11 +326,17 @@ export function matchCredit(credit: CreditIn, all: readonly OpenShare[]): Credit
   if (exact.length > 1) return { kind: 'ask', share: best(credit, exact), why: 'two' };
   if (exact.length === 1) {
     const share = exact[0];
-    // A business-shaped payer is never sure by name or amount (run 7 tester defect 1): "Is this from Jay?" is asked instead.
-    if (shape === 'business' || credit.seen) return { kind: 'ask', share, why: 'business' };
+    const aliased = (share.aliases ?? []).includes(normalPayer(credit.payer));
+    // A shop or bill in the person's own history is never sure, even by a remembered name (review 1c).
+    if (credit.seen) return { kind: 'ask', share, why: 'business' };
+    // A business-shaped payer is never sure by name or amount (run 7 tester defect 1): "Is this from Jay?" is asked instead. The one
+    // exception (review 2): a name whose only business sign is a trade word as its surname, which the person confirmed for this friend.
+    if (shape === 'business' && !(aliased && tradeSurnameOnly(credit.payer))) return { kind: 'ask', share, why: 'business' };
     if (!share.spendKnown) return { kind: 'ask', share, why: 'spend_lost' };
-    // Owner answer 146: a person-shaped payer whose first name is the friend's (or confirmed for them) is sure; anyone else is asked about.
-    return shape === 'person' && nameIs(credit.payer, share) ? { kind: 'sure', share } : { kind: 'ask', share, why: 'name' };
+    // Owner answer 146, only on a bank transfer from a person (re-review 3: never a bacs credit, which is pay or a payout): a payer whose
+    // first name is the friend's, by both "is this a person?" rules, or a name the person confirmed for them, is sure; anyone else asks.
+    const byName = shape === 'person' && firstNameIs(credit.payer, share.name) && credit.person === true;
+    return credit.transfer === true && (byName || aliased) ? { kind: 'sure', share } : { kind: 'ask', share, why: 'name' };
   }
 
   // 3. Part of a share, from someone whose name at least starts the same (a part amount from anyone at all would be any small credit).
@@ -300,12 +354,13 @@ export function isCheckAsk(a: Pick<SplitAsk, 't' | 'why'>): boolean {
 
 /**
  * Does a yes to this question teach Stash a bank name for the friend ("Max pays as A SMITH")? Only for "Is this from Max?" about the whole
- * share, from a person-shaped payer whose first name is not already the friend's. FAIL-SAFE: a name with a business word, legal form or
- * brand (payerShape 'business'), or one the history shows as a shop or a regular payer (`nb`), is never remembered, nor a part amount.
+ * share, from a person-shaped payer whose first name is not already the friend's, or a name whose only business sign is one trade word
+ * as its surname ('JAY BANKS', tradeSurnameOnly). FAIL-SAFE: a legal form, a brand, a trading-name ending, a company / public / money
+ * word, or a name the history shows as a shop (`nb`), is never remembered, nor a part amount.
  */
 export function aliasLearned(a: Pick<SplitAsk, 't' | 'why' | 'payer' | 'name' | 'amt' | 'left'> & Partial<Pick<SplitAsk, 'nb'>>): boolean {
   if (!isCheckAsk(a) || !a.payer || a.amt !== a.left || a.nb) return false;
-  return payerShape(a.payer) === 'person' && !firstNameIs(a.payer, a.name);
+  return (payerShape(a.payer) === 'person' && !firstNameIs(a.payer, a.name)) || tradeSurnameOnly(a.payer);
 }
 
 /** One share that can be nudged ("Has Jay paid the £20 for dinner?"). */
@@ -350,7 +405,7 @@ export interface SplitAsk {
   payer?: string;
   why?: AskWhy;
   net?: boolean;
-  /** match: the payer was seen in the history as a shop or a regular payer (CreditIn.seen): a yes never remembers it as the friend. */
+  /** match: the payer was seen in the history as a shop or bill (CreditIn.seen): a yes never remembers it as the friend. */
   nb?: boolean;
   /** Run 8 review finding 2: the id of the message that carried this question (its own "?" never closes the 24-hour answer window). */
   m?: string;

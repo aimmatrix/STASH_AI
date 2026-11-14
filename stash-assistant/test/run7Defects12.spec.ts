@@ -19,7 +19,7 @@ import { refresh } from '../src/brain/context';
 import { handleInbound } from '../src/brain/router';
 import { afterNewTxns } from '../src/brain/events';
 import { advanceTo } from '../src/scheduler/scheduler';
-import { decodeSplitAsk, matchCredit, nameAgreement, payerAgrees, payerShape, type CreditIn, type OpenShare } from '../src/engine/splitMatch';
+import { aliasLearned, decodeSplitAsk, matchCredit, nameAgreement, payerAgrees, payerShape, tradeSurnameOnly, type CreditIn, type OpenShare } from '../src/engine/splitMatch';
 import { newSplitToken } from '../src/split/token';
 import { signUp } from './support/signUp';
 import type { Deps, OutboundMessage, Question, SplitBill, Txn, UserState } from '../src/types';
@@ -39,7 +39,8 @@ const share = (o: Partial<OpenShare> = {}): OpenShare => ({
   splitId: 'sp_1', ref: JAY, name: 'Jay', owedMinor: 2000, leftMinor: 2000, createdDay: MON, createdAt: `${MON}T12:00:00.000Z`, spendKnown: true, ...o,
 });
 const priya = (o: Partial<OpenShare> = {}) => share({ ref: PRIYA, name: 'Priya', ...o });
-const credit = (payer: string, o: Partial<CreditIn> = {}): CreditIn => ({ amount: 2000, date: MON, text: payer, payer, ...o });
+// Re-review 3: a bank transfer the engine reads as from a person, unless a test says otherwise (a bacs credit is never sure by name).
+const credit = (payer: string, o: Partial<CreditIn> = {}): CreditIn => ({ amount: 2000, date: MON, text: payer, payer, transfer: true, person: true, ...o });
 
 describe('D1 / 146: a business is never SURE by name; a person-shaped name that agrees is', () => {
   it('payer shapes', () => {
@@ -106,6 +107,37 @@ describe('D1 / 146: a business is never SURE by name; a person-shaped name that 
     for (const p of ['JAY OKAFOR', 'MRS JAY SMITH', 'MAX POWER', 'DAVID SMITH', 'PRIYA SHAH', 'JAY WILLIAMS', 'JAY TAYLOR', 'JAY CARTER', 'JAY PATEL']) {
       expect(payerShape(p), p).toBe('person');
     }
+  });
+
+  it('re-review 2: a trade word that is also a surname asks the first time, but a yes may remember it; a shop word never', () => {
+    for (const p of ['JAY BANKS', 'JAY BAKER', 'MAX FARMER', 'JAY PAINTER', 'JAY BUTCHER', 'JAY FLOWERS', 'JAY GARDENER', 'JAY JOINER', 'JAY BARBER',
+      'JAY HOMES', 'JAY TRADER', 'JAY PARTNER', 'JAY GLAZIER', 'MRS JAY A BAKER']) {
+      expect(payerShape(p), p).toBe('business');
+      expect(matchCredit(credit(p), [share()]), p).toEqual({ kind: 'ask', share: share(), why: 'business' });
+      expect(tradeSurnameOnly(p), p).toBe(true);
+      // Once Jay is confirmed as this name, the next exact credit from it is sure.
+      expect(matchCredit(credit(p), [share({ aliases: [p.replace(/^MRS /, 'MRS ')] })]).kind, p).toBe('sure');
+    }
+    for (const p of ['BLUE JAY CAFE', 'JAY CAFE', 'TOM PLUMBER', 'JAY BANKS LTD', 'TED BAKER', 'BAKER JAY', 'JAY BAKER REFUNDS', 'JAY PIXELWORKS', 'UBER BV']) {
+      expect(tradeSurnameOnly(p), p).toBe(false);
+      expect(matchCredit(credit(p), [share({ aliases: [p] })]).kind, p).toBe('ask'); // a remembered name never makes these sure
+    }
+    const ask = { t: 'match' as const, why: 'business' as const, name: 'Jay', amt: 2000, left: 2000 };
+    expect(aliasLearned({ ...ask, payer: 'JAY BANKS' })).toBe(true);
+    expect(aliasLearned({ ...ask, payer: 'JAY BANKS', nb: true })).toBe(false); // seen as a shop: never
+    for (const p of ['BLUE JAY CAFE', 'JAY BANKS LTD', 'TED BAKER', 'JAY PIXELWORKS']) expect(aliasLearned({ ...ask, payer: p }), p).toBe(false);
+    // Rarely a trade on their own: no longer business words.
+    for (const p of ['JAY INNES', 'JAY WISE', 'JAY CHURCH', 'JAY HEALTH', 'JAY TRUST']) expect(payerShape(p), p).toBe('person');
+  });
+
+  it('re-review 3: sure by name only on a bank transfer the engine also reads as from a person; never a bacs credit', () => {
+    expect(matchCredit(credit('JAY OKAFOR', { transfer: false }), [share()])).toEqual({ kind: 'ask', share: share(), why: 'name' });
+    expect(matchCredit(credit('JAY OKAFOR', { person: false }), [share()])).toEqual({ kind: 'ask', share: share(), why: 'name' });
+    expect(matchCredit(credit('JAY OKAFOR', { transfer: undefined, person: undefined }), [share()]).kind).toBe('ask'); // unknown: ask
+    expect(matchCredit(credit('A SMITH', { transfer: false }), [share({ aliases: ['A SMITH'] })]).kind).toBe('ask');
+    expect(matchCredit(credit('A SMITH', { person: false }), [share({ aliases: ['A SMITH'] })]).kind).toBe('sure'); // confirmed by the person
+    // The reference is still sure on any credit kind.
+    expect(matchCredit(credit('JAY ACME', { transfer: false, text: `JAY ACME ${JAY}` }), [share()]).kind).toBe('sure');
   });
 
   it('review finding 1c: a payer the history shows as a shop or a regular payer is never sure (asked as a business)', () => {

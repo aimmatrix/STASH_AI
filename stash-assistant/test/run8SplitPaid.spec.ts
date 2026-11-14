@@ -289,16 +289,30 @@ describe('review finding 1c: a payer the history shows as a shop or a regular pa
     expect(getKnowledge(w.s(), 'payer_alias', 'max power')).toBeUndefined();
   });
 
-  it('two earlier credits from A SMITH on different days (a regular payer): even a confirmed bank name only asks; no new one is saved', async () => {
+  it('re-review 1: MAX POWER sent £5 and £7 before (a flatmate, not a shop): the £30 repayment is still sure', async () => {
     const w = await world();
+    const st = w.s();
+    st.txns.push(fp('r1', 'MAX POWER', { date: '2026-10-01', amount: 500 }), fp('r2', 'MAX POWER', { date: '2026-10-15', amount: 700 }));
+    w.store.put(st);
+    await w.land(fp('c1', 'MAX POWER'));
+    expect(w.person()).toMatchObject({ status: 'paid', paidTxnId: 'c1' });
+    expect(w.waiting()).toEqual([]);
+  });
+
+  it('re-review 1: a regular payer whose first name is not the friend\'s asks; a yes remembers it, and the remembered name wins after', async () => {
+    const w = await world({ splits: (at) => [split(at), split(at, { n: 2, totalMinor: 3000, ownShareMinor: 1500, people: [{ name: 'Max', owedMinor: 1500, status: 'open', ref: 'STASH-MM12' }] })] });
     const st = w.s();
     st.txns.push(fp('r1', 'A SMITH', { date: '2026-10-01', amount: 5000 }), fp('r2', 'A SMITH', { date: '2026-10-15', amount: 5000 }));
     w.store.put(st);
     await w.land(fp('c1', 'A SMITH'));
     const q = ask(w);
-    expect(decodeSplitAsk(q.subjectId)).toMatchObject({ why: 'business', nb: true });
+    expect(decodeSplitAsk(q.subjectId)).toMatchObject({ why: 'name' });
+    expect(decodeSplitAsk(q.subjectId)?.nb).toBeUndefined();
     await w.say('yes');
-    expect(getKnowledge(w.s(), 'payer_alias', 'a smith')).toBeUndefined();
+    expect(getKnowledge(w.s(), 'payer_alias', 'a smith')).toMatchObject({ value: 'max' });
+    await w.land(fp('c2', 'A SMITH', { amount: 1500 }));
+    expect(w.person(2)).toMatchObject({ status: 'paid', paidTxnId: 'c2' });
+    expect(w.waiting()).toEqual([]);
   });
 
   it('earlier split repayments from the same name do not make a regular payer: each later exact share is still sure', async () => {
@@ -311,6 +325,30 @@ describe('review finding 1c: a payer the history shows as a shop or a regular pa
     await w.land(fp('c3', 'MAX POWER', { date: '2026-11-11', amount: 1000 }));
     expect([1, 2, 3].map((n) => w.person(n).status)).toEqual(['paid', 'paid', 'paid']);
     expect(w.waiting()).toEqual([]);
+  });
+});
+
+describe('re-review 2 and 3, end to end', () => {
+  it('MAX BANKS asks the first time; a yes remembers it ("Next time ..."), and the next exact credit from MAX BANKS is sure', async () => {
+    const w = await world({ splits: (at) => [split(at), split(at, { n: 2, totalMinor: 3000, ownShareMinor: 1500, people: [{ name: 'Max', owedMinor: 1500, status: 'open', ref: 'STASH-MM12' }] })] });
+    await w.land(fp('c1', 'MAX BANKS'));
+    expect(w.person().status).toBe('open');
+    ask(w);
+    const reply = await w.say('yes');
+    expect(reply[0].text).toContain("Next time MAX BANKS pays, I'll know it's Max.");
+    expect(getKnowledge(w.s(), 'payer_alias', 'max banks')).toMatchObject({ value: 'max' });
+    await w.land(fp('c2', 'MAX BANKS', { amount: 1500 }));
+    expect(w.person(2)).toMatchObject({ status: 'paid', paidTxnId: 'c2' });
+  });
+
+  it('a bacs credit from MAX POWER (pay, a payout) is asked about; a standing order from MAX POWER is sure', async () => {
+    const bacs = await world();
+    await bacs.land(fp('c1', 'MAX POWER', { type: 'bacs' }));
+    expect(bacs.person().status).toBe('open');
+    expect(bacs.waiting().map((q) => q.prompt)).toEqual([CHECK('MAX POWER')]);
+    const so = await world();
+    await so.land(fp('c1', 'MAX POWER', { type: 'standing_order' }));
+    expect(so.person()).toMatchObject({ status: 'paid', paidTxnId: 'c1' });
   });
 });
 

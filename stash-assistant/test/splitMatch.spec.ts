@@ -16,7 +16,8 @@ const share = (o: Partial<OpenShare> = {}): OpenShare => ({
   splitId: 'sp_1', ref: 'STASH-AB2C', name: 'Jay', owedMinor: 2000, leftMinor: 2000, createdDay: DAY, createdAt: `${DAY}T12:00:00.000Z`, spendKnown: true, ...o,
 });
 const priya = (o: Partial<OpenShare> = {}) => share({ ref: 'STASH-DE3F', name: 'Priya', ...o });
-const credit = (o: Partial<CreditIn> = {}): CreditIn => ({ amount: 2000, date: DAY, text: 'JAY OKAFOR', payer: 'JAY OKAFOR', ...o });
+// Re-review 3: a bank transfer the engine reads as from a person, unless a test says otherwise.
+const credit = (o: Partial<CreditIn> = {}): CreditIn => ({ amount: 2000, date: DAY, text: 'JAY OKAFOR', payer: 'JAY OKAFOR', transfer: true, person: true, ...o });
 
 describe('a reference in the bank text', () => {
   it('with or without the dash or a space, any case, as a whole word', () => {

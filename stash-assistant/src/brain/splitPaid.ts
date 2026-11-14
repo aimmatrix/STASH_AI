@@ -34,7 +34,7 @@ import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, hasUnclearMoney } from '../money';
 import { bankName } from '../engine/questions';
 import { categorise } from '../engine/categorise';
-import { slugKey } from '../engine/normalise';
+import { isPersonToPerson, slugKey } from '../engine/normalise';
 import {
   aliasLearned, decodeSplitAsk, encodeSplitAsk, heldFit, isCheckAsk, matchCredit, normalPayer, payerAgrees, refInText, MAX_NUDGES, nudgeDue,
   SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS, type NudgeShare, type OpenShare, type SplitAsk,
@@ -223,38 +223,19 @@ function supersede(state: UserState, q: Question, now: Date): void {
   q.answeredAt = now.toISOString();
 }
 
-/** A credit was netted as a share, or asked about as one: a split repayment, not a regular payer. */
-function splitCredits(state: UserState): Set<string> {
-  const out = new Set<string>();
-  for (const s of state.splits ?? []) for (const p of s.people) if (p.paidTxnId) out.add(p.paidTxnId);
-  for (const { a } of splitQuestions(state)) { if (a.c) out.add(a.c); for (const h of a.h ?? []) out.add(h.c); }
-  return out;
-}
-
-/** Debits that are a shop or a bill (not a payment to a person), and credits that make a regular payer. */
+/** Debits that are a shop or a bill (not a payment to a person). */
 const SHOP_DEBITS = new Set<TxnType>(['card', 'direct_debit']);
-const REGULAR_AFTER = 2;
 
 /**
  * Review finding 1c: has the person's own history shown this payer name as a shop or a bill they paid (a card payment or direct debit
- * to it), or as a regular payer (a credit from it in an income stream, or REGULAR_AFTER or more other credits from it on different
- * days that were not split repayments)? Then a credit from it is never sure by name ("JAY PIXELWORKS" they bought from, "MAX
- * TRANSPORT" that pays them): it asks, and a yes does not remember it as the friend.
+ * to it)? Then a credit from it is never sure ("JAY PIXELWORKS" they bought from): it asks, and a yes does not remember it as the
+ * friend. Re-review 1: money IN from the same name (an income stream, earlier credits) is not a sign: a flatmate who sends their rent
+ * share is still a friend, and any payer whose first name is not the friend's asks anyway unless the person confirmed it.
  */
 function seenAsBusiness(state: UserState, credit: Txn, payer: string): boolean {
   const key = normalPayer(payer);
   if (!key) return false;
-  const same = (t: Txn) => t.id !== credit.id && normalPayer(bankName(t)) === key;
-  if (state.txns.some((t) => t.amount < 0 && SHOP_DEBITS.has(t.type) && same(t))) return true;
-  const incomeIds = new Set((state.analysis?.incomes ?? []).flatMap((i) => i.txnIds));
-  const repaid = splitCredits(state);
-  const days = new Set<string>();
-  for (const t of state.txns) {
-    if (t.amount <= 0 || !same(t)) continue;
-    if (incomeIds.has(t.id)) return true;
-    if (!repaid.has(t.id)) days.add(t.date);
-  }
-  return days.size >= REGULAR_AFTER;
+  return state.txns.some((t) => t.id !== credit.id && t.amount < 0 && SHOP_DEBITS.has(t.type) && normalPayer(bankName(t)) === key);
 }
 
 /** Step 3: each new credit from the last SPLIT_MATCH_DAYS that no share or question holds yet. */
@@ -273,7 +254,8 @@ function matchCredits(state: UserState, now: Date): void {
     const payer = bankName(t);
     const text = `${t.description} ${t.counterparty ?? ''}`;
     const known = seenAsBusiness(state, t, payer);
-    const m = matchCredit({ amount: t.amount, date: t.date, text, payer, seen: known }, openShares(state));
+    const transfer = t.type === 'faster_payment' || t.type === 'standing_order';
+    const m = matchCredit({ amount: t.amount, date: t.date, text, payer, seen: known, transfer, person: isPersonToPerson(t) }, openShares(state));
     if (m.kind === 'none') continue;
     const hit = shareOf(state, { s: m.share.splitId, r: m.share.ref });
     if (!hit) continue;
