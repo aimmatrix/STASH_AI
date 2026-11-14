@@ -49,15 +49,19 @@ import type { CountryCode, CurrencyCode, IsoDay, LoyaltyScheme, Pence, PriceEvid
 export const TYPED_PRICE_MIN_PEOPLE = 2;
 /** OWNER QUESTION 12: a price is current for this many days; older ones are returned stale ("last seen"). */
 export const PRICE_FRESH_DAYS = 30;
-/** RULE B (run 8): the environment variable that turns sharing searched prices OFF ('0'). Read only by shareSearchPrices. */
+/** RULE B (run 8): the environment variable that turns sharing searched prices OFF. Read only by shareSearchPrices. */
 export const SHARE_SEARCH_PRICES_ENV = 'SHARE_SEARCH_PRICES';
+/** The values of SHARE_SEARCH_PRICES that turn sharing off (trimmed, any case). FAIL-SAFE: an operator's "off" is never read as on. */
+export const SHARE_SEARCH_PRICES_OFF: readonly string[] = ['0', 'false', 'off', 'no'];
 /**
  * RULE B (run 8, question 151; replaces run 7's constant SHARE_SEARCH_PRICES = false). Searched prices are stored and read back for
- * everyone whenever SEARCH_ENABLED is exactly '1', unless SHARE_SEARCH_PRICES is exactly '0' (the off switch for the day Parallel says
- * no). Off: nothing is written to or read from the searched rows, exactly as run 7.
+ * everyone whenever SEARCH_ENABLED is exactly '1', unless SHARE_SEARCH_PRICES is 0, false, off or no (trimmed, any case: the off switch
+ * for the day Parallel says no). Unset, empty or any other value keeps sharing on. Off: nothing is written to or read from the searched
+ * rows, exactly as run 7.
  */
 export function shareSearchPrices(env: Record<string, string | undefined>): boolean {
-  return env.SEARCH_ENABLED === '1' && env[SHARE_SEARCH_PRICES_ENV] !== '0';
+  const off = String(env[SHARE_SEARCH_PRICES_ENV] ?? '').trim().toLowerCase();
+  return env.SEARCH_ENABLED === '1' && !SHARE_SEARCH_PRICES_OFF.includes(off);
 }
 /** Task 16.1: a searched regular price is used without a new search while seen at most this many days before today. */
 export const SEARCH_PRICE_FRESH_DAYS = 7;
@@ -97,6 +101,13 @@ const SIZE_TOKEN = /^(?:\d+x)?\d+(?:\.\d+)?(?:ml|cl|l|g|kg|pint|pack|oz|lb)$/;
  * (a brand, 'organic', 'free range'): too specific is the safe side. null when nothing usable is left (no letter, or too long).
  */
 export function itemKeyOf(label: string): string | null {
+  const s = keyWords(label);
+  if (!s || !/[a-z]/.test(s) || s.length > ITEM_KEY_MAX) return null;
+  return s;
+}
+
+/** itemKeyOf's words with no length or letter check (a page title can be longer than a key). */
+function keyWords(label: string): string {
   let s = String(label ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
   s = s.replace(/&/g, ' and ').replace(/['‘’`]/g, '');
   // A decimal point between digits is part of a size; every other mark is a word break.
@@ -105,9 +116,7 @@ export function itemKeyOf(label: string): string | null {
     const amount = n.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
     return ` ${packs ? `${Number(packs)}x` : ''}${amount}${UNIT[unit] ?? unit} `;
   });
-  s = s.replace(/\s+/g, ' ').trim();
-  if (!s || !/[a-z]/.test(s) || s.length > ITEM_KEY_MAX) return null;
-  return s;
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 /** The size in an item key ('1.13l', '6x330ml'), or null when the key names none. */
@@ -304,11 +313,18 @@ export interface SearchedPriceObservation {
   /** The loyalty offer's end date, when the page printed one. */
   loyaltyEnds?: IsoDay | null;
   today: IsoDay;
-  /** The asker's own names (their first name and surname): an item key holding one is not kept. Read for that check only, never stored. */
+  /**
+   * The matched page's own title (and heading): every word and the size of the item key must stand in it (titleCoversItemKey), so a
+   * price for another product or size is never kept under the asker's words. Read for that check only, never stored.
+   */
+  title: string;
+  /** The asker's words for the item, before cleaning: refused when 15.4's typed-label rules would refuse them. Never stored. */
+  said?: string;
+  /** The asker's own names (first name, surname, contacts): an item key or words holding one is not kept. Never stored. */
   personNames?: readonly string[];
 }
 
-export type SearchedAddRefusal = 'source' | 'country' | 'currency' | 'shop' | 'item' | 'amount' | 'url' | 'day';
+export type SearchedAddRefusal = 'source' | 'country' | 'currency' | 'shop' | 'item' | 'title' | 'amount' | 'url' | 'day';
 
 /** The primary key: country, shop, item, day, regular price. */
 export type PriceRowKey = Pick<StoredPriceRow, 'country' | 'shopKey' | 'itemKey' | 'seenDay' | 'priceMinor'>;
@@ -784,6 +800,41 @@ export function searchedItemKey(itemKey: unknown, personNames: readonly string[]
   return itemKey;
 }
 
+/** Little words a page title may leave out. */
+const TITLE_FILLER = new Set(['and', 'of', 'the', 'a', 'an', 'with', 'in', 'x']);
+/** A word with a plain plural 's' taken off ('pints' -> 'pint', 'pizzas' -> 'pizza'); short words and 'ss' are left. */
+const singularWord = (w: string): string => (/^[a-z]+$/.test(w) && w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+/** Millilitres in a pint, as UK shops print it ('4 Pints' = '2.272L'). */
+const ML_PER_PINT = 568;
+/** A size token written one way: volume in ml, weight in g, a pint as ml; a multipack keeps its count ('4x415g', '1pint' -> '568ml'). */
+function canonicalSize(token: string): string | null {
+  const m = /^(?:(\d+)x)?(\d+(?:\.\d+)?)(ml|cl|l|g|kg|pint|pack|oz|lb)$/.exec(token);
+  if (!m) return null;
+  const n = Number(m[2]);
+  const [value, unit] = m[3] === 'l' ? [n * 1000, 'ml'] : m[3] === 'cl' ? [n * 10, 'ml'] : m[3] === 'pint' ? [n * ML_PER_PINT, 'ml']
+    : m[3] === 'kg' ? [n * 1000, 'g'] : [n, m[3]];
+  return `${m[1] ? `${Number(m[1])}x` : ''}${Math.round(value * 1000) / 1000}${unit}`;
+}
+
+/**
+ * Task 16.1 review finding 1: does the matched page's title name exactly this item? Every word of the key (bar TITLE_FILLER; a plain
+ * plural 's' ignored) and every size in it (units written one way: '1pint' = '568ml', '1l' = '1000ml', '1kg' = '1000g') must stand in
+ * the title. 'semi skimmed milk 1pint' is not covered by 'Semi Skimmed Milk 2.272L, 4 Pints'; 'chicken breast fillets 1kg' is not
+ * covered by 'Chicken Thighs 1kg'; 'kwabenas milk' is not covered by any shop's title. FAIL-SAFE: not covered = not kept (the person
+ * still gets their own answer).
+ */
+export function titleCoversItemKey(itemKey: string, title: string): boolean {
+  const have = keyWords(title).split(' ').filter(Boolean);
+  if (have.length === 0) return false;
+  const words = new Set(have.filter((t) => !SIZE_TOKEN.test(t)).map(singularWord));
+  const sizes = new Set(have.map(canonicalSize).filter((x): x is string => x !== null));
+  const want = String(itemKey ?? '').split(' ').filter(Boolean);
+  if (!want.some((t) => !SIZE_TOKEN.test(t))) return false;
+  return want.every((t) => (SIZE_TOKEN.test(t)
+    ? (canonicalSize(t) !== null && sizes.has(canonicalSize(t) as string))
+    : TITLE_FILLER.has(t) || words.has(singularWord(t))));
+}
+
 /** A main shop's key as a searched row keeps it: shopKeyOf's own key, never a small format ('TESCO EXPRESS'). */
 const searchedShopOk = (shopKey: unknown): shopKey is string =>
   typeof shopKey === 'string' && shopKeyOf(shopKey) === shopKey && smallFormatOf(shopKey) === null;
@@ -801,17 +852,24 @@ function checkSearched(o: SearchedPriceObservation): { regular: SearchedPriceRow
   if (!Object.prototype.hasOwnProperty.call(COUNTRIES, o.country)) return 'country';
   if (e.currency !== COUNTRIES[o.country].currency) return 'currency';
   if (!searchedShopOk(o.shopKey)) return 'shop';
-  const itemKey = searchedItemKey(o.itemKey, Array.isArray(o.personNames) ? o.personNames : []);
+  const names = Array.isArray(o.personNames) ? o.personNames : [];
+  const itemKey = searchedItemKey(o.itemKey, names);
   if (!itemKey) return 'item';
+  // Review finding 4: the asker's own words pass the same typed-label rules as a typed price (question 120): "Kwabena's milk", "milk
+  // for Jayden" are refused here even when the cleaned key ('milk') is plain. Read only, never stored.
+  if (o.said !== undefined && shareableTypedLabel(String(o.said), names) === null) return 'item';
+  if (typeof o.title !== 'string' || !titleCoversItemKey(itemKey, o.title)) return 'title';
   if (!isMinor(e.amountMinor) || e.amountMinor > PRICE_MAX_MINOR[e.currency]) return 'amount';
   const url = searchedUrl(e.url);
   if (!url) return 'url';
   if (!isDay(o.today) || !isDay(e.seenDay) || !searchedFresh(e.seenDay, o.today)) return 'day';
   const base = { country: o.country, shopKey: o.shopKey, itemKey, currency: e.currency, url, seenDay: e.seenDay };
   const regular: SearchedPriceRow = { ...base, loyalty: 'regular', priceMinor: e.amountMinor, endsDay: null };
-  // A loyalty price is its own row (never mixed with the regular one), kept only when it is a real one; anything else drops it.
-  const loyaltyOk = isMinor(e.loyaltyMinor) && e.loyaltyMinor < e.amountMinor && LOYALTY_SCHEMES.includes(e.loyaltyScheme as LoyaltyScheme);
-  const ends = isDay(o.loyaltyEnds) && o.loyaltyEnds >= o.today ? o.loyaltyEnds : null;
+  // A loyalty price is its own row (never mixed with the regular one), kept only when it is a real one; anything else drops it. An end
+  // date already past drops it too (review finding 3: never 7 more days for an offer that has ended); no end date read = 7 days.
+  const ends = isDay(o.loyaltyEnds) ? o.loyaltyEnds : null;
+  const loyaltyOk = isMinor(e.loyaltyMinor) && e.loyaltyMinor < e.amountMinor && LOYALTY_SCHEMES.includes(e.loyaltyScheme as LoyaltyScheme)
+    && (ends === null || ends >= o.today);
   const loyalty: SearchedPriceRow | null = loyaltyOk
     ? { ...base, loyalty: e.loyaltyScheme as LoyaltyScheme, priceMinor: e.loyaltyMinor as number, endsDay: ends }
     : null;

@@ -627,6 +627,17 @@ export async function groceryPrice(input: GroceryPriceInput, deps: GroceryPriceD
 export interface GroceryFound {
     evidence: PriceEvidence;
     loyaltyEnds: IsoDay | null;
+    /**
+     * The matched page's OWN title and first heading (from the page Parallel read, never the model's words), so the caller keeps a
+     * price only under an item key the page really names (prices/book.ts titleCoversItemKey). '' when the page has neither.
+     */
+    title: string;
+}
+
+/** A page's own title and its first '# ' heading, one per line (the words the shop prints for the product). */
+export function pageTitleOf(src: Pick<GrocerySource, 'title' | 'text'>): string {
+    const heading = /^#\s+(.+)$/m.exec(src.text)?.[1] ?? '';
+    return [src.title ?? '', heading].map((t) => t.trim()).filter(Boolean).join('\n').slice(0, 400);
 }
 
 /** groceryPrice, with the loyalty offer's end date (task 16.1). The same requests, the same checks, the same evidence. */
@@ -720,7 +731,7 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
                     const loyaltyEnds = res.evidence.loyaltyMinor !== undefined
                         ? offerEndDay(`${sanitizeFreeText(r.loyaltyText, 160)}\n${sources[i].text}`, input.today)
                         : null;
-                    return { evidence: res.evidence, loyaltyEnds };
+                    return { evidence: res.evidence, loyaltyEnds, title: pageTitleOf(sources[i]) };
                 }
             }
         }

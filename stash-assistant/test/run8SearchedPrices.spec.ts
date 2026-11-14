@@ -9,10 +9,10 @@ import { removeUser } from '../src/brain/identity';
 import { basketLine } from '../src/copy/basket';
 import { withCurrency } from '../src/money';
 import {
-  SEARCH_PRICE_FRESH_DAYS, searchedItemKey, searchedUrl, shareSearchPrices, type SearchedPriceObservation,
+  SEARCH_PRICE_FRESH_DAYS, searchedItemKey, searchedUrl, shareSearchPrices, titleCoversItemKey, type SearchedPriceObservation,
 } from '../src/prices/book';
 import { priceFromStore, searchRung, type LadderCtx } from '../src/prices/lookup';
-import { offerEndDay } from '../src/search/grocery';
+import { offerEndDay, pageTitleOf } from '../src/search/grocery';
 import { globalFor } from '../src/search/quota';
 import { lookupGroceryPrice, type SearchDeps } from '../src/search/service';
 import { createSqliteStore, loadSqlite, SCHEMA_VERSION, type SqliteStore } from '../src/store/sqlite';
@@ -42,17 +42,17 @@ function person(userId: string, name = 'Priya Ramanathan', phone = '+44770090012
 /** A Tesco milk page Parallel serves and a model reads. Change `regular`, `loyalty`, `offer` or `acquired` to change the page. */
 function world() {
   const w = {
-    regular: 250, loyalty: 200 as number | null, offer: 'Offer valid for delivery from 05/11/2026 until 25/11/2026', acquired: DAY,
+    regular: 250, loyalty: 200 as number | null, offer: 'Offer valid for delivery from 05/11/2026 until 25/11/2026', acquired: DAY, title: TITLE,
     bodies: [] as { url: string; body: string }[], modelCalls: 0,
   };
-  const page = () => `# ${TITLE}\n\n${w.loyalty !== null ? `${pounds(w.loyalty)} Clubcard Price ` : ''}${pounds(w.regular)}\n\n£0.88/litre\n\n${w.offer}\n\nQuantity\n\nAdd\n`;
+  const page = () => `# ${w.title}\n\n${w.loyalty !== null ? `${pounds(w.loyalty)} Clubcard Price ` : ''}${pounds(w.regular)}\n\n£0.88/litre\n\n${w.offer}\n\nQuantity\n\nAdd\n`;
   const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
   const fetchImpl = (async (input: string, init: RequestInit) => {
     const url = String(input);
     w.bodies.push({ url, body: String(init.body) });
     if (url.endsWith('/v1/search')) return json({ results: [{ url: URL_MILK, title: 'Milk', excerpts: [pounds(w.regular)] }] });
     if (url.endsWith('/v1/extract')) {
-      return json({ results: [{ url: URL_MILK, title: `${TITLE} - Tesco Groceries`, excerpts: [page()], full_content: page(), acquired_at: `${w.acquired}T09:00:00Z` }], errors: [] });
+      return json({ results: [{ url: URL_MILK, title: `${w.title} - Tesco Groceries`, excerpts: [page()], full_content: page(), acquired_at: `${w.acquired}T09:00:00Z` }], errors: [] });
     }
     throw new Error(`unexpected ${url}`);
   }) as unknown as typeof fetch;
@@ -61,7 +61,7 @@ function world() {
     structured: async () => {
       w.modelCalls += 1;
       return { readings: [{
-        sourceIndex: 0, isProductPage: true, isWantedItem: true, isAdultProduct: false, title: TITLE, price: w.regular / 100, priceText: pounds(w.regular),
+        sourceIndex: 0, isProductPage: true, isWantedItem: true, isAdultProduct: false, title: w.title, price: w.regular / 100, priceText: pounds(w.regular),
         loyaltyPrice: w.loyalty === null ? null : w.loyalty / 100, loyaltyText: w.loyalty === null ? null : `${pounds(w.loyalty)} Clubcard Price`,
       }] };
     },
@@ -82,7 +82,7 @@ const searched = (o: Partial<PriceEvidence> = {}): PriceEvidence => ({
   amountMinor: 250, currency: 'GBP', source: 'search', seenDay: DAY, shop: 'Tesco', url: URL_MILK, loyaltyMinor: 200, loyaltyScheme: 'clubcard', ...o,
 });
 const obs = (o: Partial<SearchedPriceObservation> = {}): SearchedPriceObservation => ({
-  country: 'GB', shopKey: 'TESCO', itemKey: MILK_KEY, evidence: searched(), today: DAY, ...o,
+  country: 'GB', shopKey: 'TESCO', itemKey: MILK_KEY, evidence: searched(), today: DAY, title: TITLE, ...o,
 });
 const findAt = (s: Store, today: string) => s.prices.findSearched({ country: 'GB', shopKey: 'TESCO', itemKey: MILK_KEY, today });
 
@@ -110,6 +110,14 @@ describe('the switch (rule B, run 8)', () => {
     expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: '1' })).toBe(true);
     expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: '' })).toBe(true);
     expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: '0' })).toBe(false);
+    // Review finding 2: trimmed, any case; 0 / false / off / no turn it off, any other value keeps it on.
+    const table: [string | undefined, boolean][] = [
+      [undefined, true], ['', true], ['   ', true], ['1', true], ['yes', true], ['on', true], ['true', true], ['00', true], ['nope', true],
+      ['0', false], [' 0 ', false], ['false', false], ['FALSE', false], [' False', false], ['off', false], ['OFF ', false], ['Off', false],
+      ['no', false], ['NO', false], ['\tno\n', false],
+    ];
+    for (const [value, on] of table) expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: value }), JSON.stringify(value)).toBe(on);
+    for (const [value] of table) expect(shareSearchPrices({ SHARE_SEARCH_PRICES: value }), `search off, ${JSON.stringify(value)}`).toBe(false);
     expect(shareSearchPrices({ SEARCH_ENABLED: 'true' })).toBe(false);
     expect(shareSearchPrices({ SHARE_SEARCH_PRICES: '1' })).toBe(false);
     expect(SEARCH_PRICE_FRESH_DAYS).toBe(7);
@@ -227,9 +235,16 @@ describe.each(STORES)('searched prices on the %s', (_name, make) => {
     expect(t.prices.addSearched(obs({ loyaltyEnds: null }))).toEqual({ ok: true });
     expect(findAt(t, addDay(DAY, 7))?.loyaltyMinor).toBe(200);
     expect(findAt(t, addDay(DAY, 8))).toBeNull();
-    // An end date already past when written is not kept as one (the 7-day rule applies); a loyalty price not below the regular is dropped.
+    // Review finding 3: an end date already past when written drops the loyalty row (never 7 more days); the regular price is kept.
+    expect(t.prices.searchedSize()).toBe(2);
     expect(t.prices.addSearched(obs({ loyaltyEnds: addDay(DAY, -1) }))).toEqual({ ok: true });
-    expect(findAt(t, addDay(DAY, 7))?.loyaltyMinor).toBe(200);
+    expect(t.prices.searchedSize()).toBe(1);
+    expect(findAt(t, DAY)).toEqual(searched({ loyaltyMinor: undefined, loyaltyScheme: undefined }));
+    expect(findAt(t, DAY)).not.toHaveProperty('loyaltyMinor');
+    // An end date of today still counts (the offer runs through its last day). A loyalty price not below the regular is dropped.
+    expect(t.prices.addSearched(obs({ loyaltyEnds: DAY }))).toEqual({ ok: true });
+    expect(findAt(t, DAY)?.loyaltyMinor).toBe(200);
+    expect(findAt(t, addDay(DAY, 1))).not.toHaveProperty('loyaltyMinor');
     expect(t.prices.addSearched(obs({ evidence: searched({ loyaltyMinor: 250 }) }))).toEqual({ ok: true });
     expect(findAt(t, DAY)).not.toHaveProperty('loyaltyMinor');
     // A row dated after the asker's today is never used.
@@ -304,7 +319,7 @@ describe('nothing personal in a stored row', () => {
     const w = world();
     const lookups = ["Zebediah's semi skimmed milk for my mum", 'zebediahs milk', 'quuxworth bread', 'semi skimmed milk 07700900777', 'Zebediah Quuxworth'];
     for (const item of lookups) await lookupGroceryPrice('u_zebediah_marker', { ...milk, item }, deps(s, w));
-    expect(s.prices.addSearched(obs({ itemKey: 'bread', evidence: searched({ url: `${URL_MILK}?q=zebediah+quuxworth&ref=7700900777#mum` }) }))).toEqual({ ok: true });
+    expect(s.prices.addSearched(obs({ itemKey: 'bread', title: 'Tesco White Bread 800G', evidence: searched({ url: `${URL_MILK}?q=zebediah+quuxworth&ref=7700900777#mum` }) }))).toEqual({ ok: true });
     s.close();
 
     const r = raw(file);
@@ -329,6 +344,95 @@ describe('nothing personal in a stored row', () => {
     for (const k of ['sarah jones', 'jay bread', 'mums cake', 'bread for jay']) expect(searchedItemKey(k), k).toBeNull();
     expect(searchedUrl('https://WWW.Tesco.com/p/1?q=milk#x')).toBe('https://www.tesco.com/p/1');
     for (const u of ['http://www.tesco.com/p', 'https://user:pw@tesco.com/p', 'ftp://tesco.com/p', 'not a url', `https://tesco.com/${'a'.repeat(400)}`]) expect(searchedUrl(u), u).toBeNull();
+  });
+});
+
+// =====================================================================================================================
+describe('review findings 1 and 4: a price is kept only under a key the page itself names, and never under a person\'s words', () => {
+  it('the page title must hold every word and the size of the key, units written one way', () => {
+    const cases: [string, string, boolean][] = [
+      ['semi skimmed milk', TITLE, true],
+      ['semi skimmed milk 4pint', TITLE, true],
+      ['semi skimmed milk 2.272l', TITLE, true],
+      ['semi skimmed milk 2272ml', TITLE, true],
+      ['semi skimmed milk 1pint', TITLE, false], // the reviewer's case: a 4-pint price is not a 1-pint price
+      ['whole milk', TITLE, false],
+      ['chicken breast fillets 1kg', 'Tesco Chicken Thighs 1kg', false], // the reviewer's case
+      ['chicken breast fillets 1kg', 'Tesco British Chicken Breast Fillets 1000g', true],
+      ['chicken breast fillets 1kg', 'Tesco British Chicken Breast Fillets 650g', false],
+      ['milk 1l', 'Cravendale Filtered Milk 1 Litre', true],
+      ['milk 1l', 'Milk 1000ml', true],
+      ['milk 1l', 'Milk 100cl', true],
+      ['milk 1pint', 'Milk 568ml', true],
+      ['heinz beans 4x415g', 'Heinz Baked Beans In Tomato Sauce 4 X 415G', true],
+      ['heinz beans 415g', 'Heinz Baked Beans In Tomato Sauce 4 X 415G', false], // one tin is not the four-pack
+      ['frozen pizzas', 'Chicago Town Frozen Pizza 2 Pack', true],
+      ['beans and toast', 'Beans Toast', true],
+      ['kwabenas milk', TITLE, false],
+      ['semi skimmed milk', '', false],
+      ['1l', 'Milk 1 Litre', false], // a size alone names no item
+    ];
+    for (const [key, title, covered] of cases) expect(titleCoversItemKey(key, title), `${key} | ${title}`).toBe(covered);
+    expect(pageTitleOf({ title: 'Milk - Tesco Groceries', text: 'intro\n# Tesco British Semi Skimmed Milk 2.272L\n£2.50' })).toBe('Milk - Tesco Groceries\nTesco British Semi Skimmed Milk 2.272L');
+    expect(pageTitleOf({ title: null, text: 'no heading' })).toBe('');
+  });
+
+  it.each(STORES)('%s: "semi skimmed milk 1 pint" matched to a 4-pint page is answered for that person and never stored', async (_name, make) => {
+    const s = make();
+    s.put(person('u1'));
+    s.put(person('u2'));
+    const w = world();
+    const one = await lookupGroceryPrice('u1', { ...milk, item: 'semi skimmed milk 1 pint' }, deps(s, w));
+    expect(one.evidence).toEqual(searched()); // the person still gets their answer, as before
+    expect(s.prices.searchedSize()).toBe(0);
+    const before = w.bodies.length;
+    await lookupGroceryPrice('u2', { ...milk, item: 'semi skimmed milk 1 pint' }, deps(s, w));
+    expect(w.bodies.length).toBe(before + 2); // nothing kept, so the next person searches
+    // The right size is kept: "4 pints" and "2.272 litre" are this page.
+    await lookupGroceryPrice('u1', { ...milk, item: 'semi skimmed milk 4 pints' }, deps(s, w));
+    expect(s.prices.findSearched({ country: 'GB', shopKey: 'TESCO', itemKey: 'semi skimmed milk 4pint', today: DAY })?.amountMinor).toBe(250);
+  });
+
+  it.each(STORES)('%s: "chicken breast fillets 1kg" matched to a chicken thigh page is never stored', async (_name, make) => {
+    const s = make();
+    s.put(person('u1'));
+    const w = world();
+    Object.assign(w, { title: 'Tesco Chicken Thighs 1kg', regular: 375, loyalty: null, offer: '' });
+    const r = await lookupGroceryPrice('u1', { ...milk, item: 'chicken breast fillets 1kg' }, deps(s, w));
+    expect(r.evidence?.amountMinor).toBe(375); // the half-the-words match still answers the person, as in run 7
+    expect(s.prices.searchedSize()).toBe(0);
+  });
+
+  it.each(STORES)('%s: a person-shaped word is never a shared key (the 15.4 typed-label rules, reused)', async (_name, make) => {
+    const s = make();
+    const u = person('u1', 'Ama Mensah');
+    u.knowledge = [{ id: 'k1', kind: 'contact', key: 'Kwabena', value: 'friend', source: 'said', at: '2026-11-09T09:00:00.000Z', status: 'active' }];
+    s.put(u);
+    const w = world();
+    for (const item of ['kwabenas milk', 'Kwabena semi skimmed milk', 'mensahs semi skimmed milk']) {
+      expect((await lookupGroceryPrice('u1', { ...milk, item }, deps(s, w))).status, item).toBe('ok'); // the person still gets their answer
+    }
+    expect(s.prices.searchedSize()).toBe(0);
+    // "for Kwabena" (a contact) is taken off before anything is kept: only the plain key is stored, never the name.
+    await lookupGroceryPrice('u1', { ...milk, item: 'semi skimmed milk for kwabena' }, deps(s, w));
+    expect(s.prices.searchedSize()).toBe(2);
+    expect(findAt(s, DAY)?.amountMinor).toBe(250);
+    for (const key of ['semi skimmed milk for kwabena', 'kwabenas milk', 'kwabena semi skimmed milk']) {
+      expect(s.prices.findSearched({ country: 'GB', shopKey: 'TESCO', itemKey: key, today: DAY }), key).toBeNull();
+    }
+    const t = make();
+    t.put(u);
+    // Direct: the asker's words and the key both pass shareableTypedLabel, with their names.
+    expect(t.prices.addSearched(obs({ said: "Kwabena's semi skimmed milk" }))).toEqual({ ok: false, reason: 'item' }); // unknown possessive
+    expect(t.prices.addSearched(obs({ said: 'semi skimmed milk for Jayden' }))).toEqual({ ok: false, reason: 'item' }); // unknown word after "for"
+    expect(t.prices.addSearched(obs({ said: 'semi skimmed milk for Sarah', itemKey: 'semi skimmed milk for sarah' }))).toEqual({ ok: false, reason: 'item' });
+    expect(t.prices.addSearched(obs({ itemKey: 'kwabenas semi skimmed milk', personNames: ['Kwabena'] }))).toEqual({ ok: false, reason: 'item' });
+    expect(t.prices.addSearched(obs({ itemKey: 'kwabenas semi skimmed milk' }))).toEqual({ ok: false, reason: 'title' }); // no shop's title holds a name
+    expect(t.prices.searchedSize()).toBe(0);
+    // "milk for my mum" / "for Sarah": the tail goes, and only the plain key is kept.
+    expect(t.prices.addSearched(obs({ said: 'semi skimmed milk for my mum' }))).toEqual({ ok: true });
+    expect(t.prices.addSearched(obs({ said: 'semi skimmed milk for Sarah' }))).toEqual({ ok: true });
+    expect(t.prices.searchedSize()).toBe(2);
   });
 });
 

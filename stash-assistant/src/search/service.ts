@@ -17,6 +17,7 @@
 
 import type { IsoDay, LlmClient, PriceEvidence } from '../types';
 import { itemKeyOf, shareSearchPrices, shopKeyOf, type PriceBook } from '../prices/book';
+import { activeKnowledge } from '../brain/knowledge';
 import { isSearchableQuery, type ShoppingOfferV1, type ShoppingRequestV1, type ShoppingStatus } from './contract';
 import { GroceryLookupFailed, findGroceryShop, groceryLookup, groceryQuery, type GroceryPriceInput } from './grocery';
 import { isSupportedMarket, sanitizeShoppingRequest } from './offers';
@@ -210,10 +211,19 @@ export async function lookupGroceryPrice(userId: string, input: GroceryPriceInpu
         if (!found) return none('empty');
         if (book && place) {
             // Rule A held (grocery.ts checked the amount is in the page text). A newer search replaces the row; a refusal keeps nothing.
-            // The person's own names are passed only so a key holding one is refused ("zebediahs milk"); they are never stored.
-            const personNames = String(deps.store.get(userId)?.profile?.name ?? '').split(/\s+/).filter(Boolean);
+            // Kept only when the page's own title names every word and the size of the key (review finding 1), and the asker's words
+            // pass the typed-label rules (finding 4). Their words, the title and their names (first name, surname, contacts) are read
+            // for those checks only; none of them is stored.
+            const state = deps.store.get(userId);
+            const personNames = [
+                ...String(state?.profile?.name ?? '').split(/\s+/),
+                ...(state ? activeKnowledge(state, 'contact').map((k) => k.key) : []),
+            ].filter(Boolean);
             try {
-                book.addSearched({ country: 'GB', ...place, evidence: found.evidence, loyaltyEnds: found.loyaltyEnds, today: input.today, personNames });
+                book.addSearched({
+                    country: 'GB', ...place, evidence: found.evidence, loyaltyEnds: found.loyaltyEnds, today: input.today,
+                    title: found.title, said: input.item, personNames,
+                });
             } catch {
                 // The book is shared evidence, never needed for this person's answer.
             }
