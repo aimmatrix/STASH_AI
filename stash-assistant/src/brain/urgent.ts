@@ -10,6 +10,8 @@
 // did not go (deliveryNotSent) is not marked told, and the next try waits URGENT_RETRY_MS so a refusal never repeats every minute.
 // Called after new transactions land (brain/events.ts afterNewTxns), at every scheduler slot and every real-clock tick (scheduler.ts).
 // With the switch unset this returns at once and changes nothing.
+// DECISION (task 17.3, accepted by the orchestrator in review round 1): owe reminders go on OWE_ENABLED=1 alone. The brief put the
+// owed reminder under URGENT_NOTES_ENABLED, but then a "Remind you then?" yes would never be kept with that switch off.
 // Run 8 task 17.3 (OWE_ENABLED=1): the owed reminder (owe_reminder) and "Looks like you paid Jay £20. Mark it done?" (a 'question', window
 // only: no template) go through this sender too, so with OWE_ENABLED=1 it runs even when URGENT_NOTES_ENABLED is unset (then it sends
 // the owe notes only; the split notes keep riding as in run 7). With both switches unset it returns at once and changes nothing.
@@ -59,11 +61,13 @@ export async function sendUrgent(deps: Deps, state: UserState, now: Date): Promi
   let count = flags.urgentDay === today ? Math.max(0, flags.urgentCount ?? 0) : 0;
   const out: OutboundMessage[] = [];
   while (count < URGENT_PER_DAY) {
-    const note = urgentDue(deps, state, now)[0];
-    if (!note) break;
     const route = deps.send.route?.(profile.userId) ?? { via: 'free' as const };
-    // Outside the window: only its approved template, one a day. Otherwise it waits for the window (not tried, nothing recorded).
-    if (route.via === 'template' && (!note.template || route.usedToday || !route.ready(note.template.name))) break;
+    // Outside the window: only its approved template, one a day. A note that cannot go now waits for the window (not tried, nothing
+    // recorded) and is skipped, so it never holds back a later note that can go (task 17.3 review round 1, finding 2: a window-only
+    // "Mark it done?" held back every owed reminder; a split note without its template held back the ones behind it).
+    const canGo = (n: UrgentNote): boolean => route.via !== 'template' || (!!n.template && !route.usedToday && route.ready(n.template.name));
+    const note = urgentDue(deps, state, now).find(canGo);
+    if (!note) break;
     const opts = templateOpts(note.template);
     const m = opts ? await deps.send(profile.userId, note.kind, note.text, opts) : await deps.send(profile.userId, note.kind, note.text);
     out.push(m);

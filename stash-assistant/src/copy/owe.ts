@@ -29,7 +29,15 @@ export function readBack(i: { name: string; amount: Pence; label?: string; curre
   return `Got it: you owe ${i.name} ${amt(i.amount, i.currency)}${forLabel(i.label)}. ${WHEN_QUESTION(i.name)}`;
 }
 
-/** The best day (engine/owe.ts bestPayDay). `asks` = the line ends with "Remind you then?". */
+/** "Remind you Friday?", "Remind you tomorrow?", "Remind you on Fri 20 Nov?". */
+export function remindAsk(day: IsoDay, today: IsoDay): string {
+  const w = dayWord(day, today);
+  return w === 'tomorrow' || diffDays(today, day) <= 6 ? `Remind you ${w}?` : `Remind you on ${w}?`;
+}
+
+const capFirst = (s: string): string => `${s.charAt(0).toLocaleUpperCase('en-GB')}${s.slice(1)}`;
+
+/** The best day (engine/owe.ts bestPayDay). `asks` = the line ends with "Remind you ...?". */
 export function dayLine(c: PayDayChoice, i: { name: string; amount: Pence; currency: CurrencyCode; today: IsoDay }): { text: string; asks: boolean } {
   const owed = amt(i.amount, i.currency);
   switch (c.kind) {
@@ -46,6 +54,26 @@ export function dayLine(c: PayDayChoice, i: { name: string; amount: Pence; curre
         return { text: `Paying today puts you ${week(c.over, i.currency)} over this week, and ${owed} is more than a whole week's money. ${day} is the easiest day. Remind you then?`, asks: true };
       }
       return { text: `Paying today puts you ${week(c.over, i.currency)} over this week. ${day} is better. Remind you then?`, asks: true };
+    }
+    case 'week_over': {
+      // Review round 1, finding 5: the week figure is the same whichever day, so payday is offered because the money is there then,
+      // never as if it took the week back under.
+      const when = dayWord(c.day, i.today);
+      const why = c.payday ? ` ${capFirst(when)} is payday, so you'll have the money then.` : '';
+      return { text: `Paying ${i.name} ${owed} this week puts you ${week(c.over, i.currency)} over, whichever day you pay.${why} ${remindAsk(c.day, i.today)}`, asks: true };
+    }
+    case 'by': {
+      const when = dayWord(c.day, i.today);
+      const payday = c.payday ? ` (payday)` : '';
+      if (c.left >= 0) {
+        const room = c.sameWeek ? `you'll still have ${week(c.left, i.currency)} for the week` : 'that week has room for it';
+        return { text: `${capFirst(when)}${payday} works: ${room}. ${remindAsk(c.day, i.today)}`, asks: true };
+      }
+      const over = week(-c.left, i.currency);
+      const text = c.sameWeek
+        ? `Paying ${i.name} ${owed} by ${when}${payday} puts you ${over} over this week.`
+        : `${owed} is more than a whole week's money, so paying on ${when}${payday} puts you ${over} over that week.`;
+      return { text: `${text} ${remindAsk(c.day, i.today)}`, asks: true };
     }
   }
 }

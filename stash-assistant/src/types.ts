@@ -916,8 +916,13 @@ export interface OweRecord {
   id: string;
   name: string;
   amountMinor: Pence;
-  /** Paid so far ("paid Jay 10"): the record closes when it reaches amountMinor. */
+  /** Paid so far ("paid Jay 10"): the record closes when it reaches amountMinor. The sum of `payments`. */
   paidMinor?: Pence;
+  /**
+   * Review round 1 (finding 1): each payment recorded, by text ("I paid Jay £10") or by a yes to a bank payment. A text part is linked to
+   * the bank payment it was once that shows (engine/owe.ts textPartLinks), so the same money is never asked about or counted twice.
+   */
+  payments?: { minor: Pence; day: IsoDay; at: IsoTime; via: 'text' | 'bank'; txnId?: string }[];
   currency: CurrencyCode;
   label?: string;
   createdDay: IsoDay;
@@ -925,14 +930,14 @@ export interface OweRecord {
   status: 'open' | 'paid' | 'cancelled';
   closedAt?: IsoTime;
   /** The answer to "When does Jay need it?". */
-  need?: 'today' | 'week' | 'no_rush';
+  need?: 'today' | 'week' | 'no_rush' | 'day';
   /** The day Stash said is best (engine/owe.ts bestPayDay). */
   payOn?: IsoDay;
   /** A reminder goes on this day (one, brain/urgent.ts); set by a yes to "Remind you then?". */
   remindOn?: IsoDay;
   remindedAt?: IsoTime;
   /** A bank payment out that looks like this one: "Looks like you paid Jay £20. Mark it done?" (asked once; never done without a yes). */
-  check?: { txnId: string; askedAt?: IsoTime; msgId?: string };
+  check?: { txnId: string; amountMinor: Pence; askedAt?: IsoTime; msgId?: string };
   /** Bank payments the person said were NOT this one (never asked about again). */
   notTxnIds?: string[];
   /** The bank payment a yes said was this one. */

@@ -21,14 +21,13 @@
 // read here. "paid Jay" and "cancel what I owe Jay" are read only while something is owed to Jay.
 // PRIVACY: first names only ("Jay Smith" keeps "Jay"); no bank detail is ever stored on a record or put in a message (the check names
 // the friend as the person typed them, never the bank's payee text). Records are never put in a model prompt or a log.
-import type { CurrencyCode, OweRecord, Pence, Snapshot, UndoChange, UserState } from '../types';
+import type { CurrencyCode, IsoDay, OweRecord, Pence, Snapshot, UndoChange, UserState } from '../types';
 import { oweOn } from '../features';
 import { hasUnclearMoney, moneyMentions } from '../money';
-import { localMinutes, toLocalIsoDay } from '../clock';
+import { addDays, localMinutes, toLocalIsoDay, weekdayOf, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { SPLIT_MAX_MINOR } from '../engine/split';
-import { businessName } from '../engine/splitMatch';
-import { bankPaymentFor, bestPayDay, nextPayday, oweLeft, OWE_MAX_OPEN, type OweNeed } from '../engine/owe';
+import { bankPaymentFor, bestPayDay, NAME_TITLES, nextPayday, notAPerson, oweLeft, OWE_MAX_OPEN, textPartLinks, type OweNeed } from '../engine/owe';
 import { pageAmount } from '../split/page';
 import { oweReminderTemplate } from '../transport/templates';
 import * as copy from '../copy/owe';
@@ -84,11 +83,18 @@ function nameOf(chunk: string, typed: string): string | null {
   const words = chunk.trim().split(/\s+/).filter(Boolean);
   const typedWords = typed.trim().split(/\s+/).filter(Boolean);
   if (words[0] === 'my') { words.shift(); typedWords.shift(); }
+  // Review round 1, finding 4: a title is skipped ("Mr Jay Okafor" is Jay); a title and a surname only ("Dr Smith") is no first name: not read.
+  if (words.length > 0 && NAME_TITLES.has(words[0].replace(/\.$/, ''))) {
+    words.shift(); typedWords.shift();
+    if (words.length < 2) return null;
+  }
   if (words.length === 0 || words.length > 2) return null;
   const family = words.length === 1 ? familyName(words[0]) : null;
   if (family) return family;
   if (words.some((w) => NOT_A_NAME.has(w) || familyName(w))) return null;
-  if (businessName(words.join(' '))) return null;
+  // Review round 1, finding 4: a lender, bank, card, telco, utility, shop or business (engine/owe.ts notAPerson, which reuses
+  // splitMatch.ts businessName first) is not a friend: the sentence is read exactly as with the switch off.
+  if (notAPerson(words.join(' '))) return null;
   const first = typedWords[0] ?? words[0];
   return first === first.toLowerCase() ? first.charAt(0).toLocaleUpperCase('en-GB') + first.slice(1) : first;
 }
@@ -143,7 +149,7 @@ export function readOweSentence(raw: string): OweSentence | null {
   }
 
   // New: "I owe Jay £20 (for dinner)", "I owe £20 to Jay", "I need to pay Jay back £20 (for dinner)", "I need to pay back Jay £20"
-  const who = `(?<name>(?:my )?${N}(?: ${N})?)`;
+  const who = `(?<name>(?:my )?(?:(?:dr|mr|mrs|ms|miss|mx|prof|sir|dame|lord|lady)\\.? )?${N}(?: ${N})?)`;
   const forWhat = `(?: (?:for|from) (?<label>${L}))?`;
   const must = '^(?:i )?(?:need|have|got|gotta|must) (?:to )?pay';
   const owes = [
@@ -180,14 +186,44 @@ export function readOweSentence(raw: string): OweSentence | null {
   return null;
 }
 
-/** "today" / "this week" / "no rush" (and plain variations) as the answer to "When does Jay need it?", or null. Pure. */
-export function readNeed(raw: string): OweNeed | null {
-  const t = String(raw ?? '').toLowerCase().replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
-  if (!t || /\d|[£₦$]/.test(raw) || t.split(' ').length > 8) return null;
-  if (/\b(?:no rush|no hurry|not urgent|no urgency|not in a rush|in no rush|no deadline|no pressure|not today|not now|whenever|any ?time|next week|next month|when i can|when i get paid|payday|pay day|later)\b/.test(t)) return 'no_rush';
-  if (/\b(?:today|tonight|now|asap|urgent|urgently|straight away|right away|immediately|as soon as possible)\b/.test(t)) return 'today';
-  if (/\b(?:this week|end of (?:the )?week|this weekend|by (?:the )?weekend|within (?:a|the) week|in a few days|a few days|by (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|week)\b/.test(t)) return 'week';
-  return null;
+const WEEKDAY_WORDS: Readonly<Record<string, number>> = {
+  monday: 1, mon: 1, tuesday: 2, tue: 2, tues: 2, wednesday: 3, wed: 3, thursday: 4, thu: 4, thur: 4, thurs: 4, friday: 5, fri: 5,
+  saturday: 6, sat: 6, sunday: 7, sun: 7,
+};
+const DAY_RE = new RegExp(`^(?:(?:by|on|before|for) )?(?:(this|next) )?(tomorrow|${Object.keys(WEEKDAY_WORDS).join('|')})$`);
+const NEED_LEAD = /^(?:(?:ok|okay|um|erm|er|hmm|well|oh|honestly|probably|maybe|ideally|i think|he said|she said|they said|it's|its|it is|um ok)\s+)+/;
+const NEED_TAIL = /\s+(?:please|pls|thanks|thank you|ta|if possible|if i can|ideally|i think|tbh|mate|really|really)$/;
+const NEED_TODAY = /^(?:today|tonight|now|right now|asap|a s a p|urgent|urgently|very urgent|straight away|right away|immediately|as soon as possible|as soon as i can|by today|by tonight|today if possible)$/;
+const NEED_WEEK = /^(?:this week|sometime this week|some time this week|during the week|end of (?:the |this )?week|by (?:the )?end of (?:the |this )?week|within (?:a|the) week|in a few days|in the next few days|a few days|this weekend|by (?:the |this )?weekend|at the weekend)$/;
+const NEED_NO_RUSH = /^(?:no rush|no hurry|not urgent|no urgency|not in a rush|in no rush|no rush at all|there'?s no rush|it'?s not urgent|its not urgent|not really|no deadline|no pressure|not today|not now|whenever|whenever i can|whenever you like|any ?time|next week|next month|end of (?:the |this )?month|by (?:the )?end of (?:the |this )?month|when i can|when i get paid|payday|pay day|on payday|after payday|later)$/;
+
+/**
+ * The answer to "When does Jay need it: today, this week, or no rush?" (review round 1, finding 3): only a SHORT answer counts, read as
+ * a whole after a filler word or two ("ok", "please"): today, this week, no rush and close variants ("asap", "now", "whenever", "not
+ * urgent", "end of the week"; "end of the month" is no rush), or a day: "tomorrow", "friday", "by friday", "next friday" (the Friday of
+ * next week). A question, an amount or any other content ("how much can I spend today", "I spent loads today") is null: the router
+ * reads it as usual. Pure.
+ */
+export function readNeed(raw: string, today: IsoDay): { need: OweNeed; by?: IsoDay } | null {
+  if (/[?\d£₦$]/.test(String(raw ?? ''))) return null;
+  let t = String(raw ?? '').toLowerCase().replace(/[’‘`]/g, "'").replace(/[^\p{L}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  t = t.replace(NEED_LEAD, '');
+  for (let i = 0; i < 2; i++) t = t.replace(NEED_TAIL, '');
+  if (!t || t.split(' ').length > 6) return null;
+  if (NEED_NO_RUSH.test(t)) return { need: 'no_rush' };
+  if (NEED_TODAY.test(t)) return { need: 'today' };
+  if (NEED_WEEK.test(t)) return { need: 'week' };
+  const d = t.match(DAY_RE);
+  if (!d) return null;
+  let by: IsoDay;
+  if (d[2] === 'tomorrow') {
+    if (d[1]) return null; // "next tomorrow"
+    by = addDays(today, 1);
+  } else {
+    const w = WEEKDAY_WORDS[d[2]];
+    by = d[1] === 'next' ? addDays(weekStartOf(today), 7 + w - 1) : addDays(today, (w - weekdayOf(today) + 7) % 7);
+  }
+  return by === today ? { need: 'today' } : { need: 'day', by };
 }
 
 // ---------------------------------------------------------------------------
@@ -251,11 +287,14 @@ function flowTurn(state: UserState, flow: Extract<NonNullable<UserState['flow']>
   if (!r) return null;
   const today = ctx.snap.today;
   if (flow.awaiting === 'when') {
-    const need = readNeed(raw);
-    if (!need) return null;
+    const read = readNeed(raw, today);
+    if (!read) return null;
     const left = oweLeft(r);
-    const choice = bestPayDay({ amountMinor: left, need, today, plan: ctx.snap.plan, day: ctx.snap.day, payday: nextPayday(ctx.snap.analysis.incomes, today) });
-    r.need = need;
+    const choice = bestPayDay({
+      amountMinor: left, need: read.need, today, plan: ctx.snap.plan, day: ctx.snap.day, payday: nextPayday(ctx.snap.analysis.incomes, today),
+      ...(read.by ? { by: read.by } : {}),
+    });
+    r.need = read.need;
     r.payOn = choice.day;
     const line = copy.dayLine(choice, { name: r.name, amount: left, currency: r.currency, today });
     state.flow = line.asks ? { type: 'owe', awaiting: 'remind', oweId: r.id, at: ctx.now.toISOString() } : undefined;
@@ -287,25 +326,43 @@ export function openCheck(state: UserState, now: Date): OweRecord | undefined {
   return latest;
 }
 
+/**
+ * Review round 1, finding 6: the copy an undo puts back. A pending "Mark it done?" is never put back (a stray "yes" after an undo must
+ * not close the record again); `notTxnId`: that bank payment is not asked about again either (an undo of a yes to it).
+ */
+function undoCopy(r: OweRecord, notTxnId?: string): OweRecord {
+  const before = structuredClone(r);
+  delete before.check;
+  if (notTxnId && !(before.notTxnIds ?? []).includes(notTxnId)) before.notTxnIds = [...(before.notTxnIds ?? []), notTxnId];
+  return before;
+}
+
+/** Records a payment on the record (and the paid total); closes it when nothing is left. */
+function addPayment(r: OweRecord, p: NonNullable<OweRecord['payments']>[number], now: Date): void {
+  (r.payments ??= []).push(p);
+  r.paidMinor = Math.min(r.amountMinor, Math.max(0, r.paidMinor ?? 0) + p.minor);
+  if (oweLeft(r) === 0) { r.status = 'paid'; r.closedAt = now.toISOString(); }
+}
+
 function checkTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
   const r = openCheck(state, ctx.now);
   if (!r || !r.check) return null;
-  const before = structuredClone(r);
-  const txnId = r.check.txnId;
+  const { txnId, amountMinor } = r.check;
+  const before = undoCopy(r, txnId);
   delete r.check;
   if (ctx.answer === 'no') {
     r.notTxnIds = [...(r.notTxnIds ?? []), txnId];
     return { kind: 'reply', reply: copy.checkNo(r.name) };
   }
+  // Review round 1, finding 1: a yes adds the bank amount to what is paid; the record closes only when the paid total reaches it all.
   const left = oweLeft(r);
-  r.paidMinor = r.amountMinor;
-  r.status = 'paid';
-  r.closedAt = ctx.now.toISOString();
+  const amount = Math.min(left, amountMinor > 0 ? amountMinor : left);
+  const day = state.txns.find((t) => t.id === txnId)?.date ?? ctx.snap.today;
+  addPayment(r, { minor: amount, day, at: ctx.now.toISOString(), via: 'bank', txnId }, ctx.now);
+  const undo: UndoChange = { kind: 'owe', oweId: r.id, name: r.name, what: 'paid', before };
+  if (r.status !== 'paid') return { kind: 'reply', reply: copy.paidPart({ name: r.name, amount, left: oweLeft(r), currency: r.currency }), undo };
   r.paidTxnId = txnId;
-  return {
-    kind: 'reply', reply: copy.paidAll({ name: r.name, amount: left, ...(r.label ? { label: r.label } : {}), currency: r.currency }),
-    undo: { kind: 'owe', oweId: r.id, name: r.name, what: 'paid', before },
-  };
+  return { kind: 'reply', reply: copy.paidAll({ name: r.name, amount: r.amountMinor, ...(r.label ? { label: r.label } : {}), currency: r.currency }), undo };
 }
 
 function listTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
@@ -332,14 +389,15 @@ function paidTurn(state: UserState, s: Extract<OweSentence, { kind: 'paid' }>, c
   const left = oweLeft(r);
   const amount = s.amountMinor ?? left;
   if (amount <= 0 || amount > left) return { kind: 'reply', reply: copy.paidTooMuch({ name: r.name, left, currency: r.currency }) };
-  const before = structuredClone(r);
-  r.paidMinor = Math.max(0, r.paidMinor ?? 0) + amount;
+  const before = undoCopy(r);
+  // Review round 1, finding 1: the part is recorded with its day, so the bank payment it was is linked to it when it shows (never
+  // asked about, never counted twice). A "Mark it done?" already waiting for this same amount is that payment: linked now.
+  const pending = r.check && r.check.amountMinor === amount ? r.check.txnId : undefined;
   delete r.check;
+  addPayment(r, { minor: amount, day: ctx.snap.today, at: ctx.now.toISOString(), via: 'text', ...(pending ? { txnId: pending } : {}) }, ctx.now);
   if (state.flow?.type === 'owe' && state.flow.oweId === r.id) state.flow = undefined;
   const undo: UndoChange = { kind: 'owe', oweId: r.id, name: r.name, what: 'paid', before };
   if (oweLeft(r) > 0) return { kind: 'reply', reply: copy.paidPart({ name: r.name, amount, left: oweLeft(r), currency: r.currency }), undo };
-  r.status = 'paid';
-  r.closedAt = ctx.now.toISOString();
   return { kind: 'reply', reply: copy.paidAll({ name: r.name, amount: r.amountMinor, ...(r.label ? { label: r.label } : {}), currency: r.currency }), undo };
 }
 
@@ -348,7 +406,7 @@ function cancelTurn(state: UserState, s: Extract<OweSentence, { kind: 'cancel' }
   if (hits.length === 0) return null;
   if (hits.length > 1) return { kind: 'reply', reply: copy.which(hits[0].name, hits.map((r) => r.label ?? '')).replace(/"paid /, '"cancel what I owe ') };
   const r = hits[0];
-  const before = structuredClone(r);
+  const before = undoCopy(r);
   r.status = 'cancelled';
   r.closedAt = ctx.now.toISOString();
   delete r.check;
@@ -402,11 +460,17 @@ export function oweUrgentDue(state: UserState, now: Date): UrgentNote[] {
   for (const r of state.owes) {
     if (r.check?.txnId) held.add(r.check.txnId);
     if (r.paidTxnId) held.add(r.paidTxnId);
+    for (const p of r.payments ?? []) if (p.txnId) held.add(p.txnId);
+  }
+  // Review round 1, finding 1: a part the person told Stash about takes the bank payment it was first (never asked about).
+  for (const r of state.owes) {
+    if (r.status === 'cancelled' || !r.payments?.length) continue;
+    for (const [i, txnId] of textPartLinks(r, state.txns, held)) { r.payments[i].txnId = txnId; held.add(txnId); }
   }
   for (const r of open) {
     if (r.check) continue;
     const t = bankPaymentFor(r, state.txns, { today, heldByOthers: held });
-    if (t) { r.check = { txnId: t.id }; held.add(t.id); }
+    if (t) { r.check = { txnId: t.id, amountMinor: -t.amount }; held.add(t.id); }
   }
   const out: UrgentNote[] = [];
   const waiting = open.some((r) => r.check?.askedAt && now.getTime() - Date.parse(r.check.askedAt) <= OWE_CHECK_ANSWER_MS);
@@ -414,13 +478,15 @@ export function oweUrgentDue(state: UserState, now: Date): UrgentNote[] {
   if (ask?.check) {
     const check = ask.check;
     out.push({
-      kind: 'question', text: copy.checkAsk({ name: ask.name, amount: oweLeft(ask), currency: ask.currency }), template: null,
+      kind: 'question', text: copy.checkAsk({ name: ask.name, amount: check.amountMinor, currency: ask.currency }), template: null,
       sent: (m) => { check.askedAt = now.toISOString(); check.msgId = m.id; },
     });
   }
   const afterHour = localMinutes(now, tz) >= OWE_REMIND_FROM_MINUTES;
   for (const r of open) {
-    const checking = !!r.check && (!r.check.askedAt || now.getTime() - Date.parse(r.check.askedAt) <= OWE_CHECK_ANSWER_MS);
+    // Held only while "Mark it done?" has been ASKED and may still be answered (review round 1, finding 2: one that cannot go yet,
+    // outside the window, never holds the reminder back).
+    const checking = !!r.check?.askedAt && now.getTime() - Date.parse(r.check.askedAt) <= OWE_CHECK_ANSWER_MS;
     if (!r.remindOn || r.remindedAt || checking || r.remindOn > today || (r.remindOn === today && !afterHour)) continue;
     const left = oweLeft(r);
     out.push({
