@@ -10,7 +10,8 @@
 //      never bacs: CreditIn.transfer), the payer has not been seen in the person's history as a shop or bill they paid (CreditIn.seen),
 //      and either the payer is shaped like a person by both rules (payerShape: no business word, legal form, shop or brand name; and
 //      engine/normalise.ts isPersonToPerson) with the friend's first name as its FIRST name (after an optional title: 'JAY OKAFOR',
-//      'MRS JAY SMITH'; firstNameIs), or the payer is a bank name the person already confirmed for that friend ("Max pays as A SMITH");
+//      'MRS JAY SMITH'; firstNameIs); or the payer is a bank name the person already confirmed for that friend ("Max pays as A SMITH"),
+//      on any credit kind (a bacs credit too: it is that exact name);
 // and in both cases the spend the share belongs to can still be found (or the split never had one). Everything else that could be a
 // share asks ONE question: the amount fits one share but the name is not the first name ('A SMITH', 'J OKAFOR', 'SMITH JAY', a bare
 // 'MAX'), the payer is a business ('BLUE JAY CAFE', 'JAY PLUMBER', 'UBER BV', 'JOHN LEWIS') or was seen as one, two open shares fit the
@@ -102,11 +103,11 @@ export function refInText(text: string, ref: string): boolean {
   return new RegExp(`(?<![A-Z0-9])STASH[\\s-]?${code}(?![A-Z0-9])`, 'i').test(text);
 }
 
-const tokens = (s: string): string[] => s.toUpperCase().split(/[^\p{L}]+/u).filter(Boolean);
+const tokens = (s: string): string[] => s.normalize('NFC').toUpperCase().split(/[^\p{L}]+/u).filter(Boolean);
 
 /** A payer's bank name as one key: upper case, no dots, single spaces ('Mr. A  Smith' -> 'MR A SMITH'). */
 export function normalPayer(payer: string): string {
-  return payer.toUpperCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  return payer.normalize('NFC').toUpperCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -231,7 +232,7 @@ export function payerShape(payer: string): 'person' | 'business' | 'other' {
 
 /** The payer's words of letters after an optional title, or null when a word is not plain letters (as payerShape reads them). */
 function nameWords(payer: string): string[] | null {
-  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const raw = payer.normalize('NFC').toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
   const words = raw.length > 0 && TITLES.has(raw[0]) ? raw.slice(1) : raw;
   return words.every((w) => /^\p{L}[\p{L}'-]*$/u.test(w)) ? words : null;
 }
@@ -255,9 +256,29 @@ export function tradeSurnameOnly(payer: string): boolean {
   return SURNAME_TRADES.has(last) && words.slice(0, -1).every((w) => businessKind(w.replace(/['-]/g, '')) === null);
 }
 
+/**
+ * Follow-up to the 17.1 review: may a yes to "Is this from Max?" remember this payer name for the friend? A name shaped like a person
+ * (after a title, two or three words of letters whose last is 2+ letters, or all initials), with no legal form, brand or trading-name
+ * ending, and whose only business words (if any) are the friend's own first name in first place ('CHARITY OKAFOR' for Charity) or a
+ * trade word that is also a surname in last place ('JAY BANKS'). Whether the first name already matches does not matter: a friend who
+ * can never be sure for another reason ('JOSÉ GARCIA', 'JAY TRUST', a bacs credit) is confirmed once, not asked every time.
+ */
+export function confirmableName(payer: string, firstName: string): boolean {
+  const words = nameWords(payer);
+  if (!words || words.length < 2 || words.length > 3 || hasBrand(tokens(payer))) return false;
+  if (words[words.length - 1].length < 2 && !words.every((w) => w.length === 1)) return false;
+  const name = tokens(firstName)[0];
+  return words.every((w, i) => {
+    const kind = businessKind(w.replace(/['-]/g, ''));
+    if (kind === null) return true;
+    if (kind !== 'base') return false; // a legal form or a trading-name ending: never
+    return (i === 0 && w === name) || (i === words.length - 1 && SURNAME_TRADES.has(w));
+  });
+}
+
 /** The payer's first word after an optional title ('MRS JAY SMITH' -> 'JAY'). */
 function firstWord(payer: string): string {
-  const raw = payer.toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
+  const raw = payer.normalize('NFC').toUpperCase().replace(/\./g, '').split(/\s+/).filter(Boolean);
   return (TITLES.has(raw[0]) ? raw[1] : raw[0]) ?? '';
 }
 
@@ -331,12 +352,14 @@ export function matchCredit(credit: CreditIn, all: readonly OpenShare[]): Credit
     if (credit.seen) return { kind: 'ask', share, why: 'business' };
     // A business-shaped payer is never sure by name or amount (run 7 tester defect 1): "Is this from Jay?" is asked instead. The one
     // exception (review 2): a name whose only business sign is a trade word as its surname, which the person confirmed for this friend.
-    if (shape === 'business' && !(aliased && tradeSurnameOnly(credit.payer))) return { kind: 'ask', share, why: 'business' };
+    if (shape === 'business' && !(aliased && confirmableName(credit.payer, share.name))) return { kind: 'ask', share, why: 'business' };
     if (!share.spendKnown) return { kind: 'ask', share, why: 'spend_lost' };
     // Owner answer 146, only on a bank transfer from a person (re-review 3: never a bacs credit, which is pay or a payout): a payer whose
     // first name is the friend's, by both "is this a person?" rules, or a name the person confirmed for them, is sure; anyone else asks.
+    // A name the person confirmed for this friend is sure on any credit kind, a bacs credit too (the 17.1 review follow-up): it is that
+    // exact name, and they said it is theirs.
     const byName = shape === 'person' && firstNameIs(credit.payer, share.name) && credit.person === true;
-    return credit.transfer === true && (byName || aliased) ? { kind: 'sure', share } : { kind: 'ask', share, why: 'name' };
+    return aliased || (credit.transfer === true && byName) ? { kind: 'sure', share } : { kind: 'ask', share, why: 'name' };
   }
 
   // 3. Part of a share, from someone whose name at least starts the same (a part amount from anyone at all would be any small credit).
@@ -354,13 +377,13 @@ export function isCheckAsk(a: Pick<SplitAsk, 't' | 'why'>): boolean {
 
 /**
  * Does a yes to this question teach Stash a bank name for the friend ("Max pays as A SMITH")? Only for "Is this from Max?" about the whole
- * share, from a person-shaped payer whose first name is not already the friend's, or a name whose only business sign is one trade word
- * as its surname ('JAY BANKS', tradeSurnameOnly). FAIL-SAFE: a legal form, a brand, a trading-name ending, a company / public / money
- * word, or a name the history shows as a shop (`nb`), is never remembered, nor a part amount.
+ * share, from a name confirmableName allows (person-shaped; a business word only as the friend's own first name or a surname trade),
+ * even when its first name already matches. FAIL-SAFE: a legal form, a brand, a trading-name ending, any other business word, or a name
+ * the history shows as a shop (`nb`), is never remembered, nor a part amount.
  */
 export function aliasLearned(a: Pick<SplitAsk, 't' | 'why' | 'payer' | 'name' | 'amt' | 'left'> & Partial<Pick<SplitAsk, 'nb'>>): boolean {
   if (!isCheckAsk(a) || !a.payer || a.amt !== a.left || a.nb) return false;
-  return (payerShape(a.payer) === 'person' && !firstNameIs(a.payer, a.name)) || tradeSurnameOnly(a.payer);
+  return confirmableName(a.payer, a.name);
 }
 
 /** One share that can be nudged ("Has Jay paid the £20 for dinner?"). */
