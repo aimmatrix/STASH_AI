@@ -25,6 +25,8 @@ export type StashSceneEvent =
     /** Late at night Stash goes to bed (stash-pet/scene.js Bedtime); a tap wakes it. */
     | { type: 'bedtime'; asleep: boolean; wokeAt: number | null }
     | { type: 'faceThumbs'; led: string; thumbs: Record<string, string> }
+    /** 3D pictures of things to wear (item id → PNG data URL), sent a few at a time. */
+    | { type: 'itemThumbs'; thumbs: Record<string, string> }
     | { type: 'error'; reason: string };
 
 export interface StashSceneHandle {
@@ -32,6 +34,8 @@ export interface StashSceneHandle {
     fx: (name: string, extra?: Record<string, unknown>) => void;
     focus: (kind: 'all' | 'head' | 'body' | 'back') => void;
     requestFaceThumbs: (led: string) => void;
+    /** Ask for 3D pictures of these items; they arrive as 'itemThumbs' events. */
+    requestItemThumbs: (ids: string[]) => void;
 }
 
 interface Props {
@@ -105,6 +109,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         fx: (name, extra) => send({ type: 'fx', name, ...(extra || {}) }),
         focus: (kind) => send({ type: 'focus', kind }),
         requestFaceThumbs: (led) => send({ type: 'faceThumbs', led }),
+        requestItemThumbs: (ids) => send({ type: 'itemThumbs', ids }),
     }), [send]);
 
     useEffect(() => {
@@ -185,6 +190,9 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         if (msg.type === 'bedtime') { onEvent?.({ type: 'bedtime', asleep: msg.asleep === true, wokeAt: typeof msg.wokeAt === 'number' ? msg.wokeAt : null }); return; }
         if (msg.type === 'faceThumbs' && msg.thumbs && typeof msg.thumbs === 'object') {
             onEvent?.({ type: 'faceThumbs', led: String(msg.led ?? ''), thumbs: msg.thumbs as Record<string, string> });
+        }
+        if (msg.type === 'itemThumbs' && msg.thumbs && typeof msg.thumbs === 'object') {
+            onEvent?.({ type: 'itemThumbs', thumbs: msg.thumbs as Record<string, string> });
         }
     }, [onEvent]);
 

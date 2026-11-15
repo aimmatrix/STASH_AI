@@ -1,8 +1,9 @@
 // Stash, the money pet (docs/design/stash-pet-spec-2026-10-16.md).
 //
 // One screen: Stash in 3D on top with only the points over it (text never sits on
-// Stash, who moves all over the scene), then Today (how Stash is doing, how to
-// earn) and the dress-up shop (Wear, Colour, Face, Light). One primary button at
+// Stash, who moves all over the scene), then two tabs: Today (how Stash is doing,
+// how to earn, the gym and its habits folded into rows) and Dress up (one row of
+// categories over a shop of real 3D pictures from the scene). One primary button at
 // the bottom, and it changes with the state: log today, buy what Stash is trying
 // on, or reboot after a shut-down. Points, stage and battery all come from the
 // server (hooks/useStashPet.ts); tapping an item only previews it until it is
@@ -12,7 +13,7 @@
 
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, ChevronRight, Lock, Volume2, VolumeX } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Volume2, VolumeX } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -49,19 +50,33 @@ import {
 import { BODY_SIZES, FITNESS_STEP, MAX_DAILY_WORKOUTS, bodyFromHabits, bodySizeTarget, budgetMood, GYM_COST, habitLines, habitReaction, moodFromHabits, WORKOUTS, type HabitLine, type StashWorkout } from '../lib/stashPet/habits';
 import { stashItemIconXml } from '../lib/stashPet/icons';
 
-type Tab = 'today' | 'wear' | 'colour' | 'face' | 'light';
+// Two tabs: how Stash is doing, and dressing it up. Everything to wear, plus its colour,
+// face and light, sits in one row of categories under Dress up.
+type Tab = 'today' | 'dress';
 const TABS: { id: Tab; label: string }[] = [
     { id: 'today', label: 'Today' },
-    { id: 'wear', label: 'Wear' },
+    { id: 'dress', label: 'Dress up' },
+];
+type Cat = StashSlot | 'colour' | 'face' | 'light';
+const CATS: { id: Cat; label: string }[] = [
+    ...SLOTS.map((s) => ({ id: s.id as Cat, label: s.name })),
     { id: 'colour', label: 'Colour' },
     { id: 'face', label: 'Face' },
     { id: 'light', label: 'Light' },
 ];
+const isSlot = (c: Cat): c is StashSlot => SLOTS.some((s) => s.id === c);
+const catFocus = (c: Cat) => (c === 'back' ? 'back' : c === 'hat' || c === 'glasses' || c === 'face' || c === 'light' ? 'head' : 'body') as 'back' | 'head' | 'body';
+// Analytics keeps the old tab names (wear, colour, face, light) so the funnel stays comparable.
+const catTab = (c: Cat) => (isSlot(c) ? 'wear' : c);
+// 3D pictures of things to wear, drawn by the scene. Kept for the session, so a second visit is instant.
+// Each keeps one source object: a new { uri } every render makes the image decode again on the UI thread.
+const itemThumbs = new Map<string, { uri: string }>();
 
 const C = {
     bg: '#0b1220', card: '#121b2c', card2: '#18233a', line: 'rgba(148,163,184,0.14)', line2: 'rgba(148,163,184,0.24)',
     text: '#e2e8f0', soft: '#cbd5e1', muted: '#94a3b8', accent: '#10b981', onAccent: '#04140e', mint: '#34d399',
-    gold: '#fbbf24', amber: '#fbbf24', red: '#f87171',
+    gold: '#fbbf24', goldText: '#fde68a', amber: '#fbbf24', red: '#f87171',
+    card3: '#1e2a44', stage: '#131c2f', // the raised tab and chips; the floor every shop picture sits on
 };
 const SOUND_KEY = 'stash_pet_sound_v1';
 const WOKE_KEY = 'stash_pet_woke_at_v1'; // when the user last woke Stash at night, so it stays up the rest of that night
@@ -78,8 +93,6 @@ function moodLine(s: { life: string; loggedToday: boolean; daysSinceLog: number 
     return { tag: t('Charged'), text: t('Log today’s spending to earn 10 points.'), tone: 'ok' };
 }
 
-// The short tag over the caption, for each thing Stash picked up from your spending.
-const HABIT_TAGS: Record<string, string> = { over: 'Over budget', close: 'Nearly at budget', meals: 'Eating out', coffee: 'Coffee runs', shopping: 'Lots of shopping', subs: 'Lots of subscriptions', out: 'Nights out', saves: 'Saving up', under: 'Under budget' };
 // Text on top of the scene (only the back, points and sound row, above Stash's head)
 // stops growing here, so large text sizes never push it down over Stash.
 const HUD_MAX_SCALE = 1.3;
@@ -115,7 +128,9 @@ export default function StashScreen() {
     const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh } = useStashPet();
     const scene = useRef<StashSceneHandle>(null);
     const [tab, setTab] = useState<Tab>('today');
-    const [slot, setSlot] = useState<StashSlot>('hat');
+    const [cat, setCat] = useState<Cat>('hat');
+    const [open, setOpen] = useState<'gym' | 'habits' | null>(null);
+    const [, setThumbTick] = useState(0);
     const [draft, setDraft] = useState<StashLook | null>(null);
     const [lastChange, setLastChange] = useState<{ slot: string | null; kind: string | null }>({ slot: null, kind: null });
     const [mood, setMood] = useState<StashMood>('happy');
@@ -338,36 +353,61 @@ export default function StashScreen() {
             if (e.id === sizeReveal?.id) acknowledgeSize(bodySize);
         } else if (e.type === 'workoutComplete') { void finishWorkout(e.completed);
         } else if (e.type === 'faceThumbs') setFaceThumbs({ led: e.led, thumbs: e.thumbs });
+        else if (e.type === 'itemThumbs') { Object.entries(e.thumbs).forEach(([id, uri]) => { if (itemThumbs.get(id)?.uri !== uri) itemThumbs.set(id, { uri }); }); setThumbTick((n) => n + 1); }
         else if (e.type === 'bedtime') {
             setAsleep(e.asleep);
             if (!e.asleep && e.wokeAt) AsyncStorage.setItem(WOKE_KEY, String(e.wokeAt)).catch(() => {});
         }
     }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout]);
 
-    useEffect(() => { if (tab === 'face' && faceThumbs?.led !== look.led) scene.current?.requestFaceThumbs(look.led); }, [tab, look.led, faceThumbs?.led]);
+    useEffect(() => { if (tab === 'dress' && cat === 'face' && faceThumbs?.led !== look.led) scene.current?.requestFaceThumbs(look.led); }, [tab, cat, look.led, faceThumbs?.led]);
+    // 3D pictures for the category on show, only the ones not drawn yet.
+    useEffect(() => {
+        if (tab !== 'dress' || !isSlot(cat) || !canShowStash3D()) return;
+        const ids = shopItems(WEAR[cat], owned).map((i) => i.id).filter((id) => !itemThumbs.has(id));
+        if (ids.length) scene.current?.requestItemThumbs(ids);
+    }, [tab, cat, owned]);
 
     const openTab = useCallback((next: Tab) => {
         setTab(next);
         Haptics.selectionAsync().catch(() => {});
-        track('stash_tab_opened', { tab: next });
-        scene.current?.focus(next === 'face' || next === 'light' ? 'head' : next === 'wear' ? (slot === 'back' ? 'back' : slot === 'hat' || slot === 'glasses' ? 'head' : 'body') : 'all');
-    }, [slot]);
+        track('stash_tab_opened', { tab: next === 'today' ? 'today' : catTab(cat) });
+        scene.current?.focus(next === 'dress' ? catFocus(cat) : 'all');
+    }, [cat]);
+
+    const openCat = useCallback((next: Cat) => {
+        if (next === cat) return;
+        Haptics.selectionAsync().catch(() => {});
+        if (catTab(next) !== catTab(cat)) track('stash_tab_opened', { tab: catTab(next) });
+        setCat(next);
+        scene.current?.focus(catFocus(next));
+    }, [cat]);
+
+    const toggle = useCallback((which: 'gym' | 'habits') => {
+        Haptics.selectionAsync().catch(() => {});
+        setOpen((o) => (o === which ? null : which));
+    }, []);
 
     const toggleSound = useCallback(() => {
         setSound((s) => { AsyncStorage.setItem(SOUND_KEY, s ? 'off' : 'on').catch(() => {}); return !s; });
     }, []);
 
     // ── layout ─────────────────────────────────────────────────────────────────
-    const sceneH = Math.max(300, Math.min(height * 0.46, width * 1.15));
+    // Dressing up shrinks the stage a little (the camera is close on the part being dressed),
+    // so the shop below gets the room.
+    const sceneH = tab === 'dress'
+        ? Math.max(250, Math.min(height * 0.34, width * 0.9))
+        : Math.max(300, Math.min(height * 0.44, width * 1.1));
     const status = { stage, life, mood: dead ? 'happy' as const : mood !== 'happy' ? mood : moodFromHabits(habits) };
     const battLine = state ? moodLine(state) : null;
     const topHabit = lines[0];
-    const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash is asleep. Tap it to wake it up.'), tone: 'ok' as const }
-        : battLine && battLine.tone === 'ok' && topHabit
-        ? { tag: HABIT_TAGS[topHabit.id] ? t(HABIT_TAGS[topHabit.id]) : '', text: habitText(topHabit), tone: topHabit.tone === 'bad' ? 'bad' as const : topHabit.tone === 'warn' ? 'warn' as const : 'ok' as const }
-        : battLine;
+    const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash is asleep. Tap it to wake it up.'), tone: 'ok' as const } : battLine;
     const grow = state ? nextStage(state.lifetime) : null;
-    const tileW = Math.floor((width - 32 - 16) / 3);
+    const gutter = 20;
+    const wearW = Math.floor((width - gutter * 2 - 12) / 2);
+    const faceW = Math.floor((width - gutter * 2 - 20) / 3);
+    const swatchW = Math.floor((width - gutter * 2 - 30) / 4);
+    const faceSources = useMemo(() => Object.fromEntries(Object.entries(faceThumbs?.thumbs ?? {}).map(([id, uri]) => [id, { uri }])), [faceThumbs]);
     const itemsBought = state ? state.owned.filter((k) => priceOf(k) > 0).length : 0;
 
     const tileState = (item: StashCatalogItem) => {
@@ -381,34 +421,71 @@ export default function StashScreen() {
 
     const renderTile = (item: StashCatalogItem) => {
         const s = tileState(item);
-        const statusText = s.locked ? t(STAGE_NAMES[s.need]) : s.on ? (s.isOwned ? t(item.kind === 'shell' || item.kind === 'led' || item.kind === 'face' ? 'In use' : 'Wearing') : t('Trying on')) : s.isOwned ? (s.price === 0 ? t('Free') : t('Owned')) : `${pts(s.price)} ${t('pts')}`;
+        const kind = item.kind === 'shell' || item.kind === 'led' ? 'swatch' : item.kind === 'face' ? 'face' : 'wear';
+        const w = kind === 'wear' ? wearW : kind === 'face' ? faceW : swatchW;
+        const trying = s.on && !s.isOwned;
+        // One short word or the price under the picture; a tick on the picture shows what Stash has on.
+        const meta = trying ? t('Trying on') : s.on && kind !== 'wear' ? t('In use') : s.isOwned ? (s.price === 0 ? t('Free') : t('Owned')) : pts(s.price);
+        const priced = !trying && !s.isOwned;
         let art: React.ReactNode = null;
         if (item.kind === 'shell') art = <View style={[styles.swatch, { backgroundColor: item.hex, borderColor: item.id === 'black' || item.id === 'graphite' ? 'rgba(226,232,240,0.35)' : item.shade }]} />;
         else if (item.kind === 'led') art = <View style={[styles.ledSwatch, { backgroundColor: item.hex, shadowColor: item.hex }]} />;
         else if (item.kind === 'face') {
-            const uri = faceThumbs?.thumbs[item.id];
-            art = uri ? <Image source={{ uri }} style={styles.faceThumb} /> : <View style={[styles.faceThumb, { backgroundColor: '#0b1220' }]} />;
+            const src = faceSources[item.id];
+            art = src ? <Image source={src} style={styles.faceThumb} /> : <View style={[styles.faceThumb, { backgroundColor: C.bg }]} />;
         } else {
-            const xml = stashItemIconXml(item.id);
-            art = xml ? <SvgXml xml={xml} width={44} height={35} /> : null;
+            const src = itemThumbs.get(item.id);
+            const xml = src ? null : stashItemIconXml(item.id); // flat icon until the 3D picture arrives, or on a build without 3D
+            art = src ? <Image source={src} style={styles.itemThumb} resizeMode="contain" accessibilityIgnoresInvertColors />
+                : xml ? <SvgXml xml={xml} width={64} height={51} /> : null;
         }
-        const a11y = `${t(item.name)}, ${s.locked ? fillTokens(t('unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[s.need]) }) : statusText}`;
+        const a11y = `${t(item.name)}, ${s.locked ? fillTokens(t('unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[s.need]) }) : s.on ? (trying ? t('Trying on') : t(kind === 'wear' ? 'Wearing' : 'In use')) : priced ? `${pts(s.price)} ${t('pts')}` : meta}`;
         return (
             <Pressable
                 key={itemKey(item)}
                 onPress={() => pick(item)}
-                style={({ pressed }) => [styles.tile, { width: tileW }, s.on && styles.tileOn, s.on && !s.isOwned && styles.tileTrying, s.locked && styles.tileLocked, pressed && { transform: [{ scale: 0.97 }] }]}
+                style={({ pressed }) => [{ width: w }, styles.tile, s.locked && styles.tileLocked, pressed && { transform: [{ scale: 0.97 }] }]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: s.on, disabled: s.locked }}
                 accessibilityLabel={a11y}
                 ph-label={`stash.item.${item.kind}.${item.id}`}
             >
-                {!s.isOwned && !s.locked ? <View style={styles.goldDot} /> : null}
-                {s.locked ? <Lock size={13} color={C.muted} style={styles.lockIcon} /> : null}
-                <View style={styles.tileArt}>{art}</View>
-                <Text style={styles.tileName} numberOfLines={1}>{item.name}</Text>
-                <Text style={[styles.tileStatus, s.on && s.isOwned && { color: C.mint }, s.on && !s.isOwned && { color: C.gold }]} numberOfLines={1} translate={false}>{statusText}</Text>
+                <View style={[styles.art, kind === 'wear' ? { height: Math.round(wearW * 0.74) } : kind === 'face' ? styles.artFace : styles.artSwatch, s.on && styles.artOn, trying && styles.artTrying]}>
+                    {art}
+                    {s.on && s.isOwned ? <View style={styles.tick}><Check size={13} color={C.onAccent} strokeWidth={3.2} /></View> : null}
+                </View>
+                <View style={[styles.tileText, kind !== 'wear' && styles.tileTextCenter]}>
+                    <Text style={[styles.tileName, kind !== 'wear' && styles.tileNameSmall]} numberOfLines={1}>{item.name}</Text>
+                    {priced ? (
+                        <View style={styles.price}>
+                            <CoinIcon size={12} />
+                            <Text style={[styles.tileMeta, !s.locked && { color: C.goldText }]} translate={false}>{meta}</Text>
+                        </View>
+                    ) : <Text style={[styles.tileMeta, trying && { color: C.goldText }]} numberOfLines={1} translate={false}>{meta}</Text>}
+                </View>
             </Pressable>
+        );
+    };
+
+    // What Stash can have now, then the rest grouped by the stage that unlocks them.
+    const renderShop = (items: readonly StashCatalogItem[]) => {
+        const ready: StashCatalogItem[] = [];
+        const later = new Map<string, StashCatalogItem[]>();
+        items.forEach((i) => {
+            const s = tileState(i);
+            if (!s.locked) ready.push(i);
+            else later.set(s.need, [...(later.get(s.need) ?? []), i]);
+        });
+        return (
+            <>
+                {ready.length ? <View style={styles.grid}>{ready.map(renderTile)}</View> : null}
+                {[...later.entries()].map(([need, list]) => (
+                    <View key={need} style={{ gap: 10 }}>
+                        <Text style={[styles.label, ready.length > 0 && styles.labelGap]} translate={false}>{fillTokens(t('Unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[need as keyof typeof STAGE_NAMES]) })}</Text>
+                        <View style={styles.grid}>{list.map(renderTile)}</View>
+                    </View>
+                ))}
+            </>
         );
     };
 
@@ -422,7 +499,7 @@ export default function StashScreen() {
             : { label: fillTokens(t('You need {n} more points'), { '{n}': pts(price - state.balance) }), onPress: () => scene.current?.fx('shake'), disabled: true };
     } else if (state && tab === 'today') {
         primary = state.loggedToday && life === 'ok'
-            ? { label: t('Dress up Stash'), onPress: () => openTab('wear') }
+            ? { label: t('Dress up Stash'), onPress: () => openTab('dress') }
             : { label: t('Log today’s spending'), onPress: logToday };
     }
 
@@ -431,6 +508,8 @@ export default function StashScreen() {
         { id: 'goal', label: t('Add money to a goal'), points: 20, done: state.goalToday, onPress: () => router.navigate('/(tabs)/goals' as never) },
         { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday'), onPress: undefined },
     ] : [];
+    const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash needs arms first. They grow at 300 points.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash strong');
+    const gymOff = busy || workingOut || !!sizeReveal || !!gymBlock;
 
     return (
         <View style={styles.screen}>
@@ -454,13 +533,13 @@ export default function StashScreen() {
                         <ChevronLeft size={24} color={C.text} />
                     </Pressable>
                     <View style={styles.hudRight} pointerEvents="box-none">
+                        <Pressable onPress={toggleSound} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={sound ? t('Turn sound off') : t('Turn sound on')}>
+                            {sound ? <Volume2 size={19} color={C.soft} /> : <VolumeX size={19} color={C.soft} />}
+                        </Pressable>
                         <View style={styles.pill} accessible accessibilityLabel={fillTokens(t('{n} points to spend'), { '{n}': pts(state?.balance ?? 0) })}>
                             <CoinIcon />
                             <Text style={styles.pillStrong} translate={false} maxFontSizeMultiplier={HUD_MAX_SCALE}>{pts(state?.balance ?? 0)}</Text>
                         </View>
-                        <Pressable onPress={toggleSound} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={sound ? t('Turn sound off') : t('Turn sound on')}>
-                            {sound ? <Volume2 size={19} color={C.soft} /> : <VolumeX size={19} color={C.soft} />}
-                        </Pressable>
                     </View>
                 </View>
                 {/* Nothing else sits on the scene: Stash walks, jumps and runs all over it. */}
@@ -490,7 +569,7 @@ export default function StashScreen() {
                 ) : (
                     <>
                         <View style={styles.growth}>
-                            {/* Messages take the growth line's place for a moment: it never scrolls, so a message
+                            {/* Messages take this line's place for a moment: it never scrolls, so a message
                                 can't land on Stash or on a button. It keeps the line's height, so nothing jumps. */}
                             {note ? (
                                 <View style={[styles.growthToast, { minHeight: growthH }]} accessibilityLiveRegion="polite">
@@ -499,8 +578,11 @@ export default function StashScreen() {
                             ) : (
                                 <View style={styles.growthInner} onLayout={(e) => setGrowthH(e.nativeEvent.layout.height)}>
                                     <View style={styles.growthTop}>
-                                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{stage} · grows up at {n} points'), { '{stage}': t(STAGE_NAMES[stage]), '{n}': pts(grow.at) }) : t('Fully grown')}</Text>
-                                        <Text style={styles.growthEarned} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{fillTokens(t('{n} earned'), { '{n}': pts(state.lifetime) })}</Text>
+                                        <View style={styles.nameRow}>
+                                            <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>Stash</Text>
+                                            <Text style={styles.stageName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{t(STAGE_NAMES[stage])}</Text>
+                                        </View>
+                                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} points to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>
                                     </View>
                                     <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
                                         <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
@@ -508,34 +590,38 @@ export default function StashScreen() {
                                 </View>
                             )}
                         </View>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs} style={styles.tabsBar}>
+                        <View style={styles.segment} accessibilityRole="tablist">
                             {TABS.map((tb) => (
-                                <Pressable key={tb.id} onPress={() => openTab(tb.id)} style={[styles.tab, tab === tb.id && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === tb.id }} ph-label={`stash.tab.${tb.id}`}>
-                                    <Text style={[styles.tabText, tab === tb.id && styles.tabTextOn]} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{tb.label}</Text>
+                                <Pressable key={tb.id} onPress={() => openTab(tb.id)} style={[styles.segmentBtn, tab === tb.id && styles.segmentOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === tb.id }} ph-label={`stash.tab.${tb.id}`}>
+                                    <Text style={[styles.segmentText, tab === tb.id && styles.segmentTextOn]} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{tb.label}</Text>
                                 </Pressable>
                             ))}
-                        </ScrollView>
-                        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+                        </View>
+                        {tab === 'dress' ? (
+                            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cats} style={styles.catsBar}>
+                                {CATS.map((c) => (
+                                    <Pressable key={c.id} onPress={() => openCat(c.id)} style={styles.cat} accessibilityRole="tab" accessibilityState={{ selected: cat === c.id }} ph-label={`stash.cat.${c.id}`}>
+                                        <Text style={[styles.catText, cat === c.id && styles.catTextOn]} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{c.label}</Text>
+                                        <View style={[styles.catLine, cat === c.id && styles.catLineOn]} />
+                                    </Pressable>
+                                ))}
+                            </ScrollView>
+                        ) : null}
+                        {/* A fresh list per tab and category, so each one opens at the top. */}
+                        <ScrollView key={tab === 'dress' ? cat : 'today'} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
                             {tab === 'today' ? (
                                 <>
                                     {ml ? (
-                                        <View style={styles.caption}>
-                                            <Text style={[styles.capTag, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false}>{ml.tag}</Text>
-                                            <Text style={styles.capText} translate={false}>{ml.text}</Text>
+                                        <View style={styles.statusRow} accessible accessibilityLabel={`${fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}. ${ml.text}`}>
+                                            <Battery level={batteryLevel(life, state.daysSinceLog)} />
+                                            <Text style={[styles.statusText, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false}>{ml.text}</Text>
                                         </View>
                                     ) : null}
-                                    <View style={styles.labelRow}>
-                                        <Text style={styles.label}>Earn points today</Text>
-                                        <View style={styles.battRow} accessible accessibilityLabel={fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}>
-                                            <Battery level={batteryLevel(life, state.daysSinceLog)} />
-                                            <Text style={styles.label} translate={false}>{batteryLabel(life, state.daysSinceLog)}</Text>
-                                        </View>
-                                    </View>
                                     <View style={styles.card}>
                                         {earnRows.map((row, i) => {
                                             const inner = (
                                                 <>
-                                                    <View style={[styles.check, row.done && styles.checkDone]}>{row.done ? <Text style={styles.checkMark} translate={false}>✓</Text> : null}</View>
+                                                    <View style={[styles.check, row.done && styles.checkDone]}>{row.done ? <Check size={13} color={C.onAccent} strokeWidth={3.2} /> : null}</View>
                                                     <View style={{ flex: 1 }}>
                                                         <Text style={[styles.rowText, row.done && { color: C.muted }]} translate={false}>{row.label}</Text>
                                                         {row.note ? <Text style={styles.rowNote} translate={false}>{row.note}</Text> : null}
@@ -550,85 +636,65 @@ export default function StashScreen() {
                                             ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${row.label}, +${row.points}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
                                         })}
                                     </View>
-                                    <Text style={styles.note}>Logging charges Stash. After 7 days without a log, Stash shuts down.</Text>
-                                    <Text style={[styles.label, styles.labelGap]}>What Stash picked up</Text>
-                                    {habits && stage !== 'baby' ? (
-                                        <View style={{ gap: 4 }}>
-                                            <Text style={styles.rowText} translate={false}>{fillTokens(t('Body size {n} of 4'), { '{n}': String(bodySize + 1) })}</Text>
-                                            <Text style={styles.note}>Stash grows gradually, at most one size stage a day.</Text>
-                                        </View>
-                                    ) : null}
-                                    {lines.length ? (
-                                        <View style={styles.card}>
-                                            {lines.map((l, i) => (
-                                                <View key={l.id} style={[styles.habitRow, i < lines.length - 1 && styles.divider]} accessible accessibilityLabel={habitText(l)}>
-                                                    <Text style={styles.habitEmoji} translate={false}>{l.emoji}</Text>
-                                                    <Text style={[styles.rowText, styles.habitText, l.tone === 'bad' && { color: '#fca5a5' }, l.tone === 'good' && { color: C.mint }]} translate={false}>{habitText(l)}</Text>
-                                                </View>
-                                            ))}
-                                        </View>
-                                    ) : (
-                                        <Text style={styles.note}>Stash copies how you spend. Eat out a lot and it gets round; save and it gets strong.</Text>
-                                    )}
-                                    <View style={[styles.card, styles.gymCard]}>
-                                        <View style={styles.gymHead}>
-                                            <Text style={styles.habitEmoji} translate={false}>🏋️</Text>
+
+                                    <View style={styles.card}>
+                                        <Pressable onPress={() => toggle('gym')} style={({ pressed }) => [styles.earnRow, styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'gym' }} accessibilityLabel={`${t('Take Stash to the gym')}, ${gymNote}`} ph-label="stash.gym.open">
+                                            <View style={styles.rowIcon}><Dumbbell size={14} color={C.soft} /></View>
                                             <View style={{ flex: 1 }}>
-                                                <Text style={[styles.rowText, gymBlock && gymBlock !== 'done' && { color: C.muted }]} translate={false}>{t('Take Stash to the gym')}</Text>
-                                                <Text style={styles.rowNote} translate={false}>{workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash needs arms first. They grow at 300 points.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash strong')}</Text>
+                                                <Text style={styles.rowText} translate={false}>{t('Take Stash to the gym')}</Text>
+                                                <Text style={styles.rowNote} translate={false}>{gymNote}</Text>
                                             </View>
-                                            <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.gold }]} translate={false}>{gymCost ? `−${gymCost}` : t('Free')}</Text>
-                                        </View>
-                                        {newWorkoutRules && stage !== 'baby' ? <View style={{ gap: 4 }}>
-                                            <Text style={styles.rowNote} translate={false}>{fillTokens(t('Fitness progress: {n}/12 · Daily streak: {days}'), { '{n}': String((habits?.gymEffort ?? 0) % FITNESS_STEP), '{days}': String(habits?.gymStreak ?? 0) })}</Text>
-                                            <Disclosure title="How workouts count"><Text style={styles.rowNote}>12 fitness points offset one body size. First daily workout: +4; consecutive-day bonus: +2; extras: +1. Progress counts for 14 days. Daily limit: 12 fitness points.</Text></Disclosure>
-                                            <Text style={styles.rowNote}>25 points for the first daily session. Extras are free. Up to 9 sessions a day.</Text>
-                                        </View> : null}
-                                        <View style={styles.workouts}>
-                                            {WORKOUTS.map((w) => (
-                                                <Pressable
-                                                    key={w.id}
-                                                    onPress={() => { onGym(w); }}
-                                                    disabled={busy || workingOut || !!sizeReveal || !!gymBlock}
-                                                    accessibilityState={{ disabled: busy || workingOut || !!sizeReveal || !!gymBlock }}
-                                                    style={({ pressed }) => [styles.workout, (!!gymBlock || busy || workingOut || !!sizeReveal) && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel={`${t(w.label)}, ${t('Take Stash to the gym')}`}
-                                                    ph-label={`stash.gym.${w.id}`}
-                                                >
-                                                    <Text style={styles.workoutEmoji} translate={false}>{w.emoji}</Text>
-                                                    <Text style={styles.workoutText} numberOfLines={1} translate={false}>{t(w.label)}</Text>
-                                                </Pressable>
-                                            ))}
-                                        </View>
+                                            <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.goldText }]} translate={false}>{gymCost ? `−${gymCost}` : t('Free')}</Text>
+                                            <ChevronDown size={18} color={C.muted} style={open === 'gym' ? styles.chevronOpen : undefined} />
+                                        </Pressable>
+                                        {open === 'gym' ? (
+                                            <View style={styles.expand}>
+                                                {newWorkoutRules && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Fitness progress: {n}/12 · Daily streak: {days}'), { '{n}': String((habits?.gymEffort ?? 0) % FITNESS_STEP), '{days}': String(habits?.gymStreak ?? 0) })}</Text> : null}
+                                                <View style={styles.workouts}>
+                                                    {WORKOUTS.map((w) => (
+                                                        <Pressable
+                                                            key={w.id}
+                                                            onPress={() => { onGym(w); }}
+                                                            disabled={gymOff}
+                                                            accessibilityState={{ disabled: gymOff }}
+                                                            style={({ pressed }) => [styles.workout, gymOff && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}
+                                                            accessibilityRole="button"
+                                                            accessibilityLabel={`${t(w.label)}, ${t('Take Stash to the gym')}`}
+                                                            ph-label={`stash.gym.${w.id}`}
+                                                        >
+                                                            <Text style={styles.workoutEmoji} translate={false}>{w.emoji}</Text>
+                                                            <Text style={styles.workoutText} numberOfLines={1} translate={false}>{t(w.label)}</Text>
+                                                        </Pressable>
+                                                    ))}
+                                                </View>
+                                                {newWorkoutRules && stage !== 'baby' ? <Disclosure title="How workouts count"><Text style={styles.rowNote}>12 fitness points offset one body size. First daily workout: +4; consecutive-day bonus: +2; extras: +1. Progress counts for 14 days. Daily limit: 12 fitness points.</Text></Disclosure> : null}
+                                            </View>
+                                        ) : null}
+                                        <Pressable onPress={() => toggle('habits')} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'habits' }} ph-label="stash.habits.open">
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.rowNote}>What Stash picked up</Text>
+                                                <Text style={[styles.rowText, topHabit?.tone === 'bad' && { color: '#fca5a5' }, topHabit?.tone === 'good' && { color: C.mint }]} translate={false}>{topHabit ? habitText(topHabit) : t('Stash copies how you spend. Eat out a lot and it gets round; save and it gets strong.')}</Text>
+                                            </View>
+                                            <ChevronDown size={18} color={C.muted} style={open === 'habits' ? styles.chevronOpen : undefined} />
+                                        </Pressable>
+                                        {open === 'habits' ? (
+                                            <View style={styles.expand}>
+                                                {habits && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Body size {n} of 4'), { '{n}': String(bodySize + 1) })}</Text> : null}
+                                                {lines.slice(1).map((l) => (
+                                                    <View key={l.id} style={styles.habitRow} accessible accessibilityLabel={habitText(l)}>
+                                                        <Text style={styles.habitEmoji} translate={false}>{l.emoji}</Text>
+                                                        <Text style={[styles.rowText, styles.habitText, l.tone === 'bad' && { color: '#fca5a5' }, l.tone === 'good' && { color: C.mint }]} translate={false}>{habitText(l)}</Text>
+                                                    </View>
+                                                ))}
+                                                <Text style={styles.rowNote}>Logging charges Stash. After 7 days without a log, Stash shuts down.</Text>
+                                            </View>
+                                        ) : null}
                                     </View>
                                 </>
-                            ) : tab === 'wear' ? (
-                                <>
-                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={styles.chipsBar}>
-                                        {SLOTS.map((s) => (
-                                            <Pressable key={s.id} onPress={() => { setSlot(s.id); Haptics.selectionAsync().catch(() => {}); scene.current?.focus(s.id === 'back' ? 'back' : s.id === 'hat' || s.id === 'glasses' ? 'head' : 'body'); }} style={[styles.chip, slot === s.id && styles.chipOn]} accessibilityRole="button" accessibilityState={{ selected: slot === s.id }}>
-                                                <Text style={[styles.chipText, slot === s.id && { color: C.mint }]}>{s.name}</Text>
-                                                {look.wear[s.id] ? <View style={styles.chipDot} /> : null}
-                                            </Pressable>
-                                        ))}
-                                    </ScrollView>
-                                    <View style={styles.grid}>{shopItems(WEAR[slot], owned).map(renderTile)}</View>
-                                    {stage === 'baby' && slot !== 'hat' && slot !== 'glasses' ? <Text style={styles.note}>A Baby only wears hats and glasses. Stash grows arms at 300 points.</Text> : null}
-                                </>
-                            ) : tab === 'colour' ? (
-                                <View style={styles.grid}>{SHELLS.map(renderTile)}</View>
-                            ) : tab === 'face' ? (
-                                <>
-                                    <View style={styles.grid}>{shopItems(FACES, owned).map(renderTile)}</View>
-                                    <Text style={styles.note}>Moods and battery warnings take over the face when they need to.</Text>
-                                </>
-                            ) : (
-                                <>
-                                    <View style={styles.grid}>{LEDS.map(renderTile)}</View>
-                                    <Text style={styles.note}>Amber and red are kept for warnings.</Text>
-                                </>
-                            )}
+                            ) : cat === 'colour' ? renderShop(SHELLS)
+                                : cat === 'face' ? renderShop(shopItems(FACES, owned))
+                                : cat === 'light' ? renderShop(LEDS)
+                                : renderShop(shopItems(WEAR[cat], owned))}
                         </ScrollView>
                     </>
                 )}
@@ -659,92 +725,96 @@ export default function StashScreen() {
 
 const styles = StyleSheet.create({
     screen: { flex: 1, backgroundColor: C.bg },
-    hud: { position: 'absolute', left: 8, right: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    hudRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    iconBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,18,32,0.55)', borderWidth: 1, borderColor: C.line },
-    pill: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingHorizontal: 11, borderRadius: 15, backgroundColor: 'rgba(11,18,32,0.62)', borderWidth: 1, borderColor: C.line },
-    pillStrong: { color: C.text, fontSize: 14, fontWeight: '700' },
+    hud: { position: 'absolute', left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    hudRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    iconBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,18,32,0.6)', borderWidth: 1, borderColor: C.line },
+    pill: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'rgba(11,18,32,0.6)', borderWidth: 1, borderColor: C.line },
+    pillStrong: { color: C.text, fontSize: 15, fontWeight: '700' },
     batt: { flexDirection: 'row', alignItems: 'center' },
     battBody: { width: 22, height: 11, borderRadius: 3, borderWidth: 1.5, borderColor: C.muted, padding: 1.5 },
     battFill: { height: '100%', borderRadius: 1.5 },
     battNub: { width: 2, height: 5, borderRadius: 1, backgroundColor: C.muted, marginLeft: 1 },
-    caption: { marginBottom: 6 },
-    capTag: { color: C.mint, fontSize: 12, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 2 },
-    capText: { color: C.text, fontSize: 15, lineHeight: 21 },
-    labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4 },
-    battRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     toastWrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
     toast: { maxWidth: 320, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 16, backgroundColor: 'rgba(11,18,32,0.9)', borderWidth: 1, borderColor: C.line2 },
     toastText: { color: C.text, fontSize: 15, lineHeight: 21, textAlign: 'center', fontWeight: '600' },
-    panel: { flex: 1, backgroundColor: C.bg, borderTopWidth: 1, borderTopColor: C.line },
+    panel: { flex: 1, backgroundColor: C.bg },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 8 },
     emptyTitle: { color: C.text, fontSize: 18, fontWeight: '700', textAlign: 'center' },
     emptyText: { color: C.muted, fontSize: 15, lineHeight: 21, textAlign: 'center' },
     secondaryBtn: { marginTop: 8, height: 44, paddingHorizontal: 20, borderRadius: 22, borderWidth: 1, borderColor: C.line2, alignItems: 'center', justifyContent: 'center' },
     secondaryText: { color: C.text, fontSize: 15, fontWeight: '600' },
-    growth: { paddingHorizontal: 16, paddingTop: 12, gap: 7 },
-    growthTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
-    growthLabel: { color: C.text, fontSize: 13, fontWeight: '600', flexShrink: 1 },
-    growthInner: { gap: 7 },
+    growth: { paddingHorizontal: 20, paddingTop: 10 },
+    growthInner: { gap: 9 },
+    growthTop: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', columnGap: 12, rowGap: 2 },
+    nameRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+    petName: { color: C.text, fontSize: 22, fontWeight: '700' },
+    stageName: { color: C.muted, fontSize: 15 },
+    growthLabel: { color: C.muted, fontSize: 14 },
     growthToast: { justifyContent: 'center' },
-    growthToastText: { color: C.text, fontSize: 13, lineHeight: 15, textAlign: 'center', fontWeight: '600' },
-    growthEarned: { color: C.muted, fontSize: 13 },
-    track: { height: 8, borderRadius: 4, backgroundColor: 'rgba(148,163,184,0.12)', overflow: 'hidden' },
-    trackFill: { height: 8, borderRadius: 4, backgroundColor: C.accent },
-    tabsBar: { flexGrow: 0, flexShrink: 0 },
-    tabs: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6, gap: 4 },
-    tab: { height: 38, paddingHorizontal: 14, borderRadius: 19, justifyContent: 'center' },
-    tabOn: { backgroundColor: C.card2 },
-    tabText: { color: C.muted, fontSize: 15, fontWeight: '500' },
-    tabTextOn: { color: C.text },
+    growthToastText: { color: C.text, fontSize: 15, lineHeight: 20, textAlign: 'center', fontWeight: '600' },
+    track: { height: 6, borderRadius: 3, backgroundColor: 'rgba(148,163,184,0.14)', overflow: 'hidden' },
+    trackFill: { height: 6, borderRadius: 3, backgroundColor: C.accent },
+    segment: { flexDirection: 'row', marginHorizontal: 20, marginTop: 14, padding: 4, gap: 4, borderRadius: 14, backgroundColor: C.card },
+    segmentBtn: { flex: 1, minHeight: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    segmentOn: { backgroundColor: C.card3 },
+    segmentText: { color: C.muted, fontSize: 15, fontWeight: '500' },
+    segmentTextOn: { color: C.text, fontWeight: '600' },
+    catsBar: { flexGrow: 0, flexShrink: 0 },
+    cats: { paddingHorizontal: 20, paddingTop: 12, gap: 22 },
+    cat: { minHeight: 44, justifyContent: 'flex-end' },
+    catText: { color: C.muted, fontSize: 15, fontWeight: '500', paddingBottom: 8 },
+    catTextOn: { color: C.text, fontWeight: '600' },
+    catLine: { height: 2, borderRadius: 1, backgroundColor: 'transparent' },
+    catLineOn: { backgroundColor: C.mint },
     // Room under the content for the floating button, so the list never jumps when it appears.
-    body: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 110, gap: 10 },
-    label: { color: C.muted, fontSize: 13 },
-    card: { backgroundColor: C.card, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(148,163,184,0.10)', overflow: 'hidden' },
+    body: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 110, gap: 12 },
+    label: { color: C.muted, fontSize: 14 },
+    labelGap: { marginTop: 10 },
+    statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    statusText: { flex: 1, color: C.soft, fontSize: 16, lineHeight: 22 },
+    card: { backgroundColor: C.card, borderRadius: 18, overflow: 'hidden' },
     divider: { borderBottomWidth: 1, borderBottomColor: 'rgba(148,163,184,0.09)' },
     earnRow: { minHeight: 56, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
     check: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: '#64748b', alignItems: 'center', justifyContent: 'center' },
-    checkDone: { borderColor: C.mint, backgroundColor: 'rgba(52,211,153,0.15)' },
-    checkMark: { color: C.mint, fontSize: 13, fontWeight: '800' },
+    checkDone: { borderColor: C.accent, backgroundColor: C.accent },
+    rowIcon: { width: 22, height: 22, borderRadius: 11, backgroundColor: C.card3, alignItems: 'center', justifyContent: 'center' },
     rowText: { color: C.text, fontSize: 15 },
-    rowNote: { color: C.muted, fontSize: 12, marginTop: 2 },
+    rowNote: { color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 1 },
     rowPts: { color: C.mint, fontSize: 14, fontWeight: '700' },
-    note: { color: C.muted, fontSize: 13, lineHeight: 18 },
-    labelGap: { marginTop: 8 },
-    habitRow: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
-    habitEmoji: { fontSize: 20, width: 26, textAlign: 'center' },
+    chevronOpen: { transform: [{ rotate: '180deg' }] },
+    expand: { paddingHorizontal: 16, paddingBottom: 14, gap: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(148,163,184,0.09)' },
+    habitRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    habitEmoji: { fontSize: 18, width: 24, textAlign: 'center' },
     habitText: { flex: 1, lineHeight: 21 },
-    gymCard: { paddingHorizontal: 12, paddingVertical: 10, gap: 10 },
-    gymHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
     workouts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    workout: { minHeight: 64, flexGrow: 1, flexBasis: '30%', borderRadius: 14, borderWidth: 1, borderColor: C.line2, backgroundColor: C.card2, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 6, paddingVertical: 8 },
+    workout: { minHeight: 64, flexGrow: 1, flexBasis: '30%', borderRadius: 14, backgroundColor: C.card3, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 6, paddingVertical: 8 },
     workoutEmoji: { fontSize: 20 },
     workoutText: { color: C.text, fontSize: 13, fontWeight: '600' },
-    chipsBar: { flexGrow: 0, marginHorizontal: -16 },
-    chips: { paddingHorizontal: 16, gap: 6 },
-    chip: { height: 36, paddingHorizontal: 13, borderRadius: 18, borderWidth: 1, borderColor: C.line2, flexDirection: 'row', alignItems: 'center', gap: 6 },
-    chipOn: { borderColor: C.accent, backgroundColor: 'rgba(16,185,129,0.14)' },
-    chipText: { color: C.soft, fontSize: 14 },
-    chipDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.mint },
-    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    tile: { minHeight: 96, paddingHorizontal: 6, paddingVertical: 10, borderRadius: 16, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', gap: 3 },
-    tileOn: { borderColor: C.accent, backgroundColor: 'rgba(16,185,129,0.10)' },
-    tileTrying: { borderColor: C.gold, backgroundColor: 'rgba(251,191,36,0.08)' },
-    tileLocked: { opacity: 0.55 },
-    tileArt: { height: 46, alignItems: 'center', justifyContent: 'center' },
-    tileName: { color: C.text, fontSize: 13, fontWeight: '500' },
-    tileStatus: { color: C.muted, fontSize: 12 },
-    goldDot: { position: 'absolute', top: 8, right: 8, width: 7, height: 7, borderRadius: 4, backgroundColor: C.gold },
-    lockIcon: { position: 'absolute', top: 7, right: 7 },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 16 },
+    tile: { gap: 8 },
+    tileLocked: { opacity: 0.45 },
+    art: { borderRadius: 20, borderWidth: 2, borderColor: 'transparent', backgroundColor: C.stage, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+    artFace: { height: 76, borderRadius: 18 },
+    artSwatch: { height: 64, borderRadius: 18 },
+    artOn: { borderColor: C.accent },
+    artTrying: { borderColor: C.gold, backgroundColor: '#1f1c17' },
+    tick: { position: 'absolute', top: 8, right: 8, width: 22, height: 22, borderRadius: 11, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center' },
+    itemThumb: { width: '100%', height: '100%' },
+    tileText: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingHorizontal: 4 },
+    tileTextCenter: { flexDirection: 'column', alignItems: 'center', gap: 0 },
+    tileName: { color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1 },
+    tileNameSmall: { fontSize: 13, fontWeight: '500' },
+    tileMeta: { color: C.muted, fontSize: 13 },
+    price: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     swatch: { width: 36, height: 36, borderRadius: 18, borderWidth: 3 },
     ledSwatch: { width: 26, height: 26, borderRadius: 13, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
-    faceThumb: { width: 66, height: 45, borderRadius: 14 },
+    faceThumb: { width: 72, height: 49, borderRadius: 12 },
     deadTitle: { color: C.text, fontSize: 24, fontWeight: '700', marginTop: 8 },
     deadText: { color: C.soft, fontSize: 15, lineHeight: 21, marginBottom: 6 },
     infoRow: { minHeight: 50, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     infoLabel: { color: C.muted, fontSize: 15 },
     infoValue: { color: C.text, fontSize: 15, fontWeight: '700', flexShrink: 1, textAlign: 'right' },
-    actions: { paddingHorizontal: 16, paddingTop: 10, backgroundColor: 'rgba(11,18,32,0.94)', borderTopWidth: 1, borderTopColor: C.line },
+    actions: { paddingHorizontal: 20, paddingTop: 12, backgroundColor: C.bg, borderTopWidth: 1, borderTopColor: C.line },
     actionsFloat: { position: 'absolute', left: 0, right: 0, bottom: 0 },
     primary: { minHeight: 54, paddingVertical: 8, borderRadius: 27, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
     primaryLight: { backgroundColor: '#e2e8f0' },

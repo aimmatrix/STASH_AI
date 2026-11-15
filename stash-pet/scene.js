@@ -381,6 +381,11 @@ function drawFace(c, W, H, p) {
       c.save(); c.shadowBlur = 0; c.fillStyle = '#fb7185'; c.beginPath(); c.ellipse(mx + 14 * u, my + 30 * u, 24 * u, 26 * u, 0, 0, Math.PI * 2); c.fill();
       c.strokeStyle = '#be123c'; c.lineWidth = 4 * u; c.beginPath(); c.moveTo(mx + 14 * u, my + 14 * u); c.lineTo(mx + 14 * u, my + 38 * u); c.stroke(); c.restore();
       cheeks(0.45); break;
+    case 'munch':
+      arcEye(x1, ey, 36, 18); arcEye(x2, ey, 36, 18);
+      c.lineWidth = 11 * u; c.beginPath();
+      c.ellipse(mx, my, (24 + 8 * (p.chew || 0)) * u, (4 + 24 * (p.chew || 0)) * u, 0, 0, Math.PI * 2); c.stroke();
+      cheeks(0.65); break;
     case 'kawaii':
       c.lineWidth = 20 * u;
       c.beginPath(); c.moveTo(x1 - 32 * u, ey - 30 * u); c.lineTo(x1 + 26 * u, ey); c.lineTo(x1 - 32 * u, ey + 30 * u); c.stroke();
@@ -2110,23 +2115,21 @@ const ACTIONS = {
     },
     end: () => { const ph = built.get('phone'); if (ph) { ph.userData.took = false; if (ph.userData.drawScreen) ph.userData.drawScreen(0); } },
   },
-  // a meal out: grab a burger, chomp it down, rub the belly, burp
+  // A meal out: lift outside the chest, take three bites at the mouth, then settle.
   munch: {
     dur: 4.4,
     pose: (u, p) => {
-      const e = envelope(u, 0.14, 0.18), eating = u < 0.64, rub = smooth((u - 0.66) / 0.1) * e;
-      mixPose(p, { rz: 0.2, rx: -1.66, rez: -0.5, rex: -0.62, headX: 0.2, headZ: -0.08 }, e * (eating ? 1 : 0)); // the burger reaches the mouth, the wrist (and a watch) stays off the face
+      const reach = smooth(u / 0.16) * (1 - smooth((u - 0.66) / 0.16));
+      mixPose(p, { rz: 0.55, rx: -1.15, rez: -0.3, rex: -0.8,
+        headX: 0.34, headZ: -0.32 }, reach);
+      act.headY = 0.38 * reach;
+      act.rightUpright = reach;
+      const rub = smooth((u - 0.78) / 0.1) * (1 - smooth((u - 0.9) / 0.1));
       mixPose(p, { rz: 0.42, rx: tummyReach(), rez: -0.7, rex: -0.35, headX: 0.04 }, rub);
-      if (eating) p.rex += Math.sin(act.t * 20) * 0.04 * e; // little bites
-      act.rightUpright = eating ? e : 0;
-      if (act.once('grab', u > 0.13)) { setGrip(armR, 'pinch', 0.09, { dy: 0.035 + Math.max(0, armR.fore.scale.x - 1) * 0.07 }); burger.scale.setScalar(1); burger.visible = true; } // held up between thumb and fingers
-      const bite = Math.floor(act.t / 0.42);
-      if (u > 0.24 && eating && act.once('bite' + bite, true)) { SFX.chomp(); burger.scale.multiplyScalar(0.85); burger.getWorldPosition(tmpV); for (let i = 0; i < 3; i++) emit('glow', tmpV.clone(), { v: new THREE.Vector3(rand(-0.3, 0.3), rand(0, 0.3), rand(0.1, 0.4)), g: 1.6, size: 0.025, life: 0.7, color: 0xf59e0b }); }
-      if (act.once('gone', u > 0.64)) { burger.visible = false; setGrip(armR, 'open'); }
-      if (act.once('burp', u > 0.84)) { SFX.burp(); anim.puff = 1; headG.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, -0.1, 0.6)), { v: new THREE.Vector3(0, 0.3, 0.2), size: 0.16, grow: 1.6, life: 1, color: 0xe2e8f0 }); }
-      act.face = u < 0.2 ? 'big' : eating ? 'kawaii' : 'stuffed';
+      act.face = u < 0.25 ? 'big' : u < 0.66 ? 'munch' : 'stuffed';
+      if (act.once('burp', u > 0.87)) { SFX.burp(); headG.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, -0.1, 0.6)), { v: new THREE.Vector3(0, 0.3, 0.2), size: 0.16, grow: 1.6, life: 1, color: 0xe2e8f0 }); }
     },
-    cleanup: () => { if (burger.visible) { burger.visible = false; setGrip(armR, 'open'); } },
+    cleanup: () => { burger.visible = false; burger.scale.setScalar(1); setGrip(armR, 'open'); },
   },
   // saving makes Stash strong: a double biceps flex
   flex: {
@@ -2520,6 +2523,64 @@ const burger = (() => {
   for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI * 2; const seed = mesh(new THREE.SphereGeometry(0.005, 6, 4), col('#fef3c7'), g, 'item'); seed.position.set(Math.cos(a) * 0.035, 0.055, Math.sin(a) * 0.035); seed.scale.set(1.6, 0.6, 1); }
   g.visible = false; armR.holdFix.add(g); return g;
 })();
+
+// Work in torso coordinates so the bite follows the actual tilted/scaled face.
+// The food stays attached to the grip; the shoulder/elbow solve two rigid links.
+function updateMunch() {
+  if (act.name !== 'munch') return;
+  const u = act.t / act.dur;
+  const reach = smooth(u / 0.16) * (1 - smooth((u - 0.66) / 0.16));
+  if (reach <= 0) { setGrip(armR, 'open'); return; }
+  const a = armR;
+  setGrip(a, 'pinch', 0.09, { dy: 0.035 });
+  const lift = smooth((u - 0.16) / 0.14);
+  const bitePhase = clamp((u - 0.30) / 0.12, 0, 3);
+  const biteIndex = Math.min(2, Math.floor(bitePhase));
+  const phase = bitePhase - biteIndex;
+  const nibble = u >= 0.30 && u < 0.66 ? Math.sin(phase * Math.PI) ** 2 : 0;
+  const bites = [0.36, 0.48, 0.60].filter(t => u >= t).length;
+  burger.scale.setScalar([1, 0.78, 0.55, 0.55][bites]);
+  burger.visible = u >= 0.12 && u < 0.66 && bites < 3;
+  root.updateMatrixWorld(true);
+  const mouth = torso.worldToLocal(headG.localToWorld(new THREE.Vector3(0, -0.15, 0.505)));
+  const normal = new THREE.Vector3(0, 0, 1).transformDirection(headG.matrixWorld)
+    .applyQuaternion(torso.getWorldQuaternion(new THREE.Quaternion()).invert());
+  // Keep the back of the bun in front of the glass, including between bites.
+  const biteTarget = mouth.clone().addScaledVector(normal, 0.076 * burger.scale.x + 0.008 + 0.035 * (1 - (reduceMotion ? 1 : nibble)));
+  const front = BODY[2] * bodyG.scale.z * (shirt.visible ? shirt.scale.z : 1);
+  const ready = new THREE.Vector3(a.g.position.x + 0.05, 0.59, Math.max(front + 0.19, biteTarget.z));
+  const withdraw = 1 - smooth((u - 0.61) / 0.13);
+  const food = ready.lerp(biteTarget, lift * withdraw);
+  // Palm stays on the camera side of the food, away from the face glass.
+  const handQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+  const target = food.clone().sub(a.holdIn.position.clone().applyQuaternion(handQ));
+  const delta = target.clone().sub(a.g.position);
+  const upper = 0.19, fore = 0.205, distance = delta.length();
+  const d = clamp(distance, 0.016, upper + fore - 0.001);
+  const direction = delta.normalize();
+  const along = (upper * upper - fore * fore + d * d) / (2 * d);
+  const height = Math.sqrt(Math.max(0, upper * upper - along * along));
+  const bend = new THREE.Vector3(1, -0.3, 2);
+  bend.addScaledVector(direction, -bend.dot(direction)).normalize();
+  const elbow = a.g.position.clone().addScaledVector(direction, along).addScaledVector(bend, height);
+  const reachable = a.g.position.clone().addScaledVector(direction, d);
+  const down = new THREE.Vector3(0, -1, 0);
+  const upperQ = new THREE.Quaternion().setFromUnitVectors(down, elbow.clone().sub(a.g.position).normalize());
+  const foreQ = new THREE.Quaternion().setFromUnitVectors(down, reachable.sub(elbow).normalize());
+  a.g.quaternion.slerp(upperQ, reach);
+  a.elbow.quaternion.slerp(upperQ.clone().invert().multiply(foreQ), reach);
+  const uprightQ = a.g.quaternion.clone().multiply(a.elbow.quaternion).invert().multiply(handQ);
+  a.handUp.quaternion.slerp(uprightQ, reach);
+  a.g.updateMatrixWorld(true);
+  burger.userData.biteTarget = food;
+  burger.userData.reachDistance = distance;
+  // Effects happen after the pose has reached the mouth, never at last frame's position.
+  for (let i = 0; i < 3; i++) if (act.once('bite' + i, u >= 0.36 + i * 0.12)) {
+    SFX.chomp();
+    const at = headG.localToWorld(new THREE.Vector3(0, -0.15, 0.53));
+    for (let j = 0; j < 3; j++) emit('glow', at.clone(), { v: new THREE.Vector3(rand(-0.2, 0.2), rand(0, 0.2), 0.2), g: 1.6, size: 0.025, life: 0.5, color: 0xf59e0b });
+  }
+}
 
 function jackMotion(time) {
   const start = 0.48, hopDuration = 0.44, hops = 10;
@@ -2972,6 +3033,7 @@ function updateBody(dt, t) {
   const front = BODY[2] * sz * (shirt.visible ? shirt.scale.z : 1);
   const shoulderZ = act.name === 'bench' ? Math.max(0, front - 0.17) * envelope(act.t / act.dur, 0.12, 0.12) : 0;
   [armL, armR].forEach((a) => { a.g.position.z = shoulderZ; });
+  armR.g.position.z += (front + 0.04) * (anim.munchReach || 0);
   anim.legSpread = act.name === 'jacks' ? act.legSpread : damp(anim.legSpread || 0, act.legSpread || 0, 14, dt);
   legs.forEach((lg, i) => { const sd = i ? 1 : -1; lg.position.x = sd * (0.14 + 0.13 * r + 0.15 * anim.legSpread); lg.rotation.z = sd * 0.32 * anim.legSpread; lg.scale.set(1 + 0.5 * r, 1 - 0.14 * r, 1 + 0.4 * r); lg.rotation.y = sd * 0.32 * r; }); // chubby little legs, feet turned out
   bellyDot.visible = !baby && r > 0.2 && !shirt.visible; bellyButton.scale.setScalar(clamp((r - 0.2) * 2, 0.001, 1));
@@ -3333,8 +3395,12 @@ function update(dt) {
   const cheerHop = state.mood === 'cheer' && L !== 'dead' && !isDecay() ? Math.abs(Math.sin(t * 4.5)) * 0.12 : 0;
   const hoverT = state._hover && L !== 'dead' ? 0.16 + Math.sin(t * 2.2) * 0.05 : 0; anim.hoverY = damp(anim.hoverY, hoverT, 3, dt);
   const br = bodyNow.round; // a round Stash breathes slower and deeper
-  const breathe = Math.sin(t * (L === 'low' ? 1.2 : 2.1 - 0.7 * br)) * (reduceMotion ? 0.004 : 0.012 + 0.018 * br);
-  const squash = act.name && WORKOUT_KIT[act.name] ? 1 : 1 - clamp(anim.bounceV * 0.02, -0.06, 0.06);
+  const naturalBreath = Math.sin(t * (L === 'low' ? 1.2 : 2.1 - 0.7 * br)) * (reduceMotion ? 0.004 : 0.012 + 0.018 * br);
+  // Hold the shell's shape through a bite; ease back into idle breathing afterwards.
+  const breathe = act.name === 'munch' ? (anim.bodyBreath ?? naturalBreath)
+    : damp(anim.bodyBreath ?? naturalBreath, naturalBreath, 8, dt);
+  anim.bodyBreath = breathe;
+  const squash = act.name && (WORKOUT_KIT[act.name] || act.name === 'munch') ? 1 : 1 - clamp(anim.bounceV * 0.02, -0.06, 0.06);
   root.scale.set(anim.scale / Math.sqrt(squash), anim.scale * squash, anim.scale / Math.sqrt(squash));
   root.position.y = Math.max(0, anim.bounceY) + cheerHop + anim.hoverY;
   root.rotation.y = (anim.spin > 0 ? (1 - anim.spin) * Math.PI * 2 : 0) + (anim.facing || 0);
@@ -3393,6 +3459,10 @@ function update(dt) {
     const need = act.headFree ? Math.max(act.floorY * k + 0.004 - lowB, 0.012 - lowH) : act.floorY * k + 0.004 - Math.min(lowB, lowH);
     if (need > 0) { torso.position.y += need; anim.lift += need; }
   }
+  const munchReach = act.name === 'munch' ? smooth(act.t / act.dur / 0.16) * (1 - smooth((act.t / act.dur - 0.66) / 0.16)) : 0;
+  anim.munchReach = damp(anim.munchReach || 0, munchReach, 18, dt);
+  headPivot.position.x = (0.06 + 0.22 * bodyNow.round) * anim.munchReach;
+  headPivot.position.y -= 0.08 * anim.munchReach;
   updateBody(dt, t);
   // the backrest sits right behind the back (a top makes the back a little deeper)
   if (benchBack.visible) benchBack.position.set(0, 0.5 * bodyG.scale.y, -(BODY[2] * bodyG.scale.z * (shirt.visible ? shirt.scale.z : 1) + 0.006));
@@ -3451,11 +3521,16 @@ function update(dt) {
 
   // face
   const fp = faceParams(t);
+  if (fp.expr === 'munch') {
+    const phase = clamp((act.t / act.dur - 0.30) / 0.12, 0, 3);
+    fp.chew = reduceMotion ? 0 : Math.round(Math.sin(phase * Math.PI) ** 2 * 12) / 12;
+    fp.lx = fp.ly = 0;
+  }
   if (fp.expr === 'asleep') fp.snore = Math.round(Math.exp(-snorePhase(t) * 5) * 10) / 10;
   fp.tired = L === 'ok' && isLate() && !inBed() && ['dots', 'big', 'cat', 'robot', 'smirk', 'tongue', 'shy', 'sparkle', 'pixel', 'wink', 'heart', 'star', 'money'].includes(fp.expr);
   fp.chub = Math.round(bodyNow.round * 10) / 10; // eating out shows in the cheeks too
   fp.sweat = L === 'ok' && stage !== 'baby' ? Math.round(anim.sweat * 10) / 10 : 0;
-  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' || fp.expr === 'strain' || fp.expr === 'matrix' || fp.sweat > 0.05 ? fp.t.toFixed(2) : 0, fp.sweat, fp.mask || '', fp.fangs ? 1 : 0, fp.snore ?? '', fp.tired ? 1 : 0].join('|');
+  const key2 = [fp.chew || 0, fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' || fp.expr === 'strain' || fp.expr === 'matrix' || fp.sweat > 0.05 ? fp.t.toFixed(2) : 0, fp.sweat, fp.mask || '', fp.fangs ? 1 : 0, fp.snore ?? '', fp.tired ? 1 : 0].join('|');
   if (key2 !== faceKey) { faceKey = key2; drawFace(faceCtx, FW, FH, fp); faceTex.needsUpdate = true; }
 
   // shut-down plant + grass
@@ -3488,7 +3563,8 @@ function update(dt) {
   animated.forEach((a) => a.fn(t, dt));
   // keep the arms clear of Stash and what it wears, then fit the soft things to Stash and the arms as they are this frame
   root.updateMatrixWorld(true);
-  if (fitOn) { const t0 = performance.now(); if (!(anim.kit === 'bench' && act.benchPress)) clearArms(); /* the bench press solves both arms to the bar itself */ const t1 = performance.now(); settleWorn(); fitMs.arms += t1 - t0; fitMs.settle += performance.now() - t1; fitMs.frames++; }
+  if (fitOn) { const t0 = performance.now(); if (!(anim.kit === 'bench' && act.benchPress)) clearArms(); /* the bench press solves both arms to the bar itself */ const t1 = performance.now(); updateMunch(); root.updateMatrixWorld(true); settleWorn(); fitMs.arms += t1 - t0; fitMs.settle += performance.now() - t1; fitMs.frames++; }
+  else updateMunch();
   // the founder's code keeps falling (only drawn while the set is worn)
   const w0 = state.wear;
   if (w0.glasses === 'foundershades' && !dead) founderCode.step(dt);
@@ -3939,6 +4015,101 @@ function clipSweep(o = {}) {
   dress(saved.look.wear, saved.stage, 'slim', { life: saved.life, mood: saved.mood }); setLookFromHost(saved.look, { quiet: true }); setBody(saved.body, true);
   return { checks, clips: [...found.values()].sort((a, b) => a.depth - b.depth) };
 }
+/* =====================================================================
+   Shop pictures. Each thing to wear is built on its own in a small studio
+   (the stage's lights and reflections), drawn into the top-left corner of
+   the canvas, copied out, and the stage drawn again in the same task, so the
+   picture is never shown. Tops are fabric on the body, so a top is shown as
+   the shirt itself with sleeves. A few per tick, so Stash never stutters.
+   ===================================================================== */
+const THUMB_W = 288, THUMB_H = 224;
+const thumbCache = new Map();
+const thumbQueue = [];
+let thumbTimer = 0;
+const studio = new THREE.Scene();
+studio.environment = scene.environment;
+studio.add(new THREE.HemisphereLight(0xdde8ff, 0x1a2338, 0.9));
+{
+  const k = new THREE.DirectionalLight(0xfff6ea, 2.4); k.position.set(2.4, 4.2, 3.2); studio.add(k);
+  const r = new THREE.DirectionalLight(0x7dd3fc, 1.6); r.position.set(-3, 2.6, -3.2); studio.add(r);
+  const f = new THREE.DirectionalLight(0xc4b5fd, 0.6); f.position.set(-3, 1.2, 2.5); studio.add(f);
+}
+const studioCam = new THREE.PerspectiveCamera(28, THUMB_W / THUMB_H, 0.01, 30);
+const thumbCanvas = document.createElement('canvas'); thumbCanvas.width = THUMB_W; thumbCanvas.height = THUMB_H;
+const thumbCtx = thumbCanvas.getContext('2d');
+const SLOT_OF = {}; for (const [slot] of SLOTS) for (const it of ITEMS[slot]) SLOT_OF[it.id] = slot;
+SLOT_OF.foundercap = 'hat'; SLOT_OF.founderjacket = 'top'; SLOT_OF.foundershades = 'glasses';
+const unclipped = new Map(); // shirt materials without the hem cut (that plane sits where Stash's body is, not the studio's)
+function studioTop(id) {
+  const def = TOPS[id], g = grp(null);
+  if (!unclipped.has(id)) unclipped.set(id, shirtMaterials('t:' + id, def, 1).map((m) => { const c = m.clone(); c.clippingPlanes = null; return c; }));
+  const s = new THREE.Mesh(shirt.geometry, unclipped.get(id)); s.position.y = BODY_Y;
+  s.scale.set(def.puffy ? 1.08 : 1.045, def.puffy ? 1.05 : 1.035, def.puffy ? 1.1 : 1.06); g.add(s);
+  const sm = phys(def.sleeve || def.base, { roughness: 0.78, clearcoat: 0.04 });
+  [-1, 1].forEach((sd) => {
+    const c = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, def.long ? 0.3 : 0.12, 6, 16), sm);
+    c.position.set(sd * (def.long ? 0.5 : 0.52), BODY_Y + (def.long ? -0.02 : 0.08), 0); c.rotation.z = sd * (def.long ? 0.3 : 0.75); g.add(c);
+  });
+  [id === 'hoodie' ? 'hoodie_hood' : null, def.extra].forEach((k) => { if (k && BUILD[k]) g.add(BUILD[k]()); });
+  return g;
+}
+function studioItem(id) {
+  const slot = SLOT_OF[id];
+  if (slot === 'top') return TOPS[id] ? studioTop(id) : null;
+  if (!BUILD[id]) return null;
+  const o = slot === 'hat' ? BUILD[id](HEADFIT.full) : BUILD[id]();
+  ['full', 'full2'].forEach((k) => { if (o.userData[k]) o.userData[k].visible = true; });
+  if (o.userData.baby) o.userData.baby.visible = false;
+  return o;
+}
+function renderThumb(id) {
+  const before = animated.length;
+  const o = studioItem(id);
+  if (!o) return null;
+  o.traverse((c) => { if (c.isMesh) { c.castShadow = false; c.receiveShadow = false; } });
+  studio.add(o); o.updateMatrixWorld(true);
+  const sph = new THREE.Box3().setFromObject(o).getBoundingSphere(new THREE.Sphere());
+  const dist = sph.radius / Math.sin(THREE.MathUtils.degToRad(studioCam.fov / 2)) * 0.92;
+  const slot = SLOT_OF[id];
+  const theta = slot === 'back' ? Math.PI - 0.95 : slot === 'top' ? 0.3 : 0.5; // capes and wings are worn on the back, so show the back; tops face front
+  studioCam.position.copy(sph.center).add(new THREE.Vector3().setFromSpherical(new THREE.Spherical(dist, slot === 'top' ? 1.4 : 1.25, theta)));
+  studioCam.lookAt(sph.center); studioCam.updateMatrixWorld();
+  const pr = renderer.getPixelRatio(), w = THUMB_W / pr, h = THUMB_H / pr, size = renderer.getSize(new THREE.Vector2());
+  const exposure = renderer.toneMappingExposure; renderer.toneMappingExposure = 0.95;
+  renderer.setScissorTest(true); renderer.setViewport(0, size.y - h, w, h); renderer.setScissor(0, size.y - h, w, h);
+  renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(studio, studioCam);
+  thumbCtx.clearRect(0, 0, THUMB_W, THUMB_H);
+  thumbCtx.drawImage(canvas, 0, 0, THUMB_W, THUMB_H, 0, 0, THUMB_W, THUMB_H); // the corner just drawn, read before it is shown
+  const url = thumbCanvas.toDataURL('image/png');
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, size.x, size.y); renderer.toneMappingExposure = exposure;
+  studio.remove(o);
+  animated.splice(before); // the copy's own animations go with it
+  o.traverse((c) => { if (c.isMesh && c.geometry !== shirt.geometry) c.geometry.dispose(); });
+  return url;
+}
+function pumpThumbs() {
+  thumbTimer = 0;
+  const out = {};
+  for (let n = 0; n < 3 && thumbQueue.length; n++) {
+    const id = thumbQueue.shift();
+    let url = null; try { url = renderThumb(id); } catch (e) { url = null; }
+    if (url) { thumbCache.set(id, url); out[id] = url; }
+  }
+  draw(); // the stage back over the corner before the frame is shown
+  if (Object.keys(out).length) emitHost('itemThumbs', { thumbs: out });
+  if (thumbQueue.length) thumbTimer = setTimeout(pumpThumbs, 30);
+}
+function queueItemThumbs(ids) {
+  if (!Array.isArray(ids)) return;
+  const ready = {};
+  ids.forEach((id) => {
+    if (typeof id !== 'string' || !SLOT_OF[id]) return;
+    if (thumbCache.has(id)) ready[id] = thumbCache.get(id); else if (!thumbQueue.includes(id)) thumbQueue.push(id);
+  });
+  if (Object.keys(ready).length) emitHost('itemThumbs', { thumbs: ready });
+  if (thumbQueue.length && !thumbTimer) thumbTimer = setTimeout(pumpThumbs, 16);
+}
+
 // Steps the animation without drawing, for tests.
 function simulate(seconds, step = 1 / 30) { for (let s = 0; s < seconds; s += step) { anim.t += step; update(step); } }
 
@@ -4016,6 +4187,7 @@ function handle(msg) {
       const cv = document.createElement('canvas'); cv.width = 192; cv.height = 130; const cx = cv.getContext('2d');
       for (const f of FACES) { drawFace(cx, cv.width, cv.height, { expr: f.id, col, glow: 0.9, t: 1.3 }); thumbs[f.id] = cv.toDataURL('image/png'); }
       emitHost('faceThumbs', { led: msg.led, thumbs }); break; }
+    case 'itemThumbs': queueItemThumbs(msg.ids); break; // 3D pictures of things to wear, for the host's shop tiles
     default:
   }
 }
