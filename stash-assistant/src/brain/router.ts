@@ -56,6 +56,7 @@ import { payeeTurn } from './payeeTurn';
 import { asParagraphs, comparisonReply, spendListReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
+import { isLastTurn, turnMark } from './lastThing';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
@@ -176,7 +177,7 @@ export async function handleInbound(
       }
     }
   } finally {
-    if (c.stamp) state.undoTurn = { inbox: state.inbox.length, outbox: state.outbox.length };
+    if (c.stamp) state.undoTurn = turnMark(state);
     // A person removed during this turn (DELETE) must not be saved back: put() would bring them back.
     if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
   }
@@ -1744,8 +1745,7 @@ function correctable(c: Ctx, t: Txn): boolean {
  * (state.undoTurn), apart from the message being read now. Otherwise "that" is not certain: nothing changes and Stash asks which one.
  */
 function isLastThing(c: Ctx): boolean {
-  const t = c.state.undoTurn;
-  return !!t && t.inbox === c.state.inbox.length - 1 && t.outbox === c.state.outbox.length;
+  return isLastTurn(c.state, c.state.undoTurn); // (brain/lastThing.ts: the one rule, shared with the automatic budget change's undo)
 }
 
 /** One the person logged themselves by text (cash): its amount and day are theirs to change. A bank payment is not. */

@@ -1292,6 +1292,11 @@ export interface PlanAutoChange {
   changeMinor: Pence;
   before: CategoryPlan;
   after: CategoryPlan;
+  /**
+   * Run 9 task 20.1: how long the conversation was once the review carrying the change was sent (brain/lastThing.ts). A bare "undo"
+   * reaches the change only while it is still the last thing that happened. Absent on older saves (a bare "undo" is then the router's).
+   */
+  turn?: { inbox: number; outbox: number };
   /** Set once "undo" put it back. */
   undone?: boolean;
 }
