@@ -1,6 +1,6 @@
 # PRIVACY POLICY
 
-Last updated November 5, 2026
+Last updated November 15, 2026
 
 This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and why we might access, collect, store, use, and/or share ('process') your personal information when you use our services ('Services'), including when you:
 
@@ -45,6 +45,7 @@ This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and wh
 10. Do We Make Updates to This Notice?
 11. How Can You Contact Us?
 12. How Can You Review, Update, or Delete Your Data?
+13. Stash Assistant (WhatsApp and iMessage)
 
 ---
 
@@ -229,3 +230,63 @@ Email: support@stashai.co.uk
 ## 12. HOW CAN YOU REVIEW, UPDATE, OR DELETE YOUR DATA?
 
 You can review and update your account information at any time from within the app. To request full data deletion or a copy of your data, email us at support@stashai.co.uk and we will respond within 30 days in accordance with UK GDPR.
+
+---
+
+## 13. STASH ASSISTANT (WHATSAPP AND IMESSAGE)
+
+Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. This section explains what it collects, who helps us run it, how long things are kept and how you stay in control. Stash AI Ltd is the data controller for it, as for the app.
+
+**What the assistant collects.**
+
+- **Your phone number**, so we can message you.
+- **The messages you send us** and our replies.
+- **Your bank data, if you link a bank.** TrueLayer, a regulated open banking provider, reads your balances and payments for us with your consent. Your consent lasts up to 90 days, and you renew it yourself.
+- **The words of a shopping search**, if you ask us to find something or check a price.
+- **Photos, only if you send them**, for example a photo of a receipt.
+- **Things you ask us to remember**, such as a plan, money you owe a friend, or how a friend can pay you back for a split.
+
+**Why we use it.** To reply to you, to show and explain your spending, to read the receipts you send, to find prices, to remind you of things you asked about, and to keep the service working and safe.
+
+**Photos.** We send each photo to our AI model provider, xAI, to be read. We keep what a receipt says (the shop, the day, the total and the items) in your own record. We do not keep the balance shown on a banking app screen. We never keep the photo itself. It is held in memory while it is read, then it is gone.
+
+**Shopping searches.** We send Parallel only the item words, a price range you typed, the shop and your country. We never send your phone number, your bank data or who you are. Before a search is sent, we remove phone numbers, email addresses and account numbers, and we remove names where we can.
+
+**Our AI model provider.** Our AI model provider is xAI. Our software can also work with other providers, but we would update this notice before switching to any of them.
+
+**Who helps us run the assistant.**
+
+| Provider | What they get | How long they keep it |
+|---|---|---|
+| Twilio (WhatsApp and text messages) | Your phone number and the messages between you and Stash, including photos you send | Until deleted. Records show for 13 months (400 days) by default; older records are not deleted unless the account sets a shorter period. Photos and other media older than 13 months are deleted for good. After a delete request, message text can stay in backups for up to 30 days. |
+| Meta (WhatsApp, which we use through Twilio) | Your WhatsApp messages with Stash | Message data for at most 30 days, so a message can be resent. Identifiers are deleted within 30 days of a message's last status update. |
+| LoopMessage (iMessage) | Your phone number and your iMessages with Stash, including photos you send | By default, message history up to 6 months, webhook history up to 30 days and request logs up to 14 days. A customer can set a shorter time. |
+| xAI (Grok API, our AI model provider) | Your messages and recent chat, with numbers and account details removed first, and photos you send | Stored encrypted for 30 days to check for abuse, then deleted automatically. Not used to train its models. |
+| Parallel Web Systems Inc. (shopping search) | Only the item words, a price range you typed, the shop and your country. Not your phone number, your bank data or who you are, and we remove names from the words where we can | Stored encrypted in data centres in the United States. Parallel does not publish how long it keeps search requests. Under its standard terms it may use searches and results, not linked to any person, to train and improve its models. |
+| TrueLayer (open banking) | Read-only access to the bank accounts you link, with your consent | Under its own terms. Your consent lasts up to 90 days, and you renew it. |
+
+We have data processing agreements with xAI, Twilio and LoopMessage. Parallel and TrueLayer work for us as processors on their standard terms; we have not signed a separate agreement with them. Some of these providers process data outside the UK. Parallel stores data in the United States.
+
+**How long Stash keeps it.**
+
+- **Your record** (your messages, spending, receipts and the things you asked us to remember): until you say DELETE MY DATA.
+- **Things you ask us to forget:** deleted, not hidden.
+- **Splits and money-owed notes:** a split, with your friends' names and amounts, stays in your record until DELETE MY DATA. A split's payment page works for up to 60 days. A closed money-owed note stays until you say "forget everything" or DELETE MY DATA.
+- **Prices found by a search**, if we ever store them: deleted once they are more than 30 days old.
+- **Encrypted backups:** deleted after 30 days.
+- **Coded usage counts:** kept for 13 months, then deleted. They hold no name, number, message or amount, only a coded tag.
+- **Photos:** never kept.
+
+**Your controls.** Send any of these as a message on its own:
+
+- **STOP:** we stop messaging you. You get one message to confirm, then nothing more until you send START. Any split payment pages you shared stop working. If you have linked a bank, we stop reading it while you are stopped, and if you stay stopped for 30 days, we disconnect it.
+- **START:** we can message you again. Split payment pages that STOP ended stay ended.
+- **DELETE MY DATA:** we ask you to confirm, then reply DELETE within 10 minutes. We then remove your record and your entries in the shared price list. It does not reach encrypted backups (deleted after 30 days), the coded usage counts (deleted after 13 months), or the copies our providers keep under their own terms (see the table above).
+- **REMOVE BANK:** we ask you to confirm, then reply REMOVE. We disconnect the bank at TrueLayer and stop reading it. The payments we already stored stay in your record until DELETE MY DATA.
+- **"Forget ..."** or **"forget my bank details":** we delete that item from your record.
+
+**The shared price list.** Prices from receipts, and prices people type in, go into a shared price list that helps everyone find better prices. Each entry carries a coded tag, not your name or number, so DELETE MY DATA can take your entries back out. Prices found by a search are not shared unless we switch that on, and it is off.
+
+**Affiliate links.** Some shop links in our search results go through Skimlinks. If you buy something through one, Stash may earn a small commission, at no extra cost to you. We say so in the chat. These links never change which results we show or their order. Amazon links are not wrapped. We do not store the wrapped links or send them to an AI model; we keep only the plain shop link.
+
+**Questions.** Email us at support@stashai.co.uk.
