@@ -61,7 +61,7 @@ import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
+  amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
 } from './rules';
 
@@ -851,10 +851,14 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return say(c, 'system', copy.paused());
     case 'resume':
       return say(c, 'reply', copy.spendToday({ day: snap.day }));
-    case 'smalltalk':
-      return say(c, 'reply', /\b(thanks?|thx|cheers|ta|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|noted|got it|legend|love)\b/.test(normaliseText(raw))
-        ? afford.thanks()
-        : copy.smalltalk({ name: state.profile.name }));
+    case 'smalltalk': {
+      const said = normaliseText(raw);
+      if (/\b(thanks?|thx|cheers|ta|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|noted|got it|legend|love)\b/.test(said)) return say(c, 'reply', afford.thanks());
+      // "lol", "haha that's mad": not a hello, so the "Hi Sam, text help" greeting reads as a bot (live test 15 Nov). With open chat on,
+      // the model answers it like a person would; a refused or missing answer still gets the greeting.
+      if (!isGreeting(said) && await openAnswer(c, raw, snap)) return;
+      return say(c, 'reply', copy.smalltalk({ name: state.profile.name }));
+    }
     case 'goals_list':
       return say(c, 'reply', copy.goalsList({ goals: state.goals }));
     case 'log_spend':
