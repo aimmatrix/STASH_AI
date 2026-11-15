@@ -50,6 +50,8 @@ export interface SyncInput {
   /** The first and last local day to read. A re-read of days already seen is expected: the caller de-duplicates. */
   from: IsoDay;
   to: IsoDay;
+  /** The moment of this sync. A provider never asks for data later than it (TrueLayer can refuse a `to` in the future). */
+  now?: Date;
   tz: TimeZone;
   /**
    * Called with a new credential THE MOMENT the provider hands one out (TrueLayer rotates the refresh token on every
@@ -72,6 +74,8 @@ export interface SyncResult {
    * count: one failing card never stops the current account's payments from landing. Absent or empty: every account was read.
    */
   failedAccounts?: (number | undefined)[];
+  /** The provider's short error codes for those accounts (e.g. 'invalid_date_range'), for the operator log only. */
+  failedCodes?: string[];
   /** TrueLayer's sandbox mock bank only: it repeats the same purchases in each of its accounts, so stored copies across accounts are taken out (bank/sync.ts). */
   sandboxMock?: true;
   /**
@@ -135,7 +139,7 @@ export class ConsentError extends Error {
 
 /** A sync that did not work for a reason that may pass (the bank is down, a timeout). Never carries a token or a URL. */
 export class SyncError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); }
+  constructor(message: string, readonly status?: number, readonly code?: string) { super(message); }
 }
 
 /** A linking problem in words a user can read ("You cancelled at your bank."). */

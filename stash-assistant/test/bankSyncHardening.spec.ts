@@ -436,17 +436,20 @@ describe('a lost or changed BANK_TOKEN_KEY', () => {
 
 // ---------------------------------------------------------------------------
 describe('provider date formats (unverified against the live APIs; one named function each)', () => {
-  it('Mono takes DD-MM-YYYY, TrueLayer is asked for the day after the last day wanted', () => {
+  it('Mono takes DD-MM-YYYY, TrueLayer is asked up to the start of the next day, never later than now', () => {
     expect(monoDate('2026-11-09')).toBe('09-11-2026');
-    expect(trueLayerTo('2026-11-30')).toBe('2026-12-01');
+    expect(trueLayerTo('2026-11-30', new Date('2026-12-05T10:00:00Z'))).toBe('2026-12-01T00:00:00Z');
+    // Today: the window ends now, never in the future (the demo sandbox refused every account with to=tomorrow, 15 Nov 2026).
+    expect(trueLayerTo('2026-11-15', new Date('2026-11-15T22:28:25.913Z'))).toBe('2026-11-15T22:28:25Z');
   });
 
   it('the adapters use them', async () => {
     const bank = fakeBank(() => new Date(at(D(2), '12:00')));
     const input = { credential: TL_REFRESH, accounts: [{ id: 'cur', type: 'TRANSACTION', name: 'CURRENT' }], ownNames: [], from: MON, to: D(2), tz: 'Europe/London' as const };
-    await createTrueLayer({ clientId: 'c', clientSecret: 's', redirectUri: 'r', live: false }, bank.fetch).sync(input);
+    await createTrueLayer({ clientId: 'c', clientSecret: 's', redirectUri: 'r', live: false }, bank.fetch, () => new Date(at(D(2), '12:00'))).sync(input);
     await createMono({ secretKey: 'test_sk_x', live: false }, bank.fetch).sync({ ...input, credential: MONO_ACCOUNT, accounts: [] });
-    expect(bank.urls.some((u) => u.includes(`/transactions?from=${MON}&to=${D(3)}`))).toBe(true);
+    expect(bank.urls.some((u) => u.includes(`/transactions?from=${MON}&to=${D(2)}T`))).toBe(true);
+    expect(bank.urls.filter((u) => u.includes('truelayer') && u.includes('/transactions?')).every((u) => Date.parse(decodeURIComponent(u.split('to=')[1])) <= Date.parse(at(D(2), '12:00')))).toBe(true);
     expect(bank.urls.some((u) => u.includes('start=09-11-2026&end=11-11-2026'))).toBe(true);
   });
 });

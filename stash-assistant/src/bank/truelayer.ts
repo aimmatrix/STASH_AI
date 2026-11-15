@@ -54,11 +54,20 @@ export interface TlTxn {
 }
 
 /**
- * TrueLayer's `to` for a window that must include `day`: a date boundary, taken here as NOT including that day, so the next
- * day is asked for. UNVERIFIED against the live API (a payment on `day` is also asked for if `to` is inclusive; the
- * callers de-duplicate either way).
+ * TrueLayer's `to` for a window that must include `day`: the start of the next day, as a UTC time, so every payment on `day` is
+ * asked for. Never later than `now`: a `to` in the future can be refused with a 400 (the demo's sandbox sync failed every account
+ * on 15 Nov 2026 while `to` was tomorrow's date), so for today the window ends at this moment instead. The callers de-duplicate.
  */
-export const trueLayerTo = (day: string): string => addDays(day, 1);
+export const trueLayerTo = (day: string, now: Date): string => {
+  const next = `${addDays(day, 1)}T00:00:00Z`;
+  return Date.parse(next) > now.getTime() ? `${now.toISOString().slice(0, 19)}Z` : next;
+};
+
+/** TrueLayer's error code from a refused call, only when it is a plain short code (never a description, a token or an id). */
+function safeCode(err: unknown): string | undefined {
+  const code = (errorBody(err) as { error?: unknown } | null)?.error;
+  return typeof code === 'string' && /^[a-z_]{1,40}$/i.test(code) ? code.toLowerCase() : undefined;
+}
 
 const toMinor = (major: number): Pence => Math.round(major * 100);
 
@@ -173,7 +182,7 @@ function sortOut(err: unknown, where: 'token' | 'data'): Error {
   if (code === 'invalid_grant') return new ConsentError();
   // On a data call, 401 is an access the bank has ended; 403 sca_exceeded is the bank asking for a fresh approval.
   if (where === 'data' && (status === 401 || (status === 403 && code === 'sca_exceeded'))) return new ConsentError();
-  return new SyncError(status ? `TrueLayer answered ${status}` : 'TrueLayer could not be reached', status);
+  return new SyncError(status ? `TrueLayer answered ${status}` : 'TrueLayer could not be reached', status, safeCode(err));
 }
 
 export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, now: () => Date = () => new Date()): BankProvider {
@@ -316,9 +325,10 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
       const get = async <T>(path: string): Promise<T[]> => {
         try { return await list<T>(access, path); } catch (err) { throw sortOut(err, 'data'); }
       };
-      const range = `from=${i.from}&to=${trueLayerTo(i.to)}`;
+      const range = `from=${i.from}&to=${encodeURIComponent(trueLayerTo(i.to, i.now ?? now()))}`;
       const txns: Txn[] = [];
       const failedAccounts: (number | undefined)[] = [];
+      const failedCodes = new Set<string>();
       let pendingComplete = true;
       for (const a of i.accounts) {
         const kind = a.type === 'CREDIT_CARD' ? 'cards' : 'accounts';
@@ -330,6 +340,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         } catch (err) {
           if (err instanceof ConsentError) throw err;
           failedAccounts.push(err instanceof SyncError ? err.status : undefined);
+          if (err instanceof SyncError && err.code) failedCodes.add(err.code);
           pendingComplete = false;
           continue;
         }
@@ -350,6 +361,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         currency: 'GBP',
         ...(rotated ? { credential: rotated } : {}),
         ...(failedAccounts.length > 0 ? { failedAccounts } : {}),
+        ...(failedCodes.size > 0 ? { failedCodes: [...failedCodes] } : {}),
       };
     },
 
