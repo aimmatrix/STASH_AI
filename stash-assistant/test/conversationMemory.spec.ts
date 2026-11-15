@@ -144,4 +144,25 @@ describe('15 Nov fixes from the use-case run', () => {
     await w.ask('How much would it cost?');
     expect((await w.say('£800 or £1000'))[0].text).not.toContain('£1,800');
   });
+
+  it('Bugbot #254: a length of time is not a recurring cost ("£1000 for a week" is a one-off, spread to the trip)', async () => {
+    const w = await world();
+    await w.say('Should I go to Dubai in 3 weeks?');
+    await w.ask('How much would it cost?');
+    const text = (await w.say('£1000 for a week'))[0].text;
+    expect(text).toMatch(/^A £1,000 Dubai trip in 3 weeks is about £334 a week/);
+    expect(text).not.toMatch(/£1,000 a week/);
+  });
+
+  it('Bugbot #254: a unit price ("£40 each", "£80 a night") is not taken as the whole cost', async () => {
+    for (const reply of ['£40 each', '£80 a night', '£25 per person']) {
+      const w = await world();
+      await w.say('Can I afford concert tickets?');
+      await w.ask('How much are they?');
+      const before = w.txns();
+      const text = (await w.say(reply))[0].text;
+      expect(text, reply).not.toMatch(/would leave you|more than the|already used/);
+      expect(w.txns(), reply).toBe(before);
+    }
+  });
 });

@@ -382,7 +382,10 @@ function tripLabel(question: string): string | undefined {
 const SPEND_WORDS = /\b(?:spent|spend|paid|pay|bought|buy|ordered|grabbed|treated|splashed|cost me)\b/;
 /** A bill, rent or pay named outright: its own line, never the price of what they asked about. */
 const OWN_LINE = /\b(?:rent|mortgage|council tax|bills?|salary|wages?|income|loan|debt|owe|owed|lent)\b/;
-const CADENCE = /\b(?:a|per|every|each)\s+(week|month|year)\b|\b(weekly|monthly|yearly|annually)\b/;
+/** A recurring cost: "per month", "every week", "monthly", or "a month" when it is not a length of time ("for a week", "in a month"). */
+const CADENCE = /\b(?:per|every|each)\s+(week|month|year)\b|(?<!\b(?:for|in|within|over|lasting|than|about|around)\s)\ba\s+(week|month|year)\b|\b(weekly|monthly|yearly|annually)\b/;
+/** A price for ONE of several ("£40 each", "£80 a night", "£25 per person"): not the whole cost, so it is not read as one (Bugbot, PR #254). */
+const UNIT_PRICE = /\b(?:each|apiece|pp|a head|per (?:head|person|night|ticket|day|item)|a (?:night|person|ticket|day))\b/;
 
 export interface PriceAnswer { pence: Pence; per?: 'week' | 'month' | 'year' }
 
@@ -394,7 +397,7 @@ export interface PriceAnswer { pence: Pence; per?: 'week' | 'month' | 'year' }
 export function priceAnswer(raw: string): PriceAnswer | null {
   if (hasBankDetails(raw)) return null;
   const t = normaliseText(raw);
-  if (HELD_MONEY.test(t) || SPEND_WORDS.test(t) || OWN_LINE.test(t)) return null;
+  if (HELD_MONEY.test(t) || SPEND_WORDS.test(t) || OWN_LINE.test(t) || UNIT_PRICE.test(t)) return null;
   const s = t
     .replace(/\b(?:a|one) grand\b/g, '£1000')
     .replace(/\b(\d+(?:\.\d+)?)\s*(?:grand|k)\b/g, (_m, n: string) => `£${Math.round(Number(n) * 1000)}`)
@@ -411,7 +414,7 @@ export function priceAnswer(raw: string): PriceAnswer | null {
   else pence = amountOf(s);
   if (pence === null || pence <= 0) return null;
   const c = s.match(CADENCE);
-  const word = c ? (c[1] ?? c[2]) : undefined;
+  const word = c ? (c[1] ?? c[2] ?? c[3]) : undefined;
   const per = word === undefined ? undefined : word.startsWith('week') ? 'week' : word.startsWith('month') ? 'month' : 'year';
   return { pence, ...(per ? { per } : {}) };
 }
