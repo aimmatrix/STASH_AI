@@ -49,7 +49,7 @@ No name, phone number, user ID or message is in either, and neither carries a ta
 **How long.** A stored grocery price is reused for 7 days (`SEARCH_PRICE_FRESH_DAYS`). A stored find is reused for 24 hours (`FIND_REUSE_HOURS`), and older finds are deleted the next time one is saved. Older grocery price rows are not reused but are not deleted on a timer either; they are replaced when the same item is searched again.
 `[OWNER: decide whether to add a clean-up for old searched price rows. Today they stay in the table, unused, until replaced.]`
 
-**Switch.** `SHARE_SEARCH_PRICES=0` (also `false`, `off`, `no`) stops both storing and reusing found prices and finds. Each search then belongs only to the person who asked.
+**Switch.** Off by default. Found prices and finds are stored and reused only when `SEARCH_ENABLED=1` and `SHARE_SEARCH_PRICES=1` (exactly `1`; unset, `0`, `true`, `yes` or anything else is off), because Parallel has not agreed to price reuse. Off, nothing is read from or written to the stored rows, and each search belongs only to the person who asked.
 
 ## 3. Bank details and pay links for splits
 *Only when `SPLIT_ENABLED=1`.*

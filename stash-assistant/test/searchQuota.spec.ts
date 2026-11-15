@@ -28,7 +28,7 @@ import fixture from './fixtures/search/grocery-pages.json';
 
 const DAY = '2026-11-12';
 const NOW = Date.parse('2026-11-12T10:00:00Z');
-const ON = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test' };
+const ON = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: '1' };
 
 function person(userId = 'u1'): UserState {
     return newUserState({
@@ -147,8 +147,10 @@ describe('off unless SEARCH_ENABLED=1 and a key: no fetch at all', () => {
     });
 
     it('rule B is two named constants, off', () => {
-        // Run 8 (question 151): sharing is on whenever SEARCH_ENABLED=1; SHARE_SEARCH_PRICES=0 is the off switch.
+        // Run 9 (task 20.2, question 184): sharing is on only with SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES exactly '1'.
         expect(shareSearchPrices({})).toBe(false);
+        expect(shareSearchPrices({ SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test' })).toBe(false);
+        expect(shareSearchPrices(ON)).toBe(true);
         expect(shareSearchPrices({ ...ON, SHARE_SEARCH_PRICES: '0' })).toBe(false);
         expect(SEARCH_REUSE).toBe('off');
     });

@@ -10,7 +10,7 @@
 //   empty               nothing to search for, or nothing passed the checks.
 //   error               the search failed (the person's count is given back).
 //
-// Rule B (run 8, task 16.1): while shareSearchPrices(env) is on (SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES not '0'), a grocery
+// Rule B (run 8, task 16.1): while shareSearchPrices(env) is on (SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES exactly '1'), a grocery
 // lookup first reads the price book's searched rows (a fresh price at that main shop answers with no fetch and nothing spent), and a
 // price found through Parallel is written there for everyone: item key, main shop, price, loyalty flag, page address, day seen and
 // offer end; never the person, their words or the query. Off: nothing is read or written there (run 7).
@@ -43,7 +43,7 @@ import {
 
 type Env = Record<string, string | undefined>;
 
-/** Rule B (run 8). One source of truth: the price book's own switch (SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES not '0'). */
+/** Rule B (run 8). One source of truth: the price book's own switch (SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES exactly '1'). */
 export { shareSearchPrices } from '../prices/book';
 /**
  * The per-person `earlier` hook of run 7. 'off': it is never called. 'user' (built, not on): the hook may hand back THAT person's own
@@ -123,7 +123,7 @@ export interface FindOptions {
 export async function findOptions(userId: string, raw: ShoppingRequestV1, today: IsoDay, deps: SearchDeps, opts: FindOptions = {}): Promise<FindResult> {
     const none = (status: ShoppingStatus, request: ShoppingRequestV1 | null = null): FindResult => ({ status, offers: [], unconfirmedDelivery: [], request });
     const now = deps.now ?? Date.now;
-    // Task 16.2. Off (SHARE_SEARCH_PRICES=0, or search off): `finds` is never read off the store, so this is run 7 exactly.
+    // Task 16.2. Off (SHARE_SEARCH_PRICES not exactly '1', or search off): `finds` is never read off the store, so this is run 7 exactly.
     const memory = shareSearchPrices(deps.env) ? deps.store.finds : undefined;
     const reuse = memory ? findReusePlace(userId, raw, deps.store) : null;
     if (memory && reuse) {
@@ -349,7 +349,7 @@ function searchedPlace(input: GroceryPriceInput): { shopKey: string; itemKey: st
 export async function lookupGroceryPrice(userId: string, input: GroceryPriceInput, deps: SearchDeps): Promise<GroceryLookupResult> {
     const none = (status: GroceryStatus): GroceryLookupResult => ({ status, evidence: null });
     const now = deps.now ?? Date.now;
-    // Task 16.1. Off (SHARE_SEARCH_PRICES=0, or search off): the book is not even looked at, so this is run 7 exactly.
+    // Task 16.1. Off (SHARE_SEARCH_PRICES not exactly '1', or search off): the book is not even looked at, so this is run 7 exactly.
     const book = shareSearchPrices(deps.env) ? deps.store.prices : undefined;
     const place = book ? searchedPlace(input) : null;
     if (book && place) {

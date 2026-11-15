@@ -1,5 +1,5 @@
 // Run 8, task 16.1 (BUILD-LOOP-RESUME-5 section 7, owner question 151): searched grocery prices kept in the price book and reused for
-// everyone while SEARCH_ENABLED=1, unless SHARE_SEARCH_PRICES=0. Every fetch and model is a fake (test/setup.ts makes the real fetch
+// everyone only while SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES=1 (run 9, task 20.2). Every fetch and model is a fake (test/setup.ts makes the real fetch
 // throw); the "no request" cases use a fetch that fails the test if it is ever called.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,7 +21,7 @@ import type { LlmClient, PriceEvidence, Store, UserState } from '../src/types';
 
 const KEY = { STORE_KEY: '8f1c2d3e4a5b60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d8e9f' };
 const DAY = '2026-11-12';
-const ON = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test' };
+const ON = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: '1' };
 const OFF = { ...ON, SHARE_SEARCH_PRICES: '0' };
 const URL_MILK = 'https://www.tesco.com/groceries/en-GB/products/254656543';
 const TITLE = 'Tesco British Semi Skimmed Milk 2.272L, 4 Pints';
@@ -104,21 +104,20 @@ const STORES: [string, () => Store][] = [
 
 // =====================================================================================================================
 describe('the switch (rule B, run 8)', () => {
-  it('on whenever SEARCH_ENABLED=1; SHARE_SEARCH_PRICES=0 turns it off; nothing else does', () => {
+  it('on only when SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES is exactly "1" (run 9, task 20.2, question 184)', () => {
     expect(shareSearchPrices({})).toBe(false);
-    expect(shareSearchPrices({ SEARCH_ENABLED: '1' })).toBe(true);
+    expect(shareSearchPrices({ SEARCH_ENABLED: '1' })).toBe(false); // the old default (on) is gone
     expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: '1' })).toBe(true);
-    expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: '' })).toBe(true);
+    expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: '' })).toBe(false);
     expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: '0' })).toBe(false);
-    // Review finding 2: trimmed, any case; 0 / false / off / no turn it off, any other value keeps it on.
+    // Fail-safe: only the exact string '1' turns it on; no trimming, no case folding, no yes/on/true.
     const table: [string | undefined, boolean][] = [
-      [undefined, true], ['', true], ['   ', true], ['1', true], ['yes', true], ['on', true], ['true', true], ['00', true], ['nope', true],
-      ['0', false], [' 0 ', false], ['false', false], ['FALSE', false], [' False', false], ['off', false], ['OFF ', false], ['Off', false],
-      ['no', false], ['NO', false], ['\tno\n', false],
+      [undefined, false], ['', false], ['   ', false], ['1', true], [' 1', false], ['1 ', false], ['01', false], ['11', false], ['yes', false],
+      ['on', false], ['true', false], ['TRUE', false], ['nope', false], ['0', false], ['false', false], ['off', false], ['no', false],
     ];
     for (const [value, on] of table) expect(shareSearchPrices({ SEARCH_ENABLED: '1', SHARE_SEARCH_PRICES: value }), JSON.stringify(value)).toBe(on);
     for (const [value] of table) expect(shareSearchPrices({ SHARE_SEARCH_PRICES: value }), `search off, ${JSON.stringify(value)}`).toBe(false);
-    expect(shareSearchPrices({ SEARCH_ENABLED: 'true' })).toBe(false);
+    expect(shareSearchPrices({ SEARCH_ENABLED: 'true', SHARE_SEARCH_PRICES: '1' })).toBe(false);
     expect(shareSearchPrices({ SHARE_SEARCH_PRICES: '1' })).toBe(false);
     expect(SEARCH_PRICE_FRESH_DAYS).toBe(7);
   });
@@ -144,11 +143,18 @@ describe('the switch (rule B, run 8)', () => {
       };
     };
     const run7 = await run(false, OFF);
-    for (const env of [OFF, { PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: '1' }]) {
+    // Task 20.2: SEARCH_ENABLED=1 with SHARE_SEARCH_PRICES unset, '0', 'true' or 'yes' is off too: no read, no write.
+    const searchOnNotShared: Record<string, string>[] = [
+      { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test' },
+      { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: '0' },
+      { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: 'true' },
+      { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: 'yes' },
+    ];
+    for (const env of [OFF, { PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: '1' }, ...searchOnNotShared]) {
       const off = await run(true, env);
       expect(off.touched, JSON.stringify(env)).toBe(0); // no read, no write: `prices` is never even read off the store
       expect(off.rows).toBe(0);
-      if (env === OFF) {
+      if (env === OFF || searchOnNotShared.includes(env)) {
         expect(off.bytes).toBe(run7.bytes);
         expect(off.modelCalls).toBe(3);
       }
@@ -156,6 +162,45 @@ describe('the switch (rule B, run 8)', () => {
     const parsed = JSON.parse(run7.bytes) as { bodies: unknown[]; u1: { priceLookups: number }; u2: { priceLookups: number } };
     expect(parsed.bodies).toHaveLength(6); // three lookups, each one search and one extract
     expect([parsed.u1.priceLookups, parsed.u2.priceLookups]).toEqual([2, 1]);
+  });
+
+  it('SEARCH_ENABLED=1 with SHARE_SEARCH_PRICES unset, 0, true or yes: nothing is written to searched_prices, and a row already there is not read (task 20.2)', async () => {
+    for (const [n, value] of [['unset', undefined], ['zero', '0'], ['true', 'true'], ['yes', 'yes']] as const) {
+      const env: Record<string, string> = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test' };
+      if (value !== undefined) env.SHARE_SEARCH_PRICES = value;
+      const file = join(dir, `not-shared-${n}.sqlite`);
+
+      // From an empty file: a lookup searches and keeps nothing.
+      const s = sqlite(file);
+      s.put(person('u1'));
+      const w = world();
+      expect((await lookupGroceryPrice('u1', milk, deps(s, w, DAY, { env }))).status, n).toBe('ok');
+      expect(w.modelCalls, n).toBe(1);
+      s.close();
+      const empty = raw(file);
+      expect((empty.prepare('SELECT count(*) AS n FROM searched_prices').get() as { n: number }).n, n).toBe(0);
+      empty.close();
+
+      // With sharing on, a row is stored; with it not on, the next person still searches (the row is not read) and the rows are untouched.
+      const on = sqlite(file);
+      on.put(person('u2'));
+      await lookupGroceryPrice('u2', milk, deps(on, world(), DAY, { env: ON }));
+      on.close();
+      const before = raw(file);
+      const rows = JSON.stringify(before.prepare('SELECT * FROM searched_prices ORDER BY item_key, loyalty').all());
+      expect(JSON.parse(rows), n).toHaveLength(2);
+      before.close();
+      const again = sqlite(file);
+      again.put(person('u3'));
+      const w3 = world();
+      expect((await lookupGroceryPrice('u3', { ...milk, item: 'Semi Skimmed Milk' }, deps(again, w3, DAY, { env }))).status, n).toBe('ok');
+      expect(w3.modelCalls, n).toBe(1); // searched: nothing was read from the stored row
+      expect(again.get('u3')?.searchUse?.priceLookups, n).toBe(1); // and it counted
+      again.close();
+      const after = raw(file);
+      expect(JSON.stringify(after.prepare('SELECT * FROM searched_prices ORDER BY item_key, loyalty').all()), n).toBe(rows);
+      after.close();
+    }
   });
 
   it('off on the SQLite store: nothing is written to the searched_prices table', async () => {

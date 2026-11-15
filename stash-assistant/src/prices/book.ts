@@ -13,9 +13,10 @@
 //  - No user id, no phone, no name, no free text beyond the item label (and the label is refused when it carries an email, a phone,
 //    an account-like number or a link: hasAccountLikeText). A shop key shaped like a person's name is refused.
 //
-// RULE B (run 8, owner question 151, BUILD-LOOP-RESUME-5 section 2): a price Parallel found is stored and reused for other people
-// whenever search is on: shareSearchPrices(env) is true when SEARCH_ENABLED=1, and SHARE_SEARCH_PRICES=0 turns it off (no read, no
-// write, run 7's behaviour), with no code change. Searched prices never enter the receipt/typed rows: `add` refuses source 'search'
+// RULE B (run 8, owner question 151; made opt-in in run 9, task 20.2, question 184): a price Parallel found may be stored and reused
+// for other people ONLY when switched on: shareSearchPrices(env) is true when SEARCH_ENABLED=1 AND SHARE_SEARCH_PRICES is exactly '1'.
+// Unset, empty, '0', 'true' or anything else: off, no read and no write of the searched rows (run 7's behaviour), because Parallel
+// has not agreed to price reuse. Searched prices never enter the receipt/typed rows: `add` refuses source 'search'
 // always ('search_not_shared'); they have rows of their own (addSearched / findSearched, schema v3 `searched_prices`), one per
 // country, MAIN shop, item key and loyalty flag, holding only the price, the page address, the day seen and the offer's end date.
 // No contributor, no user key, no query text. Source 'book' is refused always (a price read from the book is never written back).
@@ -49,19 +50,17 @@ import type { CountryCode, CurrencyCode, IsoDay, LoyaltyScheme, Pence, PriceEvid
 export const TYPED_PRICE_MIN_PEOPLE = 2;
 /** OWNER QUESTION 12: a price is current for this many days; older ones are returned stale ("last seen"). */
 export const PRICE_FRESH_DAYS = 30;
-/** RULE B (run 8): the environment variable that turns sharing searched prices OFF. Read only by shareSearchPrices. */
+/** RULE B: the environment variable that turns sharing searched prices ON (exactly '1'). Read only by shareSearchPrices. */
 export const SHARE_SEARCH_PRICES_ENV = 'SHARE_SEARCH_PRICES';
-/** The values of SHARE_SEARCH_PRICES that turn sharing off (trimmed, any case). FAIL-SAFE: an operator's "off" is never read as on. */
-export const SHARE_SEARCH_PRICES_OFF: readonly string[] = ['0', 'false', 'off', 'no'];
 /**
- * RULE B (run 8, question 151; replaces run 7's constant SHARE_SEARCH_PRICES = false). Searched prices are stored and read back for
- * everyone whenever SEARCH_ENABLED is exactly '1', unless SHARE_SEARCH_PRICES is 0, false, off or no (trimmed, any case: the off switch
- * for the day Parallel says no). Unset, empty or any other value keeps sharing on. Off: nothing is written to or read from the searched
- * rows, exactly as run 7.
+ * RULE B (run 8, question 151; opt-in since run 9, task 20.2, question 184). Searched prices are stored and read back for everyone
+ * only when SEARCH_ENABLED is exactly '1' AND SHARE_SEARCH_PRICES is exactly '1' (no trimming, no case folding). Unset, empty, '0',
+ * 'true', ' 1' or anything else is off. FAIL-SAFE: an unclear value is read as off, because sharing a Parallel price without
+ * agreement is the failure to avoid; the cost of a wrong "off" is one more search. Off: nothing is written to or read from the
+ * searched rows, exactly as run 7.
  */
 export function shareSearchPrices(env: Record<string, string | undefined>): boolean {
-  const off = String(env[SHARE_SEARCH_PRICES_ENV] ?? '').trim().toLowerCase();
-  return env.SEARCH_ENABLED === '1' && !SHARE_SEARCH_PRICES_OFF.includes(off);
+  return env.SEARCH_ENABLED === '1' && env[SHARE_SEARCH_PRICES_ENV] === '1';
 }
 /** Task 16.1: a searched regular price is used without a new search while seen at most this many days before today. */
 export const SEARCH_PRICE_FRESH_DAYS = 7;
