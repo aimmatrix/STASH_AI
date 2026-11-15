@@ -358,6 +358,20 @@ describe('nudges: after 3 days, then every 7, at most 3, riding messages', () =>
     w.clock.set(londonAt(MON, '12:00').toISOString());
     expect(w.week()).toBe(before);
   });
+  // Terra review of PR #253: the amount answering a NEW split's "How much was it?" is never read as Jay's repayment.
+  it('"Has Jay paid?" waiting, a new split asks how much: "£10" goes to the new split, Jay still owes £20', async () => {
+    const w = await world({ reminders: true });
+    let nudge: OutboundMessage | undefined;
+    for (const day of ['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13']) {
+      nudge = (await w.to(day, '08:31')).find((m) => m.text.includes('Has Jay paid'));
+      if (nudge) break;
+    }
+    expect(nudge).toBeDefined();
+    expect((await w.say('split the bill with Alex')).map((m) => m.text).join(' ')).toMatch(/split with Alex/);
+    expect((await w.say('£10')).map((m) => m.text).join(' ')).toMatch(/Split £10: £5 each for you and Alex/);
+    expect(w.person(JAY)).toMatchObject({ status: 'open' });
+    expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+  });
 });
 
 describe('rework round 1: only a plain yes closes the whole share; a part is recorded, never logged as a spend', () => {
