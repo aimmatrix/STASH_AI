@@ -370,7 +370,8 @@ export function comparisonReply(raw: string, f: MoneyFacts): string | null {
  *  person's name; Terra round 7 saw "someone" from the model, which reads worse). */
 function payLabel(x: Txn): string {
   if (isPersonToPerson(x) || (x.type !== 'card' && looksLikePerson(x))) return 'Bank transfer';
-  return merchantName(x) || x.description;
+  // A shop name that is a web address ("GUMTREE.COM", "AMAZON.CO.UK") becomes a link preview in Messages and splits the list: drop the ending.
+  return (merchantName(x) || x.description).replace(/\b([A-Za-z0-9-]+)\.(?:co\.uk|com|net|org|io|uk|co)\b/gi, '$1');
 }
 
 export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
@@ -388,7 +389,13 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   const byDay = new Map<IsoDay, Txn[]>();
   for (const x of [...txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);
   const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${payLabel(x).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}`).join('\n')}`);
-  return `${formatMoney(total)} spent ${label}, bills included:\n\n${blocks.join('\n\n')}`;
+  // Owner, 15 Nov 2026: the budget reply counts everyday spending only ("£789 of £180"), this list counts everything. Say how they meet.
+  const day = snap.day as Snapshot['day'] | undefined;
+  const counted = !day ? null : label === 'this week' ? day.spentBeforeToday + day.spentToday : label === 'today' ? day.spentToday : null;
+  const head = counted !== null && counted < total
+    ? `${formatMoney(total)} spent ${label}. ${formatMoney(counted)} of it counts towards ${label === 'today' ? "today's" : "this week's"} amount; the rest is bills and other payments that don't.`
+    : `${formatMoney(total)} spent ${label}, bills included:`;
+  return `${head}\n\n${blocks.join('\n\n')}`;
 }
 
 const MONTH_RE = /\b(january|february|march|april|may|june|july|august|september|october|november|december|next month|this month)\b/i;

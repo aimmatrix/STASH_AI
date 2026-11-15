@@ -63,10 +63,23 @@ describe('Terra round 7: "what did I spend today" lists items, people as Bank tr
       { id: 'a', date: today, amount: -420, description: 'PRET A MANGER', type: 'card', account: 'x' },
       { id: 'b', date: today, amount: -5000, description: 'J SMITH', counterparty: 'J SMITH', type: 'faster_payment', account: 'x' },
     ];
-    const snap = { today, plan: { weekStart: '2026-11-09' }, analysis: { txns } } as never;
+    const snap = { today, plan: { weekStart: '2026-11-09' }, analysis: { txns }, day: { spentBeforeToday: 0, spentToday: 420 } } as never;
     const out = spendListReply('what did I spend today', { txns } as never, snap)!;
-    expect(out).toMatch(/^£54 spent today/);
+    // Owner, 15 Nov 2026: the list total and the budget figure are explained side by side.
+    expect(out).toMatch(/^£54 spent today\. £4\.20 of it counts towards today's amount; the rest is bills and other payments that don't\./);
     expect(out).toContain('Bank transfer');
     expect(out).not.toMatch(/SMITH|Smith|someone/);
+  });
+});
+
+describe('owner 15 Nov: shop names that are web addresses', () => {
+  it('drops the .com / .co.uk ending so Messages shows no link preview', async () => {
+    const { spendListReply } = await import('../src/brain/openChat');
+    const today = '2026-11-15';
+    const txns = [{ id: 'g', date: today, amount: -1200, description: 'GUMTREE.COM', type: 'card', account: 'x' }];
+    const snap = { today, plan: { weekStart: '2026-11-09' }, analysis: { txns }, day: { spentBeforeToday: 0, spentToday: 1200 } } as never;
+    const out = spendListReply('what did I spend today', { txns } as never, snap)!;
+    expect(out).toMatch(/£12 GUMTREE$/m);
+    expect(out).not.toMatch(/\.COM/i);
   });
 });
