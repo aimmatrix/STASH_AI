@@ -93,6 +93,15 @@ const NEEDS_OPEN = /\b(?:food|groceries|grocery|eating out|takeaways?|restaurant
 
 const SPEND_WHERE = /\b(?:spen[dt]|spending|paid|pay)\s+(?:at|on|in|for|with)\s+\p{L}/iu;
 
+/**
+ * A message about splitting a bill. Open chat never answers one: the model cannot save a split, and in the live iMessage test (15 Nov)
+ * it claimed "Sure, split it as £12 each with Sam" with nothing saved, and echoed "Who are you splitting the shift with?" for "split
+ * shift". The split flow (splitTurn) answers real splits before open chat runs; anything else here gets the router's usual reply.
+ */
+export function isSplitTalk(raw: string): boolean {
+  return /\b(?:split|splitting|splt|spilt|halves|half and half|go dutch|50\/50|fifty fifty|owes? me|paid me back|pay me back)\b/i.test(String(raw ?? ''));
+}
+
 export function needsOpenAnswer(raw: string): boolean {
   return NEEDS_OPEN.test(raw) || SPEND_WHERE.test(raw);
 }
