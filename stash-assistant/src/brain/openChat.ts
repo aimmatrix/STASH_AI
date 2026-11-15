@@ -88,7 +88,7 @@ export function mayBeShopping(raw: string): boolean {
 // ---------------------------------------------------------------------------
 
 /** Sentences a status template cannot answer: a category, another period, pay, a named bill, a why/should/compare. */
-const NEEDS_OPEN = /\b(?:food|groceries|grocery|eating out|takeaways?|restaurants?|coffee|transport|travel|fuel|petrol|uber|shopping|clothes|entertainment|health|gym|subscriptions?|netflix|spotify|apple music|rent|council tax|mobile|phone bill|energy|last week|last month|this month|yesterday|today so far|did i spend|have i spent|i've spent|ive spent|spent today|spend today\b(?! *\??$)|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|month|monthly|year|yearly|paid|payday|pay day|salary|wages?|income|earn|earning|save|saving|savings|cancel|why|how come|should|could i|compare|compared|more than|less than|average|usually|normally|most|least|biggest|smallest|cheapest|top|which|where does|where did|break ?down|categories|category)\b/i;
+const NEEDS_OPEN = /\b(?:food|groceries|grocery|eating out|takeaways?|restaurants?|coffee|transport|travel|fuel|petrol|uber|shopping|clothes|entertainment|health|gym|subscriptions?|netflix|spotify|apple music|rent|council tax|mobile|phone bill|energy|last week|last month|this month|next month|next week|january|february|march|april|june|july|august|september|october|november|december|yesterday|today so far|did i spend|have i spent|i've spent|ive spent|spent today|spend today\b(?! *\??$)|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|month|monthly|year|yearly|paid|payday|pay day|salary|wages?|income|earn|earning|save|saving|savings|cancel|why|how come|should|could i|compare|compared|more than|less than|average|usually|normally|most|least|biggest|smallest|cheapest|top|which|where does|where did|break ?down|categories|category)\b/i;
 
 const SPEND_WHERE = /\b(?:spen[dt]|spending|paid|pay)\s+(?:at|on|in|for|with)\s+\p{L}/iu;
 
@@ -188,6 +188,30 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
     };
   });
 
+  // Worked out here, never by the model: how the week's amount is made, like-for-like comparisons, and the bills still to come this month.
+  const plan = snap.plan;
+  const howWeekIsWorkedOut = {
+    moneyInPerWeek: fig(plan.incomeWeekly, 'earned'), billsSetAsidePerWeek: fig(plan.obligationsWeekly, 'spent'),
+    goalsSetAsidePerWeek: fig(plan.goalsWeekly, 'saved'), smallCushion: fig(plan.buffer, 'amount'), weeklyAmount: fig(plan.budget, 'amount'),
+    sum: 'weeklyAmount = moneyInPerWeek - billsSetAsidePerWeek - goalsSetAsidePerWeek - smallCushion',
+  };
+  const spendBetween = (from: IsoDay, to: IsoDay, everyday: boolean) => txns.filter((t) => isSpend(t) && t.date >= from && t.date <= to && (!everyday || !billIds.has(t.id))).reduce((sum, t) => sum - t.amount, 0);
+  const daysIn = Math.round((Date.parse(today) - Date.parse(monthStart(today))) / 86_400_000);
+  const lastSame = addDays(prevMonthStart(today), daysIn);
+  const lastMonthEnd = addDays(monthStart(today), -1);
+  const lastTo = lastSame > lastMonthEnd ? lastMonthEnd : lastSame;
+  const cmp = (now: number, before: number) => ({ now: fig(now, 'spent'), before: fig(before, 'spent'), difference: fig(Math.abs(now - before), 'spent'), nowIs: now > before ? 'more' : now < before ? 'less' : 'the same' });
+  const weekDays = Math.round((Date.parse(today) - Date.parse(plan.weekStart)) / 86_400_000);
+  const comparisons = {
+    note: 'Like for like: the same number of days. nowIs says whether now is more or less than before; repeat it, never work it out.',
+    thisMonthSoFarVsSameDaysLastMonth: cmp(spendBetween(monthStart(today), today, false), spendBetween(prevMonthStart(today), lastTo, false)),
+    everydayThisMonthSoFarVsSameDaysLastMonth: cmp(spendBetween(monthStart(today), today, true), spendBetween(prevMonthStart(today), lastTo, true)),
+    everydayThisWeekSoFarVsSameDaysLastWeek: cmp(spendBetween(plan.weekStart, today, true), spendBetween(addDays(plan.weekStart, -7), addDays(plan.weekStart, -7 + weekDays), true)),
+  };
+  const billsStillToComeThisMonth = a.obligations
+    .filter((o) => o.status !== 'excluded' && o.kind !== 'savings' && o.nextDue && o.nextDue >= today && o.nextDue.slice(0, 7) === today.slice(0, 7))
+    .map((o) => ({ what: o.label, amount: fig(o.amount, 'spent'), due: day(o.nextDue) }));
+
   const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => {
     const weeks = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (7 * 86_400_000))) : null;
     const months = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (30.44 * 86_400_000))) : null;
@@ -201,7 +225,7 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
     prompt: {
       goals,
       note: 'Worked out from their bank by Stash. bills/income amounts are per payment; perWeek is the weekly share. everydayOnly leaves out bills. lastSevenDays lists each day (is: today/yesterday).',
-      bills, income, lastSevenDays, spending,
+      howWeekIsWorkedOut, comparisons, billsStillToComeThisMonth, bills, income, lastSevenDays, spending,
     },
     figures: [...figures],
     dates: [...dates],
@@ -211,6 +235,7 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
 /** Added to the reply system prompt when moneyFacts are present. */
 export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by category and period: use it for questions about those, quoting its figures and days exactly as written, saying the period (this week, last month). '
   + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
+  + 'For "why is my budget X" use howWeekIsWorkedOut and name every part (cushion included). For more/less questions use comparisons and repeat nowIs; a partial period is never compared with a whole one. For bills left this month use billsStillToComeThisMonth only. Never write a field name (like nowIs or moneyFacts) in a reply. Never call them on track or doing well unless the figures say so. '
   + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks until it. '
   + 'For anything else (a chat, a joke, a general money tip) answer naturally and briefly, without inventing figures about them. '
   + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';
