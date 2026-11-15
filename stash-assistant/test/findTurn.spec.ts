@@ -12,7 +12,7 @@ import { refresh } from '../src/brain/context';
 import { setContact } from '../src/brain/knowledge';
 import { createClock, formatDayMonth } from '../src/clock';
 import * as afford from '../src/copy/afford';
-import { FIND_OFFER_LINE, findOff, findQuotaUsed, findResult, lookingNow, showableLink, findBlocked, shownName } from '../src/copy/find';
+import { FIND_OFFER_LINE, findOff, findQuotaUsed, findResult, lookingNow, stillSearching, showableLink, findBlocked, shownName } from '../src/copy/find';
 import { FIND_LIMIT, checkMessage, money } from '../src/copy/format';
 import { cantAdvise } from '../src/copy/replies';
 import { moneyTokens } from '../src/search/offers';
@@ -313,6 +313,22 @@ describe('a find, end to end (SEARCH_ENABLED=1)', () => {
 });
 
 describe('rework round 1: the figure and the words in the second reply', () => {
+  it('acknowledges status and duplicate requests without another search, then clears pending state', async () => {
+    useEnv(SEARCH_ENV);
+    const w = await world();
+    let release!: () => void;
+    w.parallel.hold = new Promise<void>((r) => { release = r; });
+    const ask = (text: string) => handleInbound(w.deps, { userId: w.userId, text, channel: 'simulator' });
+    expect((await ask('find me a bag under £30')).map((m) => m.text)).toEqual([lookingNow()]);
+    const calls = w.parallel.calls.length;
+    for (const text of ['find me a bag under £30', 'any update?', 'are you still searching?', 'did you find anything?']) {
+      expect((await ask(text)).map((m) => m.text)).toEqual([stillSearching()]);
+    }
+    expect(w.parallel.calls).toHaveLength(calls);
+    release();
+    await findsSettled();
+    expect((await ask('any update?')).map((m) => m.text)).not.toContain(stillSearching());
+  });
   it('the leave line uses the week as it is when the reply is sent (a spend logged while the search ran counts)', async () => {
     useEnv(SEARCH_ENV);
     const w = await world();

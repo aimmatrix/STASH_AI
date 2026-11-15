@@ -20,6 +20,7 @@ import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
 import { buildChatContext, recomputePlan, refresh } from './context';
+import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
 import { bankRequiredTurn, givesFigure } from './bankRequired';
@@ -32,7 +33,8 @@ import { learnFromUser } from '../engine/categoryLibrary';
 import { hasBankDetails, userTextForModel } from './prompt';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
-import { findOfferFor, findTurn, withFindOffer } from './findTurn';
+import { findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
+import { findOff } from '../copy/find';
 import { closeForgetAll, forgetAllWaiting, knowledgeOn } from './knowledge';
 import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
 import { neverMind } from '../copy/memory';
@@ -549,6 +551,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
 
   // 5 to 8.
+  const transactionAnswer = spendingQuery(raw, snap);
+  if (transactionAnswer) return say(c, 'reply', transactionAnswer);
   await dispatch(c, raw, rr, snap);
 }
 
@@ -562,6 +566,13 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
 
   // The text has an amount that is not a spend (a bill, money in, a plan...): never logged, never sent to a model to guess at; one line says why.
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
+
+  // A shopping request must never be interpreted as money already spent, even
+  // when search is temporarily disabled or no search key has been configured.
+  if (!findOn() && readFindSentence(raw, { names: [], currency: currentCurrency(), country: state.profile.country ?? 'GB' })) {
+    return say(c, 'reply', findOff());
+  }
+
   // An amount the rules cannot take as typed ('£10-15', '£ 1 500', 'tickets £40 each'): never sent to a model to guess a figure; the
   // not-sure line asks the person to say it again (task 8.6). FAIL-SAFE (a user's sentence): nothing logged.
   if (first.unsure) return say(c, 'reply', copy.notSure());

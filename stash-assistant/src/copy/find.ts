@@ -13,7 +13,11 @@ export const FIND_OFFER_LINE = 'Want me to find some?';
 
 /** The first of the two replies: sent at once, before the search runs. */
 export function lookingNow(): string {
-  return 'Looking now.';
+  return "I'm searching now. I'll get back to you with what I find.";
+}
+
+export function stillSearching(): string {
+  return "I'm still searching. I'll get back to you when it's ready.";
 }
 
 /**
