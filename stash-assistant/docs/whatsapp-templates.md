@@ -384,6 +384,23 @@ outside it only as this template, which carries the largest payment. Until a SID
 - **Env:** `WA_TEMPLATE_LARGE_PAYMENT_EN_GB`, `WA_TEMPLATE_LARGE_PAYMENT_EN`
 - **Sent by:** `scheduler.ts largePart` (kind `large_payment`, the day's one message) or `brain/urgent.ts sendUrgent` (with `URGENT_NOTES_ENABLED=1`), `largePaymentTemplate`.
 
+### Run 9 messages that need no template (replies inside the window)
+
+These are new in run 9 but are only ever replies to the person's own text, so they go inside the 24-hour window as free text and
+need no template or approval. Recorded here so the submission list is complete.
+
+- **Locked out, payments paused** (task 22.1, `BANK_REQUIRED=1`): the locked reply (`copy/linking.ts relinkLocked`, `paused`, only when the provider accepted the pause) gains
+  "Your subscription payments are paused until then.". It answers a text (`bankRequiredTurn`); the scheduler sends nothing proactive while
+  locked, so it never needs a template.
+- **Bank removed** (task 21.1, `MULTI_BANK_ENABLED=1`): "Are you sure? Reply REMOVE to disconnect Monzo." and "Done, Monzo is
+  disconnected. Your past payments stay." (`copy/banks.ts removeAsk`, `removeDone`, `removeDoneNeedBank`). Replies only. The silent
+  30-day disconnect while stopped (task 21.3) sends nothing.
+- **STOP and START** (task 21.3, `STOP_BANK_ENABLED=1`): the one STOP confirmation gains "Your bank is still connected, but I won't
+  read it while you're stopped. Reply REMOVE BANK to disconnect it, or DELETE MY DATA to erase everything." (`copy/banks.ts
+  stopBankLine`; without `MULTI_BANK_ENABLED` the line names DELETE MY DATA only). START after the 30 days adds one line with a link
+  to connect the bank again. Both are the `optout` kind, inside the window only. The Twilio sandbox's own STOP wording is Twilio's,
+  not ours, and is unchanged.
+
 ### Waitlist (task 8.9)
 
 Not in the table above: no `OutboundKind` sends it. `scripts/waitlist-welcome.ts` sends it once to each paid-waitlist buyer before the
