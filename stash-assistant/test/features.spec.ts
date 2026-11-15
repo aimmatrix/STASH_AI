@@ -35,7 +35,7 @@ describe('featureOn: every run 7 flag is off unless it is exactly "1"', () => {
   it('names the six flags of rule 3.4, and run 8\'s RUNWAY_ENABLED (task 15.3, question 167) and URGENT_NOTES_ENABLED (task 17.1, question 147) and OWE_ENABLED (task 17.3, question 145) and BANK_REQUIRED (task 18.1, question 144) and PLAN_AUTO_ENABLED (task 18.2, question 165)', () => {
     expect([...FEATURE_FLAGS]).toEqual([
       'SEARCH_ENABLED', 'MEDIA_ENABLED', 'BASKETS_ENABLED', 'SPLIT_ENABLED', 'CATEGORY_PLAN_ENABLED', 'SCREENSHOT_ENABLED', 'RUNWAY_ENABLED',
-      'URGENT_NOTES_ENABLED', 'OWE_ENABLED', 'BANK_REQUIRED', 'PLAN_AUTO_ENABLED',
+      'URGENT_NOTES_ENABLED', 'OWE_ENABLED', 'BANK_REQUIRED', 'OPEN_CHAT_ENABLED', 'PLAN_AUTO_ENABLED',
     ]);
   });
 

@@ -53,6 +53,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
+import { mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
@@ -575,7 +576,12 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
 
   // An amount the rules cannot take as typed ('£10-15', '£ 1 500', 'tickets £40 each'): never sent to a model to guess a figure; the
   // not-sure line asks the person to say it again (task 8.6). FAIL-SAFE (a user's sentence): nothing logged.
-  if (first.unsure) return say(c, 'reply', copy.notSure());
+  if (first.unsure) {
+    // OPEN_CHAT_ENABLED: a shopping request with a range ("watches £200-£300") or a question is read by the model; a spend log stays
+    // unsure (nothing logged), as before.
+    if ((QUESTIONISH.test(raw) || mayBeShopping(raw)) && await openTurn(c, raw, snap)) return;
+    return say(c, 'reply', copy.notSure());
+  }
 
   if (rr.confidence < RULES_SURE) {
     // Advice and "can I afford" are recognised by rules and never guessed at by a model.
@@ -598,12 +604,82 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   }
 
   if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') {
+    if (await openTurn(c, raw, snap)) return;
     // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses. A text
     // holding bank details was not read by a model either (above), so it gets the same line.
     if ((!deps.llm || hasBankDetails(raw)) && !rr.specific) return say(c, 'reply', copy.notSure());
     return clarify(c, raw, rr);
   }
+  // OPEN_CHAT_ENABLED: a question the rules were not sure of and the classifier only guessed at (a goal named "what did I spend
+  // yesterday", a stray answer with nothing asked) is answered, never acted on. Logs, money into a goal and a goal with a figure still run.
+  // OPEN_CHAT_ENABLED: "I need a present for my sister, around £40" reads to the rules as a goal; a buying sentence is offered to search first.
+  // The same for a spend log with a buying word and no word saying it was spent ("got any ideas for running shoes, max £80").
+  if ((rr.intent.type === 'set_goal' || (rr.intent.type === 'log_spend' && !SPENT_WORD.test(raw))) && SHOP_NOT_GOAL.test(raw) && await shopTurn(c, raw, snap)) return;
+  const acts = rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money' || (rr.intent.type === 'set_goal' && rr.intent.target !== undefined)
+    || rr.intent.type === 'daily_on' || rr.intent.type === 'daily_off' || rr.intent.type === 'pause' || rr.intent.type === 'resume';
+  const strayAnswer = rr.intent.type === 'answer' && !openQuestion(c.state, c.now) && !latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS);
+  if (!acts && QUESTIONISH.test(raw) && (first.confidence < RULES_SURE || strayAnswer || (rr.intent.type === 'set_goal' && rr.intent.target === undefined)) && await openTurn(c, raw, snap)) return;
+  // OPEN_CHAT_ENABLED: a status question that asked something the fixed line cannot answer ("food last month", "when do I get paid").
+  if (OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && await openAnswer(c, raw, snap)) return;
   return execute(c, rr.intent, raw, snap);
+}
+
+const QUESTIONISH = /\?|^(?:what|whats|what's|when|where|which|who|why|how|can|could|should|would|is|are|am|do|does|did|will|tell|show|give|any)\b/i;
+const SHOP_NOT_GOAL = /\b(?:present|gift|ideas?|show me|find|looking for|recommend|suggest|options|max|around|perfume|shoes|trainers|watch(?:es)?|headphones|phone|laptop|dress|jacket|bag)\b/i;
+const SPENT_WORD = /\b(?:spent|paid|bought|cost|costs|was|were|on (?:lunch|dinner|breakfast|coffee))\b/i;
+const OPEN_STATUS = new Set(['spend_today', 'week_status', 'upcoming_bills', 'explain', 'help', 'smalltalk', 'goals_list']);
+
+/** OPEN_CHAT_ENABLED with a model: a shopping request in any wording goes to the ordinary find; anything else gets a guarded answer. */
+async function openTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  if (!openChatOn() || !c.deps.llm || hasBankDetails(raw)) return false;
+  if (mayBeShopping(raw) && await shopTurn(c, raw, snap)) return true;
+  return openAnswer(c, raw, snap);
+}
+
+/** OPEN_CHAT_ENABLED: the model says whether the text asks to find something to buy; if so, the ordinary find runs. */
+async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  if (!openChatOn() || !c.deps.llm || hasBankDetails(raw)) return false;
+  if (findOn() && typeof c.deps.llm.structured === 'function') {
+    const out = await c.deps.llm.structured(SHOP_PROMPT, scrubOwn(raw));
+    const reading = parseShopReading(raw, out);
+    if (reading) {
+      const sentence = shopSentence(reading, currentCurrency() === 'NGN' ? '₦' : '£');
+      if (await findTurn(c.state, sentence, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: 'unknown', say: (kind, text) => say(c, kind, text) })) return true;
+    }
+  }
+  return false;
+}
+
+function scrubOwn(raw: string): string {
+  return raw.replace(/\S+@\S+/g, '[email]').replace(/\+?\d[\d ]{9,}\d/g, '[number]');
+}
+
+/** A guarded model answer with the engine's facts. False (nothing said) when there is no model or the guard rejects the reply. */
+async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { deps, state } = c;
+  if (!openChatOn() || !deps.llm || hasBankDetails(raw)) return false;
+  const facts = moneyFacts(state, snap);
+  const ctx = buildChatContext(state, snap, facts.figures, 'open');
+  ctx.allowedDates = [...new Set([...(ctx.allowedDates ?? []), ...facts.dates])];
+  ctx.allowedNumbers = [...new Set([...ctx.allowedNumbers, ...facts.counts.map((n) => n.split(' ')[0])])];
+  ctx.ai = { ...(ctx.ai ?? {}), facts: facts.prompt };
+  const text = userTextForModel(raw, ctx);
+  // One retry: the checker's reason goes back with the question, so a figure said with the wrong meaning or a day counted ("in two
+  // weeks") is said again correctly. A second rejection falls back to the router's own reply.
+  let reason: string | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ask = reason === null ? text : `${text}\n\n(Your last answer was refused by the checker: ${reason}. Answer again using only moneyFacts figures and days exactly as written.)`;
+    const reply = await deps.llm.reply(ask, ctx);
+    if (reply === null) return false;
+    const verdict = guardReply(reply, ctx);
+    if (verdict.ok) { await say(c, 'reply', verdict.text); return true; }
+    reason = verdict.reason;
+    const at = nowIso(c);
+    state.guardLog.push({ at, reply, reason: verdict.reason });
+    if (deps.guardLog) deps.guardLog({ at, userId: c.userId, reason: verdict.reason, reply });
+    else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
+  }
+  return false;
 }
 
 /**
@@ -698,6 +774,9 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
   }
 
   // Any other open question: the LLM may answer from the context, otherwise what we know.
+  if (await openAnswer(c, raw, snap)) return;
+  // With open chat on, a refused facts answer gets the plain template, never a second model answer without the facts.
+  if (openChatOn() && c.deps.llm) return say(c, 'reply', copy.fallbackKnown({ day: snap.day, plan: snap.plan }));
   return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }), 'open');
 }
 

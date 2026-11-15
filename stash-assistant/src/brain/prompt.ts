@@ -10,6 +10,8 @@ import { IntentSchema } from './intents';
 import { z } from 'zod';
 
 /** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
+import { OPEN_CHAT_RULES } from './openChat';
+
 export const SYSTEM_PROMPT =
   'You are Stash, a friendly money assistant people text on WhatsApp or iMessage. British English, and the currency the CONTEXT figures use (£ or ₦). '
   + 'Use ONLY the figures in CONTEXT; never calculate new ones. Answer first in 1-2 short sentences, under 35 words, '
@@ -45,6 +47,8 @@ export interface PromptHints {
   redact?: [from: string, to: string][];
   /** The figures the router worked out for this message ('£60 fits', '£137 left'), as given to buildChatContext. */
   extra?: string[];
+  /** OPEN_CHAT_ENABLED only (openChat.ts moneyFacts): bills, income and spending by period, worked out by the engine. */
+  facts?: Record<string, unknown>;
 }
 /** A ChatContext with the prompt hints. A plain ChatContext (no hints) is an 'open' question with nothing to redact by name. */
 export type AiChatContext = ChatContext & { ai?: PromptHints };
@@ -238,6 +242,10 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   const otherNumbers = topic === 'open'
     ? ctx.allowedNumbers.filter((n) => !inHead(n) && !listed.has(n) && !roundedTwinListed(n, listed))
     : [];
+  if (hints.facts) {
+    // The facts carry their own figures (each with its period); listing them again as loose numbers only invites mixing them up.
+    return { ...head, moneyFacts: JSON.parse(mask(JSON.stringify(hints.facts))), allowedDates: ctx.allowedDates ?? [], recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })) };
+  }
   return {
     ...head,
     ...(Object.keys(meanings).length > 0 ? { figureMeanings: meanings } : {}),
@@ -283,6 +291,7 @@ const AVOID_WORDS = `Never use these words: ${BANNED_WORDS.join(', ')}.`;
 const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, over, spent, saved). Use only the days and times in allowedDates, and keep to three sentences.';
 
 export function buildReplySystemPrompt(ctx: ChatContext): string {
+  if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
   return `${SYSTEM_PROMPT} ${GUARD_RULES} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
 }
 

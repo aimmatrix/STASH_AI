@@ -1,0 +1,216 @@
+// Open chat (OPEN_CHAT_ENABLED=1 only, needs a model). The beta asked for: "ask it anything and it answers like it would", not
+// "I'm not sure what you mean" for every sentence the rules were not written for.
+//
+// Two pieces, both used only where the router would otherwise give up (unknown, unsure, low confidence) or give a fixed status line to
+// a question that asked something more specific ("how much on food last month", "when do I get paid", "what is my rent"):
+//   1. shopRewrite: one structured model call that says whether the text asks to find something to buy, and names the item and any
+//      price range in the person's OWN figures. The router then runs the ordinary find with a plain sentence built from those parts,
+//      so every search rule (blocked items, caps, quotas, checked prices) still applies.
+//   2. moneyFacts: the person's bills, income, payday and spending by category for this week, last week, this month and last month,
+//      worked out by the engine (never by the model). They go to the model with the open question AND to the number guard as allowed
+//      figures and dates, so the guard still rejects any figure or day the engine did not produce.
+// FAIL-SAFE: nothing here logs, saves, buys or changes anything. A missing model, a failed call or a reply the guard rejects falls back
+// to exactly what the router did before.
+
+import type { Category, IsoDay, Pence, Snapshot, Txn, UserState } from '../types';
+import { featureOn } from '../features';
+import { formatExact, formatMoney } from '../money';
+import { addDays, formatDayShort } from '../clock';
+import { obligationTxnIds } from '../engine/analyse';
+import { dayWords } from './context';
+
+type Env = Record<string, string | undefined>;
+
+export function openChatOn(env: Env = process.env): boolean {
+  return featureOn(env, 'OPEN_CHAT_ENABLED');
+}
+
+// ---------------------------------------------------------------------------
+// 1. Shopping requests in any wording
+// ---------------------------------------------------------------------------
+
+export const SHOP_PROMPT = [
+  'Decide if a text message asks to find, see, compare or get ideas for a product to BUY (a shopping search).',
+  'Not a search: logging money already spent, questions about their own spending, bills, budget, savings or bank, and money advice.',
+  'Reply with JSON only: {"shop": boolean, "item": string, "min": number|null, "max": number|null}.',
+  'item: the product only, 1 to 6 words, plain shop-search words (e.g. "men\'s watch", "wireless headphones", "gift for mum"). Keep brand, colour and size; drop who it is for unless it is the product itself, drop dates and filler.',
+  'min/max: the price range in whole currency units, ONLY from figures the user typed ("£200-£300" -> 200, 300; "under £50" -> null, 50; "around £250" -> null, 250). Never invent a figure; none typed -> null.',
+].join(' ');
+
+export interface ShopReading { item: string; min: number | null; max: number | null }
+
+/** The figures the user typed, as whole units (commas and pence dropped): only these may be a range end. */
+function typedFigures(raw: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of raw.matchAll(/(\d[\d,]*)(?:\.\d{1,2})?\s*(k)?\b/gi)) {
+    const n = Number(m[1].replace(/,/g, ''));
+    if (Number.isFinite(n)) out.add(m[2] ? n * 1000 : n);
+  }
+  return out;
+}
+
+/** Validates the model's answer. Null = not a search, or not one that can be trusted (an item too long, a figure not typed). */
+export function parseShopReading(rawText: string, out: unknown): ShopReading | null {
+  if (!out || typeof out !== 'object') return null;
+  const o = out as Record<string, unknown>;
+  if (o.shop !== true || typeof o.item !== 'string') return null;
+  const item = o.item.replace(/[^\p{L}\p{N}'&+\- ]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (!item || item.split(' ').length > 6) return null;
+  const typed = typedFigures(rawText);
+  const fig = (v: unknown): number | null | undefined => {
+    if (v === null || v === undefined) return null;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return undefined;
+    return typed.has(Math.round(v)) ? Math.round(v) : undefined;
+  };
+  const min = fig(o.min);
+  const max = fig(o.max);
+  if (min === undefined || max === undefined) return null;
+  if (min !== null && max !== null && min > max) return null;
+  return { item, min, max };
+}
+
+/** The plain sentence the ordinary find reads: "find me men's watch between £200 and £300". */
+export function shopSentence(r: ShopReading, symbol: string): string {
+  if (r.min !== null && r.max !== null) return `find me ${r.item} between ${symbol}${r.min} and ${symbol}${r.max}`;
+  if (r.max !== null) return `find me ${r.item} under ${symbol}${r.max}`;
+  return `find me ${r.item}`;
+}
+
+/** A cheap filter before any model call: a sentence with a buying or browsing word in it. */
+const SHOP_HINT = /\b(?:show|find|looking|look|search|buy|get|gift|present|recommend|suggest|ideas?|options?|want|need|cheap|cheapest|deal|deals|best|under|between|budget|shop|order)\b/i;
+
+export function mayBeShopping(raw: string): boolean {
+  return SHOP_HINT.test(raw);
+}
+
+// ---------------------------------------------------------------------------
+// 2. The engine's facts for an open question
+// ---------------------------------------------------------------------------
+
+/** Sentences a status template cannot answer: a category, another period, pay, a named bill, a why/should/compare. */
+const NEEDS_OPEN = /\b(?:food|groceries|grocery|eating out|takeaways?|restaurants?|coffee|transport|travel|fuel|petrol|uber|shopping|clothes|entertainment|health|gym|subscriptions?|netflix|spotify|apple music|rent|council tax|mobile|phone bill|energy|last week|last month|this month|yesterday|today so far|did i spend|have i spent|i've spent|ive spent|spent today|spend today\b(?! *\??$)|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|month|monthly|year|yearly|paid|payday|pay day|salary|wages?|income|earn|earning|save|saving|savings|cancel|why|how come|should|could i|compare|compared|more than|less than|average|usually|normally|most|least|biggest|smallest|cheapest|top|which|where does|where did|break ?down|categories|category)\b/i;
+
+const SPEND_WHERE = /\b(?:spen[dt]|spending|paid|pay)\s+(?:at|on|in|for|with)\s+\p{L}/iu;
+
+export function needsOpenAnswer(raw: string): boolean {
+  return NEEDS_OPEN.test(raw) || SPEND_WHERE.test(raw);
+}
+
+const SPEND_CATS: readonly Category[] = ['Food', 'Transport', 'Shopping', 'Entertainment', 'Health', 'Subscriptions', 'Bills', 'Housing', 'Other'];
+
+function monthStart(day: IsoDay): IsoDay { return `${day.slice(0, 8)}01` as IsoDay; }
+function prevMonthStart(day: IsoDay): IsoDay {
+  const y = Number(day.slice(0, 4)); const m = Number(day.slice(5, 7));
+  const py = m === 1 ? y - 1 : y; const pm = m === 1 ? 12 : m - 1;
+  return `${py}-${String(pm).padStart(2, '0')}-01` as IsoDay;
+}
+
+export interface MoneyFacts {
+  /** For the prompt: plain words and formatted figures only. */
+  prompt: Record<string, unknown>;
+  /** For the guard: '£850 spent', '£2,140 earned' (both rounded and exact forms). */
+  figures: string[];
+  /** For the guard: the days the facts name, in the forms a reply may use. */
+  dates: string[];
+  /** For the guard: counts the facts give ('21 weeks', '5 months'). */
+  counts: string[];
+}
+
+/** Money out that counts as spending (bills included), never own transfers or savings. */
+function isSpend(t: Txn): boolean {
+  return t.amount < 0 && t.type !== 'transfer_own' && t.category !== 'Savings';
+}
+
+export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
+  const figures = new Set<string>();
+  const dates = new Set<string>();
+  const fig = (p: Pence, word: string): string => {
+    const abs = Math.abs(Math.round(p));
+    figures.add(`${formatMoney(abs)} ${word}`); figures.add(`${formatExact(abs)} ${word}`);
+    return formatMoney(abs);
+  };
+  const day = (d: IsoDay | undefined): string | null => {
+    if (!d) return null;
+    const w = dayWords(d, snap.today);
+    dates.add(w); dates.add(formatDayShort(d));
+    return formatDayShort(d);
+  };
+  const a = snap.analysis;
+  const today = snap.today;
+  const counts: string[] = [];
+  const billIds = obligationTxnIds(a);
+
+  const bills = a.obligations.filter((o) => o.status !== 'excluded' && o.kind !== 'savings').map((o) => ({
+    what: o.label, amount: fig(o.amount, 'spent'), howOften: o.cadence, perWeek: fig(o.weeklyEquivalent, 'spent'), nextDue: day(o.nextDue),
+  }));
+  const income = a.incomes.filter((s) => s.status !== 'excluded').map((s) => ({
+    from: s.label, amount: fig(s.typicalAmount, 'earned'), howOften: s.cadence, nextExpected: day(s.nextExpected),
+  }));
+
+  const txns = a.txns.length > 0 ? a.txns : state.txns;
+  const periods: [string, IsoDay, IsoDay][] = [
+    ['thisWeek', snap.plan.weekStart, today],
+    ['lastWeek', addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1)],
+    ['thisMonth', monthStart(today), today],
+    ['lastMonth', prevMonthStart(today), addDays(monthStart(today), -1)],
+  ];
+  const spending: Record<string, unknown> = {};
+  for (const [name, from, to] of periods) {
+    const inRange = txns.filter((t) => isSpend(t) && t.date >= from && t.date <= to);
+    const byCat = new Map<Category, number>();
+    for (const t of inRange) {
+      const cat: Category = billIds.has(t.id) ? (t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills') : (t.category ?? 'Other');
+      byCat.set(cat, (byCat.get(cat) ?? 0) - t.amount);
+    }
+    const total = [...byCat.values()].reduce((s, v) => s + v, 0);
+    const everyday = inRange.filter((t) => !billIds.has(t.id)).reduce((s, t) => s - t.amount, 0);
+    const top = [...inRange].sort((x, y) => x.amount - y.amount).slice(0, 3).map((t) => ({
+      what: t.counterparty ?? t.description, amount: fig(t.amount, 'spent'), on: day(t.date),
+    }));
+    spending[name] = {
+      from: day(from), to: day(to),
+      total: fig(total, 'spent'),
+      everydayOnly: fig(everyday, 'spent'),
+      byCategory: Object.fromEntries(SPEND_CATS.filter((c) => (byCat.get(c) ?? 0) > 0).map((c) => [c, fig(byCat.get(c)!, 'spent')])),
+      biggest: top,
+    };
+  }
+
+  // The last 7 days, a day at a time ("what did I spend yesterday", "what did I buy on Thursday").
+  const lastSevenDays = Array.from({ length: 7 }, (_, i) => addDays(today, -i)).map((d) => {
+    const items = txns.filter((t) => isSpend(t) && t.date === d);
+    const when = d === today ? 'today' : d === addDays(today, -1) ? 'yesterday' : null;
+    if (when) dates.add(when);
+    return {
+      day: day(d), ...(when ? { is: when } : {}),
+      total: fig(items.reduce((sum, t) => sum - t.amount, 0), 'spent'),
+      items: items.slice(0, 8).map((t) => ({ what: t.counterparty ?? t.description, amount: fig(t.amount, 'spent') })),
+    };
+  });
+
+  const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => {
+    const weeks = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (7 * 86_400_000))) : null;
+    const months = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (30.44 * 86_400_000))) : null;
+    if (weeks !== null) counts.push(`${weeks} weeks`, `${weeks} week`);
+    if (months !== null) counts.push(`${months} months`, `${months} month`);
+    return { name: g.name, target: fig(g.target, 'amount'), saved: fig(g.saved, 'saved'), stillToSave: fig(g.target - g.saved, 'left'), perWeek: fig(g.weeklyContribution, 'saved'), by: day(g.targetDate), weeksLeft: weeks, monthsLeft: months, status: g.status };
+  });
+
+  return {
+    counts,
+    prompt: {
+      goals,
+      note: 'Worked out from their bank by Stash. bills/income amounts are per payment; perWeek is the weekly share. everydayOnly leaves out bills. lastSevenDays lists each day (is: today/yesterday).',
+      bills, income, lastSevenDays, spending,
+    },
+    figures: [...figures],
+    dates: [...dates],
+  };
+}
+
+/** Added to the reply system prompt when moneyFacts are present. */
+export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by category and period: use it for questions about those, quoting its figures and days exactly as written, saying the period (this week, last month). '
+  + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
+  + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks until it. '
+  + 'For anything else (a chat, a joke, a general money tip) answer naturally and briefly, without inventing figures about them. '
+  + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';

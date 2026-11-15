@@ -16,6 +16,7 @@ export const FEATURE_FLAGS = [
   'URGENT_NOTES_ENABLED',  // run 8, 17.1 (question 147): "Max paid", "Is this from Max?" and an owed reminder go as their own message, at once
   'OWE_ENABLED',           // run 8, 17.3 (question 145): "I owe Jay £20", the best day to pay, a reminder, "paid Jay"
   'BANK_REQUIRED',         // run 8, 18.1 (question 144): Stash works only with a linked bank; the grace period for a link that stops working
+  'OPEN_CHAT_ENABLED',     // beta: questions the rules were not written for go to the guarded model with the engine's facts; any shopping wording reaches search (brain/openChat.ts)
   'PLAN_AUTO_ENABLED',     // run 8, 18.2 (question 165): small category plan moves made at the Sunday review without asking (needs CATEGORY_PLAN_ENABLED)
 ] as const;
 
