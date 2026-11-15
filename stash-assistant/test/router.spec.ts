@@ -401,6 +401,17 @@ describe('goals', () => {
     expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm', draft: { name: 'Holiday', target: 40000, targetDate: '2027-03-01' } });
   });
 
+  it('a laugh while the goal waits for 1/2/3 is chat: the proposal is not sent again, and it stays open', async () => {
+    const { say, state } = await setup({ settled: true });
+    await say('I want to save £400 for a holiday by March');
+    for (const t of ['lol', 'hahaha', '😂']) {
+      const out = await say(t);
+      expect(kinds(out), t).not.toContain('goal_confirm');
+      expect(state.flow, t).toMatchObject({ type: 'goal', awaiting: 'confirm' });
+    }
+    expect(kinds(await say('1'))).toEqual(['goal_update']);
+  });
+
   it('no date: SKIP, and Stash suggests a pace', async () => {
     const { say } = await setup();
     await say('save £400 for a holiday');
