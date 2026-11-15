@@ -154,6 +154,21 @@ describe('typingWhile', () => {
     expect(shows).toBe(1);
   });
 
+  it('holdMs: once the bubble is accepted, ready waits that long more (so a quick reply does not hide it unseen)', async () => {
+    const t0 = Date.now();
+    await typingWhile(new Promise(() => {}), async () => ({ ok: true }), { everyMs: 1000, maxShows: 1, holdMs: 60 });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(55);
+  });
+
+  it('holdMs: no hold after a refusal or when the provider was too slow', async () => {
+    let t0 = Date.now();
+    await typingWhile(new Promise(() => {}), async () => ({ ok: false, error: 'no' }), { everyMs: 1000, maxShows: 1, holdMs: 300 });
+    expect(Date.now() - t0).toBeLessThan(150);
+    t0 = Date.now();
+    await typingWhile(new Promise(() => {}), () => new Promise(() => {}), { everyMs: 1000, maxShows: 1, holdMs: 300, readyCapMs: 20 });
+    expect(Date.now() - t0).toBeLessThan(150);
+  });
+
   it('a real slow fetch is cut off at the cap', async () => {
     let aborted = false;
     const slow = ((_u: string, init: RequestInit) => new Promise((_, reject) => {
@@ -169,7 +184,7 @@ const webDir = mkdtempSync(join(tmpdir(), 'stash-web-presence-'));
 writeFileSync(join(webDir, 'onboard.html'), '<h1>onboard</h1>');
 afterAll(() => rmSync(webDir, { recursive: true, force: true }));
 
-async function server(o: { env?: Record<string, string>; stopped?: boolean; deleteAsked?: boolean; refuse?: boolean } = {}) {
+async function server(o: { env?: Record<string, string>; stopped?: boolean; deleteAsked?: boolean; refuse?: boolean; typing?: (n: number) => Response; holdMs?: number } = {}) {
   const store = createStore();
   const clock = createClock('2026-11-15T10:00:00.000Z');
   const state = newUserState({
@@ -180,7 +195,13 @@ async function server(o: { env?: Record<string, string>; stopped?: boolean; dele
   if (o.deleteAsked) state.flags.deleteAskedAt = '2026-11-15T09:59:00.000Z';
   store.put(state);
   const order: string[] = [];
-  const { f, calls } = fakeFetch((url) => { order.push(url.includes('Typing') || url.includes('show-typing') ? 'typing' : 'react'); return o.refuse ? new Response(JSON.stringify({ success: false, message: 'no' }), { status: 400 }) : new Response(JSON.stringify({ success: true }), { status: 200 }); });
+  let typings = 0;
+  const { f, calls } = fakeFetch((url) => {
+    const isTyping = url.includes('Typing') || url.includes('show-typing');
+    order.push(isTyping ? 'typing' : 'react');
+    if (isTyping && o.typing) return o.typing(typings++);
+    return o.refuse ? new Response(JSON.stringify({ success: false, message: 'no' }), { status: 400 }) : new Response(JSON.stringify({ success: true }), { status: 200 });
+  });
   const noop = async () => {};
   const handlers: AppHandlers = {
     onboard: async () => ({ userId: 'u1' }),
@@ -188,7 +209,7 @@ async function server(o: { env?: Record<string, string>; stopped?: boolean; dele
     view: () => ({}) as UserView,
     scenario: noop, setClock: noop, advanceClock: noop, reset: noop, setWhatsApp: () => {}, setIMessage: () => {},
   };
-  const app = await buildServer({ store, clock, handlers, env: { ...ENV, ...(o.env ?? {}) }, webDir, providerFetch: f });
+  const app = await buildServer({ store, clock, handlers, env: { ...ENV, ...(o.env ?? {}) }, webDir, providerFetch: f, typingHoldMs: o.holdMs ?? 0 });
   const loop = (text: string, id = 'm1') => app.inject({
     method: 'POST', url: '/webhooks/loopmessage', headers: { authorization: LOOP_SECRET },
     payload: { event: 'message_inbound', contact: PHONE, text, message_id: id, webhook_id: `w-${id}` },
@@ -220,6 +241,36 @@ describe('webhooks', () => {
     expect(s.order.indexOf('typing')).toBeLessThan(s.order.indexOf('brain'));
     expect(s.calls.find((c) => c.url.endsWith('/show-typing/'))?.body).toEqual({ message_id: 'm1', typing: 15, read: true });
     expect(s.calls.find((c) => c.url.endsWith('/send/'))?.body).toEqual({ contact: PHONE, message_id: 'm1', reaction: 'love' });
+  });
+
+  it('iMessage: the reply waits for the hold once the bubble is up', async () => {
+    const s = await server({ env: ON, holdMs: 80 });
+    const t0 = Date.now();
+    await s.loop('what can I spend today');
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(75);
+    expect(s.order).toEqual(['typing', 'brain']);
+  });
+
+  it('iMessage: no hold when LoopMessage refuses the bubble', async () => {
+    const s = await server({ env: ON, holdMs: 400, refuse: true });
+    const t0 = Date.now();
+    await s.loop('what can I spend today');
+    expect(Date.now() - t0).toBeLessThan(300);
+  });
+
+  it('iMessage: a 510 (no recent chat) is tried once more after the tapback lands', async () => {
+    const no510 = (n: number) => (n === 0
+      ? new Response(JSON.stringify({ success: false, code: 510, message: 'There are no recent conversations with this contact within the last 5 minutes' }), { status: 400 })
+      : new Response(JSON.stringify({ success: true }), { status: 200 }));
+    const s = await server({ env: ON, typing: no510 });
+    await s.loop('thanks!');
+    await tick(10);
+    expect(s.order).toEqual(['react', 'typing', 'typing', 'brain']);
+    // With no tapback there is nothing that could open the window: one try, then the reply.
+    const q = await server({ env: ON, typing: no510 });
+    await q.loop('what can I spend today');
+    await tick(10);
+    expect(q.order).toEqual(['typing', 'brain']);
   });
 
   it('iMessage: a question gets typing but no tapback', async () => {
