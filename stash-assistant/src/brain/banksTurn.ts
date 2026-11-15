@@ -79,7 +79,7 @@ export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): P
   if (ctx.stopped) return removeAskTurn(state, t, banks, ctx);
   if (ADD_RE.test(t) || (LINK_RE.test(t) && banks.length === 0 && state.bankRemovedAt)) {
     if (banks.length >= MAX_BANKS) return { reply: bc.tooMany(MAX_BANKS), kind: 'reply' };
-    return { reply: bc.addLink(addBankUrl(ctx.deps, state)), kind: 'link' };
+    return { reply: bc.addLink(addBankUrl(ctx.deps, state), banks.length === 0), kind: 'link' };
   }
   if (LIST_RE.test(t)) {
     return { reply: bc.banksList(banks.map((b) => ({ label: bankLabel(state, b), working: b.status === 'ok' }))), kind: 'reply' };

@@ -3,9 +3,11 @@
 import type { IsoDay } from '../types';
 import { day } from './format';
 
-/** "link another bank": the add-a-bank link page. */
-export function addLink(url: string): string {
-  return `Here's your link to add another bank. It takes a minute:\n${url}`;
+/** "link another bank": the add-a-bank link page. With no bank linked yet (first, or after removing the last) it is not "another". */
+export function addLink(url: string, first = false): string {
+  return first
+    ? `Here's your link to connect your bank. It takes a minute:\n${url}`
+    : `Here's your link to add another bank. It takes a minute:\n${url}`;
 }
 
 /** The person already has MAX_BANKS banks. */

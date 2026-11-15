@@ -537,6 +537,10 @@ describe('MULTI_BANK_ENABLED=1 with BANK_REQUIRED=1', () => {
     expect(bankStanding(st(w), w.deps.clock.now()).kind).toBe('unlinked');
     // LINK gets the add-a-bank page (there is nothing to re-link), and linking one makes them linked again.
     expect(texts(await say(w, 'link'))).toContain('/link/');
+    // With no bank left, "add a bank" is the first bank again, not "another" (Terra run 9 live finding).
+    const add = texts(await say(w, 'add a bank'));
+    expect(add).toContain('link to connect your bank');
+    expect(add).not.toContain('another');
     await addViaPage(w, 'monzo');
     expect(bankStanding(st(w), w.deps.clock.now()).kind).toBe('linked');
     expect(st(w).bankRemovedAt).toBeUndefined();
