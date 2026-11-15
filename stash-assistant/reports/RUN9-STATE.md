@@ -55,3 +55,10 @@ Next: 25.1 independent review (whole diff from f7aced62 + run 8 18.1-18.3: 1e00b
 25.1: round 1 CHANGES (2 findings in bank/sync.ts), fixed 5a02dd4e, round 2 PASS. See PHASE-25.md.
 25.2: merged origin/feat/stash-assistant-product 507426d1 as 30e0f559; gates all 0 (159 files, 7,730 passed, 2 skipped; out/ identical).
 Next: push, PR into feat/stash-assistant-product, merge, back up, deploy to STASH_AI.
+
+25.2: PR #260 merged into feat/stash-assistant-product as af90be1b (tree identical to 63d760bc). Bugbot had not reported when merged.
+25.3 (15 Nov ~18:20 UTC): backup /app/data/backups/before-run9-20261115T181142Z.sqlite (integrity ok, via RUN_BEFORE_START, variable
+removed after). Set on STASH_AI: MULTI_BANK_ENABLED=1, LARGE_PAYMENT_ENABLED=1, AFFILIATE_ENABLED=1, SKIMLINKS_ID (value hidden).
+BANK_REQUIRED, PLAN_AUTO_ENABLED, CONSENT_WARN_ENABLED, STOP_BANK_ENABLED, URGENT_NOTES_ENABLED stay unset. Redeployed from source:
+Railway deployment 8a1ee00e, commit af90be1b, /api/health ok (version af90be1b7629). Next deploy must descend from af90be1b.
+24.2 submission: skipped, only the sandbox sender. 25.4 (Terra): not done in this session (owner's instruction).
