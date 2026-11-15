@@ -562,3 +562,30 @@ describe('every message', () => {
     clean(w.all);
   });
 });
+
+describe('Terra round 6 (15 Nov 2026)', () => {
+  it('the split\'s new spend is never asked about as a same-amount direct debit (Three Mobile)', async () => {
+    const w = await world();
+    w.s().bank = { provider: 'truelayer', accounts: [{ id: 'acc1', type: 'TRANSACTION', name: 'Current' }], ownNames: [], status: 'ok' } as UserState['bank'];
+    w.s().txns.push({ id: 'dd_three', date: MON, amount: -1800, description: 'THREE MOBILE', counterparty: 'Three', type: 'direct_debit', account: 'acc1' } as Txn);
+    expect(texts(await w.say('split £18 pizza with Jay'))).toEqual(['Split £18 for the pizza: £9 each for you and Jay. Shall I save it?']);
+    const out = texts(await w.say('yes')).join(' ');
+    expect(out).not.toMatch(/Three/);
+    expect(w.s().flow?.type).not.toBe('same_payment');
+    expect(w.s().splits).toHaveLength(1);
+  });
+
+  it('cancel, undo (split back), then "undo the pizza split" removes the split and its £18', async () => {
+    const w = await world();
+    await w.say('split £18 pizza with Jay');
+    await w.say('yes');
+    const n = w.s().txns.length;
+    await w.say('cancel the pizza split');
+    await w.say('undo');
+    expect(w.s().splits![0].cancelledAt).toBeUndefined();
+    const out = texts(await w.say('undo the pizza split')).join(' ');
+    expect(out).not.toMatch(/already undone/);
+    expect(w.s().splits ?? []).toHaveLength(0);
+    expect(w.s().txns.length).toBe(n - 1);
+  });
+});

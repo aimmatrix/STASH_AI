@@ -71,7 +71,8 @@ export function readBack(d: { last4: string; accountName?: string } | { railName
 }
 
 /** Owner, 15 Nov 2026: after bank details are saved, a pay link can go beside them (a button on the split page). */
-export const ADD_LINK_TOO = 'Send a monzo.me or paypal.me link too and I\'ll add a pay button.';
+// No domain-shaped words ("monzo.me"): Messages turns them into link previews that break the sentence up (Terra round 6).
+export const ADD_LINK_TOO = 'Send your Monzo or PayPal pay link too and I\'ll add a pay button.';
 
 /** After the yes: what split pages show now ("your account ending 5678 and your Monzo link"). `hintLink`: bank details only, on a pound
  *  account, so the pay-link line follows. */

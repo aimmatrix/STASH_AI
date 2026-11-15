@@ -1222,7 +1222,7 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
   if (plan.log) {
     const undoBefore = state.undo?.length ?? 0;
     await withCurrency(draft.currency, () => logSpend(c, { amount: draft.totalMinor, ...(draft.label ? { label: draft.label } : {}) }, '', {
-      exact: true, noQuestion: true, ...(plan.notSameAs ? { notSameAs: plan.notSameAs } : {}),
+      exact: true, noQuestion: true, skipBills: true, ...(plan.notSameAs ? { notSameAs: plan.notSameAs } : {}),
       tail: (asking) => { lines = splitSavedMessages(state, split, { deps: c.deps, now: c.now, asking }); return { text: lines.saved, asks: lines.asks }; },
     }));
     const rec = state.undo?.[state.undo.length - 1];
@@ -1769,6 +1769,8 @@ async function logSpend(
     tail?: (asking: boolean) => { text: string; asks: boolean };
     /** Task 11.1: the person just said this spend is not that payment ("Is this the £60 Dishoom payment…?" "no"): not asked about it again. */
     notSameAs?: string;
+    /** A split's bill (owner, 15 Nov 2026): a direct debit or standing order is never asked about as the same payment. */
+    skipBills?: boolean;
     /**
      * Run 7 tester, defect 3: the log raises no question of its own in this turn (afterNewTxns `silent`: for a cash log that only
      * holds back step 3, "I spotted something new…"). A split's yes sets it: that reply already holds the split's own question.
@@ -1803,7 +1805,7 @@ async function logSpend(
   remember(c, { kind: 'spend', txn: { ...txn }, ...(shown ? { shown } : {}) });
   // A real bank is linked and the same payment is already there: one message, the short acknowledgement and the one question
   // (yes keeps one, no keeps both). Never assumed; until they answer both count.
-  const same = state.bank && !state.flow && !askedQuestion(state) ? lookalikeFor(txn, state.txns.filter((t) => t.id !== txn.id && t.id !== o.notSameAs)) : undefined;
+  const same = state.bank && !state.flow && !askedQuestion(state) ? lookalikeFor(txn, state.txns.filter((t) => t.id !== txn.id && t.id !== o.notSameAs && !(o.skipBills && (t.type === 'direct_debit' || t.type === 'standing_order')))) : undefined;
   if (same) {
     // The figure (and any over-budget line) waits for the answer, which changes it: the yes or no reply says it.
     state.flow = { type: 'same_payment', cashId: txn.id, bankId: same.id, at: nowIso(c), day: after.today };
@@ -1989,12 +1991,14 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
 /** "undo the £12 lunch", "undo the £20 in Holiday", "undo my answer": the named change (the newest that fits), wherever it is in the list. */
 async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[] }): Promise<boolean> {
   const list = c.state.undo ?? [];
-  const rec = [...list].reverse().find((r) => {
+  const matches = [...list].reverse().filter((r) => {
     const d = describeChange(c, r);
     // "undo the £20 in Holiday goal" says the amount, so the word "goal" adds nothing; without an amount "<name> goal" is the goal itself.
     const words = ref.amount === undefined ? ref.words : ref.words.filter((w) => w !== 'goal');
     return (ref.amount === undefined || d.amount === ref.amount) && words.every((w) => d.text.includes(w));
   });
+  // Terra round 6: "undo the pizza split" after "undo" put a cancelled split back means the split itself, not the cancel already undone.
+  const rec = matches.find((r) => !r.undone) ?? matches[0];
   if (!rec) {
     // "undo the £12 lunch" with no such change says so. Something that only looks like it ("delete my savings goal") is routed as usual.
     if (ref.amount === undefined) return false;
