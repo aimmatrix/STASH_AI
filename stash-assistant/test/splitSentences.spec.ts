@@ -41,6 +41,13 @@ const SPLITS: [string, SplitSentence][] = [
   ['I owe Jay £20', { kind: 'i_owe' }],
   ['split £90 three ways', { kind: 'who', totalMinor: 9000 }],
   ['split £60 between us', { kind: 'who', totalMinor: 6000 }],
+  // Owner device test 15 Nov 2026: read as "a regular bill" before.
+  ['I want to split the bill with my friend, Muhammad £100 at flat iron', { kind: 'new', names: ['Muhammad'], totalMinor: 10000, label: 'flat iron' }],
+  ['split the bill with Muhammad £100', { kind: 'new', names: ['Muhammad'], totalMinor: 10000 }],
+  ['split with Jay £60', { kind: 'new', names: ['Jay'], totalMinor: 6000 }],
+  ['split £100 at flat iron with my mate Sam', { kind: 'new', names: ['Sam'], totalMinor: 10000, label: 'flat iron' }],
+  ['split £60 with Jay at dishoom', { kind: 'new', names: ['Jay'], totalMinor: 6000, label: 'dishoom' }],
+  ['split the bill with my mates', { kind: 'who', ref: 'that' }],
 ];
 
 const LOOKALIKES = [
@@ -48,7 +55,7 @@ const LOOKALIKES = [
   'split my time between work and uni', 'split £50 between savings and spending', 'split pea soup £3', 'a split second', 'flight to Split £120',
   'Split was lovely', 'split shift with Sam', 'cancel my split shift', 'Jay paid for dinner', 'Jay paid me a compliment', 'she owes me £30',
   'Jay owes me', 'split £60 with Jay yesterday', 'split £20 each with Jay', 'did a split shift £40',
-  'should I split £60 with Jay?', 'I split my trousers', 'split screen',
+  'should I split £60 with Jay?', 'I split my trousers', 'split screen', 'split £60 with my friend and Jay',
 ];
 // Run 8 (owner question 143, task 17.2): 'split £60 dinner with mum' was a look-alike here; it is now a split with "Mum"
 // (brain/splitTurn.ts parseSplitFamily; test/run8SplitPages.spec.ts). rules.ts parseSplit itself still reads it as nothing.
@@ -98,5 +105,27 @@ describe('look-alikes through the router: the same reply and the same state with
       expect(on.s().splits, text).toBeUndefined();
       expect(on.s().txns, text).toEqual(off.s().txns);
     }
+  });
+});
+
+describe('a split the parser cannot read whole is asked again, never logged as a spend', () => {
+  it('"split the bill with my friends from work £100" gets the plain-form ask and logs nothing', async () => {
+    vi.stubEnv('SPLIT_ENABLED', '1');
+    const w = await world('1');
+    const before = w.s().txns.length;
+    const out = await w.say('split the bill with my friends from work £100');
+    expect(out.map((m) => m.text).join(' ')).toMatch(/who and how much/);
+    expect(w.s().txns.length).toBe(before);
+    expect(w.s().splits).toBeUndefined();
+  });
+
+  it('the device-test sentence reads back a £100 split with Muhammad', async () => {
+    vi.stubEnv('SPLIT_ENABLED', '1');
+    const w = await world('1');
+    const out = await w.say('I want to split the bill with my friend, Muhammad £100 at flat iron');
+    const text = out.map((m) => m.text).join(' ');
+    expect(text).toMatch(/Muhammad/);
+    expect(text).toMatch(/£50/);
+    expect(text).not.toMatch(/regular bill/);
   });
 });

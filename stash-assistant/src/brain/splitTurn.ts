@@ -36,7 +36,7 @@ import * as copy from '../copy/split';
 import { getKnowledge, setContact } from './knowledge';
 import { payeeAsk, payeeUsable } from './payeeTurn';
 import { basketTxn } from './receiptTurn';
-import { normaliseText, parseSplit, type Correction, type SplitSentence } from './rules';
+import { normaliseText, looksLikeSplitRequest, parseSplit, type Correction, type SplitSentence } from './rules';
 
 type Env = Record<string, string | undefined>;
 
@@ -289,8 +289,9 @@ export function parseSplitFamily(raw: string): SplitSentence | null {
 export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx): Promise<boolean> {
   if (!splitOn()) return false;
   const s = parseSplitFamily(raw);
-  if (!s) return false;
   const reply = async (text: string) => { await c.say('reply', text); return true; };
+  // "split the bill with ..." that could not be read whole: ask for it plainly, never log it as a spend or a regular bill.
+  if (!s) return looksLikeSplitRequest(raw) ? reply(copy.sayItPlainly()) : false;
   switch (s.kind) {
     case 'i_owe': return reply(copy.iOwe());
     case 'list': return reply(copy.whoOwes(owedRows(state), currencyOf(state)));

@@ -89,6 +89,11 @@ export function whoWith(): string {
   return 'Who is it with? Say it like "split £60 dinner with Jay and Priya".';
 }
 
+/** A split asked for in words Stash could not read whole. */
+export function sayItPlainly(): string {
+  return 'Happy to split it. Tell me who and how much, like "split £60 dinner with Jay".';
+}
+
 export function whichSpend(): string {
   return 'Which one? Say it with the amount, like "split £60 dinner with Jay".';
 }
