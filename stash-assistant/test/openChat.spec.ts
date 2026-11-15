@@ -29,3 +29,23 @@ describe('open chat (OPEN_CHAT_ENABLED)', () => {
     expect(mayBeShopping('show me watches')).toBe(true);
   });
 });
+
+describe('asParagraphs', () => {
+  it('breaks a long reply into short paragraphs without cutting a shop name or a price', async () => {
+    const { asParagraphs } = await import('../src/brain/openChat');
+    const out = asParagraphs('Your biggest spend last month was £39.80 at ASOS.COM on Sun 8 Nov. The month before it was rent at £850. Anything else?');
+    expect(out).toBe('Your biggest spend last month was £39.80 at ASOS.COM on Sun 8 Nov.\n\nThe month before it was rent at £850. Anything else?');
+    expect(asParagraphs('Short one. Fine.')).toBe('Short one. Fine.');
+  });
+});
+
+describe('comparisonReply', () => {
+  it('answers more/less questions from the engine totals, with the right yes or no', async () => {
+    const { comparisonReply } = await import('../src/brain/openChat');
+    const f = { prompt: {}, figures: [], dates: [], counts: [], compare: { month: [38300, 43400] as [number, number], week: [13300, 20500] as [number, number], monthByCat: { Shopping: [9900, 4600] as [number, number] } } };
+    expect(comparisonReply('am I spending more than last month', f)).toMatch(/^No, £383 .* £51 less than the same days last month \(£434\)/);
+    expect(comparisonReply('am I doing better than last week', f)).toMatch(/^Yes, £133 .* £72 less/);
+    expect(comparisonReply('is shopping more than usual', f)).toMatch(/^Yes, £99 on shopping/);
+    expect(comparisonReply('what can I spend today', f)).toBeNull();
+  });
+});

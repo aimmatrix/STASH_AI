@@ -53,7 +53,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
-import { mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
+import { asParagraphs, comparisonReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
@@ -659,9 +659,14 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
   const { deps, state } = c;
   if (!openChatOn() || !deps.llm || hasBankDetails(raw)) return false;
   const facts = moneyFacts(state, snap);
+  const compared = comparisonReply(raw, facts);
+  if (compared) { await say(c, 'reply', compared); return true; }
   const ctx = buildChatContext(state, snap, facts.figures, 'open');
   ctx.allowedDates = [...new Set([...(ctx.allowedDates ?? []), ...facts.dates])];
-  ctx.allowedNumbers = [...new Set([...ctx.allowedNumbers, ...facts.counts.map((n) => n.split(' ')[0])])];
+  // Follow-ups ("which of those is cheapest?", "and last month?"): the figures Stash itself said in its last few messages may be said
+  // again. They were Stash's own checked replies or search results, never the person's or a model's guess.
+  const said = state.outbox.slice(-6).flatMap((m) => m.text.match(/[£₦]\s?\d[\d,]*(?:\.\d{1,2})?/g) ?? []);
+  ctx.allowedNumbers = [...new Set([...ctx.allowedNumbers, ...facts.counts.map((n) => n.split(' ')[0]), ...said])];
   ctx.ai = { ...(ctx.ai ?? {}), facts: facts.prompt };
   const text = userTextForModel(raw, ctx);
   // One retry: the checker's reason goes back with the question, so a figure said with the wrong meaning or a day counted ("in two
@@ -672,7 +677,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
     const reply = await deps.llm.reply(ask, ctx);
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);
-    if (verdict.ok) { await say(c, 'reply', verdict.text); return true; }
+    if (verdict.ok) { await say(c, 'reply', asParagraphs(verdict.text)); return true; }
     reason = verdict.reason;
     const at = nowIso(c);
     state.guardLog.push({ at, reply, reason: verdict.reason });

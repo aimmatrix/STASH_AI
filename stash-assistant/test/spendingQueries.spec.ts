@@ -39,15 +39,22 @@ describe('record-backed biggest expense answers', () => {
   it('defaults explicitly to this month, includes bills, excludes own transfers, savings, income and future records', async () => {
     const w = await world();
     const before = structuredClone(w.state.txns);
-    expect(await w.say('What was my biggest expense?')).toContain('biggest expense this month was £850 at RENT on Sun 1 Nov');
+    expect(await w.say('What was my biggest expense?')).toContain('biggest spend this month was £850 at RENT on Sun 1 Nov');
     expect(w.state.txns).toEqual(before);
+  });
+  it('leaves bills out and names the biggest bill after it', async () => {
+    const w = await world();
+    w.state.txns.push(...['2026-09-01', '2026-10-01'].map((date, i) => ({ id: `rent${i}`, date, amount: -85000, description: 'RENT', type: 'standing_order', category: 'Housing' }) as Txn));
+    const out = await w.say('whats my biggest expense this month');
+    expect(out).toContain('biggest spend this month was £30 at BAG SHOP');
+    expect(out).toContain('biggest bill was £850');
   });
   it('uses the requested date range and the exact amount', async () => {
     const w = await world();
     expect(await w.say('what was my biggest expense this week')).toContain('£30 at BAG SHOP on Tue 10 Nov');
     expect(await w.say('biggest expense today')).toContain('£8 at LUNCH on Sun 15 Nov');
     expect(await w.say('largest purchase last month')).toContain('£900 at OLD SHOP on Mon 12 Oct');
-    expect(await w.say('biggest expense yesterday')).toContain("can't see any expenses yesterday");
+    expect(await w.say('biggest expense yesterday')).toContain("can't see any everyday spending yesterday");
   });
 });
 

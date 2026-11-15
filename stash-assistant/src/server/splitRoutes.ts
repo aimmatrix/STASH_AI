@@ -84,6 +84,8 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
   const log = o.log ?? (() => {});
   const byIp = createRateLimiter({ ...SPLIT_PAGE_PER_IP, now: o.now ?? Date.now });
   const ownOrigin = originOf(o.baseUrl);
+  // The forwarding site's origin (SPLIT_LINK_BASE_URL): a form on the page people opened there posts from it.
+  const linkOrigin = o.env?.SPLIT_LINK_BASE_URL?.trim() ? originOf(o.env.SPLIT_LINK_BASE_URL.trim()) : null;
   const gone = (reply: FastifyReply) => send(reply, 404, renderSplitGone());
 
   /** The live split and the one person (when a ref is given), or nothing. */
@@ -121,7 +123,7 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
     const origin = req.headers.origin;
     const site = req.headers['sec-fetch-site'];
     // 'null' (a sandboxed or privacy-redirected form) is not our origin either, so it is refused.
-    const crossOrigin = typeof origin === 'string' && origin !== '' && origin !== ownOrigin;
+    const crossOrigin = typeof origin === 'string' && origin !== '' && origin !== ownOrigin && origin !== linkOrigin;
     const crossSite = typeof site === 'string' && site !== 'same-origin' && site !== 'none';
     if (crossOrigin || crossSite) {
       return send(reply, 403, renderSplitRefused());

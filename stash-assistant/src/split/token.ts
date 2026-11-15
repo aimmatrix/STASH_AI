@@ -24,7 +24,9 @@ export function newSplitToken(): string {
 
 /** 'https://stash.example/s/<token>'. */
 export function splitLinkFor(publicBaseUrl: string, token: string): string {
-  return `${String(publicBaseUrl ?? '').replace(/\/+$/, '')}/s/${token}`;
+  // SPLIT_LINK_BASE_URL (e.g. https://stashai.co.uk): the address people see; that site forwards /s/* to this server unchanged.
+  const base = process.env.SPLIT_LINK_BASE_URL?.trim() || publicBaseUrl;
+  return `${String(base ?? '').replace(/\/+$/, '')}/s/${token}`;
 }
 
 /** One person's own page on the request: '.../s/<token>/<ref>'. */
