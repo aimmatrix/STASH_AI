@@ -53,7 +53,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
-import { asParagraphs, comparisonReply, spendListReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
+import { asParagraphs, comparisonReply, isSplitTalk, spendListReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
@@ -650,7 +650,7 @@ const OPEN_STATUS = new Set(['spend_today', 'week_status', 'upcoming_bills', 'ex
 
 /** OPEN_CHAT_ENABLED with a model: a shopping request in any wording goes to the ordinary find; anything else gets a guarded answer. */
 async function openTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
-  if (!openChatOn() || !c.deps.llm || hasBankDetails(raw)) return false;
+  if (!openChatOn() || !c.deps.llm || hasBankDetails(raw) || isSplitTalk(raw)) return false;
   if (mayBeShopping(raw) && await shopTurn(c, raw, snap)) return true;
   return openAnswer(c, raw, snap);
 }
@@ -676,7 +676,7 @@ function scrubOwn(raw: string): string {
 /** A guarded model answer with the engine's facts. False (nothing said) when there is no model or the guard rejects the reply. */
 async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   const { deps, state } = c;
-  if (!openChatOn() || !deps.llm || hasBankDetails(raw)) return false;
+  if (!openChatOn() || !deps.llm || hasBankDetails(raw) || isSplitTalk(raw)) return false;
   const facts = moneyFacts(state, snap);
   const listed = spendListReply(raw, state, snap);
   if (listed) { await say(c, 'reply', listed); return true; }
