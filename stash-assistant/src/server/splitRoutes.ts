@@ -36,8 +36,10 @@ export const SPLIT_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex, nofollow',
-  // The token is in the URL: a tap on a pay link must not carry it to the pay app's site.
-  'Referrer-Policy': 'no-referrer',
+  // Never send the token to a pay app or another site. Keep same-origin form
+  // navigation intact: no-referrer makes browsers send Origin: null on POST,
+  // which our cross-origin check must reject (including the real "I've paid" form).
+  'Referrer-Policy': 'same-origin',
   'X-Content-Type-Options': 'nosniff',
   // Our own script and styles only: no third-party script, no inline script, nothing may frame it.
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",

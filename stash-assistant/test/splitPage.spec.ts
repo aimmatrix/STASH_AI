@@ -226,7 +226,8 @@ describe('the request page: what it shows', () => {
       const r = await app.inject({ method: 'GET', url });
       expect(r.headers['x-robots-tag']).toBe('noindex, nofollow');
       expect(r.headers['cache-control']).toBe('no-store');
-      expect(r.headers['referrer-policy']).toBe('no-referrer');
+      // A native form POST needs its own Origin; external pay links still get no referrer.
+      expect(r.headers['referrer-policy']).toBe('same-origin');
       expect(String(r.headers['content-security-policy'])).toContain("script-src 'self'");
       expect(String(r.headers['content-security-policy'])).toContain("frame-ancestors 'none'");
       expect(r.body).toContain('<meta name="robots" content="noindex,nofollow">');
