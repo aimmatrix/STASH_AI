@@ -250,6 +250,21 @@ describe('MULTI_BANK_ENABLED=1: linking more than one bank', () => {
     expect(countDesc(w, 'PRET A MANGER')).toBe(1); // Monzo's payments stay
   });
 
+  it('review 25.1 finding 1: folding in a record of the same bank whose new consent gives NEW ids counts nothing twice', async () => {
+    const w = await world();
+    await addViaPage(w, 'barclays');
+    w.defs.monzo.mode = 'consent';
+    w.setNow(at(MON, '13:00'));
+    await syncBank(w.deps, w.userId, w.deps.clock.now());
+    // Barclays' new consent hands out new ids for the same payments.
+    w.defs.barclays.txns = w.defs.barclays.txns.map((t) => ({ ...t, id: `${t.id}_v2` }));
+    await relinkViaPage(w, 'Monzo', 'barclays');
+    expect(banksOf(st(w)).map((b) => b.institution)).toEqual(['Barclays']);
+    expect(countDesc(w, 'BOOTS 114')).toBe(1);
+    expect(countDesc(w, 'TESCO STORES 2041')).toBe(2); // Monzo's own look-alike stays beside Barclays' one
+    expect(countDesc(w, 'PRET A MANGER')).toBe(1);
+  });
+
   it('a revoke that fails is logged without the token and never blocks the new link', async () => {
     const w = await world();
     w.failRevoke.on = true;
@@ -448,6 +463,26 @@ describe('MULTI_BANK_ENABLED=1: the money rules', () => {
     // Barclays is first now? No: order is kept, and a broken first bank does not stop the second either.
     w.defs.monzo.mode = 'consent';
     w.defs.barclays.mode = 'ok';
+  });
+});
+
+describe('MULTI_BANK_ENABLED=1: one credential that cannot be opened', () => {
+  it('review 25.1 finding 2: one bank whose stored credential cannot be opened never stops another, on this sync or the next', async () => {
+    const w = await world();
+    await addViaPage(w, 'barclays');
+    named(w, 'Monzo')!.credential = 'not-a-sealed-credential';
+    w.defs.barclays.txns.push(pay('b7', D(1), 'WHSMITH', 6, 'bc1'));
+    w.setNow(at(D(1), '13:00'));
+    const first = await syncBank(w.deps, w.userId, w.deps.clock.now());
+    expect(first.status).toBe('ok');
+    expect(countDesc(w, 'WHSMITH')).toBe(1);
+    w.defs.barclays.txns.push(pay('b8', D(2), 'COSTA', 3.4, 'bc1'));
+    w.setNow(at(D(2), '13:00'));
+    const second = await syncBank(w.deps, w.userId, w.deps.clock.now());
+    expect(second.status).toBe('ok');
+    expect(countDesc(w, 'COSTA')).toBe(1);
+    expect(w.logs.filter((l) => l.startsWith('OPERATOR:')).length).toBe(1); // one operator line, never per sync
+    expect(w.logs.join('\n')).not.toMatch(/cred-|secret/);
   });
 });
 

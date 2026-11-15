@@ -442,7 +442,9 @@ async function runSync(
     // and this user's sync waits until the key works (a restart with the right key starts it again).
     const t = keyTrouble.get(kit.vault) ?? { reported: false, paused: new Set<string>() };
     keyTrouble.set(kit.vault, t);
-    t.paused.add(userId);
+    // Review 25.1 finding 2 (MULTI_BANK_ENABLED=1): only THIS bank is skipped; the user's other banks keep syncing. Opening a sealed
+    // credential is local (no provider call), so trying it again each sync costs nothing. One bank: the user waits, as before.
+    if (!multi) t.paused.add(userId);
     if (!t.reported) {
       t.reported = true;
       deps.log?.(`OPERATOR: stored bank credentials cannot be opened with ${KEY_ENV} (it is missing, lost or changed). Live bank sync is paused for the users it affects until it is fixed and the server restarted. Nobody is messaged.`);
@@ -689,7 +691,10 @@ export async function landBank(
   const targetHeld = target ? heldOf(state, target) : undefined;
   const sameAsTarget = !!targetHeld && (sameBank(linked, targetHeld) || !targetHeld.institution);
   const m = mergeFetched(mine, fetched, {
-    pendingComplete: false, mergeCash: true, contentDedupe: sameAsTarget || Boolean(tomb), contentScope: (t) => t.bankId === id && !folded.has(t.id), today, others,
+    // Review 25.1 finding 1: a folded record IS the same bank as the new connection (sameBank), so its payments are matched by day,
+    // amount and wording too (a new consent gives new ids). The target's own payments only when it is the same bank (sameAsTarget).
+    pendingComplete: false, mergeCash: true, contentDedupe: sameAsTarget || Boolean(tomb) || folded.size > 0,
+    contentScope: (t) => t.bankId === id && (folded.has(t.id) || sameAsTarget || Boolean(tomb)), today, others,
   });
   state.txns = others.length > 0 ? [...others, ...m.kept] : m.kept;
   let fresh = m.added;
