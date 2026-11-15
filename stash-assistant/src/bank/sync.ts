@@ -26,6 +26,7 @@
 // (brain/linking.ts completeRelink) starts syncing again without touching their cash logs.
 //
 // Tokens are never logged: this file logs a user id, a provider and a status, nothing else.
+import { oneCopyAcrossAccounts } from './truelayer';
 import type { BankSync, Deps, IsoDay, OutboundMessage, Txn, UserState } from '../types';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
@@ -533,6 +534,13 @@ async function runSync(
   }
   bank.accountsGoneSince = undefined;
 
+  // Owner demo, 15 Nov 2026: copies of the sandbox mock bank's purchases stored before oneCopyAcrossAccounts are taken out (cash logs
+  // and anything a split or receipt points at are kept).
+  if (res.sandboxMock) {
+    const keep = referencedIds(state);
+    const one = new Set(oneCopyAcrossAccounts(state.txns.filter((t) => !isCash(t) && !t.pending)).map((t) => t.id));
+    state.txns = state.txns.filter((t) => isCash(t) || t.pending || one.has(t.id) || keep.has(t.id));
+  }
   let m: MergeResult;
   if (multi) {
     // Run 9 task 21.1: this bank's own payments (and the cash logs) only. Another bank's payment of the same day, amount and wording is

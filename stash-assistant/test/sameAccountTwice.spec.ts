@@ -31,3 +31,12 @@ describe('the same account linked a second time', () => {
     expect(out.map((t) => t.id)).toEqual(['tl_1~b2']);
   });
 });
+
+describe('TrueLayer sandbox mock bank: the same purchases in every account', async () => {
+  const { oneCopyAcrossAccounts } = await import('../src/bank/truelayer');
+  it('keeps one copy across accounts, but two identical purchases in one account both stay', () => {
+    const t = (id: string, account: string) => ({ id, date: '2026-11-15', amount: -3200, description: 'ASDA STOES LTD', type: 'card', account }) as Txn;
+    const out = oneCopyAcrossAccounts([t('1', 'a'), t('2', 'b'), t('3', 'c'), t('4', 'a')]);
+    expect(out.map((x) => x.id)).toEqual(['1', '4']);
+  });
+});

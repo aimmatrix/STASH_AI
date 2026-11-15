@@ -142,6 +142,20 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = [], account?: TlA
   };
 }
 
+/**
+ * Owner demo, 15 Nov 2026: TrueLayer's SANDBOX mock bank lists the same purchases (same day, amount and wording) in each of its
+ * accounts and cards, so one ASDA £32 was counted five times. In the sandbox only, a purchase is kept from the first account that lists
+ * it; the same purchase in another account is dropped. Two identical purchases in ONE account both stay. Never used with a live bank.
+ */
+export function oneCopyAcrossAccounts(txns: readonly Txn[]): Txn[] {
+  const owner = new Map<string, string | undefined>();
+  return txns.filter((t) => {
+    const key = `${t.date}|${t.amount}|${t.description}`;
+    if (!owner.has(key)) { owner.set(key, t.account); return true; }
+    return owner.get(key) === t.account;
+  });
+}
+
 /** A pending payment: the same shape, flagged. Pending items can come without an id, so one is made from what they say. */
 export function mapTrueLayerPending(t: TlTxn, accountId: string, ownNames: string[] = [], card = false, cardName?: string): Txn {
   const base = mapTrueLayerTxn(t, ownNames, { id: accountId, card, ...(cardName ? { name: cardName } : {}) });
@@ -271,7 +285,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         institution: accounts[0]?.provider?.display_name ?? cards[0]?.provider?.display_name ?? 'your bank',
         currency: 'GBP',
         accounts: linked,
-        txns: txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))),
+        txns: (cfg.live ? (x: Txn[]) => x : oneCopyAcrossAccounts)(txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)))),
         ...(refresh ? { credential: refresh } : {}),
         ownNames,
         ...(consentEnd ? { consentExpiresAt: consentEnd } : {}),
@@ -329,7 +343,8 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
       const seen = new Set<string>();
       const consentEnd = await readConsentEnd(access); // run 9 task 21.2: UNVERIFIED until Terra T-B4 sandbox check
       return {
-        txns: txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))),
+        txns: (cfg.live ? (x: Txn[]) => x : oneCopyAcrossAccounts)(txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)))),
+        ...(cfg.live ? {} : { sandboxMock: true as const }),
         pendingComplete,
         ...(consentEnd ? { consentExpiresAt: consentEnd } : {}),
         currency: 'GBP',

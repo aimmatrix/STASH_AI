@@ -72,6 +72,8 @@ export interface SyncResult {
    * count: one failing card never stops the current account's payments from landing. Absent or empty: every account was read.
    */
   failedAccounts?: (number | undefined)[];
+  /** TrueLayer's sandbox mock bank only: it repeats the same purchases in each of its accounts, so stored copies across accounts are taken out (bank/sync.ts). */
+  sandboxMock?: true;
   /**
    * Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only): when the provider says this consent will end, read again at this sync (TrueLayer
    * /data/v1/me consent_expires_at). Absent when it was not asked or did not say. UNVERIFIED until Terra T-B4 sandbox check.
