@@ -343,3 +343,25 @@ export function comparisonReply(raw: string, f: MoneyFacts): string | null {
   const yes = isMore === wantsMore;
   return `${yes ? 'Yes' : 'No'}, ${formatMoney(now)} ${label} ${period}. That's ${formatMoney(Math.abs(now - before))} ${isMore ? 'more' : 'less'} than ${same} (${formatMoney(before)}).\n\nBills aren't included.`;
 }
+
+/**
+ * "List everything I spent this week / today / yesterday": every item, by day, with the payee as the bank shows it (the person's own
+ * data, so a person's name is shown here; it is only hidden from the model). Answered by code. Null when the text is not that ask.
+ */
+export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
+  const t = raw.toLowerCase().replace(/[’']/g, "'");
+  if (!/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b/.test(t)) return null;
+  const today = snap.today;
+  const [from, to, label] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
+    : /\btoday\b/.test(t) ? [today, today, 'today']
+    : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
+    : /\bweek\b/.test(t) ? [snap.plan.weekStart, today, 'this week'] : null as unknown as [IsoDay, IsoDay, string];
+  if (!from) return null;
+  const txns = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => isSpend(x) && x.date >= from && x.date <= to);
+  if (txns.length === 0) return `Nothing spent ${label}.`;
+  const total = txns.reduce((sum, x) => sum - x.amount, 0);
+  const byDay = new Map<IsoDay, Txn[]>();
+  for (const x of [...txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);
+  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${(merchantName(x) || x.description).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}`).join('\n')}`);
+  return `${formatMoney(total)} spent ${label}, bills included:\n\n${blocks.join('\n\n')}`;
+}
