@@ -45,7 +45,7 @@ import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
 import { KEY_ENV, VaultError, type Vault } from './vault';
 import {
-  MAX_BANKS, bankById, banksOf, dropRecord, ensureIds, heldOf, landAs, multiBankOn, newBankId, openCredential, otherOwnNames, ownedBy,
+  MAX_BANKS, bankById, banksOf, dropRecord, dropSameAccountCopies, ensureIds, sameBankIds, heldOf, landAs, multiBankOn, newBankId, openCredential, otherOwnNames, ownedBy,
   revokeRecord, sameBank, tagLegacy,
 } from './banks';
 
@@ -537,9 +537,10 @@ async function runSync(
   if (multi) {
     // Run 9 task 21.1: this bank's own payments (and the cash logs) only. Another bank's payment of the same day, amount and wording is
     // never matched, merged or dropped for it, and a pending payment of another bank is never "gone" because this bank does not list it.
+    state.txns = dropSameAccountCopies(state, referencedIds(state));
     const mine = state.txns.filter((t) => isCash(t) || ownedBy(t, bank, state));
     const others = state.txns.filter((t) => !isCash(t) && !ownedBy(t, bank, state));
-    const fetched = landAs(res.txns, bank, { otherNames: otherOwnNames(state, [bank]), heldIds: new Set(others.map((t) => t.id)) });
+    const fetched = landAs(res.txns, bank, { otherNames: otherOwnNames(state, [bank]), heldIds: new Set(others.map((t) => t.id)), held: new Map(others.map((t) => [t.id, t])), sameBankIds: sameBankIds(state, bank) });
     m = mergeFetched(mine, fetched, { pendingComplete: res.pendingComplete, mergeCash: res.currency === state.profile.currency, today, others });
     state.txns = others.length > 0 ? [...others, ...m.kept] : m.kept;
   } else {
@@ -683,7 +684,7 @@ export async function landBank(
   const mine = state.txns.filter((t) => isCash(t) || t.bankId === id);
   const others = state.txns.filter((t) => !isCash(t) && t.bankId !== id);
   const fetched = landAs(linked.txns.filter((t) => t.date <= today), { id } as BankSync, {
-    otherNames: otherOwnNames(state, [...(target ? [target] : []), ...extras]), heldIds: new Set(others.map((t) => t.id)),
+    otherNames: otherOwnNames(state, [...(target ? [target] : []), ...extras]), heldIds: new Set(others.map((t) => t.id)), held: new Map(others.map((t) => [t.id, t])),
   });
   // Matching by day, amount and wording is for the SAME bank's payments given new ids by a new consent. A reconnect link where they
   // picked another bank (a name on file that differs, no account in common) has nothing of the old bank's to match: nothing is matched
@@ -757,4 +758,12 @@ export async function removeBank(
   const live = bankById(state, id);
   if (live) dropRecord(state, live, now);
   return { rec, revoked };
+}
+
+/** Payments something else points at (a split, a receipt): never removed as a copy. */
+function referencedIds(state: UserState): Set<string> {
+  const ids = new Set<string>();
+  for (const sp of state.splits ?? []) if (sp.spendTxnId) ids.add(sp.spendTxnId);
+  for (const b of state.baskets ?? []) if (b.txnId) ids.add(b.txnId);
+  return ids;
 }

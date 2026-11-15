@@ -159,9 +159,19 @@ const MOVE_TYPES = new Set(['faster_payment', 'bacs', 'standing_order', 'transfe
  * same rule the adapters use for their own bank (bank/own.ts namesOwn). Only transfer types are re-read: a card purchase never is.
  * An id that another bank's payment already holds is made this bank's own (`<id>~<record id>`), so neither is ever dropped as "the same".
  */
-export function landAs(txns: readonly Txn[], rec: BankSync, o: { otherNames: readonly string[]; heldIds: ReadonlySet<string> }): Txn[] {
+export function landAs(txns: readonly Txn[], rec: BankSync, o: { otherNames: readonly string[]; heldIds: ReadonlySet<string>; held?: ReadonlyMap<string, Txn>; sameBankIds?: ReadonlySet<string> }): Txn[] {
   const id = rec.id!;
-  return txns.map((t) => {
+  // Owner demo, 15 Nov 2026: the SAME account linked a second time (as "another bank") brings the very same payments, with the provider's
+  // own ids. One whose id, day, amount and wording all match the payment another record already holds is that payment: not landed again
+  // (it was landed as `<id>~<record>` and counted twice: ASDA £32 five times). An id held by a payment that differs in any of those is
+  // still made this bank's own, as before.
+  // Only the same account (same account id) or the same bank (same provider and bank name, sameBankIds): two different banks whose
+  // payments happen to share an id are both kept, as before.
+  const kept = o.held ? txns.filter((t) => {
+    const h = o.held!.get(t.id);
+    return !(h && sameFacts(h, t) && ((!!h.account && h.account === t.account) || (!!h.bankId && !!o.sameBankIds?.has(h.bankId))));
+  }) : txns;
+  return kept.map((t) => {
     const own = MOVE_TYPES.has(t.type) && t.type !== 'transfer_own' && namesOwn(`${t.description} ${t.counterparty ?? ''}`, o.otherNames);
     return {
       ...t,
@@ -210,4 +220,38 @@ export function dropRecord(state: UserState, rec: BankSync, now: Date): void {
   if (rec.id) state.removedBanks = [...(state.removedBanks ?? []).filter((r) => r.id !== rec.id), { id: rec.id, ...held }].slice(-REMOVED_BANKS_KEPT);
   if (state.bankRemoveAsk?.id === rec.id) delete state.bankRemoveAsk;
   if (rest.length === 0) state.bankRemovedAt = now.toISOString();
+}
+
+const sameFacts = (a: Txn, b: Txn): boolean => a.date === b.date && a.amount === b.amount && a.description === b.description;
+
+/** The other records that are the same bank as `rec` (same provider and bank name, or an account in common). */
+export function sameBankIds(state: UserState, rec: BankSync): Set<string> {
+  const out = new Set<string>();
+  const name = bankName(rec.institution);
+  const mine = new Set(realIds(rec.accounts.map((a) => a.id)));
+  for (const other of banksOf(state)) {
+    if (!other.id || other.id === rec.id) continue;
+    const sameName = other.provider === rec.provider && !!name && bankName(other.institution) === name;
+    if (sameName || realIds(other.accounts.map((a) => a.id)).some((id) => mine.has(id))) out.add(other.id);
+  }
+  return out;
+}
+
+/**
+ * Owner demo, 15 Nov 2026: copies made before landAs dropped them (`<id>~<record>` with the same day, amount and wording as `<id>`, from
+ * the same account or the same bank) are taken out. A copy a split or a receipt points at is kept.
+ */
+export function dropSameAccountCopies(state: UserState, keepIds: ReadonlySet<string>): Txn[] {
+  const txns = state.txns;
+  const byId = new Map(txns.map((t) => [t.id, t] as const));
+  const recs = new Map(banksOf(state).filter((b) => b.id).map((b) => [b.id!, b] as const));
+  return txns.filter((t) => {
+    const at = t.id.indexOf('~');
+    if (at <= 0 || keepIds.has(t.id)) return true;
+    const base = byId.get(t.id.slice(0, at));
+    if (!base || !sameFacts(base, t)) return true;
+    const rec = t.bankId ? recs.get(t.bankId) : undefined;
+    const same = (!!base.account && base.account === t.account) || (!!rec && !!base.bankId && sameBankIds(state, rec).has(base.bankId));
+    return !same;
+  });
 }
