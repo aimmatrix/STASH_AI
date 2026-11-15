@@ -14,12 +14,12 @@ import { isDiscretionarySpend } from '../engine/filters';
 import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
 import { YES_NO_KINDS, applyAnswer, skipQuestion } from '../engine/answers';
 import { bankName, nextQuestion } from '../engine/questions';
-import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, threshold, withCurrency } from '../money';
+import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, threshold, withCurrency } from '../money';
 import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
-import { buildChatContext, recomputePlan, refresh } from './context';
+import { buildChatContext, recomputePlan, refresh, threadTurns } from './context';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
 import { bankRequiredTurn, givesFigure } from './bankRequired';
@@ -101,6 +101,12 @@ interface Ctx {
    * figure ends with "(My figures are as of Tuesday, …)": the day of the last figures the bank gave. Never a second message.
    */
   asOf?: string;
+  /**
+   * Conversation memory (15 Nov): the person asked something ("Is it a smart move to go to Dubai in 3 weeks?"), Stash asked back
+   * ("What's the plan cost-wise?") a moment ago, and this text answers it ("It costs £1000"). Holds that earlier question, so the
+   * answer is read against it (an afford check, or the model with the thread) instead of a stand-alone "haven't counted" line.
+   */
+  askedBack?: string;
   /** Run 8 task 18.1 review round 1 (finding 4): this turn is answering with Stash's own figures (FIGURE_ANSWERS): only then is asOf added. */
   figures?: boolean;
 }
@@ -347,6 +353,92 @@ function askedJustNow(state: UserState, now: Date): boolean {
 }
 
 /**
+ * Conversation memory (15 Nov): the person's question that Stash's last message (a question) was asking back about. The thread ends
+ * [..., their question, Stash's question, this text]; returns their question only when it was one (an afford or open question,
+ * never advice). Undefined otherwise, and the text is routed as before.
+ */
+function askedBackAbout(state: UserState): string | undefined {
+  const turns = threadTurns(state);
+  let i = turns.length - 1;
+  while (i >= 0 && turns[i].from === 'user') i--; // this text (and any sent with it)
+  if (i < 0) return undefined;
+  while (i >= 0 && turns[i].from === 'stash') i--; // Stash's reply, in one or more messages
+  if (i < 0) return undefined;
+  const asked = turns[i].text;
+  const topic = detectTopic(asked);
+  return topic && topic.kind !== 'advice' ? asked : undefined;
+}
+
+/** Money the person has, saved or took out: an answer about THAT is not the price of what they asked about. */
+const HELD_MONEY = /\b(?:saved|savings|save|balance|have|i'?ve got|got|left|withdrew|took out|in my account|in the bank|earn|earned|salary|paid me)\b/;
+
+/** 'Is it a smart move to go to Dubai in 3 weeks?' -> 'Dubai trip'. A place named after go, fly or a trip; nothing else is guessed. */
+function tripLabel(question: string): string | undefined {
+  const m = question.match(/\b(?:go(?:ing)?|fly(?:ing)?|travel(?:l?ing)?|head(?:ing)?|trip|holiday|getaway|break)\s+(?:to|in|out to)\s+((?:[A-Z][a-zA-Z'-]+)(?:\s+[A-Z][a-zA-Z'-]+){0,2})/);
+  return m ? `${m[1]} trip` : undefined;
+}
+
+/** A spending doing word: an answer with one is a spend, never the price of what they asked about. */
+const SPEND_WORDS = /\b(?:spent|spend|paid|pay|bought|buy|ordered|grabbed|treated|splashed|cost me)\b/;
+/** A bill, rent or pay named outright: its own line, never the price of what they asked about. */
+const OWN_LINE = /\b(?:rent|mortgage|council tax|bills?|salary|wages?|income|loan|debt|owe|owed|lent)\b/;
+/** A recurring cost: "per month", "every week", "monthly", or "a month" when it is not a length of time ("for a week", "in a month"). */
+const CADENCE = /\b(?:per|every|each)\s+(week|month|year)\b|(?<!\b(?:for|in|within|over|lasting|than|about|around)\s)\ba\s+(week|month|year)\b|\b(weekly|monthly|yearly|annually)\b/;
+/** A price for ONE of several ("£40 each", "£80 a night", "£25 per person"): not the whole cost, so it is not read as one (Bugbot, PR #254). */
+const UNIT_PRICE = /\d\s*(?:k|grand)?\s*(?:ish\s+)?(?:(?:quid|pounds?|naira|bucks)\s+)?(?:ish\s+)?(?:each(?!\s+(?:week|month|year))|apiece|pp|a head|per (?:head|person|night|ticket|day|item)|a (?:night|person|ticket|day|pop))\b/;
+
+export interface PriceAnswer { pence: Pence; per?: 'week' | 'month' | 'year' }
+
+/**
+ * 15 Nov (conversation use cases): the price in a reply to Stash's ask-back, read loosely because the question says what it is:
+ * "about a grand", "around £900ish", "flights £400 and hotel £600" (the total), "£40 a month" (a regular cost). Null for money they
+ * have, a spend, a bill or pay named outright, a range or choice ("£800 or £1000"), bank details, or no amount.
+ */
+export function priceAnswer(raw: string): PriceAnswer | null {
+  if (hasBankDetails(raw)) return null;
+  const t = normaliseText(raw);
+  if (HELD_MONEY.test(t) || SPEND_WORDS.test(t) || OWN_LINE.test(t)) return null;
+  const s = t
+    .replace(/\b(?:a|one) grand\b/g, '£1000')
+    .replace(/\b(\d+(?:\.\d+)?)\s*(?:grand|k)\b/g, (_m, n: string) => `£${Math.round(Number(n) * 1000)}`)
+    .replace(/(\d)\s*ish\b/g, '$1');
+  if (UNIT_PRICE.test(s)) return null;
+  // A range or a choice of figures ('£800 or £1000', '800-1000', 'between 800 and 1000'); "£1000 or so" is one figure.
+  if (/\d\s*(?:-|to|or|\/)\s*(?:£|₦)?\d/.test(s) || /\bor\b[^\d]{0,25}\d/.test(s) || /\bbetween\b/.test(s)) return null;
+  const found = moneyMentions(s);
+  let pence: Pence | null = null;
+  if (found.length > 1) {
+    // Parts of one cost, joined by and / plus / + / a comma: the total. Anything else between them is not read.
+    const joined = found.slice(1).every((m, k) => /^\s*(?:,|\+|&|and|plus)?\s*(?:\p{L}+\s+){0,3}(?:and|plus|\+|,|&)?\s*(?:\p{L}+\s+){0,3}$/u.test(s.slice(found[k].end, m.index)));
+    if (!joined) return null;
+    pence = found.reduce((n, m) => n + m.pence, 0);
+  } else if (found.length === 1) pence = found[0].pence;
+  else pence = amountOf(s);
+  if (pence === null || pence <= 0) return null;
+  const c = s.match(CADENCE);
+  const word = c ? (c[1] ?? c[2] ?? c[3]) : undefined;
+  const per = word === undefined ? undefined : word.startsWith('week') ? 'week' : word.startsWith('month') ? 'month' : 'year';
+  return { pence, ...(per ? { per } : {}) };
+}
+
+/** "in 3 weeks", "in three weeks", "in 2 months", "next month": whole weeks until it, or undefined (this week, next week, no time said). */
+export function weeksAway(question: string): number | undefined {
+  const t = normaliseText(question);
+  const WORDS: Record<string, number> = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, couple: 2, 'a couple of': 2, few: 3, 'a few': 3 };
+  const m = t.match(/\bin\s+(\d{1,2}|a couple of|a few|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(weeks?|months?)\b/);
+  let weeks: number | undefined;
+  if (m) {
+    const n = /^\d/.test(m[1]) ? Number(m[1]) : WORDS[m[1]];
+    weeks = m[2].startsWith('month') ? Math.round((n * 52) / 12) : n;
+  } else if (/\bnext month\b/.test(t)) weeks = 4;
+  return weeks !== undefined && weeks >= 2 && weeks <= 104 ? weeks : undefined;
+}
+
+/** A short reply to Stash's ask-back that the rules would read on its own ("yeah", "no", "why?"): the model reads it with the thread. */
+const THREAD_INTENTS = new Set(['confirm', 'decline', 'explain', 'smalltalk', 'unknown']);
+const CANCEL = /\b(?:never ?mind|forget it|cancel|leave it|doesn'?t matter)\b/;
+
+/**
  * Run 8, question 122: a reply while "Reply yes to forget all of it." waits. The ask is closed whatever the reply. Returns the line to
  * send, or null when the text is routed as usual (it forgot nothing).
  *  - exactly "yes" (any case, end punctuation), inside OPEN_QUESTION_MS, and Stash's last message is still the ask: everything goes
@@ -419,7 +511,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   expireSamePayment(c, snap.today);
   const open = openQuestion(state, c.now);
   const waiting = latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
-  const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked: !waiting && !state.flow && askedJustNow(state, c.now) });
+  const justAsked = !waiting && !state.flow && askedJustNow(state, c.now);
+  const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked });
+  if (justAsked) { const about = askedBackAbout(state); if (about) c.askedBack = about; }
   // A menu or question left from earlier cannot take "1", "yes" or "no" now: the old flow is dropped and the reply is just noted.
   // (A "same payment" question keeps its own lifetime: it ends with the user's day or a newer question, see expireSamePayment.)
   const bare = rr.intent.type === 'confirm' || rr.intent.type === 'decline' || (rr.intent.type === 'answer' && !!rr.intent.optionKey);
@@ -576,6 +670,15 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   let rr: Rules = first;
 
   // The text has an amount that is not a spend (a bill, money in, a plan...): never logged, never sent to a model to guess at; one line says why.
+  // Conversation memory: "It costs £1000" answering Stash's "What's the plan cost-wise?" about the person's own question is the price
+  // of THAT thing: it gets an afford answer, not the stand-alone "haven't counted" line. Nothing is logged either way. Only when the
+  // rules did not read it as money in, money owed, or a spend with a doing word (a regular cost is allowed: "£40 a month").
+  if (c.askedBack) {
+    const kind = first.notSpend?.kind;
+    const rulesAllow = !kind || kind === 'answer' || kind === 'plan' || kind === 'regular';
+    const price = rulesAllow ? priceAnswer(raw) : null;
+    if (price && (kind !== 'regular' || price.per)) return answerPrice(c, raw, price, c.askedBack, snap);
+  }
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
   // An amount the rules cannot take as typed ('£10-15', '£ 1 500', 'tickets £40 each'): never sent to a model to guess a figure; the
   // not-sure line asks the person to say it again (task 8.6). FAIL-SAFE (a user's sentence): nothing logged.
@@ -602,12 +705,42 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   }
 
   if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') {
+    // Conversation memory: a reply to Stash's own question about something they asked ("not sure yet", "with friends") is answered
+    // by the model with the thread, not a "did you mean" menu of unrelated guesses.
+    if (c.askedBack && deps.llm && !hasBankDetails(raw)) return handleTopic(c, raw, { kind: 'open' }, snap);
     // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses. A text
     // holding bank details was not read by a model either (above), so it gets the same line.
     if ((!deps.llm || hasBankDetails(raw)) && !rr.specific) return say(c, 'reply', copy.notSure());
     return clarify(c, raw, rr);
   }
+  // Conversation memory: "yeah", "no", "why?" straight after Stash asked back about their question answer THAT question: the model
+  // reads them with the thread. "never mind" still closes it with the usual line.
+  if (c.askedBack && deps.llm && THREAD_INTENTS.has(rr.intent.type) && !CANCEL.test(normaliseText(raw)) && !hasBankDetails(raw)) {
+    return handleTopic(c, raw, { kind: 'open' }, snap);
+  }
   return execute(c, rr.intent, raw, snap);
+}
+
+/**
+ * The price they gave for what they asked about. A regular cost is checked against the week they have to spend each week; something
+ * weeks away is spread over those weeks; anything else is the usual afford answer for this week (handleTopic).
+ */
+async function answerPrice(c: Ctx, raw: string, price: PriceAnswer, question: string, snap: Snapshot): Promise<void> {
+  if (price.pence > threshold('amount_cap')) return say(c, 'reply', afford.amountTooLarge());
+  const earlier = detectTopic(question);
+  const label = (earlier?.kind === 'afford' ? earlier.label : undefined) ?? tripLabel(question);
+  const weekBudget = snap.plan.budget;
+  if (price.per) {
+    const exact = price.per === 'week' ? price.pence : price.per === 'month' ? (price.pence * 12) / 52 : price.pence / 52;
+    // A whole amount, rounded up ("about £10 a week"), except a weekly price, which is said as given.
+    const weekly = price.per === 'week' ? price.pence : Math.ceil(exact / 100) * 100;
+    return say(c, 'reply', afford.affordRegular({ amount: price.pence, per: price.per, weekly, weekBudget }));
+  }
+  const weeks = weeksAway(question);
+  if (weeks) {
+    return say(c, 'reply', afford.affordSpread({ amount: price.pence, ...(label ? { label } : {}), weeks, perWeek: Math.ceil(price.pence / weeks / 100) * 100, weekBudget }));
+  }
+  return handleTopic(c, raw, { kind: 'afford', amount: price.pence, ...(label ? { label } : {}) }, snap);
 }
 
 /**
