@@ -1541,6 +1541,32 @@ const GROUP_NAMES = /^(?:us|us all|all of us|the (?:two|three|four|five|six) of 
 const SPLIT_REF = /^(?:that|this|it|that one|this one|the bill|that bill|this bill|the cost|the total|the receipt|that receipt|the shopping|the lot|the tab)$/;
 /** What a split is never of, when no amount is said ("split shift", "split ends", "split the difference", "split my time"). */
 const NOT_A_SPLIT_LABEL = /\b(?:shifts?|ends?|screens?|seconds?|decisions?|peas?|lips?|personality|personalities|hairs?|difference|time|times|week|weekend|days?|votes?|atoms?|woods?|logs?|rocks?|seams?|trousers|jeans|pants|heads?|nails?|lanes?|squats?|workouts?|routines?|legs?|sides?|group|team|class|room|up)\b/;
+/** "with my friend, " before a name ("with my friend, Muhammad £100"): dropped so the name is read. Never before "and", "for", "at"... */
+const FRIEND_BEFORE_NAME = /\b(with|between|among|amongst|and|&|,) (?:my |our )?(?:best friend|bestie|friends?|mates?|pals?|buddy|buddies|flatmates?|housemates?|roommates?|colleagues?|coworkers?|workmates?),? (?=(?<word>\p{L}[\p{L}'-]*)(?:(?<after> §| and |, | & | (?:for|on|at) )|(?<end>$)|))/giu;
+/** Sign-offs and filler that are never a name, even typed with a capital ("with my mates, Cheers"). */
+const NOT_A_NAME_AFTER_FRIEND = /^(?:cheers|thanks|thank|ta|lol|lmao|haha|yeah|yes|innit|xx+|x|mate|pls|please|monthly|weekly|via|as|fifty|evenly|equally|straight|again|too|also|tonight|today)$/i;
+
+/**
+ * "with my friend, Muhammad £100" -> "with Muhammad £100". The relationship words are dropped only when what follows is plainly a
+ * name: one word, not a sign-off, and either typed with a capital or followed by the amount ("my friend, muhammad £100"). FAIL-SAFE:
+ * "with my mates lol", "with my flatmates monthly", "with my mates Sam's birthday" keep them, so the sentence is not read as a split.
+ * Both copies get the same cuts, so they stay aligned.
+ */
+function dropFriendWords(o: string, t: string): { o: string; t: string } {
+  const cuts: [number, number][] = [];
+  for (const m of o.matchAll(FRIEND_BEFORE_NAME)) {
+    const word = m.groups?.word ?? '';
+    const after = m.groups?.after ?? (m.groups?.end === '' ? '' : undefined); // an optional empty group never captures in JS: $ is its own branch
+    if (after === undefined || /'s$/i.test(word) || NOT_A_NAME_AFTER_FRIEND.test(word) || NOT_A_NAME.has(word.toLowerCase())) continue;
+    if (!/^\p{Lu}/u.test(word) && after !== ' §') continue;
+    const start = (m.index ?? 0) + m[1].length + 1;
+    cuts.push([start, (m.index ?? 0) + m[0].length]);
+  }
+  let oo = o;
+  let tt = t;
+  for (const [a, b] of cuts.reverse()) { oo = oo.slice(0, a) + oo.slice(b); tt = tt.slice(0, a) + tt.slice(b); }
+  return { o: oo, t: tt };
+}
 const WAY_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 
 /** The text with each amount replaced by '§' (lower case and as typed, the same length), and the amounts in order. Null when an amount cannot be read whole. */
@@ -1609,7 +1635,7 @@ function labelOf(words: string): string | undefined | null {
 function splitWhat(what: string, amounts: Pence[]): { totalMinor?: Pence; label?: string; ref?: 'that' } | null {
   const count = (what.match(/§/g) ?? []).length;
   if (count > 1) return null;
-  const rest = what.replace(/§/, ' ').replace(/\b(?:for|on)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const rest = what.replace(/§/, ' ').replace(/\b(?:for|on|at)\b/g, ' ').replace(/\s+/g, ' ').trim();
   const ref = SPLIT_REF.test(rest) || /^(?:that|this|the)$/.test(rest) ? 'that' as const : undefined;
   const label = ref ? undefined : labelOf(rest);
   if (label === null) return null;
@@ -1622,6 +1648,21 @@ function splitWhat(what: string, amounts: Pence[]): { totalMinor?: Pence; label?
   };
 }
 
+/**
+ * A sentence that plainly asks to split a bill but could not be read whole ("split the bill with my friends from work £100"). The
+ * caller asks for it again in the plain form instead of reading it as a spend (it was being read as "a regular bill"). Narrow on
+ * purpose: only "split the bill/cost/tab/total" or "split £x" said with "with"/"between" to someone; no look-alike starts this way.
+ */
+export function looksLikeSplitRequest(raw: string): boolean {
+  const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+  const lead = typed.match(SPLIT_LEAD)?.[0].length ?? 0;
+  const core = typed.slice(lead);
+  if (SPLIT_OTHER_DAY.test(core) || /\beach\b|\bper (?:person|head)\b|\b(?:savings|spending)\b/.test(core)) return false;
+  // "split the bill with Jay, I paid £60 at Nandos": a spend is said too, so it is read as before (logged), never swallowed here.
+  if (/\b(?:paid|spent|payed|bought)\b/.test(core)) return false;
+  return /^split(?:ting)? (?:(?:the|this|that|our|my) )?(?:bill|cost|tab|total|receipt)\b.*\b(?:with|between)\b \S/.test(core);
+}
+
 /** Reads a split sentence (see the table above), or null. Pure: the router decides what an amount belongs to. */
 export function parseSplit(raw: string): SplitSentence | null {
   const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
@@ -1631,7 +1672,10 @@ export function parseSplit(raw: string): SplitSentence | null {
   for (let i = 0; i < 2; i++) core = core.replace(new RegExp(SPLIT_TAIL.source, 'i'), '');
   const read = splitAmounts(core);
   if (!read) return null;
-  const { o, t, amounts } = read;
+  // "with my friend, Muhammad", "between me and my mate Jay": the relationship word before a name is dropped (the name is kept).
+  // Only when a name follows: "with my mates" alone still reads as no names (FAIL-SAFE). Done the same on both copies, so they stay aligned.
+  const { o, t } = dropFriendWords(read.o, read.t);
+  const { amounts } = read;
   if (SPLIT_OTHER_DAY.test(t) || /\beach\b|\bper (?:person|head)\b|\b(?:half|halves|percent|%)/.test(t)) return null;
   const at = (m: RegExpMatchArray, name: string): string => {
     const g = m.indices?.groups?.[name];
@@ -1690,19 +1734,31 @@ export function parseSplit(raw: string): SplitSentence | null {
   if (/^split(?:ting)? (?:that|this|it|the bill|that bill|the cost|the total|the receipt)$/.test(t)) return { kind: 'who', ref: 'that' };
 
   // "split £60 dinner with Jay and Priya", "split 45 between me and Sam", "split £60 with Jay for dinner", "split that with Jay"
-  const verbFirst = t.match(/^split(?:ting)? (?<what>.+?) (?:with|between|among|amongst) (?<names>.+?)(?: (?:for|on) (?<label2>[^§]+))?$/du);
+  // "split the bill with Muhammad £100 at Flat Iron", "split with Jay £60 for dinner": the amount may follow the names.
+  const verbFirst = t.match(/^split(?:ting)?(?: (?<what>.+?))? (?:with|between|among|amongst) (?<names>[^§]+?)(?: (?<amt>§))?(?: (?:for|on|at) (?<label2>[^§]+))?$/du);
   // "dinner £60, split with Jay", "£60 taxi split between me and Sam" (an amount must be in the first part)
   const verbAfter = verbFirst ? null : t.match(/^(?<what>[^]*§[^]*?),? split(?: it| that)? (?:with|between) (?<names>.+)$/du);
   const m = verbFirst ?? verbAfter;
   if (!m) return null;
   if (/^up\b/.test(m.groups?.what ?? '')) return null; // "split up with ..."
-  const what = splitWhat(m.groups?.what ?? '', amounts);
+  const amtAfter = !!m.groups?.amt;
+  // An amount after the names must say it is money ("£100", "100 quid"): "split the bill with Jay and Sam 3" is a count, not £3.
+  if (amtAfter && (amounts.length !== 1 || !/[£₦$€]\s?\d|\d\s?(?:quid|pounds?|gbp|naira)\b/i.test(core))) return null;
+  const whatText = m.groups?.what ?? '';
+  const what: { totalMinor?: Pence; label?: string; ref?: 'that' } | null = amtAfter && !whatText ? {} : splitWhat(whatText, amounts);
   if (!what) return null;
+  if (amtAfter) {
+    if ((whatText.match(/§/g) ?? []).length) return null;
+    delete what.ref; // "split the bill with Muhammad £100": the bill is this £100, not the spend just logged
+    what.totalMinor = amounts[0];
+  }
   if (m.groups?.label2 !== undefined) {
     const label2 = labelOf(m.groups.label2);
     if (!label2 || what.label || NOT_A_SPLIT_LABEL.test(label2)) return null;
     what.label = label2;
   }
+  // A second "with" in the label ("split with Jay £60 at the cinema with Sam") hides a person: not read.
+  if (what.label && /\b(?:with|between|among|amongst)\b/.test(what.label)) return null;
   const names = namesOf(at(m, 'names'));
   if (names === 'group') return { kind: 'who', ...what };
   if (!names) return null;
