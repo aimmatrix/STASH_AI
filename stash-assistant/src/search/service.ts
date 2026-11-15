@@ -160,6 +160,7 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
         result = await runShoppingPipeline(request, {
             parallelKey: key, llm: deps.llm, fetchImpl: counting.fetch, now,
             deadlineMs: FIND_DEADLINE_MS, pageReadMs: FIND_PAGE_READ_TIMEOUT_MS, optionsResponseMs: FIND_OPTIONS_RESPONSE_MS,
+            pageMaxAgeSeconds: 600,
             typedCap: opts.typedCap === true, sendCap: opts.sendCap,
         });
     } catch (e) {

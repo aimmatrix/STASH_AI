@@ -986,6 +986,31 @@ export function productPageLines(pageText: string): string[] {
     return lines;
 }
 
+export type CurrentPagePrice = { kind: 'price'; minor: number; quote: string } | { kind: 'ambiguous' } | { kind: 'unlabelled' };
+
+/** An explicit ordinary NOW/sale price on this product, never the "was", saving,
+ * related products, delivery or a conditional member/voucher price. Repeated
+ * mobile/desktop copies must agree; different variant prices are not guessed at. */
+export function currentPagePrice(pageText: string, currency: string): CurrentPagePrice {
+    const prices = new Map<number, string>();
+    for (const line of productPageLines(pageText)) {
+        const clean = line.replace(/\\([.£€$])/g, '$1').replace(/[*_`#]/g, '').trim();
+        const label = /^(?:now|sale price|current price|offer price|our price)\s*:?\s*/i.exec(clean);
+        if (!label) continue;
+        const amount = clean.slice(label[0].length).trim();
+        const tokens = moneyTokens(amount, currency);
+        if (tokens.length !== 1) continue;
+        const token = tokens[0];
+        // Nothing except the marked amount: a member condition, instalment,
+        // range or another product's words cannot silently become a sale price.
+        if (token.start !== 0 || amount.slice(token.end).trim() || !markerFitsCurrency(token.marker, currency)) continue;
+        prices.set(token.minor, clean);
+    }
+    if (prices.size > 1) return { kind: 'ambiguous' };
+    const first = [...prices][0];
+    return first ? { kind: 'price', minor: first[0], quote: first[1] } : { kind: 'unlabelled' };
+}
+
 /** Scan one page's text. Pass the whole page when there is one, not an excerpt. */
 export function stockSignals(pageText: string): StockSignals {
     const s: StockSignals = { hardNegative: false, softNegative: false, explicitPositive: false, buttonPositive: false };
@@ -1037,7 +1062,7 @@ export function stockAndDeliveryLines(fullPageText: string, alreadyShown: string
     const out: string[] = [];
     let used = 0;
     for (const line of productPageLines(fullPageText)) {
-        if (line.length > 200 || !STOCK_OR_DELIVERY_LINE_RE.test(line)) continue;
+        if (line.length > 200 || (!STOCK_OR_DELIVERY_LINE_RE.test(line) && !/^(?:[*_`# ]*)(?:now|was|sale price|current price|offer price|our price)\b/i.test(line))) continue;
         const key = line.toLowerCase();
         if (shown.includes(key) || out.some((l) => l.toLowerCase() === key)) continue;
         if (used + line.length + 1 > maxChars) break;

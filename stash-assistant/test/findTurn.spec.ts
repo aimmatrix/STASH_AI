@@ -293,11 +293,13 @@ describe('a find, end to end (SEARCH_ENABLED=1)', () => {
     }
   });
 
-  it('nothing passes the checks (the model claims a price the page does not show): one line and one suggestion, no option made up', async () => {
+  it('an invented model price is rejected, while an explicit NOW price supplies its own checked amount', async () => {
     useEnv(SEARCH_ENV);
     const w = await world({ llm: fakeModel({ pass2: (_i, base) => ({ ...base, itemPrice: 9.99, priceText: '£9.99' }) }) });
     const sent = await w.text('find me a kettle under £25');
-    expect(sent.map((m) => m.text)).toEqual([lookingNow(), "Nothing under £25 passed my checks, so I won't guess. A higher limit might find some."]);
+    expect(sent[0].text).toBe(lookingNow());
+    expect(sent[1].text).toContain('Swan 1.7L Kettle: £19.49');
+    expect(sent[1].text).not.toContain('Quest');
     expect(sent[1].text).not.toContain('£9.99');
   });
 
