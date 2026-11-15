@@ -179,4 +179,14 @@ describe('15 Nov fixes from the use-case run', () => {
       expect((await w.say(reply))[0].text, reply).toMatch(want);
     }
   });
+
+  it('Bugbot #254 round 3: a hedged choice is not added up; unit prices in other words are not totals', async () => {
+    for (const reply of ['£800 or maybe £1000', '40 quid each', 'about £40ish each', '50 pounds a pop']) {
+      const w = await world();
+      await w.say('Can I afford concert tickets?');
+      await w.ask('How much are they?');
+      const text = (await w.say(reply))[0].text;
+      expect(text, reply).not.toMatch(/£1,800|would leave you|more than the|already used/);
+    }
+  });
 });
