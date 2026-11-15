@@ -938,3 +938,36 @@ describe('smalltalk that is not a hello (live test 15 Nov: "lol" got "Hi Sam, te
     });
   });
 });
+
+describe('open chat never answers split talk (live iMessage test 15 Nov)', () => {
+  const unknown: IntentResult = { intent: { type: 'unknown' }, confidence: 0.3, source: 'llm' };
+  const withOpenChat = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const before = { open: process.env.OPEN_CHAT_ENABLED, split: process.env.SPLIT_ENABLED };
+    process.env.OPEN_CHAT_ENABLED = '1';
+    process.env.SPLIT_ENABLED = '1';
+    try { return await fn(); } finally {
+      if (before.open === undefined) delete process.env.OPEN_CHAT_ENABLED; else process.env.OPEN_CHAT_ENABLED = before.open;
+      if (before.split === undefined) delete process.env.SPLIT_ENABLED; else process.env.SPLIT_ENABLED = before.split;
+    }
+  };
+
+  it('"split shift" and "can we split it?" never get a model reply claiming a split', async () => {
+    await withOpenChat(async () => {
+      for (const t of ['split shift', 'can we split it differently?', 'how do halves work?']) {
+        const llm = new FakeLlm({ classify: unknown, reply: 'Sure, split it as £12 each with Sam.' });
+        const { say } = await setup({ llm, settled: true });
+        expect(texts(await say(t)), t).not.toMatch(/Sure, split it/);
+      }
+    });
+  });
+
+  it('"Can we go halves on £24 for pizza with Sam?" is a real split read-back', async () => {
+    await withOpenChat(async () => {
+      const llm = new FakeLlm({ classify: unknown, reply: 'Sure, split it as £12 each with Sam.' });
+      const { say } = await setup({ llm, settled: true });
+      expect(texts(await say('Can we go halves on £24 for pizza with Sam?'))).toMatch(/Split £24 for the pizza: £12 each for you and Sam\. Shall I save it\?/);
+      expect(llm.replyCalls).toHaveLength(0);
+    });
+  });
+});
+

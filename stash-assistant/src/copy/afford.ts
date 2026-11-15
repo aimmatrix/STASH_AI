@@ -42,6 +42,33 @@ export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence;
   return `${lead} would leave you ${bold(money(left))} for the rest of the week.`;
 }
 
+/**
+ * 15 Nov (conversation use cases): a regular cost they asked about ("Can I afford a gym membership?" -> "£40 a month"), checked
+ * against the full week they have to spend, since it comes out every week.
+ */
+export function affordRegular(i: { amount: Pence; per: 'week' | 'month' | 'year'; weekly: Pence; weekBudget: Pence }): string {
+  const said = `${money(i.amount)} a ${i.per}`;
+  const lead = i.per === 'week' ? said : `${said} is about ${money(i.weekly)} a week`;
+  const left = i.weekBudget - i.weekly;
+  if (i.weekBudget <= 0 || left < 0) {
+    return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week. It's your call.`;
+  }
+  return `${lead}, which would leave you ${bold(money(left))} a week to spend.`;
+}
+
+/**
+ * 15 Nov (conversation use cases): something weeks away ("Dubai in 3 weeks" -> "£1000"), spread over the weeks until then and
+ * checked against the full week they have to spend, not just what is left of this one.
+ */
+export function affordSpread(i: { amount: Pence; label?: string; weeks: number; perWeek: Pence; weekBudget: Pence }): string {
+  const lead = `${i.label ? thing(i.amount, i.label) : `Spending ${money(i.amount)}`} in ${i.weeks} weeks is about ${money(i.perWeek)} a week`;
+  const left = i.weekBudget - i.perWeek;
+  if (i.weekBudget <= 0 || left < 0) {
+    return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week. It's your call.`;
+  }
+  return `${lead}, which would leave you ${bold(money(left))} a week to spend.`;
+}
+
 const CURRENCY_NAME: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira' };
 
 /**

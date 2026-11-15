@@ -555,6 +555,8 @@ function withdrawnAt(t: string, a: { index: number; end: number }): boolean {
   return WITHDRAW_BEFORE.test(before) || (OUT_VERB_BEFORE.test(before) && OUT_AFTER.test(after)) || ATM_AFTER.test(after);
 }
 /** "a pint is £6 here", "the tickets are £40 each", "it's £5 to get in": a price quoted, with no doing word in the sentence. */
+/** A price said in the present or the future: "costs £60", "will cost about £900", "it'd be around £50". Never "cost me" (a spend). */
+const QUOTE_BEFORE = /\b(?:costs|goes for|sells for|priced at|(?:will|would|gonna|going to|should|might|could|it'?ll|itll|it'?d|itd)\s+(?:cost|be|come to)|comes to)\s+(?:(?:only|about|around|like|just|roughly|maybe|probably)\s+)*$/;
 const PRICE_BEFORE = /\b(?:is|are|it'?s|its|they'?re|theyre|costs|goes for|go for|sells for|priced at)\s+(?:(?:only|about|around|like|just|roughly|still)\s+)*$/;
 /**
  * A price for ONE of several (task 8.6): "£2.50 each", "£5 per ticket", "£10 a head", "£80 a night". ("£50 per week" is a regular amount,
@@ -946,6 +948,10 @@ function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[
   if (!acts && (REGULAR_NOUN.test(t) || RECURRING.test(t) || PRICE_CHANGE.test(t))) return 'regular';
   // Task 8.6, only where the amount would otherwise be logged (a signed amount, or a doing word): a bare '12.05' stays "not sure".
   if (reading.signed || acts) {
+    // 15 Nov (conversation use cases): "it costs £1000", "the ticket costs £60", "it'll cost about £900": a price said in the present
+    // or future, with no spending word, is a quote, not money spent. spendAt reads the verb itself as an item word, so it is checked
+    // here first. Only when it is the one amount in the text. FAIL-SAFE: "lunch cost £12" (past) and "it cost me £50" still log.
+    if (!acts && !strong && QUOTE_BEFORE.test(before) && moneyMentions(t).length === 1) return 'answer';
     const [, partEnd] = partAround(t, parts, reading.at);
     let k: NotSpendKind | 'unsure' | null | undefined;
     if (SAVE_BEFORE.test(before) || (PUT_BEFORE.test(before) && ASIDE_AFTER.test(after))) k = held('answer'); // saved, not spent
@@ -1735,7 +1741,10 @@ function tidySplitText(raw: string): { typed: string; core: string } {
   const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}]/gu, ' ')
     .replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
   const lead = typed.toLowerCase().match(SPLIT_LEAD)?.[0].length ?? 0;
-  let core = typed.slice(lead).replace(/^(?:splt|spilt|slpit|spllit|splitt|spit|splut)(?=\s)/i, 'split');
+  let core = typed.slice(lead).replace(/^(?:splt|spilt|slpit|spllit|splitt|spit|splut)(?=\s)/i, 'split')
+    // "go halves on £24 for pizza with Sam", "go halves with Sam on £24 pizza", "go 50/50 on £30 with Jay": a split by another name.
+    .replace(/^(?:go(?:ing)?|do|we'?ll go|we go) (?:halves|half and half|50\/50|fifty fifty|dutch)(?: on)? (?!with\b)/i, 'split ')
+    .replace(/^(?:go(?:ing)?|do|we'?ll go|we go) (?:halves|half and half|50\/50|fifty fifty|dutch) with (.+?) on (.+)$/i, 'split $2 with $1');
   for (let i = 0; i < 2; i++) core = core.replace(new RegExp(SPLIT_TAIL.source, 'i'), '');
   return { typed, core };
 }

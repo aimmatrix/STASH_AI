@@ -195,12 +195,17 @@ function turnSeq(id: string): number {
  * reads only dates and times from the thread, and those are kept.
  */
 function recentTurns(state: UserState): ChatContext['recent'] {
+  return threadTurns(state).slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) }));
+}
+
+/** The whole thread, oldest first, as stored (NOT scrubbed: callers that send it to a model use recentTurns). */
+export function threadTurns(state: UserState): { from: 'user' | 'stash'; text: string; at: string }[] {
   const turns = [
     ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id) })),
     ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id) })),
   ];
   turns.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
-  return turns.slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) }));
+  return turns.map(({ from, text, at }) => ({ from, text, at }));
 }
 
 /** Run 9 task 24.1: the names on owe notes are never sent to a model (always redacted to PERSON_STAND_IN). */
