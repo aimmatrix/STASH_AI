@@ -426,11 +426,13 @@ describe('adversarial: sentences, amounts and currencies', () => {
     expect(w.violations).toEqual([]);
   });
 
-  it('typos are never read as a split and never logged silently as a bill split', async () => {
+  // Terra's test, 15 Nov 2026: a misspelt "split" is mended and read back in full (Jay AND Priya, "n" is "and"); the yes saves it.
+  it('a misspelt "splt" is read back in full before anything is saved', async () => {
     const w = await fresh();
-    await w.say('splt £60 dinner with jay n priya');
-    await w.say('yes');
+    expect((await w.say('splt £60 dinner with jay n priya')).map((m) => m.text).join(' ')).toMatch(/£20 each for you, Jay and Priya/);
     expect(w.s().splits).toBeUndefined();
+    await w.say('yes');
+    expect(w.s().splits?.[0]?.people.map((p) => p.name)).toEqual(['Jay', 'Priya']);
   });
 
   it('naira on a pound person: no split, no spend, no search, one plain line each', async () => {

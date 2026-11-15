@@ -1547,7 +1547,7 @@ const SPLIT_REF = /^(?:that|this|it|that one|this one|the bill|that bill|this bi
 /** What a split is never of, when no amount is said ("split shift", "split ends", "split the difference", "split my time"). */
 const NOT_A_SPLIT_LABEL = /\b(?:shifts?|ends?|screens?|seconds?|decisions?|peas?|lips?|personality|personalities|hairs?|difference|time|times|week|weekend|days?|votes?|atoms?|woods?|logs?|rocks?|seams?|trousers|jeans|pants|heads?|nails?|lanes?|squats?|workouts?|routines?|legs?|sides?|group|team|class|room|up)\b/;
 /** "with my friend, " before a name ("with my friend, Muhammad £100"): dropped so the name is read. Never before "and", "for", "at"... */
-const FRIEND_BEFORE_NAME = /\b(with|between|among|amongst|and|&|,) (?:my |our )?(?:best friend|bestie|friends?|mates?|pals?|buddy|buddies|flatmates?|housemates?|roommates?|colleagues?|coworkers?|workmates?),? (?=(?<word>\p{L}[\p{L}'-]*)(?:(?<after> §| and |, | & | (?:for|on|at) )|(?<end>$)|))/giu;
+const FRIEND_BEFORE_NAME = /\b(with|between|among|amongst|and|&|,) (?:my |our )?(?<rel>best friend|bestie|friends?|mates?|pals?|buddy|buddies|flatmates?|housemates?|roommates?|colleagues?|coworkers?|workmates?)(?<comma>,?) (?=(?<word>\p{L}[\p{L}'-]*)(?:(?<after> §| and |, | & | (?:for|on|at) )|(?<end>$)|))/giu;
 /** Sign-offs and filler that are never a name, even typed with a capital ("with my mates, Cheers"). */
 const NOT_A_NAME_AFTER_FRIEND = /^(?:cheers|thanks|thank|ta|lol|lmao|haha|yeah|yes|innit|xx+|x|mate|pls|please|monthly|weekly|via|as|fifty|evenly|equally|straight|again|too|also|tonight|today)$/i;
 
@@ -1563,7 +1563,9 @@ function dropFriendWords(o: string, t: string): { o: string; t: string } {
     const word = m.groups?.word ?? '';
     const after = m.groups?.after ?? (m.groups?.end === '' ? '' : undefined); // an optional empty group never captures in JS: $ is its own branch
     if (after === undefined || /'s$/i.test(word) || NOT_A_NAME_AFTER_FRIEND.test(word) || NOT_A_NAME.has(word.toLowerCase())) continue;
-    if (!/^\p{Lu}/u.test(word) && after !== ' §') continue;
+    // A lowercase word is a name only after ONE friend and a comma ("my friend, muhammad"), or before the amount. "my mates lol" is not.
+    const one = !/(?:s|buddies)$/i.test(m.groups?.rel ?? '') && m.groups?.comma === ',';
+    if (!/^\p{Lu}/u.test(word) && after !== ' §' && !one) continue;
     const start = (m.index ?? 0) + m[1].length + 1;
     cuts.push([start, (m.index ?? 0) + m[0].length]);
   }
@@ -1617,7 +1619,7 @@ function firstNameOf(chunk: string): string | null {
 function namesOf(text: string): string[] | 'group' | null {
   const flat = text.trim();
   if (GROUP_NAMES.test(flat.toLowerCase())) return 'group';
-  const chunks = flat.split(/\s*,\s*(?:and\s+)?|\s+(?:and|plus)\s+|\s*[&+]\s*/i).map((c) => c.trim()).filter(Boolean);
+  const chunks = flat.split(/\s*,\s*(?:and\s+)?|\s+(?:and|plus|n)\s+|\s*[&+]\s*/i).map((c) => c.trim()).filter(Boolean);
   const names: string[] = [];
   for (const c of chunks) {
     if (/^(?:me|myself|i|me too)$/i.test(c)) continue;
@@ -1640,7 +1642,10 @@ function labelOf(words: string): string | undefined | null {
 function splitWhat(what: string, amounts: Pence[]): { totalMinor?: Pence; label?: string; ref?: 'that' } | null {
   const count = (what.match(/§/g) ?? []).length;
   if (count > 1) return null;
-  const rest = what.replace(/§/, ' ').replace(/\b(?:for|on|at)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  // "we had dinner at Nandos £60" -> "dinner at nandos"; "£100 at flat iron" -> "flat iron". A spend verb at the start is not the label.
+  const rest = what.replace(/§/, ' ').replace(/\b(?:for|on)\b/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:(?:i|we)(?: just)? )?(?:paid|spent|had|got|bought|went for|went to|grabbed|ordered)(?: (?:a|an|some|the))?\b ?/, '')
+    .replace(/^at\b ?/, '').replace(/\s+at$/, '').trim();
   const ref = SPLIT_REF.test(rest) || /^(?:that|this|the)$/.test(rest) ? 'that' as const : undefined;
   const label = ref ? undefined : labelOf(rest);
   if (label === null) return null;
@@ -1659,22 +1664,92 @@ function splitWhat(what: string, amounts: Pence[]): { totalMinor?: Pence; label?
  * purpose: only "split the bill/cost/tab/total" or "split £x" said with "with"/"between" to someone; no look-alike starts this way.
  */
 export function looksLikeSplitRequest(raw: string): boolean {
-  const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
-  const lead = typed.match(SPLIT_LEAD)?.[0].length ?? 0;
-  const core = typed.slice(lead);
+  const core = tidySplitText(raw).core.toLowerCase();
   if (SPLIT_OTHER_DAY.test(core) || /\beach\b|\bper (?:person|head)\b|\b(?:savings|spending)\b/.test(core)) return false;
   // "split the bill with Jay, I paid £60 at Nandos": a spend is said too, so it is read as before (logged), never swallowed here.
   if (/\b(?:paid|spent|payed|bought)\b/.test(core)) return false;
-  return /^split(?:ting)? (?:(?:the|this|that|our|my) )?(?:bill|cost|tab|total|receipt)\b.*\b(?:with|between)\b \S/.test(core);
+  if (/^split(?:ting)? (?:(?:the|this|that|our|my) )?(?:bill|cost|tab|total|receipt)\b.*\b(?:with|between)\b \S/.test(core)) return true;
+  // "split £60 with my mates lol": money and who with, in words that could not be read whole.
+  return /^split(?:ting)? (?:the |a |our )?[£₦$€]?\d[\d,.]*(?:\s?(?:quid|pounds?))?\b.*\b(?:with|between)\b \S/.test(core);
+}
+
+/** The one amount in a split-like sentence, when there is exactly one ("split the bill with my friends from work £100" -> 10000). */
+export function splitLikeAmount(raw: string): Pence | undefined {
+  const core = splitWaysOf(raw).text;
+  // One amount that says it is money wins over bare numbers ("split £60 with Jay and Sam 3": £60, the 3 is a count).
+  const money = moneyMentions(core.toLowerCase());
+  if (money.length === 1) return money[0].pence;
+  const read = splitAmounts(core);
+  return read && read.amounts.length === 1 ? read.amounts[0] : undefined;
+}
+
+/** "split £90 3 ways (with Jay)": the count of ways, and the tidied request without it. */
+export function splitWaysOf(raw: string): { ways?: number; text: string } {
+  const { core } = tidySplitText(raw);
+  let ways: number | undefined;
+  const text = core.replace(/\s(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten) ways\b/i, (_m, n: string) => {
+    ways = /^\d+$/.test(n) ? Number(n) : WAY_WORDS[n.toLowerCase()];
+    return '';
+  });
+  return { ...(ways && ways >= 2 && ways <= 10 ? { ways } : {}), text };
+}
+
+/** Short answers that are never a name when Stash has just asked who a split is with. */
+const NOT_A_REPLY_NAME = /^(?:yes|yeah|yep|yh|ya|no|nope|nah|ok|okay|k|sure|fine|thanks|thank you|cheers|cancel|stop|help|hi|hello|hey|what|why|how|hmm|idk|dunno|later|nevermind|never mind|forget it|lol|haha|x+|undo|menu|nothing|none|nobody|no one|both|all|everyone|them)$/i;
+
+/**
+ * A short answer to "Who is it with?" or "How much was it?" ("Jay and Sam", "with my mate Jay", "£60", "60 quid", "Jay £100",
+ * "£100 with Jay"). Returns what it names, or null when it is not such an answer (then the text is read as usual). Pure.
+ */
+export function parseSplitReply(raw: string, probeWith: (text: string) => SplitSentence | null = parseSplit): { names?: string[]; totalMinor?: Pence; label?: string; correction?: true } | null {
+  const tidy = tidySplitText(raw).typed;
+  if (!tidy || tidy.length > 80 || NOT_A_REPLY_NAME.test(tidy)) return null;
+  // "actually Sam", "sorry, I mean Sam", "no, Sam": a correction (it replaces the names); "and Sam", "also Sam", "plus Sam" add to them.
+  const fix = tidy.match(/^(?:(?:actually|sorry|oops|i mean|i meant|no|nah|wait|correction|not \p{L}+)[,.!]?\s+)+/iu);
+  const typed = tidy.slice(fix?.[0].length ?? 0).replace(/^(?:(?:and|also|plus|oh and|oh|um|er|erm)[,]?\s+)+/i, '').trim();
+  if (!typed || NOT_A_REPLY_NAME.test(typed)) return null;
+  const text = typed.replace(/^(?:it'?s |it was |its |it is |that'?s |that was |the total was |total |just |only )+/i, '')
+    .replace(/^(?:with|between|among|amongst) /i, '').replace(/^(?:me and |me & )/i, '').trim();
+  const read = splitAmounts(text);
+  if (!read) return null;
+  if (read.amounts.length > 1) return null;
+  const totalMinor = read.amounts[0];
+  // The words around the amount, without it and its money words ("quid", "pounds", "for it", "in total").
+  const words = read.o.replace(/§(?:\s?(?:quid|pounds?|in total|total|altogether))?/i, ' ')
+    .replace(/(?:^|\s)(?:with|between|for)\s*$/i, ' ').replace(/^\s*(?:with|between|for)\s/i, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^,|,$/g, '').trim();
+  if (!words) return totalMinor !== undefined ? { totalMinor } : null;
+  if (NOT_A_REPLY_NAME.test(words)) return null;
+  const probe = probeWith(`split £1 with ${words}`);
+  // Names only: "spent £5 on coffee" (a label, so a sentence of its own) is never read as a person called "Spent".
+  if (probe?.kind !== 'new' || probe.names.length === 0 || probe.label) return null;
+  return { names: probe.names, ...(totalMinor !== undefined ? { totalMinor } : {}), ...(fix ? { correction: true as const } : {}) };
+}
+
+/**
+ * The text of a split sentence, tidied: emoji dropped ("please split £50 with Sam 🙏"), curly quotes straightened, and a misspelt
+ * "split" at the start of the request mended ("splt", "spilt the bill", "slpit"). Only the FIRST word after a polite lead is mended, so
+ * "I spilt my coffee" and "spilt my coffee" (no "with") stay what they were.
+ */
+function tidySplitText(raw: string): { typed: string; core: string } {
+  const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}]/gu, ' ')
+    .replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
+  const lead = typed.toLowerCase().match(SPLIT_LEAD)?.[0].length ?? 0;
+  let core = typed.slice(lead).replace(/^(?:splt|spilt|slpit|spllit|splitt|spit|splut)(?=\s)/i, 'split');
+  for (let i = 0; i < 2; i++) core = core.replace(new RegExp(SPLIT_TAIL.source, 'i'), '');
+  return { typed, core };
 }
 
 /** Reads a split sentence (see the table above), or null. Pure: the router decides what an amount belongs to. */
 export function parseSplit(raw: string): SplitSentence | null {
-  const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
+  const { typed, core: tidied } = tidySplitText(raw);
   if (!typed || typed.length > 160) return null;
-  const lead = typed.toLowerCase().match(SPLIT_LEAD)?.[0].length ?? 0;
-  let core = typed.slice(lead);
-  for (let i = 0; i < 2; i++) core = core.replace(new RegExp(SPLIT_TAIL.source, 'i'), '');
+  // "split £90 3 ways with Jay and Sam": the count is checked against the names, and is not an amount.
+  let waysCount: number | undefined;
+  const core = tidied.replace(/\s(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten) ways(?=\s(?:with|between|among|amongst)\s)/i, (_m, n: string) => {
+    waysCount = /^\d+$/.test(n) ? Number(n) : WAY_WORDS[n.toLowerCase()];
+    return '';
+  });
   const read = splitAmounts(core);
   if (!read) return null;
   // "with my friend, Muhammad", "between me and my mate Jay": the relationship word before a name is dropped (the name is kept).
@@ -1715,7 +1790,8 @@ export function parseSplit(raw: string): SplitSentence | null {
 
   // "Jay paid me", "Jay's paid", "Jay paid 10", "Jay paid me back £10 for dinner", "Jay sent me £20"
   const paid = t.match(/^(?<name>\p{L}[\p{L}-]{0,29})(?<has>'s| has| just| finally| already| now)* (?:paid|payed|sent|transferred|gave)(?<me> me back| me| back| up)?(?: (?<amt>§))?(?: back)?(?: (?:for|towards) (?<label>.+))?$/du);
-  if (paid && amounts.length <= 1) {
+  // "I paid £60 for dinner, split with Jay" is a new split, not a repayment ("Jay paid me £10 for dinner split" still is one).
+  if (paid && amounts.length <= 1 && !/\bsplit(?: it| that)? (?:with|between)\b/.test(t)) {
     const name = firstNameOf(at(paid, 'name'));
     const label = paid.groups?.label !== undefined ? labelOf(paid.groups.label) : undefined;
     // "Jay paid for dinner" (Jay covered it) and "Jay gave" are not repayments: a repayment says "me", "back", an amount or "has paid".
@@ -1765,7 +1841,8 @@ export function parseSplit(raw: string): SplitSentence | null {
   // A second "with" in the label ("split with Jay £60 at the cinema with Sam") hides a person: not read.
   if (what.label && /\b(?:with|between|among|amongst)\b/.test(what.label)) return null;
   const names = namesOf(at(m, 'names'));
-  if (names === 'group') return { kind: 'who', ...what };
+  if (names === 'group') return waysCount ? null : { kind: 'who', ...what };
   if (!names) return null;
+  if (waysCount !== undefined && waysCount !== names.length + 1) return null; // "3 ways with Jay" does not add up: not read
   return { kind: 'new', names, ...what };
 }
