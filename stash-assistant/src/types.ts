@@ -827,6 +827,9 @@ export interface UserState {
   splits?: SplitBill[];
   /** Task 11.2: how the person wants to be paid. Never sent to a model, never logged. */
   payee?: PayeeDetails;
+  /** Owner, 15 Nov 2026: pay links kept beside bank details (one per app: Monzo, PayPal…), so a split page shows the bank details to copy
+   *  AND a button for each app. Confirmed ones only. `payee` stays the main one (bank details when both were given). */
+  payLinks?: Extract<PayeeDetails, { kind: 'link' }>[];
   /** Task 12.2: the per-category plan the person said yes to. */
   categoryPlan?: CategoryPlan;
   /** Task 9.5: today's search and price-lookup counts (quota.ts). */
@@ -1039,6 +1042,8 @@ export interface SplitDraft {
    * the £60 at Dishoom already in your spending?". Yes: the split belongs to it (nothing logged). No: it is a new spend (logged).
    */
   askTxnId?: string;
+  /** Owner, 15 Nov 2026: the person said this bill is NOT that payment; the new spend's same-payment check skips it. */
+  notSameAs?: string;
 }
 
 /**

@@ -188,7 +188,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     expect(w.s().inbox.at(-1)!.text).toBe(copy.INBOX_PLACEHOLDER); // never kept as typed
 
     const yes = await w.say('yes');
-    expect(texts(yes)).toEqual(['Saved. Your split pages now show your account ending 4321.']);
+    expect(texts(yes)).toEqual(['Saved. Your split pages now show your account ending 4321. Send a monzo.me or paypal.me link too and I\'ll add a pay button.']);
     expect(w.s().payee).toMatchObject({ kind: 'gb_bank', accountName: NAME, sortCode: SORT_DIGITS, accountNumber: ACC, source: 'typed' });
     expect(w.s().payee!.confirmedAt).toBe(w.clock.now().toISOString());
     expect(w.s().flow).toBeUndefined();
@@ -431,7 +431,7 @@ describe('the linked bank\'s own account is offered first (provider fields NOT V
     expect(saved[0].text.endsWith('Use your Monzo account ending 4321 for people to pay you back?')).toBe(true);
     expect(texts(await w.say('yes'))).toEqual([copy.ASK_NAME]);
     expect(w.s().payee).toBeUndefined();
-    expect(texts(await w.say(NAME))).toEqual(['Saved. Your split pages now show your account ending 4321.']);
+    expect(texts(await w.say(NAME))).toEqual(['Saved. Your split pages now show your account ending 4321. Send a monzo.me or paypal.me link too and I\'ll add a pay button.']);
     expect(w.s().payee).toMatchObject({ kind: 'gb_bank', accountName: NAME, sortCode: SORT_DIGITS, accountNumber: ACC, source: 'bank' });
     expect(w.s().payee!.confirmedAt).toBeDefined();
     expect(w.s().bank!.payeeOffer).toBeUndefined();
@@ -657,7 +657,7 @@ describe('rework 1: a spend, an order, a date or a note is never read as bank de
     await w.say('yes');
     expect(texts(await w.say('Great'))).toEqual([copy.FULL_NAME]);
     expect(w.s().payee).toBeUndefined();
-    expect(texts(await w.say(NAME))).toEqual(['Saved. Your split pages now show your account ending 4321.']);
+    expect(texts(await w.say(NAME))).toEqual(['Saved. Your split pages now show your account ending 4321. Send a monzo.me or paypal.me link too and I\'ll add a pay button.']);
   });
 
   it('follow-up 1: money sent, transferred, given or owed beside numbers is not details: it goes the usual way, as with the flag unset', async () => {

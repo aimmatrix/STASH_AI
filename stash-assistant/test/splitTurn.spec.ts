@@ -212,7 +212,13 @@ describe('a split never logs a spend twice', () => {
           const ask = await w.say('split £60 dinner with Jay');
           expect(texts(ask), `${logged} +${gap}m`).toEqual([`Split £60 for dinner: £30 each for you and Jay. Is this the £60 you logged for ${words}?`]);
           clean(ask);
-          await w.say(answer);
+          const first = await w.say(answer);
+          if (answer === 'no') {
+            // Owner, 15 Nov 2026: "no" asks once more before a new spend is logged; nothing is saved yet.
+            expect(texts(first)).toEqual(['OK, not that one. Add £60 for dinner to your spending and save the split?']);
+            expect(w.s().splits ?? []).toHaveLength(0);
+            await w.say('yes');
+          }
           const sixties = w.s().txns.filter((t) => t.amount === -6000);
           expect(sixties, `${logged} +${gap}m ${answer}`).toHaveLength(answer === 'yes' ? 1 : 2);
           expect(w.s().splits).toHaveLength(1);
@@ -231,7 +237,13 @@ describe('a split never logs a spend twice', () => {
       expect(texts(ask)).toEqual(['Split £60 for dinner: £20 each for you, Jay and Priya. Is this the £60 Dishoom payment already in your spending?']);
       clean(ask);
       const spent = w.spent();
-      await w.say(answer);
+      const first = await w.say(answer);
+      if (answer === 'no') {
+        expect(texts(first)).toEqual(['OK, not that one. Add £60 for dinner to your spending and save the split?']);
+        expect(w.s().splits ?? []).toHaveLength(0);
+        expect(w.spent()).toBe(spent);
+        await w.say('yes');
+      }
       const sp = w.s().splits![0];
       if (answer === 'yes') {
         expect(sp.spendTxnId).toBe('bank_dishoom');
@@ -248,7 +260,8 @@ describe('a split never logs a spend twice', () => {
     w.s().bank = { provider: 'truelayer', accounts: [{ id: 'acc1', type: 'TRANSACTION', name: 'Current' }], ownNames: [], status: 'ok' } as UserState['bank'];
     w.s().txns.push({ id: 'bank_dishoom', date: MON, amount: -6000, description: 'DISHOOM LONDON 4821', counterparty: 'Dishoom', type: 'card', account: 'acc1' } as Txn);
     await w.say('split £60 dinner with Jay and Priya');
-    const out = await w.say('no');
+    await w.say('no');
+    const out = await w.say('yes');
     clean(out);
     // (task 11.2: the message's one question is now the first split's "How should people pay you back?"; the same-payment question
     // about the Dishoom payment is still not asked)
@@ -309,6 +322,7 @@ describe('a split never logs a spend twice', () => {
       const spent = w.spent();
       expect(texts(await w.say('split £60 dinner with Priya'))).toEqual(['Split £60 for dinner: £30 each for you and Priya. Is this the £60 you logged for dinner?']);
       const out = await w.say(answer);
+      if (answer === 'no') await w.say('yes');
       if (answer === 'yes') {
         expect(texts(out)).toEqual([copy.alreadySplit()]);
         expect(w.s().splits).toHaveLength(1);
@@ -333,7 +347,7 @@ describe('a split never logs a spend twice', () => {
 
   it('"split that" with nothing just logged asks which, and saves nothing', async () => {
     const w = await world();
-    expect(texts(await w.say('split that with Jay'))).toEqual([copy.whichAmount(['Jay'])]);
+    expect(texts(await w.say('split that with Jay'))).toEqual(['Which one do you want to split with Jay? Just say the amount, like "£39.80" for Asos or "£6.82" for Tfl Travel Ch.']);
     expect(w.s().flow).toBeUndefined();
   });
 
@@ -343,7 +357,7 @@ describe('a split never logs a spend twice', () => {
     await w.say('split that with Jay');
     await w.say('yes');
     w.later(1);
-    expect(texts(await w.say('split that with Priya'))).toEqual([copy.whichAmount(['Priya'])]); // the newest change is now the split, not a spend
+    expect(texts(await w.say('split that with Priya'))).toEqual(['Which one do you want to split with Priya? Just say the amount, like "£39.80" for Asos or "£6.82" for Tfl Travel Ch.']); // the newest change is now the split, not a spend
     expect(texts(await w.say('split the lunch with Priya'))).toEqual([copy.askAmount(['Priya'], 'lunch')]);
     expect(w.s().splits).toHaveLength(1);
   });
@@ -453,7 +467,7 @@ describe('who owes me, Jay paid, cancel, and undo for each', () => {
   it('cancel the dinner split, and undo it', async () => {
     const w = await withDinner();
     const before = touched(w.s());
-    expect(texts(await w.say('cancel the dinner split'))).toEqual(["Cancelled the dinner split. Its page won't work any more."]);
+    expect(texts(await w.say('cancel the dinner split'))).toEqual(["Cancelled the dinner split. Its page won't work any more, and the payment stays in your spending."]);
     const sp = w.s().splits![0];
     expect(sp.cancelledAt).toBe(w.clock.now().toISOString());
     expect(sp.people.every((p) => p.status === 'cancelled')).toBe(true);

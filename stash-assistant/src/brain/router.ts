@@ -1211,6 +1211,10 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
   const draft = flow.draft;
   const plan = splitAnswer(state, draft, answer, { today: snap.today });
   if (plan.kind === 'say') return say(c, 'reply', plan.text);
+  if (plan.kind === 'ask_log') {
+    state.flow = { type: 'split', awaiting: 'confirm', draft: plan.draft, at: nowIso(c) };
+    return say(c, 'question', plan.text);
+  }
   const made = createSplit(state, draft, { now: c.now, today: snap.today, ...(plan.spendTxnId ? { spendTxnId: plan.spendTxnId } : {}) });
   const { split } = made;
   let lines: ReturnType<typeof splitSavedMessages> | undefined;

@@ -163,6 +163,29 @@ function titleCase(raw: string): string {
   return w.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()) || 'bank';
 }
 
+/** Words that point at "the last thing I paid" rather than naming it: "split the last one", "my last payment", "the last bill". */
+const LAST_WORDS = /^(?:(?:my|the|that)\s+)?(?:last|latest|most recent)(?:\s+(?:one|payment|spend|bill|purchase|transaction))?$/i;
+
+/**
+ * Owner, 15 Nov 2026: with a bank linked, the bill is already in the spending ("£18 at Nando's"), so "split that bill with Jay" means
+ * that payment. When nothing was just logged or read: the card payments (and text logs) today or yesterday that no split holds, newest
+ * first. One: it is read back with its name and amount for a yes ("Split £18 for Nandos: £9 each…"). Several: Stash asks which, naming
+ * the newest two. A bill (direct debit, standing order), a move between own accounts, cash out or a refund is never one of them.
+ */
+export function recentCardSpends(state: UserState, o: { today: IsoDay }): Txn[] {
+  const yesterday = addDays(o.today, -1);
+  const hits = state.txns.filter((t) => t.amount < 0 && (t.date === o.today || t.date === yesterday)
+    && (t.type === 'card' || t.type === 'cash_manual') && !heldBySplit(state, t.id));
+  return [...hits].sort((a, b) => (a.date === b.date ? state.txns.indexOf(b) - state.txns.indexOf(a) : a.date < b.date ? 1 : -1));
+}
+
+/** A short name for a payment ("NANDOS 1234 LONDON" -> "Nandos", "ASOS.COM" -> "Asos"); a text log keeps its own words. */
+export function payName(t: Txn): string | undefined {
+  if (isOwnLog(t)) return ownWords(t);
+  const name = titleCase(bankName(t)).replace(/\s+(?:Com|Co Uk|Co|Uk|Ltd|Limited|Plc|Stores?)$/i, '').trim();
+  return name && name !== 'Bank' ? name : undefined;
+}
+
 /** A recent payment that matches a label only ("split the taxi with Sam", "Jay owes me 25 for the gig"): exactly one, or null. */
 function byLabel(state: UserState, label: string, o: { now: Date; today: IsoDay }): Txn | null {
   const yesterday = addDays(o.today, -1);
@@ -293,7 +316,7 @@ export const SPLIT_ASK_MINUTES = 15;
 type SplitAsk = NonNullable<UserState['splitAsk']>;
 
 /** Asks for what the split still needs and remembers what it already has, so a short answer finishes it. */
-async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: SplitTurnCtx): Promise<true> {
+async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: SplitTurnCtx, options: copy.PayOption[] = []): Promise<true> {
   // A newer question retires an older read-back: a "yes" now answers this one, never saves the split asked about before.
   if (state.flow?.type === 'split') state.flow = undefined;
   state.splitAsk = { ...known, at: c.now.toISOString() };
@@ -303,7 +326,7 @@ async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: Spli
   if (known.names?.length && short > 0) {
     await c.say('question', copy.askWhoElse(known.names, known.ways ?? 0));
   } else if (known.names?.length && needsAmount) {
-    await c.say('question', known.ref === 'that' && !known.label ? copy.whichAmount(known.names) : copy.askAmount(known.names, known.label));
+    await c.say('question', known.ref === 'that' && !known.label ? copy.whichAmount(known.names, options, currency) : copy.askAmount(known.names, known.label));
   }
   else await c.say('question', copy.askWho(known.totalMinor, currency, known.label));
   return true;
@@ -412,12 +435,20 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
   } else {
     let total = s.totalMinor;
     if (total === undefined) {
-      const txn = s.ref === 'that' ? justLogged(state, c.now) : label ? byLabel(state, label, { now: c.now, today }) : null;
-      if (!txn) return askForRest(state, { names: s.names, ...(label ? { label } : {}), ...(s.ref ? { ref: s.ref } : {}) }, c);
+      const pointsBack = s.ref === 'that' || (!!label && LAST_WORDS.test(label.trim()));
+      if (pointsBack && label && LAST_WORDS.test(label.trim())) label = undefined;
+      const just = pointsBack ? justLogged(state, c.now) : null;
+      const recentOnes = pointsBack && !just ? recentCardSpends(state, { today }) : [];
+      const txn = just ?? (recentOnes.length === 1 ? recentOnes[0] : null) ?? (!pointsBack && label ? byLabel(state, label, { now: c.now, today }) : null);
+      if (!txn) {
+        const options = recentOnes.slice(0, 2).map((t) => ({ amountMinor: -t.amount, name: payName(t) }));
+        return askForRest(state, { names: s.names, ...(label ? { label } : {}), ...(pointsBack ? { ref: 'that' as const } : {}) }, c, options);
+      }
       if (heldBySplit(state, txn.id)) return reply(copy.alreadySplit());
       total = -txn.amount;
       link = { spendTxnId: txn.id };
       if (!label && isOwnLog(txn)) label = ownWords(txn);
+      if (!label && !just) label = payName(txn);
     }
     shares = splitEvenly(total, s.names, currency);
     if ('refused' in shares) return reply(refusal(shares.refused, { currency }));
@@ -440,7 +471,10 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
 // ---------------------------------------------------------------------------
 
 export type SplitAnswer = 'yes' | 'no' | 'cancel';
-export type SplitPlan = { kind: 'say'; text: string } | {
+export type SplitPlan = { kind: 'say'; text: string }
+  /** "No" to "Is this the £18 Nando's payment…?": nothing saved yet; asked once more before a new spend is logged (owner, 15 Nov). */
+  | { kind: 'ask_log'; draft: SplitDraft; text: string }
+  | {
   kind: 'save'; log: boolean; spendTxnId?: string;
   /** The person just said the new spend is NOT this payment: the same-payment check of that one log does not ask about it again. */
   notSameAs?: string;
@@ -459,15 +493,21 @@ export function splitAnswer(state: UserState, draft: SplitDraft, answer: SplitAn
     // Yes to a payment another split holds: it is that bill, already split; nothing saved, nothing logged.
     if (answer === 'yes' && there && heldBySplit(state, draft.askTxnId)) return { kind: 'say', text: copy.alreadySplit() };
     if (answer === 'yes' && there) return { kind: 'save', log: false, spendTxnId: draft.askTxnId };
-    // No (or the payment has gone since): a new spend, counted.
-    return { kind: 'save', log: true, ...(answer === 'no' && there ? { notSameAs: draft.askTxnId } : {}) };
+    // No: not that payment. Nothing is logged or saved without a second yes ("Add £18 for pizza to your spending and save the split?").
+    if (answer === 'no') {
+      const { askTxnId, ...rest } = draft;
+      const next: SplitDraft = { ...rest, logOnYes: true, ...(there ? { notSameAs: askTxnId } : {}) };
+      return { kind: 'ask_log', draft: next, text: copy.logInstead(next) };
+    }
+    // The payment has gone since: a new spend, counted.
+    return { kind: 'save', log: true };
   }
   if (draft.spendTxnId) {
     // The payment went (undone, or another split took it) while the question waited: say so, nothing saved.
     if (!state.txns.some((t) => t.id === draft.spendTxnId) || heldBySplit(state, draft.spendTxnId)) return { kind: 'say', text: copy.whichSpend() };
     return { kind: 'save', log: false, spendTxnId: draft.spendTxnId };
   }
-  return { kind: 'save', log: draft.logOnYes === true };
+  return { kind: 'save', log: draft.logOnYes === true, ...(draft.notSameAs ? { notSameAs: draft.notSameAs } : {}) };
 }
 
 let seq = 0;

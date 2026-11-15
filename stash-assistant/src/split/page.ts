@@ -40,6 +40,8 @@ export interface SplitPageView {
   people: SplitPagePerson[];
   /** Only once the person said yes to them (PayeeDetails.confirmedAt). */
   payee: PublicPayee | null;
+  /** Owner, 15 Nov 2026: extra pay links shown as buttons beside the bank details (allowed ones only). */
+  links?: { url: string }[];
 }
 
 export const esc = (s: string): string =>
@@ -89,6 +91,10 @@ export function buildSplitView(state: UserState, split: SplitBill): SplitPageVie
       status: p.status === 'paid' ? 'paid' : p.status === 'claimed' ? 'claimed' : 'open',
     })),
     payee: publicPayee(state.payee, [state.profile.currency, split.currency]),
+    links: (state.payLinks ?? [])
+      .map((l) => publicPayee(l, [state.profile.currency, split.currency]))
+      .filter((l): l is Extract<PublicPayee, { kind: 'link' }> => l?.kind === 'link')
+      .map((l) => ({ url: l.url })),
   };
 }
 
@@ -131,7 +137,48 @@ const sortCodeShown = (s: string) => {
   return d.length === 6 ? `${d.slice(0, 2)}-${d.slice(2, 4)}-${d.slice(4)}` : s;
 };
 
+/** One outlined button per pay app ("Pay £9 with Monzo ↗"); the amount and reference go in the link where the app allows. */
+function linkButtons(urls: string[], v: SplitPageView, p: SplitPagePerson): { html: string; hint: boolean } {
+  const amount = pageAmount(p.leftMinor, v.currency);
+  let hint = false;
+  const html = urls.map((u) => {
+    const link = payLinkFor(u, p.leftMinor, v.currency, p.ref);
+    if (!link) return '';
+    if (!link.amountFilled) hint = true;
+    return `<a class="btn-outline" href="${esc(link.url)}" rel="noopener noreferrer" target="_blank">${
+      esc(link.amountFilled ? `Pay ${amount} with ${link.railName}` : `Open ${link.railName}`)}<span aria-hidden="true"> ↗</span></a>`;
+  }).join('');
+  return { html, hint };
+}
+
 function howToPay(v: SplitPageView, p: SplitPagePerson): string {
+  const extra = (v.links ?? []).map((l) => l.url);
+  if (extra.length > 0 && v.payee?.kind !== 'link') {
+    const bank = v.payee ? bankBlock(v, p) : '';
+    const { html, hint } = linkButtons(extra, v, p);
+    if (!html) return bank || fallbackBlock(v);
+    if (!bank) return `<h2>Pay ${esc(v.asker)}</h2><div class="apps">${html}</div>${hint ? `<p class="hint">Enter ${esc(pageAmount(p.leftMinor, v.currency))}. Add the reference as the note if you can.</p>` : ''}<div class="fields">${field('Reference', p.ref, p.ref)}</div>`;
+    return `<h2>Pay ${esc(v.asker)} with an app</h2><div class="apps">${html}</div>${
+      hint ? `<p class="hint">Enter ${esc(pageAmount(p.leftMinor, v.currency))}. Add the reference as the note if you can.</p>` : ''}<p class="or"><span>or</span></p>${bank}`;
+  }
+  if (v.payee?.kind === 'link' && extra.length > 0) {
+    const { html, hint } = linkButtons([v.payee.url, ...extra], v, p);
+    if (html) {
+      return `<h2>Pay ${esc(v.asker)}</h2><div class="apps">${html}</div>${
+        hint ? `<p class="hint">Enter ${esc(pageAmount(p.leftMinor, v.currency))}. Add the reference as the note if you can.</p>` : ''}<div class="fields">${field('Reference', p.ref, p.ref)}</div>`;
+    }
+  }
+  return v.payee && v.payee.kind !== 'link' ? bankBlock(v, p) : singleBlock(v, p);
+}
+
+function fallbackBlock(v: SplitPageView): string {
+  return `<h2>How to pay</h2><p class="hint">Ask ${esc(v.asker)} how they'd like to be paid.</p>`;
+}
+
+/** The bank transfer section: each detail with its own Copy button (bank details only; see singleBlock). */
+const bankBlock = (v: SplitPageView, p: SplitPagePerson): string => singleBlock(v, p);
+
+function singleBlock(v: SplitPageView, p: SplitPagePerson): string {
   const amount = pageAmount(p.leftMinor, v.currency);
   const asker = esc(v.asker);
   const ref = field('Reference', p.ref, p.ref);

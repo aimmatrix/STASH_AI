@@ -16,7 +16,8 @@ export function nameList(names: string[]): string {
 
 /** Things said without "the" ("for dinner", "for drinks"); anything else gets it ("for the gig", "for the taxi"). */
 const NO_ARTICLE = /^(?:dinner|lunch|breakfast|brunch|supper|tea|drinks|food|coffee|coffees|takeaway|groceries|shopping|petrol|fuel|rent|bills)$/;
-const forLabel = (label?: string): string => (!label ? '' : NO_ARTICLE.test(label.toLowerCase()) ? ` for ${label}` : ` for the ${label}`);
+// A shop's own name ("Nandos", from the bank payment) takes no article: "for Nandos", not "for the Nandos".
+const forLabel = (label?: string): string => (!label ? '' : NO_ARTICLE.test(label.toLowerCase()) || /^\p{Lu}/u.test(label) ? ` for ${label}` : ` for the ${label}`);
 
 /** Every person owes the same (always so for an even split: the odd penny is the person's own). */
 function sameShare(people: { owedMinor: Pence }[]): Pence | null {
@@ -76,6 +77,11 @@ export function forwardText(d: { label?: string; people: { owedMinor: Pence }[];
 /** PAYEE_HOOK default (task 11.2 replaces it with its one question): no confirmed payee details yet. */
 export const PAYEE_NOT_YET = "The page doesn't show how to pay you yet.";
 
+/** "No" to "Is this the £18 … payment already in your spending?": one more yes before a new spend is logged and the split saved. */
+export function logInstead(d: { label?: string; totalMinor: Pence; currency: CurrencyCode }): string {
+  return `OK, not that one. Add ${amt(d.totalMinor, d.currency)}${forLabel(d.label)} to your spending and save the split?`;
+}
+
 export function notSaved(): string {
   return "OK, I haven't split it. Nothing's saved.";
 }
@@ -106,7 +112,13 @@ export function waysClash(ways: number, names: string[]): string {
 }
 
 /** "split that with Jay" with no spend just logged: which one, by its amount. */
-export function whichAmount(names: string[]): string {
+export type PayOption = { amountMinor: Pence; name?: string };
+export function whichAmount(names: string[], options: PayOption[] = [], currency?: CurrencyCode): string {
+  const named = currency ? options.filter((o) => o.name) : [];
+  if (named.length >= 2) {
+    const [a, b] = named.map((o) => `"${amt(o.amountMinor, currency!)}" for ${o.name}`);
+    return `Which one do you want to split with ${nameList(names)}? Just say the amount, like ${a} or ${b}.`;
+  }
   return `Which one do you want to split with ${nameList(names)}? Just say the amount, like "£60".`;
 }
 
@@ -184,7 +196,7 @@ export function paidWhich(i: { name: string; labels: string[] }): string {
 const splitName = (label?: string): string => (label ? `the ${label} split` : 'the split');
 
 export function cancelled(label?: string): string {
-  return `Cancelled ${splitName(label)}. Its page won't work any more.`;
+  return `Cancelled ${splitName(label)}. Its page won't work any more, and the payment stays in your spending.`;
 }
 
 export function cancelNone(): string {
