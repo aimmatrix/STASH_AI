@@ -698,6 +698,8 @@ export interface UserFlags {
   heldOverInfo?: { day: IsoDay; spent: Pence; allowance: Pence; overWeek: boolean; weekStart: IsoDay };
   lastProactiveDay?: IsoDay;      // day a proactive message (not over_alert) was sent (a send refused or not attempted does not set it)
   lastTemplateDay?: IsoDay;       // local day a WhatsApp template went outside the 24-hour window (at most one a day: transport/templates.ts)
+  /** Run 9 task 23.2 (AFFILIATE_ENABLED=1): the person's local day the affiliate disclosure line went (once a day: brain/findTurn.ts). */
+  affiliateNoteDay?: IsoDay;
   lastQueuedQuestionDay?: IsoDay; // day a queued question piggybacked
   /** Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): the local day and how many urgent split notes went that day (brain/urgent.ts, at most 3). */
   urgentDay?: IsoDay;
