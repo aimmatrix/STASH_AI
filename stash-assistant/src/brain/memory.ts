@@ -436,8 +436,8 @@ export function isNeverMind(raw: string): boolean {
   return /^(?:(?:ok(?:ay)?|oh|no|nah|actually|just|please|pls)[ ,]+)*forget (?:about )?it(?:[ ,]+(?:please|pls|thanks|thank you|mate))*$/.test(normaliseText(raw));
 }
 
-/** 'forget that' / 'forget the party' / 'forget everything'. Returns how many were forgotten, or null when it isn't a forget request or nothing saved matches. */
-export function forgetRequest(memories: MemoryItem[], raw: string, now: Date): number | null {
+/** 'forget that' / 'forget the party' / 'forget everything'. Returns how many were forgotten (deleted), or null when it isn't a forget request or nothing saved matches. */
+export function forgetRequest(memories: MemoryItem[], raw: string, _now: Date): number | null {
   if (isNeverMind(raw)) return null;
   const t = normaliseText(raw);
   const m = t.match(/^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering)\s+(.*)$/);
@@ -449,7 +449,14 @@ export function forgetRequest(memories: MemoryItem[], raw: string, now: Date): n
   else if (!what) hit = active.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 1); // 'forget that' = the latest
   else hit = active.filter((x) => what.split(/\s+/).some((w) => w.length > 2 && x.label.toLowerCase().includes(w)));
   if (hit.length === 0) return null; // nothing saved by that name: not a memory request, routing carries on
-  for (const x of hit) { x.status = 'forgotten'; x.at = now.toISOString(); }
+  // Run 9 task 24.1 (privacy, always on): what "forget" names is DELETED from the record, never kept marked forgotten. "Forget
+  // everything" also deletes the called-off plans, and any forget clears items an older build left marked forgotten.
+  const all = /\b(?:everything|all|all of it)\b/.test(m[1]);
+  const gone = new Set(hit);
+  for (let i = memories.length - 1; i >= 0; i -= 1) {
+    const x = memories[i];
+    if (gone.has(x) || x.status === 'forgotten' || (all && x.status === 'cancelled')) memories.splice(i, 1);
+  }
   return hit.length;
 }
 

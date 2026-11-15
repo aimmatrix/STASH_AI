@@ -39,7 +39,7 @@
 // Money is integer minor units with its currency on every row; the currency must be the country's. Rule A: a book price is evidence
 // for a shown item price, never a plan figure. Nothing here changes the week, the day or a logged amount.
 import { COUNTRIES } from '../bank/countries';
-import { diffDays } from '../clock';
+import { addDays, diffDays } from '../clock';
 import { hasAccountLikeText } from '../engine/categoryLibrary';
 import { isFamilyKey, looksLikePerson, merchantName, titleCaseKey } from '../engine/normalise';
 import { lookupMerchant, MERCHANTS } from '../fixtures/merchants';
@@ -348,6 +348,8 @@ export interface PriceBookBackend {
   searchedPut(row: SearchedPriceRow): void;
   searchedDelete(key: Pick<SearchedPriceRow, 'country' | 'shopKey' | 'itemKey' | 'loyalty'>): void;
   searchedCount(): number;
+  /** Run 9 task 24.1: deletes every searched row seen before this day. Returns how many went. */
+  searchedDeleteBefore(day: IsoDay): number;
 }
 
 /** The keyed hash of one person for one (country, shop, item). The store supplies it (its index key). */
@@ -436,7 +438,15 @@ export interface PriceBook {
   findSearched(q: { country: CountryCode; shopKey: string; itemKey: string; today: IsoDay }): PriceEvidence | null;
   /** How many searched rows are kept. */
   searchedSize(): number;
+  /**
+   * Run 9 task 24.1 (privacy, always on): deletes every searched row seen more than PRICE_ROW_DAYS before `today` (store/retention.ts
+   * runs it). Such a row is never reused (SEARCH_PRICE_FRESH_DAYS is shorter), so this changes no reply. Returns how many went.
+   */
+  pruneSearched(today: IsoDay): number;
 }
+
+/** Run 9 task 24.1: a searched price row is deleted once it was seen more than this many days ago (privacy policy section 2). */
+export const PRICE_ROW_DAYS = 30;
 
 const isDay = (d: unknown): d is IsoDay => {
   if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
@@ -1025,6 +1035,11 @@ export function createPriceBook(backend: PriceBookBackend, contributorHash: Cont
     },
 
     searchedSize: () => backend.searchedCount(),
+
+    pruneSearched(today) {
+      if (!isDay(today)) return 0; // FAIL-SAFE: no day we can trust, nothing deleted
+      return backend.searchedDeleteBefore(addDays(today, -PRICE_ROW_DAYS));
+    },
   };
 }
 
@@ -1061,5 +1076,10 @@ export function memoryPriceBackend(): PriceBookBackend {
     searchedPut: (r) => { searched.set(searchedId(r), { ...r }); },
     searchedDelete: (k) => { searched.delete(searchedId(k)); },
     searchedCount: () => searched.size,
+    searchedDeleteBefore(day) {
+      let n = 0;
+      for (const [id, r] of searched) if (r.seenDay < day) { searched.delete(id); n += 1; }
+      return n;
+    },
   };
 }

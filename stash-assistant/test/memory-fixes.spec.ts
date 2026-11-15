@@ -129,7 +129,8 @@ describe('forget and delete leave a waiting flow alone', () => {
     await s.say('going out friday');
     const out = await s.say('forget the night out');
     expect(out[0].text).toBe('Done, forgotten.');
-    expect(s.state.memories?.[0].status).toBe('forgotten');
+    // Run 9 task 24.1: forget DELETES the plan (it used to stay, marked forgotten).
+    expect(s.state.memories ?? []).toHaveLength(0);
   });
 });
 

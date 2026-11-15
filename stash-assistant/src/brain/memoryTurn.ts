@@ -75,11 +75,16 @@ export function memoryTurn(
       // "forget my Clubcard", "forget Tesco", "forget my bank details", and "forget everything" across memories and knowledge.
       const known = forgetKnowledgeRequest(state, raw, o.now);
       if (forgot !== null || known !== null) {
+        dropForgotten(state);
+        if (isForgetEverything(raw)) dropClosedOwes(state);
         return knowledgeCopy.knowledgeForgotten({
           removed: (forgot ?? 0) + (known?.items.length ?? 0), namedPayee: known?.namedPayee ?? false, payeeRemoved: known?.payee ?? false,
         });
       }
-    } else if (forgot !== null) return copy.forgotten(forgot);
+    } else if (forgot !== null) {
+      if (isForgetEverything(raw)) dropClosedOwes(state);
+      return copy.forgotten(forgot);
+    }
   }
   if (asksWhatIRemember(raw)) {
     if (!o.knowledge) return copy.remembered(activeMemories(memories, today), today);
@@ -145,7 +150,52 @@ function forgetAllAsk(state: UserState, today: IsoDay): string | null {
 export function forgetEverythingNow(state: UserState, now: Date): string {
   forgetRequest(memoriesOf(state), 'forget everything', now);
   forgetAllNow(state, now);
+  dropForgotten(state);
+  dropClosedOwes(state);
   return knowledgeCopy.FORGET_ALL_DONE;
+}
+
+// ---- Run 9 task 24.1: "forget" deletes, it does not hide (privacy policy section 5) -------------------------------------------
+//
+// Always on (a privacy fix): with every switch unset there is no knowledge and no owe note, so nothing here changes anything.
+
+/**
+ * Deletes every knowledge item marked forgotten (knowledge.ts marks them; this takes them out of the record), apart from two kinds
+ * that hold an instruction, not something about the person:
+ *  - a no_ask item: a forgotten one is the marker of "you can ask about Tesco again" (knowledge.ts reopenAsk), which shouldAsk reads;
+ *  - a usual_basket item: a forgotten one stays as a bare marker (shop key only, its items wiped) so the forgotten basket is never
+ *    worked out again from the same receipts (basketAsk.ts usualItems). FAIL-SAFE: a marker costs a basket line not offered; without
+ *    it the basket the person asked Stash to forget would come back.
+ */
+export function dropForgotten(state: UserState): void {
+  const list = state.knowledge;
+  if (!Array.isArray(list)) return;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const k = list[i];
+    if (k.status !== 'forgotten' || k.kind === 'no_ask') continue;
+    if (k.kind === 'usual_basket') { k.value = ''; continue; }
+    list.splice(i, 1);
+  }
+}
+
+/**
+ * "Forget everything" (the yes, or the one-step forget with knowledge off) deletes every CLOSED owe note (paid or cancelled), with the
+ * friend's name on it. Open notes stay: they are live reminders the person set, and the ask never named them. An undo of an older owe
+ * change then finds no record and says so (oweTurn.ts undoOwe returns null).
+ */
+export function dropClosedOwes(state: UserState): void {
+  const list = state.owes;
+  if (!Array.isArray(list)) return;
+  for (let i = list.length - 1; i >= 0; i -= 1) if (list[i].status !== 'open') list.splice(i, 1);
+  // The undo history held a copy of each deleted note (its friend's name too). The entry stays in place, so a bare "undo" never
+  // reaches past it to an older change, but it is emptied and marked done: nothing of the note is left and nothing is put back.
+  const kept = new Set(list.map((r) => r.id));
+  for (const u of state.undo ?? []) {
+    if (u.change.kind !== 'owe' || kept.has(u.change.oweId)) continue;
+    u.change.name = '';
+    u.change.before = null;
+    u.undone = true;
+  }
 }
 
 /**
