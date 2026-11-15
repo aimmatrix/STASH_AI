@@ -803,7 +803,8 @@ export function normalizeOfferCandidate(
                 },
                 // A search excerpt has no trustworthy age, whatever the provider says.
                 verification: c.fromSearchExcerpt === true ? 'price_found' : verificationFor(sourceObservedAt, retrievedAtIso),
-                // Affiliate wrapping happens AFTER ranking and never feeds back into it.
+                // Affiliate wrapping happens AFTER ranking and never feeds back into it: only in the outbound reply text
+                // (search/affiliate.ts, task 23.2), so every offer, kept find and price-book row holds the raw page link.
                 affiliateUrl: null,
             },
         },

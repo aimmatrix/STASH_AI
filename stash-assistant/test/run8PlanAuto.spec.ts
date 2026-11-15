@@ -474,3 +474,75 @@ describe('with the switch unset, "0", "true" or " 1": every change still asks, b
     }
   }, 120_000);
 });
+
+// ---- run 9 task 20.1 (R1): a bare "undo" only undoes the last thing -----------------------------------------------------------------
+// The router's rule (brain/lastThing.ts isLastTurn): the automatic change is "that" only while nothing from them and nothing from Stash
+// came after the review that made it. Otherwise the router reads "undo" as before; naming the budget still reaches it for 7 days.
+
+describe('run 9 task 20.1: a bare "undo" after something else leaves the automatic change alone', () => {
+  const changedTargets = [['Food', 6500], ['Transport', 3200], ['Shopping', 1300], [EVERYTHING_ELSE, 12_000]];
+  const targetsOf = (w: W) => w.s().categoryPlan!.targets.map((t) => [t.category, t.weeklyMinor]);
+  const untouched = (w: W, out: string[]) => {
+    expect(out.join(' ')).not.toContain('budget by category back');
+    expect(targetsOf(w)).toEqual(changedTargets);
+    expect(w.s().planAuto?.last?.undone).toBeUndefined();
+    expect(w.s().planAuto?.blockedUntil).toBeUndefined(); // no category frozen
+  };
+
+  it('repro 1: an event saved, then "undo": the budget is not put back and nothing is frozen; the event stays', async () => {
+    const w = await world();
+    await toFourth(w);
+    w.at('2026-12-07', '12:00');
+    await w.say('going out for drinks on friday');
+    const memories = structuredClone(w.s().memories ?? []);
+    expect(memories.length).toBeGreaterThan(0);
+    untouched(w, texts(await w.say('undo')));
+    expect(w.s().memories ?? []).toEqual(memories);
+  });
+
+  it('repro 2: three days on, "what can i spend today", then "undo": the budget is not put back', async () => {
+    const w = await world();
+    await toFourth(w);
+    w.at('2026-12-09', '09:00');
+    await w.say('what can i spend today');
+    untouched(w, texts(await w.say('undo')));
+  });
+
+  it('"undo" straight after the review still puts it back', async () => {
+    const w = await world();
+    const { plan: before } = await toFourth(w);
+    w.at('2026-12-06', '19:00');
+    expect(texts(await w.say('undo'))[0]).toContain('back as it was');
+    expect(w.s().categoryPlan).toEqual(before);
+  });
+
+  it('day 5, after other texts: "undo the budget change" and "put my budget back" still name it', async () => {
+    for (const named of ['undo the budget change', 'put my budget back']) {
+      const w = await world();
+      const { plan: before } = await toFourth(w);
+      w.at('2026-12-09', '09:00');
+      await w.say('what can i spend today');
+      w.at('2026-12-11', '09:00');
+      expect(texts(await w.say(named))[0], named).toContain('back as it was');
+      expect(w.s().categoryPlan, named).toEqual(before);
+    }
+  });
+
+  it('a message from Stash after the review: a bare "undo" is the router\'s', async () => {
+    const w = await world();
+    await toFourth(w);
+    w.edit((st) => { st.outbox.push({ id: 'out_x', userId: st.profile.userId, kind: 'reply', text: 'Hi', at: londonAt('2026-12-07', '08:30').toISOString() }); });
+    w.at('2026-12-07', '12:00');
+    untouched(w, texts(await w.say('undo')));
+  });
+
+  it('FAIL-SAFE: a change saved without its turn (before this fix): a bare "undo" is the router\'s; the named one still works', async () => {
+    const w = await world();
+    const { plan: before } = await toFourth(w);
+    w.edit((st) => { delete (st.planAuto!.last as { turn?: unknown }).turn; });
+    w.at('2026-12-07', '12:00');
+    untouched(w, texts(await w.say('undo')));
+    expect(texts(await w.say('undo the budget change'))[0]).toContain('back as it was');
+    expect(w.s().categoryPlan).toEqual(before);
+  });
+});

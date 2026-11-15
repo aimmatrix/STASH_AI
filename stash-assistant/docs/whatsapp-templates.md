@@ -86,6 +86,7 @@ waits until the person next texts.
 | `split_paid` | `stash_split_paid` | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "Max paid £30 for dinner." as its own message (`src/brain/urgent.ts`). Outside the window only as this template; with no SID (or today's template gone) it waits and goes first thing the next time the window opens. Never dropped; at most 3 urgent notes a person a day |
 | `split_check` | `stash_split_check` | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "£30 came in from A SMITH. Is this from Max? I'll mark it paid." as its own message, one at a time. Same rules as `split_paid`; a yes or no is read for 24 hours or until Stash's next question |
 | `owe_reminder` | `stash_owe_reminder` | Run 8, tasks 17.1 / 17.3: the reminder for money the person owes ("I owe Jay £20"). Same rules as `split_paid`; task 17.3 sends it |
+| `large_payment` | `stash_large_payment` | Run 9, task 23.1, `LARGE_PAYMENT_ENABLED=1` only: the big payment note ("£240 went to Currys today. That leaves you £31 for today."). The day's one message (a part, `scheduler.ts largePart`), or with `URGENT_NOTES_ENABLED=1` its own message at once (same rules as `split_paid`). Outside the window only as this template, carrying the largest payment; with no SID it waits for the window |
 
 ## 4. The templates
 
@@ -370,6 +371,35 @@ person typed. Until a SID is set they wait for the window. Rule C: Stash never m
 - **Variables:** 1 the friend's first name as the person typed it, e.g. `Jay`; 2 the amount owed, e.g. `£20`
 - **Env:** `WA_TEMPLATE_OWE_REMINDER_EN_GB`, `WA_TEMPLATE_OWE_REMINDER_EN`
 - **Sent by:** task 17.3 (`OWE_ENABLED`), `oweReminderTemplate`, through `brain/urgent.ts`.
+
+### Big payment note (run 9, task 23.1; draft)
+
+Owner question 189: like Solon's push in the app. Inside the window it goes as free text (it may add "and 2 more payments over £100");
+outside it only as this template, which carries the largest payment. Until a SID is set it waits for the window.
+
+#### stash_large_payment
+- **Category:** UTILITY. About a payment out of the person's own account that their bank sync just brought.
+- **Body:** `Big payment: {{1}} went to {{2}} {{3}}. That leaves you {{4}} for today.`
+- **Variables:** 1 the amount, e.g. `£240`; 2 the merchant as the bank shows it, cleaned, e.g. `Currys`; 3 `today` or `yesterday`; 4 today's figure as "what can I spend today" says it, e.g. `£31`
+- **Env:** `WA_TEMPLATE_LARGE_PAYMENT_EN_GB`, `WA_TEMPLATE_LARGE_PAYMENT_EN`
+- **Sent by:** `scheduler.ts largePart` (kind `large_payment`, the day's one message) or `brain/urgent.ts sendUrgent` (with `URGENT_NOTES_ENABLED=1`), `largePaymentTemplate`.
+
+### Run 9 messages that need no template (replies inside the window)
+
+These are new in run 9 but are only ever replies to the person's own text, so they go inside the 24-hour window as free text and
+need no template or approval. Recorded here so the submission list is complete.
+
+- **Locked out, payments paused** (task 22.1, `BANK_REQUIRED=1`): the locked reply (`copy/linking.ts relinkLocked`, `paused`, only when the provider accepted the pause) gains
+  "Your subscription payments are paused until then.". It answers a text (`bankRequiredTurn`); the scheduler sends nothing proactive while
+  locked, so it never needs a template.
+- **Bank removed** (task 21.1, `MULTI_BANK_ENABLED=1`): "Are you sure? Reply REMOVE to disconnect Monzo." and "Done, Monzo is
+  disconnected. Your past payments stay." (`copy/banks.ts removeAsk`, `removeDone`, `removeDoneNeedBank`). Replies only. The silent
+  30-day disconnect while stopped (task 21.3) sends nothing.
+- **STOP and START** (task 21.3, `STOP_BANK_ENABLED=1`): the one STOP confirmation gains "Your bank is still connected, but I won't
+  read it while you're stopped. Reply REMOVE BANK to disconnect it, or DELETE MY DATA to erase everything." (`copy/banks.ts
+  stopBankLine`; without `MULTI_BANK_ENABLED` the line names DELETE MY DATA only). START after the 30 days adds one line with a link
+  to connect the bank again. Both are the `optout` kind, inside the window only. The Twilio sandbox's own STOP wording is Twilio's,
+  not ours, and is unchanged.
 
 ### Waitlist (task 8.9)
 

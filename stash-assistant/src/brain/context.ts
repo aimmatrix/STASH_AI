@@ -208,6 +208,9 @@ export function threadTurns(state: UserState): { from: 'user' | 'stash'; text: s
   return turns.map(({ from, text, at }) => ({ from, text, at }));
 }
 
+/** Run 9 task 24.1: the names on owe notes are never sent to a model (always redacted to PERSON_STAND_IN). */
+export const OWE_NAMES_TO_MODEL = false;
+
 /**
  * PERSON_NAMES_RULE (task 8.4): the bank names of the people this person pays or is paid by, each with the words a model sees
  * instead ('J SMITH' -> 'someone'), and their own full name -> their first name. A name is a person's when the payment is to or from
@@ -228,6 +231,10 @@ export function namesToRedact(state: UserState): [string, string][] {
     const key = normaliseKey(t);
     for (const n of [key, merchantName(t), t.counterparty, key ? titleCaseKey(key) : undefined]) add(n);
   }
+  // Run 9 task 24.1 (privacy, always on; OWE_NAMES_TO_MODEL is false): the friend named on any owe note, open or closed, is 'someone'
+  // in everything a model sees (the recent chat "I owe Jay £20 for dinner" included). The notes themselves never reach a prompt.
+  // SAFE DIRECTION: a shop or word that is also an owe name is replaced too (a reply is a little less specific); the name never goes.
+  if (!OWE_NAMES_TO_MODEL) for (const r of state.owes ?? []) add(r.name);
   const full = state.profile.name?.trim().replace(/\s+/g, ' ') ?? '';
   const first = firstNameOf(full);
   if (full && full !== first) out.set(full.toUpperCase(), first);

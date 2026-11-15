@@ -63,6 +63,11 @@ export interface Txn {
   cardName?: string;
   /** Set by the engine (engine/refunds.ts), never stored: on a refund, the id of the purchase it gives money back for. Only a matched refund lowers spending. */
   refundOf?: string;
+  /**
+   * Run 9 task 21.1 (written only with MULTI_BANK_ENABLED=1): the id of the bank record (BankSync.id) this payment came from, so each bank's
+   * sync, re-link and removal touches only its own payments. Absent: the first bank (state.bank), as every payment before the switch.
+   */
+  bankId?: string;
   /** Set by the engine (engine/moves.ts), never stored: a transfer out Stash cannot place (own account or spending?) and is asking about. It counts as spending while the question waits (UNCERTAIN_MONEY_RULE, engine/uncertain.ts) and the answer corrects it. */
   unsure?: true;
 }
@@ -286,6 +291,12 @@ export interface SubscriptionRecord {
    * owner decision of 11 Nov 2026, question 82). Remembered here so it is asked once per subscription, not on every tick.
    */
   founderPause?: FounderPauseRecord;
+  /**
+   * Run 9 task 22.1 (BANK_REQUIRED=1 only; never written with it unset): collection paused because the person is locked out after the
+   * bank grace period (billing/bankPause.ts). `pausedAt`: the provider accepted the pause (or a founder pause with no end already held
+   * it). `failedAt`: the last pause or resume try that failed; the next waits BANK_PAUSE_RETRY_MS. Cleared when the lock lifts.
+   */
+  bankPause?: { pausedAt?: IsoTime; failedAt?: IsoTime };
 }
 
 /** What Stash last asked the payment provider about pausing a founder's subscription (billing/founderPause.ts). */
@@ -367,6 +378,22 @@ export interface BankSync {
   consentExpiresAt?: IsoTime;
   /** Run 8 task 18.1 (BANK_REQUIRED=1 only): when Stash asked them to approve again before consentExpiresAt. Asked once per consent. */
   reapproveAskedAt?: IsoTime;
+  /** Run 9 task 21.1 (written only with MULTI_BANK_ENABLED=1, bank/banks.ts): a short random id for this bank record (Txn.bankId points at it). */
+  id?: string;
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the bank's name as the provider gave it ('Monzo'), for "my banks" and "remove Monzo". */
+  institution?: string;
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): when this connection was made. Run 9 task 21.2: also with CONSENT_WARN_ENABLED=1. */
+  linkedAt?: IsoTime;
+  /**
+   * Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only, bank/consent.ts): consentExpiresAt is an estimate (linkedAt + CONSENT_DAYS), not the
+   * provider's own date, so the re-approval ask says "around" the day. Gone once the provider gives a real date.
+   */
+  consentEstimated?: true;
+  /**
+   * Run 9 task 21.3 (STOP_BANK_ENABLED=1 only, bank/stopped.ts): the person was stopped for STOPPED_DISCONNECT_DAYS, so this bank was
+   * revoked at the provider and its credential dropped (status 'needs_relink', no token until START asks them to link again).
+   */
+  stoppedDisconnectedAt?: IsoTime;
 }
 
 /** A real messaging app Stash can text on. The simulator is always on beside it. */
@@ -386,7 +413,9 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
   // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1, owner question 147): their own message, at once (brain/urgent.ts).
   | 'split_paid'           // "Max paid £30 for dinner."
   | 'split_check'          // "£30 came in from A SMITH. Is this from Max? I'll mark it paid."
-  | 'owe_reminder';        // "I owe Jay £20": the reminder (task 17.3)
+  | 'owe_reminder'         // "I owe Jay £20": the reminder (task 17.3)
+  // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only, nothing sends it with the switch unset): the big payment note (brain/largePaymentTurn.ts).
+  | 'large_payment';       // "£240 went to Currys today. That leaves you £31 for today."
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -698,6 +727,8 @@ export interface UserFlags {
   heldOverInfo?: { day: IsoDay; spent: Pence; allowance: Pence; overWeek: boolean; weekStart: IsoDay };
   lastProactiveDay?: IsoDay;      // day a proactive message (not over_alert) was sent (a send refused or not attempted does not set it)
   lastTemplateDay?: IsoDay;       // local day a WhatsApp template went outside the 24-hour window (at most one a day: transport/templates.ts)
+  /** Run 9 task 23.2 (AFFILIATE_ENABLED=1): the person's local day the affiliate disclosure line went (once a day: brain/findTurn.ts). */
+  affiliateNoteDay?: IsoDay;
   lastQueuedQuestionDay?: IsoDay; // day a queued question piggybacked
   /** Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): the local day and how many urgent split notes went that day (brain/urgent.ts, at most 3). */
   urgentDay?: IsoDay;
@@ -769,6 +800,22 @@ export interface UserState {
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
   bank?: BankSync;
+  /**
+   * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only; never written with it unset): the banks linked after the first one (state.bank stays the
+   * first). bank/banks.ts banksOf returns them all; at most MAX_BANKS in all.
+   */
+  moreBanks?: BankSync[];
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the "add a bank" link page (/link/<token>), valid for LINK_TTL_MS and used once. */
+  addBank?: { token: string; at: IsoTime; meta?: Record<string, string>; provider?: BankProviderId };
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): "remove Monzo" asked "Reply REMOVE": which record, and when (BANK_REMOVE_CONFIRM_MS). */
+  bankRemoveAsk?: { id: string; at: IsoTime };
+  /**
+   * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): banks the person removed, so linking the same bank again later lands its history once
+   * (its stored payments are matched, never counted twice). No credential, no account names: the provider, the bank's name, account ids.
+   */
+  removedBanks?: { id: string; provider: BankProviderId; institution?: string; accountIds: string[] }[];
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the last bank was removed (no bank until they link one; with BANK_REQUIRED=1 Stash waits for one). */
+  bankRemovedAt?: IsoTime;
   // Run 7 (task 9.1): declared only. Each is absent on every save until the task that owns it writes it; delete removes them all.
   /** Task 9.3: loyalty cards, usual shops and baskets, contacts, "stop asking about", household. */
   knowledge?: KnowledgeItem[];
@@ -1292,6 +1339,11 @@ export interface PlanAutoChange {
   changeMinor: Pence;
   before: CategoryPlan;
   after: CategoryPlan;
+  /**
+   * Run 9 task 20.1: how long the conversation was once the review carrying the change was sent (brain/lastThing.ts). A bare "undo"
+   * reaches the change only while it is still the last thing that happened. Absent on older saves (a bare "undo" is then the router's).
+   */
+  turn?: { inbox: number; outbox: number };
   /** Set once "undo" put it back. */
   undone?: boolean;
 }
@@ -1314,4 +1366,18 @@ export interface UserState {
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime };
   /** Run 8 task 18.2: automatic plan changes (PLAN_AUTO_ENABLED=1 only). */
   planAuto?: PlanAutoState;
+}
+
+// (declaration merging: run 9 task 23.1, LARGE_PAYMENT_ENABLED=1 only; never written with the switch unset)
+export interface UserFlags {
+  /** Payments out that arrived in a bank sync (not the history read at link or re-link) and may get the big payment note: their ids. */
+  largePaymentFresh?: string[];
+  /** When each waiting payment landed (an over-budget alert sent at or after it covers that payment: no note as well). */
+  largePaymentLandedAt?: Record<string, IsoTime>;
+  /** Payments the note already named (never noted twice): id, amount, merchant key and day, kept a few days. */
+  largePaymentNoted?: { id: string; amount: Pence; key: string; day: IsoDay }[];
+  /** "tell me about payments over £250": the person's own amount (minor units of their currency); absent = LARGE_PAYMENT_DEFAULT. */
+  largePaymentMinor?: Pence;
+  /** "stop telling me about big payments": no note until "tell me about big payments again". */
+  largePaymentOff?: boolean;
 }

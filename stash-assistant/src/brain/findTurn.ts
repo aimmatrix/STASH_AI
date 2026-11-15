@@ -35,6 +35,8 @@ import { isSupportedMarket } from '../search/offers';
 import { globalLeft, personLeft, searchKey, searchPaused } from '../search/quota';
 import { FIND_CHECKED_NOTE_HOURS, checkedOffer, findOptions, keptFind, offerSeenDay, type FindResult } from '../search/service';
 import type { KeptFindOption } from '../store/finds';
+import { affiliateOn, wrapFindReply } from '../search/affiliate';
+import { clearThreadMask, maskInThread } from '../transport/outbox';
 import * as copy from '../copy/find';
 import { LIMITS } from '../copy/format';
 import { refresh } from './context';
@@ -313,7 +315,14 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     } catch {
       remainingWeek = null;
     }
-    await deps.send(userId, 'reply', resultText(result, request, remainingWeek, Date.now(), timeZoneFor(fresh.profile)));
+    const text = resultText(result, request, remainingWeek, Date.now(), timeZoneFor(fresh.profile));
+    // Task 23.2 (AFFILIATE_ENABLED=1 with SKIMLINKS_ID): the reply is final above; only now are its product links wrapped, for the
+    // person only. Off: the reply goes exactly as before.
+    if (!affiliateOn(env)) {
+      await deps.send(userId, 'reply', text);
+      return;
+    }
+    await sendWithAffiliate(fresh, text, resultLinks(result, request), { deps, userId, env });
   })().catch(() => { deps.log?.('find: the second reply could not be sent'); });
   inFlight.add(job);
   void job.finally(() => { inFlight.delete(job); clear(); });
@@ -342,6 +351,46 @@ export function resultText(
     .filter((o) => checkedOffer(o, request))
     .map(toView);
   return copy.findResult({ options, remainingWeek }) ?? nothing;
+}
+
+/**
+ * Task 23.2: the product links a result's reply can show (copy/find.ts showableLink of every option it was built from), and nothing
+ * else: the only links search/affiliate.ts wrapFindReply may touch. Pure.
+ */
+export function resultLinks(result: FindResult | null, request: ShoppingRequestV1): string[] {
+  if (!result || (result.status !== 'ok' && result.status !== 'partial')) return [];
+  const urls = result.kept
+    ? result.kept.options.map((o) => o.url)
+    : [...result.offers, ...result.unconfirmedDelivery].filter((o) => checkedOffer(o, request)).map((o) => o.url);
+  return urls.map((u) => copy.showableLink(u)).filter((u): u is string => u !== null);
+}
+
+/**
+ * Task 23.2: sends a find reply with its product links wrapped (search/affiliate.ts wrapFindReply), and the disclosure line on the
+ * first such reply of the person's local day. The thread keeps the RAW links (transport/outbox.ts maskInThread: the outbox, the disk
+ * and so a model's thread never hold a wrapped link). The day is recorded only once the message was recorded for the person (not a
+ * stopped number). Nothing is logged here: the ID never reaches a log line.
+ */
+async function sendWithAffiliate(state: UserState, text: string, links: string[], c: { deps: Deps; userId: string; env: Env }): Promise<void> {
+  const { deps, userId, env } = c;
+  const today = toLocalIsoDay(deps.clock.now(), timeZoneFor(state.profile));
+  const w = wrapFindReply(text, links, { env, baseUrl: deps.baseUrl, disclosedToday: state.flags.affiliateNoteDay === today });
+  if (!w.wrapped) {
+    await deps.send(userId, 'reply', text);
+    return;
+  }
+  maskInThread(userId, w.sent, w.kept);
+  let sent;
+  try {
+    sent = await deps.send(userId, 'reply', w.sent);
+  } finally {
+    clearThreadMask(userId);
+  }
+  if (!w.disclosed || sent?.delivery?.status === 'stopped') return;
+  const now = deps.store.get(userId);
+  if (!now) return;
+  now.flags.affiliateNoteDay = today;
+  deps.store.put(now);
 }
 
 /**

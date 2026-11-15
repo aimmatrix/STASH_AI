@@ -33,7 +33,7 @@ import { signUp } from './support/signUp';
 import type { ShoppingRequestV1 } from '../src/search/contract';
 import type { Deps, LlmClient, Question, Store, Txn, UserState } from '../src/types';
 
-const SEARCH_ENV = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'test-parallel-key' };
+const SEARCH_ENV = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'test-parallel-key', SHARE_SEARCH_PRICES: '1' };
 const thrower = globalThis.fetch;
 const DAY = '2026-11-12';
 

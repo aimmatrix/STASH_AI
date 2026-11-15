@@ -26,20 +26,28 @@
 // (brain/linking.ts completeRelink) starts syncing again without touching their cash logs.
 //
 // Tokens are never logged: this file logs a user id, a provider and a status, nothing else.
-import type { Deps, IsoDay, OutboundMessage, Txn, UserState } from '../types';
+import type { BankSync, Deps, IsoDay, OutboundMessage, Txn, UserState } from '../types';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { merchantName, normaliseKey } from '../engine/normalise';
 import { afterNewTxns } from '../brain/events';
+import { noteSyncPayments } from '../brain/largePaymentTurn';
 import { newToken } from '../brain/identity';
 import { revokeLinked, stillThere } from '../brain/stop';
 import { maskUserId, safeText } from '../log';
 import { timeZoneFor } from './countries';
 import * as lc from '../copy/linking';
+import * as bc from '../copy/banks';
 import { bankStateFrom } from './state';
+import { syncBankPause } from '../billing/bankPause';
+import { applyConsentEnd } from './consent';
 import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
 import { KEY_ENV, VaultError, type Vault } from './vault';
+import {
+  MAX_BANKS, bankById, banksOf, dropRecord, ensureIds, heldOf, landAs, multiBankOn, newBankId, openCredential, otherOwnNames, ownedBy,
+  revokeRecord, sameBank, tagLegacy,
+} from './banks';
 
 /** A cash log and a bank payment of the same amount this many days apart (either way) are the same payment. Bank dates are often a day or three later (weekends). */
 export const MANUAL_MERGE_WINDOW_DAYS = 3;
@@ -81,6 +89,8 @@ export interface SyncOutcome {
   merged: number;
   /** Any message the reactive rules sent (an over-budget alert, a pay-landed note, a question). */
   messages: OutboundMessage[];
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): one of several banks' consent ended in this sync (its re-link part is owed now). */
+  brokeNow?: boolean;
 }
 
 const NOTHING = (status: SyncStatus): SyncOutcome => ({ status, added: 0, merged: 0, messages: [] });
@@ -145,6 +155,13 @@ export interface MergeOptions {
   contentDedupe?: boolean;
   /** The user's local day. A stored pending payment older than PENDING_MAX_DAYS that the bank does not list is dropped even when the list was incomplete. */
   today?: IsoDay;
+  /**
+   * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the OTHER banks' payments, which are not in `existing` and are never matched, merged or
+   * dropped here. They count only as candidates for a cash log, so a log that could be a payment at either bank is kept (never assumed).
+   */
+  others?: readonly Txn[];
+  /** Run 9 task 21.1: with contentDedupe, only the stored payments this says yes to are matched by day, amount and wording (the one record replaced). */
+  contentScope?: (t: Txn) => boolean;
 }
 
 export interface MergeResult {
@@ -170,7 +187,7 @@ export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], 
   const stored = new Map<string, number>();
   // By the day the bank booked it (a settled payment keeps its spend day in `date`; a new connection reports the booking day).
   const contentKey = (t: Txn) => `${t.bookedOn ?? t.date}|${t.amount}|${words(t.description)}`;
-  if (o.contentDedupe) for (const t of existing) if (!isCash(t) && !t.pending) stored.set(contentKey(t), (stored.get(contentKey(t)) ?? 0) + 1);
+  if (o.contentDedupe) for (const t of existing) if (!isCash(t) && !t.pending && (!o.contentScope || o.contentScope(t))) stored.set(contentKey(t), (stored.get(contentKey(t)) ?? 0) + 1);
 
   /**
    * The stored pending payment this booked one settles, or -1. Never assumed: the bank's own link first (reference); then, only when
@@ -246,7 +263,8 @@ export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], 
   if (o.mergeCash) {
     const cash = kept.filter((t) => isCash(t) && t.amount < 0);
     const newIds = new Set(added.map((t) => t.id));
-    const bank = [...kept.filter((t) => !isCash(t) && t.amount < 0 && !t.cashMatched), ...added.filter((t) => t.amount < 0)]
+    const bank = [...kept.filter((t) => !isCash(t) && t.amount < 0 && !t.cashMatched), ...added.filter((t) => t.amount < 0),
+      ...(o.others ?? []).filter((t) => !isCash(t) && t.amount < 0 && !t.cashMatched)]
       .filter((t) => t.type !== 'transfer_own');
     const fits = (c: Txn, n: Txn) => c.amount === n.amount && within(c.date, n.date, MANUAL_MERGE_WINDOW_DAYS);
     const gone = new Set<string>();
@@ -300,8 +318,7 @@ function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T>
 }
 
 /** The bank ended the consent: stop syncing and owe the user ONE re-link text. */
-export function consentEnded(state: UserState, now: Date): void {
-  const bank = state.bank;
+export function consentEnded(state: UserState, now: Date, bank: BankSync | undefined = state.bank): void {
   if (!bank || bank.status === 'needs_relink') return;
   bank.status = 'needs_relink';
   bank.relinkToken = newToken();
@@ -313,6 +330,8 @@ export function consentEnded(state: UserState, now: Date): void {
 export async function syncBank(
   deps: Deps, userId: string, now: Date, o: SyncOptions = { reason: 'daily' },
 ): Promise<SyncOutcome> {
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): every bank, each on its own. Unset: exactly as before.
+  if (multiBankOn()) return syncEveryBank(deps, userId, now, o);
   const state = deps.store.get(userId);
   const bank = state?.bank;
   const kit = deps.bank;
@@ -327,7 +346,7 @@ export async function syncBank(
   const mine = { at: Date.now() };
   inFlight.set(userId, mine);
   try {
-    return await withDeadline(runSync(deps, userId, now, o, () => inFlight.get(userId) === mine), SYNC_DEADLINE_MS, 'bank sync');
+    return await withDeadline(runSync(deps, userId, now, o, () => inFlight.get(userId) === mine, (s) => s?.bank), SYNC_DEADLINE_MS, 'bank sync');
   } catch (err) {
     // The bank did not answer in time (or something unexpected broke): the data stays as it was, the next sync tries again.
     deps.log?.(`bank sync ${maskUserId(userId)} (${bank.provider}): ${err instanceof SyncError ? safeText(err.message) : 'sync failed'}`);
@@ -338,13 +357,71 @@ export async function syncBank(
 }
 
 /**
+ * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): THE sync with several banks. Each bank is read on its own, one after the other, each with
+ * its own deadline: one bank failing (an outage, a consent that ended, a credential that cannot be opened) never stops another, and
+ * each lands only its own payments (runSync with `multi`). One sync at a time for a user, as before. The outcome is 'ok' when any bank
+ * was read; `brokeNow` says a bank's consent ended in this sync (the scheduler then sends the re-link part, as for one bank).
+ */
+async function syncEveryBank(deps: Deps, userId: string, now: Date, o: SyncOptions): Promise<SyncOutcome> {
+  const state = deps.store.get(userId);
+  const kit = deps.bank;
+  if (!state || !kit || banksOf(state).length === 0) return NOTHING('skipped');
+  if (ensureIds(state)) deps.store.put(state);
+  if (keyTrouble.get(kit.vault)?.paused.has(userId)) return NOTHING('skipped');
+  const running = inFlight.get(userId);
+  if (running && Date.now() - running.at < SYNC_STALE_MS) return NOTHING('skipped');
+  const mine = { at: Date.now() };
+  inFlight.set(userId, mine);
+  const outcomes: SyncOutcome[] = [];
+  try {
+    for (const id of banksOf(state).map((b) => b.id!)) {
+      if (inFlight.get(userId) !== mine) break; // overtaken (cannot happen while this holds the lock, but never write after it)
+      const live = deps.store.get(userId);
+      const bank = bankById(live, id);
+      if (!live || live !== state || !bank) continue;
+      if (bank.status !== 'ok' || !bank.credential) continue;
+      if (o.reason === 'on_demand' && bank.lastSyncAt && now.getTime() - new Date(bank.lastSyncAt).getTime() < ON_DEMAND_MIN_MINUTES * 60_000) continue;
+      if (keyTrouble.get(kit.vault)?.paused.has(userId)) break;
+      mine.at = Date.now(); // each bank has its own time: a slow first bank never makes the lock look dead while the next one runs
+      const before = bank.status;
+      try {
+        const out = await withDeadline(runSync(deps, userId, now, o, () => inFlight.get(userId) === mine, (s) => bankById(s, id), true), SYNC_DEADLINE_MS, 'bank sync');
+        outcomes.push(before === 'ok' && out.status === 'needs_relink' ? { ...out, brokeNow: true } : out);
+      } catch (err) {
+        deps.log?.(`bank sync ${maskUserId(userId)} (${bank.provider}): ${err instanceof SyncError ? safeText(err.message) : 'sync failed'}`);
+        outcomes.push(NOTHING('failed'));
+      }
+    }
+  } finally {
+    if (inFlight.get(userId) === mine) inFlight.delete(userId);
+  }
+  if (outcomes.length === 0) return NOTHING('skipped');
+  const status: SyncStatus = outcomes.some((x) => x.status === 'ok') ? 'ok'
+    : outcomes.some((x) => x.status === 'needs_relink') ? 'needs_relink'
+      : outcomes.some((x) => x.status === 'failed') ? 'failed' : 'skipped';
+  return {
+    status,
+    added: outcomes.reduce((n, x) => n + x.added, 0),
+    merged: outcomes.reduce((n, x) => n + x.merged, 0),
+    messages: outcomes.flatMap((x) => x.messages),
+    ...(outcomes.some((x) => x.brokeNow) ? { brokeNow: true } : {}),
+  };
+}
+
+/**
  * `stillMine()` is false once this sync has been given up on (its deadline passed, perhaps a newer sync has started): from then on
  * it lands nothing and decides nothing. The one thing it may still do is keep a new credential the bank issued to it, and only when
  * the stored credential is still the one this sync holds (a newer one is never overwritten with an older one).
  */
-async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, stillMine: () => boolean): Promise<SyncOutcome> {
+async function runSync(
+  deps: Deps, userId: string, now: Date, o: SyncOptions, stillMine: () => boolean,
+  /** The bank record this sync reads, found again in a (possibly newer) state: state.bank, or (MULTI_BANK_ENABLED=1) the record by id. */
+  pick: (s: UserState | undefined) => BankSync | undefined,
+  /** Run 9 task 21.1: one bank of several. Only this record's payments are matched (bank/banks.ts ownedBy); nothing else is touched. */
+  multi = false,
+): Promise<SyncOutcome> {
   const state = deps.store.require(userId);
-  const bank = state.bank!;
+  const bank = pick(state)!;
   const kit = deps.bank!;
   const log = (line: string) => deps.log?.(`bank sync ${maskUserId(userId)} (${bank.provider}): ${line}`);
   /**
@@ -352,7 +429,8 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
    * same id while the sync was out at the bank replaces it: then nothing this sync learned may be saved (it would bring the
    * removed user, and their sealed credential, back). The store hands out the live object, so this is an identity check.
    */
-  const sameRecord = () => deps.store.get(userId) === state;
+  // Run 9 task 21.1: with several banks the record must still be held too (removed while out at the bank: nothing is saved).
+  const sameRecord = () => deps.store.get(userId) === state && (!multi || pick(state) === bank);
   const discarded = () => { log('the user record was removed or replaced during the sync; its result is dropped'); return NOTHING('failed'); };
   const tz = timeZoneFor(state.profile);
   const today = toLocalIsoDay(now, tz);
@@ -364,7 +442,9 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
     // and this user's sync waits until the key works (a restart with the right key starts it again).
     const t = keyTrouble.get(kit.vault) ?? { reported: false, paused: new Set<string>() };
     keyTrouble.set(kit.vault, t);
-    t.paused.add(userId);
+    // Review 25.1 finding 2 (MULTI_BANK_ENABLED=1): only THIS bank is skipped; the user's other banks keep syncing. Opening a sealed
+    // credential is local (no provider call), so trying it again each sync costs nothing. One bank: the user waits, as before.
+    if (!multi) t.paused.add(userId);
     if (!t.reported) {
       t.reported = true;
       deps.log?.(`OPERATOR: stored bank credentials cannot be opened with ${KEY_ENV} (it is missing, lost or changed). Live bank sync is paused for the users it affects until it is fixed and the server restarted. Nobody is messaged.`);
@@ -374,7 +454,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
 
   /** The credential in the store right now, opened (undefined when there is none or it cannot be opened). */
   const stored = (): string | undefined => {
-    const b = deps.store.get(userId)?.bank;
+    const b = pick(deps.store.get(userId));
     try { return b?.credential ? kit.vault.open(b.credential, userId) : undefined; } catch { return undefined; }
   };
   /**
@@ -386,9 +466,10 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
   const keep = (next: string) => {
     const live = deps.store.get(userId);
     const current = stored();
-    if (live !== state || !live.bank || current !== held || next === current) return;
+    const liveBank = pick(live);
+    if (live !== state || !live || !liveBank || current !== held || next === current) return;
     try {
-      live.bank.credential = kit.vault.seal(next, userId);
+      liveBank.credential = kit.vault.seal(next, userId);
       deps.store.put(live);
       held = next;
     } catch (err) {
@@ -414,7 +495,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
         return NOTHING('failed');
       }
       if (!sameRecord()) return discarded();
-      consentEnded(state, now);
+      consentEnded(state, now, bank);
       deps.store.put(state);
       log('the bank consent has ended; waiting for the user to link again');
       return NOTHING('needs_relink');
@@ -439,7 +520,7 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
     if (failed.every((st) => st === 404)) {
       bank.accountsGoneSince ??= today;
       if (diffDays(bank.accountsGoneSince, today) >= ACCOUNTS_GONE_DAYS) {
-        consentEnded(state, now);
+        consentEnded(state, now, bank);
         deps.store.put(state);
         log('every account has been "not found" for days; waiting for the user to link again');
         return NOTHING('needs_relink');
@@ -452,8 +533,19 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
   }
   bank.accountsGoneSince = undefined;
 
-  const m = mergeFetched(state.txns, res.txns, { pendingComplete: res.pendingComplete, mergeCash: res.currency === state.profile.currency, today });
-  state.txns = m.kept;
+  let m: MergeResult;
+  if (multi) {
+    // Run 9 task 21.1: this bank's own payments (and the cash logs) only. Another bank's payment of the same day, amount and wording is
+    // never matched, merged or dropped for it, and a pending payment of another bank is never "gone" because this bank does not list it.
+    const mine = state.txns.filter((t) => isCash(t) || ownedBy(t, bank, state));
+    const others = state.txns.filter((t) => !isCash(t) && !ownedBy(t, bank, state));
+    const fetched = landAs(res.txns, bank, { otherNames: otherOwnNames(state, [bank]), heldIds: new Set(others.map((t) => t.id)) });
+    m = mergeFetched(mine, fetched, { pendingComplete: res.pendingComplete, mergeCash: res.currency === state.profile.currency, today, others });
+    state.txns = others.length > 0 ? [...others, ...m.kept] : m.kept;
+  } else {
+    m = mergeFetched(state.txns, res.txns, { pendingComplete: res.pendingComplete, mergeCash: res.currency === state.profile.currency, today });
+    state.txns = m.kept;
+  }
   let fresh = m.added;
   if (deps.library && fresh.length > 0) {
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
@@ -461,6 +553,10 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
   if (!sameRecord()) return discarded();
   if (failed.length === 0) bank.lastSyncDay = today;
   bank.lastSyncAt = now.toISOString();
+  // Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only; unset, nothing changes): the consent's end as the provider says it now (TrueLayer /me,
+  // UNVERIFIED until Terra T-B4 sandbox check), else the estimate from linkedAt (bank/consent.ts).
+  applyConsentEnd(bank, res.consentExpiresAt);
+  noteSyncPayments(state, fresh, o, now); // run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only; unset, nothing): the payments new in this sync
   deps.store.put(state);
 
   // Old days land silently; what is dated today goes through the reactive rules (unless the caller wants it quiet).
@@ -483,7 +579,12 @@ async function runSync(deps: Deps, userId: string, now: Date, o: SyncOptions, st
  * the one re-link text is cleared so a later expiry can send its own. Throws LinkError when the account is in
  * another currency (the history in the store would stop adding up).
  */
-export async function completeRelink(deps: Deps, state: UserState, linked: LinkedBank): Promise<{ added: number; merged: number }> {
+export async function completeRelink(deps: Deps, state: UserState, linked: LinkedBank, recordId?: string): Promise<{ added: number; merged: number }> {
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the re-link replaces the one record whose reconnect link this was, whichever bank they pick.
+  if (multiBankOn()) {
+    const r = await landBank(deps, state, linked, { kind: 'relink', ...(recordId ? { id: recordId } : {}) });
+    return { added: r.added, merged: r.merged };
+  }
   // A user linked before live sync existed has no bank state yet: linking again is how they get one.
   if (linked.currency !== state.profile.currency) {
     throw new LinkError("That account isn't in the same currency as your Stash, so I can't use it. Pick an account in your usual currency.");
@@ -512,8 +613,148 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
   // Possibly sent without a recent text from them (they finished the bank page from the re-link button): outside the WhatsApp window it
   // goes as its template (task 8.1). If it cannot go it is only logged: the syncing itself is what matters, and nothing else is owed.
-  const done = await deps.send(userId, 'reply', lc.relinkDone(), { template: bankRelinkedTemplate() ?? undefined });
+  // Run 9 task 22.1 (BANK_REQUIRED=1 only; unset there is no bank-lock pause and this is null): the lock lifted, so a bank-lock pause is
+  // resumed now and the confirmation says so in one line.
+  const payments = lc.paymentsBackLine(await syncBankPause(deps, state, now, { immediate: true }));
+  const done = await deps.send(userId, 'reply', lc.relinkDone(payments), { template: bankRelinkedTemplate() ?? undefined });
   if (deliveryNotSent(done)) deps.log?.(`relinked ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);
   if (stillThere(deps, state)) deps.store.put(state);
   return { added: fresh.length, merged: m.merged };
+}
+
+// ---------------------------------------------------------------------------
+// Several banks (run 9 task 21.1, MULTI_BANK_ENABLED=1 only)
+// ---------------------------------------------------------------------------
+
+/** How a new connection came in: the reconnect link of one record (its id), or an "add a bank" link page. */
+export type LandMode = { kind: 'relink'; id?: string } | { kind: 'add' };
+
+export const CURRENCY_MISMATCH = "That account isn't in the same currency as your Stash, so I can't use it. Pick an account in your usual currency.";
+
+/**
+ * A new bank connection lands (MULTI_BANK_ENABLED=1 only; the switch-off path is completeRelink above, unchanged):
+ *  - from a broken bank's reconnect link: it REPLACES that record, whichever bank they picked;
+ *  - from an "add a bank" link: the same bank as a record already held (same provider and name, or an account id already held:
+ *    bank/banks.ts sameBank) REPLACES that record; any other bank is ADDED (at most MAX_BANKS; past that it is refused and the new
+ *    consent is ended at the provider, since nothing of it is kept).
+ * A replaced record keeps its id, so its stored payments stay its own; another record that is the same bank as the new connection is
+ * folded into it (its credential revoked, its payments now the replaced record's), so one bank never has two connections.
+ * MONEY RULES:
+ *  - only the replaced record's payments (and the cash logs) are matched: by the provider's id, and by day, amount and wording only
+ *    inside the one record replaced (contentScope). Another bank's look-alike payment is never dropped or merged for it;
+ *  - a bank removed earlier and linked again takes back its old id (removedBanks), so its stored payments are matched once, never
+ *    counted twice;
+ *  - each replaced credential is revoked at the provider AFTER the new one is stored, best effort (bank/banks.ts revokeRecord: logged
+ *    without the token, never blocking), and never when it is the very credential the new connection uses (a Mono account id can be).
+ * Throws LinkError when the account is in another currency (the history would stop adding up), as completeRelink does.
+ */
+export async function landBank(
+  deps: Deps, state: UserState, linked: LinkedBank, mode: LandMode,
+): Promise<{ added: number; merged: number; outcome: 'added' | 'replaced' | 'none' }> {
+  if (linked.currency !== state.profile.currency) {
+    // Adding: nothing of the new consent is kept, so it is ended at the provider (a re-link leaves it, as completeRelink does).
+    if (mode.kind === 'add') await revokeLinked(deps, linked, state.profile.userId);
+    throw new LinkError(CURRENCY_MISMATCH);
+  }
+  if (linked.provider === 'demo') throw new LinkError('The demo bank cannot be added here.', false);
+  const userId = state.profile.userId;
+  const none = { added: 0, merged: 0, outcome: 'none' as const };
+  // Deleted (or replaced) while the bank page was open, or (adding) they texted STOP: nothing is saved and the new consent is ended.
+  if (!stillThere(deps, state) || (mode.kind === 'add' && state.profile.stopped)) { await revokeLinked(deps, linked, userId); return none; }
+  const now = deps.clock.now();
+  const today = toLocalIsoDay(now, timeZoneFor(state.profile));
+  tagLegacy(state);
+  ensureIds(state);
+  const banks = banksOf(state);
+  const matches = (b: BankSync) => sameBank(linked, heldOf(state, b));
+  const target = (mode.kind === 'relink' ? (mode.id ? bankById(state, mode.id) : state.bank) : undefined) ?? banks.find(matches);
+  const extras = banks.filter((b) => b !== target && matches(b));
+  if (!target && banks.length >= MAX_BANKS) {
+    await revokeLinked(deps, linked, userId);
+    throw new LinkError(`You can link up to ${MAX_BANKS} banks. Remove one first: reply "my banks" in the chat to see them.`, false);
+  }
+  const tomb = target ? undefined : (state.removedBanks ?? []).find((r) => sameBank(linked, r));
+  const id = target?.id ?? tomb?.id ?? newBankId();
+  // A second record of the same bank is folded in: its payments become this record's (matched by the provider's id only, never by content).
+  const extraIds = new Set(extras.map((b) => b.id!));
+  const folded = new Set(state.txns.filter((t) => t.bankId && extraIds.has(t.bankId)).map((t) => t.id));
+  if (folded.size > 0) state.txns = state.txns.map((t) => (folded.has(t.id) ? { ...t, bankId: id } : t));
+
+  const mine = state.txns.filter((t) => isCash(t) || t.bankId === id);
+  const others = state.txns.filter((t) => !isCash(t) && t.bankId !== id);
+  const fetched = landAs(linked.txns.filter((t) => t.date <= today), { id } as BankSync, {
+    otherNames: otherOwnNames(state, [...(target ? [target] : []), ...extras]), heldIds: new Set(others.map((t) => t.id)),
+  });
+  // Matching by day, amount and wording is for the SAME bank's payments given new ids by a new consent. A reconnect link where they
+  // picked another bank (a name on file that differs, no account in common) has nothing of the old bank's to match: nothing is matched
+  // by content then. With no name on file it cannot be told, so the match stays (the base behaviour: never a double count).
+  const targetHeld = target ? heldOf(state, target) : undefined;
+  const sameAsTarget = !!targetHeld && (sameBank(linked, targetHeld) || !targetHeld.institution);
+  const m = mergeFetched(mine, fetched, {
+    // Review 25.1 finding 1: a folded record IS the same bank as the new connection (sameBank), so its payments are matched by day,
+    // amount and wording too (a new consent gives new ids). The target's own payments only when it is the same bank (sameAsTarget).
+    pendingComplete: false, mergeCash: true, contentDedupe: sameAsTarget || Boolean(tomb) || folded.size > 0,
+    contentScope: (t) => t.bankId === id && (folded.has(t.id) || sameAsTarget || Boolean(tomb)), today, others,
+  });
+  state.txns = others.length > 0 ? [...others, ...m.kept] : m.kept;
+  let fresh = m.added;
+  if (deps.library && fresh.length > 0) {
+    fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
+    if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return none; }
+  }
+  const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log })!;
+  next.id = id;
+  next.institution = linked.institution;
+  next.linkedAt = now.toISOString();
+  const replaced = [...(target ? [target] : []), ...extras];
+  const kept = banksOf(state).filter((b) => !extras.includes(b)).map((b) => (b === target ? next : b));
+  if (!target) kept.push(next);
+  state.bank = kept[0];
+  if (kept.length > 1) state.moreBanks = kept.slice(1);
+  else delete state.moreBanks;
+  if (tomb) {
+    const rest = (state.removedBanks ?? []).filter((r) => r.id !== tomb.id);
+    if (rest.length > 0) state.removedBanks = rest; else delete state.removedBanks;
+  }
+  if (state.bankRemoveAsk && !bankById(state, state.bankRemoveAsk.id)) delete state.bankRemoveAsk;
+  delete state.bankRemovedAt;
+  if (state.onboarding && state.bank === next) {
+    state.onboarding.provider = linked.provider;
+    state.onboarding.institution = linked.institution;
+    state.onboarding.accounts = linked.accounts.length;
+  }
+  deps.store.put(state);
+  // The replaced credentials are ended at the provider now the new one is stored: best effort, never the new one itself.
+  for (const old of replaced) {
+    const clear = openCredential(deps, userId, old);
+    if (clear !== undefined && clear === linked.credential) continue;
+    await revokeRecord(deps, userId, old);
+  }
+  if (fresh.length > 0) await afterNewTxns(deps, userId, fresh, { source: 'bank', silent: true });
+  if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return none; }
+  const label = linked.institution.replace(/\s+/g, ' ').trim().slice(0, 40) || 'your bank';
+  // Run 9 task 22.1 (BANK_REQUIRED=1 only): if this lifted the lock, a bank-lock pause is resumed now, with one line in the confirmation.
+  const payments = lc.paymentsBackLine(await syncBankPause(deps, state, now, { immediate: true }));
+  const withPay = (t: string) => (payments ? `${t}\n${payments}` : t);
+  const done = mode.kind === 'relink'
+    ? await deps.send(userId, 'reply', lc.relinkDone(payments), { template: bankRelinkedTemplate() ?? undefined })
+    : await deps.send(userId, 'bank_linked', withPay(target ? bc.bankReplaced(label) : bc.bankAdded(label)));
+  if (deliveryNotSent(done)) deps.log?.(`bank landed ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);
+  if (stillThere(deps, state)) deps.store.put(state);
+  return { added: fresh.length, merged: m.merged, outcome: target ? 'replaced' : 'added' };
+}
+
+/**
+ * Removes one bank (MULTI_BANK_ENABLED=1 only; brain/banksTurn.ts after a REMOVE): the credential is revoked at the provider (best effort),
+ * then the record and its credential are dropped. Its payments already stored stay; nothing reads it again.
+ */
+export async function removeBank(
+  deps: Deps, state: UserState, id: string, now: Date,
+): Promise<{ rec: BankSync; revoked: 'none' | 'done' | 'failed' } | undefined> {
+  const rec = bankById(state, id);
+  if (!rec) return undefined;
+  const revoked = await revokeRecord(deps, state.profile.userId, rec);
+  const live = bankById(state, id);
+  if (live) dropRecord(state, live, now);
+  return { rec, revoked };
 }

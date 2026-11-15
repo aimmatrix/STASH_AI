@@ -47,6 +47,8 @@ export interface FindMemory {
   size(): number;
   /** Every row kept (audits and tests). */
   all(): KeptFind[];
+  /** Run 9 task 24.1: deletes every row checked before `before` (ISO), with no write (store/retention.ts). Returns how many went. */
+  pruneBefore?(before: string): number;
 }
 
 const ISO_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
@@ -90,5 +92,10 @@ export function memoryFindMemory(): FindMemory {
     },
     size: () => rows.size,
     all: () => [...rows.values()].map(copyKeptFind),
+    pruneBefore(before) {
+      let n = 0;
+      for (const [k, r] of rows) if (r.checkedAt < before) { rows.delete(k); n += 1; }
+      return n;
+    },
   };
 }

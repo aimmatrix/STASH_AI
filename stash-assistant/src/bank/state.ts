@@ -6,6 +6,7 @@ import { newToken } from '../brain/identity';
 import { maskUserId, safeText } from '../log';
 import { VaultError, type Vault } from './vault';
 import type { LinkedBank } from './types';
+import { applyConsentEnd, consentWarnOn } from './consent';
 
 /**
  * The sync state for a freshly linked bank, or null for the demo bank (its feed is the scheduler's persona replay).
@@ -24,7 +25,7 @@ export function bankStateFrom(
       o.log?.(`bank link ${maskUserId(o.userId)} (${linked.provider}): ${err instanceof VaultError ? safeText(err.message) : 'the credential was not stored'}; live sync is off for this user`);
     }
   }
-  return {
+  const rec: BankSync = {
     provider: linked.provider,
     ...(credential ? { credential } : {}),
     // Mono's account id IS the credential (it is the key to the account's data), so it is kept only sealed above.
@@ -38,6 +39,13 @@ export function bankStateFrom(
     ...(featureOn(process.env, 'BANK_REQUIRED') && linked.consentExpiresAt && Number.isFinite(Date.parse(linked.consentExpiresAt))
       ? { consentExpiresAt: new Date(linked.consentExpiresAt).toISOString() } : {}),
   };
+  // Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only; unset, the record is exactly as above): the link time and the consent's end, the
+  // provider's own date or (none given) linkedAt + CONSENT_DAYS, estimated (bank/consent.ts).
+  if (consentWarnOn()) {
+    rec.linkedAt = o.now.toISOString();
+    applyConsentEnd(rec, linked.consentExpiresAt);
+  }
+  return rec;
 }
 
 /** Task 11.2: the offer goes in only with SPLIT_ENABLED=1 and a vault; with the flag unset the record is exactly as before. */
@@ -77,7 +85,8 @@ export function payeeOfferFrom(linked: LinkedBank, vault: Vault, userId: string)
  */
 export function adoptEarlyLink(state: UserState, now: Date): boolean {
   const ob = state.onboarding;
-  if (state.bank || !ob?.linkedAt || (ob.provider !== 'truelayer' && ob.provider !== 'mono')) return false;
+  // Run 9 task 21.1: a person who removed their last bank (bankRemovedAt, MULTI_BANK_ENABLED=1 only) is not an early link.
+  if (state.bank || state.bankRemovedAt || !ob?.linkedAt || (ob.provider !== 'truelayer' && ob.provider !== 'mono')) return false;
   state.bank = {
     provider: ob.provider, accounts: [], ownNames: [], status: 'needs_relink',
     relinkToken: newToken(), relinkTokenAt: now.toISOString(), relinkOwed: true, relinkReason: 'upgrade',

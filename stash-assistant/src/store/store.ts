@@ -8,6 +8,7 @@ import { analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
 import { syncTimeZone } from '../bank/countries';
 import { createPriceBook, memoryPriceBackend } from '../prices/book';
 import { memoryFindMemory, type FindMemory } from './finds';
+import { retentionCutoffs, type PruneResult } from './retention';
 import type { AnalyticsEvent, NewAnalyticsEvent, Profile, Store, StoreEvent, StoreMeta, Txn, UserState } from '../types';
 
 interface FileShape { version: 1; meta: StoreMeta; users: Record<string, UserState> }
@@ -21,8 +22,11 @@ export interface StoreOptions {
   analyticsKey?: Buffer;
 }
 
-/** Task 16.2: the JSON store also keeps finds answered from memory (in memory only, never in its file). */
-export type JsonStore = Store & { finds: FindMemory };
+/**
+ * Task 16.2: the JSON store also keeps finds answered from memory (in memory only, never in its file). Run 9 task 24.1: it can prune
+ * like the SQLite store (store/retention.ts), but never does so by itself (the demo's out/ stays the same).
+ */
+export type JsonStore = Store & { finds: FindMemory; pruneOld(now: Date): PruneResult };
 
 export function createStore(opts: StoreOptions = {}): JsonStore {
   const file = opts.file ?? null;
@@ -127,6 +131,13 @@ export function createStore(opts: StoreOptions = {}): JsonStore {
     prices,
     finds,
     ping: () => true,
+    pruneOld(now) {
+      if (!Number.isFinite(now.getTime())) return { searchedPrices: 0, finds: 0, events: 0 };
+      const cut = retentionCutoffs(now);
+      const before = events.length;
+      for (let i = events.length - 1; i >= 0; i -= 1) if (events[i].at < cut.eventsBefore) events.splice(i, 1);
+      return { searchedPrices: prices.pruneSearched(cut.today), finds: finds.pruneBefore?.(cut.findsBefore) ?? 0, events: before - events.length };
+    },
   };
 }
 
