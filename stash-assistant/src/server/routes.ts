@@ -53,6 +53,9 @@ import {
 import { recordFailureByProviderId } from '../transport/outbox';
 import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
 import { featureOn } from '../features';
+import { reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS } from '../transport/presence';
+import { pickReaction, REACTION_EMOJI } from '../brain/reaction';
+import { isCommandText, isOptOutInput } from '../brain/stop';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, decodeSimImage, fetchMedia, type MediaFetchResult } from '../media/fetch';
 import { SCENARIOS } from '../types';
 import type { Channel, Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
@@ -342,6 +345,45 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const runHolding = (app: WaitlistApp, phone: string, text: string): void => {
     void holding.receive({ app, phone, text }).catch((err) => { log(`waitlist holding on ${app} failed (${errorName(err)})`); });
   };
+  // The typing bubble and a reaction on the person's text (TYPING_ENABLED=1 / REACTIONS_ENABLED=1, transport/presence.ts). Only for a
+  // text that goes to the brain from a known person who has not opted out, and never for STOP / START / HELP / DELETE or a text while a
+  // delete is being confirmed. Both are fire-and-forget: a slow or failing provider never delays the reply or the webhook's 200.
+  const typingOn = featureOn(env, 'TYPING_ENABLED');
+  const reactionsOn = featureOn(env, 'REACTIONS_ENABLED');
+  /**
+   * Starts the bubble and the reaction for one text. Returns `ready` (start the reply after it: at most TYPING_READY_CAP_MS) and
+   * `finish` (call when the reply is done, to stop the bubble's repeats). Off, or not for this text: ready at once, nothing sent.
+   */
+  const presence = (p: { app: Channel; phone: string; messageId: string; text: string }): { ready: Promise<void>; finish: () => void } => {
+    const none = { ready: Promise.resolve(), finish: () => {} };
+    if ((!typingOn && !reactionsOn) || !p.messageId) return none;
+    const state = store.findByPhone(p.phone);
+    if (!state || state.profile.stopped || isOptOutInput(state, p.text) || isCommandText(p.text)) return none;
+    const userId = state.profile.userId;
+    const sentBefore = state.outbox.length;
+    // A message has gone to them since this text came in (the reply, or the first of several): no more bubbles after it.
+    const replied = () => (store.get(userId)?.outbox.length ?? sentBefore) !== sentBefore;
+    let finish: () => void = () => {};
+    const ended = new Promise<void>((resolve) => { finish = resolve; });
+    const fail = (what: string) => (r: { error?: string }) => { log(`${p.app} ${what}: not shown (${r.error ?? 'error'})`); };
+    const reaction = reactionsOn ? pickReaction(p.text) : null;
+    let ready = Promise.resolve();
+    if (p.app === 'imessage') {
+      const cfg = loopConfig(env);
+      if (!cfg) return none;
+      // A 15-second bubble, shown again every 12 seconds while the reply is worked on, 3 times at most. LoopMessage hides it when the reply goes.
+      if (typingOn) ready = typingWhile(ended, (c) => typingIMessage(cfg, p.messageId, 15, providerFetch, c), { everyMs: 12_000, maxShows: 3, onFail: fail('typing'), replied });
+      if (reaction) void reactIMessage(cfg, p.phone, p.messageId, reaction, providerFetch).then((r) => { if (!r.ok) fail('reaction')(r); });
+      return { ready, finish };
+    }
+    const cfg = twilioConfig(env);
+    if (!cfg) return none;
+    // WhatsApp hides the bubble after 25 seconds, so it is shown again just before that, twice at most.
+    if (typingOn) ready = typingWhile(ended, (c) => typingWhatsApp(cfg, p.messageId, providerFetch, c), { everyMs: WHATSAPP_TYPING_MS - 3_000, maxShows: 2, onFail: fail('typing'), replied });
+    if (reaction) void reactWhatsApp().then((r) => { if (!r.ok) log(`whatsapp reaction ${REACTION_EMOJI[reaction]}: not sent (${r.error})`); });
+    return { ready, finish };
+  };
+
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
   // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=<hops> makes the rate limits use the address the
   // last trusted proxy saw (server/proxy.ts). Never the left-most X-Forwarded-For: the caller writes that one. Off by default.
@@ -787,7 +829,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
 
     // Replies go out through the REST API (so they land in the outbox), not TwiML.
     // Wait for the brain, but never past the cap: Twilio times out at 15 seconds.
-    const work = Promise.resolve()
+    const pres = door === 'brain' ? presence({ app: 'whatsapp', phone: from, messageId: sid, text: body }) : { ready: Promise.resolve(), finish: () => {} };
+    const work = pres.ready
       .then(() => door === 'brain'
         ? handlers.inbound({
           phone: from, text: body, channel: 'whatsapp',
@@ -796,6 +839,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
         })
         : sendDoorLine(door, 'whatsapp', from, body))
       .catch((err) => { log(`webhook inbound failed (${errorName(err)})`); });
+    void work.finally(pres.finish);
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
     await Promise.race([work, cap]);
@@ -833,7 +877,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (!inboundBySender.take(ev.phone).ok) { log('inbound rate limit: dropped an imessage text'); return { ok: true }; }
     if (door === 'holding') { runHolding('imessage', ev.phone, ev.text); return { ok: true }; } // task 8.9: never the brain
 
-    const work = Promise.resolve()
+    const pres = door === 'brain' ? presence({ app: 'imessage', phone: ev.phone, messageId: ev.messageId ?? '', text: ev.text }) : { ready: Promise.resolve(), finish: () => {} };
+    const work = pres.ready
       .then(() => door === 'brain'
         ? handlers.inbound({
           phone: ev.phone, text: ev.text, channel: 'imessage',
@@ -842,6 +887,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
         })
         : sendDoorLine(door, 'imessage', ev.phone, ev.text))
       .catch((err) => { log(`imessage inbound failed (${errorName(err)})`); });
+    void work.finally(pres.finish);
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
     await Promise.race([work, cap]);

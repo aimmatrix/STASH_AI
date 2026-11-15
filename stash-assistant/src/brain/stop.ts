@@ -54,6 +54,11 @@ const NO_RE = /^(?:no|nope|nah|cancel|never ?mind|dont|do not|dont delete|no tha
 export const isStopText = (raw: string): boolean => STOP_RE.test(plain(raw));
 export const isStartText = (raw: string): boolean => START_RE.test(plain(raw));
 export const isDeleteAskText = (raw: string): boolean => DELETE_ASK_RE.test(plain(raw));
+/** STOP, START, HELP, "delete my data" or a bare DELETE: the texts this module answers itself (no typing bubble, no reaction). */
+export const isCommandText = (raw: string): boolean => {
+  const p = plain(raw);
+  return STOP_RE.test(p) || START_RE.test(p) || HELP_RE.test(p) || DELETE_ASK_RE.test(p) || DELETE_CONFIRM_RE.test(p);
+};
 
 /**
  * Does this text belong to this module for this person? True for STOP, for every text from a stopped person, for "delete my data" and
