@@ -363,7 +363,12 @@ async function answerAsk(state: UserState, raw: string, c: SplitTurnCtx): Promis
   if (!names?.length || (totalMinor === undefined && !(ref === 'that' && justLogged(state, c.now)))) {
     return askForRest(state, { ...(names?.length ? { names } : {}), ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ref ? { ref } : {}) }, c);
   }
-  return startSplit(state, { kind: 'new', names, ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ref ? { ref } : {}) }, c);
+  // Terra round 7: the amount answers "Which one… like "£10" for eBay or "£3.59" for Tesco Extra": the one card payment of that amount
+  // is the bill (it is not asked about again as "already in your spending?").
+  const picked = ask.ref === 'that' && totalMinor !== undefined
+    ? recentCardSpends(state, { today: c.snap.today }).filter((t) => -t.amount === totalMinor) : [];
+  return startSplit(state, { kind: 'new', names, ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ref ? { ref } : {}) }, c,
+    picked.length === 1 ? picked[0] : undefined);
 }
 
 export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx): Promise<boolean> {
@@ -417,7 +422,7 @@ function refusal(r: SplitRefusal, o: { currency: CurrencyCode; name?: string; to
   }
 }
 
-async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'new' | 'owed' }>, c: SplitTurnCtx): Promise<boolean> {
+async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'new' | 'owed' }>, c: SplitTurnCtx, pick?: Txn): Promise<boolean> {
   const today = c.snap.today;
   const currency = currencyOf(state);
   const reply = async (text: string) => { await c.say('reply', text); return true; };
@@ -449,6 +454,10 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
       link = { spendTxnId: txn.id };
       if (!label && isOwnLog(txn)) label = ownWords(txn);
       if (!label && !just) label = payName(txn);
+    }
+    if (!link && pick && -pick.amount === total && !heldBySplit(state, pick.id)) {
+      link = { spendTxnId: pick.id };
+      if (!label) label = payName(pick);
     }
     shares = splitEvenly(total, s.names, currency);
     if ('refused' in shares) return reply(refusal(shares.refused, { currency }));

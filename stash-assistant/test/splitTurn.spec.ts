@@ -589,3 +589,16 @@ describe('Terra round 6 (15 Nov 2026)', () => {
     expect(w.s().txns.length).toBe(n - 1);
   });
 });
+
+describe('Terra round 7 (15 Nov 2026)', () => {
+  it('answering "Which one…" with an offered amount reads that payment back by name, without asking if it is already in spending', async () => {
+    const w = await world();
+    w.s().txns.push({ id: 'b_ebay', date: MON, amount: -1000, description: 'PAYPAL EBAY', type: 'card', account: 'acc1' } as Txn);
+    w.s().txns.push({ id: 'b_tesco', date: MON, amount: -359, description: 'TESCO EXTRA', type: 'card', account: 'acc1' } as Txn);
+    const ask = texts(await w.say('split that bill with Jay'))[0];
+    expect(ask).toMatch(/^Which one do you want to split with Jay\?/);
+    expect(texts(await w.say('£3.59'))).toEqual(['Split £3.59 for Tesco Extra: £1.79 for Jay, and £1.80 for you. Shall I save it?']);
+    await w.say('yes');
+    expect(w.s().splits![0].spendTxnId).toBe('b_tesco');
+  });
+});
