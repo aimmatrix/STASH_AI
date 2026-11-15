@@ -58,6 +58,7 @@ import { payeeTurn } from './payeeTurn';
 import { asParagraphs, comparisonReply, spendListReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
+import { largePaymentTurn } from './largePaymentTurn';
 import { isLastTurn, turnMark } from './lastThing';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
@@ -501,6 +502,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     Jay", and a yes or no to "Looks like you paid Jay £20. Mark it done?". Unset, oweTurn returns null before reading anything.
   const owe = oweTurn(state, raw, { snap, now: c.now, currency: currentCurrency(), answer: rr.intent.type === 'confirm' ? 'yes' : rr.intent.type === 'decline' ? 'no' : null });
   if (owe) { if (owe.undo) remember(c, owe.undo); return say(c, owe.kind, owe.reply); }
+  { const lp = largePaymentTurn(state, raw, { currency: currentCurrency() }); if (lp) return say(c, lp.kind, lp.reply); } // run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only): big payment settings
 
   // 1c. Task 11.4 (SPLIT_ENABLED=1, a split_paid question waiting): "yes half of it", "yes 10", "paid 10", "Jay paid £10" are read for
   //     that one share first: a part is recorded (never logged as a spend), a part word with no amount asks once how much, a plain

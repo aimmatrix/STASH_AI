@@ -31,6 +31,7 @@ import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { merchantName, normaliseKey } from '../engine/normalise';
 import { afterNewTxns } from '../brain/events';
+import { noteSyncPayments } from '../brain/largePaymentTurn';
 import { newToken } from '../brain/identity';
 import { revokeLinked, stillThere } from '../brain/stop';
 import { maskUserId, safeText } from '../log';
@@ -38,6 +39,7 @@ import { timeZoneFor } from './countries';
 import * as lc from '../copy/linking';
 import * as bc from '../copy/banks';
 import { bankStateFrom } from './state';
+import { syncBankPause } from '../billing/bankPause';
 import { applyConsentEnd } from './consent';
 import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
@@ -552,6 +554,7 @@ async function runSync(
   // Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only; unset, nothing changes): the consent's end as the provider says it now (TrueLayer /me,
   // UNVERIFIED until Terra T-B4 sandbox check), else the estimate from linkedAt (bank/consent.ts).
   applyConsentEnd(bank, res.consentExpiresAt);
+  noteSyncPayments(state, fresh, o, now); // run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only; unset, nothing): the payments new in this sync
   deps.store.put(state);
 
   // Old days land silently; what is dated today goes through the reactive rules (unless the caller wants it quiet).
@@ -608,7 +611,10 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
   // Possibly sent without a recent text from them (they finished the bank page from the re-link button): outside the WhatsApp window it
   // goes as its template (task 8.1). If it cannot go it is only logged: the syncing itself is what matters, and nothing else is owed.
-  const done = await deps.send(userId, 'reply', lc.relinkDone(), { template: bankRelinkedTemplate() ?? undefined });
+  // Run 9 task 22.1 (BANK_REQUIRED=1 only; unset there is no bank-lock pause and this is null): the lock lifted, so a bank-lock pause is
+  // resumed now and the confirmation says so in one line.
+  const payments = lc.paymentsBackLine(await syncBankPause(deps, state, now, { immediate: true }));
+  const done = await deps.send(userId, 'reply', lc.relinkDone(payments), { template: bankRelinkedTemplate() ?? undefined });
   if (deliveryNotSent(done)) deps.log?.(`relinked ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);
   if (stillThere(deps, state)) deps.store.put(state);
   return { added: fresh.length, merged: m.merged };
@@ -722,9 +728,12 @@ export async function landBank(
   if (fresh.length > 0) await afterNewTxns(deps, userId, fresh, { source: 'bank', silent: true });
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return none; }
   const label = linked.institution.replace(/\s+/g, ' ').trim().slice(0, 40) || 'your bank';
+  // Run 9 task 22.1 (BANK_REQUIRED=1 only): if this lifted the lock, a bank-lock pause is resumed now, with one line in the confirmation.
+  const payments = lc.paymentsBackLine(await syncBankPause(deps, state, now, { immediate: true }));
+  const withPay = (t: string) => (payments ? `${t}\n${payments}` : t);
   const done = mode.kind === 'relink'
-    ? await deps.send(userId, 'reply', lc.relinkDone(), { template: bankRelinkedTemplate() ?? undefined })
-    : await deps.send(userId, 'bank_linked', target ? bc.bankReplaced(label) : bc.bankAdded(label));
+    ? await deps.send(userId, 'reply', lc.relinkDone(payments), { template: bankRelinkedTemplate() ?? undefined })
+    : await deps.send(userId, 'bank_linked', withPay(target ? bc.bankReplaced(label) : bc.bankAdded(label)));
   if (deliveryNotSent(done)) deps.log?.(`bank landed ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);
   if (stillThere(deps, state)) deps.store.put(state);
   return { added: fresh.length, merged: m.merged, outcome: target ? 'replaced' : 'added' };

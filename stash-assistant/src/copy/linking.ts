@@ -128,9 +128,10 @@ export function relinkGraceAsk(url: string, i: { asOf: string | null; daysLeft: 
 }
 
 /** After the grace period: every message gets this, with the link. A paying person is told their subscription is still on. */
-export function relinkLocked(url: string, i: { asOf: string | null; paying: boolean }): string {
+export function relinkLocked(url: string, i: { asOf: string | null; paying: boolean; paused?: boolean }): string {
   const figures = i.asOf ? ` Your figures are as of ${i.asOf}.` : '';
-  const pay = i.paying ? '\nYour subscription is still on. Reply BILLING to manage it.' : '';
+  // Run 9 task 22.1: `paused` only when the payment provider accepted the pause (billing/bankPause.ts); never claimed otherwise.
+  const pay = i.paused ? `\n${PAYMENTS_PAUSED_LINE}` : i.paying ? '\nYour subscription is still on. Reply BILLING to manage it.' : '';
   return `Stash is paused until you link your bank again.${figures} It takes a minute:\n${url}${pay}`;
 }
 
@@ -157,9 +158,24 @@ export function samePaymentNo(): string {
   return "OK, I've kept both.";
 }
 
-/** They linked again. */
-export function relinkDone(): string {
-  return "You're linked again. I'm reading your latest spending now.";
+/** They linked again. Run 9 task 22.1: `payments` = the one line about a bank-lock pause ending (paymentsBackLine), if any. */
+export function relinkDone(payments?: string | null): string {
+  const base = "You're linked again. I'm reading your latest spending now.";
+  return payments ? `${base}\n${payments}` : base;
+}
+
+/** Run 9 task 22.1: the lock message's line when collection is paused (the provider accepted it). */
+export const PAYMENTS_PAUSED_LINE = 'Your subscription payments are paused until then.';
+
+/**
+ * Run 9 task 22.1: the one line when the lock lifts and a bank-lock pause was in place. 'resumed': the provider accepted the resume.
+ * 'resume_failed': it is being retried (billing/bankPause.ts), so it says it is under way, not done. Anything else (no pause, or a founder
+ * period that still covers now): no line.
+ */
+export function paymentsBackLine(outcome: string | null | undefined): string | null {
+  if (outcome === 'resumed') return 'Your subscription payments are back on.';
+  if (outcome === 'resume_failed') return "I'm switching your subscription payments back on.";
+  return null;
 }
 
 export function linkUnavailable(country: CountryCode): string {

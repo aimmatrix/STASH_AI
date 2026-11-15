@@ -42,9 +42,10 @@ export function removeWhich(labels: string[]): string {
 }
 
 /** Removed. The payments already stored stay. */
-export function removeDone(label: string, o: { revokeFailed: boolean }): string {
+export function removeDone(label: string, o: { revokeFailed: boolean; payments?: string | null }): string {
   const tail = o.revokeFailed ? " I couldn't reach the bank, so please remove Stash in your banking app too." : ' Your past payments stay.';
-  return `Done, ${label} is disconnected.${tail}`;
+  // Run 9 task 22.1: removing the broken bank lifted the lock, and a bank-lock pause ended (copy/linking.ts paymentsBackLine).
+  return `Done, ${label} is disconnected.${tail}${o.payments ? `\n${o.payments}` : ''}`;
 }
 
 /** Removed the last bank with BANK_REQUIRED=1: Stash needs a bank, and here is a link. */

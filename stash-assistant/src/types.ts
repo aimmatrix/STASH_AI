@@ -291,6 +291,12 @@ export interface SubscriptionRecord {
    * owner decision of 11 Nov 2026, question 82). Remembered here so it is asked once per subscription, not on every tick.
    */
   founderPause?: FounderPauseRecord;
+  /**
+   * Run 9 task 22.1 (BANK_REQUIRED=1 only; never written with it unset): collection paused because the person is locked out after the
+   * bank grace period (billing/bankPause.ts). `pausedAt`: the provider accepted the pause (or a founder pause with no end already held
+   * it). `failedAt`: the last pause or resume try that failed; the next waits BANK_PAUSE_RETRY_MS. Cleared when the lock lifts.
+   */
+  bankPause?: { pausedAt?: IsoTime; failedAt?: IsoTime };
 }
 
 /** What Stash last asked the payment provider about pausing a founder's subscription (billing/founderPause.ts). */
@@ -407,7 +413,9 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
   // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1, owner question 147): their own message, at once (brain/urgent.ts).
   | 'split_paid'           // "Max paid £30 for dinner."
   | 'split_check'          // "£30 came in from A SMITH. Is this from Max? I'll mark it paid."
-  | 'owe_reminder';        // "I owe Jay £20": the reminder (task 17.3)
+  | 'owe_reminder'         // "I owe Jay £20": the reminder (task 17.3)
+  // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only, nothing sends it with the switch unset): the big payment note (brain/largePaymentTurn.ts).
+  | 'large_payment';       // "£240 went to Currys today. That leaves you £31 for today."
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -1358,4 +1366,18 @@ export interface UserState {
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime };
   /** Run 8 task 18.2: automatic plan changes (PLAN_AUTO_ENABLED=1 only). */
   planAuto?: PlanAutoState;
+}
+
+// (declaration merging: run 9 task 23.1, LARGE_PAYMENT_ENABLED=1 only; never written with the switch unset)
+export interface UserFlags {
+  /** Payments out that arrived in a bank sync (not the history read at link or re-link) and may get the big payment note: their ids. */
+  largePaymentFresh?: string[];
+  /** When each waiting payment landed (an over-budget alert sent at or after it covers that payment: no note as well). */
+  largePaymentLandedAt?: Record<string, IsoTime>;
+  /** Payments the note already named (never noted twice): id, amount, merchant key and day, kept a few days. */
+  largePaymentNoted?: { id: string; amount: Pence; key: string; day: IsoDay }[];
+  /** "tell me about payments over £250": the person's own amount (minor units of their currency); absent = LARGE_PAYMENT_DEFAULT. */
+  largePaymentMinor?: Pence;
+  /** "stop telling me about big payments": no note until "tell me about big payments again". */
+  largePaymentOff?: boolean;
 }

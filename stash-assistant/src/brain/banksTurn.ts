@@ -20,6 +20,8 @@ import { removeBank } from '../bank/sync';
 import * as bc from '../copy/banks';
 import { addBankUrl } from './linking';
 import { plain } from './stop';
+import { syncBankPause } from '../billing/bankPause';
+import { paymentsBackLine } from '../copy/linking';
 
 export interface BanksTurnResult { reply: string; kind: OutboundKind }
 
@@ -106,5 +108,7 @@ async function remove(state: UserState, rec: BankSync, ctx: BanksCtx): Promise<B
   if (banksOf(state).length === 0 && bankRequiredOn() && !ctx.stopped) {
     return { reply: bc.removeDoneNeedBank(label, addBankUrl(ctx.deps, state)), kind: 'link' };
   }
-  return { reply: bc.removeDone(label, { revokeFailed: out?.revoked === 'failed' }), kind: 'reply' };
+  // Run 9 task 22.1 (BANK_REQUIRED=1 only): removing the broken bank while another works lifts the lock: a bank-lock pause is resumed now.
+  const payments = paymentsBackLine(await syncBankPause(ctx.deps, state, ctx.now, { immediate: true }));
+  return { reply: bc.removeDone(label, { revokeFailed: out?.revoked === 'failed', payments }), kind: 'reply' };
 }

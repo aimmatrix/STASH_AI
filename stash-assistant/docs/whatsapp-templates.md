@@ -86,6 +86,7 @@ waits until the person next texts.
 | `split_paid` | `stash_split_paid` | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "Max paid £30 for dinner." as its own message (`src/brain/urgent.ts`). Outside the window only as this template; with no SID (or today's template gone) it waits and goes first thing the next time the window opens. Never dropped; at most 3 urgent notes a person a day |
 | `split_check` | `stash_split_check` | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "£30 came in from A SMITH. Is this from Max? I'll mark it paid." as its own message, one at a time. Same rules as `split_paid`; a yes or no is read for 24 hours or until Stash's next question |
 | `owe_reminder` | `stash_owe_reminder` | Run 8, tasks 17.1 / 17.3: the reminder for money the person owes ("I owe Jay £20"). Same rules as `split_paid`; task 17.3 sends it |
+| `large_payment` | `stash_large_payment` | Run 9, task 23.1, `LARGE_PAYMENT_ENABLED=1` only: the big payment note ("£240 went to Currys today. That leaves you £31 for today."). The day's one message (a part, `scheduler.ts largePart`), or with `URGENT_NOTES_ENABLED=1` its own message at once (same rules as `split_paid`). Outside the window only as this template, carrying the largest payment; with no SID it waits for the window |
 
 ## 4. The templates
 
@@ -370,6 +371,18 @@ person typed. Until a SID is set they wait for the window. Rule C: Stash never m
 - **Variables:** 1 the friend's first name as the person typed it, e.g. `Jay`; 2 the amount owed, e.g. `£20`
 - **Env:** `WA_TEMPLATE_OWE_REMINDER_EN_GB`, `WA_TEMPLATE_OWE_REMINDER_EN`
 - **Sent by:** task 17.3 (`OWE_ENABLED`), `oweReminderTemplate`, through `brain/urgent.ts`.
+
+### Big payment note (run 9, task 23.1; draft)
+
+Owner question 189: like Solon's push in the app. Inside the window it goes as free text (it may add "and 2 more payments over £100");
+outside it only as this template, which carries the largest payment. Until a SID is set it waits for the window.
+
+#### stash_large_payment
+- **Category:** UTILITY. About a payment out of the person's own account that their bank sync just brought.
+- **Body:** `Big payment: {{1}} went to {{2}} {{3}}. That leaves you {{4}} for today.`
+- **Variables:** 1 the amount, e.g. `£240`; 2 the merchant as the bank shows it, cleaned, e.g. `Currys`; 3 `today` or `yesterday`; 4 today's figure as "what can I spend today" says it, e.g. `£31`
+- **Env:** `WA_TEMPLATE_LARGE_PAYMENT_EN_GB`, `WA_TEMPLATE_LARGE_PAYMENT_EN`
+- **Sent by:** `scheduler.ts largePart` (kind `large_payment`, the day's one message) or `brain/urgent.ts sendUrgent` (with `URGENT_NOTES_ENABLED=1`), `largePaymentTemplate`.
 
 ### Waitlist (task 8.9)
 

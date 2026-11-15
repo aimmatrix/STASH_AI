@@ -33,6 +33,7 @@ import { stripeWhy } from '../server/stripe';
 import { founderEndDay, founderList, isFounder, type FounderEnv, type FounderList } from './founders';
 import { paymentProvider } from './provider';
 import { billingRuns } from './subscription';
+import { bankPauseHeld } from './bankPause';
 
 /** How long after a failed pause or resume the next try waits (a sane pace: four tries a day, not one a minute). */
 export const FOUNDER_PAUSE_RETRY_MS = 6 * 60 * 60 * 1000;
@@ -110,6 +111,14 @@ export async function settleFounderPause(deps: Pick<Deps, 'store' | 'billing' | 
   };
   if (step.do === 'note_resumed') {
     remember({ ...sub.founderPause, resumedAt: now.toISOString(), failedAt: undefined });
+    return true;
+  }
+  // Run 9 task 22.1: while a bank-lock pause is held (billing/bankPause.ts) the provider is already paused with no end. A call now would
+  // end it early (a resume) or give it an end (a pause until the founder's last free day) while the person is still locked out, so the
+  // step is only remembered; when the lock lifts, syncBankPause gives the founder's own end back (or resumes, if it is over).
+  if (bankPauseHeld(sub)) {
+    if (step.do === 'pause') remember({ pausedAt: sub.founderPause?.pausedAt && !sub.founderPause.resumedAt ? sub.founderPause.pausedAt : now.toISOString(), resumesAt: step.resumesAt ? step.resumesAt.toISOString() : null });
+    else remember({ ...sub.founderPause, resumedAt: now.toISOString(), failedAt: undefined });
     return true;
   }
   const what = step.do === 'pause' ? 'pause' : 'resume';

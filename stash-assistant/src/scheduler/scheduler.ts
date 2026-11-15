@@ -31,6 +31,7 @@ import { nextQuestion } from '../engine/questions';
 import { noAskCoversQuestion } from '../brain/knowledge';
 import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked, splitQuestionCarriedBy } from '../brain/splitPaid';
 import { sendUrgent } from '../brain/urgent';
+import { largeNoteDue, largePaymentOn } from '../brain/largePaymentTurn';
 import { oweOn, urgentNotesOn } from '../features';
 import { splitOn } from '../brain/splitTurn';
 import { occurrencesBetween, weekReview } from '../engine/week';
@@ -43,6 +44,7 @@ import { dueTomorrow, isLinking, relinkMessage } from '../brain/linking';
 import { promisedLater } from '../brain/promised';
 import { founderClock, settleTrialPrice, trialDue, trialPhase, updatesStopped } from '../brain/trial';
 import { founderPausePlan, settleFounderPause } from '../billing/founderPause';
+import { bankPausePlan, syncBankPause } from '../billing/bankPause';
 import { billingDue } from '../billing/notes';
 import { withCurrency } from '../money';
 import * as memoryCopy from '../copy/memory';
@@ -242,6 +244,12 @@ export async function tickUser(deps: Deps, userId: string, now: Date, opts: Tick
     await settleFounderPause(deps, state, now);
     if (deps.store.get(userId) !== state) return [];
   }
+  // Run 9 task 22.1: while BANK_REQUIRED has locked the person, their subscription payments are paused (and resumed when the lock lifts).
+  // Nothing is awaited unless a step is due. A person deleted meanwhile is gone: nothing more runs for them.
+  if (bankPausePlan(state, now)) {
+    await syncBankPause(deps, state, now);
+    if (deps.store.get(userId) !== state) return [];
+  }
   const { day, runs } = planTick({ userId, now, tz: timeZoneFor(state.profile), fired: state.flags.slotsFired, graceMinutes: opts.graceMinutes });
   const firstSight = state.flags.slotsFired === undefined;
   // Days the service missed entirely: their bank data lands now, silently (before today's keys are recorded).
@@ -314,7 +322,7 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
     // Anything still owed from yesterday goes now (an event text, a subscription reminder, a review that could not go),
     // unless the 08:30 reminder will carry the event and subscription lines.
     // A held pay-landed text rides on the 08:30 reminder too (task 8.5 rework), so it does not take the day first.
-    await sendOwed(c, state.profile.dailyReminders ? ['billing', 'review', 'relink'] : ['billing', 'review', 'event', 'sub', 'pay', 'relink']);
+    await sendOwed(c, state.profile.dailyReminders ? ['billing', 'review', 'relink'] : ['billing', 'review', 'event', 'sub', 'pay', 'relink', 'large']);
   } else if (hhmm === REMINDER) await dailyReminder(c);
   else if (hhmm === EOD) await endOfDay(c);
 }
@@ -472,7 +480,7 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
 }
 
 /** Everything that can be owed to a user right now, as parts (empty when nothing of that kind is). */
-interface Owed { trial: Part[]; billing: Part[]; event: Part[]; sub: Part[]; review: Part[]; pay: Part[]; relink: Part[] }
+interface Owed { trial: Part[]; billing: Part[]; event: Part[]; sub: Part[]; review: Part[]; pay: Part[]; relink: Part[]; large: Part[] }
 
 function owedNow(c: Ctx, snap?: Snapshot): Owed {
   const live = liveFor(c);
@@ -486,7 +494,20 @@ function owedNow(c: Ctx, snap?: Snapshot): Owed {
     review: live ? one(heldReviewPart(c)) : [],
     pay: live ? heldPayParts(c, snap) : [],
     relink: live ? one(relinkPart(c)) : [],
+    large: live ? one(largePart(c)) : [],
   };
+}
+
+/**
+ * Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only; unset, largeNoteDue is null): the big payment note, as a part of the day's one message.
+ * With URGENT_NOTES_ENABLED=1 it is not a part: it goes at once as its own message (brain/urgent.ts). One that cannot go today stays
+ * waiting (nothing is marked noted until it is in a message) and goes at the next allowed message while its payment is today's or
+ * yesterday's (the note then says "yesterday").
+ */
+function largePart(c: Ctx): Part | null {
+  if (urgentNotesOn()) return null;
+  const note = largeNoteDue(c.state, c.at);
+  return note ? { kind: 'large_payment', lead: note.text, template: note.template, done: note.done } : null;
 }
 
 const pick = (o: Owed, keys: readonly (keyof Owed)[]): Part[] => keys.flatMap((k) => o[k]);
@@ -517,8 +538,8 @@ async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<Outbou
   noteTrialEnd(c);
   await withCurrency(state.profile.currency, async () => {
     const owed = owedNow(c);
-    if (owed.trial.length > 0 || owed.billing.length > 0) await sendProactive(c, pick(owed, ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink']));
-    else await sendOwed(c, ['review', 'event', 'sub', 'pay', 'relink']);
+    if (owed.trial.length > 0 || owed.billing.length > 0) await sendProactive(c, pick(owed, ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink', 'large']));
+    else await sendOwed(c, ['review', 'event', 'sub', 'pay', 'relink', 'large']);
   });
   return saveUnlessGone(deps, userId, state, c.sent);
 }
@@ -742,6 +763,9 @@ async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
     // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, false and nothing changes): one re-link line a day in the grace period, or the re-approval.
     const graceAsk = bankRequiredTick(c.state, c.at);
     if ((out.status === 'needs_relink' || out.brokeNow || graceAsk) && !opts.silent && liveFor(c)) await sendOwed(c, ['relink']); // brokeNow: run 9 21.1, one of several banks
+    // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only; unset, nothing is due): a big payment this sync brought is the day's one message
+    // now, or rides on the promised message due later today (sendOwed waits for it), or waits for the next allowed message.
+    else if (largePaymentOn() && !opts.silent && liveFor(c)) await sendOwed(c, ['large']);
     return;
   }
   const txns = feedTxns(c.state, c.day, opts.everyday !== false);
@@ -1022,7 +1046,7 @@ async function dailyReminder(c: Ctx): Promise<void> {
   // keeps the day's one template for the promised message.)
   if (!why && flags.lastProactiveDay === c.day) {
     flags.reminderSentDay = c.day; // decided for today: not tried again (no log line: this is the everyday case, not a fault)
-    await sendOwed(c, ['event', 'sub', 'pay', 'relink']);
+    await sendOwed(c, ['event', 'sub', 'pay', 'relink', 'large']);
     if (held) await tellHeldOver(c, held, snap);
     return;
   }
@@ -1044,7 +1068,7 @@ async function dailyReminder(c: Ctx): Promise<void> {
     },
   };
   // It carries what is owed this morning: a plan or subscription line, a held pay-landed text (two days at most), the re-link text.
-  await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub', 'pay', 'relink'])]);
+  await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub', 'pay', 'relink', 'large'])]);
   flags.reminderSentDay = c.day;
   if (!held) return;
   if (told) heldOverTold(c, held);
@@ -1074,7 +1098,7 @@ async function evening(c: Ctx): Promise<void> {
     // The pay link goes with the first Sunday review (brain/trial.ts): known here, before the trial part is built, as the same test
     // weeklyReviewParts uses to decide whether this week's review is still to be sent.
     c.reviewToday = sunday && state.flags.reviewSentWeek !== snap.plan.weekStart;
-    parts.push(...pick(owedNow(c, snap), ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink']));
+    parts.push(...pick(owedNow(c, snap), ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink', 'large']));
     if (sunday) parts.push(...weeklyReviewParts(c, snap));
     const list = headsUps(c, snap);
     if (list.length > 0 && (parts.length > 0 || (!sunday && !eodExpected(c, snap)))) parts.push(...headsUpParts(c, list));

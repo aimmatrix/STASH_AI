@@ -21,9 +21,9 @@
 // Where the provider says when a consent will end (LinkedBank.consentExpiresAt, kept as BankSync.consentExpiresAt), Stash asks for the
 // re-approval REAPPROVE_WARN_DAYS before, once (bankRequiredTick), through the same re-link part and the same /link/<token> page.
 //
-// BILLING: nothing here (or anywhere in src/billing) pauses or credits a subscription while the link is broken. A paying person who is
-// locked out is told plainly that their subscription is still on and how to manage it (BILLING). Whether they should be charged for those
-// days is an owner question (reports/PHASE-18-notes-18.1.md); no billing change is built.
+// BILLING: run 9 task 22.1: once locked, collection is paused with no end (billing/bankPause.ts syncBankPause) and resumed when the lock
+// lifts. The lock message says payments are paused ONLY when the provider accepted the pause (sub.bankPause.pausedAt); otherwise a paying
+// person is told plainly that their subscription is still on and how to manage it (BILLING). The grace days change nothing.
 //
 // FAIL-SAFE (a user's sentence): the gate reads only whether the WHOLE message is a help word; everything else gets the link step. It never
 // stores, logs or sends on what they wrote.
@@ -35,6 +35,7 @@ import * as bc from '../copy/banks';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { settleBillingNotes, subscriptionAccess } from '../billing/subscription';
+import { bankPauseHeld } from '../billing/bankPause';
 import * as lc from '../copy/linking';
 import { newToken } from './identity';
 import { normaliseText } from './rules';
@@ -174,6 +175,11 @@ function paying(state: UserState, now: Date): boolean {
   return a.state === 'active' || a.state === 'past_due';
 }
 
+/** Run 9 task 22.1: the provider accepted a bank-lock pause (billing/bankPause.ts), so the lock message may say payments are paused. */
+function pausedForLock(state: UserState): boolean {
+  return bankPauseHeld(state.profile.subscription);
+}
+
 const HELP_RE = /^(?:help|menu|commands|options|what can you do|how does this work|what is this|help me|\?)$/;
 
 export type BankGate =
@@ -205,7 +211,7 @@ export function bankRequiredTurn(state: UserState, raw: string, ctx: { now: Date
       const bank = multiBankOn(env) ? worstBank(state, ctx.now, env)! : state.bank!;
       bank.relinkOwed = false;
       bank.relinkSentAt = ctx.now.toISOString();
-      return { reply: lc.relinkLocked(multiBankOn(env) ? ctx.relinkUrl(bank) : ctx.relinkUrl(), { asOf: s.asOf ? lc.asOfDay(s.asOf, today) : null, paying: paying(state, ctx.now) }), kind: 'link' };
+      return { reply: lc.relinkLocked(multiBankOn(env) ? ctx.relinkUrl(bank) : ctx.relinkUrl(), { asOf: s.asOf ? lc.asOfDay(s.asOf, today) : null, paying: paying(state, ctx.now), paused: pausedForLock(state) }), kind: 'link' };
     }
   }
 }
@@ -234,7 +240,7 @@ export function bankRequiredRelinkText(state: UserState, now: Date, url: string,
   const asOf = s.kind === 'grace' || s.kind === 'locked' ? (s.asOf ? lc.asOfDay(s.asOf, today) : null) : null;
   // Review round 1 (finding 5): linked before live sync existed ('upgrade'): their own "link once more" text in the grace period.
   if (s.kind === 'grace') return bank?.relinkReason === 'upgrade' ? null : lc.relinkGraceAsk(url, { asOf, daysLeft: s.daysLeft });
-  if (s.kind === 'locked') return lc.relinkLocked(url, { asOf, paying: paying(state, now) });
+  if (s.kind === 'locked') return lc.relinkLocked(url, { asOf, paying: paying(state, now), paused: pausedForLock(state) });
   return null;
 }
 

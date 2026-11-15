@@ -40,7 +40,8 @@ export const PART_ORDER = ['reminder', 'review', 'eod', 'trial', 'event', 'sub_r
  * 'billing': a payment that did not go through, or a subscription that ended (task 5.2, billing/notes.ts). Derived from the stored subscription,
  * so a note that does not fit or cannot go today is simply still due at the next allowed time. Not in PROMISED (that list is fixed by a test).
  */
-export const LAST_PARTS = ['relink', 'billing'] as const;
+// 'large_payment': run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only; never due with it unset), the big payment note (brain/largePaymentTurn.ts).
+export const LAST_PARTS = ['relink', 'billing', 'large_payment'] as const;
 export type PartKind = (typeof PART_ORDER)[number] | (typeof LAST_PARTS)[number];
 
 /** Where a part sits in the order: PART_ORDER first, then LAST_PARTS. */
@@ -61,6 +62,7 @@ export const MESSAGE_KIND: Record<PartKind, OutboundKind> = {
   income: 'income_landed',
   relink: 'link',
   billing: 'billing',
+  large_payment: 'large_payment',
 };
 
 /**
