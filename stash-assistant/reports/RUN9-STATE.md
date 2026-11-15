@@ -45,3 +45,9 @@ Step 2, gates on e003022f (scratch copy, keys unset, each alone, no pipe):
 | `npm run eval:plan` | 0 | |
 
 24.2 sender check (`railway run -s STASH_AI`, values hidden): only the sandbox number, OFFLINE. No submission (brief: stop and say so).
+
+24.3 and 24.1 policy PRs (opened by the previous session, checked now): #257 `/start` page (head 341f8afd, 0 behind main, signup tests 6/6;
+Bugbot's 3 findings answered in a PR comment: intended host, SPLIT_LINK_BASE_URL covers the origin, Vercel is the host); #258 briefs
+(head 59010bb4, files identical to the shared checkout's); #259 privacy policy (head 4058d294). All open to `main`, not merged.
+
+Next: 25.1 independent review (whole diff from f7aced62 + run 8 18.1-18.3: 1e00bfeb, 5542da6b, b13f7e59, 6e78de3b).
