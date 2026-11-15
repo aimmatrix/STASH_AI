@@ -137,7 +137,8 @@ export type SpendLink = { spendTxnId: string } | { askTxnId: string; ask: copy.A
  */
 export function linkFor(state: UserState, totalMinor: Pence, label: string | undefined, o: { now: Date; today: IsoDay }): SpendLink {
   const yesterday = addDays(o.today, -1);
-  const same = state.txns.filter((t) => t.amount === -totalMinor && (t.date === o.today || t.date === yesterday) && t.type !== 'transfer_own');
+  // A direct debit or standing order is a bill (Three Mobile, rent), never the meal or night out being split: not a candidate.
+  const same = state.txns.filter((t) => t.amount === -totalMinor && (t.date === o.today || t.date === yesterday) && t.type !== 'transfer_own' && t.type !== 'direct_debit' && t.type !== 'standing_order');
   if (same.length === 0) return { logOnYes: true };
   const differs = (t: Txn): boolean => isOwnLog(t) && !!label && !!ownWords(t) && !shareWord(ownWords(t), label);
   const just = justLogged(state, o.now);
