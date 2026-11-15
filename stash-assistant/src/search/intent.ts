@@ -290,7 +290,9 @@ function followsName(tokens: readonly Token[], k: number, nameStart: number): bo
 }
 
 /** Longest item name kept, in words (the app reads up to 4 after a cue). */
-const MAX_ITEM_WORDS = 5;
+// Keep a model/colour at the end of a descriptive product name. The existing
+// character bound still limits every query sent to a provider.
+const MAX_ITEM_WORDS = 10;
 
 /** Possessives that say who a product is MADE for, not whose it is: "women's bag" keeps "women's". Any other "X's" is a person. */
 const KIND_POSSESSIVES: ReadonlySet<string> = new Set(['women', 'men', 'kids', 'kid', 'children', 'girls', 'boys', 'ladies', 'gents', 'mens', 'womens', 'babies', 'baby']);

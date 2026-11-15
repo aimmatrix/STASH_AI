@@ -56,7 +56,7 @@ describe('natural shopping requests', () => {
     const read = readFindSentence('find me a B&M women under seat bag cream under £30', { names: [], currency: 'GBP', country: 'GB' });
     expect(read?.kind).toBe('search');
     if (read?.kind === 'search') {
-      expect(read.request.query).toContain('under seat bag');
+      expect(read.request.query).toBe('B&M women under seat bag cream');
       expect(read.request.priceMax).toEqual({ minor: 3000, inclusive: false });
     }
   });
