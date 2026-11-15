@@ -41,3 +41,6 @@
 # First-party legal pages.
 /privacy    /privacy/index.html    200
 /terms      /terms/index.html      200
+
+# Text assistant sign-up.
+/start /start/index.html 200

@@ -2,8 +2,22 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/s/:path*",
+      "destination": "https://stashai-production.up.railway.app/s/:path*"
+    },
+    {
+      "source": "/assets/split.:ext(css|js)",
+      "destination": "https://stashai-production.up.railway.app/assets/split.:ext"
+    },
+    {
       "source": "/join/:code",
-      "has": [{ "type": "query", "key": "k", "value": "goal" }],
+      "has": [
+        {
+          "type": "query",
+          "key": "k",
+          "value": "goal"
+        }
+      ],
       "destination": "/invite-goal.html"
     },
     {
@@ -73,40 +87,77 @@
     {
       "source": "/early-access",
       "destination": "/early-access/index.html"
+    },
+    {
+      "source": "/start",
+      "destination": "/start/index.html"
     }
   ],
   "headers": [
     {
       "source": "/audit/(.*)",
       "headers": [
-        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
-        { "key": "Referrer-Policy", "value": "no-referrer" }
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        }
       ]
     },
     {
       "source": "/pet(.*)",
       "headers": [
-        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
       ]
     },
     {
       "source": "/.well-known/apple-app-site-association",
       "headers": [
-        { "key": "Content-Type", "value": "application/json" },
-        { "key": "Cache-Control", "value": "public, max-age=3600" }
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
       ]
     },
     {
       "source": "/.well-known/assetlinks.json",
       "headers": [
-        { "key": "Content-Type", "value": "application/json" },
-        { "key": "Cache-Control", "value": "public, max-age=3600" }
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
       ]
     }
   ],
   "redirects": [
-    { "source": "/redesign", "destination": "/", "permanent": true },
-    { "source": "/redesign/", "destination": "/", "permanent": true },
-    { "source": "/redesign/index.html", "destination": "/", "permanent": true }
+    {
+      "source": "/redesign",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/redesign/",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/redesign/index.html",
+      "destination": "/",
+      "permanent": true
+    }
   ]
 }

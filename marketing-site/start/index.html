@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sign up for Stash AI by text</title>
+  <meta name="description" content="Stash reads your bank, then texts you what you can spend each week, on WhatsApp or iMessage. Sign up, then text Stash to begin.">
+  <meta name="theme-color" content="#04070c">
+  <!-- The one place the sign-up service's address lives (start/page.js reads it). -->
+  <meta name="stash-api" content="https://stash-assistant-production.up.railway.app">
+  <link rel="canonical" href="https://stashai.co.uk/start">
+  <link rel="icon" href="/favicon.ico">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://stashai.co.uk/start">
+  <meta property="og:title" content="Sign up for Stash AI by text">
+  <meta property="og:description" content="Stash reads your bank, then texts you what you can spend each week, on WhatsApp or iMessage.">
+  <meta property="og:image" content="https://stashai.co.uk/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <!-- The same two font requests as /early-access; nothing else leaves the site. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Geist:wght@400;500;600&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+  <link href="https://api.fontshare.com/v2/css?f[]=clash-display@500,600&display=swap" rel="stylesheet">
+  <link rel="modulepreload" href="/early-access/phone.js">
+  <style>
+    :root {
+      --bg: #04070c;
+      --ink: #f2f6fb;
+      --ink-2: #a4b0c0;
+      --ink-3: #667183;
+      --line: rgba(255, 255, 255, .08);
+      --line-2: rgba(255, 255, 255, .14);
+      --glass: rgba(255, 255, 255, .035);
+      --em: #10b981;
+      --em-bright: #43e5a0;
+      --em-ink: #03291c;
+      --red: #f87171;
+      --ease: cubic-bezier(.22, 1, .36, 1);
+      --ease-snap: cubic-bezier(.32, .72, 0, 1);
+      color-scheme: dark;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 1rem/1.5 Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    h1, h2, p { margin: 0; }
+    button, input, select { font: inherit; color: inherit; }
+    a { color: var(--em-bright); text-underline-offset: 3px; }
+    :focus-visible { outline: 2px solid var(--em-bright); outline-offset: 3px; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+    }
+    .skip {
+      position: absolute; left: 16px; top: -80px; z-index: 5; padding: 10px 16px; border-radius: 999px;
+      background: var(--ink); color: var(--bg); font-weight: 600; text-decoration: none;
+    }
+    .skip:focus { top: 14px; }
+
+    /* ---- backdrop (the /early-access look, without the 3D phone) ---------- */
+    .page { position: relative; min-height: 100svh; isolation: isolate; overflow: hidden; }
+    .aurora, .grain { position: absolute; inset: 0; pointer-events: none; z-index: -2; }
+    .aurora::before, .aurora::after { content: ""; position: absolute; border-radius: 50%; filter: blur(80px); }
+    .aurora::before {
+      width: 62vmax; height: 62vmax; right: -14vmax; top: -18vmax;
+      background: radial-gradient(circle, rgba(16, 185, 129, .30), transparent 62%);
+    }
+    .aurora::after {
+      width: 48vmax; height: 48vmax; left: -16vmax; bottom: -20vmax;
+      background: radial-gradient(circle, rgba(67, 229, 160, .14), transparent 64%);
+    }
+    .grain {
+      z-index: -1; opacity: .06; mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* ---- layout: one centred column --------------------------------------- */
+    .logo {
+      position: absolute; top: 26px; left: max(24px, env(safe-area-inset-left));
+      display: inline-flex; align-items: center; gap: 10px;
+      font: 800 1.19rem/1 "Bricolage Grotesque", Geist, ui-sans-serif, system-ui, sans-serif; letter-spacing: -.02em;
+      color: var(--ink); text-decoration: none;
+    }
+    .logo img { width: 34px; height: 34px; border-radius: 10px; }
+    .column {
+      max-width: 512px; margin: 0 auto;
+      padding: 104px max(16px, env(safe-area-inset-right)) 56px max(16px, env(safe-area-inset-left));
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 14px 7px 12px; border-radius: 999px;
+      border: 1px solid var(--line-2); background: var(--glass);
+      font-size: .68rem; letter-spacing: .22em; text-transform: uppercase; color: var(--ink-2);
+    }
+    .eyebrow::before {
+      content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--em-bright); box-shadow: 0 0 12px var(--em-bright);
+    }
+    h1 {
+      margin-top: 20px;
+      font: 600 clamp(2.3rem, 10vw, 3.4rem)/1.04 "Clash Display", Geist, sans-serif;
+      letter-spacing: -.02em; text-wrap: balance;
+    }
+    .serif-accent {
+      font-family: "Instrument Serif", Georgia, serif; font-style: italic; font-weight: 400;
+      color: var(--em-bright); letter-spacing: -.01em;
+    }
+    .lede { margin-top: 16px; font-size: 1.06rem; color: var(--ink-2); text-wrap: pretty; }
+
+    .shell { margin-top: 28px; padding: 7px; border-radius: 26px; background: var(--glass); border: 1px solid var(--line); }
+    .core {
+      padding: 20px; border-radius: 20px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .02));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+    }
+
+    /* ---- fields ------------------------------------------------------------ */
+    .field + .field { margin-top: 18px; }
+    .label { display: block; font-weight: 500; margin-bottom: 8px; }
+    .hint { margin-top: 8px; font-size: .85rem; color: var(--ink-2); }
+    .error { margin-top: 8px; font-size: .9rem; color: var(--red); }
+    .error:empty { display: none; }
+    .input {
+      display: block; width: 100%; min-height: 54px; padding: 12px 18px;
+      border-radius: 16px; border: 1px solid var(--line-2);
+      background: rgba(0, 0, 0, .35);
+      font-size: 1.05rem; /* 16px or more: no iOS zoom on focus */
+      transition: border-color .25s, box-shadow .25s;
+    }
+    .input::placeholder { color: var(--ink-3); }
+    .input:focus { outline: none; border-color: var(--em); box-shadow: 0 0 0 4px rgba(16, 185, 129, .18); }
+    .input[aria-invalid="true"] { border-color: var(--red); }
+    input[type="tel"] { font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+
+    /* Country code: a real <select> laid invisibly over a compact "flag +44" face. */
+    .tel-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tel-row .input { flex: 1 1 9rem; width: auto; min-width: 0; }
+    .cc { position: relative; flex: none; display: flex; }
+    .cc-face {
+      display: flex; align-items: center; gap: 6px; min-height: 54px; padding: 12px 30px 12px 14px;
+      border-radius: 16px; border: 1px solid var(--line-2); background: rgba(0, 0, 0, .35);
+      font-size: 1.05rem; font-variant-numeric: tabular-nums; white-space: nowrap;
+      transition: border-color .25s, box-shadow .25s;
+    }
+    .cc-face::after {
+      content: ""; position: absolute; right: 13px; top: 50%; width: 7px; height: 7px; margin-top: -6px;
+      border-right: 1.6px solid var(--ink-2); border-bottom: 1.6px solid var(--ink-2); transform: rotate(45deg);
+    }
+    .cc select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+    .cc:focus-within .cc-face { border-color: var(--em); box-shadow: 0 0 0 4px rgba(16, 185, 129, .18); }
+
+    /* WhatsApp or iMessage: two real radios, drawn as one switch. */
+    fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+    legend { padding: 0; font-weight: 500; margin-bottom: 8px; }
+    .seg {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px;
+      border-radius: 18px; border: 1px solid var(--line-2); background: rgba(0, 0, 0, .35);
+    }
+    .seg label { position: relative; display: block; cursor: pointer; }
+    .seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    .seg span {
+      display: flex; align-items: center; justify-content: center; min-height: 46px; padding: 8px 10px;
+      border-radius: 14px; color: var(--ink-2); font-weight: 500; text-align: center;
+      transition: background .3s var(--ease-snap), color .3s;
+    }
+    .seg label:hover span { color: var(--ink); }
+    .seg input:checked + span { background: var(--ink); color: var(--bg); }
+    .seg input:focus-visible + span { outline: 2px solid var(--em-bright); outline-offset: 3px; }
+
+    .consent { display: flex; align-items: flex-start; gap: 12px; }
+    .consent input {
+      flex: none; width: 24px; height: 24px; margin: 0; cursor: pointer; accent-color: var(--em);
+    }
+    .consent label { font-size: .92rem; color: var(--ink-2); cursor: pointer; }
+    .consent input[aria-invalid="true"] { outline: 2px solid var(--red); outline-offset: 2px; }
+
+    /* ---- the one primary action ------------------------------------------- */
+    .btn-primary {
+      position: relative; overflow: hidden;
+      margin-top: 18px; width: 100%; min-height: 56px;
+      display: inline-flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 8px 8px 24px; border: 0; border-radius: 999px; cursor: pointer;
+      background: var(--em); color: var(--em-ink); text-align: left; text-decoration: none;
+      font-weight: 600; font-size: 1.02rem;
+      box-shadow: 0 14px 40px -14px rgba(16, 185, 129, .8);
+      transition: transform .45s var(--ease-snap), box-shadow .45s;
+    }
+    .btn-primary::before {
+      content: ""; position: absolute; inset: 0;
+      background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .45) 50%, transparent 70%);
+      transform: translateX(-120%); transition: transform .9s var(--ease);
+    }
+    .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 20px 50px -14px rgba(16, 185, 129, .9); }
+    .btn-primary:hover::before { transform: translateX(120%); }
+    .btn-primary:active { transform: translateY(0) scale(.985); }
+    .btn-primary:disabled { cursor: progress; opacity: .8; transform: none; }
+    .btn-orb {
+      flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+      background: rgba(3, 41, 28, .14); transition: transform .45s var(--ease-snap);
+    }
+    .btn-primary:hover .btn-orb { transform: translate(2px, -2px); }
+    .btn-primary[aria-busy="true"] .btn-orb svg { animation: spin .9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ---- done: one next step ------------------------------------------------ */
+    .done-title {
+      font: 600 clamp(2rem, 9vw, 2.6rem)/1.05 "Clash Display", Geist, sans-serif; letter-spacing: -.02em;
+    }
+    .done-title span { color: var(--em-bright); }
+    .done-title:focus { outline: none; }
+    .done-line { margin-top: 12px; font-size: 1.06rem; }
+    .done-note { margin-top: 10px; font-size: .95rem; color: var(--ink-2); overflow-wrap: anywhere; }
+    .done-to { margin-top: 14px; font-size: .9rem; color: var(--ink-2); overflow-wrap: anywhere; }
+    .done.is-in { animation: rise .8s var(--ease) both; }
+
+    /* ---- entrance ------------------------------------------------------------ */
+    .column > * { animation: rise .9s var(--ease) both; }
+    .column > :nth-child(2) { animation-delay: .06s; }
+    .column > :nth-child(3) { animation-delay: .12s; }
+    .column > :nth-child(4) { animation-delay: .18s; }
+    @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+
+    @media (max-width: 480px) {
+      .logo { top: 18px; left: max(16px, env(safe-area-inset-left)); font-size: 1.06rem; }
+      .logo img { width: 30px; height: 30px; }
+      .column { padding-top: 84px; padding-bottom: 40px; }
+      .core { padding: 16px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to sign up</a>
+  <div class="page">
+    <div class="aurora" aria-hidden="true"></div>
+    <div class="grain" aria-hidden="true"></div>
+
+    <a class="logo" href="/">
+      <img src="/img/logo-128.png" width="34" height="34" alt="">Stash AI
+    </a>
+
+    <main class="column" id="main">
+      <span class="eyebrow">Stash AI · by text</span>
+      <h1>Sign up, then <span class="serif-accent">say hi.</span></h1>
+      <p class="lede">Stash reads your bank, then texts you what you can spend each week, on WhatsApp or iMessage. Sign up here, then text Stash to begin.</p>
+
+      <div class="shell">
+        <div class="core">
+          <form id="signup" novalidate>
+            <div class="field">
+              <label class="label" for="name">First name</label>
+              <input class="input" id="name" name="name" type="text" autocomplete="given-name" autocapitalize="words"
+                maxlength="40" enterkeyhint="next" aria-describedby="name-error">
+              <p class="error" id="name-error" role="alert"></p>
+            </div>
+
+            <div class="field">
+              <label class="label" for="phone">Mobile number</label>
+              <div class="tel-row">
+                <div class="cc">
+                  <span class="cc-face" id="cc-face" aria-hidden="true">🇬🇧 +44</span>
+                  <select id="country" name="country" autocomplete="tel-country-code" aria-label="Country"></select>
+                </div>
+                <input class="input" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national"
+                  placeholder="07700 900123" maxlength="40" enterkeyhint="next" aria-describedby="phone-hint phone-error">
+              </div>
+              <p class="hint" id="phone-hint">The number you'll text Stash from. UK and Nigerian numbers only.</p>
+              <p class="error" id="phone-error" role="alert"></p>
+            </div>
+
+            <div class="field">
+              <label class="label" for="email">Email</label>
+              <input class="input" id="email" name="email" type="email" inputmode="email" autocomplete="email"
+                autocapitalize="none" spellcheck="false" maxlength="254" enterkeyhint="next" aria-describedby="email-error">
+              <p class="error" id="email-error" role="alert"></p>
+            </div>
+
+            <fieldset class="field" id="app-field" aria-describedby="app-error">
+              <legend>Where should Stash text you?</legend>
+              <div class="seg">
+                <label><input type="radio" name="app" value="whatsapp" checked><span>WhatsApp</span></label>
+                <label><input type="radio" name="app" value="imessage"><span>iMessage</span></label>
+              </div>
+              <p class="error" id="app-error" role="alert"></p>
+            </fieldset>
+
+            <div class="field">
+              <div class="consent">
+                <input id="consent" name="consent" type="checkbox" aria-describedby="consent-error">
+                <label for="consent">Stash can message me on this number. I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy notice</a>.</label>
+              </div>
+              <p class="error" id="consent-error" role="alert"></p>
+            </div>
+
+            <p class="hint" id="price"></p>
+            <p class="error" id="form-error" role="alert"></p>
+            <button class="btn-primary" id="submit" type="submit">
+              <span id="submit-label">Sign up</span>
+              <span class="btn-orb" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5l7-7M5.5 4.5h6v6"/></svg>
+              </span>
+            </button>
+          </form>
+
+          <div class="done" id="done" hidden>
+            <h2 class="done-title" id="done-title" tabindex="-1">Now text <span>Stash.</span></h2>
+            <p class="done-line" id="done-line"></p>
+            <div id="done-notes"></div>
+            <a class="btn-primary" id="done-chat" hidden>
+              <span id="done-chat-label">Open WhatsApp</span>
+              <span class="btn-orb" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5l7-7M5.5 4.5h6v6"/></svg>
+              </span>
+            </a>
+            <p class="done-to" id="done-to" hidden></p>
+          </div>
+
+          <noscript><p class="error">Turn on JavaScript to sign up.</p></noscript>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Says the outcome out loud for screen readers. -->
+  <div class="sr-only" aria-live="polite" id="sr-status"></div>
+
+  <script type="module" src="/start/page.js"></script>
+</body>
+</html>

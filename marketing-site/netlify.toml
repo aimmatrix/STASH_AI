@@ -107,3 +107,8 @@
   [headers.values]
     Content-Type = "application/json"
     Cache-Control = "public, max-age=3600"
+
+[[redirects]]
+  from = "/start"
+  to = "/start/index.html"
+  status = 200
