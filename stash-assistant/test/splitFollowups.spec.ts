@@ -161,4 +161,24 @@ describe('Terra review of PR #253', () => {
     const w = await world();
     expect(await w.say('split £60 with Jay and Sam 3')).toMatch(/£60/);
   });
+
+  it('more names than the ways said asks for everyone again, never a quiet four-way split', async () => {
+    const w = await world();
+    await w.say('split £90 three ways');
+    await w.say('Jay');
+    expect(await w.say('Sam and Alex')).toMatch(/You said 3 ways, but that's 4 of you with Jay, Sam and Alex/);
+    expect(await w.say('Jay and Sam')).toMatch(/Split £90: £30 each for you, Jay and Sam/);
+  });
+
+  it('"actually Sam" corrects the name, never a person called "Actually"; "and Sam" adds', async () => {
+    const w = await world();
+    await w.say('split £90 three ways');
+    await w.say('Jay');
+    const out = await w.say('actually Sam');
+    expect(out).not.toMatch(/Actually/);
+    expect(out).toMatch(/besides Sam/);
+    expect(await w.say('and Priya')).toMatch(/Split £90: £30 each for you, Sam and Priya/);
+    expect(parseSplitReply('actually Sam')).toEqual({ names: ['Sam'], correction: true });
+    expect(parseSplitReply('and Sam')).toEqual({ names: ['Sam'] });
+  });
 });

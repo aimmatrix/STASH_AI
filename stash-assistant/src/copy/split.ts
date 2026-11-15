@@ -100,6 +100,11 @@ export function askWhoElse(names: string[], ways: number): string {
   return `You said ${ways} ways. Who else is it with, besides ${nameList(names)}?`;
 }
 
+/** "three ways" but more names than that: who is it with, all of them. */
+export function waysClash(ways: number, names: string[]): string {
+  return `You said ${ways} ways, but that's ${names.length + 1} of you with ${nameList(names)}. Who's it with? Say all the names, like "Jay and Sam".`;
+}
+
 /** "split that with Jay" with no spend just logged: which one, by its amount. */
 export function whichAmount(names: string[]): string {
   return `Which one do you want to split with ${nameList(names)}? Just say the amount, like "£60".`;

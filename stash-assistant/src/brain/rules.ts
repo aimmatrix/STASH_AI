@@ -1696,9 +1696,13 @@ const NOT_A_REPLY_NAME = /^(?:yes|yeah|yep|yh|ya|no|nope|nah|ok|okay|k|sure|fine
  * A short answer to "Who is it with?" or "How much was it?" ("Jay and Sam", "with my mate Jay", "£60", "60 quid", "Jay £100",
  * "£100 with Jay"). Returns what it names, or null when it is not such an answer (then the text is read as usual). Pure.
  */
-export function parseSplitReply(raw: string, probeWith: (text: string) => SplitSentence | null = parseSplit): { names?: string[]; totalMinor?: Pence; label?: string } | null {
-  const { typed } = tidySplitText(raw);
-  if (!typed || typed.length > 80 || NOT_A_REPLY_NAME.test(typed)) return null;
+export function parseSplitReply(raw: string, probeWith: (text: string) => SplitSentence | null = parseSplit): { names?: string[]; totalMinor?: Pence; label?: string; correction?: true } | null {
+  const tidy = tidySplitText(raw).typed;
+  if (!tidy || tidy.length > 80 || NOT_A_REPLY_NAME.test(tidy)) return null;
+  // "actually Sam", "sorry, I mean Sam", "no, Sam": a correction (it replaces the names); "and Sam", "also Sam", "plus Sam" add to them.
+  const fix = tidy.match(/^(?:(?:actually|sorry|oops|i mean|i meant|no|nah|wait|correction|not \p{L}+)[,.!]?\s+)+/iu);
+  const typed = tidy.slice(fix?.[0].length ?? 0).replace(/^(?:(?:and|also|plus|oh and|oh|um|er|erm)[,]?\s+)+/i, '').trim();
+  if (!typed || NOT_A_REPLY_NAME.test(typed)) return null;
   const text = typed.replace(/^(?:it'?s |it was |its |it is |that'?s |that was |the total was |total |just |only )+/i, '')
     .replace(/^(?:with|between|among|amongst) /i, '').replace(/^(?:me and |me & )/i, '').trim();
   const read = splitAmounts(text);
@@ -1714,7 +1718,7 @@ export function parseSplitReply(raw: string, probeWith: (text: string) => SplitS
   const probe = probeWith(`split £1 with ${words}`);
   // Names only: "spent £5 on coffee" (a label, so a sentence of its own) is never read as a person called "Spent".
   if (probe?.kind !== 'new' || probe.names.length === 0 || probe.label) return null;
-  return { names: probe.names, ...(totalMinor !== undefined ? { totalMinor } : {}), ...(probe.label ? { label: probe.label } : {}) };
+  return { names: probe.names, ...(totalMinor !== undefined ? { totalMinor } : {}), ...(fix ? { correction: true as const } : {}) };
 }
 
 /**

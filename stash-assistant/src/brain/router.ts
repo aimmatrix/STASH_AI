@@ -46,7 +46,7 @@ import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './r
 import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, screenshotYes, undoScreenshotBatch } from './screenshotTurn';
 import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
-import { createSplit, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
+import { createSplit, parseSplitFamily, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
@@ -60,6 +60,7 @@ import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
   amountOf, cleanGoalName, detectTopic, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
+  parseSplitReply,
 } from './rules';
 
 type Rules = ReturnType<typeof parseRules>;
@@ -440,6 +441,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 1-forget. Run 8, question 122 (knowledge on only: BASKETS_ENABLED or SPLIT_ENABLED): "Reply yes to forget all of it." is waiting.
   //     Only an exact "yes" inside OPEN_QUESTION_MS, with nothing said by Stash since, forgets; anything else closes the ask and
   //     leaves everything in place (a plain no gets one line, a near-yes says nothing went, any other text is routed as usual).
+  // A short answer to Stash's own split question ("£10", "Jay and Sam") goes to it before any older question can take it (Terra review:
+  // a waiting "Has Jay paid the £20?" read the new split's "£10" as Jay's repayment).
+  if (c.splitAsk && splitOn() && !c.images && !state.flow && parseSplitReply(raw, parseSplitFamily)) {
+    state.splitAsk = c.splitAsk;
+    c.splitAsk = undefined;
+    if (await splitTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change) })) return;
+  }
   if (knowledgeOn() && forgetAllWaiting(state)) {
     const done = forgetAllReply(c, raw);
     if (done) return say(c, 'reply', done);

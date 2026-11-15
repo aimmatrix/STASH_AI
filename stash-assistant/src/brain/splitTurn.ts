@@ -320,9 +320,16 @@ async function answerAsk(state: UserState, raw: string, c: SplitTurnCtx): Promis
   const r = parseSplitReply(raw, parseSplitFamily);
   if (!r) return null;
   // "three ways" with one name so far: the next names are added ("Sam" after "Jay"); otherwise new names replace the old ones.
-  const adding = ask.ways !== undefined && !!ask.names?.length && !!r.names?.length && ask.names.length + 1 < ask.ways;
+  const adding = !r.correction && ask.ways !== undefined && !!ask.names?.length && !!r.names?.length && ask.names.length + 1 < ask.ways;
   const names = adding ? [...ask.names!, ...r.names!.filter((n) => !ask.names!.includes(n))] : r.names ?? ask.names;
   const ways = ask.ways;
+  // More people than the ways said ("three ways", then Jay, Sam and Alex): never quietly a four-way split. Ask for everyone again.
+  if (ways !== undefined && names?.length && names.length + 1 > ways) {
+    const total = r.totalMinor ?? ask.totalMinor;
+    state.splitAsk = { ...(total !== undefined ? { totalMinor: total } : {}), ...(ask.label ? { label: ask.label } : {}), at: c.now.toISOString() };
+    await c.say('question', copy.waysClash(ways, names));
+    return true;
+  }
   if (ways !== undefined && names?.length && names.length + 1 < ways) {
     return askForRest(state, { names, ways, ...(r.totalMinor ?? ask.totalMinor) !== undefined ? { totalMinor: (r.totalMinor ?? ask.totalMinor)! } : {}, ...(ask.label ? { label: ask.label } : {}), ...(ask.ref ? { ref: ask.ref } : {}) }, c);
   }
