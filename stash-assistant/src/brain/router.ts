@@ -59,6 +59,7 @@ import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
+import { pickReaction } from './reaction';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
   amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
@@ -1138,7 +1139,9 @@ async function askNextDuringOnboarding(c: Ctx): Promise<void> {
 async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promise<boolean> {
   const { state } = c;
   const flow = state.flow as FlowState;
-  const side = rr.confidence >= 0.85 && SIDE_REQUESTS.has(rr.intent.type);
+  // A bare laugh ("lol", "haha", "😂") is never the answer to an open question: it is chat, so it is let past the flow (which stays
+  // open) and answered as chat. Live test 15 Nov: "lol" while a goal waited for 1/2/3 got the whole Dubai proposal sent again.
+  const side = (rr.confidence >= 0.85 && SIDE_REQUESTS.has(rr.intent.type)) || pickReaction(raw) === 'laugh';
   const optionKey = rr.intent.type === 'answer' ? rr.intent.optionKey : undefined;
   const yes = rr.intent.type === 'confirm';
   const no = rr.intent.type === 'decline';
