@@ -125,7 +125,11 @@ export interface MoneyFacts {
   /** For the guard: counts the facts give ('21 weeks', '5 months'). */
   counts: string[];
   /** Like-for-like totals in minor units, for comparisonReply. */
-  compare: { month: [number, number]; week: [number, number]; monthByCat: Partial<Record<Category, [number, number]>> };
+  compare: { month: [number, number]; week: [number, number]; monthByCat: Partial<Record<Category, [number, number]>>; weekByCat: Partial<Record<Category, [number, number]>> };
+  /** Bills by month name, in date order, for billsMonthReply. */
+  billsByMonth: Record<string, { what: string; amount: string; due: string | null }[]>;
+  /** Stash's last search results, cheapest first, for cheapestReply. */
+  searchResults: { item: string; price: string; shop: string; delivery: string }[];
 }
 
 /** Money out that counts as spending (bills included), never own transfers or savings. */
@@ -221,7 +225,7 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
     const nowIs = now > before ? 'more' : now < before ? 'less' : 'the same';
     return { now: n, before: b, nowIs, sayItLike: nowIs === 'the same' ? `${n}, the same as before` : `${n}, ${d} ${nowIs} than before (${b})` };
   };
-  const rawCompare: MoneyFacts['compare'] = { month: [0, 0], week: [0, 0], monthByCat: {} };
+  const rawCompare: MoneyFacts['compare'] = { month: [0, 0], week: [0, 0], monthByCat: {}, weekByCat: {} };
   const weekDays = Math.round((Date.parse(today) - Date.parse(plan.weekStart)) / 86_400_000);
   const comparisons = {
     note: 'Like for like: the same number of days. nowIs says whether now is more or less than before; repeat it, never work it out.',
@@ -231,6 +235,8 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
       const sumCat = (from: IsoDay, to: IsoDay) => txns.filter((t) => isSpend(t) && !billIds.has(t.id) && (t.category ?? 'Other') === cat && t.date >= from && t.date <= to).reduce((x, t) => x - t.amount, 0);
       const now = sumCat(monthStart(today), today); const before = sumCat(prevMonthStart(today), lastTo);
       if (now !== 0 || before !== 0) rawCompare.monthByCat[cat] = [now, before];
+      const wNow = sumCat(plan.weekStart, today); const wBefore = sumCat(addDays(plan.weekStart, -7), addDays(plan.weekStart, -7 + weekDays));
+      if (wNow !== 0 || wBefore !== 0) rawCompare.weekByCat[cat] = [wNow, wBefore];
       return [cat, now === 0 && before === 0 ? null : cmp(now, before)];
     }).filter(([, v]) => v !== null)),
     everydayThisWeekSoFarVsSameDaysLastWeek: cmp(spendBetween(plan.weekStart, today, true), spendBetween(addDays(plan.weekStart, -7), addDays(plan.weekStart, -7 + weekDays), true)),
@@ -257,7 +263,7 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
   const billsNext60Days = billDates.map(({ iso: _i, ...b }) => b);
   const strip = (b: typeof billDates[number]) => ({ what: b.what, amount: b.amount, due: b.due });
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const billsByMonth: Record<string, unknown[]> = {};
+  const billsByMonth: Record<string, { what: string; amount: string; due: string | null }[]> = {};
   for (const b of billDates) (billsByMonth[MONTHS[Number(b.iso.slice(5, 7)) - 1]] ??= []).push(strip(b));
   const billsDueToday = billDates.filter((b) => b.iso === today).map(strip);
   const billsDueTomorrow = billDates.filter((b) => b.iso === addDays(today, 1)).map(strip);
@@ -284,6 +290,8 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
 
   return {
     compare: rawCompare,
+    billsByMonth,
+    searchResults: lastSearchResults,
     counts,
     prompt: {
       goals,
@@ -300,6 +308,7 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
 export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by category and period: use it for questions about those, quoting its figures and days exactly as written, saying the period (this week, last month). '
   + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
   + 'For "why is my budget X" use howWeekIsWorkedOut and name every part (cushion included). For more/less questions use comparisons and follow its sayItLike wording (more or less exactly as given), and never compare one category month so far with a whole month; a partial period is never compared with a whole one. For bills left this month use billsStillToComeThisMonth only; for bills today or tomorrow use billsDueToday / billsDueTomorrow exactly (an empty list means none); for a month use every entry in billsByMonth for that month. For savings per month use perMonthAverage. If today or the week is already over, say so plainly and never start with yes. Never write a field name (like nowIs or moneyFacts) in a reply. Never call them on track or doing well unless the figures say so. '
+  + 'Never guess what a payment was for (a night out, a gift) from its name; say only what the record shows. '
   + 'Never offer to do something you cannot do here (send links, buy, set reminders). '
   + 'The recent thread is the conversation so far: read a follow-up ("which of those", "and last month?", "why?") as being about what was just said, and answer from your own earlier messages. '
   + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks until it. '
@@ -341,10 +350,10 @@ export function comparisonReply(raw: string, f: MoneyFacts): string | null {
   const wantsMore = ['more', 'worse', 'higher', 'up'].includes(word ?? 'more');
   const week = /\bweek\b/.test(t) && !/\bmonth\b/.test(t);
   const cat = CAT_WORDS.find(([re]) => re.test(t))?.[1];
-  const pair = cat && !week ? f.compare.monthByCat[cat] : week ? f.compare.week : f.compare.month;
+  const pair = cat ? (week ? f.compare.weekByCat[cat] : f.compare.monthByCat[cat]) : week ? f.compare.week : f.compare.month;
   if (!pair) return null;
   const [now, before] = pair;
-  const label = cat && !week ? `on ${cat.toLowerCase()}` : 'on everyday spending';
+  const label = cat ? `on ${cat.toLowerCase()}` : 'on everyday spending';
   const period = week ? 'this week so far' : 'this month so far';
   const same = week ? 'the same days last week' : 'the same days last month';
   if (now === before) return `About the same: ${formatMoney(now)} ${label} ${period}, the same as ${same}.`;
@@ -373,4 +382,28 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   for (const x of [...txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);
   const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${(merchantName(x) || x.description).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}`).join('\n')}`);
   return `${formatMoney(total)} spent ${label}, bills included:\n\n${blocks.join('\n\n')}`;
+}
+
+const MONTH_RE = /\b(january|february|march|april|may|june|july|august|september|october|november|december|next month|this month)\b/i;
+
+/** "What bills are due in December": every bill that month with its amount and date, from the engine. Code, not the model. */
+export function billsMonthReply(raw: string, f: MoneyFacts, today: IsoDay): string | null {
+  if (!/\b(?:bills?|payments?|direct debits?|coming out|due|subscriptions?)\b/i.test(raw)) return null;
+  const m = MONTH_RE.exec(raw);
+  if (!m) return null;
+  const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const month = Number(today.slice(5, 7)) - 1;
+  const want = /next month/i.test(m[1]) ? names[(month + 1) % 12] : /this month/i.test(m[1]) ? names[month] : names.find((n) => n.toLowerCase() === m[1].toLowerCase())!;
+  const bills = f.billsByMonth[want];
+  if (!bills || bills.length === 0) return `I can't see any bills due in ${want}.`;
+  return `Due in ${want}:\n${bills.map((b) => `${b.due ?? ''}: ${b.what} ${b.amount}`).join('\n')}`;
+}
+
+/** "Which of those is cheapest?" after a search: the cheapest result Stash just sent. Code, not the model. */
+export function cheapestReply(raw: string, f: MoneyFacts): string | null {
+  if (f.searchResults.length === 0 || !/\b(?:cheapest|cheaper|lowest price|least expensive|best price)\b/i.test(raw)) return null;
+  if (!/\b(?:those|them|these|which|one|ones|of the)\b/i.test(raw)) return null;
+  const r = f.searchResults[0];
+  const delivery = r.delivery === 'free delivery' ? 'with free delivery' : r.delivery === 'plus delivery' ? 'plus delivery' : 'delivery not shown';
+  return `The cheapest is ${r.item} at ${r.price} from ${r.shop}, ${delivery}.`;
 }

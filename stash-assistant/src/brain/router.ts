@@ -53,7 +53,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
-import { asParagraphs, comparisonReply, isSplitTalk, spendListReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
+import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
@@ -678,6 +678,8 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
   const { deps, state } = c;
   if (!openChatOn() || !deps.llm || hasBankDetails(raw) || isSplitTalk(raw)) return false;
   const facts = moneyFacts(state, snap);
+  const fixed = cheapestReply(raw, facts) ?? billsMonthReply(raw, facts, snap.today);
+  if (fixed) { await say(c, 'reply', fixed); return true; }
   const listed = spendListReply(raw, state, snap);
   if (listed) { await say(c, 'reply', listed); return true; }
   const compared = comparisonReply(raw, facts);

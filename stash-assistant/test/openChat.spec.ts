@@ -42,7 +42,12 @@ describe('asParagraphs', () => {
 describe('comparisonReply', () => {
   it('answers more/less questions from the engine totals, with the right yes or no', async () => {
     const { comparisonReply } = await import('../src/brain/openChat');
-    const f = { prompt: {}, figures: [], dates: [], counts: [], compare: { month: [38300, 43400] as [number, number], week: [13300, 20500] as [number, number], monthByCat: { Shopping: [9900, 4600] as [number, number] } } };
+    const f = { prompt: {}, figures: [], dates: [], counts: [], compare: { month: [38300, 43400] as [number, number], week: [13300, 20500] as [number, number], monthByCat: { Shopping: [9900, 4600] as [number, number] }, weekByCat: { Food: [3100, 5400] as [number, number] } }, billsByMonth: { December: [{ what: 'Rent', amount: '£850', due: 'Tue 1 Dec' }, { what: 'Netflix', amount: '£13', due: 'Sun 20 Dec' }] }, searchResults: [{ item: "adidas Men's Run 80S Trainers", price: '£35', shop: 'Sports Direct', delivery: 'plus delivery' }] };
+    expect(comparisonReply('is food worse than last week', f)).toMatch(/^No, £31 on food this week so far/);
+    const { billsMonthReply, cheapestReply } = await import('../src/brain/openChat');
+    expect(billsMonthReply('what bills are due in december', f, '2026-11-15')).toBe('Due in December:\nTue 1 Dec: Rent £850\nSun 20 Dec: Netflix £13');
+    expect(cheapestReply('which of those is cheapest?', f)).toBe("The cheapest is adidas Men's Run 80S Trainers at £35 from Sports Direct, plus delivery.");
+    expect(cheapestReply('what is the cheapest bank', { ...f, searchResults: [] })).toBeNull();
     expect(comparisonReply('am I spending more than last month', f)).toMatch(/^No, £383 .* £51 less than the same days last month \(£434\)/);
     expect(comparisonReply('am I doing better than last week', f)).toMatch(/^Yes, £133 .* £72 less/);
     expect(comparisonReply('is shopping more than usual', f)).toMatch(/^Yes, £99 on shopping/);
