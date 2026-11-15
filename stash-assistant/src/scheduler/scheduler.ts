@@ -53,7 +53,7 @@ import { maskUserId, safeError } from '../log';
 import { track } from '../analytics';
 import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
-import { bankLocked, bankRequiredTick, reapproving } from '../brain/bankRequired'; // run 8 task 18.1 (BANK_REQUIRED=1 only)
+import { bankRequiredTick, lockedOut, reapproving } from '../brain/bankRequired'; // run 8 task 18.1, run 9 task 20.3 (BANK_REQUIRED=1 only)
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
 import * as tpl from '../transport/templates';
@@ -296,7 +296,7 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
   // Still linking their bank, or the trial ended unpaid: nothing else is due.
   if (isLinking(state) || updatesStopped(state.profile, c.at)) return;
   // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, never true): a broken bank link past its grace period gets nothing proactive.
-  if (bankLocked(state, c.at)) return;
+  if (lockedOut(state, c.at)) return;
   // The bank feed keeps landing while paused (the world goes on); nothing is sent.
   if (hhmm === FEED) await bankFeed(c, opts);
   else if (state.profile.paused) {
@@ -366,6 +366,9 @@ function noteTrialEnd(c: Ctx): void {
  * a subscription reminder and a review go at the next allowed time.
  */
 async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
+  // Run 9 task 20.3 (BANK_REQUIRED=1 only; unset, lockedOut is never true): a person locked out after the grace period gets only a
+  // re-link part. The rest are dropped (not marked told); a billing note that was due is settled by lockedOut, never sent later.
+  if (lockedOut(c.state, c.at)) parts = parts.filter((p) => p.kind === 'relink');
   const composed = composeProactive(parts);
   if (!composed) return false;
   const route: SendRoute = c.deps.send.route?.(c.userId) ?? { via: 'free' };
@@ -531,7 +534,7 @@ function relinkPart(c: Ctx): Part | null {
 
 /** Can this user be sent bank-based updates at all right now? (Not while linking, not after an unpaid trial, not paused.) */
 function liveFor(c: Ctx): boolean {
-  return !isLinking(c.state) && !updatesStopped(c.state.profile, c.at) && !c.state.profile.paused && !bankLocked(c.state, c.at); // bankLocked: run 8 18.1
+  return !isLinking(c.state) && !updatesStopped(c.state.profile, c.at) && !c.state.profile.paused && !lockedOut(c.state, c.at); // lockedOut: run 8 18.1, run 9 20.3
 }
 
 /** The billing note due now (a payment that did not go through, a subscription that ended), as a part: at most one per invoice / ending. */

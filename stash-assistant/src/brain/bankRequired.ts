@@ -14,7 +14,7 @@
 //               ("as of Tuesday"). One line a day asks them to link again,
 //               with the link (bankRequiredTick, from the scheduler's 13:00 bank slot, through the existing one re-link part).
 //   - locked:   after the grace period: only the re-link step (every message gets the link), STOP, delete, help and paying. Nothing
-//               proactive goes (scheduler liveFor / fireSlot ask bankLocked).
+//               proactive goes (the scheduler asks lockedOut; a billing note that falls due is settled, never sent later).
 // A provider or bank OUTAGE never starts the clock: bank/sync.ts leaves the status 'ok' for a SyncError (the next sync tries again), so
 // there is no grace day to count. A successful re-link at any point (bank/sync.ts completeRelink) replaces the bank record with a fresh
 // one (no graceFrom), lands the missed days from the provider's history (de-duplicated), and everything works again.
@@ -31,7 +31,7 @@ import type { BankSync, IsoDay, OutboundKind, UserState } from '../types';
 import { bankRequiredOn, relinkGraceDays } from '../features';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
-import { subscriptionAccess } from '../billing/subscription';
+import { settleBillingNotes, subscriptionAccess } from '../billing/subscription';
 import * as lc from '../copy/linking';
 import { newToken } from './identity';
 import { normaliseText } from './rules';
@@ -100,6 +100,18 @@ export function bankStanding(state: UserState, now: Date, env: Env = process.env
 /** After the grace period (the scheduler sends nothing proactive then). False with the flag unset. */
 export function bankLocked(state: UserState, now: Date, env: Env = process.env): boolean {
   return bankStanding(state, now, env).kind === 'locked';
+}
+
+/**
+ * Run 9 task 20.3 (R4): THE scheduler's one lock check (fireSlot, liveFor and sendProactive all ask this, nothing else). True while the
+ * person is locked out (bankStanding 'locked'): nothing proactive goes but a re-link part. A billing note that falls due meanwhile is
+ * SETTLED here (marked told, never sent later), the same way STOP settles them (brain/stop.ts clearOwed: settleBillingNotes). False and
+ * no change with BANK_REQUIRED unset (bankStanding is then always 'linked'). Inbound replies never ask this.
+ */
+export function lockedOut(state: UserState, now: Date, env: Env = process.env): boolean {
+  if (!bankLocked(state, now, env)) return false;
+  settleBillingNotes(state.profile, now);
+  return true;
 }
 
 /** Records the first day of the grace period the first time a broken consent is seen. True when the state changed. */
