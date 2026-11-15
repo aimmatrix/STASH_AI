@@ -89,17 +89,24 @@ export function whoWith(): string {
   return 'Who is it with? Say it like "split £60 dinner with Jay and Priya".';
 }
 
-/** A split asked for in words Stash could not read whole. */
-export function sayItPlainly(): string {
-  return 'Happy to split it. Tell me who and how much, like "split £60 dinner with Jay".';
+/** Asking who a split is with, saying what Stash already has: "Who's the £60 for dinner with? Just the names is fine, like "Jay and Priya"." */
+export function askWho(totalMinor: Pence | undefined, currency: CurrencyCode, label?: string): string {
+  const what = totalMinor !== undefined ? `the ${amt(totalMinor, currency)}${forLabel(label)}` : label ? `the ${label}` : 'it';
+  return `Who are you splitting ${what} with? Just the names is fine, like "Jay and Priya".`;
+}
+
+/** "split that with Jay" with no spend just logged: which one, by its amount. */
+export function whichAmount(names: string[]): string {
+  return `Which one do you want to split with ${nameList(names)}? Just say the amount, like "£60".`;
+}
+
+/** Asking how much a split with these people was: "How much was it with Jay? Just the amount is fine, like "£60"." */
+export function askAmount(names: string[], label?: string): string {
+  return `How much was ${label ? `the ${label}` : 'it'}, to split with ${nameList(names)}? Just the amount is fine, like "£60".`;
 }
 
 export function whichSpend(): string {
   return 'Which one? Say it with the amount, like "split £60 dinner with Jay".';
-}
-
-export function howMuch(label?: string): string {
-  return `How much was ${label ? `the ${label}` : 'it'}? Say it like "split £60 ${label ?? 'dinner'} with Jay".`;
 }
 
 export function alreadySplit(): string {

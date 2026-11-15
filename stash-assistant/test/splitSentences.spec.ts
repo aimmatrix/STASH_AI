@@ -58,8 +58,14 @@ const LOOKALIKES = [
   'split my time between work and uni', 'split £50 between savings and spending', 'split pea soup £3', 'a split second', 'flight to Split £120',
   'Split was lovely', 'split shift with Sam', 'cancel my split shift', 'Jay paid for dinner', 'Jay paid me a compliment', 'she owes me £30',
   'Jay owes me', 'split £60 with Jay yesterday', 'split £20 each with Jay', 'did a split shift £40',
-  'should I split £60 with Jay?', 'I split my trousers', 'split screen', 'split £60 with my friend and Jay',
-  // PR #249 review: none of these is a split with a named person.
+  'should I split £60 with Jay?', 'I split my trousers', 'split screen',
+];
+/**
+ * PR #249 review: none of these is a split with a named person, so parseSplit reads nothing. Since Terra's test (15 Nov 2026) the router
+ * answers them with "Who are you splitting the £60 with?" (an amount and "with" said), never a split saved and never a spend logged.
+ */
+const NO_NAMES = [
+  'split £60 with my friend and Jay',
   'split £60 with my mates fifty fifty', 'split £40 taxi with my flatmates as usual', 'split £30 with my friends via Monzo',
   'split £1200 rent with my flatmates monthly', 'split £60 with my housemates straight', 'split £60 with my mates lol',
   'split £60 with my mates yeah', 'split £60 with my mates xx', "split £60 with my mates Sam's birthday",
@@ -73,6 +79,10 @@ describe('parseSplit: the sentence table', () => {
   it(`reads ${SPLITS.length} split sentences`, () => {
     expect(SPLITS.length).toBeGreaterThanOrEqual(15);
     for (const [text, want] of SPLITS) expect(parseSplit(text), text).toEqual(want);
+  });
+
+  it(`reads ${NO_NAMES.length} sentences with no plain names as nothing`, () => {
+    for (const text of NO_NAMES) expect(parseSplit(text), text).toBeNull();
   });
 
   it(`reads ${LOOKALIKES.length} look-alikes as nothing`, () => {
@@ -122,7 +132,7 @@ describe('a split the parser cannot read whole is asked again, never logged as a
     const w = await world('1');
     const before = w.s().txns.length;
     const out = await w.say('split the bill with my friends from work £100');
-    expect(out.map((m) => m.text).join(' ')).toMatch(/who and how much/);
+    expect(out.map((m) => m.text).join(' ')).toMatch(/Who are you splitting the £100 with/);
     expect(w.s().txns.length).toBe(before);
     expect(w.s().splits).toBeUndefined();
   });
@@ -151,5 +161,18 @@ describe('looksLikeSplitRequest never swallows a spend said in the same message'
     // A count, a table or a second person: not read as a split (the plain-form ask answers these through the router).
     for (const t of ['split the bill with Jay and Sam 3', 'split the bill with Jay 2', 'split the bill with Jay table 4',
       'split the bill with Sam room 12', 'split the bill with Jay £60 at Nandos with Sam']) expect(parseSplit(t), t).toBeNull();
+  });
+});
+
+describe('no plain names through the router: asked who, nothing saved, nothing logged', () => {
+  it('each sentence, one fresh world', async () => {
+    for (const text of NO_NAMES) {
+      const w = await world('1');
+      const before = w.s().txns.length;
+      const out = (await w.say(text)).map((m) => m.text).join(' ');
+      expect(out, text).not.toMatch(/Shall I save it|Got it/);
+      expect(w.s().splits, text).toBeUndefined();
+      expect(w.s().txns.length, text).toBe(before);
+    }
   });
 });

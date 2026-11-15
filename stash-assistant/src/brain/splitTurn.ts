@@ -36,7 +36,7 @@ import * as copy from '../copy/split';
 import { getKnowledge, setContact } from './knowledge';
 import { payeeAsk, payeeUsable } from './payeeTurn';
 import { basketTxn } from './receiptTurn';
-import { normaliseText, looksLikeSplitRequest, parseSplit, type Correction, type SplitSentence } from './rules';
+import { normaliseText, looksLikeSplitRequest, parseSplit, parseSplitReply, splitLikeAmount, type Correction, type SplitSentence } from './rules';
 
 type Env = Record<string, string | undefined>;
 
@@ -210,9 +210,9 @@ const FAMILY_WORDS = Object.keys(FAMILY_NAMES).join('|');
 /** Where one person's name starts in a split sentence: the sentence start, after "with", "between", "among", "and", "plus", a comma, "&", "+". */
 const CHUNK_START = String.raw`(?<=^|\b(?:with|between|among|amongst|and|plus)\s+|[,&+]\s*)`;
 /** Words that end a name chunk (the next name, the label, the verb of "Mum owes me", the polite tail), so they are never a name themselves. */
-const CHUNK_END_WORDS = 'and|plus|for|on|owes|owe|still|paid|payed|sent|transferred|gave|has|just|finally|already|now|me|too|please|pls|thanks|thank|ta|mate|stash';
+const CHUNK_END_WORDS = 'and|plus|for|on|at|owes|owe|still|paid|payed|sent|transferred|gave|has|just|finally|already|now|me|too|please|pls|thanks|thank|ta|mate|stash';
 /** Where the chunk must end: the sentence end, a comma, "&", "+", one of CHUNK_END_WORDS, or "'s" before a verb ("Mum's paid me"). */
-const CHUNK_END = String.raw`(?=\s*[?.!]*\s*$|\s*[,&+]|\s+(?:${CHUNK_END_WORDS})\b|'s\s+(?:paid|payed|sent|transferred|gave|just|finally|already|now)\b)`;
+const CHUNK_END = String.raw`(?=\s*[?.!]*\s*$|\s*[,&+]|\s+(?:${CHUNK_END_WORDS})\b|\s+[£₦$€]?\d|'s\s+(?:paid|payed|sent|transferred|gave|just|finally|already|now)\b)`;
 /**
  * A WHOLE name chunk that is a family word, with an optional "my"/"our" ("mum", "my mum", "our dad"; group 1), the family word (group
  * 2), and the one word after it, if any (group 3: "my uncle Bob", "aunt Sue", or a sign-off such as "my mum x"). A family word inside
@@ -286,20 +286,72 @@ export function parseSplitFamily(raw: string): SplitSentence | null {
 }
 
 /** Returns true when the text was a split sentence and has been answered. SPLIT_ENABLED unset: false at once. */
+/** How long a "Who is it with?" / "How much was it?" waits for its short answer. */
+export const SPLIT_ASK_MINUTES = 15;
+
+type SplitAsk = NonNullable<UserState['splitAsk']>;
+
+/** Asks for what the split still needs and remembers what it already has, so a short answer finishes it. */
+async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: SplitTurnCtx): Promise<true> {
+  state.splitAsk = { ...known, at: c.now.toISOString() };
+  const currency = currencyOf(state);
+  const needsAmount = known.totalMinor === undefined && !(known.ref === 'that' && justLogged(state, c.now));
+  if (known.names?.length && needsAmount) {
+    await c.say('question', known.ref === 'that' && !known.label ? copy.whichAmount(known.names) : copy.askAmount(known.names, known.label));
+  }
+  else await c.say('question', copy.askWho(known.totalMinor, currency, known.label));
+  return true;
+}
+
+/**
+ * The short answer to Stash's own "Who is it with?" or "How much was it?" ("Jay and Sam", "£60", "Jay £100"). Null when the text is
+ * not such an answer: the waiting ask is dropped and the text is read as usual (FAIL-SAFE: nothing is saved without the read-back's yes).
+ */
+async function answerAsk(state: UserState, raw: string, c: SplitTurnCtx): Promise<boolean | null> {
+  const ask = state.splitAsk;
+  if (!ask) return null;
+  state.splitAsk = undefined;
+  if (c.now.getTime() - Date.parse(ask.at) > SPLIT_ASK_MINUTES * 60_000) return null;
+  const r = parseSplitReply(raw, parseSplitFamily);
+  if (!r) return null;
+  const names = r.names ?? ask.names;
+  const totalMinor = r.totalMinor ?? ask.totalMinor;
+  const label = ask.label ?? r.label;
+  const ref = totalMinor === undefined ? ask.ref : undefined;
+  if (!names?.length || (totalMinor === undefined && !(ref === 'that' && justLogged(state, c.now)))) {
+    return askForRest(state, { ...(names?.length ? { names } : {}), ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ref ? { ref } : {}) }, c);
+  }
+  return startSplit(state, { kind: 'new', names, ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ref ? { ref } : {}) }, c);
+}
+
 export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx): Promise<boolean> {
   if (!splitOn()) return false;
   const s = parseSplitFamily(raw);
   const reply = async (text: string) => { await c.say('reply', text); return true; };
-  // "split the bill with ..." that could not be read whole: ask for it plainly, never log it as a spend or a regular bill.
-  if (!s) return looksLikeSplitRequest(raw) ? reply(copy.sayItPlainly()) : false;
+  // A whole split sentence always wins; otherwise a short answer to Stash's own question finishes the waiting split.
+  const before = state.splitAsk && c.now.getTime() - Date.parse(state.splitAsk.at) <= SPLIT_ASK_MINUTES * 60_000 ? state.splitAsk : undefined;
+  if (!s || s.kind === 'who') {
+    const answered = await answerAsk(state, raw, c);
+    if (answered !== null) return answered;
+  } else {
+    state.splitAsk = undefined;
+  }
+  // "split the bill with ..." that could not be read whole: ask for it plainly (keeping any amount), never log it as a spend.
+  if (!s) {
+    if (!looksLikeSplitRequest(raw)) return false;
+    const totalMinor = splitLikeAmount(raw);
+    return askForRest(state, totalMinor !== undefined ? { totalMinor } : {}, c);
+  }
   switch (s.kind) {
     case 'i_owe': return reply(copy.iOwe());
     case 'list': return reply(copy.whoOwes(owedRows(state), currencyOf(state)));
     case 'paid': return paidTurn(state, s, c);
     case 'cancel': return cancelTurn(state, s, c);
     case 'who': {
-      if (s.ref === 'that' && !justLogged(state, c.now)) return reply(copy.whichSpend());
-      return reply(copy.whoWith());
+      // "split the bill with them" right after Stash asked: what it already had (the £100) is kept.
+      const totalMinor = s.totalMinor ?? before?.totalMinor;
+      const label = s.label ?? before?.label;
+      return askForRest(state, { ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(s.ref && totalMinor === undefined ? { ref: s.ref } : {}) }, c);
     }
     case 'new':
     case 'owed':
@@ -337,7 +389,7 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
     let total = s.totalMinor;
     if (total === undefined) {
       const txn = s.ref === 'that' ? justLogged(state, c.now) : label ? byLabel(state, label, { now: c.now, today }) : null;
-      if (!txn) return reply(s.ref === 'that' ? copy.whichSpend() : copy.howMuch(label));
+      if (!txn) return askForRest(state, { names: s.names, ...(label ? { label } : {}), ...(s.ref ? { ref: s.ref } : {}) }, c);
       if (heldBySplit(state, txn.id)) return reply(copy.alreadySplit());
       total = -txn.amount;
       link = { spendTxnId: txn.id };

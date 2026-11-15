@@ -333,7 +333,7 @@ describe('a split never logs a spend twice', () => {
 
   it('"split that" with nothing just logged asks which, and saves nothing', async () => {
     const w = await world();
-    expect(texts(await w.say('split that with Jay'))).toEqual([copy.whichSpend()]);
+    expect(texts(await w.say('split that with Jay'))).toEqual([copy.whichAmount(['Jay'])]);
     expect(w.s().flow).toBeUndefined();
   });
 
@@ -343,8 +343,8 @@ describe('a split never logs a spend twice', () => {
     await w.say('split that with Jay');
     await w.say('yes');
     w.later(1);
-    expect(texts(await w.say('split that with Priya'))).toEqual([copy.whichSpend()]); // the newest change is now the split, not a spend
-    expect(texts(await w.say('split the lunch with Priya'))).toEqual([copy.howMuch('lunch')]);
+    expect(texts(await w.say('split that with Priya'))).toEqual([copy.whichAmount(['Priya'])]); // the newest change is now the split, not a spend
+    expect(texts(await w.say('split the lunch with Priya'))).toEqual([copy.askAmount(['Priya'], 'lunch')]);
     expect(w.s().splits).toHaveLength(1);
   });
 });
@@ -533,8 +533,8 @@ describe('limits', () => {
 
   it('who with is not said: one question, nothing saved', async () => {
     const w = await world();
-    expect(texts(await w.say('split £90 three ways'))).toEqual([copy.whoWith()]);
-    expect(texts(await w.say('split £60 between us'))).toEqual([copy.whoWith()]);
+    expect(texts(await w.say('split £90 three ways'))).toEqual([copy.askWho(9000, 'GBP')]);
+    expect(texts(await w.say('split £60 between us'))).toEqual([copy.askWho(6000, 'GBP')]);
     expect(w.s().flow).toBeUndefined();
   });
 });
