@@ -19,7 +19,7 @@ import { normalisePhone } from '../store/store';
 import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
 import type { Reaction } from '../brain/reaction';
 
-export interface PresenceResult { ok: boolean; error?: string; unsupported?: true }
+export interface PresenceResult { ok: boolean; error?: string; unsupported?: true; /** The provider's error code, when it gave one (LoopMessage 510 = no two-way chat in 5 minutes). */ code?: string }
 
 const LOOP_TYPING_URL = 'https://a.loopmessage.com/api/v1/message/show-typing/';
 const LOOP_SEND_URL = 'https://a.loopmessage.com/api/v1/message/send/';
@@ -43,9 +43,9 @@ async function post(url: string, headers: Record<string, string>, body: string, 
       let json: { success?: unknown; code?: unknown; message?: unknown } = {};
       try { json = (await res.json()) as typeof json; } catch { /* non-JSON answer */ }
       if (res.ok && json.success !== false) return { ok: true };
-      const code = json.code !== undefined ? ` (code ${String(json.code)})` : '';
+      const code = json.code !== undefined ? String(json.code) : undefined;
       const message = typeof json.message === 'string' ? json.message : `HTTP ${res.status}`;
-      return { ok: false, error: scrub(`${who} said no${code}: ${message}`) };
+      return { ok: false, error: scrub(`${who} said no${code ? ` (code ${code})` : ''}: ${message}`), ...(code ? { code } : {}) };
     }, o.timeoutMs ?? SEND_TIMEOUT_MS);
   } catch (err) {
     const message = isTimeout(err) ? (o.signal?.aborted ? 'stopped, the reply already went' : `timed out after ${(o.timeoutMs ?? SEND_TIMEOUT_MS) / 1000} seconds`) : err instanceof Error ? err.message : 'unknown error';
@@ -79,6 +79,16 @@ export async function reactWhatsApp(): Promise<PresenceResult> {
 
 /** Longest the reply waits for the first typing call; the call itself is cut off (aborted) at the same moment. */
 export const TYPING_READY_CAP_MS = 1_500;
+/** LoopMessage's "no recent conversation" refusal: the chat has had no two-way traffic in the last 5 minutes. */
+export const LOOP_NO_RECENT_CHAT = '510';
+/**
+ * iMessage: once LoopMessage has taken the bubble, the reply waits this long before it starts. A rules reply is ready in well under a
+ * second, and the reply hides the bubble, so without a hold the bubble came and went before the person's phone drew it (seen live
+ * 15 Nov 2026: three accepted bubbles, none on screen).
+ */
+export const IMESSAGE_TYPING_HOLD_MS = 1_500;
+/** iMessage's cap on the first bubble: room for the tapback and one more try after a 510. */
+export const IMESSAGE_READY_CAP_MS = 2_500;
 /** Longest a repeat of the bubble may take before it is cut off. */
 const TYPING_REPEAT_TIMEOUT_MS = 3_000;
 
@@ -89,11 +99,12 @@ const TYPING_REPEAT_TIMEOUT_MS = 3_000;
  * reply after it. When the cap is hit, or `ended` settles, every typing request still in flight is ABORTED. Limit, said plainly: an
  * abort stops our side; a request the provider had already accepted may still show the bubble briefly (LoopMessage hides it on the
  * next message; WhatsApp after 25 seconds). It never rejects. A refusal stops the repeats (asking again would get the same no).
+ * `holdMs`: once the first show is accepted (inside the cap), the promise settles that much later, so the bubble is seen.
  */
 export function typingWhile(
   ended: Promise<unknown>,
   show: (o: CallOpts) => Promise<PresenceResult>,
-  o: { everyMs: number; maxShows: number; onFail?: (r: PresenceResult) => void; readyCapMs?: number; replied?: () => boolean },
+  o: { everyMs: number; maxShows: number; onFail?: (r: PresenceResult) => void; readyCapMs?: number; replied?: () => boolean; holdMs?: number },
 ): Promise<void> {
   const capMs = o.readyCapMs ?? TYPING_READY_CAP_MS;
   const stopAll = new AbortController();
@@ -113,8 +124,13 @@ export function typingWhile(
   ended.then(stop, stop);
   let cap: NodeJS.Timeout | undefined;
   const capped = new Promise<'cap'>((resolve) => { cap = setTimeout(() => resolve('cap'), capMs); cap.unref?.(); });
-  return Promise.race([once(capMs), capped]).then((r) => {
+  let firstOk = false;
+  const first = once(capMs).then(() => { firstOk = shows === 1 && !done; });
+  return Promise.race([first.then(() => 'shown' as const), capped]).then((r) => {
     if (cap) clearTimeout(cap);
-    if (r === 'cap') stop(); // too slow: the reply goes now, so a late bubble must not follow it
+    if (r === 'cap') { stop(); return; } // too slow: the reply goes now, so a late bubble must not follow it
+    // The bubble is up: give it a moment on screen before the reply (which hides it) can go. Never after a refusal.
+    const hold = o.holdMs ?? 0;
+    if (firstOk && hold > 0) return new Promise<void>((resolve) => { setTimeout(resolve, hold).unref?.(); });
   });
 }
