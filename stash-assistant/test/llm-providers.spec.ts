@@ -132,7 +132,7 @@ describe('openai client', () => {
 describe('createLlm provider chain', () => {
   it('orders providers from LLM_PROVIDERS and only counts ones with a key', () => {
     // Product branch precedence: OpenAI first by default (prototype default was claude first).
-    expect(providerOrder({})).toEqual(['openai', 'claude', 'gemini']);
+    expect(providerOrder({})).toEqual(['openai', 'claude', 'gemini', 'xai']);
     expect(providerOrder({ LLM_PROVIDERS: 'Claude, openai, bogus, claude' })).toEqual(['claude', 'openai']);
     // LLM_PROVIDERS unset = ONE provider (as at 2bec2e46); only an explicit list chains.
     expect(configuredProviders({ OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' })).toEqual(['openai']);

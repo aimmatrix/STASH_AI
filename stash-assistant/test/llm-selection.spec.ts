@@ -328,3 +328,29 @@ describe('OPENAI_REASONING_EFFORT', () => {
     expect('reasoning_effort' in (await seen('gpt-5-mini', { OPENAI_REASONING_EFFORT: '' }))).toBe(false);
   });
 });
+
+
+describe('Grok fallback', () => {
+  it('uses only xAI credentials at the xAI endpoint after OpenAI fails', async () => {
+    const calls: {url: string; auth: string | null; body: any}[] = [];
+    const fetchImpl = (async (input: any, init: any) => {
+      calls.push({url: String(input), auth: new Headers(init.headers).get('authorization'), body: JSON.parse(init.body)});
+      return String(input).includes('api.openai.com')
+        ? new Response('{}', {status: 503})
+        : new Response(JSON.stringify({choices:[{message:{content:'Grok fallback answer'},finish_reason:'stop'}]}), {status:200});
+    }) as typeof fetch;
+    const env = {OPENAI_API_KEY:'openai-test',XAI_API_KEY:'xai-test',LLM_PROVIDERS:'openai,xai'};
+    expect(configuredProviders(env)).toEqual(['openai','xai']);
+    expect(await createLlm(env, fetchImpl)!.reply('hello',ctx)).toBe('Grok fallback answer');
+    expect(calls.map(c=>c.url)).toEqual(['https://api.openai.com/v1/chat/completions','https://api.x.ai/v1/chat/completions']);
+    expect(calls.map(c=>c.auth)).toEqual(['Bearer openai-test','Bearer xai-test']);
+    expect(calls[1].body.model).toBe('grok-4.20-0309-non-reasoning');
+    expect(calls[1].body.messages[0].content).toBe(buildReplySystemPrompt(ctx));
+  });
+  it('keeps existing default priority and media gating', () => {
+    expect(configuredProviders({OPENAI_API_KEY:'a',XAI_API_KEY:'b'})).toEqual(['openai']);
+    const llm=createLlm({XAI_API_KEY:'b',LLM_PROVIDERS:'xai'})!;
+    expect(llm.vision).toBeUndefined();
+    expect(llm.structured).toBeTypeOf('function');
+  });
+});

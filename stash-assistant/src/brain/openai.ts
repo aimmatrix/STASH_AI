@@ -21,6 +21,8 @@ const REASONING_TOKEN_HEADROOM = 1700;
 export interface OpenAiOptions {
   apiKey: string;
   model: string;
+  /** Internal OpenAI-compatible provider endpoint; never read from chat input. */
+  endpoint?: string;
   /**
    * Sent as reasoning_effort, for reasoning models only (a chat model such as gpt-4o-mini rejects
    * it, so it is ignored there). Only minimal, low, medium or high are sent; anything else falls
@@ -55,7 +57,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
       timer = setTimeout(() => { controller.abort(); resolve(null); }, waitMs);
     });
     const run = (async (): Promise<string | null> => {
-      const res = await fetchImpl(OPENAI_URL, {
+      const res = await fetchImpl(o.endpoint ?? OPENAI_URL, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${o.apiKey}` },
         body: JSON.stringify({
