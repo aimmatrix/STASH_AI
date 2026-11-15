@@ -1730,7 +1730,10 @@ function tidySplitText(raw: string): { typed: string; core: string } {
   const typed = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}]/gu, ' ')
     .replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '');
   const lead = typed.toLowerCase().match(SPLIT_LEAD)?.[0].length ?? 0;
-  let core = typed.slice(lead).replace(/^(?:splt|spilt|slpit|spllit|splitt|spit|splut)(?=\s)/i, 'split');
+  let core = typed.slice(lead).replace(/^(?:splt|spilt|slpit|spllit|splitt|spit|splut)(?=\s)/i, 'split')
+    // "go halves on £24 for pizza with Sam", "go halves with Sam on £24 pizza", "go 50/50 on £30 with Jay": a split by another name.
+    .replace(/^(?:go(?:ing)?|do|we'?ll go|we go) (?:halves|half and half|50\/50|fifty fifty|dutch)(?: on)? (?!with\b)/i, 'split ')
+    .replace(/^(?:go(?:ing)?|do|we'?ll go|we go) (?:halves|half and half|50\/50|fifty fifty|dutch) with (.+?) on (.+)$/i, 'split $2 with $1');
   for (let i = 0; i < 2; i++) core = core.replace(new RegExp(SPLIT_TAIL.source, 'i'), '');
   return { typed, core };
 }

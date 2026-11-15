@@ -39,6 +39,8 @@ describe('wordings read as a split', () => {
     ['I paid £60 for dinner, split with Jay', /Split £60 for dinner: £30 each for you and Jay/],
     ['we had dinner at Nandos £60 split with Jay', /Split £60 for the dinner at nandos/],
     ['split £100 at flat iron with my mate Sam', /Split £100 for the flat iron: £50 each for you and Sam/],
+    ['Can we go halves on £24 for pizza with Sam?', /Split £24 for the pizza: £12 each for you and Sam/],
+    ['go halves with Jay on £30 taxi', /Split £30 for the taxi: £15 each for you and Jay/],
   ];
   for (const [text, want] of READS) {
     it(text, async () => {
