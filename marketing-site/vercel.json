@@ -2,6 +2,14 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/s/:path*",
+      "destination": "https://stashai-production.up.railway.app/s/:path*"
+    },
+    {
+      "source": "/assets/split.:ext(css|js)",
+      "destination": "https://stashai-production.up.railway.app/assets/split.:ext"
+    },
+    {
       "source": "/join/:code",
       "has": [
         {
