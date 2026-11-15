@@ -17,6 +17,8 @@ export const FEATURE_FLAGS = [
   'OWE_ENABLED',           // run 8, 17.3 (question 145): "I owe Jay £20", the best day to pay, a reminder, "paid Jay"
   'BANK_REQUIRED',         // run 8, 18.1 (question 144): Stash works only with a linked bank; the grace period for a link that stops working
   'PLAN_AUTO_ENABLED',     // run 8, 18.2 (question 165): small category plan moves made at the Sunday review without asking (needs CATEGORY_PLAN_ENABLED)
+  'TYPING_ENABLED',        // the "Stash is typing…" bubble on iMessage and WhatsApp while a reply is worked out (transport/presence.ts)
+  'REACTIONS_ENABLED',     // a tapback / emoji reaction on a few clear texts ("thanks", "lol", "got paid"): iMessage only, Twilio can't (brain/reaction.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
