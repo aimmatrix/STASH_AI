@@ -38,6 +38,7 @@ import { timeZoneFor } from './countries';
 import * as lc from '../copy/linking';
 import * as bc from '../copy/banks';
 import { bankStateFrom } from './state';
+import { applyConsentEnd } from './consent';
 import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
 import { KEY_ENV, VaultError, type Vault } from './vault';
@@ -548,6 +549,9 @@ async function runSync(
   if (!sameRecord()) return discarded();
   if (failed.length === 0) bank.lastSyncDay = today;
   bank.lastSyncAt = now.toISOString();
+  // Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only; unset, nothing changes): the consent's end as the provider says it now (TrueLayer /me,
+  // UNVERIFIED until Terra T-B4 sandbox check), else the estimate from linkedAt (bank/consent.ts).
+  applyConsentEnd(bank, res.consentExpiresAt);
   deps.store.put(state);
 
   // Old days land silently; what is dated today goes through the reactive rules (unless the caller wants it quiet).

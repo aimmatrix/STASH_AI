@@ -1,4 +1,7 @@
 // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the words for more than one bank. One or two short plain sentences each, one question at most.
+// Run 9 task 21.2 (CONSENT_WARN_ENABLED=1) and 21.3 (STOP_BANK_ENABLED=1): the estimated re-approval ask and the STOP / START bank lines.
+import type { IsoDay } from '../types';
+import { day } from './format';
 
 /** "link another bank": the add-a-bank link page. */
 export function addLink(url: string): string {
@@ -52,4 +55,30 @@ export function removeDoneNeedBank(label: string, url: string): string {
 /** A plain no to "Reply REMOVE". */
 export function removeKept(label: string): string {
   return `OK, ${label} stays connected.`;
+}
+
+/**
+ * Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only): the re-approval ask when the end date is an estimate (linkedAt + CONSENT_DAYS, the
+ * provider gave none). The same words as copy/linking.ts reapproveAsk, with "around" the day.
+ */
+export function reapproveAskAround(url: string, endDay: IsoDay): string {
+  return `Your bank needs you to approve Stash again around ${day(endDay)}, or I'll stop seeing your spending. It takes a minute:\n${url}`;
+}
+
+/** Run 9 task 21.3 (STOP_BANK_ENABLED=1 only): the line the STOP confirmation gains when a bank is linked. */
+export function stopBankLine(): string {
+  return 'Your bank is still connected, but I won\'t read it while you\'re stopped. Reply REMOVE BANK to disconnect it, or DELETE MY DATA to erase everything.';
+}
+
+/** Run 9 task 21.3 (STOP_BANK_ENABLED=1 with MULTI_BANK_ENABLED unset, so there is no REMOVE BANK): the STOP confirmation's bank line. */
+export function stopBankLineNoRemove(): string {
+  return 'Your bank is still connected, but I won\'t read it while you\'re stopped. Reply DELETE MY DATA to erase everything.';
+}
+
+/**
+ * Run 9 task 21.3 (STOP_BANK_ENABLED=1 only): START after STOPPED_DISCONNECT_DAYS, when every bank was disconnected. One line and the
+ * link, added to the START confirmation.
+ */
+export function startRelinkLine(url: string): string {
+  return `Your bank was disconnected while you were stopped. Link it again here when you're ready:\n${url}`;
 }

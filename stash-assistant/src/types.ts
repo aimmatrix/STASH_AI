@@ -376,8 +376,18 @@ export interface BankSync {
   id?: string;
   /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the bank's name as the provider gave it ('Monzo'), for "my banks" and "remove Monzo". */
   institution?: string;
-  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): when this connection was made. */
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): when this connection was made. Run 9 task 21.2: also with CONSENT_WARN_ENABLED=1. */
   linkedAt?: IsoTime;
+  /**
+   * Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only, bank/consent.ts): consentExpiresAt is an estimate (linkedAt + CONSENT_DAYS), not the
+   * provider's own date, so the re-approval ask says "around" the day. Gone once the provider gives a real date.
+   */
+  consentEstimated?: true;
+  /**
+   * Run 9 task 21.3 (STOP_BANK_ENABLED=1 only, bank/stopped.ts): the person was stopped for STOPPED_DISCONNECT_DAYS, so this bank was
+   * revoked at the provider and its credential dropped (status 'needs_relink', no token until START asks them to link again).
+   */
+  stoppedDisconnectedAt?: IsoTime;
 }
 
 /** A real messaging app Stash can text on. The simulator is always on beside it. */

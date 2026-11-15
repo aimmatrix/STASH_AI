@@ -44,7 +44,15 @@ function banksNamed(state: UserState, name: string): BankSync[] {
   });
 }
 
-export interface BanksCtx { deps: Deps; now: Date }
+export interface BanksCtx {
+  deps: Deps; now: Date;
+  /**
+   * Run 9 task 21.3 (STOP_BANK_ENABLED=1, from brain/stop.ts): the person has texted STOP. Only REMOVE BANK ("remove Monzo", "remove
+   * bank") and the answer to its "Reply REMOVE" are read; anything else is null (a stopped person gets no reply). Removing the last
+   * bank then never sends a link.
+   */
+  stopped?: boolean;
+}
 
 /** The router's hook. Null = not a bank command (always, with the switch unset). It may write the state. */
 export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): Promise<BanksTurnResult | null> {
@@ -66,6 +74,7 @@ export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): P
   }
 
   const banks = banksOf(state);
+  if (ctx.stopped) return removeAskTurn(state, t, banks, ctx);
   if (ADD_RE.test(t) || (LINK_RE.test(t) && banks.length === 0 && state.bankRemovedAt)) {
     if (banks.length >= MAX_BANKS) return { reply: bc.tooMany(MAX_BANKS), kind: 'reply' };
     return { reply: bc.addLink(addBankUrl(ctx.deps, state)), kind: 'link' };
@@ -73,6 +82,11 @@ export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): P
   if (LIST_RE.test(t)) {
     return { reply: bc.banksList(banks.map((b) => ({ label: bankLabel(state, b), working: b.status === 'ok' }))), kind: 'reply' };
   }
+  return removeAskTurn(state, t, banks, ctx);
+}
+
+/** "remove Monzo" / "disconnect my bank" / "remove bank": the one confirmation question (or which bank). Null when it names no bank of theirs. */
+function removeAskTurn(state: UserState, t: string, banks: BankSync[], ctx: BanksCtx): BanksTurnResult | null {
   const m = t.match(REMOVE_RE);
   if (m) {
     const name = m[1].trim();
@@ -89,7 +103,7 @@ export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): P
 async function remove(state: UserState, rec: BankSync, ctx: BanksCtx): Promise<BanksTurnResult> {
   const label = bankLabel(state, rec);
   const out = await removeBank(ctx.deps, state, rec.id!, ctx.now);
-  if (banksOf(state).length === 0 && bankRequiredOn()) {
+  if (banksOf(state).length === 0 && bankRequiredOn() && !ctx.stopped) {
     return { reply: bc.removeDoneNeedBank(label, addBankUrl(ctx.deps, state)), kind: 'link' };
   }
   return { reply: bc.removeDone(label, { revokeFailed: out?.revoked === 'failed' }), kind: 'reply' };

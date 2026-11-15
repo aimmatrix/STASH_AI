@@ -15,6 +15,12 @@
 // Run 8 (owner question 139, task 17.2): STOP also ends every open split request page of the person (endSplitPages): each page then
 // shows the same "This link isn't working" page as any dead link, and START does not bring them back. The splits themselves stay (a
 // repayment the bank shows is still matched); only the pages, and so the nudges that would carry their links, end.
+//
+// Run 9 task 21.3 (R3, STOP_BANK_ENABLED=1 only; unset, STOP and START are exactly as before): STOP stays instant and keeps the bank, but
+// nothing reads it while stopped (bank/stopped.ts). The one STOP confirmation gains a line when a bank is linked (still connected, not
+// read; REMOVE BANK or DELETE MY DATA). While stopped, REMOVE BANK and its REMOVE answer still work (brain/banksTurn.ts, which needs
+// MULTI_BANK_ENABLED=1: without it the line names only DELETE MY DATA). START reads the missed days silently; after
+// STOPPED_DISCONNECT_DAYS the banks were disconnected, and START's confirmation asks them to link again with the link.
 import type { BankProviderId, Deps, IsoTime, OutboundMessage, SplitBill, UserState } from '../types';
 import { removeUser } from './identity';
 import { banksOf, multiBankOn, revokeRecord } from '../bank/banks';
@@ -24,6 +30,11 @@ import { billingRuns, settleBillingNotes } from '../billing/subscription';
 import { cancellable, cancelNow } from '../billing/provider';
 import * as bc from '../copy/billing';
 import { deleteAsk, deleteCancelled, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
+import * as bk from '../copy/banks';
+import { disconnectStopped, disconnectedByStop, readableBanks, stopBankOn } from '../bank/stopped';
+import { ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
+import { banksTurn } from './banksTurn';
+import { relinkUrl } from './linking';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
 export const DELETE_CONFIRM_WINDOW_MS = 10 * 60 * 1000;
@@ -99,7 +110,8 @@ function clearOwed(state: UserState, now: Date): void {
   state.flags.heldReview = undefined;
   state.flags.heldPay = undefined;
   state.flags.subRemindersOwed = undefined;
-  if (state.bank) state.bank.relinkOwed = false;
+  // Run 9 task 21.3: every bank's owed re-link text (state.moreBanks is only ever written with MULTI_BANK_ENABLED=1: unset, state.bank alone, as before).
+  for (const b of banksOf(state)) b.relinkOwed = false;
 }
 
 export interface OptOutResult {
@@ -130,19 +142,26 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     state.flags.pausedNoticeSent = true;
     clearOwed(state, now);
     track(deps, state, 'stopped'); // no once-only key: STOP, START, STOP is two opt-outs; "already stopped" returned above, so a repeat adds nothing
-    await say(optedOut());
+    await say(stopConfirmation(state));
     return done();
   }
 
   // 2. START turns a stopped person back on: one line, nothing replayed, trial and billing untouched.
   if (state.profile.stopped && START_RE.test(t)) {
+    // Run 9 task 21.3 (STOP_BANK_ENABLED=1): stopped long enough and the ticker has not disconnected them yet: it happens now.
+    if (stopBankOn() && await disconnectStopped(deps, state, now)) deps.store.put(state);
     state.profile.stopped = false;
     state.profile.stoppedAt = undefined;
     state.profile.paused = false;
     state.flags.pausedNoticeSent = false;
     clearOwed(state, now);
     track(deps, state, 'started');
-    await say(optedBackIn());
+    if (!stopBankOn()) {
+      await say(optedBackIn());
+      return done();
+    }
+    await say(startBank(deps, state, now));
+    await readMissedDays(deps, state, now);
     return done();
   }
 
@@ -152,10 +171,60 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
 
   // 4. A stopped person gets nothing back but HELP's one line.
   if (state.profile.stopped) {
+    // Run 9 task 21.3 (STOP_BANK_ENABLED=1 and MULTI_BANK_ENABLED=1): REMOVE BANK and its REMOVE answer work while stopped. Only those
+    // (banksTurn with `stopped`): "my banks", "add a bank" and every other text still get nothing.
+    if (stopBankOn() && multiBankOn()) {
+      const bank = await banksTurn(state, raw, { deps, now, stopped: true });
+      if (bank) { await say(bank.reply); return done(); }
+    }
     if (HELP_RE.test(t)) await say(stoppedHelp());
     return done();
   }
   return { handled: false, sent };
+}
+
+/**
+ * The one STOP confirmation. Run 9 task 21.3 (STOP_BANK_ENABLED=1, a bank linked and working): it gains the line that the bank is still
+ * connected and not read while stopped, and how to disconnect it (REMOVE BANK, only with MULTI_BANK_ENABLED=1) or erase everything.
+ */
+function stopConfirmation(state: UserState): string {
+  if (!stopBankOn() || !banksOf(state).some((b) => b.status === 'ok')) return optedOut();
+  return `${optedOut()}\n${multiBankOn() ? bk.stopBankLine() : bk.stopBankLineNoRemove()}`;
+}
+
+/**
+ * Run 9 task 21.3 (STOP_BANK_ENABLED=1): START's confirmation. Banks the STOPPED_DISCONNECT_DAYS disconnected get a fresh re-link token
+ * (each; with BANK_REQUIRED=1 their grace days count from today) and the confirmation adds one line with the first one's link.
+ */
+function startBank(deps: Deps, state: UserState, now: Date): string {
+  const gone = disconnectedByStop(state);
+  if (gone.length === 0) return optedBackIn();
+  let url = '';
+  for (const b of gone) {
+    delete b.stoppedDisconnectedAt;
+    const u = relinkUrl(deps, state, b);
+    b.relinkOwed = false;
+    if (!url) { url = u; b.relinkSentAt = now.toISOString(); }
+  }
+  return `${optedBackIn()}\n${bk.startRelinkLine(url)}`;
+}
+
+/**
+ * Run 9 task 21.3 (STOP_BANK_ENABLED=1): after START, the banks still connected are read for the days missed while stopped, silently
+ * (old days land with no message and no question beyond a normal history read: bank/sync.ts; today's are quiet too, `silent`). Waits at
+ * most ON_DEMAND_WAIT_MS (a slow bank carries on by itself, bounded by its own deadline); a failure changes nothing and the next 13:00
+ * read catches up.
+ */
+async function readMissedDays(deps: Deps, state: UserState, now: Date): Promise<void> {
+  if (readableBanks(state).length === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ON_DEMAND_WAIT_MS); });
+  const read = syncBank(deps, state.profile.userId, now, { reason: 'daily', silent: true }).catch(() => null);
+  try {
+    await Promise.race([read, slow]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

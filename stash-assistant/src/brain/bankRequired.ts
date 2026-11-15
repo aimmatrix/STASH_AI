@@ -30,6 +30,8 @@
 import type { BankSync, IsoDay, OutboundKind, UserState } from '../types';
 import { bankRequiredOn, relinkGraceDays } from '../features';
 import { banksOf, multiBankOn } from '../bank/banks';
+import { consentWarnOn } from '../bank/consent';
+import * as bc from '../copy/banks';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { settleBillingNotes, subscriptionAccess } from '../billing/subscription';
@@ -152,9 +154,18 @@ function noteBrokenOne(state: UserState, bank: BankSync | undefined, now: Date, 
   return true;
 }
 
-/** A re-approval asked ahead of the provider's end date, on a link that still works. */
+/**
+ * A re-approval asked ahead of the provider's end date, on a link that still works. Run 9 task 21.2: also with CONSENT_WARN_ENABLED=1
+ * (the warning then works without BANK_REQUIRED, and for an estimated end date).
+ */
 export function reapproving(bank: BankSync | undefined, env: Env = process.env): boolean {
-  return bankRequiredOn(env) && bank?.status === 'ok' && !!bank.reapproveAskedAt;
+  return (bankRequiredOn(env) || consentWarnOn(env)) && bank?.status === 'ok' && !!bank.reapproveAskedAt;
+}
+
+/** The re-approval ask: "by" the provider's own day, or (run 9 task 21.2, an estimate) "around" it. */
+function reapproveText(state: UserState, bank: BankSync, url: string): string {
+  const endDay = localDay(bank.consentExpiresAt!, state);
+  return bank.consentEstimated ? bc.reapproveAskAround(url, endDay) : lc.reapproveAsk(url, endDay);
 }
 
 /** True when this person pays now (a live subscription that will charge again), so a lock-out says it plainly. Founders and trials: no. */
@@ -214,9 +225,10 @@ export function givesFigure(text: string): boolean {
  * re-approval ask. Null = the text as before (the flag is unset, or none of these applies).
  */
 export function bankRequiredRelinkText(state: UserState, now: Date, url: string, env: Env = process.env, bank: BankSync | undefined = state.bank): string | null {
+  // Run 9 task 21.2: the re-approval ask also with CONSENT_WARN_ENABLED=1 alone (reapproving is false with both switches unset).
+  if (reapproving(bank, env) && bank!.consentExpiresAt) return reapproveText(state, bank!, url);
   if (!bankRequiredOn(env)) return null;
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
-  if (reapproving(bank, env) && bank!.consentExpiresAt) return lc.reapproveAsk(url, localDay(bank!.consentExpiresAt, state));
   // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): this bank's own grace days. Unset: the person's standing (state.bank), as before.
   const s = multiBankOn(env) ? (bankLinkedForGate(state, env) ? standingOf(state, bank, now, env) : { kind: 'unlinked' as const }) : bankStanding(state, now, env);
   const asOf = s.kind === 'grace' || s.kind === 'locked' ? (s.asOf ? lc.asOfDay(s.asOf, today) : null) : null;
@@ -241,9 +253,11 @@ export function bankRequiredTick(state: UserState, now: Date, env: Env = process
 }
 
 function tickOne(state: UserState, bank: BankSync | undefined, now: Date, env: Env, multi: boolean): boolean {
-  if (!bankRequiredOn(env) || !bank) return false;
+  // Run 9 task 21.2: the re-approval ask (below) also runs with CONSENT_WARN_ENABLED=1 alone; the grace lines stay BANK_REQUIRED=1 only.
+  if (!(bankRequiredOn(env) || consentWarnOn(env)) || !bank) return false;
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   if (bank.status === 'needs_relink') {
+    if (!bankRequiredOn(env)) return false;
     noteBroken(state, now, env);
     const standing = multi ? standingOf(state, bank, now, env) : bankStanding(state, now, env);
     if (standing.kind !== 'grace' || !bank.relinkToken) return false;

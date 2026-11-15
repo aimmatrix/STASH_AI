@@ -7,6 +7,7 @@ import { addDays, toIsoDay } from '../clock';
 import { looksLikePerson, REFUND_WORDS } from '../engine/normalise';
 import { lookupMerchant } from '../fixtures/merchants';
 import { namesOwn } from './own';
+import { consentWarnOn } from './consent';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export interface TrueLayerConfig { clientId: string; clientSecret: string; redirectUri: string; live: boolean }
@@ -170,6 +171,23 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
     return body?.results ?? [];
   }
 
+  /**
+   * Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only; unset, never called): when this consent ends, from GET /data/v1/me
+   * ({ results: [{ consent_status, consent_created_at, consent_expires_at: '2020-08-24T14:44:40.077Z', provider: {...} }] }, as TrueLayer's
+   * public docs showed on 15 Nov 2026). UNVERIFIED until Terra T-B4 sandbox check. Any failure, or no usable date, is undefined: a failed
+   * /me call never fails the link or the sync (the end is then estimated, bank/consent.ts).
+   */
+  async function readConsentEnd(token: string): Promise<string | undefined> {
+    if (!consentWarnOn()) return undefined;
+    try {
+      const [me] = await list<{ consent_expires_at?: unknown }>(token, '/data/v1/me');
+      const end = typeof me?.consent_expires_at === 'string' ? me.consent_expires_at : undefined;
+      return end && Number.isFinite(Date.parse(end)) ? new Date(end).toISOString() : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   return {
     id: 'truelayer',
     label: 'TrueLayer',
@@ -247,6 +265,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
       if (linked.length === 0) throw new LinkError("Your bank linked, but I couldn't see any accounts.");
 
       const seen = new Set<string>();
+      const consentEnd = await readConsentEnd(access); // run 9 task 21.2: UNVERIFIED until Terra T-B4 sandbox check
       return {
         provider: 'truelayer',
         institution: accounts[0]?.provider?.display_name ?? cards[0]?.provider?.display_name ?? 'your bank',
@@ -255,6 +274,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         txns: txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))),
         ...(refresh ? { credential: refresh } : {}),
         ownNames,
+        ...(consentEnd ? { consentExpiresAt: consentEnd } : {}),
       };
     },
 
@@ -307,9 +327,11 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         }
       }
       const seen = new Set<string>();
+      const consentEnd = await readConsentEnd(access); // run 9 task 21.2: UNVERIFIED until Terra T-B4 sandbox check
       return {
         txns: txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))),
         pendingComplete,
+        ...(consentEnd ? { consentExpiresAt: consentEnd } : {}),
         currency: 'GBP',
         ...(rotated ? { credential: rotated } : {}),
         ...(failedAccounts.length > 0 ? { failedAccounts } : {}),

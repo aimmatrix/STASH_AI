@@ -72,6 +72,11 @@ export interface SyncResult {
    * count: one failing card never stops the current account's payments from landing. Absent or empty: every account was read.
    */
   failedAccounts?: (number | undefined)[];
+  /**
+   * Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only): when the provider says this consent will end, read again at this sync (TrueLayer
+   * /data/v1/me consent_expires_at). Absent when it was not asked or did not say. UNVERIFIED until Terra T-B4 sandbox check.
+   */
+  consentExpiresAt?: string;
 }
 
 export interface StartInput {

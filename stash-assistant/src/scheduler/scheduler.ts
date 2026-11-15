@@ -54,6 +54,7 @@ import { track } from '../analytics';
 import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
 import { banksOf, multiBankOn } from '../bank/banks';
+import { disconnectStopped, stoppedNoRead } from '../bank/stopped'; // run 9 task 21.3 (STOP_BANK_ENABLED=1 only)
 import { bankRequiredTick, lockedOut, reapproving } from '../brain/bankRequired'; // run 8 task 18.1, run 9 task 20.3 (BANK_REQUIRED=1 only)
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
@@ -294,6 +295,12 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
   // 18:00: the evening message. It also carries the trial messages, which go out whatever else is happening
   // (website sign-ups, even while still linking a bank), so it decides for itself who is live.
   if (hhmm === EVENING) return evening(c);
+  // Run 9 task 21.3 (STOP_BANK_ENABLED=1 only; unset, a stopped person's bank is read as before): no bank read while stopped. After
+  // STOPPED_DISCONNECT_DAYS every bank is disconnected, silently (bank/stopped.ts).
+  if (hhmm === FEED && stoppedNoRead(state)) {
+    if (await disconnectStopped(c.deps, state, c.at)) c.deps.store.put(state);
+    return;
+  }
   // Still linking their bank, or the trial ended unpaid: nothing else is due.
   if (isLinking(state) || updatesStopped(state.profile, c.at)) return;
   // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, never true): a broken bank link past its grace period gets nothing proactive.
