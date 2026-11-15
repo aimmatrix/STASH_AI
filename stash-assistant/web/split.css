@@ -95,3 +95,11 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--brand); outline
 .apps .btn-outline { margin: 0; }
 .or { display: flex; align-items: center; gap: 0.75rem; margin: 1.25rem 0 0; color: var(--muted); font-size: 0.9375rem; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+
+/* Owner, 15 Nov 2026 (Terra round 8): with app buttons AND bank details the page ran long and "I've paid" fell below the fold. Tighter
+   rows, and the one filled button stays in view at the bottom of the screen. The amount is in the heading, so it has no row. */
+h2 { margin: 1.25rem 0 0.5rem; }
+.field { padding: 0.5rem 1rem; }
+.copy { min-height: 2.5rem; }
+.apps .btn-outline { padding: 0.75rem 1rem; min-height: 2.75rem; }
+.paid { position: sticky; bottom: 0; margin: 1.25rem -1rem 0; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }

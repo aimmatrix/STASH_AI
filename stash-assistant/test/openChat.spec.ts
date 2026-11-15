@@ -54,3 +54,19 @@ describe('comparisonReply', () => {
     expect(comparisonReply('what can I spend today', f)).toBeNull();
   });
 });
+
+describe('Terra round 7: "what did I spend today" lists items, people as Bank transfer', () => {
+  it('lists every spend today by name, and a payment to a person as "Bank transfer"', async () => {
+    const { spendListReply } = await import('../src/brain/openChat');
+    const today = '2026-11-15';
+    const txns = [
+      { id: 'a', date: today, amount: -420, description: 'PRET A MANGER', type: 'card', account: 'x' },
+      { id: 'b', date: today, amount: -5000, description: 'J SMITH', counterparty: 'J SMITH', type: 'faster_payment', account: 'x' },
+    ];
+    const snap = { today, plan: { weekStart: '2026-11-09' }, analysis: { txns } } as never;
+    const out = spendListReply('what did I spend today', { txns } as never, snap)!;
+    expect(out).toMatch(/^£54 spent today/);
+    expect(out).toContain('Bank transfer');
+    expect(out).not.toMatch(/SMITH|Smith|someone/);
+  });
+});

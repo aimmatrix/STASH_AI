@@ -17,7 +17,7 @@ import { featureOn } from '../features';
 import { formatExact, formatMoney } from '../money';
 import { addDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
-import { merchantName } from '../engine/normalise';
+import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
 import { dayWords } from './context';
 
 type Env = Record<string, string | undefined>;
@@ -366,9 +366,16 @@ export function comparisonReply(raw: string, f: MoneyFacts): string | null {
  * "List everything I spent this week / today / yesterday": every item, by day, with the payee as the bank shows it (the person's own
  * data, so a person's name is shown here; it is only hidden from the model). Answered by code. Null when the text is not that ask.
  */
+/** A payment's name in a list. A payment to a person shows as "Bank transfer" (privacy: the thread a model may read never holds a
+ *  person's name; Terra round 7 saw "someone" from the model, which reads worse). */
+function payLabel(x: Txn): string {
+  if (isPersonToPerson(x) || (x.type !== 'card' && looksLikePerson(x))) return 'Bank transfer';
+  return merchantName(x) || x.description;
+}
+
 export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
   const t = raw.toLowerCase().replace(/[’']/g, "'");
-  if (!/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b/.test(t)) return null;
+  if (!/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b|\bwhat (?:did|have) i (?:spend|spent|buy|bought)(?: (?:money )?on)?\b.*\b(?:today|yesterday|this week|last week)\b/.test(t)) return null;
   const today = snap.today;
   const [from, to, label] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
     : /\btoday\b/.test(t) ? [today, today, 'today']
@@ -380,7 +387,7 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   const total = txns.reduce((sum, x) => sum - x.amount, 0);
   const byDay = new Map<IsoDay, Txn[]>();
   for (const x of [...txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);
-  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${(merchantName(x) || x.description).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}`).join('\n')}`);
+  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${payLabel(x).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}`).join('\n')}`);
   return `${formatMoney(total)} spent ${label}, bills included:\n\n${blocks.join('\n\n')}`;
 }
 

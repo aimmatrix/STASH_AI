@@ -188,14 +188,14 @@ function singleBlock(v: SplitPageView, p: SplitPagePerson): string {
       field('Name', payee.accountName, payee.accountName)}${
       field('Sort code', sortCodeShown(payee.sortCode), payee.sortCode.replace(/\D/g, ''))}${
       field('Account number', payee.accountNumber, payee.accountNumber.replace(/\D/g, ''))}${
-      field('Amount', amount, null)}${ref}</div><p class="hint">Use the reference so ${asker} knows it's from you.</p>`;
+      ref}</div><p class="hint">Use the reference so ${asker} knows it's from you.</p>`;
   }
   if (payee?.kind === 'ng_bank') {
     return `<h2>Pay ${asker} by bank transfer</h2><div class="fields">${
       field('Bank', payee.bankName, null)}${
       field('Name', payee.accountName, payee.accountName)}${
       field('Account number', payee.nuban, payee.nuban.replace(/\D/g, ''))}${
-      field('Amount', amount, null)}${ref}</div><p class="hint">Use the reference so ${asker} knows it's from you.</p>`;
+      ref}</div><p class="hint">Use the reference so ${asker} knows it's from you.</p>`;
   }
   if (payee?.kind === 'link') {
     const link = payLinkFor(payee.url, p.leftMinor, v.currency, p.ref);
