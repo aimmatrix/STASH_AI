@@ -89,6 +89,14 @@ export function tidyName(s: string, max: number): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, '')}…`;
 }
 
+/** Messaging apps turn bare merchant domains into a second homepage preview.
+ * Keep the merchant as plain words; the checked product URL is the only link. */
+function shopLabel(shop: string): string {
+  const names: Record<string, string> = { 'bmstores.co.uk': 'B&M', 'marksandspencer.com': 'Marks & Spencer' };
+  return shop.replace(/\b(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:\/[^\s]*)?/gi,
+    (_whole, host: string) => names[host.toLowerCase()] ?? host.split('.')[0].replace(/-/g, ' '));
+}
+
 /** One figure, and a range of two ("10-12", "10 to 12"). */
 const NUM = String.raw`\d[\d,]*(?:\.\d+)?`;
 const RANGE = String.raw`${NUM}(?:\s*(?:-|–|—|to)\s*${NUM})?`;
@@ -161,7 +169,7 @@ export function showableLink(raw: string): string | null {
 export function optionLine(o: FindOptionView): string | null {
   const link = showableLink(o.url);
   const title = shownName(o.title, MAX_TITLE);
-  const shop = shownName(o.shop, MAX_SHOP);
+  const shop = shownName(shopLabel(o.shop), MAX_SHOP);
   if (!link || !title || !shop) return null;
   const delivery = o.delivery === 'free' ? ', free delivery' : o.delivery === 'extra' ? ', plus delivery' : ', delivery not shown';
   return `${title}: ${formatExact(o.price)} at ${shop}${delivery} (seen ${formatDayMonth(o.seen)}) ${link}`;

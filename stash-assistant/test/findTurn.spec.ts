@@ -591,6 +591,19 @@ function offer(over: Partial<ShoppingOfferV1> = {}): ShoppingOfferV1 {
 }
 
 describe('the result text', () => {
+  it.each([
+    ['bmstores.co.uk', 'B&M'],
+    ['marksandspencer.com', 'Marks & Spencer'],
+    ['Amazon.co.uk', 'Amazon'],
+    ['example-store.co.uk', 'example store'],
+  ])('shows %s as plain merchant text with only the product link', (shop, label) => {
+    const url = 'https://www.bmstores.co.uk/products/women-s-under-seat-bag-cream-4177042';
+    const text = withCurrency('GBP', () => findResult({ options: [{ title: "Women's Under Seat Bag - Cream", price: 550, shop, url, seen: TODAY_REAL, delivery: 'unknown', total: null }], remainingWeek: null }))!;
+    expect(text).toContain(`£5.50 at ${label},`);
+    expect(text.match(/https?:\/\/\S+/g)).toEqual([url]);
+    expect(text.replace(url, '')).not.toMatch(/\b[a-z0-9-]+\.(?:co\.uk|com)\b/i);
+  });
+
   it('an offer whose price is not in its own page text, in another currency, from a search excerpt, or over the cap is left out', () => {
     expect(checkedOffer(offer(), REQUEST)).toBe(true);
     expect(checkedOffer(offer({ itemPriceMinor: 999 }), REQUEST)).toBe(false);
