@@ -48,6 +48,9 @@ const SPLITS: [string, SplitSentence][] = [
   ['split £100 at flat iron with my mate Sam', { kind: 'new', names: ['Sam'], totalMinor: 10000, label: 'flat iron' }],
   ['split £60 with Jay at dishoom', { kind: 'new', names: ['Jay'], totalMinor: 6000, label: 'dishoom' }],
   ['split the bill with my mates', { kind: 'who', ref: 'that' }],
+  ['split £60 between me and my mate, Jay', { kind: 'new', names: ['Jay'], totalMinor: 6000 }],
+  ['split the bill with my friend, muhammad £100', { kind: 'new', names: ['Muhammad'], totalMinor: 10000 }],
+  ['split the bill with my friend Muhammad 100 quid', { kind: 'new', names: ['Muhammad'], totalMinor: 10000 }],
 ];
 
 const LOOKALIKES = [
@@ -56,6 +59,11 @@ const LOOKALIKES = [
   'Split was lovely', 'split shift with Sam', 'cancel my split shift', 'Jay paid for dinner', 'Jay paid me a compliment', 'she owes me £30',
   'Jay owes me', 'split £60 with Jay yesterday', 'split £20 each with Jay', 'did a split shift £40',
   'should I split £60 with Jay?', 'I split my trousers', 'split screen', 'split £60 with my friend and Jay',
+  // PR #249 review: none of these is a split with a named person.
+  'split £60 with my mates fifty fifty', 'split £40 taxi with my flatmates as usual', 'split £30 with my friends via Monzo',
+  'split £1200 rent with my flatmates monthly', 'split £60 with my housemates straight', 'split £60 with my mates lol',
+  'split £60 with my mates yeah', 'split £60 with my mates xx', "split £60 with my mates Sam's birthday",
+  'split with Jay £60 at the cinema with Sam',
 ];
 // Run 8 (owner question 143, task 17.2): 'split £60 dinner with mum' was a look-alike here; it is now a split with "Mum"
 // (brain/splitTurn.ts parseSplitFamily; test/run8SplitPages.spec.ts). rules.ts parseSplit itself still reads it as nothing.
@@ -127,5 +135,21 @@ describe('a split the parser cannot read whole is asked again, never logged as a
     expect(text).toMatch(/Muhammad/);
     expect(text).toMatch(/£50/);
     expect(text).not.toMatch(/regular bill/);
+  });
+});
+
+describe('looksLikeSplitRequest never swallows a spend said in the same message', () => {
+  it('a paid or spent amount is read as before', async () => {
+    const { looksLikeSplitRequest } = await import('../src/brain/rules');
+    expect(looksLikeSplitRequest('split the bill with Jay, I paid £60 at Nandos')).toBe(false);
+    expect(looksLikeSplitRequest('split the bill with my mate Jay, I spent £40 on dinner')).toBe(false);
+    expect(looksLikeSplitRequest('split the bill with my friends from work £100')).toBe(true);
+  });
+  it('a sign-off after "my mates" is never a name (the plain-form ask answers it instead)', async () => {
+    expect(parseSplit('split the bill with my mates, cheers')).toBeNull();
+    expect(parseSplit('split the bill with my mates, Cheers')).toBeNull();
+    // A count, a table or a second person: not read as a split (the plain-form ask answers these through the router).
+    for (const t of ['split the bill with Jay and Sam 3', 'split the bill with Jay 2', 'split the bill with Jay table 4',
+      'split the bill with Sam room 12', 'split the bill with Jay £60 at Nandos with Sam']) expect(parseSplit(t), t).toBeNull();
   });
 });
