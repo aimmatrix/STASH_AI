@@ -51,3 +51,7 @@ Bugbot's 3 findings answered in a PR comment: intended host, SPLIT_LINK_BASE_URL
 (head 59010bb4, files identical to the shared checkout's); #259 privacy policy (head 4058d294). All open to `main`, not merged.
 
 Next: 25.1 independent review (whole diff from f7aced62 + run 8 18.1-18.3: 1e00bfeb, 5542da6b, b13f7e59, 6e78de3b).
+
+25.1: round 1 CHANGES (2 findings in bank/sync.ts), fixed 5a02dd4e, round 2 PASS. See PHASE-25.md.
+25.2: merged origin/feat/stash-assistant-product 507426d1 as 30e0f559; gates all 0 (159 files, 7,730 passed, 2 skipped; out/ identical).
+Next: push, PR into feat/stash-assistant-product, merge, back up, deploy to STASH_AI.
